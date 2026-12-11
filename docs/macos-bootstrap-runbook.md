@@ -37,8 +37,9 @@ shadowed. Versions, the managed paths and the self-updater settings:
 ## Kubernetes on Azure (opt-in)
 
 The `kubernetes-azure` component installs the AKS toolchain from its official darwin-arm64/x64
-artifacts at the same pins as Linux; Homebrew's `kubernetes-cli`, `helm` and `azure-cli` (and Docker
-Desktop's kubectl) stay installed and shadowed. Pins, install and check commands:
+artifacts at the same pins as Linux (kubectl, helm, kubelogin, k9s, stern, argocd, azure-cli); Homebrew's
+`kubernetes-cli`, `helm`, `k9s`, `stern`, `argocd` and `azure-cli` (and Docker Desktop's kubectl) stay installed
+and shadowed by the pinned copies in `~/.local/bin`. Pins, install and check commands:
 [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
 
 ## Fresh machine

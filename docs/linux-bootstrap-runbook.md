@@ -113,8 +113,8 @@ assuming the setting is absent.
 ## Kubernetes on Azure (opt-in)
 
 The `kubernetes-azure` component installs the AKS toolchain from its official linux-amd64/arm64
-artifacts at the same pins as macOS, with no pacman, AUR, apt or sudo; distro packages stay installed
-and shadowed. Pins, install and check commands:
+artifacts at the same pins as macOS (kubectl, helm, kubelogin, k9s, stern, argocd, azure-cli), with no
+pacman, AUR, apt or sudo; distro packages stay installed and shadowed. Pins, install and check commands:
 [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
 
 ## Fresh machine

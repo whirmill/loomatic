@@ -40,9 +40,12 @@ EXPECTED_SOURCES = {
     "lsp-go": ("goproxy", "golang.org/x/tools/gopls"),
     "lsp-terraform": ("github", "hashicorp/terraform-ls"),
     "lsp-sql": ("github", "supabase-community/postgres-language-server"),
+    "k9s": ("github", "derailed/k9s"),
+    "stern": ("github", "stern/stern"),
+    "argocd": ("github", "argoproj/argo-cd"),
 }
 # Pins the fixtures answer with their own version (current); the others have a scenario of their own.
-CURRENT = ("lsp-toml", "stylua", "lsp-terraform", "lsp-sql")
+CURRENT = ("lsp-toml", "stylua", "lsp-terraform", "lsp-sql", "k9s", "stern", "argocd")
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -169,7 +172,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(reports["yazi"].cutoff is None, "no cutoff for the exact release pin")
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
-        ensure(f"uv --exclude-newer {azure}" in text and "5 of 22 pins behind upstream" in text, text)
+        ensure(f"uv --exclude-newer {azure}" in text and "5 of 25 pins behind upstream" in text, text)
         ensure("kubelogin: HTTP 403 (rate limited)" in text, text)
 
     def test_dependency_filter_and_unknown_names(self) -> None:
@@ -197,7 +200,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source", "cutoff"], output)
         ensure([line.split()[0] for line in lines[1:3]] == ["kubectl", "helm"], output)
         code, output = run_cli(["pins"], FakeHTTP({}))
-        ensure(code == 0 and "0 of 22 pins behind upstream" in output and "network error" in output, output)
+        ensure(code == 0 and "0 of 25 pins behind upstream" in output and "network error" in output, output)
 
 
 if __name__ == "__main__":

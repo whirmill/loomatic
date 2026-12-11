@@ -512,16 +512,21 @@ same npm package, named for the four servers it gives.
 
 `kubernetes-azure` syncs no files: it installs the AKS toolchain at exact pins, the same on macOS and
 Linux (x64/ARM64), without a package manager or sudo: kubectl 1.37.4 (dl.k8s.io), helm 4.3.3
-(get.helm.sh) and kubelogin 0.2.22 from their official darwin-arm64/x64 and linux-amd64/arm64
-artifacts (SHA-256 verified, under `~/.local/share/<tool>/<version>`, linked from `~/.local/bin`), and
+(get.helm.sh), kubelogin 0.2.22, k9s 0.60.0 (the cluster TUI), stern 1.35.0 (multi-pod log tailing)
+and the Argo CD CLI `argocd` 3.6.6 from their official darwin-arm64/x64 and linux-amd64/arm64
+artifacts (SHA-256 verified against each release's checksums file, under
+`~/.local/share/<tool>/<version>`, linked from `~/.local/bin`), and
 azure-cli 2.94.1 as a uv tool (`uv tool install azure-cli==2.94.1`) on Python 3.13 resolved with
 `--exclude-newer 2026-12-09T00:00:00Z`. Only those managed copies satisfy the pins, and
 `~/.local/bin` must come first on `PATH`. Other copies are neither used nor removed, even at the same
-version: Homebrew's `kubernetes-cli`, `helm` and `azure-cli` (and Docker Desktop's kubectl) on macOS,
+version: Homebrew's `kubernetes-cli`, `helm`, `k9s`, `stern`, `argocd` and `azure-cli` (and Docker Desktop's kubectl) on macOS,
 distro packages on Linux (Manjaro's `helm`, the AUR `kubelogin`, `kubectl`, `azure-cli`; no pacman,
 AUR, apt or sudo) stay shadowed by `~/.local/bin`, and doctor lists them under "Pinned versions"; an
 unmanaged `~/.local/bin/kubelogin` moves to the bootstrap backup. Homebrew or distro upgrades of those
 packages no longer change what runs.
+A Homebrew `k9s` already on the machine keeps working where `~/.local/bin` is not first on `PATH`, and is
+listed by doctor as shadowed; `brew uninstall k9s` once the pinned one is in use. k9s, stern and argocd write
+no config here: k9s skins and `~/.config/argocd` contexts stay user-owned, and `argocd login` is yours to run.
 kubelogin 0.2.22 is Azure/kubelogin (the AKS credential plugin; its
 `--login azurecli` uses az), never int128's OIDC plugin of the same name.
 The az extension log-analytics 1.0.0b3 (for `az monitor log-analytics

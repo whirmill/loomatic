@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hermetic regressions for the opt-in kubernetes-azure component.
 
-kubectl, helm and kubelogin are pinned archive-release artifacts and azure-cli a
+kubectl, helm, kubelogin, k9s, stern and argocd are pinned archive-release artifacts and azure-cli a
 pinned uv tool; each is satisfied only by its bootstrap-managed copy behind
 ~/.local/bin. Downloads and uv are faked; every home is temporary.
 """
@@ -24,18 +24,25 @@ from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 
 ROOT = Path(__file__).resolve().parents[1]
-PINS = {"kubectl": "1.37.4", "helm": "4.3.3", "kubelogin": "0.2.22", "azure-cli": "2.94.1"}
+PINS = {"kubectl": "1.37.4", "helm": "4.3.3", "kubelogin": "0.2.22", "k9s": "0.60.0", "stern": "1.35.0",
+        "argocd": "3.6.6", "azure-cli": "2.94.1"}
+ARCHIVES = ("kubectl", "helm", "kubelogin", "k9s", "stern", "argocd")
 PLATFORMS = {"darwin-arm64": ("darwin", "arm64"), "darwin-x64": ("darwin", "x86_64"),
              "linux-x64": ("linux", "x86_64"), "linux-arm64": ("linux", "aarch64")}
-# Real `--version` output of the 1.37.4/4.3.3/0.2.22/2.94.1 artifacts (darwin-arm64).
+# Real version output of the pinned artifacts (darwin-arm64).
 OUTPUTS = {
     "kubectl": "Client Version: v{v}\nKustomize Version: v5.8.1\n",
     "helm": "v{v}+gcd79a89\n",
     "kubelogin": "kubelogin version \ngit hash: v{v}/f341e3167eb2c077fd95f73b3c454236262299ce\n"
                  "Go version: go1.26.10\nBuild time: 2026-10-24T04:18:44Z\nPlatform: darwin/arm64\n",
+    "k9s": "Version              v{v}\nCommit               04f008ac9822ce10cac1483a45e372ae75a6208d\n"
+           "Date                 2026-12-06T17:14:25Z\n",
+    "stern": "version: {v}\ncommit: 37fcd4cfc29f61dcd1cdfdb68de8a75e8b33c5fe\nbuilt at: 2026-10-22T13:52:12Z\n",
+    "argocd": "argocd: v{v}+3d73af9\n",
     "azure-cli": '{{\n  "azure-cli": "{v}",\n  "azure-cli-core": "{v}",\n  "azure-cli-telemetry": "1.1.0",\n  "extensions": {{}}\n}}\n',
 }
-COMMANDS = {"kubectl": "kubectl", "helm": "helm", "kubelogin": "kubelogin", "azure-cli": "az"}
+COMMANDS = {"kubectl": "kubectl", "helm": "helm", "kubelogin": "kubelogin", "k9s": "k9s", "stern": "stern",
+            "argocd": "argocd", "azure-cli": "az"}
 # az extensions the component pins on top of the toolchain (exact, pre-release allowed).
 EXTENSIONS = {"az-log-analytics": ("log-analytics", "1.0.0b3")}
 COMPONENT = [*PINS, *EXTENSIONS]
@@ -56,21 +63,22 @@ def script(name: str, version: str) -> bytes:
 
 
 def artifact(name: str, platform: str, version: str) -> bytes:
-    """The release artifact layout: raw kubectl, helm tarball, kubelogin zip."""
+    """The release artifact layout the manifest names: a raw binary (kubectl, argocd), a zip (kubelogin) or a
+    tarball (helm, k9s, stern) holding the binary at its binary path."""
     data = script(name, version)
-    if name == "kubectl":
+    installer = manifest()["dependencies"][name]["installers"]["default"]
+    if installer.get("raw_binary"):
         return data
-    os_name, arch = platform.split("-")
-    arch = {"x64": "amd64"}.get(arch, arch)
+    member = installer.get("binary_path") or installer["binary_paths"][platform]
     buffer = io.BytesIO()
-    if name == "helm":
+    if installer["urls"][platform].endswith(".zip"):
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr(member, data)
+    else:
         with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-            info = tarfile.TarInfo(f"{os_name}-{arch}/helm")
+            info = tarfile.TarInfo(member)
             info.size, info.mode = len(data), 0o755
             archive.addfile(info, io.BytesIO(data))
-    else:
-        with zipfile.ZipFile(buffer, "w") as archive:
-            archive.writestr(f"bin/{os_name}_{arch}/kubelogin", data)
     return buffer.getvalue()
 
 
@@ -113,6 +121,10 @@ class KubernetesAzureBootstrapTests(unittest.TestCase):
         kubelogin = data["dependencies"]["kubelogin"]["installers"]["default"]["urls"]
         ensure(all(url.startswith("https://github.com/Azure/kubelogin/releases/download/v0.2.22/") for url in kubelogin.values()),
                "kubelogin must come from Azure/kubelogin")
+        for name, repo in (("k9s", "derailed/k9s"), ("stern", "stern/stern"), ("argocd", "argoproj/argo-cd")):
+            urls = data["dependencies"][name]["installers"]["default"]["urls"].values()
+            ensure(all(url.startswith(f"https://github.com/{repo}/releases/download/v{PINS[name]}/") for url in urls),
+                   f"{name} must come from {repo}'s v{PINS[name]} release")
 
     def test_version_probes_are_exact(self) -> None:
         data = manifest()
@@ -136,7 +148,7 @@ class KubernetesAzureBootstrapTests(unittest.TestCase):
 
     def test_archive_pins_replace_unmanaged_copies(self) -> None:
         data = manifest()
-        for name in ("kubectl", "helm", "kubelogin"):
+        for name in ARCHIVES:
             installer = data["dependencies"][name]["installers"]["default"]
             command = COMMANDS[name]
             for platform, (os_key, machine) in PLATFORMS.items():
@@ -321,6 +333,9 @@ class KubernetesAzureBootstrapTests(unittest.TestCase):
             lambda d: d["dependencies"]["azure-cli"]["installers"]["default"].__setitem__("exclude_newer", "2026-09-02"),
             lambda d: d["dependencies"]["helm"]["installers"].__setitem__("brew", {"method": "package", "package": "helm"}),
             lambda d: d["dependencies"]["kubectl"].pop("pinned_version"),
+            lambda d: d["dependencies"]["k9s"]["installers"].__setitem__("brew", {"method": "package", "package": "k9s"}),
+            lambda d: d["dependencies"]["stern"]["installers"]["default"].__setitem__("version", "1.34.0"),
+            lambda d: d["dependencies"]["argocd"]["installers"]["default"]["sha256"].popitem(),
             lambda d: d["dependencies"]["kubelogin"]["installers"]["default"]["urls"].__setitem__(
                 "linux-x64", "https://github.com/Azure/kubelogin/releases/latest/download/kubelogin-linux-amd64.zip"),
             lambda d: d["components"]["kubernetes-azure"].__setitem__("dependencies", ["kubectl", "kubectx"]),

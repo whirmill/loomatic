@@ -14,7 +14,7 @@ default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", 
 agent-shell = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
 agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
 # The kubernetes-azure component's pinned toolchain (doctor --dependencies kubernetes-azure).
-kubernetes-azure = ["kubectl", "helm", "kubelogin", "azure-cli", "az-log-analytics"]
+kubernetes-azure = ["kubectl", "helm", "kubelogin", "k9s", "stern", "argocd", "azure-cli", "az-log-analytics"]
 base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr"]
 nvim = ["curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd"]
 lsp = ["lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua"]
@@ -766,13 +766,13 @@ linux-arm64 = "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-aar
 kind = "dependencies"
 group = "cloud"
 label = "Kubernetes on Azure (AKS)"
-description = "Opt-in AKS toolchain at exact pins, identical on macOS and Linux: kubectl 1.37.4, helm 4.3.3, kubelogin 0.2.22 (Azure/kubelogin), azure-cli 2.94.1 and its log-analytics extension 1.0.0b3."
-dependencies = ["kubectl", "helm", "kubelogin", "azure-cli", "az-log-analytics"]
+description = "Opt-in AKS toolchain at exact pins, identical on macOS and Linux: kubectl 1.37.4, helm 4.3.3, kubelogin 0.2.22 (Azure/kubelogin), k9s 0.60.0, stern 1.35.0, argocd 3.6.6, azure-cli 2.94.1 and its log-analytics extension 1.0.0b3."
+dependencies = ["kubectl", "helm", "kubelogin", "k9s", "stern", "argocd", "azure-cli", "az-log-analytics"]
 # It syncs no files: a dependency install writes this marker, so --changed-since re-applies its pins here.
 installed_marker = "~/.local/state/loomatic/kubernetes-azure.installed"
-consequences = ["Installs only its five pinned dependencies (nothing with --skip-dependency-install); syncs no files and never logs in, touches a kubeconfig or contacts a cluster or Azure.", "kubectl, helm and Azure/kubelogin (the AKS plugin, not int128's) are SHA-256-verified official releases under ~/.local/share/<tool>/<version>; azure-cli is a uv tool at 2.94.1; all are linked from ~/.local/bin, with no package manager or sudo.", "A pin is satisfied only by the managed copy: other PATH copies stay installed and shadowed (bootstrap doctor lists them); a different ~/.local/bin/<command> moves to the bootstrap backup."]
-targets = ["~/.local/bin/kubectl", "~/.local/bin/helm", "~/.local/bin/kubelogin", "~/.local/bin/az", "~/.local/share/kubectl", "~/.local/share/helm", "~/.local/share/kubelogin", "~/.local/share/uv/tools/azure-cli"]
-backup_targets = ["~/.local/bin/kubectl", "~/.local/bin/helm", "~/.local/bin/kubelogin", "~/.local/bin/az"]
+consequences = ["Installs only its eight pinned dependencies (nothing with --skip-dependency-install); syncs no files and never logs in, touches a kubeconfig or contacts a cluster or Azure.", "kubectl, helm, Azure/kubelogin (the AKS plugin, not int128's), k9s, stern and argocd are SHA-256-verified official releases under ~/.local/share/<tool>/<version>; azure-cli is a uv tool at 2.94.1; all are linked from ~/.local/bin, with no package manager or sudo.", "A pin is satisfied only by the managed copy: other PATH copies stay installed and shadowed (bootstrap doctor lists them); a different ~/.local/bin/<command> moves to the bootstrap backup."]
+targets = ["~/.local/bin/kubectl", "~/.local/bin/helm", "~/.local/bin/kubelogin", "~/.local/bin/k9s", "~/.local/bin/stern", "~/.local/bin/argocd", "~/.local/bin/az", "~/.local/share/kubectl", "~/.local/share/helm", "~/.local/share/kubelogin", "~/.local/share/k9s", "~/.local/share/stern", "~/.local/share/argocd", "~/.local/share/uv/tools/azure-cli"]
+backup_targets = ["~/.local/bin/kubectl", "~/.local/bin/helm", "~/.local/bin/kubelogin", "~/.local/bin/k9s", "~/.local/bin/stern", "~/.local/bin/argocd", "~/.local/bin/az"]
 
 [dependencies.kubectl]
 group = "cloud"
@@ -874,6 +874,97 @@ linux-arm64 = "https://github.com/Azure/kubelogin/releases/download/v0.2.22/kube
 "https://github.com/Azure/kubelogin/releases/download/v0.2.22/kubelogin-darwin-amd64.zip" = "6f4a17811e5d5815bb005daae5dabce3d016c2caac84a097f1db4263344f113e"
 "https://github.com/Azure/kubelogin/releases/download/v0.2.22/kubelogin-linux-amd64.zip" = "716cbcb1880bca8f0e976b8917d06fcfe04de2c1e737eaaabbb26e2782330119"
 "https://github.com/Azure/kubelogin/releases/download/v0.2.22/kubelogin-linux-arm64.zip" = "306a31d80af443d06fb71e04d2feaf65a6c9cf2e7e806e87b895b77fe2093ea6"
+
+[dependencies.k9s]
+group = "cloud"
+label = "k9s"
+description = "k9s, the Kubernetes terminal UI, pinned for the kubernetes-azure component."
+detect_commands = ["k9s"]
+version_command = ["k9s", "version", "--short"]
+version_regex = '(?m)^Version\s+v([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.60.0"
+managed_only = true
+consequences = ["Exactly k9s 0.60.0 from its GitHub release (SHA-256 as in the release's checksums.sha256) under ~/.local/share/k9s/0.60.0, linked from ~/.local/bin/k9s; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/k9s moves to the bootstrap backup. A Homebrew k9s keeps working but no longer runs from a shell where ~/.local/bin comes first.", "Never writes a k9s config or skin, and reads only the kubeconfig kubectl uses."]
+
+[dependencies.k9s.installers.default]
+method = "archive-release"
+name = "k9s"
+version = "0.60.0"
+command = "k9s"
+binary_path = "k9s"
+
+[dependencies.k9s.installers.default.urls]
+darwin-arm64 = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_amd64.tar.gz"
+linux-x64 = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_amd64.tar.gz"
+linux-arm64 = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_arm64.tar.gz"
+
+[dependencies.k9s.installers.default.sha256]
+"https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_arm64.tar.gz" = "5a4c07e8c3192791ff0a84b1a61741ae3991830bf01b5d4753d0427af147a3ed"
+"https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_amd64.tar.gz" = "2bce2cb1104d65a6d20ad96c336183b2d4f5f94664c751f5f95d946f650f4140"
+"https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_amd64.tar.gz" = "5a85507b091a02d5891c90c2265d94f3ceb87b37bd9104f463fb919e7d71c53d"
+"https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_arm64.tar.gz" = "02f77292730706f30448a7ed30024558505b889a8d04d0a33fbb89ee9a1d3acc"
+
+[dependencies.stern]
+group = "cloud"
+label = "stern"
+description = "stern, multi-pod and multi-container Kubernetes log tailing, pinned for the kubernetes-azure component."
+detect_commands = ["stern"]
+version_command = ["stern", "--version"]
+version_regex = '(?m)^version: ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "1.35.0"
+managed_only = true
+consequences = ["Exactly stern 1.35.0 from its GitHub release (SHA-256 as in the release's checksums.txt) under ~/.local/share/stern/1.35.0, linked from ~/.local/bin/stern; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/stern moves to the bootstrap backup."]
+
+[dependencies.stern.installers.default]
+method = "archive-release"
+name = "stern"
+version = "1.35.0"
+command = "stern"
+binary_path = "stern"
+
+[dependencies.stern.installers.default.urls]
+darwin-arm64 = "https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_darwin_amd64.tar.gz"
+linux-x64 = "https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_linux_amd64.tar.gz"
+linux-arm64 = "https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_linux_arm64.tar.gz"
+
+[dependencies.stern.installers.default.sha256]
+"https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_darwin_arm64.tar.gz" = "951ba00a33ea09b9e64c8ab7b71443b9be4d65f6f6c91b184fbec6d684d9dd0a"
+"https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_darwin_amd64.tar.gz" = "6a0b9d99a73a70326fc30079d1b70f03c9593f1b1d441c64a93907e79baec815"
+"https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_linux_amd64.tar.gz" = "03729b01a8fcfab25f6ea53389bd38bc37400ff86d90cd2dcda541f248cf843e"
+"https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_linux_arm64.tar.gz" = "b12f5e2ee0d01f6f21e0759cced0be2d8df9cd4e93e6a3cf11393170ae0f43cf"
+
+[dependencies.argocd]
+group = "cloud"
+label = "Argo CD CLI"
+description = "Argo CD CLI (argocd), pinned for the kubernetes-azure component."
+detect_commands = ["argocd"]
+version_command = ["argocd", "version", "--client", "--short"]
+version_regex = '(?m)^argocd: v([0-9]+\.[0-9]+\.[0-9]+)(?:\+\S*)?\s*$'
+pinned_version = "3.6.6"
+managed_only = true
+consequences = ["Exactly argocd 3.6.6 from its GitHub release (SHA-256 as in the release's cli_checksums.txt) under ~/.local/share/argocd/3.6.6, linked from ~/.local/bin/argocd; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/argocd moves to the bootstrap backup.", "Never logs in: argocd login, ~/.config/argocd and its contexts stay user-owned."]
+
+[dependencies.argocd.installers.default]
+method = "archive-release"
+raw_binary = true
+name = "argocd"
+version = "3.6.6"
+command = "argocd"
+binary_path = "argocd"
+
+[dependencies.argocd.installers.default.urls]
+darwin-arm64 = "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-darwin-arm64"
+darwin-x64 = "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-darwin-amd64"
+linux-x64 = "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-linux-amd64"
+linux-arm64 = "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-linux-arm64"
+
+[dependencies.argocd.installers.default.sha256]
+"https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-darwin-arm64" = "b13b5c39a353e522c5d4390cbba6808b4b383c3043b411d7143fe100a2840817"
+"https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-darwin-amd64" = "3d9a97c2ffba4b9064b83811295eee35aa4a2fc80249eb7bf36f61e69dc4c500"
+"https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-linux-amd64" = "7d501846c7fadf6e2cd3d077fb522f5464f9000b795c0530a154ed080dba8a51"
+"https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-linux-arm64" = "00f13d0d5d84b8c9652613573027a19f9034dc6a8fc98c8113df3d4919de7027"
 
 [dependencies.azure-cli]
 group = "cloud"
