@@ -74,23 +74,29 @@ try {
   assert.equal(lane.name, 'Qwen4 35B-A3B Heretic abliterated (BF16→FP8) (Vast) lane 256k');
   assert.equal(lane.baseUrl, qwen4Fp8.baseUrl);
   assert.equal(lane.maxTokens, qwen4Fp8.maxTokens);
-  // Fake launcher and tmux record arguments; tmux never runs the job.
+  // Fake launcher, mux and mux-job record arguments; mux-job never runs the job (its state file says how it is).
   const calls = path.join(home, 'fake-calls.jsonl');
-  const active = path.join(home, 'fake-tmux-active');
-  for (const binary of ['vast-llm', 'tmux']) {
+  const jobState = path.join(home, 'fake-mux-job-state');
+  const fakes = {
+    'vast-llm': `console.log('[vast-llm] fake ' + args.join(' '));\n`,
+    mux: `console.log(JSON.stringify({backend: 'rex'}));\n`,
+    'mux-job': `const p=${JSON.stringify(jobState)}; if(args[0]==='run') fs.writeFileSync(p, 'running'); ` +
+      `if(args[0]==='stop') fs.writeFileSync(p, 'stopped'); ` +
+      `if(args[0]==='status') { if(!fs.existsSync(p)) {console.error('mux-job status: no job named ' + args[1]); process.exit(1);} ` +
+      `console.log(JSON.stringify({jobs: [{name: args[1], state: fs.readFileSync(p, 'utf8')}]})); }\n`,
+  };
+  for (const [binary, body] of Object.entries(fakes)) {
     fs.writeFileSync(path.join(home, '.local/bin', binary), `#!${process.execPath}\n` +
       `const fs = require('node:fs'); const args = process.argv.slice(2);\n` +
-      `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify([${JSON.stringify(binary)}, ...args]) + '\\n');\n` +
-      (binary === 'tmux'
-        ? `const p=${JSON.stringify(active)}; if(args.includes('new-session')) fs.writeFileSync(p, 'active'); if(args.includes('kill-session')) fs.rmSync(p,{force:true}); if(args.includes('has-session') && !fs.existsSync(p)) {console.error('no server running'); process.exit(1);}\n`
-        : `console.log('[vast-llm] fake ' + args.join(' '));\n`), {mode: 0o755});
+      `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify([${JSON.stringify(binary)}, ...args]) + '\\n');\n` + body, {mode: 0o755});
   }
+  const runs = () => recorded().filter(call => call[0] === 'mux-job' && call[1] === 'run');
   const recorded = () => fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
   const jiti = createJiti(import.meta.url, {moduleCache: false, fsCache: false});
   // The installed copy, as Pi loads it: the component also installs the shared runner its index.ts imports.
   const installed = path.join(process.env.PI_CODING_AGENT_DIR, 'packages');
-  assert.deepEqual(fs.readFileSync(path.join(installed, 'pi-gpu-common/tmux-job.ts')),
-    fs.readFileSync(path.join(repo, 'pi/.pi/agent/packages/pi-gpu-common/tmux-job.ts')));
+  assert.deepEqual(fs.readFileSync(path.join(installed, 'pi-gpu-common/gpu-job.ts')),
+    fs.readFileSync(path.join(repo, 'pi/.pi/agent/packages/pi-gpu-common/gpu-job.ts')));
   const {default: extension, completions} = await jiti.import(path.join(installed, 'pi-vast/index.ts'));
   const switched = [];
   extension({on: (event, handler) => hooks.set(event, handler),
@@ -107,7 +113,7 @@ try {
   await hooks.get('session_start')({}, ctx);
   assert.deepEqual(widgets, [], 'idle startup must not display a job widget');
   const command = args => commands.get('vast').handler(args, ctx);
-  // Declined confirmations and invalid arguments never reach the launcher or tmux.
+  // Declined confirmations and invalid arguments never reach the launcher or mux-job.
   for (const args of ['up glm-abl-4xrtx6000d 55075786 3', 'extend 2', 'down', 'up nope 1 3', 'up glm-abl-4xrtx6000d abc 3',
     'up glm-abl-4xrtx6000d 1 100', 'up glm-abl-4xrtx6000d 1', 'extend', 'offers nope', 'offers nope --fast',
     'offers glm-abl-4xrtx6000d deepseek-abl-8x3090', 'bench /nonexistent/prompt.txt', 'unknown', 'status extra'])
@@ -122,23 +128,30 @@ try {
   await command('offers --fast');
   assert.deepEqual(recorded(), [['vast-llm', 'status'], ['vast-llm', 'offers', 'glm-abl-4xrtx6000d'], ['vast-llm', 'profiles'],
     ['vast-llm', 'offers', 'glm-abl-4xrtx6000d', '--by', 'time'], ['vast-llm', 'offers', '--by', 'time']]);
-  // A confirmed rental runs in its own tmux server with the explicit deadline and --yes.
+  // A confirmed rental runs as the mux-job vast-llm (backend pinned) with the explicit deadline and --yes.
   ctx.ui.confirm = async () => true;
   await command('up glm-abl-4xrtx6000d 55075786 3');
   const jobPath = path.join(home, '.local/state/vast-llm/job.json');
   const info = JSON.parse(fs.readFileSync(jobPath, 'utf8'));
-  assert.match(info.session, /^vast-llm-\d+-\d+$/);
+  assert.match(info.run, /^vast-llm-\d+-\d+$/);
+  assert.deepEqual([info.job, info.backend], ['vast-llm', 'rex']);
   assert.equal(info.served, 'glm-5.3-flash-abl');
   assert.ok(completions('up huihui-nvfp4-1m').some(item => item.value === 'up huihui-nvfp4-1m-1xa100-80'));
-  const start = recorded().find(call => call[0] === 'tmux' && call.includes('new-session'));
-  assert.deepEqual(start.slice(1, 5), ['-L', info.session, '-f', '/dev/null']);
-  assert.match(start.at(-1), /'up' 'glm-abl-4xrtx6000d' '55075786' '--hours' '3' '--yes'/);
+  const start = runs()[0];
+  assert.deepEqual(start.slice(1, 3), ['run', 'vast-llm']);
+  assert.deepEqual(start.slice(start.indexOf('--') + 1, start.indexOf('--') + 3), ['env', '-i']);
+  assert.deepEqual(start.slice(-7), [path.join(home, '.local/bin/vast-llm'), 'up', 'glm-abl-4xrtx6000d', '55075786', '--hours', '3', '--yes']);
+  // The job's environment snapshot waits for the job (this fake never runs it): private, in a private directory.
+  const snapshot = path.join(home, '.local/state/vast-llm/env', info.run);
+  assert.ok(start.includes(snapshot));
+  assert.equal(fs.statSync(snapshot).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.dirname(snapshot)).mode & 0o777, 0o700);
   assert.ok(widgets.some(([key, lines]) => key === 'vast' && lines?.[0] === 'vast up glm-abl-4xrtx6000d 55075786 --hours 3 --yes'));
   await command('up glm-abl-4xrtx6000d 55075786 3'); // no second job over an active one
-  assert.equal(recorded().filter(call => call[0] === 'tmux' && call.includes('new-session')).length, 1);
+  assert.equal(runs().length, 1);
   // Success: the job ends with exit 0 and Pi switches to the served model.
   fs.writeFileSync(path.join(home, '.local/state/vast-llm/job.log'), '[vast-llm] ready\n[vast-llm] exit 0\n');
-  fs.rmSync(active);
+  fs.writeFileSync(jobState, 'done');
   await wait(() => !fs.existsSync(jobPath), 'finished job is cleared');
   await wait(() => switched.length === 1, 'switches to the served model');
   assert.deepEqual(switched, ['vast/glm-5.3-flash-abl']);
@@ -148,7 +161,8 @@ try {
   await command('down'); // stops the running job first, then destroys
   const tail = recorded().slice(-4);
   assert.ok(recorded().some(call => call.join(' ') === 'vast-llm extend 2 --yes'));
-  assert.ok(tail.some(call => call[0] === 'tmux' && call.includes('kill-session')));
+  assert.ok(tail.some(call => call.join(' ') === 'mux-job stop vast-llm'));
+  assert.deepEqual(fs.readdirSync(path.join(home, '.local/state/vast-llm/env')), [], 'stop removes the unused snapshot');
   assert.deepEqual(tail.at(-1), ['vast-llm', 'down', '--yes']);
   assert.equal(fs.existsSync(jobPath), false);
   assert.deepEqual(widgets.at(-1), ['vast', undefined]);
@@ -162,11 +176,11 @@ try {
   fs.writeFileSync(prompt, 'long prompt');
   ctx.cwd = home;
   await command('bench prompt.txt');
-  const bench = recorded().filter(call => call[0] === 'tmux' && call.includes('new-session')).at(-1);
-  assert.match(bench.at(-1), new RegExp(`'bench' '--prefill' '${prompt.replaceAll('/', '\\/')}'`));
+  const bench = runs().at(-1);
+  assert.deepEqual(bench.slice(-3), ['bench', '--prefill', prompt]);
   assert.equal(JSON.parse(fs.readFileSync(jobPath, 'utf8')).served, undefined);
   fs.writeFileSync(path.join(home, '.local/state/vast-llm/job.log'), 'reasoning  PASS\nall tests passed; report: x.json\n[vast-llm] exit 0\n');
-  fs.rmSync(active);
+  fs.writeFileSync(jobState, 'done');
   await wait(() => !fs.existsSync(jobPath), 'finished bench is cleared');
   assert.deepEqual(notices.at(-1), ['reasoning  PASS\nall tests passed; report: x.json', 'info']);
   assert.equal(switched.length, 1, 'a bench never switches the model');

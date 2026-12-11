@@ -1081,8 +1081,8 @@ class ComponentTests(unittest.TestCase):
             self.assertEqual((agent / "packages/pi-azure" / name).read_bytes(),
                              (REPO / "pi/.pi/agent/packages/pi-azure" / name).read_bytes())
         # The shared runner its index.ts imports comes with the kit (scripts/test_pi_gpu_common.py loads it).
-        self.assertEqual((agent / "packages/pi-gpu-common/tmux-job.ts").read_bytes(),
-                         (REPO / "pi/.pi/agent/packages/pi-gpu-common/tmux-job.ts").read_bytes())
+        self.assertEqual((agent / "packages/pi-gpu-common/gpu-job.ts").read_bytes(),
+                         (REPO / "pi/.pi/agent/packages/pi-gpu-common/gpu-job.ts").read_bytes())
         settings = json.loads((agent / "settings.json").read_text())
         self.assertIn("./packages/pi-azure", settings["packages"])
         models = json.loads((agent / "models.json").read_text())["providers"]
@@ -1125,16 +1125,26 @@ class ComponentTests(unittest.TestCase):
 
 
 PI_AZURE_INDEX = REPO / "pi/.pi/agent/packages/pi-azure/index.ts"
-FAKE_TMUX = r"""#!/usr/bin/env bash
-case " $* " in
-  *" new-session "*) for last in "$@"; do :; done; bash -c "$last"; exit 0 ;;
-  *" has-session "*) echo "no server running on fake socket" >&2; exit 1 ;;
-  *) exit 0 ;;
+# mux backend --json answers rex; mux-job's `run` runs the job in the foreground (as the real one, from its own
+# environment: the job sees only what the runner's allowlist passes), `status` answers from the recorded state.
+FAKE_MUX = r"""#!/usr/bin/env bash
+echo '{"backend": "rex"}'
+"""
+FAKE_MUX_JOB = r"""#!/usr/bin/env bash
+dir=${FAKE_MUX_DIR:?}; mkdir -p "$dir"
+action=$1 name=$2; shift 2
+case "$action" in
+  run) while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done; shift
+       "$@" >"$dir/$name.out" 2>&1; echo done >"$dir/$name.state" ;;
+  status) [ -f "$dir/$name.state" ] || { echo "mux-job status: no job named $name" >&2; exit 1; }
+          printf '{"jobs": [{"name": "%s", "state": "%s"}]}\n' "$name" "$(cat "$dir/$name.state")" ;;
+  stop) [ -f "$dir/$name.state" ] || { echo "$name: no such job"; exit 1; }; echo stopped >"$dir/$name.state" ;;
 esac
 """
 FAKE_LAUNCHER = r"""#!/usr/bin/env bash
-echo "fake azure-llm $*" >> "$FAKE_LOG"
-exit "${FAKE_AZURE_RC:-0}"
+# Its knobs are AZURE_LLM_* so that they reach a job (the runner passes the kit's prefix, not FAKE_*).
+echo "fake azure-llm $*" >> "$AZURE_LLM_FAKE_LOG"
+exit "${AZURE_LLM_FAKE_RC:-0}"
 """
 PI_AZURE_DRIVER = r"""
 import { pathToFileURL } from "node:url";
@@ -1178,7 +1188,8 @@ class AzurePiExtensionTests(unittest.TestCase):
         self.fakes = self.root / "fakes"
         for path in (self.home / ".local/bin", self.fakes):
             path.mkdir(parents=True)
-        for path, body in ((self.home / ".local/bin/azure-llm", FAKE_LAUNCHER), (self.fakes / "tmux", FAKE_TMUX)):
+        for path, body in ((self.home / ".local/bin/azure-llm", FAKE_LAUNCHER), (self.fakes / "mux", FAKE_MUX),
+                           (self.fakes / "mux-job", FAKE_MUX_JOB)):
             path.write_text(body)
             path.chmod(0o755)
         self.calls = self.root / "calls.log"
@@ -1188,7 +1199,8 @@ class AzurePiExtensionTests(unittest.TestCase):
     def run_extension(self, command: str, *, rc: str = "0") -> dict:
         env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.fakes}:{os.environ['PATH']}",
                "AZURE_LLM_PROFILES": str(KIT / "profiles.json"), "AZURE_LLM_VAST_PROFILES": str(REPO / "vast-llm/profiles.json"),
-               "FAKE_AZURE_RC": rc, "FAKE_LOG": str(self.calls)}
+               "AZURE_LLM_FAKE_RC": rc, "AZURE_LLM_FAKE_LOG": str(self.calls),
+               "FAKE_MUX_DIR": str(self.root / "mux")}
         result = subprocess.run(["node", str(self.driver), str(PI_AZURE_INDEX), command], env=env,
                                 text=True, capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
@@ -1213,7 +1225,7 @@ class AzurePiExtensionTests(unittest.TestCase):
         out = self.run_extension("down")
         self.assertEqual(self.calls.read_text().strip(), "fake azure-llm down --yes")
         log = (self.home / ".local/state/azure-llm/job.log").read_text()
-        self.assertIn("[azure-llm] exit 0", log)  # ran under the job wrapper (tmux), not a timed execFile
+        self.assertIn("[azure-llm] exit 0", log)  # ran under the job wrapper (mux-job), not a timed execFile
         self.assertEqual([item["level"] for item in out["notices"]], ["info"])
         out = self.run_extension("down", rc="1")
         self.assertEqual([item["level"] for item in out["notices"]], ["warning"])

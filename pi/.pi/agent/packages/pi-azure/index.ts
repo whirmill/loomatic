@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { complete, HOME, runTail, summary, text, tmuxJob } from "../pi-gpu-common/tmux-job.ts";
+import { complete, gpuJob, HOME, runTail, summary, text } from "../pi-gpu-common/gpu-job.ts";
 
 const CLI = `${HOME}/.local/bin/azure-llm`;
 const KIT = `${HOME}/.local/share/azure-llm`;
@@ -10,9 +10,12 @@ const STATE = `${HOME}/.local/state/azure-llm`;
 const SUBS = ["status", "offers", "quota", "up", "prepare", "down", "extend", "idle", "bench", "log", "server", "tunnel", "allow-ip", "profiles"];
 const USAGE = "Usage: /azure [status | offers [profile] | quota [profile] | up <profile> <hours> [--on-demand] [--size <size>] | prepare | down | extend <hours> | idle <minutes> | bench [file...] | log | server | tunnel | allow-ip | profiles]";
 type Profile = { vast_profile: string; vm_sizes: string[] };
-const jobs = tmuxJob({
+const jobs = gpuJob({
 	name: "azure", cli: CLI, marker: "azure-llm", state: STATE, log: `${STATE}/job.log`, job: `${STATE}/job.json`,
-	prefix: "azure-llm", session: /^azure-llm-\d+-\d+$/, busy: "Job running: /azure log or /azure down",
+	muxName: "azure-llm", prefix: "azure-llm", run: /^azure-llm-\d+-\d+$/,
+	// The launcher's knobs and az's own config directory (its login store): no credential in the environment.
+	envNames: ["AZURE_CONFIG_DIR"], envPrefixes: ["AZURE_LLM_"],
+	busy: "Job running: /azure log or /azure down",
 	notice: (info, ok, log) => info.command === "bench" || info.command === "down"
 		// The bench rents nothing: its summary (or its error) is the notice; the JSON report is saved. down's
 		// last lines say whether the group is gone and nothing is left, or what may still bill.

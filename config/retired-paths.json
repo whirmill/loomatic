@@ -68,7 +68,8 @@
       "README.md": "2f6b1d2e340e9fa8cc0570b21986ec3464b4aec297ff0da01af538e85749edab",
       "index.ts": "bfd69ab3fcf16cc887a35111c123c12feab99913db9593f4372e9dc1a621a7fc",
       "package.json": "210004c872c55ebcae302fdd0e81b9711d414706d9fddd14e78407f83e640fb8"
-    }
+    },
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
   },
   "ssh": {
     "~/.ssh/config.macos": [
@@ -207,5 +208,15 @@
       "test_installer.sh": "42829fb6eaf95730b51daa8e07fd85ca969295032e429fda519668d2f1881ff4",
       "test_installer_all.sh": "6322c396c3c6db82aaf5d3d4c900b465d9eb2b40462b8f8c88d7ff1c016b6142"
     }
+  },
+  "vast-llm": {
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
+  },
+  "azure-llm": {
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
+  },
+  "colab-llm": {
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843",
+    "~/.local/state/loomatic/colab-qwen.installed": "1f1cec7064a3045061d560f74b3b710dc49fa256598580b184e0865f948b0396"
   }
 }

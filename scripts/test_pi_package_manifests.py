@@ -91,8 +91,8 @@ class PackageManifestTests(unittest.TestCase):
 
     def test_gpu_kits_share_one_unpackaged_dependency_free_runner(self):
         common = PACKAGES / "pi-gpu-common"
-        self.assertEqual({path.name for path in common.iterdir()}, {"tmux-job.ts"})
-        source = (common / "tmux-job.ts").read_text()
+        self.assertEqual({path.name for path in common.iterdir()}, {"gpu-job.ts"})
+        source = (common / "gpu-job.ts").read_text()
         imports = re.findall(r'^import (type )?.* from "([^"]+)";$', source, re.MULTILINE)
         # Pi loads .ts directly: Node built-ins only, plus Pi's own types (erased at load).
         self.assertEqual({name for kind, name in imports if not kind and not name.startswith("node:")}, set())
@@ -101,8 +101,8 @@ class PackageManifestTests(unittest.TestCase):
         self.assertNotIn("./packages/pi-gpu-common", package_sources(baseline))
         for kit in ("pi-azure", "pi-vast", "pi-colab"):
             index = (PACKAGES / kit / "index.ts").read_text()
-            self.assertIn('from "../pi-gpu-common/tmux-job.ts";', index, kit)
-            for moved in ("setInterval", "new-session", "has-session", "kill-session", "function active("):
+            self.assertIn('from "../pi-gpu-common/gpu-job.ts";', index, kit)
+            for moved in ("setInterval", '"mux-job"', "env -i", "MUX_BACKEND", "function active(", "tmux"):
                 self.assertNotIn(moved, index, f"{kit} duplicates the shared runner's {moved}")
         # The Pi baseline syncs the runner with the kits it serves.
         with tempfile.TemporaryDirectory() as home:

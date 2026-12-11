@@ -14,7 +14,7 @@ const sdkPath = resolvePiSdk();
 const require = createRequire(path.join(sdkPath, 'package.json'));
 const {createJiti} = await import(pathToFileURL(require.resolve('jiti')));
 const sdk = await import(pathToFileURL(path.join(sdkPath, 'dist/index.js')));
-const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'colab-qwen-ui-')));
+const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'colab-llm-ui-')));
 const previousHome = process.env.HOME;
 const previousAgent = process.env.PI_CODING_AGENT_DIR;
 const previousColab = process.env.COLAB_BIN;
@@ -32,7 +32,7 @@ try {
   process.env.COLAB_BIN = path.join(home, '.local/bin/colab');
   globalThis.fetch = () => {throw new Error('Network forbidden in Colab check');};
   execFileSync('python3', [path.join(repo, 'scripts/bootstrap.py'), 'install', '--yes',
-    '--home', home, '--packages', 'colab-qwen', '--dependencies', 'none', '--skip-dependency-install'],
+    '--home', home, '--packages', 'colab-llm', '--dependencies', 'none', '--skip-dependency-install'],
   {env: {...process.env, COLAB_LLM_PORT: '18000'}, stdio: ['ignore', 'pipe', 'pipe']});
   const {ReadOnlyAuthStorage} = await import(pathToFileURL(path.join(sdkPath, 'dist/core/auth-storage.js')));
   const runtime = await sdk.ModelRuntime.create({
@@ -49,22 +49,31 @@ try {
   assert.equal(models.length, 4);
   assert.ok(models.every(model => model.baseUrl === 'http://127.0.0.1:18000/v1'));
   assert.equal(registry.getAvailable().filter(model => model.provider === 'colab').length, 4);
-  // Fake tmux/Colab/SSH executables record arguments but never allocate or connect.
+  // Fake mux, mux-job, Colab and SSH executables record arguments (mux-job with its MUX_BACKEND) but never
+  // allocate, connect or run the job: mux-job's state file says how the job is.
   const calls = path.join(home, 'fake-calls.jsonl');
-  const active = path.join(home, 'fake-tmux-active');
-  const failKill = path.join(home, 'fake-tmux-kill-fails');
-  for (const binary of ['tmux', 'colab', 'ssh']) {
+  const jobState = path.join(home, 'fake-mux-job-state');
+  const failStop = path.join(home, 'fake-mux-job-stop-fails');
+  const fakes = {
+    mux: `console.log(JSON.stringify({backend: 'herdr'}));\n`,
+    'mux-job': `const p=${JSON.stringify(jobState)}; if(args[0]==='run') fs.writeFileSync(p, 'running'); ` +
+      `if(args[0]==='stop') { if(fs.existsSync(${JSON.stringify(failStop)})) process.exit(1); fs.writeFileSync(p, 'stopped'); } ` +
+      `if(args[0]==='status') { if(!fs.existsSync(p)) {console.error('mux-job status: no job named ' + args[1]); process.exit(1);} ` +
+      `console.log(JSON.stringify({jobs: [{name: args[1], state: fs.readFileSync(p, 'utf8')}]})); }\n`,
+    colab: 'console.log("fake stop requested");\n',
+    ssh: 'process.exit(7);\n',
+  };
+  for (const [binary, body] of Object.entries(fakes)) {
+    const name = binary === 'mux-job' ? `${binary}@\${process.env.MUX_BACKEND ?? ''}` : binary;
     fs.writeFileSync(path.join(home, '.local/bin', binary), `#!${process.execPath}\n` +
       `const fs = require('node:fs'); const args = process.argv.slice(2);\n` +
-      `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify([${JSON.stringify(binary)}, ...args]) + '\\n');\n` +
-      (binary === 'tmux' ? `const p=${JSON.stringify(active)}; if(args.includes('new-session')) fs.writeFileSync(p, 'active'); if(args.includes('kill-session')) { if(fs.existsSync(${JSON.stringify(failKill)})) process.exit(2); fs.rmSync(p,{force:true}); } if(args.includes('has-session') && !fs.existsSync(p)) {console.error('no server running'); process.exit(1);}\n` :
-        binary === 'ssh' ? 'process.exit(7);\n' : 'console.log("fake stop requested");\n'), {mode: 0o755});
+      `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify([\`${name}\`, ...args]) + '\\n');\n` + body, {mode: 0o755});
   }
   const jiti = createJiti(import.meta.url, {moduleCache: false, fsCache: false});
   // The installed copy, as Pi loads it: the component also installs the shared runner its index.ts imports.
   const installed = path.join(process.env.PI_CODING_AGENT_DIR, 'packages');
-  assert.deepEqual(fs.readFileSync(path.join(installed, 'pi-gpu-common/tmux-job.ts')),
-    fs.readFileSync(path.join(repo, 'pi/.pi/agent/packages/pi-gpu-common/tmux-job.ts')));
+  assert.deepEqual(fs.readFileSync(path.join(installed, 'pi-gpu-common/gpu-job.ts')),
+    fs.readFileSync(path.join(repo, 'pi/.pi/agent/packages/pi-gpu-common/gpu-job.ts')));
   const {default: extension, completions} = await jiti.import(path.join(installed, 'pi-colab/index.ts'));
   let switched = 0;
   extension({on: (event, handler) => hooks.set(event, handler),
@@ -80,22 +89,23 @@ try {
   await hooks.get('session_start')({}, ctx);
   assert.deepEqual(statuses, [], 'idle startup must not register a persistent footer hint');
   assert.deepEqual(widgets, [], 'idle startup must not display a job widget');
-  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-qwen')), false);
+  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-llm')), false);
   const command = args => commands.get('colab').handler(args, ctx);
   await command('up test-t4'); // declined confirmation must not spawn anything
   await command('start A100');
   await command('status');
   await command('up unknown');
   await command('unknown');
-  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-qwen')), false);
+  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-llm')), false);
   assert.equal(switched, 0);
   assert.equal(fs.existsSync(calls), false);
   ctx.ui.confirm = async () => true;
   await command('up test-t4');
-  const jobPath = path.join(home, '.local/state/colab-qwen/job-llm.json');
+  const jobPath = path.join(home, '.local/state/colab-llm/job-llm.json');
   assert.equal(fs.existsSync(jobPath), true);
   const info = JSON.parse(fs.readFileSync(jobPath, 'utf8'));
-  assert.match(info.session, /^colab-qwen-llm-\d+-\d+$/);
+  assert.match(info.run, /^colab-llm-llm-\d+-\d+$/);
+  assert.deepEqual([info.job, info.backend], ['colab-llm', 'herdr']);
   assert.ok(widgets.some(([key, lines]) => key === 'colab' && lines?.[0] === 'colab up test-t4'),
     'active jobs must still display their progress widget');
   await command('up test-t4'); // cannot launch over an existing active job
@@ -103,28 +113,30 @@ try {
   assert.equal(fs.existsSync(jobPath), false);
   assert.deepEqual(widgets.at(-1), ['colab', undefined], 'stopping must clear the job widget');
   const recorded = fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  const starts = recorded.filter(call => call[0] === 'tmux' && call.includes('new-session'));
+  const starts = recorded.filter(call => call[0].startsWith('mux-job@') && call[1] === 'run');
   assert.equal(starts.length, 1);
-  assert.deepEqual(starts[0].slice(1, 5), ['-L', info.session, '-f', '/dev/null']);
-  assert.ok(recorded.filter(call => call[0] === 'tmux').every(call => call[1] === '-L' && call[2] === info.session));
-  assert.ok(recorded.some(call => call[0] === 'tmux' && call.includes('kill-session') && call.at(-1) === `=${info.session}`));
+  assert.deepEqual(starts[0].slice(0, 3), ['mux-job@herdr', 'run', 'colab-llm']);
+  assert.deepEqual(starts[0].slice(-3), [path.join(home, '.local/bin/colab-llm'), 'up', 'test-t4']);
+  // Every later mux-job call names the job and stays on the backend it started on, the launcher's stop included.
+  assert.ok(recorded.filter(call => call[0].startsWith('mux-job')).every(call => call[0] === 'mux-job@herdr' && call[2] === 'colab-llm'));
+  assert.ok(recorded.some(call => call.join(' ') === 'mux-job@herdr stop colab-llm'));
   assert.deepEqual(recorded.filter(call => call[0] === 'colab'), [['colab', 'stop', '-s', 'llm']]);
   assert.equal(switched, 0);
   await command('up test-t4');
   const survivingJob = JSON.parse(fs.readFileSync(jobPath, 'utf8'));
-  fs.writeFileSync(failKill, 'simulate cancellation failure');
+  fs.writeFileSync(failStop, 'simulate cancellation failure');
   await command('stop');
   assert.equal(fs.existsSync(jobPath), true, 'retain the cleanup handle after failed cancellation');
-  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-qwen', `cancel-${survivingJob.session}`)), true);
+  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-llm', `cancel-${survivingJob.run}`)), true);
   assert.ok(notices.some(([message]) => message.includes('Local deletion not confirmed')));
   const failedCancelCalls = fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(failedCancelCalls.filter(call => call[0] === 'colab' && call[1] === 'stop').length, 2, 'remote stop still attempted');
-  fs.rmSync(failKill);
+  fs.rmSync(failStop);
   await command('stop');
   assert.equal(fs.existsSync(jobPath), false);
   // A stale successful job from an earlier Pi must not switch away from the current model.
   fs.writeFileSync(jobPath, JSON.stringify({...survivingJob, command: 'up', args: ['up', 'test-t4']}));
-  fs.writeFileSync(path.join(home, '.local/state/colab-qwen/job-llm.log'), '[colab-llm] exit 0\n');
+  fs.writeFileSync(path.join(home, '.local/state/colab-llm/job-llm.log'), '[colab-llm] exit 0\n');
   await hooks.get('session_start')({}, ctx);
   assert.deepEqual(statuses, [], 'reattaching a job must not restore the static footer hint');
   for (let i = 0; i < 100 && fs.existsSync(jobPath); i++) await new Promise(resolve => setTimeout(resolve, 10));

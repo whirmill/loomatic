@@ -154,11 +154,11 @@ class ChangedSinceTests(unittest.TestCase):
     def test_opt_in_components_only_where_installed(self) -> None:
         base = self.git("rev-parse", "HEAD")
         self.write("vast-llm/bin/vast-llm", "#!/bin/sh\n")
-        self.write("scripts/colab_qwen.py", "# changed\n")
+        self.write("scripts/colab_llm.py", "# changed\n")
         self.write("antigravity/.gemini/x", "x\n")
         self.write("posting/.config/posting/config.yaml", "theme: dark\n")
         self.commit("opt-in sources")
-        names = ("vast-llm", "colab-qwen", "posting", "yazi")
+        names = ("vast-llm", "colab-llm", "posting", "yazi")
         picked = self.picked(base)
         for name in names:
             self.assertNotIn(name, picked)
@@ -168,7 +168,7 @@ class ChangedSinceTests(unittest.TestCase):
         # config on first launch.
         home = self.root / "home"
         for path in (".config/posting/config.yaml", ".config/yazi/yazi.toml",
-                     ".local/share/vast-llm/x", ".local/share/colab-qwen/x"):
+                     ".local/share/vast-llm/x", ".local/share/colab-llm/x"):
             (home / path).parent.mkdir(parents=True, exist_ok=True)
             (home / path).write_text("x\n")
         picked = self.picked(base)
@@ -357,12 +357,12 @@ class ChangedSinceTests(unittest.TestCase):
         self.assertIn("claude-code", installed)
         self.assertIn("worktrunk", installed)
 
-    def test_only_the_gpu_kits_bring_tmux(self) -> None:
-        # The managed tmux profile and Ghostty are gone; the GPU kits' Pi packages still run their jobs in a
-        # private local tmux server, so they name the binary themselves instead of relying on the defaults.
+    def test_nothing_brings_tmux_any_more(self) -> None:
+        # The managed tmux profile and Ghostty are gone, and the GPU kits, tmux's last users, run their Pi jobs with
+        # mux-job (pi-gpu-common/gpu-job.ts): no component, default, alias or kit names tmux.
         retired = {"tmux", "ghostty", "ghostty-font"}
         self.assertFalse(retired & set(MANIFEST["components"]))
-        self.assertNotIn("ghostty-font", MANIFEST["dependencies"])
+        self.assertFalse(retired & set(MANIFEST["dependencies"]))
         for section in ("components", "dependencies"):
             for platform, names in MANIFEST["defaults"][section].items():
                 with self.subTest(section=section, platform=platform):
@@ -371,12 +371,12 @@ class ChangedSinceTests(unittest.TestCase):
             with self.subTest(alias=alias):
                 self.assertFalse(retired & set(names))
         app = self.app()
-        self.assertNotIn("tmux", app.used_dependencies())
-        for kit in ("colab-qwen", "vast-llm", "azure-llm"):
-            with self.subTest(kit=kit):
-                self.assertIn("tmux", app.component_dependencies([kit]))
         self.mark("vast-llm")
-        self.assertIn("tmux", self.app().used_dependencies())
+        self.assertNotIn("tmux", self.app().used_dependencies())
+        for kit in ("colab-llm", "vast-llm", "azure-llm"):
+            with self.subTest(kit=kit):
+                self.assertNotIn("tmux", app.component_dependencies([kit]))
+                self.assertNotIn("dependencies", MANIFEST["components"][kit])
 
     def test_the_record_drops_names_the_manifest_no_longer_has(self) -> None:
         record = self.root / "home/.local/state/loomatic/installed.json"
@@ -388,9 +388,9 @@ class ChangedSinceTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             app.write_install_record(components=["herdr"], dependencies=["git"], advance=False)
         written = json.loads(record.read_text())
-        # A partial install keeps every still-known opt-in (vast-llm) and dependency (tmux, chafa).
+        # A partial install keeps every still-known opt-in (vast-llm) and dependency (chafa); tmux is gone too.
         self.assertEqual((written["commit"], written["components"], written["dependencies"]),
-                         (base, ["herdr", "vast-llm", "zsh"], ["chafa", "git", "tmux"]))
+                         (base, ["herdr", "vast-llm", "zsh"], ["chafa", "git"]))
 
     def test_an_unknown_ref_fails_clearly(self) -> None:
         with self.assertRaisesRegex(Exception, "--changed-since nope"):

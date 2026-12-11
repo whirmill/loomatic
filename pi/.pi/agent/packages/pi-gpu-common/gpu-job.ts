@@ -1,0 +1,248 @@
+/**
+ * The job runner shared by the opt-in GPU kits (pi-azure, pi-vast, pi-colab): a launcher command runs as a
+ * `mux-job` (Rex or Herdr, docs/mux.md) under one fixed name per kit, its output goes to the kit's private log, a
+ * JSON record in the kit's state directory lets a later Pi reattach, and a widget follows it until the launcher's
+ * exit marker or mux-job's final state. Not a Pi package (no pi.extensions): each kit imports it by relative path.
+ * Zero npm dependencies; no network, launcher or mux call at import.
+ */
+import { execFile } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { promisify } from "node:util";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+export const exec = promisify(execFile);
+export const HOME = homedir();
+export const ENV = { ...process.env, PATH: `${HOME}/.local/bin:${process.env.PATH ?? ""}` };
+/** A kit's record: `job` is the mux-job name, `run` this run's ID, `backend` the mux backend it was started on. */
+export type Job = { run: string; job: string; backend: string; command: string; args: string[]; served?: string };
+
+export function text(path: string): string {
+	try { return readFileSync(path, "utf8").trim(); } catch { return ""; }
+}
+export const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+
+/** The subcommands for a bare prefix, else `args(prefix)`; Pi's completion items, filtered by the prefix. */
+export function complete(prefix: string, subs: string[], args: (p: string) => string[]) {
+	const p = prefix.trimStart();
+	const items = p.includes(" ") ? args(p) : subs;
+	return items.filter(item => item.startsWith(p)).map(value => ({ value, label: value }));
+}
+
+/** Runs a launcher subcommand; on failure throws its last lines (the launchers never print credentials), else `fallback`. */
+export async function runTail(cli: string, args: string[], fallback: string, timeout = 180_000): Promise<string> {
+	try {
+		const out = await exec(cli, args, { env: ENV, timeout });
+		return `${out.stdout}\n${out.stderr}`.trim();
+	} catch (error: any) {
+		const tail = `${error.stdout ?? ""}\n${error.stderr ?? ""}`.trim().split("\n").slice(-12).join("\n");
+		throw new Error(tail || fallback);
+	}
+}
+
+/** Matches the `[marker] exit <rc>` line the job's shell appends to its log (rc: a regex fragment). */
+const exitLine = (marker: string, rc: string) => new RegExp(`^\\[${marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\] exit ${rc}$`, "m");
+
+/** The log's last 12 lines without the exit marker: the summary a job such as a bench leaves. */
+export function summary(log: string, marker: string): string {
+	const exit = exitLine(marker, "\\d+");
+	return log.split("\n").filter(line => !exit.test(line)).slice(-12).join("\n");
+}
+
+/** mux-job's job name rule (mux_job.core.NAME): lowercase kebab, at most 28 characters. */
+export const JOB_NAME = /^[a-z][a-z0-9-]{0,27}$/;
+export const NO_BACKEND = "No multiplexer backend chosen: the GPU kits run their jobs with mux-job (Rex or Herdr). " +
+	"Run `mux backend set rex|herdr` on this machine (or start Pi inside Rex or Herdr); nothing was started.";
+
+/** The environment every job gets from Pi: where things are and the locale, never a credential. */
+export const COMMON_ENV = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TZ", "LANG", "LC_ALL", "XDG_CONFIG_HOME",
+	"XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "PI_CODING_AGENT_DIR"];
+export const COMMON_PREFIXES = ["LC_"];
+// Names bash itself owns: assigning them in the snapshot would fail (read-only) or mislead the shell.
+const SHELL_OWNED = new Set(["BASHOPTS", "BASH_VERSINFO", "EUID", "PPID", "SHELLOPTS", "UID", "_"]);
+
+/** The allowlisted part of `source`, plus `extra`: the only variables a job sees (it starts from `env -i`). */
+export function allowedEnv(source: NodeJS.ProcessEnv, names: string[], prefixes: string[], extra: Record<string, string> = {}) {
+	const keep = new Set([...COMMON_ENV, ...names]);
+	const all = [...COMMON_PREFIXES, ...prefixes];
+	const out: Record<string, string> = {};
+	for (const [key, value] of Object.entries(source)) {
+		if (value === undefined || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || SHELL_OWNED.has(key)) continue;
+		if (keep.has(key) || all.some(prefix => key.startsWith(prefix))) out[key] = value;
+	}
+	return { ...out, ...extra };
+}
+
+// The job's shell (`env -i PATH=... bash -c`): $1 the snapshot (sourced, then removed, whatever happens next), $2
+// the kit log, $3 the marker, then the launcher and its arguments. Nothing of the snapshot is printed; the launcher's
+// output goes to the kit log, so a process it leaves behind (the SSH proxy) holds that file, not mux-job's pipe.
+const SCRIPT = [
+	'snapshot=$1 log=$2 marker=$3; shift 3',
+	'trap \'rm -f -- "$snapshot"\' EXIT',
+	'[ -r "$snapshot" ] || { echo "[$marker] its environment snapshot is missing; not running"; exit 125; }',
+	'. "$snapshot"; rm -f -- "$snapshot"',
+	'umask 077',
+	'echo "[$marker] ${1##*/} ${2:-}: output in $log (Pi: /${0%-job} log)"',
+	'"$@" >"$log" 2>&1; rc=$?',
+	'echo "[$marker] exit $rc" >>"$log"; echo "[$marker] exit $rc"',
+	'exit "$rc"',
+].join("\n");
+
+export type JobSpec = {
+	/** The command, widget key and model provider: "azure", "vast", "colab". */
+	name: string;
+	cli: string;
+	/** The exit marker's tag: the job's shell appends `[marker] exit <rc>` to the log. */
+	marker: string;
+	state: string;
+	log: string;
+	job: string;
+	/** The mux-job name (JOB_NAME): one per kit (Colab: per session), so mux-job itself refuses a second live run. */
+	muxName: string;
+	/** A new run is `${prefix}-${pid}-${ms}`; a recorded one must match `run`. */
+	prefix: string;
+	run: RegExp;
+	/** The busy notice when a job is still running. */
+	busy: string;
+	/** The kit's own variables passed from Pi (exact names, then prefixes), on top of COMMON_ENV. */
+	envNames: string[];
+	envPrefixes: string[];
+	/** Variables set for this run (Colab's cancel file, its opt-in HF token), from Pi's environment. */
+	envExtra?: (run: string, source: NodeJS.ProcessEnv) => Record<string, string>;
+	/** The notice when the job ends; its level is info on success, else warning. */
+	notice: (info: Job, ok: boolean, log: string) => string;
+	/** The model id a successful start in this session switches to, if any. */
+	model: (info: Job) => string | undefined;
+};
+
+/** Calls mux-job (or mux) with Pi's environment, pinned to `backend` when given. */
+function mux(tool: "mux" | "mux-job", args: string[], backend?: string, timeout = 60_000) {
+	return exec(tool, args, { env: backend ? { ...ENV, MUX_BACKEND: backend } : ENV, timeout });
+}
+
+/** The backend mux-job would use here; throws NO_BACKEND when none is chosen (never a fallback). */
+export async function muxBackend(): Promise<string> {
+	let out;
+	try { out = await mux("mux", ["backend", "--json"], undefined, 15_000); }
+	catch (error: any) {
+		if (error.code === "ENOENT") throw new Error("mux is not installed: sync the Loomatic mux component (mux-job runs the GPU kits' jobs)");
+		throw new Error(`mux backend failed: ${`${error.stderr ?? ""}`.trim().split("\n").slice(-3).join(" ") || error.message}`);
+	}
+	const backend = JSON.parse(out.stdout).backend;
+	if (backend !== "rex" && backend !== "herdr") throw new Error(NO_BACKEND);
+	return backend;
+}
+
+/** One kit's job state; create it once per module so a reloaded extension stops the previous poller. */
+export function gpuJob(spec: JobSpec) {
+	if (!JOB_NAME.test(spec.muxName)) throw new Error(`invalid mux-job name ${spec.muxName}`);
+	let timer: ReturnType<typeof setInterval> | undefined;
+	let generation = 0;
+	const snapshots = `${spec.state}/env`;
+	function job(): Job | undefined {
+		try {
+			const info = JSON.parse(text(spec.job));
+			if (spec.run.test(info.run) && info.job === spec.muxName && ["rex", "herdr"].includes(info.backend)) return info;
+		} catch { /* no job */ }
+	}
+	/** True while mux-job runs the recorded job, false once it ended (or mux-job no longer has it), undefined if unknown. */
+	async function active(info: Job): Promise<boolean | undefined> {
+		try {
+			const out = await mux("mux-job", ["status", info.job, "--json"], info.backend, 30_000);
+			const state = JSON.parse(out.stdout).jobs?.[0]?.state;
+			return typeof state === "string" ? !["done", "failed", "stopped", "gone"].includes(state) : undefined;
+		} catch (error: any) {
+			return /no job named|no such job|recorded under neither/.test(`${error.stderr ?? ""}${error.stdout ?? ""}`) ? false : undefined;
+		}
+	}
+	/** The log's last lines, for `/<name> log`. */
+	const recent = (lines = 30) => text(spec.log).split("\n").slice(-lines).join("\n");
+	const snapshotOf = (run: string) => `${snapshots}/${run}`;
+
+	function attach(pi: ExtensionAPI) {
+		function clear(ctx: any) {
+			generation++;
+			if (timer) clearInterval(timer);
+			timer = undefined;
+			ctx.ui.setWidget(spec.name, undefined);
+		}
+		// Only an explicit start switches the model on success; a job reattached after a Pi restart may no longer describe the live instance.
+		function follow(ctx: any, switchOnSuccess = false) {
+			clear(ctx);
+			const currentGeneration = generation;
+			let busy = false;
+			let checked = 0;
+			const tick = async () => {
+				if (busy) return;
+				busy = true;
+				try {
+					const info = job();
+					if (!info) return clear(ctx);
+					ctx.ui.setWidget(spec.name, [`${spec.name} ${info.args.join(" ")}`, ...text(spec.log).split("\n").slice(-7)]);
+					// The marker ends a run that finished; mux-job's state (every 5 s) ends one stopped or closed by hand.
+					if (!exitLine(spec.marker, "\\d+").test(text(spec.log))) {
+						if (Date.now() - checked < 5000) return;
+						checked = Date.now();
+						if ((await active(info)) !== false) return;
+					}
+					if (currentGeneration !== generation) return;
+					clear(ctx);
+					rmSync(spec.job, { force: true });
+					const log = text(spec.log);
+					const ok = exitLine(spec.marker, "0").test(log);
+					ctx.ui.notify(spec.notice(info, ok, log), ok ? "info" : "warning");
+					const id = switchOnSuccess && ok ? spec.model(info) : undefined;
+					if (id) {
+						const model = ctx.modelRegistry.find(spec.name, id);
+						if (model) await pi.setModel(model);
+					}
+				} finally { busy = false; }
+			};
+			timer = setInterval(() => void tick(), 1500);
+			void tick();
+		}
+		async function start(args: string[], ctx: any, served?: string) {
+			const previous = job();
+			if (previous && (await active(previous)) !== false) return ctx.ui.notify(spec.busy, "warning");
+			const backend = await muxBackend();
+			mkdirSync(snapshots, { recursive: true, mode: 0o700 });
+			chmodSync(snapshots, 0o700);
+			// Earlier runs of this kit are over (checked above): their snapshots, if any survived, go now.
+			for (const name of readdirSync(snapshots)) if (name.startsWith(`${spec.prefix}-`)) rmSync(`${snapshots}/${name}`, { force: true });
+			const run = `${spec.prefix}-${process.pid}-${Date.now()}`;
+			const snapshot = snapshotOf(run);
+			const env = allowedEnv(ENV, spec.envNames, spec.envPrefixes, spec.envExtra?.(run, ENV) ?? {});
+			writeFileSync(snapshot, Object.entries(env).map(([key, value]) => `export ${key}=${quote(value)}\n`).join(""), { mode: 0o600, flag: "wx" });
+			// A fresh log: an exit marker in it is this run's.
+			writeFileSync(spec.log, "", { mode: 0o600 });
+			const command = ["env", "-i", `PATH=${ENV.PATH}`, "bash", "-c", SCRIPT, `${spec.name}-job`, snapshot, spec.log, spec.marker, spec.cli, ...args];
+			try {
+				await mux("mux-job", ["run", spec.muxName, "--cwd", process.cwd(), "--", ...command], backend);
+			} catch (error: any) {
+				rmSync(snapshot, { force: true });
+				const said = `${error.stderr ?? ""}`.trim();
+				if (error.code === "ENOENT") throw new Error("mux-job is not installed: sync the Loomatic mux component");
+				if (/mux backend set/.test(said)) throw new Error(NO_BACKEND);
+				throw new Error(`mux-job run ${spec.muxName} failed: ${said.split("\n").slice(-6).join("\n") || error.message}`);
+			}
+			writeFileSync(spec.job, JSON.stringify({ run, job: spec.muxName, backend, command: args[0], args, served }), { mode: 0o600 });
+			follow(ctx, true);
+		}
+		/** Stops the recorded job (mux-job stop: its process group, then its window), if any, and forgets it. */
+		async function stop(ctx: any) {
+			const info = job();
+			clear(ctx);
+			if (info && (await active(info)) !== false) {
+				try { await mux("mux-job", ["stop", info.job], info.backend, 60_000); }
+				catch { /* the launcher's own state still drives down */ }
+			}
+			if (info) rmSync(snapshotOf(info.run), { force: true });
+			rmSync(spec.job, { force: true });
+		}
+		// Reattach only a recorded local job; never call the provider implicitly.
+		pi.on("session_start", async (_event, ctx) => { if (existsSync(spec.job)) follow(ctx); });
+		pi.on("session_shutdown", async (_event, ctx) => clear(ctx));
+		return { clear, follow, start, stop };
+	}
+	return { job, active, recent, attach };
+}

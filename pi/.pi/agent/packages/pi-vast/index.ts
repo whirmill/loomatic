@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { complete, HOME, runTail, summary, text, tmuxJob } from "../pi-gpu-common/tmux-job.ts";
+import { complete, gpuJob, HOME, runTail, summary, text } from "../pi-gpu-common/gpu-job.ts";
 
 const CLI = `${HOME}/.local/bin/vast-llm`;
 const KIT = `${HOME}/.local/share/vast-llm`;
@@ -10,9 +10,12 @@ const STATE = `${HOME}/.local/state/vast-llm`;
 const SUBS = ["status", "offers", "up", "prepare", "down", "extend", "idle", "bench", "log", "server", "tunnel", "profiles"];
 const USAGE = "Usage: /vast [status | offers [profile] [--fast] | up <profile> <offer> <hours> | prepare | down | extend <hours> | idle <minutes> | bench [file...] | log | server | tunnel | profiles]";
 type Profile = { model: string; served?: string };
-const jobs = tmuxJob({
+const jobs = gpuJob({
 	name: "vast", cli: CLI, marker: "vast-llm", state: STATE, log: `${STATE}/job.log`, job: `${STATE}/job.json`,
-	prefix: "vast-llm", session: /^vast-llm-\d+-\d+$/, busy: "Job running: /vast log or /vast down",
+	muxName: "vast-llm", prefix: "vast-llm", run: /^vast-llm-\d+-\d+$/,
+	// The launcher's knobs; the Vast key stays in ~/.config/vastai/vast_api_key, never in the job's environment.
+	envNames: [], envPrefixes: ["VAST_LLM_"],
+	busy: "Job running: /vast log or /vast down",
 	notice: (info, ok, log) => info.command === "bench"
 		// The bench rents nothing: its summary (or its error) is the notice; the JSON report is saved.
 		? summary(log, "vast-llm") || "Bench finished: /vast log"

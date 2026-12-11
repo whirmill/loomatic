@@ -20,8 +20,9 @@ guard at the deadline) ends the charges. Paid commands: `up` and `extend`; all t
 
 - macOS or Linux with `python3`, `ssh`, `scp`, `ssh-keygen`, `curl` and [uv](https://docs.astral.sh/uv/)
   (`uvx` runs the official CLI `vastai==1.8.3` in an isolated environment, without installing it).
-- `tmux` for the `/vast` jobs in Pi (`pi-gpu-common`'s job runner; the component installs it with its
-  dependencies); the terminal launcher does not need it.
+- For the `/vast` jobs in Pi, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
+  ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
+  used: a tmux installed earlier stays, remove it yourself if nothing else needs it.
 - A Vast.ai account with credit. The API key goes, like the other providers' keys, in
   `~/.config/zsh/secrets.zsh`:
 
@@ -45,8 +46,8 @@ vast-llm profiles
 ```
 
 The component copies the launcher, profiles and instance scripts to `~/.local/share/vast-llm`, puts
-`vast-llm` in `~/.local/bin`, enables the Pi package `pi-vast` (installed with `pi-gpu-common/tmux-job.ts`, the tmux
-job runner shared with `pi-azure` and `pi-colab`; with dependencies the component also installs the `tmux` binary) and adds the `vast` provider to
+`vast-llm` in `~/.local/bin`, enables the Pi package `pi-vast` (installed with `pi-gpu-common/gpu-job.ts`, the mux-job
+runner shared with `pi-azure` and `pi-colab`) and adds the `vast` provider to
 `models.json` without touching the others; it also copies the model catalog (`catalog.json`) and, when
 `settings.json` has an `enabledModels` list, appends `vast/*` to it. From the checkout, `vast-llm/vast-llm` works too (same
 commands, `pi-sync` for the provider). Installed files edited by hand are not overwritten.
@@ -365,13 +366,19 @@ With the package enabled (after `/reload` in an open session):
 | Command | What it does |
 |---|---|
 | `/vast profiles`, `/vast offers [profile] [--fast]` | current profiles and offers (read-only); `--fast` sorts by time until the model is ready (`--by time`) |
-| `/vast up <profile> <offer> <hours>` | **paid**, asks for confirmation: rents and prepares in a tmux job that survives Pi; when it is up Pi switches to `vast/<model>` |
+| `/vast up <profile> <offer> <hours>` | **paid**, asks for confirmation: rents and prepares in the mux-job `vast-llm`, which survives Pi; when it is up Pi switches to `vast/<model>` |
 | `/vast status`, `/vast log`, `/vast server` | instance state, job log, tail of the `llama-server` log |
 | `/vast prepare`, `/vast tunnel` | resumes the steps after an error; reopens the tunnel |
 | `/vast extend <hours>` | **paid**, asks for confirmation: moves the deadline |
 | `/vast idle <minutes>` | the idle-destroy timeout (`0` = off); lowers spending only, no confirmation |
 | `/vast down` | asks for confirmation, interrupts a start in progress and destroys the instance |
 | `/vast bench [file...]` | read-only: `vast-llm bench` on the instance in a job (the files go to the prefill); at the end the summary shows as a notification |
+
+Jobs run as the mux-job `vast-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)): with no mux backend chosen,
+`/vast up`, `prepare` and `bench` refuse and name `mux backend set rex|herdr`. A job's environment is an
+allowlist of Pi's: `PATH`, `HOME`, the locale and XDG directories, `PI_CODING_AGENT_DIR` and `VAST_LLM_*`.
+`VAST_API_KEY` is not passed (the `vastai` CLI reads the key file), nor is any other exported variable.
+Inspect a job with `mux-job status vast-llm`, `mux-job log vast-llm` or `/vast log`.
 
 The package adds no tool for the model and does not call Vast when Pi starts.
 

@@ -87,8 +87,8 @@ def source_roots(repo: Path, home: Path, optional: Iterable[str] | None = None) 
         "pi-colab": ("package.json", "README.md", "index.ts"),
         "pi-vast": ("package.json", "README.md", "index.ts"),
         "pi-azure": ("package.json", "README.md", "index.ts"),
-        # Not a Pi package: the tmux job runner the three GPU kits import by relative path.
-        "pi-gpu-common": ("tmux-job.ts",),
+        # Not a Pi package: the mux-job runner the three GPU kits import by relative path.
+        "pi-gpu-common": ("gpu-job.ts",),
         "loomatic-core": ("package.json", "README.md", "index.ts", "blocked.ts", "lane-authority.ts", "root-notify.ts",
                           "activity.ts", "herdr-status.ts", "wake.ts", "background.ts", "sanitize-context.ts",
                           "rex-status.ts"),

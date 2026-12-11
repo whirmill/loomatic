@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any
 
 KIT = Path(__file__).resolve().parents[1]
-# The same additive merge, lock and atomic write as colab-qwen's pi-sync: the bootstrap installs a copy
-# next to this file; in the checkout it is read from colab-qwen/lib.
-sys.path[:0] = [str(KIT / "lib"), str(KIT.parent / "colab-qwen/lib")]
+# The same additive merge, lock and atomic write as colab-llm's pi-sync: the bootstrap installs a copy
+# next to this file; in the checkout it is read from colab-llm/lib.
+sys.path[:0] = [str(KIT / "lib"), str(KIT.parent / "colab-llm/lib")]
 from colab_profiles import configuration_lock, fingerprint, load_catalog, merge_models, read_object, write_private  # noqa: E402
 
 PROFILES = Path(os.environ.get("VAST_LLM_PROFILES") or KIT / "profiles.json")
