@@ -760,11 +760,13 @@ exec(code, {'__name__': '__main__', '__file__': script})
             bin_dir.mkdir(parents=True)
             (bin_dir / "tool").symlink_to(share / "tool/1.0.0/tool-1.0.0/tool")
             (bin_dir / "tool-relative").symlink_to("../share/tool/1.0.0/tool-1.0.0/tool")
+            # The home as the install named it, unresolved (macOS temp directories sit behind /var -> /private/var).
+            (bin_dir / "tool-spelled").symlink_to(Path(raw) / "home/.local/share/tool/1.0.0/tool-1.0.0/tool")
             (bin_dir / "edited").symlink_to(share / "edited/1.0.0/tool-1.0.0/tool")
             (bin_dir / "newer").symlink_to(share / "tool/2.0.0")
             (bin_dir / "sibling").symlink_to(share / "tool/1.0.0-other")
             (bin_dir / "plain").write_text("#!/bin/sh\n")
-            gone = [share / "tool/1.0.0", bin_dir / "tool", bin_dir / "tool-relative"]
+            gone = [share / "tool/1.0.0", bin_dir / "tool", bin_dir / "tool-relative", bin_dir / "tool-spelled"]
             journalled = retired_paths.paths(repo, home, "git")
             ensure(set(gone) | {share / "edited/1.0.0", bin_dir / "edited"} == set(journalled),
                    f"journal: {journalled}")

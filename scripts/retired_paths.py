@@ -74,9 +74,11 @@ def bin_links(home: Path, directory: Path) -> list[Path]:
     bin_dir = home / ".local/bin"
     if not directory.is_relative_to(home / ".local/share") or linked(home, bin_dir / "-") or not bin_dir.is_dir():
         return []
+    # Real paths: the link may name the home another way (/tmp or /private/tmp on macOS).
+    real = Path(os.path.realpath(directory))
     found: list[Path] = []
     for entry in sorted(bin_dir.iterdir()):
-        if entry.is_symlink() and Path(os.path.normpath(bin_dir / os.readlink(entry))).is_relative_to(directory):
+        if entry.is_symlink() and Path(os.path.realpath(bin_dir / os.readlink(entry))).is_relative_to(real):
             found.append(entry)
     return found
 
