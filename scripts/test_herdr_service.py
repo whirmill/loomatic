@@ -9,12 +9,14 @@ import importlib.util
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -105,7 +107,14 @@ def run_locked():
                 panes[args[2]]["fg"] = [101]
             out({})
         elif (group, verb) == ("pane", "wait-output"):
-            fail("timeout") if os.environ.get("FAKE_READY") == "never" else out({})
+            if os.environ.get("FAKE_READY") == "never":
+                fail("timeout")
+            elif os.environ.get("FAKE_MATCHED_RUNNER"):  # the first match: a line of the runner's header
+                record = Path(os.environ["XDG_STATE_HOME"]) / "herdr-service" / (os.environ["FAKE_MATCHED_RUNNER"] + ".json")
+                token = json.loads(record.read_text())["token"]
+                out({"matched_line": f"herdr-service web ({token}): restart policy: runs once"}, save=False)
+            else:
+                out({})
         elif (group, verb) == ("pane", "process-info"):
             pane = args[args.index("--pane") + 1]
             if pane not in panes:
@@ -261,6 +270,53 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("not ready", result.stderr)
         self.assertIn("port 8000 already in use", result.stderr)
         self.assertIn("running", self.run_tool("list").stdout)
+
+    def test_a_ready_match_on_the_runners_own_line_waits_for_the_services(self) -> None:
+        # Herdr reports the first match only; the runner's header carries the token, so it is not the service ready.
+        self.set_state(lambda state: state.setdefault("output", {}).update({"w1:p1": ["booting"]}))
+        shown: list[float] = []
+
+        def show() -> None:
+            self.set_state(lambda state: state["output"].update({"w1:p1": ["booting", "policy loaded"]}))
+            shown.append(time.monotonic())
+
+        late = threading.Timer(1.0, show)
+        late.start()
+        self.addCleanup(late.cancel)
+        result = self.run_tool("start", "web", "--cwd", "/tmp", "--ready", "policy", "--timeout-s", "20", "--",
+                               "./serve", FAKE_MATCHED_RUNNER="web")
+        ended = time.monotonic()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.record("web")["health"], "up")
+        late.join()
+        self.assertGreater(ended, shown[0])  # it read the pane until the service's own line came
+        # A service line never comes: not ready at the deadline, and it stays up.
+        result = self.run_tool("start", "api", "--cwd", "/tmp", "--ready", "policy", "--timeout-s", "1", "--",
+                               "./serve", FAKE_MATCHED_RUNNER="api")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("api not ready after the timeout; it is still running", result.stderr)
+
+    def test_the_runner_prints_a_header_and_the_hook_an_exit_line(self) -> None:
+        self.run_tool("start", "once", "--cwd", "/tmp", "--", "sh", "-c", "exit 3")
+        token = self.record("once")["token"]
+        ran = self.run_in_pane(self.typed("w1:p1"))
+        prefix = f"herdr-service once ({token}): "
+        lines = [line.removeprefix(prefix) for line in ran.stdout.splitlines()]
+        self.assertTrue(all(line.startswith(prefix) for line in ran.stdout.splitlines()), ran.stdout)
+        self.assertRegex(lines[0], rf"^started \d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d \(run 1\) in {re.escape(str(Path('/tmp').resolve()))}$")
+        self.assertEqual(lines[1:], ["command: sh -c 'exit 3'",
+                                     "restart policy: runs once, no respawn (start it again: herdr-service restart once)",
+                                     "stop: herdr-service stop once",
+                                     "exited with code 3; not run again (no --respawn; start it again: herdr-service "
+                                     "restart once)"])
+        # With --respawn, the hook says when it runs again; a signal is named.
+        self.run_tool("start", "loop", "--cwd", "/tmp", "--respawn", "0.1", "--", "sleep", "9")
+        token = self.record("loop")["token"]
+        self.edit_record("loop", lambda data: data.update(run_started_at=time.time() - 3600))
+        hook = self.run_tool("exited", "loop", "143", "--respawn", "--token", token)
+        self.assertEqual(hook.returncode, 0, hook.stderr)
+        self.assertEqual(hook.stdout, f"herdr-service loop ({token}): exited with code 143 (SIGTERM); runs again in "
+                                      f"0.1 s (Ctrl-C stops it for good)\n")
 
     def test_stop_interrupts_waits_closes_and_verifies(self) -> None:
         self.run_tool("start", "web", "--cwd", "/tmp", "--", "sleep", "9")
@@ -422,7 +478,9 @@ esac
         self.assertEqual(given.returncode, 0, given.stderr)
         self.assertEqual(self.record("api")["lane"], {"name": "lane-x", "allow": ""})
         ran = self.run_in_pane(self.typed("w1:p1"))
-        self.assertEqual(ran.stdout.splitlines()[:2], [str(shims), "lane-x"], ran.stderr)
+        token = self.record("api")["token"]  # the runner's own lines carry it: the header, the exit line
+        self.assertEqual([line for line in ran.stdout.splitlines() if token not in line][:2], [str(shims), "lane-x"],
+                         ran.stderr)
         # A caller in a lane is that lane, whatever --lane-guard says.
         own = self.run_tool("start", "db", "--cwd", "/tmp", "--lane-guard=other", "--", "sleep", "9",
                             LOOMATIC_LANE="lane-y", LOOMATIC_LANE_ALLOW="merge")
@@ -947,6 +1005,8 @@ echo "remote ran: $last"
                                   env={**self.env, "HERDR_SERVICE_POLL_S": "0.1"}, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
+            header = [runner.stdout.readline().strip() for _ in range(4)]  # the header comes before the marker
+            self.assertRegex(header[0], rf"^herdr-service tunnel \({token}\): started .* \(run 2\) in ")
             marker = runner.stdout.readline().strip()
             self.assertRegex(marker, rf"^herdr-service: tunnel run 2 \({token}\.\d+\)$")
             time.sleep(0.6)  # the old run's ready line, with no marker shown yet, is not this run's

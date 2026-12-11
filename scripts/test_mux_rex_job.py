@@ -21,8 +21,10 @@ import shlex
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -44,6 +46,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the repository
 sys.path.insert(0, str(LIB))
 sys.path.insert(0, str(ROOT / "scripts"))
 import fake_rex_hygiene as hygiene  # noqa: E402
+from mux_job import core as job_core  # noqa: E402
 from mux_rex import job  # noqa: E402
 from gate_python import system_path  # noqa: E402
 
@@ -198,6 +201,143 @@ class SummaryTest(unittest.TestCase):
                 self.assertEqual(job.summarize(list(command)), expected)
 
 
+class LogTextTest(unittest.TestCase):
+    """The job's terminal output as the log's plain lines (mux_job.core.LogText)."""
+
+    def feed(self, chunks: list[bytes], partial_s: float = 1.0) -> bytes:
+        text = job_core.LogText(partial_s)
+        out = b"".join(text.feed(chunk, now=0.0) for chunk in chunks)
+        return out + text.close()
+
+    def test_escapes_line_ends_and_carriage_returns(self) -> None:
+        cases = {
+            "colors and CRLF": ([b"\x1b[1;32mgreen\x1b[0m done\r\n"], b"green done\n"),
+            "an escape cut between chunks": ([b"a\x1b", b"[3", b"1mb\x1b[0", b"m\n"], b"ab\n"),
+            "a title (OSC, BEL or ST)": ([b"\x1b]0;ti", b"tle\x07x\x1b]2;t\x1b", b"\\y\n"], b"xy\n"),
+            "CR and LF in two chunks": ([b"one\r", b"\ntwo\r\r\n"], b"one\ntwo\n"),
+            "a progress bar keeps its last state": ([b"10%\r50%", b"\r100%\x1b[K\r\n"], b"100%\n"),
+            "other control characters go, tabs stay": ([b"a\tb\x07\x08c\x00\n"], b"a\tbc\n"),
+            "an unfinished line at the end": ([b"x\ntail"], b"x\ntail"),
+            "an unfinished escape at the end": ([b"x\n\x1b[3"], b"x\n"),
+        }
+        for what, (chunks, expected) in cases.items():
+            with self.subTest(what):
+                self.assertEqual(self.feed(chunks), expected)
+
+    def test_an_unfinished_line_reaches_the_log_after_partial_s(self) -> None:
+        text = job_core.LogText(1.0)
+        self.assertEqual(text.feed(b"Password: ", now=0.0), b"")
+        self.assertEqual(text.tick(now=0.5), b"")
+        self.assertEqual(text.tick(now=1.2), b"Password: ")
+        self.assertEqual(text.feed(b"ok\n", now=2.0), b"ok\n")  # the same line, continued
+        # A progress bar: one state per PARTIAL_S, each on its own line once it starts over.
+        self.assertEqual(text.feed(b"1%", now=3.0) + text.tick(now=4.1), b"1%")
+        self.assertEqual(text.feed(b"\r5%\r9%", now=4.5) + text.tick(now=4.6), b"")
+        self.assertEqual(text.tick(now=5.6), b"\n9%")
+        self.assertEqual(text.feed(b"\r100%\n", now=6.0), b"\n100%\n")
+
+
+# A job that reports its terminal: whether stdout and stderr are one, the size, then every resize.
+SIZE_JOB = """import os, sys, time
+print('tty' if sys.stdout.isatty() and sys.stderr.isatty() else 'no tty', 'size', *os.get_terminal_size(1))
+last = os.get_terminal_size(1)
+for _ in range(200):
+    time.sleep(0.05)
+    now = os.get_terminal_size(1)
+    if now != last:
+        print('resized', *now)
+        sys.exit(0)
+    last = now
+sys.exit(3)
+"""
+EXECUTE = """import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from mux_job import core
+class Store:
+    def update(self, *args, **changes):
+        return None
+class Backend:
+    store = Store()
+runner = core.Runner(Backend(), "size", "token", [sys.executable, "-c", sys.argv[3]])
+log = core.Log(Path(sys.argv[2]), 1e6)
+code = runner.execute(log)
+log.close()
+sys.exit(code)
+"""
+
+
+QUICK_JOBS = """import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from mux_job import core
+class Store:
+    def update(self, *args, **changes):
+        return None
+class Backend:
+    store = Store()
+# A loaded machine: the runner is not scheduled before the job wrote and exited.
+real_select = core.select.select
+def late_select(*args):
+    if late:
+        late.pop()
+        core.time.sleep(0.2)
+    return real_select(*args)
+core.select.select = late_select
+lost = []
+for run in range(int(sys.argv[3])):
+    late = [True]
+    path = Path(sys.argv[2]) / f"{run}.log"
+    log = core.Log(path, 1e6)
+    code = core.Runner(Backend(), "quick", "token", ["sh", "-c", "echo one; echo two >&2; echo three"]).execute(log)
+    log.close()
+    if code or path.read_text() != "one\\ntwo\\nthree\\n":
+        lost.append((run, code, path.read_text()))
+print(lost)
+"""
+
+
+class RunnerTerminalTest(unittest.TestCase):
+    def test_a_job_that_writes_and_exits_at_once_keeps_all_its_output(self) -> None:
+        # macOS drops a terminal's unread output when its last writer closes: the runner holds one until it read.
+        tmp = Path(tempfile.mkdtemp(prefix="mux-job-quick-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        done = subprocess.run([sys.executable, "-B", "-c", QUICK_JOBS, str(LIB), str(tmp), "10"],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        self.assertEqual((done.returncode, done.stdout.splitlines()[-1:]), (0, ["[]"]), done.stderr)  # none lost
+
+    def test_the_jobs_terminal_takes_the_windows_size_and_follows_it(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="mux-job-pty-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        window, runner_side = os.openpty()  # the job window's terminal: the runner writes to it
+        job_core.set_size(runner_side, struct.pack("HHHH", 40, 120, 0, 0))
+        log = tmp / "size.log"
+        proc = subprocess.Popen([sys.executable, "-B", "-c", EXECUTE, str(LIB), str(log), SIZE_JOB], stdin=subprocess.DEVNULL,
+                                stdout=runner_side, stderr=subprocess.PIPE, start_new_session=True)
+        hygiene.register_group(proc.pid)
+        self.addCleanup(hygiene.end_group, proc)
+        os.close(runner_side)
+        seen = b""
+
+        def read_until(text: bytes) -> None:
+            nonlocal seen
+            deadline = time.monotonic() + 10
+            while text not in seen and time.monotonic() < deadline:
+                if select.select([window], [], [], 0.2)[0]:
+                    try:
+                        seen += os.read(window, 4096)
+                    except OSError:
+                        break
+            self.assertIn(text, seen)
+
+        read_until(b"tty size 120 40")
+        job_core.set_size(window, struct.pack("HHHH", 50, 132, 0, 0))
+        read_until(b"resized 132 50")
+        self.assertEqual(proc.wait(timeout=10), 0, proc.stderr.read() if proc.stderr else "")
+        os.close(window)
+        self.assertEqual(log.read_text(), "tty size 120 40\nresized 132 50\n")
+
+
 class RexJobTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = hygiene.mkdtemp("mux rex job ")
@@ -288,6 +428,11 @@ class RexJobTest(unittest.TestCase):
     def output(self, block: str) -> str:
         path = self.tmp / f"{block}.out"
         return path.read_text(errors="replace") if path.exists() else ""
+
+    def raw_output(self, block: str) -> bytes:
+        """The window's bytes, line ends unchanged."""
+        path = self.tmp / f"{block}.out"
+        return path.read_bytes() if path.exists() else b""
 
     def wait_for(self, check, timeout: float = 10.0, what: str = "condition"):
         deadline = time.monotonic() + timeout
@@ -741,6 +886,31 @@ class RexJobTest(unittest.TestCase):
         self.assertIsNone(after.get("runner_pid"))
         self.assertTrue(self.files("early", ".result").read_text().endswith("RESULT: BLOCKED exit 143\n"))
 
+    def test_the_job_writes_to_a_terminal_colors_in_the_window_plain_lines_in_the_log(self) -> None:
+        # Python block-buffers a pipe: on its terminal it prints line by line, its lines come while it runs.
+        script = ("import os, sys, time\n"
+                  "print('\\x1b[1;32mgreen\\x1b[0m' if sys.stdout.isatty() and sys.stderr.isatty() else 'no tty')\n"
+                  "print('size', *os.get_terminal_size(1))\n"
+                  "print('NO_COLOR=' + os.environ.get('NO_COLOR', '(unset)'))\n"
+                  "print('pagers', os.environ.get('PAGER'), os.environ.get('GIT_PAGER'))\n"
+                  "print('progress 10%\\rprogress 100%')\n"
+                  "print('on stderr', file=sys.stderr)\n"
+                  "time.sleep(600)\n")
+        self.run_job("tty", sys.executable, "-c", script, NO_COLOR="1", PAGER="less", GIT_PAGER="less")
+        window = self.record("tty")['block_id']
+        self.wait_for(lambda: "on stderr" in self.output(window), what="the job's output in its window")
+        # Unchanged: the colors, the terminal's CRLF, the progress bar's CR.
+        raw = self.raw_output(window)
+        self.assertIn(b"\x1b[1;32mgreen\x1b[0m\r\n", raw)
+        self.assertIn(b"progress 10%\rprogress 100%\r\n", raw)
+        expected = "green\nsize 80 24\nNO_COLOR=1\npagers cat cat\nprogress 100%\non stderr\n"
+        log = self.files("tty", ".log")
+        self.wait_for(lambda: log.read_text() == expected, what=f"the plain log, now {log.read_text()!r}")
+        self.assertEqual(self.cli("log", "tty", "--lines", "2").stdout, "progress 100%\non stderr\n")
+        self.assertEqual(self.cli("stop", "tty").returncode, 0)
+        self.assertEqual(self.record("tty")["state"], "stopped")
+        self.assertIn("  progress 100%\n  on stderr\nRESULT: BLOCKED exit 143", self.files("tty", ".result").read_text())
+
     def test_a_grandchild_writing_to_stdout_does_not_hold_the_runner(self) -> None:
         # The direct child exits, a grandchild keeps writing to the pipe.
         self.run_job("chatty", "sh", "-c", "(while :; do echo tick; sleep 0.05; done) & echo started; exit 0")
@@ -748,6 +918,9 @@ class RexJobTest(unittest.TestCase):
         waited = self.wait("chatty")
         self.assertLess(time.monotonic() - began, 10.0)
         self.assertTrue(waited.stdout.endswith("RESULT: done\n"), waited.stdout)
+        # Its terminal went away with the runner: the grandchild still writing to it hung up.
+        pgid = self.record("chatty")["job_pgid"]
+        self.wait_for(lambda: not group_alive(pgid), what="the grandchild's hangup")
         self.assertEqual(self.record("chatty")["state"], "done")
 
     def test_wait_foreground_ends_cleanly_on_a_signal_with_zero_children(self) -> None:
@@ -1209,6 +1382,16 @@ def alive(pid: int) -> bool:
         return True
     return bool(state) and not state.startswith("Z")
 
+
+
+def group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 def setUpModule() -> None:
     hygiene.install()

@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -165,6 +166,14 @@ def pretty_json(data: Record) -> str:
 
 
 # Texts ---------------------------------------------------------------------------------------
+
+def exit_text(code: int) -> str:
+    """`code N`, naming the signal when N is 128 + a signal (how a shell reports a command a signal ended)."""
+    if code > 128:
+        with contextlib.suppress(ValueError):
+            return f"code {code} ({signal.Signals(code - 128).name})"
+    return f"code {code}"
+
 
 def last_line(text: str, token: str) -> str:
     """The service's last output line in `text`, preferring one that is not a debug line (`ssh -v`), without the
@@ -394,6 +403,22 @@ class ServiceCore:
             if backoff:
                 data["next_run_at"], data["delay"] = now + delay, delay
         return Exit(was, again, delay, fast)
+
+    # The runner's own lines in the service's window (they carry its token, so readiness and "last output" skip
+    # them) ---------------------------------------------------------------------------------------
+
+    def header(self, data: Record, run: int, at: float, stop: str, restart: str) -> list[str]:
+        """What the runner prints before each run of the command: the run, its start, cwd and command, the restart
+        policy and the stop command. The command's own I/O stays its terminal's."""
+        if data.get("respawn"):
+            policy = (f"respawns {float(data['respawn']):g} s after each exit (doubling up to "
+                      f"{self.backoff_cap(data):g} s while it exits within {self.knob('FAST_S'):g} s); a Ctrl-C by "
+                      f"hand ends it")
+        else:
+            policy = f"runs once, no respawn (start it again: {restart})"
+        return [f"started {clock(at)} (run {run}) in {data.get('cwd') or os.getcwd()}",
+                f"command: {shlex.join(str(word) for word in data.get('command') or [])}",
+                f"restart policy: {policy}", f"stop: {stop}"]
 
     def mark_up(self, name: str, accept: Callable[[Record], bool]) -> tuple[str | None, Record] | None:
         """Record the service up when `accept` takes its record and it is not up already: (its health before,

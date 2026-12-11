@@ -21,8 +21,10 @@ import re
 import secrets
 import select
 import signal
+import struct
 import subprocess
 import sys
+import termios
 import time
 from pathlib import Path
 from typing import Any, ClassVar
@@ -531,6 +533,104 @@ class Log:
             self.handle.close()
 
 
+# What the terminal shows, as plain lines for the log: escape sequences (CSI, OSC, DCS/SOS/PM/APC, two-byte) go,
+# and so do other control characters but tab, newline and carriage return.
+ESCAPE = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[ -/]*[0-~])")
+ESCAPE_START = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[PX^_][^\x1b]*\x1b?|[ -/]*)\Z")  # cut short
+LOG_CONTROL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+CRLF = re.compile(rb"\r+\n")
+HELD_MAX = 4096  # an unfinished escape sequence longer than this is dropped
+LINE_MAX = 65536  # an unfinished line longer than this goes to the log at once
+PARTIAL_S = 1.0  # an unfinished line (a prompt, a progress bar) goes to the log after this long
+
+
+class LogText:
+    """The job's terminal output as the log's plain text: no escape sequences, LF line ends, and a carriage return
+    starting its line over (a progress bar keeps its last state), as the terminal shows it. A line still unfinished
+    after PARTIAL_S goes to the log as far as it is; a carriage return after that starts a new log line. A chunk may
+    end anywhere (inside an escape sequence, between CR and LF): feed() holds that much back for the next one."""
+
+    def __init__(self, partial_s: float = PARTIAL_S) -> None:
+        self.partial_s = partial_s
+        self.held = b""  # the end of the last chunk, not yet understood
+        self.line = b""  # the current line, not yet in the log (a leading CR: it starts over)
+        self.open = False  # part of the current line is in the log already
+        self.since: float | None = None  # when self.line began waiting
+
+    def feed(self, data: bytes, now: float | None = None) -> bytes:
+        data = self.held + data
+        self.held = b""
+        cut = ESCAPE_START.search(data)
+        if cut:
+            data, rest = data[:cut.start()], data[cut.start():]
+            self.held = rest if len(rest) <= HELD_MAX else b""
+        body = data.rstrip(b"\r")
+        self.held = data[len(body):] + self.held  # a CR at the end may be half a CRLF
+        text = CRLF.sub(b"\n", LOG_CONTROL.sub(b"", ESCAPE.sub(b"", body)))
+        *lines, last = text.split(b"\n")
+        out = b""
+        for line in lines:
+            out += self.settle(self.line + line) + b"\n"
+            self.line, self.since = b"", None
+        self.extend(last, time.monotonic() if now is None else now)
+        return out + self.tick(now, force=len(self.line) > LINE_MAX)
+
+    def settle(self, line: bytes) -> bytes:
+        """A finished line (or one waiting too long) as the log gets it, given what it has of it already."""
+        restarted = b"\r" in line
+        line = line.rsplit(b"\r", 1)[-1]
+        out = (b"\n" if self.open and restarted else b"") + line
+        self.open = False
+        return out
+
+    def extend(self, text: bytes, now: float) -> None:
+        if not text:
+            return
+        line = self.line + text
+        if b"\r" in line:
+            line = b"\r" + line.rsplit(b"\r", 1)[1]
+        self.line = line
+        if self.since is None:
+            self.since = now
+
+    def tick(self, now: float | None = None, force: bool = False) -> bytes:
+        """The unfinished line, once it waited PARTIAL_S (or at once with force)."""
+        now = time.monotonic() if now is None else now
+        if not self.line.strip(b"\r") or self.since is None:
+            return b""
+        if not force and now - self.since < self.partial_s:
+            return b""
+        out = self.settle(self.line)
+        self.line, self.since, self.open = b"", None, True
+        return out
+
+    def close(self) -> bytes:
+        """The rest at the end of the output: the unfinished line as it is, no unfinished escape sequence."""
+        out = self.tick(force=True)
+        self.held = self.line = b""
+        return out
+
+
+DEFAULT_SIZE = struct.pack("HHHH", 24, 80, 0, 0)
+# On a terminal git, gh, systemctl and the like page their output: a job is unattended, its pager would wait for keys.
+NO_PAGER = {"PAGER": "cat", "GIT_PAGER": "cat"}
+
+
+def window_size(fd: int) -> bytes | None:
+    """The terminal size of fd (TIOCGWINSZ), None when it is no terminal or knows no size."""
+    try:
+        size = fcntl.ioctl(fd, termios.TIOCGWINSZ, bytes(8))
+    except OSError:
+        return None
+    rows, cols, _, _ = struct.unpack("HHHH", size)
+    return size if rows and cols else None
+
+
+def set_size(fd: int, size: bytes) -> None:
+    with contextlib.suppress(OSError):
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, size)
+
+
 # Owners -----------------------------------------------------------------------------------------
 
 LANE_FILE = re.compile(r"[^A-Za-z0-9_.-]")  # mux_lane.state.state_path's sanitizing of a lane name
@@ -646,12 +746,27 @@ class Runner:
         return self.finish(code, began)
 
     def execute(self, log: Log) -> int:
+        """Run the job with its output on a pseudo-terminal (so it colors and line-buffers as in a terminal); copy
+        that output to the window unchanged and to the log as plain lines (LogText). Its stdin stays the window's
+        terminal and its process group its own, the terminal's foreground (Ctrl-C and typed input reach it)."""
         if self.hung_up:
             return 129
         try:
-            self.child = subprocess.Popen(self.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                          process_group=0)
+            reader, writer = os.openpty()
+            pty = True
+        except OSError:  # no pseudo-terminal left: a pipe, as before
+            reader, writer = os.pipe()
+            pty = False
+        outer = next((fd for fd in (1, 0, 2) if os.isatty(fd)), None)  # the window's terminal, for its size
+        size = window_size(outer) if outer is not None else None
+        if pty:
+            set_size(writer, size or DEFAULT_SIZE)
+        try:
+            self.child = subprocess.Popen(self.command, stdout=writer, stderr=writer, process_group=0,
+                                          env={**os.environ, **NO_PAGER})
         except OSError as error:
+            os.close(reader)
+            os.close(writer)
             text = f"{PROG}: cannot run {self.summary}: {error}\n".encode()
             log.write(text)
             sys.stdout.buffer.write(text)
@@ -667,31 +782,64 @@ class Runner:
         if owned:  # a read of the terminal before it was the job's stopped it (SIGTTIN): go on
             with contextlib.suppress(OSError):
                 os.killpg(child.pid, signal.SIGCONT)
-        assert child.stdout is not None
-        out = child.stdout.fileno()
+        plain = LogText()
+
+        def take(chunk: bytes) -> None:
+            if text := plain.feed(chunk):
+                log.write(text)
+            with contextlib.suppress(OSError):
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.flush()
+
+        def read() -> bytes:
+            try:
+                return os.read(reader, 65536)
+            except OSError:  # EIO: the last writer closed the terminal (Linux)
+                return b""
+
+        # The runner keeps its own writer open until the job has exited and its output is read: macOS drops a
+        # terminal's unread output when its last writer closes, so a job that writes and exits at once lost it.
+        mine: int | None = writer
         exited_at: float | None = None
-        while True:
-            ready, _, _ = select.select([out], [], [], 0.2)
-            if ready:
-                try:
-                    chunk = os.read(out, 65536)
-                except OSError:
-                    chunk = b""
-                if not chunk:
-                    break
-                log.write(chunk)
-                with contextlib.suppress(OSError):
-                    sys.stdout.buffer.write(chunk)
-                    sys.stdout.flush()
-            if child.poll() is not None:
-                # A process the job left behind may hold the pipe open (and keep writing): drain a moment, then
+        held = False
+        try:
+            while True:
+                ready, _, _ = select.select([reader], [], [], 0.2)
+                if ready:
+                    chunk = read()
+                    if not chunk:
+                        break
+                    take(chunk)
+                elif text := plain.tick():
+                    log.write(text)
+                if pty and outer is not None and (now := window_size(outer)) and now != size:
+                    size = now  # the window was resized: the job's terminal follows (it gets SIGWINCH from the window)
+                    set_size(reader, size)
+                if child.poll() is None:
+                    continue
+                if mine is not None:
+                    while select.select([reader], [], [], 0)[0] and (chunk := read()):
+                        take(chunk)
+                    os.close(mine)
+                    mine = None
+                # A process the job left behind may hold its terminal open (and keep writing): drain a moment, then
                 # stop reading, whether or not output still comes.
                 exited_at = exited_at or time.monotonic()
                 if time.monotonic() - exited_at > 1.0:
+                    held = True
                     break
-        code = child.wait()
-        with contextlib.suppress(OSError):
-            child.stdout.close()
+            code = child.wait()
+            if held and pty:
+                # Its terminal goes away: what the job left on it hangs up, as in a closed terminal (a pipe's reader
+                # gone, before, ended it with SIGPIPE on its next write).
+                with contextlib.suppress(OSError):
+                    os.killpg(child.pid, signal.SIGHUP)
+            if text := plain.close():
+                log.write(text)
+        finally:
+            if mine is not None:
+                os.close(mine)
+            os.close(reader)
         if owned:
             give_terminal(os.getpgrp())
         return 128 - code if code < 0 else code

@@ -350,6 +350,14 @@ mux-service stop web
   (300), never giving up. A Ctrl-C typed in the window stops it for good, also during the respawn
   wait. When the service ends for good the runner execs your login shell, so the window stays open
   with the output on screen ("exited, shell idle" in `list`).
+- Before each run the runner prints a header, so a silent service (`caffeinate -ims`) shows what runs
+  there: the start time, run number and cwd, the command, the restart policy and the stop command; after
+  each exit one line: the exit code (with the signal's name for 128 + N) and whether it runs again (in
+  how long) or not (why: no `--respawn`, interrupted by hand, stopped). Every one of these lines carries
+  the runner's token, so neither readiness nor a notice's "last output" takes them for the service's;
+  the header comes before the run's readiness marker. The command's own input and output stay its
+  terminal's. `herdr-service` prints the same lines (`mux_service.core.ServiceCore.header`,
+  `exit_text`).
 - Notices come from Rex itself: the runner reports the service's state with the program status
   protocol (OSC 7501, `app=mux-service`) and Rex's Program Activity shows and notifies it. On
   unexpected exit while the terminal is still alive (crash / non-zero exit, or a respawning service
@@ -471,14 +479,32 @@ mux-job prune [--dry-run]
     the archive, status, the watch note, the Herdr generation), the remote close, an older peer and remote
     status in `scripts/test_herdr_lane_machines.py`, and suspend in `scripts/test_lane_suspend.py`.
 - The runner gives the command the terminal in its own process group (a Ctrl-C typed in the window
-  reaches it) and writes its output, stdout and stderr merged, to the window and to `<name>.log`.
+  reaches it; its stdin stays the window's terminal) and its stdout and stderr, merged, on a
+  pseudo-terminal of their own, so the command sees a terminal: it colors and line-buffers its output
+  as in a shell (Python, most CLIs block-buffer a pipe, which left the window empty until the end). That
+  terminal has the window's size (24x80 without one) and follows it when the window is resized (checked
+  every 0.2 s; the command gets SIGWINCH from the window itself). The runner copies the output to the
+  window unchanged (colors kept) and to `<name>.log` as plain lines (`mux_job.core.LogText`): escape
+  sequences and other control characters but tab removed, CRLF made LF, a carriage return starting its
+  line over (a progress bar keeps its last state); a line still unfinished after a second (a prompt, a
+  progress bar) is written as far as it is, and a carriage return after that starts a new line. There is
+  no raw log and no `log --color`: the window has the colors, and `mux-job log`, the result file, `wait`,
+  `job_wait`, the Pi `/jobs` view and the GPU kits read the same line-oriented text as before. The
+  runner sets no color variable: a `NO_COLOR` in the window's environment (your shell's) reaches the
+  command unchanged, and one set only by the caller of `mux-job run` does not (an agent harness that
+  exports it would take the colors from every job). It does set `PAGER=cat` and `GIT_PAGER=cat`: on a
+  terminal git, gh, systemctl and the like start a pager, which would hold an unattended job (a tool's own
+  variable, such as `GH_PAGER` or `AWS_PAGER`, still wins over `PAGER`). If no pseudo-terminal is left,
+  the output goes through a pipe as before.
   When it ends it writes `<name>.result`: exit code, duration, start and end, cwd, the log path, the
   last 20 output lines (from `<name>.log.1` too right after a rotation), and a last line `RESULT:
   done` (exit 0, neither stopped nor hung up) or `RESULT: BLOCKED exit N` (a job stopped by `stop`
   is `exit 143`, one whose window was closed by hand `exit 129`, a program not found `exit 127`; a
   stopped or hung-up job that caught the signal and exited 0 is `RESULT: BLOCKED stopped (exit 0)`
   or `gone (exit 0)`). Once the job's direct child exits, the runner drains the output for at most a
-  second more (a process it left behind may hold the pipe open). At the end the window closes by
+  second more (a process it left behind may hold its terminal open); if one still does, its terminal
+  closes and the job's process group gets SIGHUP, as in a closed terminal (with a pipe, such a process
+  died of SIGPIPE on its next write). At the end the window closes by
   itself after the report, a failed job's too (the `error` report and, with `--notify`, its OSC 9
   first): `<name>.json`, the full log and `<name>.result` stay on disk (`mux-job log <name>`).
   `--keep-open` keeps the window whatever the exit: the runner execs your login shell for an

@@ -23,6 +23,10 @@ The pane's shell (zsh) runs `{ herdr-service run <name> -- <command> } always
 Ctrl-C, the `always` block runs the exit hook however the command ended. The
 hook records the exit code and time and shows a Herdr notification with the
 code, the last output line that is not a debug line, and the restart command.
+`run` prints a header before each run (start, run, cwd, command, restart policy,
+stop command) and the hook one line after each exit (exit code or signal,
+whether it runs again), carrying the token; a first --ready match on such a line
+makes `start` read the pane for the service's own line.
 A Ctrl-C typed by hand is recorded as "interrupted by hand" and never respawned.
 With --respawn SECONDS the command runs again after each exit: SECONDS after a
 run that lasted MUX_SERVICE_FAST_S (60), else doubling from SECONDS up to
@@ -562,19 +566,23 @@ def launch(name: str, old: dict | None, spec: dict) -> int:
             if not rollback_launch(name, pane, shell, old, data if published else None):
                 raise ServiceError(f"{error}; could not safely clean up pane {pane}, inspect it before retrying") from None
             raise
+        deadline, matched = time.monotonic() + args.timeout_s, ""
         if events:
             try:
-                ready_on_events(events, args, pane, where)
+                matched = ready_on_events(events, args, pane, where)
                 args.ready = None  # ready
             except EVENTS.EventsUnavailable:
                 pass  # the stream dropped: fall back to wait-output for the remaining check
         if args.ready:
             try:
-                herdr("pane", "wait-output", pane, "--regex", args.ready, "--source", "recent",
-                      "--timeout", str(int(args.timeout_s * 1000)), timeout=args.timeout_s + 10)
+                found = herdr("pane", "wait-output", pane, "--regex", args.ready, "--source", "recent",
+                              "--timeout", str(int(args.timeout_s * 1000)), timeout=args.timeout_s + 10)
             except ServiceError as error:
                 output = tail(pane) if owned_pane(name, data, pane) else ""
                 raise ServiceError(f"{name} not ready ({error}); it may still be running. {where}\n{output}") from None
+            matched = str(found.get("matched_line") or "")
+        if spec.get("ready") and data["token"] in matched:
+            ready_past_runner(name, spec["ready"], data["token"], pane, deadline, where)
         if not spec.get("ready"):
             wait_begun(name, data, pane, min(float(spec.get("timeout_s") or 60), START_S), where)
         with locked():
@@ -588,6 +596,24 @@ def launch(name: str, old: dict | None, spec: dict) -> int:
     respawn = f"; respawns {args.respawn:g} s after each exit" if args.respawn else ""
     print(f"started {where}{respawn}")
     return 0
+
+
+def ready_past_runner(name: str, ready: str, token: str, pane: str, deadline: float, where: str) -> None:
+    """Herdr's first --ready match was one of the runner's own lines (its header, which carries the token): read the
+    pane until a line of the service's own matches, as the runner's readiness watch does, or it exits, or the
+    deadline."""
+    pattern = re.compile(ready)
+    while True:
+        if any(pattern.search(line) for line in tail(pane, 200).splitlines() if token not in line):
+            return
+        if not pane_info(pane):
+            raise ServiceError(f"{name}: its pane exited before it was ready. {where}")
+        if not busy(pane):
+            raise ServiceError(f"{name} exited before it was ready (the shell is back in the foreground). "
+                               f"{where}\n{tail(pane)}")
+        if time.monotonic() >= deadline:
+            raise ServiceError(f"{name} not ready after the timeout; it is still running. {where}\n{tail(pane)}")
+        time.sleep(0.5)
 
 
 def wait_begun(name: str, data: dict, pane: str, limit: float, where: str) -> None:
@@ -655,8 +681,8 @@ def rollback_launch(name: str, pane: str, shell: list, old: dict | None, candida
         return False
 
 
-def ready_on_events(events, args: argparse.Namespace, pane: str, where: str) -> None:
-    """Until the first --ready match, the service exits, or the timeout."""
+def ready_on_events(events, args: argparse.Namespace, pane: str, where: str) -> str:
+    """Until the first --ready match (its line), the service exits, or the timeout."""
     command = shlex.join(args.command)
     deadline = time.monotonic() + args.timeout_s
     seen_busy = False
@@ -675,7 +701,7 @@ def ready_on_events(events, args: argparse.Namespace, pane: str, where: str) -> 
                 raise ServiceError(f"{args.name}: --ready {args.ready!r} matched the command line itself ({line.strip()!r}), "
                                    f"not the service's output; use a pattern only the service prints. It is still "
                                    f"running. {where}")
-            return
+            return line
         if name == "pane_exited":
             raise ServiceError(f"{args.name}: its pane exited before it was ready. {where}")
         if name == "pane_updated":
@@ -826,6 +852,9 @@ def run_command(name: str, token: str, command: list[str]) -> int:
         data.pop("interrupted_at", None)
         data.pop("next_run_at", None)
         write_record(name, data)
+    for line in CORE.header(data, int(data.get("exits") or 0) + 1, now, f"herdr-service stop {name}{via(data)}",
+                            f"herdr-service restart {name}{via(data)}"):
+        print(f"herdr-service {name} ({token}): {line}", flush=True)
     interrupts: list[float] = []
     # Ctrl-C reaches the command and this runner alike (one foreground process group); the command decides how
     # to end, and the runner records that it was asked to. A trapping command such as ssh exits 255, not 130.
@@ -967,7 +996,13 @@ def exited(name: str, code: int, respawn: bool, token: str, proto: int = 1) -> i
     Protocol 2 (the `always` line) sleeps the respawn delay here; protocol 1 (older panes) leaves it to the
     shell's `sleep` and is respawned at its fixed interval."""
     now = time.time()
+
+    def say(outcome: str) -> None:
+        with contextlib.suppress(OSError):
+            print(f"herdr-service {name} ({token}): exited with {core.exit_text(code)}; {outcome}", flush=True)
+
     if proto not in (1, PROTO):
+        say(f"not run again (its pane runs an unknown hook protocol {proto})")
         with locked():
             data = read_record(name)
             if not active_token(data, token):
@@ -982,6 +1017,7 @@ def exited(name: str, code: int, respawn: bool, token: str, proto: int = 1) -> i
     with locked():
         data = read_record(name)
         if not active_token(data, token):
+            say("not run again (stopped, or a newer start replaced this run)")
             return 1  # stopped on purpose, or a record a newer start replaced: quiet, and end any loop
         run_start = float(data.get("run_started_at") or now)
         at = data.get("interrupted_at")
@@ -1015,6 +1051,11 @@ def exited(name: str, code: int, respawn: bool, token: str, proto: int = 1) -> i
             notify(f"Service {name} exited",
                    f"Exit code {code} at {when}; pane {data['pane_id']} is idle.{said} "
                    f"Restart: herdr-service restart {name}{hint}")
+    if again:
+        say(f"runs again in {delay:g} s (Ctrl-C stops it for good)")
+    else:
+        say("not run again (" + ("interrupted by hand" if interrupted else
+                                 f"no --respawn; start it again: herdr-service restart {name}{hint}") + ")")
     if not again:
         return 1
     if proto < 2:
@@ -1028,6 +1069,9 @@ def exited(name: str, code: int, respawn: bool, token: str, proto: int = 1) -> i
                 data.pop("next_run_at", None)
                 data["health"] = "interrupted"
                 write_record(name, data)
+        with contextlib.suppress(OSError):
+            why = "interrupted while it waited to respawn" if active_token(data, token) else "stopped"
+            print(f"herdr-service {name} ({token}): not run again ({why})", flush=True)
         return 1
     with locked():
         data = read_record(name)
