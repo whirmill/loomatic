@@ -2775,7 +2775,7 @@ exclude_newer = "2026-12-11T00:00:00Z"
 [dependencies.bash]
 group = "shell"
 label = "bash 4+ (macOS)"
-description = "Opt-in Homebrew bash on macOS, whose /bin/bash is 3.2: the GPU kit launchers need bash 4 or newer."
+description = "Opt-in Homebrew bash on macOS, whose /bin/bash is 3.2, for scripts that need bash 4 or newer (the vast-llm and colab-llm scripts target it; CI installs it the same way)."
 platforms = ["darwin"]
 detect_commands = ["bash"]
 # /bin/bash (3.2) fails the probe when it comes first on PATH; Homebrew's then still counts.

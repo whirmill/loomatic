@@ -528,7 +528,7 @@ StyLua are exact SHA-256-verified release pins under `~/.local/share/<tool>/<ver
 
 The opt-in servers (`lsp-extra` alias) are never downloaded by Mason, which only fills in a missing default server or
 tool (and `lemminx` and `prettierd`, which the bootstrap does not install). Install them on a machine that has their
-stacks, `rustup` and Go first for the first two:
+stacks, `rustup` and Go first for the first two (or name `lsp-extra` in an overlay `[selection]`):
 
 ```sh
 python3 scripts/bootstrap.py deps install --dependencies lsp-extra --yes
@@ -543,9 +543,10 @@ same npm package, named for the four servers it gives.
 ### Opt-in tools
 
 Stack-specific tools are dependencies outside every default and alias: install one on the machines that need it
-with `deps install --dependencies <names>`; `install --changed-since installed` keeps it current there afterwards
-(the install record names it). A personal per-machine selection belongs in a private overlay, never in this
-manifest. The release tools are exact, SHA-256-verified pins under `~/.local/share/<tool>/<version>`, linked
+with `deps install --dependencies <names>`, or list them under `dependencies` in your overlay's
+[`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own) (per machine under
+`[machines.<label>.selection]`), never in this manifest; `install --changed-since installed` keeps them current
+there afterwards (the install record names them). The release tools are exact, SHA-256-verified pins under `~/.local/share/<tool>/<version>`, linked
 from `~/.local/bin`, where only the managed copy satisfies the pin; the package-manager tools install only when
 missing and keep any version.
 
@@ -573,7 +574,15 @@ python3 scripts/bootstrap.py deps install --yes --dependencies \
 python3 scripts/bootstrap.py install --yes --components kubernetes-azure --dependencies none
 ```
 
-(`bash` is macOS only: drop it on Linux.)
+(`bash` is macOS only: drop it on Linux; an overlay `[selection]` that names it leaves it out there by itself.)
+The same set as an overlay selection:
+
+```toml
+[selection]
+components = ["kubernetes-azure"]
+dependencies = ["lsp-extra", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch",
+                "1password-cli", "dive"]
+```
 
 ### Kubernetes on Azure (opt-in)
 
