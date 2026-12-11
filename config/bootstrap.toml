@@ -2202,8 +2202,10 @@ linux-x64 = "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/gla
 group = "optional"
 description = "Optional isolated Semgrep CLI; use only relevant local project rules."
 detect_commands = ["semgrep"]
-version_command = ["semgrep", "--version"]
-version_regex = '^\s*(1\.186\.0)\s*$'
+# No update check (it prints a notice after the version and needs the network) and no metrics.
+version_command = ["env", "SEMGREP_ENABLE_VERSION_CHECK=0", "SEMGREP_SEND_METRICS=off", "semgrep", "--version"]
+# The version line, wherever it is in the output (a notice may follow it).
+version_regex = '(?m)^\s*(1\.186\.0)\s*$'
 minimum_version = "1.186.0"
 requires = ["uv"]
 consequences = ["Opt-in only: installs Semgrep in an isolated uv tool environment, provisioning Python 3.13 if absent.", "Pinned top-level package; transitive Python dependencies are not locked. Linux wheels require glibc >=2.34 or musl >=1.2."]
