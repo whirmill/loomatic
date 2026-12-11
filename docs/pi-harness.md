@@ -163,9 +163,47 @@ clipboard as before.
   ends, on a new session and on shutdown. Zero model tools, commands or prompt context
   (`scripts/test_pi_rex_status.mjs`).
 - Local GPU kits `pi-colab` (`/colab`, `/candor`), `pi-vast` (`/vast`) and `pi-azure`
-  (`/azure`), with their shared job runner `pi-gpu-common`: listed in `settings.json`
-  but inactive (no extensions loaded) until their opt-in component is installed
+  (`/azure`), with their shared job runner `pi-gpu-common` ([GPU kit jobs](#gpu-kit-jobs)): listed in
+  `settings.json` but inactive (no extensions loaded) until their opt-in component is installed
   ([Colab](colab-qwen.md), [Vast](vast-llm.md), [Azure](azure-llm.md)).
+
+### GPU kit jobs
+
+`/colab`, `/vast` and `/azure` run their long launcher commands (a VM start, a model load, a bench, Azure's
+`down`) through `pi-gpu-common/gpu-job.ts` as a [`mux-job`](mux.md#mux-job) (Rex window or Herdr tab
+`job-<name>`), so a job survives closing Pi and the terminal:
+
+- **Name:** one per kit, `vast-llm`, `azure-llm` and `colab-<session>` (`colab-llm` by default; a session that
+  is not a valid job name becomes `colab-<12 hex of its SHA-256>`). mux-job refuses a second run of a name that
+  still runs, and the kit's own record refuses one more (no two concurrent operations).
+- **Backend:** the one `mux backend --json` names (the session, `MUX_BACKEND`, else `~/.config/mux/config.toml`).
+  With none, the kit refuses with `mux backend set rex|herdr` and starts nothing: there is no fallback to another
+  runner or to a bare background process. The record keeps the backend, and every later `status` or `stop`
+  passes it as `MUX_BACKEND`, so a job started in Rex is still found from a Herdr pane or a plain terminal.
+- **Records:** the kit's state directory keeps the record (`job.json`, Colab `job-<session>.json`: run ID,
+  mux-job name, backend, arguments, served model) and the launcher's output (`job.log`, Colab
+  `job-<session>.log`) ending with `[<launcher>] exit <rc>`; mux-job keeps its own record, log (the job's start
+  line and exit line only) and result under `${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>/`.
+- **Following:** Pi's widget shows the kit log; a job ends at its exit marker, or when `mux-job status` (read
+  every 5 s) reports it done, failed, stopped or gone (window closed by hand). A reopened Pi follows the recorded
+  job but never switches the model on its own. Inspect from a terminal with `mux-job status <name>`,
+  `mux-job log <name>` and the kit log; `/vast down`, `/azure down` and `/colab stop` (or `colab-llm stop`) run
+  `mux-job stop <name>`, which ends the job's process group and closes its window.
+- **Environment:** the job starts from `env -i` and sources an allowlisted snapshot of Pi's environment, so it
+  never sees a stale terminal environment nor an unrelated exported secret. Pi writes the snapshot 0600 into
+  `<kit state>/env/` (0700), named by the run ID; the job's shell sources it and removes it before the
+  launcher starts (and on every exit of that shell), and Pi removes it when `mux-job run` fails, on stop and
+  before the next run. Only its path appears in the mux-job command and record; nothing of it is printed.
+  Every kit gets `PATH` (with `~/.local/bin` first), `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TZ`,
+  `LANG`, `LC_*`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and
+  `PI_CODING_AGENT_DIR`; each kit adds its own (Vast: `VAST_LLM_*`; Azure: `AZURE_LLM_*`, `AZURE_CONFIG_DIR`;
+  Colab: `COLAB_LLM_*`, `COLAB_BIN`, `GPU_UTIL`, `VLLM_VERSION`, `LLM_CATALOG`, the run's
+  `COLAB_QWEN_CANCEL_FILE`, and `HF_TOKEN` only with `COLAB_LLM_USE_HF_TOKEN=1`). Vast's key stays in
+  `~/.config/vastai/vast_api_key` and Azure's login in az's own store: neither is in the environment. SSH agent,
+  proxy and API-key variables are not passed; a kit that needs another one names it in its `index.ts`.
+- **Leftovers:** the launcher's output goes to the kit log, not to mux-job's pipe, so what it leaves behind (the
+  SSH tunnel and its proxy, Colab's idle watch) outlives the job and its window; `mux-job stop` ends the whole
+  process group, which the stop commands follow with the launcher's own `stop`/`down`.
 
 Local packages load from ~/.pi/agent/packages; no private registry is needed. A local package
 with a `package-lock.json` gets its dependencies from npm through that lockfile (pi-render).

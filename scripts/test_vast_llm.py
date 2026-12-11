@@ -1499,8 +1499,8 @@ class ComponentTests(unittest.TestCase):
             self.assertEqual((agent / "packages/pi-vast" / name).read_bytes(),
                              (REPO / "pi/.pi/agent/packages/pi-vast" / name).read_bytes())
         # The shared runner its index.ts imports comes with the kit (scripts/test_pi_gpu_common.py loads it).
-        self.assertEqual((agent / "packages/pi-gpu-common/tmux-job.ts").read_bytes(),
-                         (REPO / "pi/.pi/agent/packages/pi-gpu-common/tmux-job.ts").read_bytes())
+        self.assertEqual((agent / "packages/pi-gpu-common/gpu-job.ts").read_bytes(),
+                         (REPO / "pi/.pi/agent/packages/pi-gpu-common/gpu-job.ts").read_bytes())
         self.assertIn("./packages/pi-vast", json.loads((agent / "settings.json").read_text())["packages"])
         models = json.loads((agent / "models.json").read_text())["providers"]
         self.assertEqual(models["zai"], {"apiKey": "keep-me"})
@@ -1632,7 +1632,7 @@ class ComponentTests(unittest.TestCase):
         os.environ["PI_CODING_AGENT_DIR"] = str(custom)
         self.install()
         self.assertTrue((custom / "packages/pi-vast/index.ts").is_file())
-        self.assertTrue((custom / "packages/pi-gpu-common/tmux-job.ts").is_file())
+        self.assertTrue((custom / "packages/pi-gpu-common/gpu-job.ts").is_file())
         self.assertIn("vast", json.loads((custom / "models.json").read_text())["providers"])
         self.assertFalse((self.home / ".pi/agent/packages").exists())
 
@@ -1767,19 +1767,27 @@ class GuardTests(unittest.TestCase):
 
 
 PI_VAST_INDEX = REPO / "pi/.pi/agent/packages/pi-vast/index.ts"
-FAKE_TMUX = r"""#!/usr/bin/env bash
-# new-session runs the job's shell in the foreground; every other call finds no server.
-case " $* " in
-  *" new-session "*) for last in "$@"; do :; done; bash -c "$last"; exit 0 ;;
-  *" has-session "*) echo "no server running on fake socket" >&2; exit 1 ;;
-  *) exit 0 ;;
+# mux backend --json answers rex; mux-job's `run` runs the job in the foreground (as the real one, from its own
+# environment: the job sees only what the runner's allowlist passes), `status` answers from the recorded state.
+FAKE_MUX = r"""#!/usr/bin/env bash
+echo '{"backend": "rex"}'
+"""
+FAKE_MUX_JOB = r"""#!/usr/bin/env bash
+dir=${FAKE_MUX_DIR:?}; mkdir -p "$dir"
+action=$1 name=$2; shift 2
+case "$action" in
+  run) while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done; shift
+       "$@" >"$dir/$name.out" 2>&1; echo done >"$dir/$name.state" ;;
+  status) [ -f "$dir/$name.state" ] || { echo "mux-job status: no job named $name" >&2; exit 1; }
+          printf '{"jobs": [{"name": "%s", "state": "%s"}]}\n' "$name" "$(cat "$dir/$name.state")" ;;
+  stop) [ -f "$dir/$name.state" ] || { echo "$name: no such job"; exit 1; }; echo stopped >"$dir/$name.state" ;;
 esac
 """
 FAKE_LAUNCHER = r"""#!/usr/bin/env bash
 echo "fake vast-llm $*"
-exit "${FAKE_VAST_RC:-0}"
+exit "${VAST_LLM_FAKE_RC:-0}"  # VAST_LLM_*: the runner passes the kit's prefix to a job, not FAKE_*
 """
-# Loads the real extension with a Pi API that records notices and model switches; no Vast, tmux or network beyond the fakes.
+# Loads the real extension with a Pi API that records notices and model switches; no Vast, mux or network beyond the fakes.
 PI_VAST_DRIVER = r"""
 import { pathToFileURL } from "node:url";
 const [, , index, mode, command = ""] = process.argv;
@@ -1828,7 +1836,8 @@ class VastPiExtensionTests(unittest.TestCase):
         self.fakes = self.root / "fakes"
         for path in (self.home / ".local/bin", self.fakes, self.state):
             path.mkdir(parents=True)
-        for path, body in ((self.home / ".local/bin/vast-llm", FAKE_LAUNCHER), (self.fakes / "tmux", FAKE_TMUX)):
+        for path, body in ((self.home / ".local/bin/vast-llm", FAKE_LAUNCHER), (self.fakes / "mux", FAKE_MUX),
+                           (self.fakes / "mux-job", FAKE_MUX_JOB)):
             path.write_text(body)
             path.chmod(0o755)
         self.profiles = self.root / "profiles.json"
@@ -1837,7 +1846,7 @@ class VastPiExtensionTests(unittest.TestCase):
         self.driver.write_text(PI_VAST_DRIVER)
 
     def job_record(self, command: str, log: str, served: str | None = None) -> None:
-        record = {"session": "vast-llm-1-2", "command": command, "args": [command, "p1"]}
+        record = {"run": "vast-llm-1-2", "job": "vast-llm", "backend": "rex", "command": command, "args": [command, "p1"]}
         if served:
             record["served"] = served
         (self.state / "job.json").write_text(json.dumps(record))
@@ -1845,7 +1854,8 @@ class VastPiExtensionTests(unittest.TestCase):
 
     def run_extension(self, mode: str, command: str = "", *, rc: str = "0") -> dict:
         env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.fakes}:{os.environ['PATH']}",
-               "VAST_LLM_PROFILES": str(self.profiles), "FAKE_VAST_RC": rc}
+               "VAST_LLM_PROFILES": str(self.profiles), "VAST_LLM_FAKE_RC": rc,
+               "FAKE_MUX_DIR": str(self.root / "mux")}
         result = subprocess.run(["node", str(self.driver), str(PI_VAST_INDEX), mode, command], env=env,
                                 text=True, capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])

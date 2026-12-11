@@ -38,7 +38,8 @@
       "README.md": "2f6b1d2e340e9fa8cc0570b21986ec3464b4aec297ff0da01af538e85749edab",
       "index.ts": "bfd69ab3fcf16cc887a35111c123c12feab99913db9593f4372e9dc1a621a7fc",
       "package.json": "210004c872c55ebcae302fdd0e81b9711d414706d9fddd14e78407f83e640fb8"
-    }
+    },
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
   },
   "ssh": {
     "~/.ssh/config.macos": [
@@ -58,5 +59,14 @@
       "9fd164a1b54426f4c06f909681117ec32bd663bff567cd754e2266db2a9f8b73",
       "f51ca712283c03532d55d785092b8879220ee030c39271b8b7e81984174ba988"
     ]
+  },
+  "colab-qwen": {
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
+  },
+  "vast-llm": {
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
+  },
+  "azure-llm": {
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
   }
 }

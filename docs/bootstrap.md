@@ -190,8 +190,12 @@ managed `~/.tmux.conf`, `~/Library/Application Support/com.mitchellh.ghostty/con
 it) moves into this
 run's backup directory; an edited one stays and the run logs it ("Preserving modified
 retired path ..."). Ghostty.app, an installed CaskaydiaCove font and the `tmux`
-binary are never uninstalled. `tmux` is no longer a default dependency: only the GPU
-kits (`colab-qwen`, `vast-llm`, `azure-llm`) install it. Each install writes the
+binary are never uninstalled. `tmux` is no longer a dependency at all: the GPU kits
+(`colab-qwen`, `vast-llm`, `azure-llm`), its last users, run their Pi jobs with `mux-job`
+([GPU kit jobs](pi-harness.md#gpu-kit-jobs)), and their former shared runner
+`~/.pi/agent/packages/pi-gpu-common/tmux-job.ts` is retired by fingerprint like the files above. A tmux
+installed earlier (Homebrew, distribution package) stays: remove it yourself if nothing else needs it.
+Each install writes the
 install record without the component and dependency names the manifest no longer
 has.
 
@@ -301,8 +305,8 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 | `worktrunk` | `worktrunk/` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate` |
 
 Opt-in: `colab-qwen` ([Colab/Qwen runbook](colab-qwen.md)), `vast-llm`
-([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits also
-install the `tmux` binary: their Pi packages run each launcher job in a private, config-free tmux server),
+([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits' Pi
+packages run each launcher job with `mux-job`, from the default `mux` component: [GPU kit jobs](pi-harness.md#gpu-kit-jobs)),
 `kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS, herdr-core on Linux](herdr.md#herdr-app-and-herdr-core)),
 `discord` ([Discord bot CLI](discord.md)), `delta`
 ([delta diffs in git and lazygit](delta.md)), `glow` ([Markdown viewer](glow.md)),
@@ -554,7 +558,7 @@ what the suite needs:
 | pytest, pytest-xdist, ruff | the runner and the lint | `uv sync --locked` (the `dev` group of `pyproject.toml`, `uv.lock`) |
 | Node 24.24.0 | the `.mjs` tests (TypeScript type stripping) | `actions/setup-node`, the version Pi is pinned to |
 | current Git | the lane guard's config-based `pre-push` hook (`test_lane_exec_guard.py`) | Ubuntu: `ppa:git-core/ppa`; macOS: Homebrew |
-| zsh, tmux | the shell startup tests; the GPU kits' private tmux job server (`test_colab_qwen.py`) | apt; macOS: system zsh, Homebrew tmux |
+| zsh | the shell startup tests | apt; macOS: system zsh |
 | gh | the lane shim tests run the real `gh` (never authenticated) | preinstalled on both runner images |
 
 `--changed [REF]` (default origin/main) adds, after the suite, the

@@ -58,9 +58,9 @@ def agent_dir(home: Path) -> Path:
 
 
 PACKAGE = ("package.json", "README.md", "index.ts")
-# The tmux job runner every GPU kit's index.ts imports by relative path: not a Pi package, installed with each kit
+# The mux-job runner every GPU kit's index.ts imports by relative path: not a Pi package, installed with each kit
 # (pi-colab, pi-vast, pi-azure), so a home that enables only one of them still loads it.
-GPU_COMMON = ("tmux-job.ts",)
+GPU_COMMON = ("gpu-job.ts",)
 
 
 def package_targets(agent: Path, package: str) -> list[Path]:

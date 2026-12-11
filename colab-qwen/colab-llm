@@ -81,7 +81,7 @@ idle_watch_start() {
   [[ "$minutes" =~ ^[0-9]+$ ]] || { say "idle watch: COLAB_LLM_IDLE_MIN must be whole minutes; not started"; return 0; }
   idle_watch_stop
   [ "$minutes" -gt 0 ] || { say 'idle watch: off (COLAB_LLM_IDLE_MIN=0)'; return 0; }
-  # nohup: survives the Pi job's tmux session; `stop` (from anywhere) ends it.
+  # nohup: survives the end of the Pi job (its mux-job window closing); `stop` (from anywhere) ends it.
   nohup "$0" idle-watch "$minutes" >"$RUNTIME/idle-$S.log" 2>&1 </dev/null &
   say "idle watch: stops the VM after $minutes min without requests (while this computer is awake)"
 }

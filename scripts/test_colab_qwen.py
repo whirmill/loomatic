@@ -268,7 +268,7 @@ class ColabTests(unittest.TestCase):
         store = self.home / ".config/colab-cli/sessions.json"
         store.parent.mkdir(parents=True)
         store.write_text('{"llm": {"fixture": true}}')
-        # Simulate the HUP delivered when a launching tmux PTY disappears.
+        # Simulate the HUP delivered when the launching job's terminal (its mux-job window) closes.
         # No SSH/auth: the fake CLI merely signals itself and reports survival.
         fake_colab = self.fake("colab", "kill -HUP $$\nprintf 'bridge-alive\\n'")
         proxy = self.home / ".local/share/colab-qwen/lib/proxy.sh"
@@ -364,26 +364,44 @@ class ColabTests(unittest.TestCase):
         self.assertFalse(state.exists())
         self.assertFalse((self.home / ".local/state/colab-qwen/idle-llm.pid").exists())
 
-    @unittest.skipUnless(shutil.which("tmux"), "tmux not installed")
-    def test_private_tmux_server_inherits_explicit_environment(self) -> None:
-        tmux = shutil.which("tmux")
-        label = f"colab-qwen-test-{os.getpid()}-{self.root.name}"
-        result_file = self.root / "environment.json"
-        script = self.root / "capture.py"
-        script.write_text("import json, os, pathlib\n" +
-                          f"pathlib.Path({str(result_file)!r}).write_text(json.dumps({{k:os.environ.get(k) for k in ('COLAB_LLM_SESSION','COLAB_LLM_PORT','PI_CODING_AGENT_DIR')}}))\n")
-        env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "COLAB_LLM_SESSION": "custom-session",
-               "COLAB_LLM_PORT": "19000", "PI_CODING_AGENT_DIR": str(self.root / "custom-agent")}
-        try:
-            result = subprocess.run([tmux, "-L", label, "-f", "/dev/null", "new-session", "-d", "-s", label, sys.executable, str(script)],
-                                    env=env, text=True, capture_output=True, timeout=10)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            for _ in range(100):
-                if result_file.exists(): break
-                time.sleep(0.05)
-            self.assertEqual(json.loads(result_file.read_text()), {k: env[k] for k in ("COLAB_LLM_SESSION", "COLAB_LLM_PORT", "PI_CODING_AGENT_DIR")})
-        finally:
-            subprocess.run([tmux, "-L", label, "kill-session", "-t", f"={label}"], env=env, capture_output=True, timeout=10)
+    def test_cancel_job_stops_the_recorded_mux_job_on_its_backend(self) -> None:
+        # `colab-llm stop` (and /colab stop) cancel the Pi job through its record: cancel marker, mux-job stop on the
+        # recorded backend, snapshot and record gone. A fake mux-job; no Rex, Herdr or Colab call.
+        self.install()
+        state = self.home / ".local/state/colab-qwen"
+        (state / "env").mkdir(parents=True)
+        record = state / "job-llm.json"
+        calls = self.root / "mux-calls"
+        cancel = self.home / ".local/share/colab-qwen/lib/colab_profiles.py"
+
+        def cancel_job(rc: int, said: str = "") -> subprocess.CompletedProcess[str]:
+            self.fake("mux-job", f'echo "$MUX_BACKEND $*" >>{str(calls)!r}; {said} exit {rc}')
+            record.write_text(json.dumps({"run": "colab-qwen-llm-1-2", "job": "colab-llm", "backend": "herdr",
+                                          "command": "up", "args": ["up", "test-t4"]}))
+            (state / "env/colab-qwen-llm-1-2").write_text("export HOME=/nowhere\n")
+            return subprocess.run([sys.executable, "-I", str(cancel), "cancel-job", "llm"], text=True,
+                                  capture_output=True, env=os.environ.copy(), timeout=30)
+
+        result = cancel_job(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["herdr stop colab-llm"])
+        self.assertTrue((state / "cancel-colab-qwen-llm-1-2").exists())
+        self.assertFalse((state / "env/colab-qwen-llm-1-2").exists())
+        self.assertFalse(record.exists())
+        # A job mux-job no longer knows (cleaned or pruned) is over: the record goes too.
+        self.assertEqual(cancel_job(1, 'echo "colab-llm: no such job";').returncode, 0)
+        self.assertFalse(record.exists())
+        # A stop that fails keeps the record (the cleanup handle) and says so.
+        result = cancel_job(1, 'echo "colab-llm: stopped (exit 143); window still open: w1";')
+        self.assertIn("Local deletion not confirmed", result.stdout)
+        self.assertTrue(record.exists())
+        # A record of the former tmux runner is named, not guessed at.
+        record.write_text(json.dumps({"session": "colab-qwen-llm-1-2", "command": "up", "args": ["up"]}))
+        result = subprocess.run([sys.executable, "-I", str(cancel), "cancel-job", "llm"], text=True,
+                                capture_output=True, env=os.environ.copy(), timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("former tmux job runner", result.stderr)
+        self.assertTrue(record.exists())
 
     def test_custom_pi_sync_is_idempotent(self) -> None:
         custom = self.root / "agent"

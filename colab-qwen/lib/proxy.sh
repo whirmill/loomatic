@@ -8,7 +8,8 @@ python3 -I -c 'import json, sys; sys.exit(0 if sys.argv[1] in json.load(open(sys
   || { echo 'colab-llm: no local session record; refusing SSH auto-creation' >&2; exit 1; }
 export PATH="$HOME/.local/bin:$PATH"
 # ssh -f detaches its master, but the already-started ProxyCommand can still
-# inherit the launching tmux PTY. Keep its byte bridge alive when that job ends;
+# inherit the launching job's terminal (its mux-job window). Keep its byte bridge
+# alive when that window closes after the job;
 # normal SSH pipe EOF still closes the upstream websocket and the process.
 trap '' HUP
 exec "${COLAB_BIN:-colab}" ssh --proxy-mode -s "$s" -i "$HOME/.local/state/colab-qwen/ssh/id_ed25519"

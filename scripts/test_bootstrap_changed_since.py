@@ -360,12 +360,12 @@ class ChangedSinceTests(unittest.TestCase):
         self.assertIn("claude-code", installed)
         self.assertIn("worktrunk", installed)
 
-    def test_only_the_gpu_kits_bring_tmux(self) -> None:
-        # The managed tmux profile and Ghostty are gone; the GPU kits' Pi packages still run their jobs in a
-        # private local tmux server, so they name the binary themselves instead of relying on the defaults.
+    def test_nothing_brings_tmux_any_more(self) -> None:
+        # The managed tmux profile and Ghostty are gone, and the GPU kits, tmux's last users, run their Pi jobs with
+        # mux-job (pi-gpu-common/gpu-job.ts): no component, default, alias or kit names tmux.
         retired = {"tmux", "ghostty", "ghostty-font"}
         self.assertFalse(retired & set(MANIFEST["components"]))
-        self.assertNotIn("ghostty-font", MANIFEST["dependencies"])
+        self.assertFalse(retired & set(MANIFEST["dependencies"]))
         for section in ("components", "dependencies"):
             for platform, names in MANIFEST["defaults"][section].items():
                 with self.subTest(section=section, platform=platform):
@@ -374,12 +374,12 @@ class ChangedSinceTests(unittest.TestCase):
             with self.subTest(alias=alias):
                 self.assertFalse(retired & set(names))
         app = self.app()
-        self.assertNotIn("tmux", app.used_dependencies())
+        self.mark("vast-llm")
+        self.assertNotIn("tmux", self.app().used_dependencies())
         for kit in ("colab-qwen", "vast-llm", "azure-llm"):
             with self.subTest(kit=kit):
-                self.assertIn("tmux", app.component_dependencies([kit]))
-        self.mark("vast-llm")
-        self.assertIn("tmux", self.app().used_dependencies())
+                self.assertNotIn("tmux", app.component_dependencies([kit]))
+                self.assertNotIn("dependencies", MANIFEST["components"][kit])
 
     def test_the_record_drops_names_the_manifest_no_longer_has(self) -> None:
         record = self.root / "home/.local/state/loomatic/installed.json"
@@ -391,9 +391,9 @@ class ChangedSinceTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             app.write_install_record(components=["herdr"], dependencies=["git"], advance=False)
         written = json.loads(record.read_text())
-        # A partial install keeps every still-known opt-in (vast-llm) and dependency (tmux, chafa).
+        # A partial install keeps every still-known opt-in (vast-llm) and dependency (chafa); tmux is gone too.
         self.assertEqual((written["commit"], written["components"], written["dependencies"]),
-                         (base, ["herdr", "vast-llm", "zsh"], ["chafa", "git", "tmux"]))
+                         (base, ["herdr", "vast-llm", "zsh"], ["chafa", "git"]))
 
     def test_an_unknown_ref_fails_clearly(self) -> None:
         with self.assertRaisesRegex(Exception, "--changed-since nope"):
