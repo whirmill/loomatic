@@ -298,6 +298,11 @@ class HerdrJobTest(unittest.TestCase):
         path = self.tmp / f"{pane.replace(':', '_')}.out"
         return path.read_text(errors="replace") if path.exists() else ""
 
+    def raw_output(self, block: str) -> bytes:
+        """The window's bytes, line ends unchanged."""
+        path = self.tmp / f"{block.replace(':', '_')}.out"
+        return path.read_bytes() if path.exists() else b""
+
     def wait_for(self, check, timeout: float = 10.0, what: str = "condition"):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -635,12 +640,39 @@ class HerdrJobTest(unittest.TestCase):
         self.wait("argv")
         self.assertEqual(self.files("argv", ".log").read_text(), "a b|$HOME|*|")
 
+    def test_the_job_writes_to_a_terminal_colors_in_the_window_plain_lines_in_the_log(self) -> None:
+        # Python block-buffers a pipe: on its terminal it prints line by line, its lines come while it runs.
+        script = ("import os, sys, time\n"
+                  "print('\\x1b[1;32mgreen\\x1b[0m' if sys.stdout.isatty() and sys.stderr.isatty() else 'no tty')\n"
+                  "print('size', *os.get_terminal_size(1))\n"
+                  "print('NO_COLOR=' + os.environ.get('NO_COLOR', '(unset)'))\n"
+                  "print('progress 10%\\rprogress 100%')\n"
+                  "print('on stderr', file=sys.stderr)\n"
+                  "time.sleep(600)\n")
+        self.run_job("tty", sys.executable, "-c", script, NO_COLOR="1")
+        window = self.record("tty")['pane_id']
+        self.wait_for(lambda: "on stderr" in self.output(window), what="the job's output in its window")
+        # Unchanged: the colors, the terminal's CRLF, the progress bar's CR.
+        raw = self.raw_output(window)
+        self.assertIn(b"\x1b[1;32mgreen\x1b[0m\r\n", raw)
+        self.assertIn(b"progress 10%\rprogress 100%\r\n", raw)
+        expected = "green\nsize 80 24\nNO_COLOR=1\nprogress 100%\non stderr\n"
+        log = self.files("tty", ".log")
+        self.wait_for(lambda: log.read_text() == expected, what=f"the plain log, now {log.read_text()!r}")
+        self.assertEqual(self.cli("log", "tty", "--lines", "2").stdout, "progress 100%\non stderr\n")
+        self.assertEqual(self.cli("stop", "tty").returncode, 0)
+        self.assertEqual(self.record("tty")["state"], "stopped")
+        self.assertIn("  progress 100%\n  on stderr\nRESULT: BLOCKED exit 143", self.files("tty", ".result").read_text())
+
     def test_a_grandchild_writing_to_stdout_does_not_hold_the_runner(self) -> None:
         self.run_job("chatty", "sh", "-c", "(while :; do echo tick; sleep 0.05; done) & echo started; exit 0")
         began = time.monotonic()
         waited = self.wait("chatty")
         self.assertLess(time.monotonic() - began, 10.0)
         self.assertTrue(waited.stdout.endswith("RESULT: done\n"), waited.stdout)
+        # Its terminal went away with the runner: the grandchild still writing to it hung up.
+        pgid = self.record("chatty")["job_pgid"]
+        self.wait_for(lambda: not group_alive(pgid), what="the grandchild's hangup")
 
     def test_wait_foreground_closes_its_watcher_on_a_signal(self) -> None:
         self.run_job("long", "sleep", "600")
@@ -976,6 +1008,16 @@ def alive(pid: int) -> bool:
         return True
     return bool(state) and not state.startswith("Z")
 
+
+
+def group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 if __name__ == "__main__":
     unittest.main()
