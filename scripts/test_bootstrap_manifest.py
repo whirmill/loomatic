@@ -54,9 +54,14 @@ HARNESS_PINS = {"claude-code":"2.1.341", "codex-cli": "0.177.1", "pi-coding-agen
 # The editor tools without a managed pin install exact versions too, as found on the
 # reference machine; only presence is probed, so an installed copy of any version is kept.
 EXACT_TOOL_PINS = {
-    "lsp-svg": ["vscode-langservers-extracted@4.10.0"],
+    "lsp-web": ["vscode-langservers-extracted@4.10.0"],
     "lsp-js-ts": ["typescript@7.0.2", "typescript-language-server@5.3.0"],
     "lsp-python": ["basedpyright@1.39.9"],
+    "lsp-bash": ["bash-language-server@5.8.1"],
+    "lsp-docker": ["dockerfile-language-server-nodejs@0.15.0"],
+    "lsp-compose": ["@microsoft/compose-language-service@1.0.0"],
+    "lsp-yaml": ["yaml-language-server@2.0.0"],
+    "lsp-tailwind": ["@tailwindcss/language-server@0.16.0"],
     "yaml-tools": ["yamllint==1.38.0", "PyYAML==6.0.3"],
 }
 

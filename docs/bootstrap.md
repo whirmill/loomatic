@@ -428,8 +428,8 @@ in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repos
 
 Default dependencies (`full` alias): the `base` toolchain (`git zsh curl
 neovim tree-sitter c-compiler make unzip tar ripgrep fd bat fzf jq timeout watch
-direnv chafa nvm gh lazygit herdr`), language servers (`lsp` alias), `yaml-tools`,
-`playwright-cli`, the `agent-shell` tools (`uv yq shellcheck shfmt actionlint
+direnv chafa nvm gh lazygit herdr`), the default language servers (`lsp` alias,
+[Language servers](#language-servers)), `yaml-tools`, `playwright-cli`, the `agent-shell` tools (`uv yq shellcheck shfmt actionlint
 ast-grep glab`) and `ruff`; Linux adds `rex`, the pinned Rex server and CLI
 binary, so a Linux machine can be a Rex host.
 Harness components also pull their own CLIs (`claude-code`, `codex-cli`,
@@ -466,6 +466,47 @@ manager. Notable install paths:
   install their pinned, checksum-verified artifacts under `~/.local` (Pi its
   pinned npm package); without a usable package, `gh` installs its pinned,
   SHA-256-verified release into `~/.local/bin` (the version is in the manifest).
+
+### Language servers
+
+Neovim enables a server only while its executable is on `PATH` (Mason's `bin` counts), so each one below works as soon
+as it is installed and costs nothing where it is not. The defaults install on every machine (`lsp` alias); every npm one
+requires `nvm`, is an exact package with npm's `--before` cutoff and keeps an installed copy of any version; taplo and
+StyLua are exact SHA-256-verified release pins under `~/.local/share/<tool>/<version>`, linked from `~/.local/bin`.
+
+| Dependency | Neovim server(s) | Package and pin | Default |
+|---|---|---|---|
+| `lsp-python` | `basedpyright` (types, hover) | npm `basedpyright@1.39.9` | yes |
+| `ruff` | `ruff` (lint, format, imports) | uv tool `ruff==0.17.7` | yes |
+| `lsp-lua` | `lua_ls` | Homebrew/pacman, else release 3.19.2 | yes |
+| `lsp-markdown` | `marksman` | Homebrew/pacman, else release 2026-02-08 | yes |
+| `lsp-js-ts` | `ts_ls` | npm `typescript@7.0.2`, `typescript-language-server@5.3.0` | yes |
+| `lsp-web` | `html`, `cssls`, `eslint`, `jsonls` | npm `vscode-langservers-extracted@4.10.0` (one package for the four) | yes |
+| `lsp-bash` | `bashls` (ShellCheck diagnostics) | npm `bash-language-server@5.8.1` | yes |
+| `lsp-docker` | `dockerls` | npm `dockerfile-language-server-nodejs@0.15.0` | yes |
+| `lsp-compose` | `docker_compose_language_service` | npm `@microsoft/compose-language-service@1.0.0` | yes |
+| `lsp-yaml` | `yamlls` | npm `yaml-language-server@2.0.0` | yes |
+| `lsp-toml` | `taplo` | taplo 0.10.0 release | yes |
+| `stylua` | (Lua formatter) | StyLua 2.6.0 release | yes |
+| `lsp-rust` | `rust_analyzer` | `rustup component add rust-analyzer` (the toolchain's version; needs rustup) | opt-in |
+| `lsp-go` | `gopls` | `go install golang.org/x/tools/gopls@v0.25.0` into `~/.local/bin` (needs Go) | opt-in |
+| `lsp-terraform` | `terraformls` | terraform-ls 0.39.1 from releases.hashicorp.com | opt-in |
+| `lsp-sql` | `postgres_lsp` | postgres-language-server 0.28.2 release | opt-in |
+| `lsp-tailwind` | `tailwindcss` | npm `@tailwindcss/language-server@0.16.0` | opt-in |
+
+The opt-in servers (`lsp-extra` alias) are never downloaded by Mason, which only fills in a missing default server or
+tool (and `lemminx` and `prettierd`, which the bootstrap does not install). Install them on a machine that has their
+stacks, `rustup` and Go first for the first two:
+
+```sh
+python3 scripts/bootstrap.py deps install --dependencies lsp-extra --yes
+python3 scripts/bootstrap.py doctor --components none --dependencies lsp,lsp-extra
+```
+
+`lsp-sql` is the Postgres language server (PostgreSQL is the database the skills and Harlequin target): `sqlls`
+(`sql-language-server` 1.7.1, its last release) does not install on the Node 24 nvm provides, since its `sqlite3`
+dependency has no prebuilt binary there and its bundled node-gyp fails to build one. `lsp-svg` is now `lsp-web`: the
+same npm package, named for the four servers it gives.
 
 ### Kubernetes on Azure (opt-in)
 

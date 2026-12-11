@@ -4,9 +4,9 @@ linux = ["zsh", "rex", "mux", "nvim", "codex", "pi", "claude", "antigravity", "e
 default = ["zsh", "mux", "nvim", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git", "ssh"]
 
 [defaults.dependencies]
-darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "rex", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "rex", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [aliases.dependencies]
 # The agent toolbelt every harness component (pi, claude, codex) requires: pinned,
@@ -17,8 +17,11 @@ agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
 kubernetes-azure = ["kubectl", "helm", "kubelogin", "azure-cli", "az-log-analytics"]
 base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr"]
 nvim = ["curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd"]
-lsp = ["lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools"]
-full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+lsp = ["lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua"]
+# Opt-in language servers: deps install --dependencies lsp-extra (Neovim enables each only while its
+# executable is on PATH; Mason never downloads them).
+lsp-extra = ["lsp-rust", "lsp-go", "lsp-terraform", "lsp-sql", "lsp-tailwind"]
+full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [components.zsh]
 kind = "sync"
@@ -1715,13 +1718,15 @@ darwin-arm64 = "https://github.com/artempyanykh/marksman/releases/download/2026-
 "https://github.com/artempyanykh/marksman/releases/download/2026-02-08/marksman-linux-arm64" = "db8e124527f7f8048e3e6c91821b9c52ef173d92c01e47d221bf1337afd962fb"
 "https://github.com/artempyanykh/marksman/releases/download/2026-02-08/marksman-macos" = "6a801c17b5ac0dba69787c5282b3b3bd416e66c96253fae098d311c6bbd1833b"
 
-[dependencies.lsp-svg]
+[dependencies.lsp-web]
 group = "editor"
-description = "HTML/SVG language server for Neovim diagnostics on SVG files."
+label = "HTML, CSS, ESLint and JSON language servers"
+description = "vscode-langservers-extracted: the HTML (and SVG), CSS, ESLint and JSON language servers Neovim runs, from one npm package."
 detect_commands = ["vscode-html-language-server"]
-consequences = ["Installs the VS Code HTML language server (vscode-langservers-extracted 4.10.0, npm --before its publish day) globally with npm when it is missing; an installed copy, of any version, is kept.", "Provides a practical LSP backend for SVG/XML-like document editing through Neovim."]
+requires = ["nvm"]
+consequences = ["Installs vscode-langservers-extracted 4.10.0 globally with npm (--before its publish day) when vscode-html-language-server is missing; an installed copy, of any version, is kept.", "One package gives Neovim's html, cssls, eslint and jsonls servers (vscode-html/css/eslint/json-language-server); the eslint server lints with each project's own ESLint and configuration."]
 
-[dependencies.lsp-svg.installers.default]
+[dependencies.lsp-web.installers.default]
 method = "npm-global"
 package = "vscode-langservers-extracted@4.10.0"
 # npm --before: the day after 4.10.0 was published (2024-05-08T02:25Z).
@@ -1731,6 +1736,7 @@ before = "2024-05-09T00:00:00Z"
 group = "editor"
 description = "TypeScript language server used for JavaScript and TypeScript projects."
 detect_commands = ["typescript-language-server"]
+requires = ["nvm"]
 consequences = ["Installs typescript-language-server 5.3.0 and TypeScript 7.0.2 globally with npm (--before the day after the later one was published) when missing; an installed copy, of any version, is kept.", "Covers JavaScript and TypeScript LSP workflows for Neovim."]
 
 [dependencies.lsp-js-ts.installers.default]
@@ -1781,36 +1787,20 @@ darwin-arm64 = "https://github.com/LuaLS/lua-language-server/releases/download/3
 
 [dependencies.lsp-rust]
 group = "editor"
-description = "rust-analyzer language server for Rust projects."
+description = "Opt-in rust-analyzer language server for Rust projects, as the rustup component of the active toolchain."
 detect_commands = ["rust-analyzer"]
+# rustup's rust-analyzer proxy exists without the component; it then fails this probe.
 verify_command = ["rust-analyzer", "--version"]
-skip_with_package_flag = true
-consequences = ["Installs rust-analyzer through the native package manager when missing.", "Provides Rust diagnostics and navigation to Neovim."]
+consequences = ["Opt-in only (deps install --dependencies lsp-rust): rustup component add rust-analyzer on every platform, so it matches the toolchain's rustc and std; its version follows that toolchain (rustup update), not the manifest.", "Fails, installing nothing, when rustup is not on PATH: install rustup first (https://rustup.rs, or brew install rustup). Neovim enables its rust_analyzer server only while rust-analyzer runs; Mason never downloads it."]
 
-[dependencies.lsp-rust.installers.brew]
+[dependencies.lsp-rust.installers.default]
 method = "rust-analyzer"
-package = "rust-analyzer"
-
-[dependencies.lsp-rust.installers.apt-get]
-method = "package"
-package = "rust-analyzer"
-
-[dependencies.lsp-rust.installers.dnf]
-method = "package"
-package = "rust-analyzer"
-
-[dependencies.lsp-rust.installers.yay]
-method = "package"
-package = "rust-analyzer"
-
-[dependencies.lsp-rust.installers.pacman]
-method = "package"
-package = "rust-analyzer"
 
 [dependencies.lsp-python]
 group = "editor"
 description = "basedpyright language server for Python projects."
 detect_commands = ["basedpyright-langserver"]
+requires = ["nvm"]
 consequences = ["Installs basedpyright 1.39.9 globally with npm (--before its publish day) when missing; an installed copy, of any version, is kept.", "Provides Python diagnostics for Neovim."]
 
 [dependencies.lsp-python.installers.default]
@@ -1818,6 +1808,213 @@ method = "npm-global"
 package = "basedpyright@1.39.9"
 # npm --before: the day after 1.39.9 was published (2026-06-27T02:18Z).
 before = "2026-06-28T00:00:00Z"
+
+[dependencies.lsp-bash]
+group = "editor"
+label = "bash-language-server"
+description = "bash-language-server for shell scripts in Neovim, with ShellCheck diagnostics from the agent toolbelt's shellcheck."
+detect_commands = ["bash-language-server"]
+requires = ["nvm"]
+consequences = ["Installs bash-language-server 5.8.1 globally with npm (--before its publish day) when missing; an installed copy, of any version, is kept.", "Its diagnostics come from the shellcheck on PATH (agent-shell installs it); Neovim formats shell files with shfmt through conform."]
+
+[dependencies.lsp-bash.installers.default]
+method = "npm-global"
+package = "bash-language-server@5.8.1"
+# npm --before: the day after 5.8.1 was published (2026-09-19T20:44Z).
+before = "2026-09-20T00:00:00Z"
+
+[dependencies.lsp-docker]
+group = "editor"
+label = "Dockerfile language server"
+description = "Dockerfile language server (rcjsuen/dockerfile-language-server) for Dockerfiles in Neovim."
+detect_commands = ["docker-langserver"]
+requires = ["nvm"]
+consequences = ["Installs dockerfile-language-server-nodejs 0.15.0 globally with npm (--before its publish day) when docker-langserver is missing; an installed copy, of any version, is kept.", "Needs no Docker daemon: it only reads Dockerfiles."]
+
+[dependencies.lsp-docker.installers.default]
+method = "npm-global"
+package = "dockerfile-language-server-nodejs@0.15.0"
+# npm --before: the day after 0.15.0 was published (2025-10-15T20:57Z).
+before = "2025-10-16T00:00:00Z"
+
+[dependencies.lsp-compose]
+group = "editor"
+label = "Docker Compose language service"
+description = "Microsoft's Docker Compose language service for compose files in Neovim."
+detect_commands = ["docker-compose-langserver"]
+requires = ["nvm"]
+consequences = ["Installs @microsoft/compose-language-service 1.0.0 globally with npm (--before its publish day) when docker-compose-langserver is missing; an installed copy, of any version, is kept.", "Neovim runs it beside yamlls on compose.yaml and docker-compose.yml; it needs no Docker daemon."]
+
+[dependencies.lsp-compose.installers.default]
+method = "npm-global"
+package = "@microsoft/compose-language-service@1.0.0"
+# npm --before: the day after 1.0.0 was published (2026-07-29T19:08Z).
+before = "2026-07-30T00:00:00Z"
+
+[dependencies.lsp-yaml]
+group = "editor"
+label = "yaml-language-server"
+description = "Red Hat's yaml-language-server for YAML files in Neovim (schemas from the SchemaStore catalog)."
+detect_commands = ["yaml-language-server"]
+requires = ["nvm"]
+consequences = ["Installs yaml-language-server 2.0.0 globally with npm (--before its publish day) when missing; an installed copy, of any version, is kept, and Mason no longer downloads one.", "Neovim's yamlls server runs it; schema downloads happen in the editor, never in the bootstrap."]
+
+[dependencies.lsp-yaml.installers.default]
+method = "npm-global"
+package = "yaml-language-server@2.0.0"
+# npm --before: the day after 2.0.0 was published (2026-10-16T01:03Z).
+before = "2026-10-17T00:00:00Z"
+
+[dependencies.lsp-toml]
+group = "editor"
+label = "taplo (TOML)"
+description = "taplo, the TOML toolkit whose language server Neovim runs on TOML files, pinned."
+detect_commands = ["taplo"]
+version_command = ["taplo", "--version"]
+version_regex = '(?m)^taplo ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.10.0"
+managed_only = true
+consequences = ["Exactly taplo 0.10.0 from its GitHub release (one gzip-compressed binary per platform; taplo publishes no checksum file, so the SHA-256 are the release assets' own) under ~/.local/share/taplo/0.10.0, linked from ~/.local/bin/taplo; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/taplo moves to the bootstrap backup. Mason's copy, if any, is no longer used.", "Neovim's taplo server runs it; nothing is formatted or configured by the bootstrap."]
+
+[dependencies.lsp-toml.installers.default]
+method = "archive-release"
+raw_binary = true
+name = "taplo"
+version = "0.10.0"
+command = "taplo"
+binary_path = "taplo"
+
+[dependencies.lsp-toml.installers.default.urls]
+darwin-arm64 = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-aarch64.gz"
+darwin-x64 = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-x86_64.gz"
+linux-x64 = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-x86_64.gz"
+linux-arm64 = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-aarch64.gz"
+
+[dependencies.lsp-toml.installers.default.sha256]
+"https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-aarch64.gz" = "713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d"
+"https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-x86_64.gz" = "898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2"
+"https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-x86_64.gz" = "8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156"
+"https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-aarch64.gz" = "033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07bccdcc3"
+
+[dependencies.stylua]
+group = "editor"
+label = "StyLua"
+description = "StyLua, the Lua formatter Neovim's conform runs on Lua files, pinned."
+detect_commands = ["stylua"]
+version_command = ["stylua", "--version"]
+version_regex = '(?m)^stylua ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "2.6.0"
+managed_only = true
+consequences = ["Exactly StyLua 2.6.0 from its GitHub release (SHA-256 as GitHub lists them for the release assets; StyLua publishes no checksum file) under ~/.local/share/stylua/2.6.0, linked from ~/.local/bin/stylua; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/stylua moves to the bootstrap backup. Mason's copy, if any, is no longer used."]
+
+[dependencies.stylua.installers.default]
+method = "archive-release"
+name = "stylua"
+version = "2.6.0"
+command = "stylua"
+binary_path = "stylua"
+
+[dependencies.stylua.installers.default.urls]
+darwin-arm64 = "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-aarch64.zip"
+darwin-x64 = "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-x86_64.zip"
+linux-x64 = "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-x86_64.zip"
+linux-arm64 = "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-aarch64.zip"
+
+[dependencies.stylua.installers.default.sha256]
+"https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-aarch64.zip" = "dab9b66d340ca5ffc8225211f1dcf89b84783e09b8cbec8c518497eba81f3c42"
+"https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-x86_64.zip" = "90779aa873837b2dff8eb3361bd27950303914c24265a59cae0a0d0629d71585"
+"https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-x86_64.zip" = "a485f72bbfa22e4642e77a84b5edc2611a5cab7477b34e2e709dd8f78e919895"
+"https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-aarch64.zip" = "8e67539e5fdf7a81cd03cf592b0df18d3bb96ee17a5ea5d9bf67b86387b903b0"
+
+[dependencies.lsp-tailwind]
+group = "editor"
+label = "Tailwind CSS language server"
+description = "Opt-in Tailwind CSS language server for projects that use Tailwind, in Neovim."
+detect_commands = ["tailwindcss-language-server"]
+requires = ["nvm"]
+consequences = ["Opt-in only (deps install --dependencies lsp-tailwind): installs @tailwindcss/language-server 0.16.0 globally with npm (--before its publish day) when missing; an installed copy, of any version, is kept.", "Neovim enables its tailwindcss server only while tailwindcss-language-server is on PATH; Mason never downloads it."]
+
+[dependencies.lsp-tailwind.installers.default]
+method = "npm-global"
+package = "@tailwindcss/language-server@0.16.0"
+# npm --before: the day after 0.16.0 was published (2026-07-17T15:29Z).
+before = "2026-07-18T00:00:00Z"
+
+[dependencies.lsp-go]
+group = "editor"
+label = "gopls"
+description = "Opt-in gopls, the Go language server, built with the user's Go at an exact module version."
+detect_commands = ["gopls"]
+version_command = ["gopls", "version"]
+version_regex = '(?m)^golang\.org/x/tools/gopls v([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.25.0"
+consequences = ["Opt-in only (deps install --dependencies lsp-go): GOBIN=~/.local/bin go install golang.org/x/tools/gopls@v0.25.0, which Go verifies against its checksum database (sum.golang.org); a gopls of another version is replaced by the one in ~/.local/bin, first on PATH.", "Needs Go on PATH and fails, installing nothing, without it: Go is the user's (brew install go, the distribution's golang package), never installed or upgraded here. Neovim enables its gopls server only while gopls is on PATH; Mason never downloads it."]
+
+[dependencies.lsp-go.installers.default]
+method = "go-install"
+package = "golang.org/x/tools/gopls@v0.25.0"
+version = "0.25.0"
+
+[dependencies.lsp-terraform]
+group = "editor"
+label = "terraform-ls"
+description = "Opt-in terraform-ls, HashiCorp's Terraform language server for Neovim, pinned."
+detect_commands = ["terraform-ls"]
+version_command = ["terraform-ls", "--version"]
+version_regex = '(?m)^v?([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.39.1"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies lsp-terraform). Exactly terraform-ls 0.39.1 from releases.hashicorp.com (SHA-256 as in the release's SHA256SUMS) under ~/.local/share/terraform-ls/0.39.1, linked from ~/.local/bin/terraform-ls; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/terraform-ls moves to the bootstrap backup.", "Neovim enables its terraformls server only while terraform-ls is on PATH; Mason never downloads it."]
+
+[dependencies.lsp-terraform.installers.default]
+method = "archive-release"
+name = "terraform-ls"
+version = "0.39.1"
+command = "terraform-ls"
+binary_path = "terraform-ls"
+
+[dependencies.lsp-terraform.installers.default.urls]
+darwin-arm64 = "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_darwin_arm64.zip"
+darwin-x64 = "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_darwin_amd64.zip"
+linux-x64 = "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_linux_amd64.zip"
+linux-arm64 = "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_linux_arm64.zip"
+
+[dependencies.lsp-terraform.installers.default.sha256]
+"https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_darwin_arm64.zip" = "07748aa989fc3b9f6e4538ff83bc2e607ebc20c7587ce6556ae555d631e70b1b"
+"https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_darwin_amd64.zip" = "25814afdbec9163de4ad8db58960195b9fc65ddc5405a5df7163bbdbd08b5325"
+"https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_linux_amd64.zip" = "fe2a158e4a1a8ec8047dae9e06c439b468412aa579929ba28b2e1258cedef9c0"
+"https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_linux_arm64.zip" = "a72a6d9f72580cfc30cc06d3c973fd5f55790f62e3ddb195998435070d9af36d"
+
+[dependencies.lsp-sql]
+group = "editor"
+label = "Postgres language server"
+description = "Opt-in Postgres language server (supabase-community/postgres-language-server) for SQL files in Neovim, pinned."
+detect_commands = ["postgres-language-server"]
+version_command = ["postgres-language-server", "--version"]
+version_regex = '(?m)^Version: ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.28.2"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies lsp-sql). Exactly postgres-language-server 0.28.2 from its GitHub release (SHA-256 as GitHub lists them for the release assets) under ~/.local/share/postgres-language-server/0.28.2, linked from ~/.local/bin/postgres-language-server; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/postgres-language-server moves to the bootstrap backup.", "Neovim enables its postgres_lsp server only while postgres-language-server is on PATH; Mason never downloads it. Database connections come from a project's postgres-language-server.jsonc, never from the bootstrap."]
+
+[dependencies.lsp-sql.installers.default]
+method = "archive-release"
+raw_binary = true
+name = "postgres-language-server"
+version = "0.28.2"
+command = "postgres-language-server"
+binary_path = "postgres-language-server"
+
+[dependencies.lsp-sql.installers.default.urls]
+darwin-arm64 = "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_aarch64-apple-darwin"
+darwin-x64 = "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_x86_64-apple-darwin"
+linux-x64 = "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_x86_64-unknown-linux-gnu"
+linux-arm64 = "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_aarch64-unknown-linux-gnu"
+
+[dependencies.lsp-sql.installers.default.sha256]
+"https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_aarch64-apple-darwin" = "e6d113284280977265e9d9000a47d9600d0fb58fe6d5d076726328678f5a66ec"
+"https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_x86_64-apple-darwin" = "8c709d766ea9c6715a150dbca7c9c0e07dc0b6e585ba329449b0a22839921eca"
+"https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_x86_64-unknown-linux-gnu" = "82ff82e39be65824378afa5d02626a1b42e8d8e48f97cb4938e4d477c8a9be52"
+"https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_aarch64-unknown-linux-gnu" = "7be7de3660df047fd712f8fca4d6c42ecf1515daad952715eb02e29053ce256c"
 
 [dependencies.yaml-tools]
 group = "editor"
