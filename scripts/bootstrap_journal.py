@@ -170,6 +170,14 @@ class ConfigurationJournal:
             self.root = None
 
 
+def unattended_env(command: list[str], env: Mapping[str, str] | None) -> Mapping[str, str] | None:
+    """The environment for command: brew gets HOMEBREW_NO_ASK=1, since Homebrew 7 asks before installing
+    by default and the bootstrap has already had its plan confirmed (an older Homebrew ignores it)."""
+    if not command or Path(command[0]).name != "brew":
+        return env
+    return {**(os.environ if env is None else env), "HOMEBREW_NO_ASK": "1"}
+
+
 class Runner:
     def __init__(self, *, dry_run: bool) -> None:
         self.dry_run = dry_run
@@ -195,6 +203,7 @@ class Runner:
         self.log("$ " + " ".join(shlex_quote(part) for part in command))
         if should_dry_run:
             return RunResult(command=command, returncode=0)
+        env = unattended_env(command, env)
         if probe:
             completed = self._probe(command, cwd=cwd, env=env)
             if check and completed.returncode != 0:

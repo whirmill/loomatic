@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import io
+import os
+import subprocess
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 from bootstrap import BootstrapApp, BootstrapError
+from bootstrap_journal import Runner
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
 
@@ -68,6 +71,30 @@ class PackageBatchingTests(unittest.TestCase):
                 app.run_dependency_installer("test", "apt-get", {"method": "package-list", "packages": ["one", "two"]})
         assert "apt-get update" in output.getvalue()
         assert "apt-get install -y one two" in output.getvalue()
+
+
+class BrewNoAskTests(unittest.TestCase):
+    """Homebrew 7 asks before installing unless HOMEBREW_NO_ASK is set; the runner sets it for brew only."""
+
+    def run_env(self, command: list[str], env: dict[str, str] | None) -> object:
+        with patch("bootstrap_journal.subprocess.run",
+                   return_value=subprocess.CompletedProcess(command, 0, "", "")) as run, redirect_stdout(io.StringIO()):
+            Runner(dry_run=False).run(command, env=env)
+        return run.call_args.kwargs["env"]
+
+    def test_brew_gets_no_ask(self) -> None:
+        for command in (["brew", "install", "redis"], ["/opt/homebrew/bin/brew", "install", "--cask", "x"]):
+            env = self.run_env(command, None)
+            assert env["HOMEBREW_NO_ASK"] == "1"
+            assert env["PATH"] == os.environ["PATH"]
+
+    def test_caller_env_is_kept(self) -> None:
+        assert self.run_env(["brew", "install", "x"], {"PATH": "/bin", "A": "b"}) == {
+            "PATH": "/bin", "A": "b", "HOMEBREW_NO_ASK": "1"}
+
+    def test_other_commands_unchanged(self) -> None:
+        assert self.run_env(["yay", "-S", "x"], None) is None
+        assert self.run_env(["git", "status"], {"A": "b"}) == {"A": "b"}
 
 
 if __name__ == "__main__":
