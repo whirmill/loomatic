@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The GPU kits' shared mux-job runner (pi/.pi/agent/packages/pi-gpu-common) reaches a home that enables one kit.
 
-Each opt-in component (azure-llm, vast-llm, colab-qwen) installs into a temporary home on its own; the installed
+Each opt-in component (azure-llm, vast-llm, colab-llm) installs into a temporary home on its own; the installed
 kit is then loaded with node from that home. It reattaches a recorded, finished job through the shared runner, and
 starts a job through a fake `mux-job` that really runs the job's command (so the job's environment is the one the
 runner builds: an allowlist, never an unrelated exported secret). With no mux backend the kit refuses. No network,
@@ -35,7 +35,7 @@ KITS = (
      "azure prepare: ready", "azure-llm", "prepare", "AZURE_LLM_POLL"),
     ("vast-llm", "pi-vast", "vast", "vast-llm", ("job", "vast-llm-1-2", "vast-llm"), "vast-llm", "vast prepare: ready",
      "vast-llm", "prepare", "VAST_LLM_POLL"),
-    ("colab-qwen", "pi-colab", "colab", "colab-qwen", ("job-llm", "colab-qwen-llm-1-2", "colab-llm"), "colab-llm",
+    ("colab-llm", "pi-colab", "colab", "colab-llm", ("job-llm", "colab-llm-llm-1-2", "colab-llm"), "colab-llm",
      "colab prepare: done", "colab-llm", "start T4", "COLAB_LLM_WAIT_MIN"),
 )
 SECRET = "unrelated-secret-value-4711"
@@ -190,8 +190,8 @@ class OneKitHomeTests(unittest.TestCase):
                 self.assertNotIn(SECRET, dump.read_text())
                 self.assertEqual((seen["HOME"], seen[own], seen["LC_TIME"]), (str(home), "7", "C"))
                 self.assertTrue(seen["PATH"].startswith(f"{home}/.local/bin:"))
-                if component == "colab-qwen":
-                    self.assertRegex(seen["COLAB_QWEN_CANCEL_FILE"], r"/cancel-colab-qwen-llm-\d+-\d+$")
+                if component == "colab-llm":
+                    self.assertRegex(seen["COLAB_LLM_CANCEL_FILE"], r"/cancel-colab-llm-llm-\d+-\d+$")
                 # The snapshot is gone; only its path is in mux-job's command, never a value of it.
                 state_dir = home / ".local/state" / state
                 self.assertEqual(list((state_dir / "env").iterdir()), [])
@@ -209,7 +209,7 @@ class OneKitHomeTests(unittest.TestCase):
     def test_colab_passes_the_hf_token_only_on_its_opt_in(self) -> None:
         home = self.root / "colab-hf" / "home"
         home.mkdir(parents=True)
-        self.install(home, "colab-qwen")
+        self.install(home, "colab-llm")
         dump = home / "job-env.txt"
         launcher = home / ".local/bin/colab-llm"
         launcher.unlink()

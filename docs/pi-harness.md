@@ -165,7 +165,7 @@ clipboard as before.
 - Local GPU kits `pi-colab` (`/colab`, `/candor`), `pi-vast` (`/vast`) and `pi-azure`
   (`/azure`), with their shared job runner `pi-gpu-common` ([GPU kit jobs](#gpu-kit-jobs)): listed in
   `settings.json` but inactive (no extensions loaded) until their opt-in component is installed
-  ([Colab](colab-qwen.md), [Vast](vast-llm.md), [Azure](azure-llm.md)).
+  ([Colab](colab-llm.md), [Vast](vast-llm.md), [Azure](azure-llm.md)).
 
 ### GPU kit jobs
 
@@ -198,7 +198,7 @@ clipboard as before.
   `LANG`, `LC_*`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and
   `PI_CODING_AGENT_DIR`; each kit adds its own (Vast: `VAST_LLM_*`; Azure: `AZURE_LLM_*`, `AZURE_CONFIG_DIR`;
   Colab: `COLAB_LLM_*`, `COLAB_BIN`, `GPU_UTIL`, `VLLM_VERSION`, `LLM_CATALOG`, the run's
-  `COLAB_QWEN_CANCEL_FILE`, and `HF_TOKEN` only with `COLAB_LLM_USE_HF_TOKEN=1`). Vast's key stays in
+  `COLAB_LLM_CANCEL_FILE`, and `HF_TOKEN` only with `COLAB_LLM_USE_HF_TOKEN=1`). Vast's key stays in
   `~/.config/vastai/vast_api_key` and Azure's login in az's own store: neither is in the environment. SSH agent,
   proxy and API-key variables are not passed; a kit that needs another one names it in its `index.ts`.
 - **Leftovers:** the launcher's output goes to the kit log, not to mux-job's pipe, so what it leaves behind (the

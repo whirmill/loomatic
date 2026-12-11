@@ -70,7 +70,7 @@ class RetirementManifestTests(unittest.TestCase):
         former = "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts"
         manifest = retired_paths.load(REPO)
         digests = {component: manifest.get(component, {}).get(former)
-                   for component in ("pi", "colab-qwen", "vast-llm", "azure-llm")}
+                   for component in ("pi", "colab-llm", "vast-llm", "azure-llm")}
         self.assertEqual(len(set(digests.values())), 1, digests)
         self.assertRegex(digests["pi"], r"^[0-9a-f]{64}$")
         with tempfile.TemporaryDirectory() as raw:

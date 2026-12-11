@@ -132,12 +132,12 @@ class PiBootstrapTests(unittest.TestCase):
                 (package / "README.md").write_bytes((REPO / "pi/.pi/agent/packages/pi-colab/README.md").read_bytes())
                 before = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}
                 app = self.app(home)
-                components = ["colab-qwen", "pi"] if colab_first else ["pi", "colab-qwen"]
+                components = ["colab-llm", "pi"] if colab_first else ["pi", "colab-llm"]
                 if colab_first:
                     app.ensure_local_templates = lambda _: (_ for _ in ()).throw(OSError("after both components"))
                     failure = contextlib.nullcontext()
                 else:
-                    failure = patch("colab_qwen.apply", side_effect=OSError("after Pi sync"))
+                    failure = patch("colab_llm.apply", side_effect=OSError("after Pi sync"))
                 with failure, contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
                     app.apply_install(components=components, dependencies=[], skip_dependency_install=True, deps_only=False)
                 after = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}

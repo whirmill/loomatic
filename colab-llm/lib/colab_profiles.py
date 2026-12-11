@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Profile rendering, the shared model catalog and additive Pi provider merge; never opens auth.json.
 
-Shared by colab-qwen and vast-llm (each kit installs a copy next to its own catalog.json)."""
+Shared by colab-llm and vast-llm (each kit installs a copy next to its own catalog.json)."""
 from __future__ import annotations
 
 import copy
@@ -151,7 +151,7 @@ def enable_package(settings: dict[str, Any], source: str) -> dict[str, Any]:
 
     An entry for SOURCE (a resource-filtered object, such as the inactive baseline one) becomes the plain
     enabled source where it stands, duplicates are dropped, and an absent source is appended. Never moving an
-    existing entry keeps the colab-qwen and vast-llm components idempotent when installed together."""
+    existing entry keeps the colab-llm and vast-llm components idempotent when installed together."""
     packages = settings.get("packages", [])
     if not isinstance(packages, list):
         raise ValueError("Pi packages must be an array")
@@ -196,7 +196,7 @@ def configuration_lock(roots: list[Path]) -> Iterator[None]:
     try:
         for root in sorted(set(roots)):
             digest = hashlib.sha256(str(root).encode()).hexdigest()
-            lock = Path(tempfile.gettempdir()) / f"colab-qwen-{os.getuid()}-{digest}.lock"
+            lock = Path(tempfile.gettempdir()) / f"colab-llm-{os.getuid()}-{digest}.lock"
             fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             descriptors.append(fd)
             try:
@@ -243,7 +243,7 @@ def cancel_job(home: Path, session: str) -> None:
     backend it started on, so `mux-job stop` reaches it from any terminal of this machine."""
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", session):
         raise ValueError("Invalid Colab session")
-    state = home / ".local/state/colab-qwen"
+    state = home / ".local/state/colab-llm"
     record = state / f"job-{session}.json"
     safe_target(record)
     if not record.exists():
@@ -253,7 +253,7 @@ def cancel_job(home: Path, session: str) -> None:
         raise ValueError(f"{record} is a record of the former tmux job runner: if that job still runs, end it by hand "
                          "(tmux -L <its session> kill-server), then remove the record")
     task, job, backend = info.get("run", ""), info.get("job", ""), info.get("backend", "")
-    if not isinstance(task, str) or not re.fullmatch(rf"colab-qwen-{re.escape(session)}-\d+-\d+", task) \
+    if not isinstance(task, str) or not re.fullmatch(rf"colab-llm-{re.escape(session)}-\d+-\d+", task) \
             or not isinstance(job, str) or not re.fullmatch(r"colab-[a-z0-9-]{1,22}", job) or backend not in ("rex", "herdr"):
         raise ValueError("Invalid recorded Colab task; inspect local state before retrying")
     write_private(state / f"cancel-{task}", b"cancel\n")
@@ -279,7 +279,7 @@ def main() -> None:
     if command == "cancel-job":
         cancel_job(home, sys.argv[2])
         return
-    config = home / ".config/colab-qwen"
+    config = home / ".config/colab-llm"
     document = load_profiles(config / "profiles.json")
     if command == "pi-sync":
         agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or home / ".pi/agent").expanduser()

@@ -5,8 +5,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { complete, ENV, exec, gpuJob, HOME, text } from "../pi-gpu-common/gpu-job.ts";
 
 const CLI = `${HOME}/.local/bin/colab-llm`;
-const CONFIG = `${HOME}/.config/colab-qwen`;
-const STATE = `${HOME}/.local/state/colab-qwen`;
+const CONFIG = `${HOME}/.config/colab-llm`;
+const STATE = `${HOME}/.local/state/colab-llm`;
 const SESSION = process.env.COLAB_LLM_SESSION || "llm";
 const PROMPT = `${CONFIG}/system-append.md`;
 const SUBS = ["status", "start", "load", "up", "stop", "log", "tunnel", "profiles"];
@@ -17,12 +17,12 @@ export function muxName(session: string): string {
 }
 const jobs = gpuJob({
 	name: "colab", cli: CLI, marker: "colab-llm", state: STATE, log: `${STATE}/job-${SESSION}.log`, job: `${STATE}/job-${SESSION}.json`,
-	muxName: muxName(SESSION), prefix: `colab-qwen-${SESSION}`, run: /^colab-qwen-[a-zA-Z0-9_-]+-\d+-\d+$/,
+	muxName: muxName(SESSION), prefix: `colab-llm-${SESSION}`, run: /^colab-llm-[a-zA-Z0-9_-]+-\d+-\d+$/,
 	busy: "Job running: /colab log or /colab stop",
 	// The launcher's knobs and the Colab CLI's path; HF_TOKEN only on the launcher's explicit opt-in (gated repos).
 	envNames: ["COLAB_BIN", "GPU_UTIL", "VLLM_VERSION", "LLM_CATALOG"], envPrefixes: ["COLAB_LLM_"],
 	envExtra: (run, source) => ({
-		COLAB_QWEN_CANCEL_FILE: `${STATE}/cancel-${run}`,
+		COLAB_LLM_CANCEL_FILE: `${STATE}/cancel-${run}`,
 		...(source.COLAB_LLM_USE_HF_TOKEN === "1" && source.HF_TOKEN ? { HF_TOKEN: source.HF_TOKEN } : {}),
 	}),
 	notice: (info, ok) => ok ? `colab ${info.command}: done` : "Job failed or interrupted: /colab log. The GPU may still be billing: /colab stop",

@@ -154,13 +154,13 @@ class ChangedSinceTests(unittest.TestCase):
     def test_opt_in_components_only_where_installed(self) -> None:
         base = self.git("rev-parse", "HEAD")
         self.write("vast-llm/bin/vast-llm", "#!/bin/sh\n")
-        self.write("scripts/colab_qwen.py", "# changed\n")
+        self.write("scripts/colab_llm.py", "# changed\n")
         self.write("antigravity/.gemini/x", "x\n")
         self.write("delta/.config/delta/lazygit.yml", "git:\n")
         self.write("glow/.config/glow/glow.yml", "style: dark\n")
         self.write("gh-dash/.config/gh-dash/config.yml", "prSections: []\n")
         self.commit("opt-in sources")
-        names = ("vast-llm", "colab-qwen", "delta", "glow", "gh-dash", "yazi")
+        names = ("vast-llm", "colab-llm", "delta", "glow", "gh-dash", "yazi")
         picked = self.picked(base)
         for name in names:
             self.assertNotIn(name, picked)
@@ -171,7 +171,7 @@ class ChangedSinceTests(unittest.TestCase):
         home = self.root / "home"
         for path in ("Library/Preferences/glow/glow.yml", ".config/glow/glow.yml", ".config/gh-dash/config.yml",
                      ".config/yazi/yazi.toml", ".config/delta/gitconfig",
-                     ".local/share/vast-llm/x", ".local/share/colab-qwen/x"):
+                     ".local/share/vast-llm/x", ".local/share/colab-llm/x"):
             (home / path).parent.mkdir(parents=True, exist_ok=True)
             (home / path).write_text("x\n")
         picked = self.picked(base)
@@ -376,7 +376,7 @@ class ChangedSinceTests(unittest.TestCase):
         app = self.app()
         self.mark("vast-llm")
         self.assertNotIn("tmux", self.app().used_dependencies())
-        for kit in ("colab-qwen", "vast-llm", "azure-llm"):
+        for kit in ("colab-llm", "vast-llm", "azure-llm"):
             with self.subTest(kit=kit):
                 self.assertNotIn("tmux", app.component_dependencies([kit]))
                 self.assertNotIn("dependencies", MANIFEST["components"][kit])

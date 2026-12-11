@@ -60,13 +60,14 @@
       "f51ca712283c03532d55d785092b8879220ee030c39271b8b7e81984174ba988"
     ]
   },
-  "colab-qwen": {
-    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
-  },
   "vast-llm": {
     "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
   },
   "azure-llm": {
     "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
+  },
+  "colab-llm": {
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843",
+    "~/.local/state/loomatic/colab-qwen.installed": "1f1cec7064a3045061d560f74b3b710dc49fa256598580b184e0865f948b0396"
   }
 }

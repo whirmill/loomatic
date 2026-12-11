@@ -1,9 +1,9 @@
-# Colab/Qwen (macOS and Linux)
+# Colab (macOS and Linux)
 
 An **optional** component, not part of the default bootstrap. The kit is versioned
-in [`colab-qwen/`](../colab-qwen/): it does not depend on a download folder, on
+in [`colab-llm/`](../colab-llm/): it does not depend on a download folder, on
 symlinks into the checkout or on the old installer. Provenance and differences:
-[PROVENANCE.md](../colab-qwen/PROVENANCE.md).
+[PROVENANCE.md](../colab-llm/PROVENANCE.md).
 
 ```text
 pi → /colab → colab-llm → Google Colab CLI → remote GPU running vLLM
@@ -60,11 +60,11 @@ writing to the configuration during the sync**:
 # export PI_CODING_AGENT_DIR="$HOME/your-path/pi-agent"
 
 # Preview, with no writes and no dependencies.
-python3 scripts/bootstrap.py install --yes --packages colab-qwen \
+python3 scripts/bootstrap.py install --yes --packages colab-llm \
   --dependencies none --skip-dependency-install --dry-run
 
 # Copy only the Colab component, not the other components, providers or preferences.
-python3 scripts/bootstrap.py install --yes --packages colab-qwen \
+python3 scripts/bootstrap.py install --yes --packages colab-llm \
   --dependencies none --skip-dependency-install
 
 export PATH="$HOME/.local/bin:$PATH"
@@ -95,14 +95,14 @@ identical binary environment over time is not guaranteed.
 
 | Path | Responsibility |
 |---|---|
-| `~/.local/share/colab-qwen/` | Managed code, isolated SSH configuration, `*.example.*` copies and `catalog.json` (the model catalog shared with vast-llm); a receipt with the hashes of the managed files only |
+| `~/.local/share/colab-llm/` | Managed code, isolated SSH configuration, `*.example.*` copies and `catalog.json` (the model catalog shared with vast-llm); a receipt with the hashes of the managed files only |
 | `~/.local/bin/colab-llm` | A real launcher to the installed code; no symlink into a download folder or the repository |
-| `~/.config/colab-qwen/profiles.json` | Personal profiles, seeded only when absent. A profile can name a catalog model (`"model": "<key>"`, see [llm-catalog](../llm-catalog/README.md)): repository, pinned revision and Pi metadata come from there, and the download uses that revision; profiles with `repo` and `pi` written out in full stay valid |
-| `~/.config/colab-qwen/system-append.md[.off]` | Personal candor prompt, seeded only when absent; `.off` stays disabled across updates |
+| `~/.config/colab-llm/profiles.json` | Personal profiles, seeded only when absent. A profile can name a catalog model (`"model": "<key>"`, see [llm-catalog](../llm-catalog/README.md)): repository, pinned revision and Pi metadata come from there, and the download uses that revision; profiles with `repo` and `pi` written out in full stay valid |
+| `~/.config/colab-llm/system-append.md[.off]` | Personal candor prompt, seeded only when absent; `.off` stays disabled across updates |
 | `<agent-dir>/packages/pi-colab/{package.json,index.ts,README.md}`, `<agent-dir>/packages/pi-gpu-common/gpu-job.ts` | Optional extension and the mux-job runner it shares with `pi-vast` and `pi-azure` (not a Pi package); `<agent-dir>` follows `PI_CODING_AGENT_DIR`, else `~/.pi/agent` |
 | `<agent-dir>/models.json` | An **additive merge of `providers.colab` only**; other providers and existing values are not changed |
 | `<agent-dir>/settings.json` | Additive merge: enables `./packages/pi-colab`; if `enabledModels` already exists, appends `colab/*` (when it is missing none is created, because Pi already shows every model). Existing entries and their order stay, and the install order relative to vast-llm does not change the result |
-| `~/.local/state/colab-qwen/` | Private state: the key in `ssh/id_ed25519`, SSH socket, model state, cache, logs, the job records and the jobs' environment snapshots (`env/`, removed when a job starts) |
+| `~/.local/state/colab-llm/` | Private state: the key in `ssh/id_ed25519`, SSH socket, model state, cache, logs, the job records and the jobs' environment snapshots (`env/`, removed when a job starts) |
 | `~/.config/colab-cli/` | The upstream CLI's OAuth token, sessions and state: never synced or versioned |
 | `/content/` on the VM | The vLLM environment, downloaded checkpoints, remote caches and logs, not in the checkout |
 
@@ -208,7 +208,7 @@ Herdr tab and can go on after pi closes ([GPU kit jobs](pi-harness.md#gpu-kit-jo
 chosen, `/colab start`, `load` and `up` refuse and name `mux backend set rex|herdr`. Each job starts from an
 empty environment plus an allowlisted snapshot of pi's: `PATH`, `HOME`, the locale and XDG directories,
 `PI_CODING_AGENT_DIR`, `COLAB_LLM_*`, `COLAB_BIN`, `GPU_UTIL`, `VLLM_VERSION`, `LLM_CATALOG`, the run's
-`COLAB_QWEN_CANCEL_FILE`, and `HF_TOKEN` only with `COLAB_LLM_USE_HF_TOKEN=1`; nothing else of pi's
+`COLAB_LLM_CANCEL_FILE`, and `HF_TOKEN` only with `COLAB_LLM_USE_HF_TOKEN=1`; nothing else of pi's
 environment (other API keys included) reaches it. The launcher's output goes to the private log, so the SSH
 proxy it starts writes there and ignores the SIGHUP of the job window closing: the tunnel keeps working after
 the job ends; the normal closing of the SSH pipes still ends the bridge. To inspect a job, use
@@ -274,16 +274,27 @@ database.
 
 ## 6. Updating and removing
 
+**Renamed from colab-qwen (2026-12).** The component, its directories and its jobs were `colab-qwen`; they are
+`colab-llm` now, like `vast-llm` and `azure-llm`. The next sync of this component (a full install picks it up from
+the former install record entry or marker) first moves `~/.local/state/colab-qwen`, `~/.local/share/colab-qwen` and
+`~/.config/colab-qwen` to the `colab-llm` names, each with one atomic rename (the SSH key, records, profiles and
+permissions move as they are; nothing is copied or overwritten), then syncs as usual; `installed.json` names
+`colab-llm` and the former marker `~/.local/state/loomatic/colab-qwen.installed` moves into the run's backup
+directory (retired by fingerprint). The sync stops before installing or writing anything, with a message, when
+both a former and a new directory exist (keep one, merging by hand), when a former one is a symlink, or while the
+former state still holds a job record or a live SSH socket (stop the job and the tunnel first: `/colab stop` or
+`colab-llm stop`). The Colab CLI's own `~/.config/colab-cli` is not touched.
+
 1. Stop the GPU and the kit's jobs; update the checkout to the reviewed branch.
-2. Run again **only** the bootstrap command `--packages colab-qwen` of section 2.
+2. Run again **only** the bootstrap command `--packages colab-llm` of section 2.
    Unmodified code is updated through the hash receipts. A modified managed file or
    an unrecognized collision stops the plan **before any write**: keep your copy
    and reconcile by hand, without deleting the receipt to get around the check. An
-   old `~/colab-qwen` is never adopted automatically: if it exists, stop its GPU
+   old `~/colab-qwen` (the kit before its import) is never adopted automatically: if it exists, stop its GPU
    first and migrate only the customizations you need, without deleting keys,
    tokens or state.
 3. Personal profiles and prompts stay intact. Compare them with
-   `~/.local/share/colab-qwen/profiles.example.json` and `system-append.example.md`
+   `~/.local/share/colab-llm/profiles.example.json` and `system-append.example.md`
    to adopt new defaults deliberately; run `colab-llm pi-sync`.
 4. To update the CLI, review a new upstream version and change the pin explicitly;
    never run floating updates or `colab update` as part of the bootstrap. Shipped
@@ -297,8 +308,8 @@ Remove **only after a verified stop**: remove the launcher, the managed code and
 then delete by hand only the `colab` provider from
 `models.json` if it was not already yours, the `./packages/pi-colab` entry (or set
 its `extensions` back to `[]`) and the `colab/*` models of `enabledModels` in
-`<agent-dir>/settings.json`, and `~/.local/state/loomatic/colab-qwen.installed`,
-and drop `"colab-qwen"` from `components` in
+`<agent-dir>/settings.json`, and `~/.local/state/loomatic/colab-llm.installed`,
+and drop `"colab-llm"` from `components` in
 `~/.local/state/loomatic/installed.json` so `--changed-since installed` stops
 reinstalling it. Do not remove other providers, settings or
 auth. Keep configuration and state until you have decided what to keep.
@@ -310,9 +321,9 @@ files neither stops remote runtimes nor revokes credentials.
 ## Reproducible checks without a real installation
 
 ```bash
-uv run pytest scripts/test_colab_qwen.py scripts/test_bootstrap_atomicity.py scripts/test_pi_bootstrap.py
-shellcheck colab-qwen/colab-llm colab-qwen/lib/proxy.sh colab-qwen/remote/*.sh
-node scripts/check_colab_qwen.mjs  # needs the pinned Pi SDK already installed
+uv run pytest scripts/test_colab_llm.py scripts/test_bootstrap_atomicity.py scripts/test_pi_bootstrap.py
+shellcheck colab-llm/colab-llm colab-llm/lib/proxy.sh colab-llm/remote/*.sh
+node scripts/check_colab_llm.mjs  # needs the pinned Pi SDK already installed
 ```
 
 The tests use temporary homes and simulated CLIs, including paths with spaces, an

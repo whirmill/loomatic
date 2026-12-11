@@ -14,7 +14,7 @@ const sdkPath = resolvePiSdk();
 const require = createRequire(path.join(sdkPath, 'package.json'));
 const {createJiti} = await import(pathToFileURL(require.resolve('jiti')));
 const sdk = await import(pathToFileURL(path.join(sdkPath, 'dist/index.js')));
-const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'colab-qwen-ui-')));
+const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'colab-llm-ui-')));
 const previousHome = process.env.HOME;
 const previousAgent = process.env.PI_CODING_AGENT_DIR;
 const previousColab = process.env.COLAB_BIN;
@@ -32,7 +32,7 @@ try {
   process.env.COLAB_BIN = path.join(home, '.local/bin/colab');
   globalThis.fetch = () => {throw new Error('Network forbidden in Colab check');};
   execFileSync('python3', [path.join(repo, 'scripts/bootstrap.py'), 'install', '--yes',
-    '--home', home, '--packages', 'colab-qwen', '--dependencies', 'none', '--skip-dependency-install'],
+    '--home', home, '--packages', 'colab-llm', '--dependencies', 'none', '--skip-dependency-install'],
   {env: {...process.env, COLAB_LLM_PORT: '18000'}, stdio: ['ignore', 'pipe', 'pipe']});
   const {ReadOnlyAuthStorage} = await import(pathToFileURL(path.join(sdkPath, 'dist/core/auth-storage.js')));
   const runtime = await sdk.ModelRuntime.create({
@@ -89,22 +89,22 @@ try {
   await hooks.get('session_start')({}, ctx);
   assert.deepEqual(statuses, [], 'idle startup must not register a persistent footer hint');
   assert.deepEqual(widgets, [], 'idle startup must not display a job widget');
-  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-qwen')), false);
+  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-llm')), false);
   const command = args => commands.get('colab').handler(args, ctx);
   await command('up test-t4'); // declined confirmation must not spawn anything
   await command('start A100');
   await command('status');
   await command('up unknown');
   await command('unknown');
-  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-qwen')), false);
+  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-llm')), false);
   assert.equal(switched, 0);
   assert.equal(fs.existsSync(calls), false);
   ctx.ui.confirm = async () => true;
   await command('up test-t4');
-  const jobPath = path.join(home, '.local/state/colab-qwen/job-llm.json');
+  const jobPath = path.join(home, '.local/state/colab-llm/job-llm.json');
   assert.equal(fs.existsSync(jobPath), true);
   const info = JSON.parse(fs.readFileSync(jobPath, 'utf8'));
-  assert.match(info.run, /^colab-qwen-llm-\d+-\d+$/);
+  assert.match(info.run, /^colab-llm-llm-\d+-\d+$/);
   assert.deepEqual([info.job, info.backend], ['colab-llm', 'herdr']);
   assert.ok(widgets.some(([key, lines]) => key === 'colab' && lines?.[0] === 'colab up test-t4'),
     'active jobs must still display their progress widget');
@@ -127,7 +127,7 @@ try {
   fs.writeFileSync(failStop, 'simulate cancellation failure');
   await command('stop');
   assert.equal(fs.existsSync(jobPath), true, 'retain the cleanup handle after failed cancellation');
-  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-qwen', `cancel-${survivingJob.run}`)), true);
+  assert.equal(fs.existsSync(path.join(home, '.local/state/colab-llm', `cancel-${survivingJob.run}`)), true);
   assert.ok(notices.some(([message]) => message.includes('Local deletion not confirmed')));
   const failedCancelCalls = fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(failedCancelCalls.filter(call => call[0] === 'colab' && call[1] === 'stop').length, 2, 'remote stop still attempted');
@@ -136,7 +136,7 @@ try {
   assert.equal(fs.existsSync(jobPath), false);
   // A stale successful job from an earlier Pi must not switch away from the current model.
   fs.writeFileSync(jobPath, JSON.stringify({...survivingJob, command: 'up', args: ['up', 'test-t4']}));
-  fs.writeFileSync(path.join(home, '.local/state/colab-qwen/job-llm.log'), '[colab-llm] exit 0\n');
+  fs.writeFileSync(path.join(home, '.local/state/colab-llm/job-llm.log'), '[colab-llm] exit 0\n');
   await hooks.get('session_start')({}, ctx);
   assert.deepEqual(statuses, [], 'reattaching a job must not restore the static footer hint');
   for (let i = 0; i < 100 && fs.existsSync(jobPath); i++) await new Promise(resolve => setTimeout(resolve, 10));

@@ -1192,7 +1192,7 @@ class CheckoutBytecodeTests(Base):
     never on the checkout itself."""
 
     # One quick test of each suite whose guard watches a checkout directory, with the directory it watches.
-    GUARDED = (("colab-qwen/lib", "scripts/test_colab_qwen.py", "ColabTests.test_opt_in_only"),
+    GUARDED = (("colab-llm/lib", "scripts/test_colab_llm.py", "ColabTests.test_opt_in_only"),
                ("vast-llm/lib", "scripts/test_vast_llm.py",
                 "VastLlmTests.test_repository_profiles_are_valid_and_consistent"),
                ("mux/lib/mux_rex", "scripts/test_mux_rex_layout.py", "MuxRexLayoutTest.test_no_bytecode_in_repository"),

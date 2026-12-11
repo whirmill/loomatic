@@ -31,7 +31,7 @@ import vast_llm  # noqa: E402
 from bootstrap import BootstrapApp  # noqa: E402
 import bytecode_snapshot  # noqa: E402
 
-LIBS = (REPO / "colab-qwen/lib", KIT / "lib")
+LIBS = (REPO / "colab-llm/lib", KIT / "lib")
 
 FAKE_VASTAI = r"""#!/usr/bin/env bash
 # Logs every call; answers from $FAKE/responses/<subcommand>.json.
@@ -423,7 +423,7 @@ class VastLlmTests(KitTestCase):
     def test_every_downloaded_model_has_a_profile(self) -> None:
         doc = vast_profiles.load(KIT / "profiles.json")
         vast = {p["model"] for p in doc["profiles"].values()}
-        colab = {p["model"] for p in json.loads((REPO / "colab-qwen/profiles.json").read_text())["profiles"].values()}
+        colab = {p["model"] for p in json.loads((REPO / "colab-llm/profiles.json").read_text())["profiles"].values()}
         self.assertEqual(vast | colab, set(doc["models"]))  # the catalog holds no unused model
         self.assertEqual(len(vast), 16)  # 13 with a local copy on the external volume, plus the three Qwen4 models
         self.assertIn("swift-1.5-uncensored-nvfp4", vast & colab)  # defined once, used by both kits
@@ -1525,7 +1525,7 @@ class ComponentTests(unittest.TestCase):
         self.assertNotIn("enabledModels", allow_models({"theme": "x"}, "vast/*"))  # no scope: Pi offers every model
 
     def test_both_kits_installed_together_are_idempotent(self) -> None:
-        import colab_qwen
+        import colab_llm
         from colab_profiles import enable_package
         agent = self.home / ".pi/agent"
         agent.mkdir(parents=True)
@@ -1537,11 +1537,11 @@ class ComponentTests(unittest.TestCase):
                 patch.object(BootstrapApp, "pi_api_keys", side_effect=AssertionError("credential read")), \
                 patch("subprocess.run", side_effect=AssertionError("external bootstrap command")):
             for _ in range(2):
-                app.apply_install(components=["colab-qwen", "vast-llm"], dependencies=[], skip_dependency_install=True, deps_only=False)
+                app.apply_install(components=["colab-llm", "vast-llm"], dependencies=[], skip_dependency_install=True, deps_only=False)
         settings = json.loads((agent / "settings.json").read_text())
         self.assertEqual(settings["packages"], ["npm:first@1", "./packages/pi-colab", "./packages/pi-vast", "npm:last@1"])
         self.assertEqual(settings["theme"], "keep")
-        self.assertEqual(colab_qwen.plan(REPO, self.home), [])
+        self.assertEqual(colab_llm.plan(REPO, self.home), [])
         self.assertEqual(vast_llm.plan(REPO, self.home), [])
         # The helper: in place, deduplicated, appended only when absent.
         self.assertEqual(enable_package({"packages": ["a", "./x", {"source": "./x"}]}, "./x")["packages"], ["a", "./x"])
@@ -1556,11 +1556,11 @@ class ComponentTests(unittest.TestCase):
                 app.apply_install(components=[component], dependencies=[], skip_dependency_install=True, deps_only=False)
 
     def test_colab_and_vast_scopes_join_in_either_order(self) -> None:
-        import colab_qwen
+        import colab_llm
         scoped = ["zai/glm-5.3-flash", "colab/x"]
         for order, expected in (
-            (("colab-qwen", "vast-llm"), ["zai/glm-5.3-flash", "colab/x", "colab/*", "vast/*"]),
-            (("vast-llm", "colab-qwen"), ["zai/glm-5.3-flash", "colab/x", "vast/*", "colab/*"]),
+            (("colab-llm", "vast-llm"), ["zai/glm-5.3-flash", "colab/x", "colab/*", "vast/*"]),
+            (("vast-llm", "colab-llm"), ["zai/glm-5.3-flash", "colab/x", "vast/*", "colab/*"]),
         ):
             with self.subTest(order=order), tempfile.TemporaryDirectory(prefix="vast-order-") as temporary:
                 home = Path(temporary).resolve() / "home"
@@ -1570,7 +1570,7 @@ class ComponentTests(unittest.TestCase):
                 for _ in range(2):  # the second pass must change nothing
                     self.install_into(home, order)
                 self.assertEqual(json.loads((agent / "settings.json").read_text())["enabledModels"], expected)
-                self.assertEqual(colab_qwen.plan(REPO, home), [])
+                self.assertEqual(colab_llm.plan(REPO, home), [])
                 self.assertEqual(vast_llm.plan(REPO, home), [])
 
     def assert_key(self, path: Path, expected: str) -> None:

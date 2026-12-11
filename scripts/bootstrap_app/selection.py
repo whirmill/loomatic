@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from bootstrap_backups import run_backup_dir
+from bootstrap_manifest import installed_marker
 from bootstrap_journal import BootstrapError, ConfigurationJournal, Runner
 from bootstrap_platforms import detect_platform
 from bootstrap_sync import atomic_write_bytes
@@ -114,15 +115,28 @@ class SelectionMixin:
         """The optional shared skills this run installs: their component is selected or already installed."""
         return skill_selection.enabled_optional(self.repo_root, self.home, self._run_components)
 
+    @staticmethod
+    def renamed_components(manifest: dict[str, Any]) -> dict[str, str]:
+        """Former component name -> current one, from each component's renamed_from."""
+        return {former: name for name, config in manifest.get("components", {}).items()
+                for former in config.get("renamed_from") or []}
+
     def installed_opt_in_components(self, manifest: dict[str, Any] | None = None) -> list[str]:
         """Opt-in components this home already has: their installed_marker (the state file their install writes,
-        never a path the tool can create itself) exists, or the install record names them."""
+        never a path the tool can create itself) exists, or the install record names them; a renamed component
+        also by its former name in the record, or its former marker (renamed_from)."""
         manifest = self.manifest if manifest is None else manifest
         defaults = set(self.default_components(manifest))
-        recorded = set(self.read_install_record().get("components") or [])
+        renamed = self.renamed_components(manifest)
+        recorded = {renamed.get(name, name) for name in self.read_install_record().get("components") or []}
+
+        def marked(name: str, config: dict[str, Any]) -> bool:
+            markers = [config["installed_marker"]] if config.get("installed_marker") else []
+            markers += [installed_marker(former) for former in config.get("renamed_from") or []]
+            return any(os.path.lexists(marker.replace("~", str(self.home), 1)) for marker in markers)
+
         return [name for name, config in manifest.get("components", {}).items()
-                if name not in defaults and (name in recorded or config.get("installed_marker")
-                and os.path.lexists(config["installed_marker"].replace("~", str(self.home), 1)))]
+                if name not in defaults and (name in recorded or marked(name, config))]
 
     def install_record_path(self) -> Path:
         """Where this install writes its record."""
@@ -163,7 +177,9 @@ class SelectionMixin:
             "commit": commit,
             "time": datetime.now().astimezone().isoformat(timespec="seconds"),
             "repo": str(self.repo_root),
-            "components": sorted(set(previous.get("components") or []) & set(self.components) | set(components)),
+            # A renamed component's former name becomes its current one (renamed_from), before unknown names drop.
+            "components": sorted({self.renamed_components(self.manifest).get(name, name)
+                                  for name in previous.get("components") or []} & set(self.components) | set(components)),
             "dependencies": sorted(set(previous.get("dependencies") or []) & set(self.dependencies)
                                    | set(dependencies)),
         }

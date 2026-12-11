@@ -16,7 +16,7 @@ from bootstrap_journal import BootstrapError, ConfigurationJournal
 from harness_config import (FORMER_HOOK_PYTHON, HOOK_PYTHON, bootstrap_python, former_hook_python_plan,
                             record_hook_python, retire_former_hook_python)
 from render_codex_config import render_codex_config
-import colab_qwen
+import colab_llm
 import loomatic_paths
 import retired_paths
 import skill_selection
@@ -155,7 +155,7 @@ def signals_raise_termination() -> Iterator[None]:
 
 class InstallMixin:
     def kit_components(self, components: Iterable[str]) -> list[str]:
-        """The kit components (colab-qwen, vast-llm, azure-llm...) among COMPONENTS: the opt-in ones
+        """The kit components (colab-llm, vast-llm, azure-llm...) among COMPONENTS: the opt-in ones
         that write Pi's files under the shared configuration lock, possibly outside --home (PI_CODING_AGENT_DIR)."""
         return [name for name in components
                 if (kind := CUSTOM_KINDS.get(self.components[name]["kind"])) is not None and kind.style == "kit"]
@@ -267,8 +267,8 @@ class InstallMixin:
             steps.append("Fill in ~/.gitconfig.local")
         if "ssh" in selected_components:
             steps.append("Fill in ~/.ssh/config.local")
-        if "colab-qwen" in selected_components:
-            steps.append("Colab files only: see docs/colab-qwen.md for explicit CLI install, SSH key and login; no GPU was started")
+        if "colab-llm" in selected_components:
+            steps.append("Colab files only: see docs/colab-llm.md for explicit CLI install, SSH key and login; no GPU was started")
         if "vast-llm" in selected_components:
             steps.append("vast-llm files only: see docs/vast-llm.md for the API key and `vast-llm init-key`; nothing was rented")
         if "azure-llm" in selected_components:
@@ -351,7 +351,7 @@ class InstallMixin:
         locking = bool(self.kit_components(components)) and not deps_only and not self.runner.dry_run
         only = None if only_dependencies is None else set(only_dependencies)
         try:
-            lock = colab_qwen.configuration_lock([self.home, colab_qwen.agent_dir(self.home)]) if locking else contextlib.nullcontext()
+            lock = colab_llm.configuration_lock([self.home, colab_llm.agent_dir(self.home)]) if locking else contextlib.nullcontext()
             with lock:
                 installed = self._apply_install(components=components, dependencies=dependencies,
                                                 skip_dependency_install=skip_dependency_install, deps_only=deps_only,
@@ -404,6 +404,12 @@ class InstallMixin:
                 if requirement not in selected_dependencies:
                     selected_dependencies.add(requirement)
                     pending.append(requirement)
+        # A renamed kit moves its former directories first (colab_llm.migrate), so that the preflight, the journal
+        # and the sync see them under the new names; a refusal stops the run before anything is installed or written.
+        for name in self.kit_components(selected_components):
+            migrate = getattr(CUSTOM_KINDS[self.components[name]["kind"]].module, "migrate", None)
+            if migrate is not None:
+                migrate(self.home, dry_run=self.runner.dry_run, log=self.runner.log)
         report = self.doctor(
             components=selected_components,
             dependencies=selected_dependencies,

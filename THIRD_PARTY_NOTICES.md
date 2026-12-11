@@ -81,5 +81,5 @@ lists the npm packages pi-render loads and the MIT-licensed prior art it read.
 
 ## Owner-authored material
 
-`colab-qwen/` (imported from a first-party kit, see `colab-qwen/PROVENANCE.md`)
+`colab-llm/` (imported from a first-party kit, see `colab-llm/PROVENANCE.md`)
 and `vast-llm/` are first-party work and carry no third-party notice.

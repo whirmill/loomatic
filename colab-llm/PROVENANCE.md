@@ -1,4 +1,6 @@
-# Colab/Qwen: provenance and maintenance
+# Colab: provenance and maintenance
+
+The kit was named colab-qwen until 2026-12 (component, directories and jobs); it is colab-llm now.
 
 A selective import of a local, first-party kit by the repository's author: it is
 first-party code under the repository's licence, with no third-party notice.
@@ -55,7 +57,7 @@ follows the repository's licence.
   `006ff96ac2d0e4dcfb702467a76493d687929be8` of
   <https://github.com/googlecolab/google-colab-cli> (the PyPI metadata also
   declares Python >=3.12). At import time no login and no real session were run
-  (a later live A100 run is recorded in docs/colab-qwen.md, section 4).
+  (a later live A100 run is recorded in docs/colab-llm.md, section 4).
 - vLLM 0.32.0 on the VM, as in the kit; no vLLM on the local computer.
 - The CLI and vLLM have top-level pins, not locks of their transitive dependencies.
   The Colab image is not immutable, and the Hugging Face weights are pinned only by
@@ -65,4 +67,4 @@ follows the repository's licence.
 
 To update, review the sources and pins explicitly and rerun the tests; never fetch
 or run a new copy of the kit automatically.
-Full runbook: [docs/colab-qwen.md](../docs/colab-qwen.md).
+Full runbook: [docs/colab-llm.md](../docs/colab-llm.md).

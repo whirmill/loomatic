@@ -12,4 +12,4 @@ export PATH="$HOME/.local/bin:$PATH"
 # alive when that window closes after the job;
 # normal SSH pipe EOF still closes the upstream websocket and the process.
 trap '' HUP
-exec "${COLAB_BIN:-colab}" ssh --proxy-mode -s "$s" -i "$HOME/.local/state/colab-qwen/ssh/id_ed25519"
+exec "${COLAB_BIN:-colab}" ssh --proxy-mode -s "$s" -i "$HOME/.local/state/colab-llm/ssh/id_ed25519"

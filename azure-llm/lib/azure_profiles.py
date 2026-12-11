@@ -36,8 +36,8 @@ from typing import Any
 
 KIT = Path(__file__).resolve().parents[1]
 # Installed, the bootstrap copies vast_profiles.py and colab_profiles.py next to this file; in the checkout they are
-# read from vast-llm/lib and colab-qwen/lib: the same validation, Pi merge, lock and atomic write as vast-llm.
-sys.path[:0] = [str(KIT / "lib"), str(KIT.parent / "vast-llm/lib"), str(KIT.parent / "colab-qwen/lib")]
+# read from vast-llm/lib and colab-llm/lib: the same validation, Pi merge, lock and atomic write as vast-llm.
+sys.path[:0] = [str(KIT / "lib"), str(KIT.parent / "vast-llm/lib"), str(KIT.parent / "colab-llm/lib")]
 import vast_profiles  # noqa: E402
 from colab_profiles import configuration_lock, fingerprint, merge_models, read_object, write_private  # noqa: E402
 

@@ -199,6 +199,13 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             issues.append(f"components.{name}.installed_marker must be {installed_marker(name)}, "
                           "a state file only the bootstrap writes")
     for name, component in manifest.get("components", {}).items():
+        # A renamed component names its former names: the install record and the former marker map to it.
+        former = component.get("renamed_from")
+        if former is not None and (not isinstance(former, list) or not former
+                                   or any(not isinstance(item, str) or item in manifest.get("components", {})
+                                          or item == name for item in former)):
+            issues.append(f"components.{name}.renamed_from must be a non-empty list of former names no component has")
+    for name, component in manifest.get("components", {}).items():
         # The npm --before cutoff for the lockfiles of local Pi packages (npm ci in install_pi_extensions).
         npm_before = component.get("npm_before")
         if npm_before is not None and (component.get("kind") != "sync_pi" or not re.fullmatch(
