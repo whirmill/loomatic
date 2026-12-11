@@ -646,17 +646,18 @@ class HerdrJobTest(unittest.TestCase):
                   "print('\\x1b[1;32mgreen\\x1b[0m' if sys.stdout.isatty() and sys.stderr.isatty() else 'no tty')\n"
                   "print('size', *os.get_terminal_size(1))\n"
                   "print('NO_COLOR=' + os.environ.get('NO_COLOR', '(unset)'))\n"
+                  "print('pagers', os.environ.get('PAGER'), os.environ.get('GIT_PAGER'))\n"
                   "print('progress 10%\\rprogress 100%')\n"
                   "print('on stderr', file=sys.stderr)\n"
                   "time.sleep(600)\n")
-        self.run_job("tty", sys.executable, "-c", script, NO_COLOR="1")
+        self.run_job("tty", sys.executable, "-c", script, NO_COLOR="1", PAGER="less", GIT_PAGER="less")
         window = self.record("tty")['pane_id']
         self.wait_for(lambda: "on stderr" in self.output(window), what="the job's output in its window")
         # Unchanged: the colors, the terminal's CRLF, the progress bar's CR.
         raw = self.raw_output(window)
         self.assertIn(b"\x1b[1;32mgreen\x1b[0m\r\n", raw)
         self.assertIn(b"progress 10%\rprogress 100%\r\n", raw)
-        expected = "green\nsize 80 24\nNO_COLOR=1\nprogress 100%\non stderr\n"
+        expected = "green\nsize 80 24\nNO_COLOR=1\npagers cat cat\nprogress 100%\non stderr\n"
         log = self.files("tty", ".log")
         self.wait_for(lambda: log.read_text() == expected, what=f"the plain log, now {log.read_text()!r}")
         self.assertEqual(self.cli("log", "tty", "--lines", "2").stdout, "progress 100%\non stderr\n")

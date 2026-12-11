@@ -612,6 +612,8 @@ class LogText:
 
 
 DEFAULT_SIZE = struct.pack("HHHH", 24, 80, 0, 0)
+# On a terminal git, gh, systemctl and the like page their output: a job is unattended, its pager would wait for keys.
+NO_PAGER = {"PAGER": "cat", "GIT_PAGER": "cat"}
 
 
 def window_size(fd: int) -> bytes | None:
@@ -760,7 +762,8 @@ class Runner:
         if pty:
             set_size(writer, size or DEFAULT_SIZE)
         try:
-            self.child = subprocess.Popen(self.command, stdout=writer, stderr=writer, process_group=0)
+            self.child = subprocess.Popen(self.command, stdout=writer, stderr=writer, process_group=0,
+                                          env={**os.environ, **NO_PAGER})
         except OSError as error:
             os.close(reader)
             text = f"{PROG}: cannot run {self.summary}: {error}\n".encode()

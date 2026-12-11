@@ -492,8 +492,10 @@ mux-job prune [--dry-run]
   `job_wait`, the Pi `/jobs` view and the GPU kits read the same line-oriented text as before. The
   runner sets no color variable: a `NO_COLOR` in the window's environment (your shell's) reaches the
   command unchanged, and one set only by the caller of `mux-job run` does not (an agent harness that
-  exports it would take the colors from every job). If no pseudo-terminal is left, the output goes
-  through a pipe as before.
+  exports it would take the colors from every job). It does set `PAGER=cat` and `GIT_PAGER=cat`: on a
+  terminal git, gh, systemctl and the like start a pager, which would hold an unattended job (a tool's own
+  variable, such as `GH_PAGER` or `AWS_PAGER`, still wins over `PAGER`). If no pseudo-terminal is left,
+  the output goes through a pipe as before.
   When it ends it writes `<name>.result`: exit code, duration, start and end, cwd, the log path, the
   last 20 output lines (from `<name>.log.1` too right after a rotation), and a last line `RESULT:
   done` (exit 0, neither stopped nor hung up) or `RESULT: BLOCKED exit N` (a job stopped by `stop`
