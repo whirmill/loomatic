@@ -448,7 +448,8 @@ direnv nvm gh lazygit btop tree pv herdr`), the default language servers (`lsp` 
 [Language servers](#language-servers)), `gitleaks`, `yamllint`, `playwright-cli`, the `agent-shell` tools
 (`uv yq shellcheck shfmt actionlint ast-grep glab`) and `ruff`; Linux adds `rex`, the pinned Rex server and CLI
 binary, so a Linux machine can be a Rex host. Loomatic is a general development environment, so these serve
-every project on the machine, not only this repository; stack-specific tools are opt-in.
+every project on the machine, not only this repository; stack-specific tools are opt-in
+([Opt-in tools](#opt-in-tools)).
 Harness components also pull their own CLIs (`claude-code`, `codex-cli`,
 `pi-coding-agent`, `antigravity-cli`, `worktrunk`) and the agent toolbelt every root contract names:
 `agent-search` (`ripgrep fd jq fzf gh`) and `agent-shell`. The contracts send
@@ -538,6 +539,41 @@ python3 scripts/bootstrap.py doctor --components none --dependencies lsp,lsp-ext
 (`sql-language-server` 1.7.1, its last release) does not install on the Node 24 nvm provides, since its `sqlite3`
 dependency has no prebuilt binary there and its bundled node-gyp fails to build one. `lsp-svg` is now `lsp-web`: the
 same npm package, named for the four servers it gives.
+
+### Opt-in tools
+
+Stack-specific tools are dependencies outside every default and alias: install one on the machines that need it
+with `deps install --dependencies <names>`; `install --changed-since installed` keeps it current there afterwards
+(the install record names it). A personal per-machine selection belongs in a private overlay, never in this
+manifest. The release tools are exact, SHA-256-verified pins under `~/.local/share/<tool>/<version>`, linked
+from `~/.local/bin`, where only the managed copy satisfies the pin; the package-manager tools install only when
+missing and keep any version.
+
+| Dependency | Tool | How |
+|---|---|---|
+| `pandoc` | document converter | native package (`pandoc-cli` on Arch); no LaTeX engine |
+| `act` | GitHub Actions run locally in Docker (needs a running Docker) | act 0.2.99 release |
+| `psql` | PostgreSQL client for databases outside Docker | Homebrew `libpq` (keg-only, put on `PATH` by `env.zsh`), `postgresql-client` (apt), `postgresql` (dnf), `postgresql-libs` (pacman, yay) |
+| `redis-cli` | Redis/Valkey client for servers outside Docker | Homebrew `redis` (not started), `redis-tools` (apt), `redis` (dnf), `valkey` (pacman, yay); `valkey-cli` also counts |
+| `hadolint` | Dockerfile linter | hadolint 2.16.1 release |
+| `ty` | Astral's Python type checker | uv tool `ty==1.4.0` (`--exclude-newer 2026-12-11T00:00:00Z`) |
+| `bash` | bash 4+ on macOS (`/bin/bash` is 3.2) | Homebrew `bash`, macOS only; probed in the C locale |
+| `tfswitch` | Terraform version switcher | tfswitch 1.21.0 release |
+| `1password-cli` | 1Password CLI `op` | Homebrew cask `1password-cli` on macOS; the 2.43.0 zip from cache.agilebits.com on Linux (SHA-256 recorded at pin time: 1Password publishes a detached `op.sig`, no checksum file) |
+| `dive` | Docker image layer explorer, beside `lazydocker` | dive 0.13.1 release |
+
+Loomatic never runs `op`: its dependency has no version probe, so neither install nor doctor executes it, and
+nothing signs in or reads a secret with it. The stack-specific language servers are opt-in the same way
+([Language servers](#language-servers)), and so are `k9s`, `stern` and `argocd`, through the `kubernetes-azure`
+component. Everything above at once, for example:
+
+```sh
+python3 scripts/bootstrap.py deps install --yes --dependencies \
+  lsp-extra,pandoc,act,psql,redis-cli,hadolint,ty,bash,tfswitch,1password-cli,dive
+python3 scripts/bootstrap.py install --yes --components kubernetes-azure --dependencies none
+```
+
+(`bash` is macOS only: drop it on Linux.)
 
 ### Kubernetes on Azure (opt-in)
 

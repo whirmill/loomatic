@@ -116,6 +116,12 @@ connecting user. It warns when no `ClientAliveInterval` directive is visible;
 when sshd configuration files cannot be read, it prints a note instead of
 assuming the setting is absent.
 
+## Opt-in tools
+
+Stack-specific tools (pandoc, act, psql, redis-cli, hadolint, ty, tfswitch, the 1Password CLI, dive and the
+opt-in language servers) install only on request: the list, how each installs and the command are in
+[Opt-in tools](bootstrap.md#opt-in-tools).
+
 ## Kubernetes on Azure (opt-in)
 
 The `kubernetes-azure` component installs the AKS toolchain from its official linux-amd64/arm64

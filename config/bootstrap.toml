@@ -680,6 +680,36 @@ linux-arm64 = "https://github.com/jesseduffield/lazydocker/releases/download/v0.
 "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/lazydocker_0.25.2_Linux_x86_64.tar.gz" = "0d9dbfc26068b218e7ed84b104748cadc6e3cf733c0afd35465306fb39b9523c"
 "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/lazydocker_0.25.2_Linux_arm64.tar.gz" = "005c38b685aaa557e7d646d83a3dadb5024340eeed8c6a2e1949eee6f530de23"
 
+[dependencies.dive]
+group = "terminal"
+label = "dive"
+description = "Opt-in dive, the Docker image layer explorer, pinned."
+detect_commands = ["dive"]
+version_command = ["dive", "--version"]
+version_regex = '(?m)^dive ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.13.1"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies dive). Exactly dive 0.13.1 from its GitHub release (SHA-256 as in the release's checksums file) under ~/.local/share/dive/0.13.1, linked from ~/.local/bin/dive; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/dive moves to the bootstrap backup.", "Docker itself is not installed or configured; dive talks to the daemon DOCKER_HOST or the default socket names."]
+
+[dependencies.dive.installers.default]
+method = "archive-release"
+name = "dive"
+version = "0.13.1"
+command = "dive"
+binary_path = "dive"
+
+[dependencies.dive.installers.default.urls]
+darwin-arm64 = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_amd64.tar.gz"
+linux-x64 = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_amd64.tar.gz"
+linux-arm64 = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_arm64.tar.gz"
+
+[dependencies.dive.installers.default.sha256]
+"https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_arm64.tar.gz" = "38b7fa95a13e7f4d0b3060c875fe7427c2a0613ecff674bb45156eb34bca0b09"
+"https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_amd64.tar.gz" = "04e4c1bac21be3aef99799cf0e470149a072ea4786be50718aa846cd13746523"
+"https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_amd64.tar.gz" = "0970549eb4a306f8825a84145a2534153badb4d7dcf3febd1967c706367c3d0e"
+"https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_arm64.tar.gz" = "2fcd2cf20f634ccdb41efac44048b204bfc867c115641f37a7420693ed480a18"
+
 [components.harlequin]
 kind = "sync"
 group = "terminal"
@@ -2145,6 +2175,36 @@ linux-arm64 = "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0
 "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_linux_amd64.zip" = "fe2a158e4a1a8ec8047dae9e06c439b468412aa579929ba28b2e1258cedef9c0"
 "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_linux_arm64.zip" = "a72a6d9f72580cfc30cc06d3c973fd5f55790f62e3ddb195998435070d9af36d"
 
+[dependencies.tfswitch]
+group = "cloud"
+label = "tfswitch"
+description = "Opt-in tfswitch (warrensbox/terraform-switcher), which installs and switches the Terraform version a project asks for, pinned."
+detect_commands = ["tfswitch"]
+version_command = ["tfswitch", "--version"]
+version_regex = '(?m)^Version: v([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "1.21.0"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies tfswitch). Exactly tfswitch 1.21.0 from its GitHub release (SHA-256 as in the release's checksums file) under ~/.local/share/tfswitch/1.21.0, linked from ~/.local/bin/tfswitch; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/tfswitch moves to the bootstrap backup.", "Installs tfswitch only: the Terraform binaries it downloads, and where, stay its own (its default is ~/bin)."]
+
+[dependencies.tfswitch.installers.default]
+method = "archive-release"
+name = "tfswitch"
+version = "1.21.0"
+command = "tfswitch"
+binary_path = "tfswitch"
+
+[dependencies.tfswitch.installers.default.urls]
+darwin-arm64 = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_amd64.tar.gz"
+linux-x64 = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_amd64.tar.gz"
+linux-arm64 = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_arm64.tar.gz"
+
+[dependencies.tfswitch.installers.default.sha256]
+"https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_arm64.tar.gz" = "a22c106975f47f99e63053dab4a8f72d293d12399ec0f66eb87703866c67f704"
+"https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_amd64.tar.gz" = "ecb12854e49675311df2bd803d264f1d420a48f3357a4586fd39ffcdac58bbb5"
+"https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_amd64.tar.gz" = "ccab30665f0594ce49f942c7b6b3f90d7cf8b826390cce81d9daeccff0d8a6b6"
+"https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_arm64.tar.gz" = "59005714f87e5db8c54aa31349d73b3fdb74f0bc4081f7e56714ef50a14f146e"
+
 [dependencies.lsp-sql]
 group = "editor"
 label = "Postgres language server"
@@ -2548,6 +2608,215 @@ linux-x64 = "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/gla
 "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_darwin_amd64.tar.gz" = "81fa05337d7d4dd92e33c0341a568ebb7255819cfbe02da10d29b8977dfd993a"
 "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_linux_arm64.tar.gz" = "7c4befd271203745b674caae2a69590ea5f9c6e5dee78bd3b40ba0e2a7c74749"
 "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_linux_amd64.tar.gz" = "580dbca43835b47267e512476a442f6b2e8785a82b26ccacee22bd7010662b2d"
+
+[dependencies.pandoc]
+group = "shell"
+description = "Opt-in pandoc, the document converter (Markdown, HTML, DOCX, PDF through a LaTeX engine)."
+detect_commands = ["pandoc"]
+skip_with_package_flag = true
+consequences = ["Opt-in only (deps install --dependencies pandoc): installs pandoc with the native package manager only when it is missing; an installed copy, of any version, is kept.", "No LaTeX engine is installed: PDF output needs one of your own."]
+
+[dependencies.pandoc.installers.brew]
+method = "package"
+package = "pandoc"
+
+[dependencies.pandoc.installers.apt-get]
+method = "package"
+package = "pandoc"
+
+[dependencies.pandoc.installers.dnf]
+method = "package"
+package = "pandoc"
+
+[dependencies.pandoc.installers.yay]
+method = "package"
+package = "pandoc-cli"
+
+[dependencies.pandoc.installers.pacman]
+method = "package"
+package = "pandoc-cli"
+
+[dependencies.act]
+group = "shell"
+label = "act"
+description = "Opt-in act (nektos/act), which runs GitHub Actions workflows locally in Docker containers, pinned."
+detect_commands = ["act"]
+version_command = ["act", "--version"]
+version_regex = '(?m)^act version ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.2.99"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies act). Exactly act 0.2.99 from its GitHub release (SHA-256 as in the release's checksums.txt) under ~/.local/share/act/0.2.99, linked from ~/.local/bin/act; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/act moves to the bootstrap backup.", "It needs a running Docker daemon, which is not installed or configured; ~/.actrc and its runner images stay user-owned."]
+
+[dependencies.act.installers.default]
+method = "archive-release"
+name = "act"
+version = "0.2.99"
+command = "act"
+binary_path = "act"
+
+[dependencies.act.installers.default.urls]
+darwin-arm64 = "https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_x86_64.tar.gz"
+linux-x64 = "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_x86_64.tar.gz"
+linux-arm64 = "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_arm64.tar.gz"
+
+[dependencies.act.installers.default.sha256]
+"https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_arm64.tar.gz" = "53e650238211e6af86458c252e896dac30497eb16fecf08dd7fef4d9ce6eec5b"
+"https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_x86_64.tar.gz" = "67129cc527906cad2cbfe90fbae73d0fc9c077d481c8fea2da874c94e0500203"
+"https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_x86_64.tar.gz" = "244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd"
+"https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_arm64.tar.gz" = "e7544abd0d74a06fd63a158a45c0f935c54a3f8759bf4c615034b1eb66d3a950"
+
+[dependencies.psql]
+group = "shell"
+description = "Opt-in psql, the PostgreSQL client (libpq), for databases outside Docker; local ones stay docker exec."
+detect_commands = ["psql"]
+# Homebrew's libpq is keg-only: its psql is not on PATH until the managed zsh environment adds it.
+detect_paths = ["/opt/homebrew/opt/libpq/bin/psql", "/usr/local/opt/libpq/bin/psql"]
+skip_with_package_flag = true
+consequences = ["Opt-in only (deps install --dependencies psql): installs the client only, never a server, with the native package manager when psql is missing: Homebrew libpq (keg-only; ~/.config/zsh/env.zsh puts /opt/homebrew/opt/libpq/bin on PATH), postgresql-client (apt), postgresql (dnf) or postgresql-libs (pacman, yay).", "Connections, ~/.pgpass and service files stay user-owned."]
+
+[dependencies.psql.installers.brew]
+method = "package"
+package = "libpq"
+
+[dependencies.psql.installers.apt-get]
+method = "package"
+package = "postgresql-client"
+
+[dependencies.psql.installers.dnf]
+method = "package"
+package = "postgresql"
+
+[dependencies.psql.installers.yay]
+method = "package"
+package = "postgresql-libs"
+
+[dependencies.psql.installers.pacman]
+method = "package"
+package = "postgresql-libs"
+
+[dependencies.redis-cli]
+group = "shell"
+description = "Opt-in redis-cli (or Valkey's valkey-cli), the Redis/Valkey client, for servers outside Docker."
+detect_commands = ["redis-cli", "valkey-cli"]
+skip_with_package_flag = true
+consequences = ["Opt-in only (deps install --dependencies redis-cli): installs it with the native package manager when neither redis-cli nor valkey-cli is on PATH: Homebrew redis (the server is not started), redis-tools (apt), redis (dnf) or valkey (pacman, yay, whose package also links redis-cli).", "Never starts a server: local Redis or Valkey stays a Docker container (docker exec)."]
+
+[dependencies.redis-cli.installers.brew]
+method = "package"
+package = "redis"
+
+[dependencies.redis-cli.installers.apt-get]
+method = "package"
+package = "redis-tools"
+
+[dependencies.redis-cli.installers.dnf]
+method = "package"
+package = "redis"
+
+[dependencies.redis-cli.installers.yay]
+method = "package"
+package = "valkey"
+
+[dependencies.redis-cli.installers.pacman]
+method = "package"
+package = "valkey"
+
+[dependencies.hadolint]
+group = "shell"
+label = "hadolint"
+description = "Opt-in hadolint, the Dockerfile linter, pinned."
+detect_commands = ["hadolint"]
+version_command = ["hadolint", "--version"]
+version_regex = '(?m)^Haskell Dockerfile Linter ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "2.16.1"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies hadolint). Exactly hadolint 2.16.1 from its GitHub release (SHA-256 as in the release's checksums.sha256) under ~/.local/share/hadolint/2.16.1, linked from ~/.local/bin/hadolint; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/hadolint moves to the bootstrap backup."]
+
+[dependencies.hadolint.installers.default]
+method = "archive-release"
+raw_binary = true
+name = "hadolint"
+version = "2.16.1"
+command = "hadolint"
+binary_path = "hadolint"
+
+[dependencies.hadolint.installers.default.urls]
+darwin-arm64 = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-arm64"
+darwin-x64 = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-x86_64"
+linux-x64 = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-x86_64"
+linux-arm64 = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-arm64"
+
+[dependencies.hadolint.installers.default.sha256]
+"https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-arm64" = "9c04539bd0eb6306b07bb42431013ddc2099f3d3e2363449df11709008d61712"
+"https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-x86_64" = "a92fe0bfefe1d4aa5082c54ad051f1e9c8b5b21f0a9cfa475867ee1cd5882672"
+"https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-x86_64" = "a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244"
+"https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-arm64" = "1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e"
+
+[dependencies.ty]
+group = "shell"
+label = "ty"
+description = "Opt-in ty, Astral's Python type checker, pinned (projects usually pin their own in their dev dependencies)."
+detect_commands = ["ty"]
+requires = ["uv"]
+version_command = ["ty", "--version"]
+version_regex = '^ty ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
+pinned_version = "1.4.0"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies ty): exactly ty 1.4.0 as a uv tool on Python 3.13, resolved with --exclude-newer 2026-12-11T00:00:00Z, linked from ~/.local/bin/ty; other installs stay shadowed, and a different ~/.local/bin/ty moves to the bootstrap backup.", "A project's own ty (uv run ty) is the one its checks use; this is the global CLI."]
+
+[dependencies.ty.installers.default]
+method = "uv-tool"
+package = "ty==1.4.0"
+python = "3.13"
+# The day after 1.4.0 reached PyPI (2026-12-10T21:25Z); ty has no runtime dependencies.
+exclude_newer = "2026-12-11T00:00:00Z"
+
+[dependencies.bash]
+group = "shell"
+label = "bash 4+ (macOS)"
+description = "Opt-in Homebrew bash on macOS, whose /bin/bash is 3.2: the GPU kit launchers need bash 4 or newer."
+platforms = ["darwin"]
+detect_commands = ["bash"]
+# /bin/bash (3.2) fails the probe when it comes first on PATH; Homebrew's then still counts.
+detect_paths = ["/opt/homebrew/bin/bash", "/usr/local/bin/bash"]
+# bash translates "version" (GNU bash, versione 5.3 in an Italian locale): probe it in the C locale.
+version_command = ["env", "LC_ALL=C", "bash", "--version"]
+version_regex = '(?m)^GNU bash, version ([0-9]+\.[0-9]+\.[0-9]+)'
+minimum_version = "4.0.0"
+consequences = ["Opt-in, macOS only (deps install --dependencies bash): brew install bash when no bash 4+ is found; /bin/bash and the login shell (zsh) are left alone, and Homebrew keeps it upgraded.", "Scripts that run env bash get it wherever Homebrew's bin comes before /bin on PATH, as the managed zsh profile sets it."]
+
+[dependencies.bash.installers.brew]
+method = "package"
+package = "bash"
+
+[dependencies.1password-cli]
+group = "shell"
+label = "1Password CLI (op)"
+description = "Opt-in 1Password CLI (op), installed only: Loomatic never runs it, signs in or reads a secret with it."
+detect_commands = ["op"]
+# No version_command on purpose: not even doctor runs op.
+consequences = ["Opt-in only (deps install --dependencies 1password-cli), installed only when op is missing: on macOS Homebrew's 1password-cli cask (1Password's own signed build, kept current by Homebrew); on Linux the 1Password CLI 2.43.0 zip from cache.agilebits.com, its SHA-256 recorded when pinned (1Password publishes a detached op.sig signature, no checksum file), under ~/.local/share/1password-cli/2.43.0, linked from ~/.local/bin/op.", "Loomatic never runs op, not even to probe its version; sign-in, the desktop app integration and every secret stay yours."]
+
+[dependencies.1password-cli.installers.darwin]
+method = "brew-cask"
+package = "1password-cli"
+without_homebrew = "install the 1Password CLI by hand from https://developer.1password.com/docs/cli/get-started/"
+
+[dependencies.1password-cli.installers.default]
+method = "archive-release"
+name = "1password-cli"
+version = "2.43.0"
+command = "op"
+binary_path = "op"
+
+[dependencies.1password-cli.installers.default.urls]
+linux-x64 = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_amd64_v2.43.0.zip"
+linux-arm64 = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_arm64_v2.43.0.zip"
+
+[dependencies.1password-cli.installers.default.sha256]
+"https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_amd64_v2.43.0.zip" = "bf8618bc435d44f024459f31c7e6c55f7497dcc4f05caf0168c59edd1facc751"
+"https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_arm64_v2.43.0.zip" = "1c346b87679da8e9457a0a2895501c5a3b9289f00f3bfdfdfdffd485eddf9857"
 
 [dependencies.semgrep]
 group = "optional"

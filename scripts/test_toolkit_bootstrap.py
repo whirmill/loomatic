@@ -30,6 +30,23 @@ PACKAGE_DEFAULTS = {
     "pv": dict.fromkeys(MANAGERS, "pv"),
 }
 
+# Opt-in tools: never a default, installed only on request (deps install --dependencies NAME).
+OPT_IN = ["pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch", "1password-cli", "dive"]
+# Opt-in package-manager tools: dependency -> its package on each manager.
+PACKAGE_OPT_INS = {
+    "pandoc": {"brew": "pandoc", "apt-get": "pandoc", "dnf": "pandoc", "yay": "pandoc-cli", "pacman": "pandoc-cli"},
+    "psql": {"brew": "libpq", "apt-get": "postgresql-client", "dnf": "postgresql", "yay": "postgresql-libs",
+             "pacman": "postgresql-libs"},
+    "redis-cli": {"brew": "redis", "apt-get": "redis-tools", "dnf": "redis", "yay": "valkey", "pacman": "valkey"},
+}
+# Opt-in exact release pins and the real version output of their darwin-arm64 artifacts.
+RELEASE_OPT_INS = {
+    "act": ("0.2.99", "act version {v}\n", "https://github.com/nektos/act/releases/download/v0.2.99/"),
+    "dive": ("0.13.1", "dive {v}\n", "https://github.com/wagoodman/dive/releases/download/v0.13.1/"),
+    "hadolint": ("2.16.1", "Haskell Dockerfile Linter {v}\n", "https://github.com/hadolint/hadolint/releases/download/v2.16.1/"),
+    "tfswitch": ("1.21.0", "Version: v{v}\n", "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/"),
+}
+
 
 def ensure(condition: bool, message: str) -> None:
     if not condition:
@@ -201,6 +218,109 @@ class ToolkitBootstrapTests(unittest.TestCase):
         ensure(subprocess.run(["git", "grep", "-l", "-E", r"^[[:space:]]*(import yaml|from yaml import)", "--", "*.py",
                                ":!scripts/test_*"], cwd=ROOT,
                               capture_output=True, text=True).stdout == "", "a script imports PyYAML, which no default installs")
+
+    def test_opt_in_tools_are_never_defaults(self) -> None:
+        data = manifest()
+        for platform, defaults in data["defaults"]["dependencies"].items():
+            ensure(not set(OPT_IN) & set(defaults), f"an opt-in tool is a default on {platform}: {set(OPT_IN) & set(defaults)}")
+        for alias, names in data["aliases"]["dependencies"].items():
+            ensure(not set(OPT_IN) & set(names), f"the {alias} alias selects an opt-in tool")
+        for component in data["components"].values():
+            ensure(not set(OPT_IN) & set(component.get("dependencies", [])), "a component pulls an opt-in tool")
+        for name in OPT_IN:
+            ensure(name in data["dependencies"], f"{name} is not a dependency")
+        for name, packages in PACKAGE_OPT_INS.items():
+            installers = data["dependencies"][name]["installers"]
+            ensure({key: value.get("package") for key, value in installers.items()} == packages, f"{name} packages: {installers}")
+            ensure(all(value["method"] == "package" for value in installers.values()), f"{name} methods")
+        ensure(data["dependencies"]["redis-cli"]["detect_commands"] == ["redis-cli", "valkey-cli"], "redis-cli probe")
+        ensure("/opt/homebrew/opt/libpq/bin/psql" in data["dependencies"]["psql"]["detect_paths"], "keg-only libpq psql")
+
+    def test_opt_in_release_pins_install_and_probe_exactly(self) -> None:
+        data = manifest()
+        for name, (version, output, prefix) in RELEASE_OPT_INS.items():
+            config = data["dependencies"][name]
+            ensure(config["pinned_version"] == version and config["managed_only"] is True, f"{name} pin")
+            default = config["installers"]["default"]
+            ensure(set(config["installers"]) == {"default"} and default["method"] == "archive-release", f"{name} installer")
+            ensure(set(default["urls"]) == {"darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"}, f"{name} platforms")
+            ensure(all(url.startswith(prefix) for url in default["urls"].values()), f"{name} URLs: {default['urls']}")
+            ensure(set(default["sha256"]) == set(default["urls"].values()), f"{name} digests do not match its URLs")
+            body = f"#!/bin/sh\ncat <<'EOF'\n{output.format(v=version)}EOF\n".encode()
+            if default.get("raw_binary"):
+                data_bytes = body
+            else:
+                buffer = io.BytesIO()
+                with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+                    info = tarfile.TarInfo(default["binary_path"])
+                    info.size, info.mode = len(body), 0o755
+                    archive.addfile(info, io.BytesIO(body))
+                data_bytes = buffer.getvalue()
+            with tempfile.TemporaryDirectory() as raw:
+                home = Path(raw).resolve()
+                app = BootstrapApp(repo_root=ROOT, home=home, manifest=data, dry_run=False)
+                app.platform.key = "linux"
+                with patch("os.uname", return_value=SimpleNamespace(machine="aarch64")), patch(
+                        "bootstrap_downloads.fetch", return_value=data_bytes) as download, patch.dict(
+                        "os.environ", {"PATH": system_path(home / ".local/bin")}):
+                    app.install_dependency(name)
+                    app.invalidate_dependency_probe(name)
+                    ensure(app.pin_report(name)["exact"], f"{name} pin not satisfied after install")
+                url = default["urls"]["linux-arm64"]
+                download.assert_called_once_with(url, sha256=default["sha256"][url])
+                link = home / ".local/bin" / default["command"]
+                ensure(link.resolve() == home / ".local/share" / default["name"] / version / default["binary_path"],
+                       f"{name} not linked")
+                older = output.format(v="0.0.1")
+                with patch.object(app.runner, "run", return_value=SimpleNamespace(returncode=0, stdout=older, stderr="")):
+                    ensure(not app.dependency_command_check_passes(config), f"{name} accepted another version")
+
+    def test_ty_bash_and_the_1password_cli(self) -> None:
+        data = manifest()
+        ty = data["dependencies"]["ty"]
+        ensure(ty["installers"] == {"default": {"method": "uv-tool", "package": "ty==1.4.0", "python": "3.13",
+                                                "exclude_newer": "2026-12-11T00:00:00Z"}} and ty["managed_only"] is True,
+               f"ty: {ty}")
+        bash = data["dependencies"]["bash"]
+        ensure(bash["platforms"] == ["darwin"] and set(bash["installers"]) == {"brew"}, f"bash: {bash}")
+        op = data["dependencies"]["1password-cli"]
+        # Loomatic never runs op: no probe command at all, presence only.
+        ensure(not {"version_command", "verify_command", "pinned_version", "minimum_version"} & set(op), f"op probe: {op}")
+        ensure(op["installers"]["darwin"]["method"] == "brew-cask" and op["installers"]["darwin"]["package"] == "1password-cli",
+               "op on macOS is Homebrew's cask")
+        linux = op["installers"]["default"]
+        ensure(set(linux["urls"]) == {"linux-x64", "linux-arm64"} and linux["command"] == "op", f"op on Linux: {linux}")
+        ensure(all(url.startswith("https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/") for url in linux["urls"].values()),
+               "op must come from 1Password's own downloads")
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            app = BootstrapApp(repo_root=ROOT, home=home, manifest=data, dry_run=False)
+            for platform, available, expected in (("darwin", ["brew"], "darwin"), ("linux", ["apt-get"], "default")):
+                app.platform.key = platform
+                with patch.object(app.platform, "available_installers", return_value=available):
+                    ensure(app.select_dependency_installer(op)[0] == expected, f"op on {platform}")
+            bin_dir = home / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "op").write_text("#!/bin/sh\nexit 1\n")
+            (bin_dir / "op").chmod(0o755)
+            with patch.dict("os.environ", {"PATH": system_path(bin_dir)}), patch.object(
+                    app.runner, "run", side_effect=AssertionError("op ran")):
+                ensure(app.is_dependency_present("1password-cli", op), "an installed op was not found")
+                app.doctor(components=[], dependencies=["1password-cli"], probe_installers=False)
+            # bash: /bin/bash 3.2 fails the floor; 5.x passes, probed in the C locale (it translates "version").
+            probe = {**bash, "_resolved_detect_command": "/opt/homebrew/bin/bash"}
+            with patch.object(app.runner, "run", return_value=SimpleNamespace(returncode=0, stdout="", stderr="")) as run:
+                app.dependency_command_check_passes(probe)
+            ensure(run.call_args.args[0] == ["env", "LC_ALL=C", "/opt/homebrew/bin/bash", "--version"],
+                   f"bash probe command: {run.call_args.args[0]}")
+            for output, ok in (("GNU bash, version 3.2.57(1)-release (arm64-apple-darwin25)\n", False),
+                               ("GNU bash, version 5.3.9(1)-release (aarch64-apple-darwin25.0.0)\n", True)):
+                with patch.object(app.runner, "run", return_value=SimpleNamespace(returncode=0, stdout=output, stderr="")):
+                    ensure(app.dependency_command_check_passes(bash) == ok, f"bash probe for {output!r}")
+            app.platform.key = "linux"
+            with self.assertRaises(Exception) as raised:
+                app.install_dependency("bash")
+            ensure("darwin only" in str(raised.exception), str(raised.exception))
 
 
 if __name__ == "__main__":

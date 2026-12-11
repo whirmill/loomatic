@@ -34,6 +34,12 @@ package), the same as on Linux; Homebrew copies (casks and formulae such as `her
 shadowed. Versions, the managed paths and the self-updater settings:
 [pinned harnesses](bootstrap.md#pinned-harnesses).
 
+## Opt-in tools
+
+Stack-specific tools (pandoc, act, psql, redis-cli, hadolint, ty, tfswitch, the 1Password CLI, dive, Homebrew bash 4+ and the
+opt-in language servers) install only on request: the list, how each installs and the command are in
+[Opt-in tools](bootstrap.md#opt-in-tools).
+
 ## Kubernetes on Azure (opt-in)
 
 The `kubernetes-azure` component installs the AKS toolchain from its official darwin-arm64/x64
