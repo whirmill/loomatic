@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import shutil
 import signal
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -16,7 +17,7 @@ from bootstrap_journal import BootstrapError, ConfigurationJournal
 from harness_config import (FORMER_HOOK_PYTHON, HOOK_PYTHON, bootstrap_python, former_hook_python_plan,
                             record_hook_python, retire_former_hook_python)
 from render_codex_config import render_codex_config
-import colab_qwen
+import colab_llm
 import loomatic_paths
 import retired_paths
 import skill_selection
@@ -31,6 +32,13 @@ LOCK_TIMEOUT_KNOB = "INSTALL_LOCK_TIMEOUT"
 LOCK_TIMEOUT_ENV = loomatic_paths.knob_name(LOCK_TIMEOUT_KNOB)
 DEFAULT_LOCK_TIMEOUT = 300.0
 TERMINATING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+# Elixir left the defaults (docs/bootstrap.md, "Retired: delta, glow, Elixir, gh-dash, lnav and jless"). The
+# ElixirLS release Loomatic unpacked itself is retired by fingerprint (config/retired-paths.json); a package
+# manager's or Mason's copy is never uninstalled: the first install after the change (its record still names these
+# dependencies) prints how to.
+RETIRED_ELIXIR = ("elixir", "lsp-elixir")
+ELIXIR_REMOVAL = {"apt-get": "sudo apt-get remove {}", "dnf": "sudo dnf remove {}", "yay": "yay -Rs {}",
+                  "pacman": "sudo pacman -Rs {}", "brew": "brew uninstall {}"}
 
 
 def lock_timeout() -> float:
@@ -155,10 +163,36 @@ def signals_raise_termination() -> Iterator[None]:
 
 class InstallMixin:
     def kit_components(self, components: Iterable[str]) -> list[str]:
-        """The kit components (colab-qwen, vast-llm, azure-llm...) among COMPONENTS: the opt-in ones
+        """The kit components (colab-llm, vast-llm, azure-llm...) among COMPONENTS: the opt-in ones
         that write Pi's files under the shared configuration lock, possibly outside --home (PI_CODING_AGENT_DIR)."""
         return [name for name in components
                 if (kind := CUSTOM_KINDS.get(self.components[name]["kind"])) is not None and kind.style == "kit"]
+
+    def report_retired_elixir(self) -> None:
+        """Name the commands that remove the Elixir copies Loomatic no longer manages, once: only while the install
+        record still lists elixir or lsp-elixir (the record this run writes drops them). Runs nothing."""
+        if not set(RETIRED_ELIXIR) & set(self.read_install_record().get("dependencies") or []):
+            return
+        commands: list[str] = []
+        brew = shutil.which("brew")
+        if brew:  # <prefix>/bin/brew: the formulae Homebrew has, from <prefix>/opt (no brew process)
+            opt = Path(brew).parent.parent / "opt"
+            if formulae := [name for name in ("elixir-ls", "elixir") if (opt / name).exists()]:
+                commands.append(ELIXIR_REMOVAL["brew"].format(" ".join(formulae)))
+                if (opt / "erlang").exists():
+                    commands.append("brew uninstall erlang (Homebrew refuses while another formula needs it)")
+        managers = [name for name in self.platform.available_installers() if name != "brew"]
+        if managers:  # a system copy: on PATH outside the home (Loomatic's own ElixirLS link is retired)
+            packages = [name for name in ("elixir-ls", "elixir")
+                        if (found := shutil.which(name)) and not Path(found).is_relative_to(self.home)
+                        and (name == "elixir" or managers[0] == "yay")]
+            if packages:
+                commands.append(ELIXIR_REMOVAL[managers[0]].format(" ".join(packages)))
+        if (self.home / ".local/share/nvim/mason/packages/elixir-ls").is_dir():
+            commands.append('nvim --headless "+MasonUninstall elixir-ls" +qa')
+        for command in commands:
+            self.runner.log(f"Loomatic no longer installs Elixir or ElixirLS and never uninstalls them; if nothing "
+                            f"else of yours uses them, remove them with: {command}")
 
     def configuration_rollback_paths(self, components: list[str]) -> list[Path]:
         """Return exactly the home paths this run may restore on failure."""
@@ -267,8 +301,8 @@ class InstallMixin:
             steps.append("Fill in ~/.gitconfig.local")
         if "ssh" in selected_components:
             steps.append("Fill in ~/.ssh/config.local")
-        if "colab-qwen" in selected_components:
-            steps.append("Colab files only: see docs/colab-qwen.md for explicit CLI install, SSH key and login; no GPU was started")
+        if "colab-llm" in selected_components:
+            steps.append("Colab files only: see docs/colab-llm.md for explicit CLI install, SSH key and login; no GPU was started")
         if "vast-llm" in selected_components:
             steps.append("vast-llm files only: see docs/vast-llm.md for the API key and `vast-llm init-key`; nothing was rented")
         if "azure-llm" in selected_components:
@@ -351,13 +385,14 @@ class InstallMixin:
         locking = bool(self.kit_components(components)) and not deps_only and not self.runner.dry_run
         only = None if only_dependencies is None else set(only_dependencies)
         try:
-            lock = colab_qwen.configuration_lock([self.home, colab_qwen.agent_dir(self.home)]) if locking else contextlib.nullcontext()
+            lock = colab_llm.configuration_lock([self.home, colab_llm.agent_dir(self.home)]) if locking else contextlib.nullcontext()
             with lock:
                 installed = self._apply_install(components=components, dependencies=dependencies,
                                                 skip_dependency_install=skip_dependency_install, deps_only=deps_only,
                                                 only_dependencies=only)
         except ValueError as error:
             raise BootstrapError(str(error)) from error
+        self.report_retired_elixir()
         self.write_install_record(components=[] if deps_only else components, dependencies=installed,
                                   advance=advance_record and not deps_only and not skip_dependency_install)
         # Only a successful run prunes: a failed one keeps every backup it may need.
@@ -404,6 +439,12 @@ class InstallMixin:
                 if requirement not in selected_dependencies:
                     selected_dependencies.add(requirement)
                     pending.append(requirement)
+        # A renamed kit moves its former directories first (colab_llm.migrate), so that the preflight, the journal
+        # and the sync see them under the new names; a refusal stops the run before anything is installed or written.
+        for name in self.kit_components(selected_components):
+            migrate = getattr(CUSTOM_KINDS[self.components[name]["kind"]].module, "migrate", None)
+            if migrate is not None:
+                migrate(self.home, dry_run=self.runner.dry_run, log=self.runner.log)
         report = self.doctor(
             components=selected_components,
             dependencies=selected_dependencies,

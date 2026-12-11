@@ -9,12 +9,12 @@ import shlex
 import sys
 from pathlib import Path
 
-# The same receipts, link checks, atomic writes and additive Pi merge as colab-qwen and vast-llm.
+# The same receipts, link checks, atomic writes and additive Pi merge as colab-llm and vast-llm.
 REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "colab-qwen/lib"))
+sys.path.insert(0, str(REPO_ROOT / "colab-llm/lib"))
 sys.path.insert(0, str(REPO_ROOT / "azure-llm/lib"))
 from colab_profiles import allow_models, enable_package, fingerprint, merge_models, read_object, safe_target  # noqa: E402
-from colab_qwen import PACKAGE, Write, agent_dir, apply, package_files, package_targets, read_receipt, receipt_paths, receipt_writes  # noqa: E402,F401  (apply and PACKAGE are part of this module's interface)
+from colab_llm import PACKAGE, Write, agent_dir, apply, package_files, package_targets, read_receipt, receipt_paths, receipt_writes  # noqa: E402,F401  (apply and PACKAGE are part of this module's interface)
 import azure_profiles  # noqa: E402
 
 # Installed path -> repository source. The kit reuses vast-llm's instance scripts, profile validation, shared bash
@@ -29,7 +29,7 @@ SOURCES = {
     "lib/flow.sh": "vast-llm/lib/flow.sh",
     "lib/vast_profiles.py": "vast-llm/lib/vast_profiles.py",
     "lib/vast_bench.py": "vast-llm/lib/vast_bench.py",
-    "lib/colab_profiles.py": "colab-qwen/lib/colab_profiles.py",
+    "lib/colab_profiles.py": "colab-llm/lib/colab_profiles.py",
     "catalog.json": "llm-catalog/catalog.json",
     **{f"remote/{name}": f"vast-llm/remote/{name}" for name in ("setup.sh", "fetch.py", "serve.sh", "sv.sh", "probe.sh", "guard.py")},
 }

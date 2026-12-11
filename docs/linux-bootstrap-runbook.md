@@ -220,4 +220,3 @@ the machine report names for removal by hand, are described in
 - Optional `node-lts` dependency layered on `nvm`.
 - Optional `sdkman` support, separate from the base shell path.
 - Optional Rust toolchain through the official `rustup` flow.
-- Optional Elixir support (distro packages, `asdf` or an `sdkman`-adjacent flow).

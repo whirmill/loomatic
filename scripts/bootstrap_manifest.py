@@ -40,7 +40,7 @@ def _installer_urls(installer: dict[str, Any]) -> list[str]:
 
 def installed_marker(name: str) -> str:
     """The opt-in marker of component name: a state file the bootstrap writes when it installs the component.
-    Never one of its targets: a tool can write its own config (glow on first launch), which would opt a home in."""
+    Never one of its targets: a tool can write its own config on first launch, which would opt a home in."""
     return f"~/{STATE}/{name}.installed"
 
 
@@ -198,6 +198,13 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             # Only the bootstrap writes this state file, never a config the tool creates itself on first launch.
             issues.append(f"components.{name}.installed_marker must be {installed_marker(name)}, "
                           "a state file only the bootstrap writes")
+    for name, component in manifest.get("components", {}).items():
+        # A renamed component names its former names: the install record and the former marker map to it.
+        former = component.get("renamed_from")
+        if former is not None and (not isinstance(former, list) or not former
+                                   or any(not isinstance(item, str) or item in manifest.get("components", {})
+                                          or item == name for item in former)):
+            issues.append(f"components.{name}.renamed_from must be a non-empty list of former names no component has")
     for name, component in manifest.get("components", {}).items():
         # The npm --before cutoff for the lockfiles of local Pi packages (npm ci in install_pi_extensions).
         npm_before = component.get("npm_before")

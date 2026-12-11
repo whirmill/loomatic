@@ -24,8 +24,9 @@ others create nothing.
 
 - macOS or Linux with `python3` (3.11+), `ssh`, `scp`, `ssh-keygen`, `curl`, and the Azure CLI `az`
   (install it yourself: the component does not install it).
-- `tmux` for the `/azure` jobs in Pi (`pi-gpu-common`'s job runner; the component installs it with its
-  dependencies); the terminal launcher does not need it.
+- For the `/azure` jobs in Pi, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
+  ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
+  used: a tmux installed earlier stays, remove it yourself if nothing else needs it.
 - Access to a **development** Azure subscription. You run `az login`; the kit does not
   read or print tokens and never changes the CLI's default subscription: every `az` call passes
   `--subscription` with the one pinned in the config and an explicit output format (`-o json`, `tsv`, or
@@ -49,8 +50,8 @@ azure-llm profiles
 
 The component copies the launcher, profiles, instance scripts, and shared parts of vast-llm to
 `~/.local/share/azure-llm` (it also works without the `vast-llm` component), puts `azure-llm` in
-`~/.local/bin`, enables the Pi `pi-azure` package (installed with `pi-gpu-common/tmux-job.ts`, the tmux job runner
-shared with `pi-vast` and `pi-colab`; with dependencies the component also installs the `tmux` binary), adds the `azure` provider to `models.json` without
+`~/.local/bin`, enables the Pi `pi-azure` package (installed with `pi-gpu-common/gpu-job.ts`, the mux-job runner
+shared with `pi-vast` and `pi-colab`), adds the `azure` provider to `models.json` without
 touching the others, and creates the `~/.config/azure-llm/config.toml` configuration template **only if
 it is missing** (permissions 600, empty values). From the checkout, `azure-llm/azure-llm` also works (same
 commands, `pi-sync` for the provider). Manually modified installed files are not overwritten.
@@ -188,6 +189,13 @@ or rental happens at Pi's start. Bare `/azure` is `/azure status`.
 | `/azure bench [file...]` | the benchmark, read-only on the instance, as a job |
 | `/azure log`, `/azure server` | the local job's last lines, the server's log |
 | `/azure prepare`, `/azure tunnel`, `/azure allow-ip` | as the launcher's commands of the same name |
+
+Jobs run as the mux-job `azure-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)): with no mux backend chosen,
+`/azure up`, `prepare`, `bench` and `down` refuse and name `mux backend set rex|herdr` (from a terminal,
+`azure-llm down` needs no backend). A job's environment is an allowlist of Pi's: `PATH`, `HOME`, the locale and
+XDG directories, `PI_CODING_AGENT_DIR`, `AZURE_LLM_*` and `AZURE_CONFIG_DIR` (where `az` keeps your login);
+no token or other exported variable is passed. Inspect a job with `mux-job status azure-llm`,
+`mux-job log azure-llm` or `/azure log`.
 
 ## 4. The guard: expiry even when your computer is off, with no secrets on the VM
 

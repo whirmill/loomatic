@@ -27,11 +27,6 @@
   helper =
   helper = !gh auth git-credential
 
-# Present only where the opt-in delta component is installed; git ignores a
-# missing include, so without it nothing changes.
-[include]
-  path = ~/.config/delta/gitconfig
-
 # Keep machine-local settings last so they can override portable defaults.
 [include]
   path = ~/.gitconfig.local

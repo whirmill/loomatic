@@ -4,8 +4,8 @@ linux = ["zsh", "rex", "mux", "nvim", "codex", "pi", "claude", "antigravity", "e
 default = ["zsh", "mux", "nvim", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git", "ssh"]
 
 [defaults.dependencies]
-darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-elixir", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "rex", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-elixir", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "rex", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [aliases.dependencies]
@@ -17,8 +17,8 @@ agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
 kubernetes-azure = ["kubectl", "helm", "kubelogin", "azure-cli", "az-log-analytics"]
 base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr"]
 nvim = ["curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd"]
-lsp = ["lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-elixir", "lsp-rust", "lsp-python", "yaml-tools"]
-full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-elixir", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+lsp = ["lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools"]
+full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [components.zsh]
 kind = "sync"
@@ -534,23 +534,24 @@ linux-arm64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli
 "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz" = "b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613"
 "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz" = "5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479"
 
-[components.colab-qwen]
-kind = "sync_colab_qwen"
-installed_marker = "~/.local/state/loomatic/colab-qwen.installed"
-# Its Pi package runs each launcher job in a private local tmux server (pi-gpu-common/tmux-job.ts).
-dependencies = ["tmux"]
+[components.colab-llm]
+kind = "sync_colab_llm"
+installed_marker = "~/.local/state/loomatic/colab-llm.installed"
+# Named colab-qwen until 2026-12: an install record or marker under that name is this component; its sync first
+# moves ~/.local/{state,share}/colab-qwen and ~/.config/colab-qwen to the colab-llm names (scripts/colab_llm.py).
+renamed_from = ["colab-qwen"]
+# Its Pi package runs each launcher job with mux-job (pi-gpu-common/gpu-job.ts; the default mux component).
 group = "ai"
-description = "Opt-in Colab/Qwen launcher and Pi extension for macOS/Linux; files only, no login or GPU allocation."
-consequences = ["Copies allowlisted code to ~/.local/share/colab-qwen, stopping before writes on modified or unmanaged files; seeds ~/.config/colab-qwen profiles and prompt only when absent; runtime stays in ~/.local/state/colab-qwen.", "Additively seeds only the colab provider in Pi's models.json, preserving existing fields, providers and credentials (honors PI_CODING_AGENT_DIR).", "Does not install the Colab CLI, generate keys, authenticate or start paid resources (docs/colab-qwen.md)."]
-targets = ["~/.local/share/colab-qwen", "~/.config/colab-qwen", "~/.local/bin/colab-llm", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-colab", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu-common", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
+description = "Opt-in Colab launcher and Pi extension for macOS/Linux; files only, no login or GPU allocation."
+consequences = ["Copies allowlisted code to ~/.local/share/colab-llm, stopping before writes on modified or unmanaged files; seeds ~/.config/colab-llm profiles and prompt only when absent; runtime stays in ~/.local/state/colab-llm.", "Additively seeds only the colab provider in Pi's models.json, preserving existing fields, providers and credentials (honors PI_CODING_AGENT_DIR).", "Does not install the Colab CLI, generate keys, authenticate or start paid resources (docs/colab-llm.md)."]
+targets = ["~/.local/share/colab-llm", "~/.config/colab-llm", "~/.local/bin/colab-llm", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-colab", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu-common", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
 backup_targets = []
 managed_sections = ["code", "extension", "colab_provider"]
 
 [components.vast-llm]
 kind = "sync_vast_llm"
 installed_marker = "~/.local/state/loomatic/vast-llm.installed"
-# Its Pi package runs each launcher job in a private local tmux server (pi-gpu-common/tmux-job.ts).
-dependencies = ["tmux"]
+# Its Pi package runs each launcher job with mux-job (pi-gpu-common/gpu-job.ts; the default mux component).
 group = "ai"
 description = "Opt-in vast-llm launcher and /vast Pi package for macOS/Linux; files only, no Vast call or rental."
 consequences = ["Copies the allowlisted launcher, profiles and scripts to ~/.local/share/vast-llm and ~/.local/bin/vast-llm, stopping before writes on modified or unmanaged files; runtime stays in ~/.local/state/vast-llm.", "Enables ./packages/pi-vast and additively seeds only the vast provider in Pi's models.json; copies VAST_API_KEY from the environment or secrets.zsh into ~/.config/vastai/vast_api_key (mode 600) only when one exists.", "Does not create SSH keys or rent instances (docs/vast-llm.md)."]
@@ -561,8 +562,7 @@ managed_sections = ["code", "package", "vast_provider"]
 [components.azure-llm]
 kind = "sync_azure_llm"
 installed_marker = "~/.local/state/loomatic/azure-llm.installed"
-# Its Pi package runs each launcher job in a private local tmux server (pi-gpu-common/tmux-job.ts).
-dependencies = ["tmux"]
+# Its Pi package runs each launcher job with mux-job (pi-gpu-common/gpu-job.ts; the default mux component).
 group = "ai"
 description = "Opt-in azure-llm launcher and /azure Pi package for macOS/Linux; files only, no Azure call, login or rental."
 consequences = ["Copies the allowlisted launcher, profiles and scripts to ~/.local/share/azure-llm and ~/.local/bin/azure-llm, stopping before writes on modified or unmanaged files; runtime stays in ~/.local/state/azure-llm.", "Seeds ~/.config/azure-llm/config.toml (mode 600) with an empty subscription pin only when absent (the kit acts only once it is filled and refuses production subscriptions); enables ./packages/pi-azure and additively seeds only the azure provider in Pi's models.json.", "Does not log in to Azure, install az, create SSH keys or rent VMs (docs/azure-llm.md)."]
@@ -592,184 +592,6 @@ source = "discord/lib/discord_cli"
 target = "~/.local/lib/discord/discord_cli"
 type = "dir"
 delete = true
-
-[components.glow]
-kind = "sync"
-group = "terminal"
-label = "glow (Markdown viewer)"
-# Opt-in: its install writes this state file (glow writes its own config on first launch, so not that).
-installed_marker = "~/.local/state/loomatic/glow.installed"
-description = "Opt-in glow 3.1.0 (charmbracelet/glow) to read Markdown rendered in a pane (lane briefs and result files, plans, runbooks), with a managed Dracula config; see docs/glow.md."
-dependencies = ["glow"]
-consequences = ["Installs the glow dependency (exact pin, SHA-256-verified official release) unless dependency installation is skipped.", "Syncs the managed glow.yml as a real file to glow's native config path, ~/Library/Preferences/glow/glow.yml on macOS and ~/.config/glow/glow.yml on Linux; a conflicting local config is backed up first.", "The config keeps remote images off (no request to an image host) and mouse capture off; glow fetches nothing unless given an http(s) or GitHub/GitLab URL."]
-targets = ["~/Library/Preferences/glow/glow.yml", "~/.config/glow/glow.yml"]
-backup_targets = ["~/Library/Preferences/glow/glow.yml", "~/.config/glow/glow.yml"]
-
-[[components.glow.sync_roots]]
-source = "glow/.config/glow/glow.yml"
-target = "~/Library/Preferences/glow/glow.yml"
-platform = "darwin"
-type = "file"
-backup = true
-
-[[components.glow.sync_roots]]
-source = "glow/.config/glow/glow.yml"
-target = "~/.config/glow/glow.yml"
-platform = "linux"
-type = "file"
-backup = true
-
-[dependencies.glow]
-group = "terminal"
-label = "glow"
-description = "Terminal Markdown renderer and pager, pinned for the glow component."
-detect_commands = ["glow"]
-version_command = ["glow", "--version"]
-version_regex = '^glow version ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
-pinned_version = "3.1.0"
-managed_only = true
-consequences = ["Exactly glow 3.1.0 from its GitHub release (SHA-256 as in the release's checksums.txt) for darwin-arm64/x64 and linux-x64/arm64, under ~/.local/share/glow/3.1.0, linked from ~/.local/bin/glow; a Homebrew or distro glow stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/glow moves to the bootstrap backup.", "No package manager and no sudo; the shell completions and man page in the archive are not installed."]
-
-[dependencies.glow.installers.default]
-method = "archive-release"
-name = "glow"
-version = "3.1.0"
-command = "glow"
-
-[dependencies.glow.installers.default.binary_paths]
-darwin-arm64 = "glow_3.1.0_Darwin_arm64/glow"
-darwin-x64 = "glow_3.1.0_Darwin_x86_64/glow"
-linux-x64 = "glow_3.1.0_Linux_x86_64/glow"
-linux-arm64 = "glow_3.1.0_Linux_arm64/glow"
-
-[dependencies.glow.installers.default.urls]
-darwin-arm64 = "https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Darwin_arm64.tar.gz"
-darwin-x64 = "https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Darwin_x86_64.tar.gz"
-linux-x64 = "https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Linux_x86_64.tar.gz"
-linux-arm64 = "https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Linux_arm64.tar.gz"
-
-[dependencies.glow.installers.default.sha256]
-"https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Darwin_arm64.tar.gz" = "83b9436168493e5bf11b544f17282c1dee7ae68a0048e0d684813395145c9080"
-"https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Darwin_x86_64.tar.gz" = "a4e47dc3b017558d9da5b6c74908e6ccb535c13d979feaca1bfc93a1cccdde78"
-"https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Linux_x86_64.tar.gz" = "cd7d25a9dda31e658b543b22628838f84fb4752d531ddbef882c3ef8133096d7"
-"https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Linux_arm64.tar.gz" = "909b02376eafd60480e19b2549aded0ee7e5533c438aa0bdabafcb144bc16991"
-
-[components.gh-dash]
-kind = "sync"
-group = "terminal"
-label = "gh-dash (GitHub dashboard)"
-# Opt-in: its install writes this state file (gh-dash can write a default config when it has none).
-installed_marker = "~/.local/state/loomatic/gh-dash.installed"
-description = "Opt-in gh-dash 4.27.0 (dlvhdr/gh-dash) TUI for your open PRs in any repository, PRs requesting your review, and open issues involving, assigned to or mentioning you; uses the existing gh login and Dracula colors."
-dependencies = ["gh", "gh-dash"]
-consequences = ["Installs gh if missing and the exact gh-dash 4.27.0 upstream binary for macOS arm64 or Linux x86_64 with SHA-256 verification. gh-dash uses the existing GitHub CLI login and adds no credentials.", "Syncs a managed config to ~/.config/gh-dash/config.yml and a diff-pager wrapper to ~/.local/bin; opening a diff uses delta when present and falls back to less otherwise. See docs/gh-dash.md."]
-targets = ["~/.config/gh-dash/config.yml", "~/.local/bin/gh-dash-diff-pager"]
-backup_targets = ["~/.config/gh-dash/config.yml", "~/.local/bin/gh-dash-diff-pager"]
-
-[[components.gh-dash.sync_roots]]
-source = "gh-dash/.config/gh-dash/config.yml"
-target = "~/.config/gh-dash/config.yml"
-type = "file"
-backup = true
-
-[[components.gh-dash.sync_roots]]
-source = "gh-dash/bin/gh-dash-diff-pager"
-target = "~/.local/bin/gh-dash-diff-pager"
-type = "file"
-backup = true
-
-[dependencies.gh-dash]
-group = "terminal"
-label = "gh-dash"
-description = "GitHub pull request and issue dashboard, pinned for the gh-dash component."
-detect_commands = ["gh-dash"]
-version_command = ["gh-dash", "--version"]
-version_regex = 'module version: v([0-9]+\.[0-9]+\.[0-9]+),'
-pinned_version = "4.27.0"
-managed_only = true
-consequences = ["Exactly gh-dash 4.27.0 from dlvhdr/gh-dash's official release (SHA-256 verified) under ~/.local/share/gh-dash/4.27.0, linked from ~/.local/bin/gh-dash; a package-manager copy stays installed and shadowed.", "Upstream ships the selected macOS arm64 and Linux x86_64 binaries; other host architectures have no configured asset."]
-
-[dependencies.gh-dash.installers.default]
-method = "archive-release"
-name = "gh-dash"
-version = "4.27.0"
-command = "gh-dash"
-binary_path = "gh-dash"
-raw_binary = true
-
-[dependencies.gh-dash.installers.default.urls]
-darwin-arm64 = "https://github.com/dlvhdr/gh-dash/releases/download/v4.27.0/gh-dash_v4.27.0_darwin-arm64"
-linux-x64 = "https://github.com/dlvhdr/gh-dash/releases/download/v4.27.0/gh-dash_v4.27.0_linux-amd64"
-
-[dependencies.gh-dash.installers.default.sha256]
-"https://github.com/dlvhdr/gh-dash/releases/download/v4.27.0/gh-dash_v4.27.0_darwin-arm64" = "ed00ad658134bbdd1bbc30ab695a83c0e679c3c5576b834c43477921ed8a1e21"
-"https://github.com/dlvhdr/gh-dash/releases/download/v4.27.0/gh-dash_v4.27.0_linux-amd64" = "45f9765e1870e4b81c05b4ee7e87449a8222bf589b69f354484709377275ee5f"
-[components.lnav-jless]
-kind = "dependencies"
-group = "terminal"
-label = "lnav and jless (logs and JSON)"
-description = "Opt-in lnav 0.14.1 and jless 0.9.0 for browsing mux-job logs, lane state and harness settings; see docs/lnav-jless.md."
-dependencies = ["lnav", "jless"]
-installed_marker = "~/.local/state/loomatic/lnav-jless.installed"
-consequences = ["Installs the exact SHA-256-verified upstream release archives for macOS arm64 and Linux x86_64; nothing is installed when dependency installation is skipped.", "Writes only the component install marker under ~/.local/state/loomatic; it manages no tool config and never opens harness files. Avoid auth stores and credential files when browsing JSON. See docs/lnav-jless.md."]
-targets = ["~/.local/state/loomatic/lnav-jless.installed"]
-backup_targets = []
-
-[dependencies.lnav]
-group = "terminal"
-description = "Logfile navigator, pinned for the lnav-jless component."
-detect_commands = ["lnav"]
-version_command = ["lnav", "--version"]
-version_regex = '^lnav ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-pinned_version = "0.14.1"
-managed_only = true
-consequences = ["Installs exactly lnav 0.14.1 from tstack/lnav releases under ~/.local/share/lnav/0.14.1 and links ~/.local/bin/lnav; Linux uses the upstream static musl x86_64 archive.", "The opt-in pin moves only when this manifest is updated; no package manager or sudo is used."]
-
-[dependencies.lnav.installers.default]
-method = "archive-release"
-name = "lnav"
-version = "0.14.1"
-command = "lnav"
-
-[dependencies.lnav.installers.default.binary_paths]
-darwin-arm64 = "lnav-0.14.1/lnav"
-linux-x64 = "lnav-0.14.1/lnav"
-
-[dependencies.lnav.installers.default.urls]
-darwin-arm64 = "https://github.com/tstack/lnav/releases/download/v0.14.1/lnav-0.14.1-aarch64-macos.zip"
-linux-x64 = "https://github.com/tstack/lnav/releases/download/v0.14.1/lnav-0.14.1-linux-musl-x86_64.zip"
-
-[dependencies.lnav.installers.default.sha256]
-"https://github.com/tstack/lnav/releases/download/v0.14.1/lnav-0.14.1-aarch64-macos.zip" = "3b860ec5b2368e045a500c107006eee7077f9b66692dc17fcbf0b36a859f6631"
-"https://github.com/tstack/lnav/releases/download/v0.14.1/lnav-0.14.1-linux-musl-x86_64.zip" = "ec1750f0a6962eed6bb85ad4249457894f190e961277c56d69c47eecce9e705e"
-
-[dependencies.jless]
-group = "terminal"
-description = "JSON terminal viewer, pinned for the lnav-jless component."
-detect_commands = ["jless"]
-version_command = ["jless", "--version"]
-version_regex = '^jless ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-pinned_version = "0.9.0"
-managed_only = true
-consequences = ["Installs exactly jless 0.9.0 from PaulJuliusMartinez/jless releases under ~/.local/share/jless/0.9.0 and links ~/.local/bin/jless; upstream provides macOS arm64 and Linux x86_64 binaries.", "The opt-in pin moves only when this manifest is updated; no package manager or sudo is used."]
-
-[dependencies.jless.installers.default]
-method = "archive-release"
-name = "jless"
-version = "0.9.0"
-command = "jless"
-
-[dependencies.jless.installers.default.binary_paths]
-darwin-arm64 = "jless"
-linux-x64 = "jless"
-
-[dependencies.jless.installers.default.urls]
-darwin-arm64 = "https://github.com/PaulJuliusMartinez/jless/releases/download/v0.9.0/jless-v0.9.0-aarch64-apple-darwin.zip"
-linux-x64 = "https://github.com/PaulJuliusMartinez/jless/releases/download/v0.9.0/jless-v0.9.0-x86_64-unknown-linux-gnu.zip"
-
-[dependencies.jless.installers.default.sha256]
-"https://github.com/PaulJuliusMartinez/jless/releases/download/v0.9.0/jless-v0.9.0-aarch64-apple-darwin.zip" = "1967568762e44d3a5a7b09211c55ff9680419878a5a7045876d2cc6870e40390"
-"https://github.com/PaulJuliusMartinez/jless/releases/download/v0.9.0/jless-v0.9.0-x86_64-unknown-linux-gnu.zip" = "a1e0eb63ef347adc649989ac5c7d2dc896df6d494622b953c86e3a248e733a93"
 
 [components.posting]
 kind = "sync"
@@ -907,7 +729,8 @@ group = "core"
 description = "Yazi terminal file manager, pinned for the opt-in yazi component."
 detect_commands = ["yazi"]
 version_command = ["yazi", "--version"]
-version_regex = '^Yazi ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
+# 26.x prints "Yazi" and then an indented "Version: 26.9.1 (<commit> <date>)" line; older releases one line.
+version_regex = '^Yazi(?: |\s*\n\s*Version: )([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
 pinned_version = "26.9.1"
 managed_only = true
 consequences = ["Exactly yazi 26.9.1 from github.com/sxyazi/yazi under ~/.local/share/yazi/26.9.1, linked from ~/.local/bin/yazi; a system package copy stays installed and shadowed.", "The optional PDF and archive preview helpers are not installed by bootstrap."]
@@ -1150,30 +973,6 @@ target = "~/.local/bin/git-ff-default"
 type = "file"
 backup = true
 
-[components.delta]
-kind = "sync"
-group = "core"
-label = "delta diffs (git, lazygit)"
-# Opt-in: its install writes this state file, so --changed-since keeps it current where installed.
-installed_marker = "~/.local/state/loomatic/delta.installed"
-description = "Opt-in delta (git-delta 0.23.0, exact pin) as the pager of git and the diff renderer of lazygit, with the Dracula syntax theme; without delta both behave as before."
-dependencies = ["delta"]
-consequences = ["Syncs ~/.config/delta/gitconfig (included by the managed ~/.gitconfig before ~/.gitconfig.local) and a lazygit overlay; both use delta only when it is on PATH and otherwise fall back to git's and lazygit's own output. lazygit's config.yml is never written.", "Installs exactly delta 0.23.0 (SHA-256-verified GitHub release) under ~/.local/share/delta/0.23.0, linked from ~/.local/bin/delta, for darwin-arm64 and linux-x64/arm64; a Homebrew git-delta stays shadowed, and nothing installs with --skip-dependency-install (docs/delta.md)."]
-targets = ["~/.config/delta/gitconfig", "~/.config/delta/lazygit.yml"]
-backup_targets = ["~/.config/delta/gitconfig", "~/.config/delta/lazygit.yml"]
-
-[[components.delta.sync_roots]]
-source = "delta/.config/delta/gitconfig"
-target = "~/.config/delta/gitconfig"
-type = "file"
-backup = true
-
-[[components.delta.sync_roots]]
-source = "delta/.config/delta/lazygit.yml"
-target = "~/.config/delta/lazygit.yml"
-type = "file"
-backup = true
-
 [components.ssh]
 kind = "sync"
 group = "core"
@@ -1285,33 +1084,6 @@ package = "curl"
 [dependencies.curl.installers.pacman]
 method = "package"
 package = "curl"
-
-[dependencies.tmux]
-group = "shell"
-description = "Local tmux binary the opt-in GPU kits (colab-qwen, vast-llm, azure-llm) run as a config-free detached job runner (tmux -L <job> -f /dev/null); no tmux config is managed."
-detect_commands = ["tmux"]
-skip_with_package_flag = true
-consequences = ["Uses the native package manager for the current platform.", "Only installs tmux when it is missing."]
-
-[dependencies.tmux.installers.brew]
-method = "package"
-package = "tmux"
-
-[dependencies.tmux.installers.apt-get]
-method = "package"
-package = "tmux"
-
-[dependencies.tmux.installers.dnf]
-method = "package"
-package = "tmux"
-
-[dependencies.tmux.installers.yay]
-method = "package"
-package = "tmux"
-
-[dependencies.tmux.installers.pacman]
-method = "package"
-package = "tmux"
 
 [dependencies.neovim]
 group = "editor"
@@ -1909,38 +1681,6 @@ package = "lazygit"
 method = "package"
 package = "lazygit"
 
-[dependencies.delta]
-group = "core"
-label = "delta"
-description = "git-delta diff pager, pinned for the delta component."
-detect_commands = ["delta"]
-version_command = ["delta", "--version"]
-version_regex = '^delta ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-pinned_version = "0.23.0"
-managed_only = true
-consequences = ["Exactly delta 0.23.0 from github.com/dandavison/delta (SHA-256 from the release's asset digests) under ~/.local/share/delta/0.23.0, linked from ~/.local/bin/delta; a Homebrew git-delta or distro copy stays shadowed.", "No darwin-x64 artifact upstream: on an Intel Mac the install fails before any download, naming the missing platform (darwin, x86_64)."]
-
-[dependencies.delta.installers.default]
-method = "archive-release"
-name = "delta"
-version = "0.23.0"
-command = "delta"
-
-[dependencies.delta.installers.default.binary_paths]
-darwin-arm64 = "delta-0.23.0-aarch64-apple-darwin/delta"
-linux-x64 = "delta-0.23.0-x86_64-unknown-linux-gnu/delta"
-linux-arm64 = "delta-0.23.0-aarch64-unknown-linux-gnu/delta"
-
-[dependencies.delta.installers.default.urls]
-darwin-arm64 = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-apple-darwin.tar.gz"
-linux-x64 = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-unknown-linux-gnu.tar.gz"
-linux-arm64 = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-unknown-linux-gnu.tar.gz"
-
-[dependencies.delta.installers.default.sha256]
-"https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-apple-darwin.tar.gz" = "59d7c09bf77d0e7c16de6a763401192a0fb21d72f76d037caa75493fbbfa751e"
-"https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-unknown-linux-gnu.tar.gz" = "eca9c305f0164bc51413f68aa0722c5bf9d879881fe006a65464ff4325519f26"
-"https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-unknown-linux-gnu.tar.gz" = "372f3247b8a53201f254a914afebf168e56428d2bb4a2066c6cdf917c6a2ba21"
-
 [dependencies.lsp-markdown]
 group = "editor"
 description = "Markdown language server for Neovim diagnostics."
@@ -2038,58 +1778,6 @@ darwin-arm64 = "https://github.com/LuaLS/lua-language-server/releases/download/3
 "https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-linux-arm64.tar.gz" = "17b8e401a874440adeb649e5024c364f2bb9d15156c74a40e56d1ae9a1b2e4f2"
 "https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-darwin-x64.tar.gz" = "6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448ebf4c09cc"
 "https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-darwin-arm64.tar.gz" = "79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f"
-
-[dependencies.elixir]
-group = "editor"
-description = "Elixir runtime required by ElixirLS."
-detect_commands = ["elixir"]
-skip_with_package_flag = true
-consequences = ["Installs Elixir only when it is missing.", "Provides the runtime used by the ElixirLS launcher."]
-
-[dependencies.elixir.installers.brew]
-method = "package"
-package = "elixir"
-
-[dependencies.elixir.installers.apt-get]
-method = "package"
-package = "elixir"
-
-[dependencies.elixir.installers.dnf]
-method = "package"
-package = "elixir"
-
-[dependencies.elixir.installers.yay]
-method = "package"
-package = "elixir"
-
-[dependencies.elixir.installers.pacman]
-method = "package"
-package = "elixir"
-
-[dependencies.lsp-elixir]
-group = "editor"
-description = "ElixirLS language server for Elixir projects."
-detect_commands = ["elixir-ls"]
-skip_with_package_flag = true
-requires = ["elixir"]
-consequences = ["Installs ElixirLS through the native package manager where available.", "Provides Elixir diagnostics and navigation to Neovim."]
-
-[dependencies.lsp-elixir.installers.brew]
-method = "package"
-package = "elixir-ls"
-
-[dependencies.lsp-elixir.installers.yay]
-method = "package"
-package = "elixir-ls"
-
-[dependencies.lsp-elixir.installers.default]
-method = "archive-release"
-name = "elixir-ls"
-version = "v0.31.1"
-url = "https://github.com/elixir-lsp/elixir-ls/releases/download/v0.31.1/elixir-ls-v0.31.1.zip"
-binary_path = "language_server.sh"
-command = "elixir-ls"
-sha256 = "bac08322ea3698157eb2373bb5b65e38c15df9dd41e1c06f142f874367fa472f"
 
 [dependencies.lsp-rust]
 group = "editor"
@@ -2488,8 +2176,10 @@ linux-x64 = "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/gla
 group = "optional"
 description = "Optional isolated Semgrep CLI; use only relevant local project rules."
 detect_commands = ["semgrep"]
-version_command = ["semgrep", "--version"]
-version_regex = '^\s*(1\.186\.0)\s*$'
+# No update check (it prints a notice after the version and needs the network) and no metrics.
+version_command = ["env", "SEMGREP_ENABLE_VERSION_CHECK=0", "SEMGREP_SEND_METRICS=off", "semgrep", "--version"]
+# The version line, wherever it is in the output (a notice may follow it).
+version_regex = '(?m)^\s*(1\.186\.0)\s*$'
 minimum_version = "1.186.0"
 requires = ["uv"]
 consequences = ["Opt-in only: installs Semgrep in an isolated uv tool environment, provisioning Python 3.13 if absent.", "Pinned top-level package; transitive Python dependencies are not locked. Linux wheels require glibc >=2.34 or musl >=1.2."]

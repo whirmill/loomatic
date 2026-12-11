@@ -9,11 +9,11 @@ import shlex
 import sys
 from pathlib import Path
 
-# The same receipts, link checks, atomic writes and additive Pi merge as colab-qwen.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "colab-qwen/lib"))
+# The same receipts, link checks, atomic writes and additive Pi merge as colab-llm.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "colab-llm/lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vast-llm/lib"))
 from colab_profiles import allow_models, enable_package, fingerprint, merge_models, read_object, safe_target  # noqa: E402
-from colab_qwen import PACKAGE, Write, agent_dir, apply, package_files, package_targets, read_receipt, receipt_paths, receipt_writes  # noqa: E402,F401  (apply and PACKAGE are part of this module's interface)
+from colab_llm import PACKAGE, Write, agent_dir, apply, package_files, package_targets, read_receipt, receipt_paths, receipt_writes  # noqa: E402,F401  (apply and PACKAGE are part of this module's interface)
 import vast_profiles  # noqa: E402
 from pi_config import load_secrets  # noqa: E402
 
@@ -51,7 +51,7 @@ def plan(repo: Path, home: Path) -> list[Write]:
     desired = {f"code/{name}": (code / name, (repo / "vast-llm" / name).read_bytes(), 0o755 if name in EXECUTABLE else 0o644)
                for name in SOURCES}
     desired["code/lib/colab_profiles.py"] = (code / "lib/colab_profiles.py",
-                                             (repo / "colab-qwen/lib/colab_profiles.py").read_bytes(), 0o644)
+                                             (repo / "colab-llm/lib/colab_profiles.py").read_bytes(), 0o644)
     desired["code/catalog.json"] = (code / "catalog.json", catalog.read_bytes(), 0o644)
     launcher = f'#!/usr/bin/env bash\n# Managed vast-llm launcher by loomatic.\nexec {shlex.quote(str(code / "vast-llm"))} "$@"\n'
     desired["launcher"] = (home / ".local/bin/vast-llm", launcher.encode(), 0o755)

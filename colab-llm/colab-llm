@@ -6,7 +6,7 @@
 #   colab-llm up PROFILE [-- extra vllm flags]     start (if no VM) + load
 #   colab-llm stop                               stop the VM, then close the tunnel (alias: down); cache save is separate
 #   colab-llm status                               served profile, tunnel, burn rate
-#   colab-llm profiles                           list personal profiles (~/.config/colab-qwen/profiles.json)
+#   colab-llm profiles                           list personal profiles (~/.config/colab-llm/profiles.json)
 #   colab-llm pi-sync                              regenerate pi's `colab` provider from profiles.json
 #   colab-llm tunnel                               (re)open the localhost tunnel (e.g. after laptop sleep)
 #   colab-llm save-cache                           save compile caches without stopping
@@ -39,7 +39,7 @@ if ! [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || ! (( 10#$PORT >= 1 && 10#$PORT <= 65535 ))
   echo 'Invalid COLAB_LLM_PORT' >&2; exit 1
 fi
 PROFILE='' REPO='' GPU='' SERVED='' MAX_LEN='' VLLM_ARGS='' HF_INCLUDE='' HF_REVISION='' CHAT_TEMPLATE_REPO=''
-RUNTIME="$HOME/.local/state/colab-qwen"
+RUNTIME="$HOME/.local/state/colab-llm"
 STATE="$RUNTIME/serving-$S"
 CACHE_DIR="$RUNTIME/cache"
 ssh_() { ssh -F "$DIR/ssh_config" "$S" "$@"; }
@@ -81,12 +81,12 @@ idle_watch_start() {
   [[ "$minutes" =~ ^[0-9]+$ ]] || { say "idle watch: COLAB_LLM_IDLE_MIN must be whole minutes; not started"; return 0; }
   idle_watch_stop
   [ "$minutes" -gt 0 ] || { say 'idle watch: off (COLAB_LLM_IDLE_MIN=0)'; return 0; }
-  # nohup: survives the Pi job's tmux session; `stop` (from anywhere) ends it.
+  # nohup: survives the end of the Pi job (its mux-job window closing); `stop` (from anywhere) ends it.
   nohup "$0" idle-watch "$minutes" >"$RUNTIME/idle-$S.log" 2>&1 </dev/null &
   say "idle watch: stops the VM after $minutes min without requests (while this computer is awake)"
 }
 
-cancelled() { [ -n "${COLAB_QWEN_CANCEL_FILE:-}" ] && [ -e "$COLAB_QWEN_CANCEL_FILE" ]; }
+cancelled() { [ -n "${COLAB_LLM_CANCEL_FILE:-}" ] && [ -e "$COLAB_LLM_CANCEL_FILE" ]; }
 
 # The G4 pool can be empty for a while (503). Wait for capacity with gentle backoff (60s -> 180s)
 # instead of falling back to another GPU; COLAB_LLM_WAIT_MIN (default 30) bounds the wait.
@@ -286,7 +286,7 @@ case "$cmd" in
 esac
 case "$cmd" in
   init-key)
-    [ -e "$RUNTIME/ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C colab-qwen -f "$RUNTIME/ssh/id_ed25519"
+    [ -e "$RUNTIME/ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C colab-llm -f "$RUNTIME/ssh/id_ed25519"
     say 'SSH key ready (private, never synced)'
     ;;
   start)

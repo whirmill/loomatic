@@ -190,10 +190,74 @@ managed `~/.tmux.conf`, `~/Library/Application Support/com.mitchellh.ghostty/con
 it) moves into this
 run's backup directory; an edited one stays and the run logs it ("Preserving modified
 retired path ..."). Ghostty.app, an installed CaskaydiaCove font and the `tmux`
-binary are never uninstalled. `tmux` is no longer a default dependency: only the GPU
-kits (`colab-qwen`, `vast-llm`, `azure-llm`) install it. Each install writes the
+binary are never uninstalled. `tmux` is no longer a dependency at all: the GPU kits
+(`colab-llm`, `vast-llm`, `azure-llm`), its last users, run their Pi jobs with `mux-job`
+([GPU kit jobs](pi-harness.md#gpu-kit-jobs)), and their former shared runner
+`~/.pi/agent/packages/pi-gpu-common/tmux-job.ts` is retired by fingerprint like the files above. A tmux
+installed earlier (Homebrew, distribution package) stays: remove it yourself if nothing else needs it.
+Each install writes the
 install record without the component and dependency names the manifest no longer
 has.
+
+### Retired: delta, glow, Elixir, gh-dash, lnav and jless
+
+The opt-in `delta` component (git-delta as the git and lazygit pager) is gone; git
+falls back to its standard pager and lazygit to its own diff. As with Ghostty, the
+default `git` component retires what delta installed (`config/retired-paths.json`):
+an exact copy of the last managed `~/.config/delta/gitconfig` and
+`~/.config/delta/lazygit.yml`, the `delta.installed` marker (under
+`~/.local/state/loomatic/` or `~/.local/state/dotfiles/`), and the pinned release
+directory `~/.local/share/delta/0.23.0` when it is exactly the release archive's,
+together with the `~/.local/bin/delta` link into it. A shell that inherits the
+overlay's `LG_CONFIG_FILE` from a process started before the sync drops it. A
+Homebrew `git-delta` or a distro
+`delta` is never uninstalled, and an edited file stays and is logged ("Preserving
+modified retired path ...").
+
+The opt-in `glow` component (Markdown viewer) is gone too: read lane briefs, result
+files and runbooks in Neovim (`nvim -R FILE`; `mux-layout review` opens it) or
+`less`. The default `zsh` component retires the last managed `glow.yml` (at
+`~/Library/Preferences/glow/` on macOS, `~/.config/glow/` on Linux), the
+`glow.installed` marker and the pinned `~/.local/share/glow/3.1.0` with its
+`~/.local/bin/glow` link, each only when exact. A Homebrew or distro `glow` stays,
+and so do glow's own log directory (`~/Library/Caches/glow`, `~/.cache/glow`) and
+an empty `~/.local/share/glow`: remove them by hand if you like.
+
+Elixir is no longer a default dependency on any platform (`elixir` and
+`lsp-elixir` are gone), and Neovim has no ElixirLS server, Elixir parser or
+Elixir indent any more. The default `nvim` component retires the ElixirLS release
+Loomatic unpacked itself (`~/.local/share/elixir-ls/v0.31.1`, exact, with its
+`~/.local/bin/elixir-ls` link; installed where no Homebrew or `yay` copy was
+available). A package manager's Elixir, Erlang or ElixirLS, and an ElixirLS that
+Mason installed, are never uninstalled: the first install after this change
+prints the removal command for each copy it finds, for example on macOS
+
+```sh
+brew uninstall elixir-ls elixir
+brew uninstall erlang   # Homebrew refuses while another formula needs it
+nvim --headless "+MasonUninstall elixir-ls" +qa   # only if Mason installed it
+```
+
+and on Linux `sudo apt-get remove elixir` (`sudo dnf remove elixir`,
+`sudo pacman -Rs elixir`, `yay -Rs elixir-ls elixir`). ElixirLS's Mix cache
+(`~/Library/Caches/mix/installs` on macOS, `~/.cache/mix/installs` on Linux) and
+the installed Elixir tree-sitter parser are not Loomatic's either: remove them by
+hand (`:TSUninstall elixir` in Neovim).
+
+The opt-in `gh-dash` component (GitHub dashboard) is gone; use `gh pr list`,
+`gh pr status` and `gh issue list`. The default `git` component retires an exact
+copy of its last managed `~/.config/gh-dash/config.yml`, the former
+`~/.local/bin/gh-dash-diff-pager`, the `gh-dash.installed` marker and the pinned
+`~/.local/share/gh-dash/4.27.0` with its `~/.local/bin/gh-dash` link. gh-dash's
+own state and cache, and a Homebrew `gh-dash` or `gh` extension, stay.
+
+The opt-in `lnav-jless` component (lnav and jless) is gone: `mux-layout ops`
+follows the mux-job logs with `tail -F`, and `jq` (a default dependency) reads
+JSON. The default `mux` component retires the `lnav-jless.installed` marker and
+the pinned `~/.local/share/lnav/0.14.1` and `~/.local/share/jless/0.9.0` with
+their `~/.local/bin/lnav` and `~/.local/bin/jless` links, each only when exact.
+lnav's own configuration and state (`~/.config/lnav`, `~/.lnav`) and a Homebrew
+or distro lnav or jless stay.
 
 ### Overlay: your machine-local files from a repository of your own
 
@@ -300,13 +364,11 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 | `engram-memory` | `engram/`, Pi's `engram-memory` package | `agent-memory` CLI, hooks and skill for Codex and Claude |
 | `worktrunk` | `worktrunk/` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate` |
 
-Opt-in: `colab-qwen` ([Colab/Qwen runbook](colab-qwen.md)), `vast-llm`
-([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits also
-install the `tmux` binary: their Pi packages run each launcher job in a private, config-free tmux server),
+Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
+([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits' Pi
+packages run each launcher job with `mux-job`, from the default `mux` component: [GPU kit jobs](pi-harness.md#gpu-kit-jobs)),
 `kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS, herdr-core on Linux](herdr.md#herdr-app-and-herdr-core)),
-`discord` ([Discord bot CLI](discord.md)), `delta`
-([delta diffs in git and lazygit](delta.md)), `glow` ([Markdown viewer](glow.md)),
-`gh-dash` ([GitHub PR and issue dashboard](gh-dash.md)), `lnav-jless` ([logs and JSON viewer](lnav-jless.md)),
+`discord` ([Discord bot CLI](discord.md)),
 `posting` ([API client](posting.md)),
 `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)),
 and `yazi` ([file manager](yazi.md)).
@@ -314,10 +376,9 @@ and `yazi` ([file manager](yazi.md)).
 it is installed: the install record names it, or its installed marker exists.
 The marker is `~/.local/state/loomatic/<component>.installed`, written by the
 install only (the manifest check enforces it), never a config path the tool or
-another installer can create on its own (glow writes its config on first launch;
-gh-dash can write a default one too). A component installed before
-this rule and missing from the install record is no longer found: install it
-once with `--components <name>`.
+another installer can create on its own (a tool may write a default config on
+first launch). A component installed before this rule and missing from the install
+record is no longer found: install it once with `--components <name>`.
 
 Default dependencies (`full` alias): the `base` toolchain (`git zsh curl
 neovim tree-sitter c-compiler make unzip tar ripgrep fd bat fzf jq timeout watch
@@ -554,7 +615,7 @@ what the suite needs:
 | pytest, pytest-xdist, ruff | the runner and the lint | `uv sync --locked` (the `dev` group of `pyproject.toml`, `uv.lock`) |
 | Node 24.24.0 | the `.mjs` tests (TypeScript type stripping) | `actions/setup-node`, the version Pi is pinned to |
 | current Git | the lane guard's config-based `pre-push` hook (`test_lane_exec_guard.py`) | Ubuntu: `ppa:git-core/ppa`; macOS: Homebrew |
-| zsh, tmux | the shell startup tests; the GPU kits' private tmux job server (`test_colab_qwen.py`) | apt; macOS: system zsh, Homebrew tmux |
+| zsh | the shell startup tests | apt; macOS: system zsh |
 | gh | the lane shim tests run the real `gh` (never authenticated) | preinstalled on both runner images |
 
 `--changed [REF]` (default origin/main) adds, after the suite, the

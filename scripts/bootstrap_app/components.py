@@ -14,7 +14,7 @@ from pi_config import (
     merge_settings as merge_pi_settings, merge_web_access as merge_pi_web_access, source_roots as
     pi_source_roots,
 )
-import colab_qwen
+import colab_llm
 from render_contracts import PROFILE, home_profile
 import retired_paths
 import herdr_agents
@@ -167,7 +167,8 @@ class ComponentsMixin:
     def write_installed_marker(self, name: str, config: dict) -> None:
         """Write the opt-in marker (a state file under ~/.local/state/loomatic/ that only this bootstrap writes)
         once the component is installed: --changed-since picks the component where it exists. Never a file the
-        tool itself creates (glow writes its config on first launch), so a tool installed elsewhere is no opt-in."""
+        tool itself creates (some write a default config on first launch), so a tool installed elsewhere is no
+        opt-in."""
         marker = config.get("installed_marker")
         if not marker or self.runner.dry_run:
             return
@@ -241,7 +242,7 @@ class ComponentsMixin:
             for item in writes:
                 self.runner.log(f"{'Syncing' if item.content is not None else 'Removing'} {custom.label} file {item.path}")
             if not self.runner.dry_run:
-                def note_write(item: colab_qwen.Write) -> None:
+                def note_write(item: colab_llm.Write) -> None:
                     if self._configuration_journal is None:
                         return
                     if item.content is None:

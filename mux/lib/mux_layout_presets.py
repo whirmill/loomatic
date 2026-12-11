@@ -2,8 +2,8 @@
 
 Backend-neutral: the Rex backend (mux_rex.layout) and herdr-layout place the panes this module describes.
 
-  review   a new tab: lazygit in the current Git worktree, glow on a result file
-  ops      a new tab: btop, lnav on the mux-job logs, and `mux-service list` refreshed
+  review   a new tab: lazygit in the current Git worktree, Neovim (read-only) on a result file
+  ops      a new tab: btop, `tail -F` on the mux-job logs, and `mux-service list` refreshed
 
 Every pane is an interactive shell that the backend types one line into, so quitting the tool leaves a shell
 in the pane. When a tool is not installed (or the pane has nothing to show) the line prints a note naming
@@ -23,8 +23,8 @@ from pathlib import Path
 
 PRESETS = ("review", "ops")
 DESCRIPTIONS = {
-    "review": "A new tab: lazygit in this worktree and glow on a result file",
-    "ops": "A new tab: btop, lnav on the mux-job logs and mux-service list",
+    "review": "A new tab: lazygit in this worktree and Neovim (read-only) on a result file",
+    "ops": "A new tab: btop, tail -F on the mux-job logs and mux-service list",
 }
 FIRST_SHARE = 0.5  # the first pane's share of the width (the main pane's for a preset opened beside it)
 SERVICES_REFRESH_S = 10
@@ -75,11 +75,6 @@ def in_git_worktree(directory: Path) -> bool:
     return any((parent / ".git").exists() for parent in (directory, *directory.parents))
 
 
-def component_note(name: str, component: str, doc: str) -> str:
-    return (f"{name} is not installed: it is the opt-in {component} component ({doc}); install it with "
-            f"python3 scripts/bootstrap.py install --yes --components {component} in the Loomatic checkout")
-
-
 def pane(preset: str, name: str, line: str, cwd: str, note: str | None) -> Pane:
     """The pane running line, or printing note when note is set."""
     label = f"{preset}:{name}"[:LABEL_CHARS]
@@ -89,7 +84,7 @@ def pane(preset: str, name: str, line: str, cwd: str, note: str | None) -> Pane:
 
 
 def review(cwd: str, env: Mapping[str, str], result: str | None) -> Preset:
-    """lazygit in cwd's worktree, glow on result (else on the lane state directory's Markdown, else cwd's)."""
+    """lazygit in cwd's worktree, `nvim -R` on result (else on the lane state directory, else on cwd)."""
     if result is not None:
         path = Path(cwd, result).expanduser()
         if not path.is_file():
@@ -104,25 +99,23 @@ def review(cwd: str, env: Mapping[str, str], result: str | None) -> Preset:
         git_note = f"not a Git worktree: {cwd}: run mux-layout review from the worktree to review"
     else:
         git_note = None
-    glow_note = None if tool("glow", env) else component_note("glow", "glow", "docs/glow.md")
-    if result is not None:
-        glow_line = shlex.join(["glow", "-p", target or ""])
-    else:
-        glow_line = shlex.join(["glow", target]) if target else "glow"
+    nvim_note = None if tool("nvim", env) else "nvim is not installed: it is a default dependency (Loomatic bootstrap)"
+    nvim_line = shlex.join(["nvim", "-R", target or "."])
     name = Path(result).stem if result is not None else ""
     tab = f"review:{name}"[:LABEL_CHARS] if name else "review"
     return Preset("review", tab, pane("review", "lazygit", "lazygit", cwd, git_note),
-                  (pane("review", "glow", glow_line, cwd, glow_note),))
+                  (pane("review", "nvim", nvim_line, cwd, nvim_note),))
 
 
 def ops(cwd: str, env: Mapping[str, str], backend: str) -> Preset:
-    """btop, lnav on this backend's mux-job logs (else lnav's default logs), the services every 10 s."""
+    """btop, `tail -F` on this backend's mux-job logs (a note while there are none), the services every 10 s."""
     btop_note = None if tool("btop", env) else (
         "btop is not installed (no Loomatic component): install it with the system package manager "
         "(brew install btop, pacman -S btop, apt install btop)")
     jobs = state_home(env) / "mux-job" / backend
-    lnav_line = shlex.join(["lnav", str(jobs)]) if any(jobs.glob("*.log")) else "lnav"
-    lnav_note = None if tool("lnav", env) else component_note("lnav", "lnav-jless", "docs/lnav-jless.md")
+    # The shell in the pane expands the glob: every log there when the line runs.
+    logs_line = f"tail -n 20 -F {shlex.quote(str(jobs))}/*.log"
+    logs_note = None if any(jobs.glob("*.log")) else f"no mux-job logs yet in {jobs}"
     services_note = None
     if not tool("watch", env):
         services_note = "watch is not installed: it is a default component (Loomatic bootstrap)"
@@ -130,7 +123,7 @@ def ops(cwd: str, env: Mapping[str, str], backend: str) -> Preset:
         services_note = "mux-service is not on PATH: sync the mux component (Loomatic bootstrap)"
     services_line = f"watch -n {SERVICES_REFRESH_S} mux-service list"
     return Preset("ops", "ops", pane("ops", "btop", "btop", cwd, btop_note),
-                  (pane("ops", "lnav", lnav_line, cwd, lnav_note),
+                  (pane("ops", "logs", logs_line, cwd, logs_note),
                    pane("ops", "services", services_line, cwd, services_note)))
 
 
