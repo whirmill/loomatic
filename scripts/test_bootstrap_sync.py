@@ -21,6 +21,56 @@ import unittest
 from bootstrap import BootstrapApp, BootstrapError
 
 
+# The delta component's last managed files (repository history was squashed, so frozen here): the git sync
+# retires an exact copy (config/retired-paths.json).
+DELTA_GITCONFIG = (
+    b'# Managed by the opt-in delta component (docs/delta.md); ~/.gitconfig includes it\n'
+    b'# before ~/.gitconfig.local, so a local core.pager or interactive.diffFilter wins.\n'
+    b'# Each command checks for delta on every run: without it git runs what it would\n'
+    b'# without this file. The pager is PAGER (else less), handed to /bin/sh -c as git\n'
+    b'# does (assignments, lists and compound commands work), and none when PAGER is\n'
+    b'# empty or cat.\n'
+    b'\n'
+    b'[core]\n'
+    b'  pager = "if command -v delta >/dev/null 2>&1; then exec delta --navigate; fi; p=${PAGER-less}; case $p in \'\'|cat) exec cat;; esac; exec /bin/sh -c -- \\"$p\\""\n'
+    b'\n'
+    b'[interactive]\n'
+    b'  diffFilter = "if command -v delta >/dev/null 2>&1; then exec delta --color-only; fi; exec cat"\n'
+    b'\n'
+    b'[delta]\n'
+    b'  # Dracula, like Herdr and Rex (dark terminals). On a\n'
+    b'  # light terminal, set features = theme-light here in ~/.gitconfig.local; a\n'
+    b'  # syntax-theme there wins over both. lazygit picks the feature matching the\n'
+    b'  # terminal itself.\n'
+    b'  features = theme-dark\n'
+    b'  line-numbers = true\n'
+    b'\n'
+    b'[delta "theme-dark"]\n'
+    b'  syntax-theme = Dracula\n'
+    b'\n'
+    b'[delta "theme-light"]\n'
+    b'  syntax-theme = GitHub\n'
+)
+DELTA_LAZYGIT = (
+    b'# Managed by the opt-in delta component (docs/delta.md); bootstrap replaces this\n'
+    b'# file on every sync. lazygit reads it after your own config.yml: the managed\n'
+    b'# zsh env sets LG_CONFIG_FILE to "<lazygit\'s config.yml>,<this file>", and later\n'
+    b'# files win key by key (a list such as diffRenderers is replaced whole). Your\n'
+    b'# config.yml is never read or written by bootstrap. Needs lazygit 0.66 or newer\n'
+    b'# (git.diffRenderers).\n'
+    b'git:\n'
+    b'  diffRenderers:\n'
+    b"    # delta when it is on PATH (git config's [delta] section, with the theme\n"
+    b"    # feature matching the terminal); without it, git's own coloured diff\n"
+    b'    # passes through unchanged.\n'
+    b'    - name: delta\n'
+    b"      command: 'if command -v delta >/dev/null 2>&1; then exec delta --{{colorScheme}} --features=theme-{{colorScheme}} --paging=never; fi; exec cat'\n"
+    b"    # Press | to cycle to git's raw diff.\n"
+    b'    - type: rawGit\n'
+    b'      name: git\n'
+)
+
+
 def argparse_accepts_separator_before_subcommand() -> bool:
     """Whether this Python's argparse takes `-- <subcommand>` (newer releases do; 3.11 and early 3.12 do not)."""
     parser = argparse.ArgumentParser()
@@ -533,6 +583,97 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure((codex / "mcp-census.md").read_bytes() == edited, "an edited census was retired")
             ensure(f"Preserving modified retired path {codex / 'mcp-census.md'}" in output.getvalue(),
                    "the kept census was not reported")
+
+    def test_a_retired_release_directory_takes_its_bin_links(self) -> None:
+        # A pinned archive install leaves ~/.local/share/<tool>/<version> and a ~/.local/bin link into it: an exact
+        # directory moves into the backup with every link into it; an edited one keeps its link, and links into
+        # anything else (another version, an absolute or relative target elsewhere) stay.
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            repo, home = root / "repo", root / "home"
+            binary = b"#!/bin/sh\necho tool 1.0.0\n"
+            tree = {"tool-1.0.0/tool": hashlib.sha256(binary).hexdigest()}
+            (repo / "config").mkdir(parents=True)
+            (repo / retired_paths.MANIFEST).write_text(json.dumps({"git": {
+                "~/.local/share/tool/1.0.0": [{"other/tool": "0" * 64}, tree],
+                "~/.local/share/edited/1.0.0": tree,
+            }}), encoding="utf-8")
+            share, bin_dir = home / ".local/share", home / ".local/bin"
+            for name in ("tool", "edited"):
+                (share / name / "1.0.0/tool-1.0.0").mkdir(parents=True)
+                (share / name / "1.0.0/tool-1.0.0/tool").write_bytes(binary)
+            (share / "edited/1.0.0/tool-1.0.0/notes").write_text("mine\n")
+            (share / "tool/2.0.0").mkdir(parents=True)
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "tool").symlink_to(share / "tool/1.0.0/tool-1.0.0/tool")
+            (bin_dir / "tool-relative").symlink_to("../share/tool/1.0.0/tool-1.0.0/tool")
+            (bin_dir / "edited").symlink_to(share / "edited/1.0.0/tool-1.0.0/tool")
+            (bin_dir / "newer").symlink_to(share / "tool/2.0.0")
+            (bin_dir / "sibling").symlink_to(share / "tool/1.0.0-other")
+            (bin_dir / "plain").write_text("#!/bin/sh\n")
+            gone = [share / "tool/1.0.0", bin_dir / "tool", bin_dir / "tool-relative"]
+            journalled = retired_paths.paths(repo, home, "git")
+            ensure(set(gone) | {share / "edited/1.0.0", bin_dir / "edited"} == set(journalled),
+                   f"journal: {journalled}")
+            for dry_run in (True, False):
+                app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=dry_run)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    app.retire_fingerprinted_paths("git")
+                ensure(all(os.path.lexists(path) for path in gone) == dry_run, f"dry_run={dry_run}: {output.getvalue()}")
+            ensure((app.backup_dir / ".local/share/tool/1.0.0/tool-1.0.0/tool").read_bytes() == binary,
+                   "the exact release directory was not backed up")
+            ensure((app.backup_dir / ".local/bin/tool").is_symlink(), "the link was not backed up as a link")
+            ensure((bin_dir / "edited").is_symlink() and (share / "edited/1.0.0/tool-1.0.0/notes").is_file(),
+                   "an edited release directory or its link was retired")
+            ensure(f"Preserving modified retired path {share / 'edited/1.0.0'}" in output.getvalue(),
+                   "the kept release directory was not reported")
+            for name in ("newer", "sibling", "plain"):
+                ensure(os.path.lexists(bin_dir / name), f"{name} was retired")
+            # A ~/.local/bin that is itself a link (to anywhere) is never searched.
+            bin_dir.rename(root / "bin")
+            bin_dir.symlink_to(root / "bin", target_is_directory=True)
+            ensure(retired_paths.bin_links(home, share / "edited/1.0.0") == [], "a linked ~/.local/bin was searched")
+
+    def test_retired_delta_files_leave_with_the_git_sync(self) -> None:
+        # The removed delta component cannot retire its files: the default git component does, from the real
+        # manifest (its pinned release directory per platform, with the ~/.local/bin/delta link, as above).
+        repo = Path(__file__).resolve().parents[1]
+        ensure(not (repo / "delta").exists(), "the delta sources are still shipped")
+        gitconfig = (repo / "git/.gitconfig").read_text()
+        ensure("delta" not in gitconfig, "the managed git config still includes delta's")
+        entries = retired_paths.load(repo)["git"]
+        releases = entries["~/.local/share/delta/0.23.0"]
+        ensure({next(iter(tree)).split("/")[0] for tree in releases} == {
+            "delta-0.23.0-aarch64-apple-darwin", "delta-0.23.0-x86_64-unknown-linux-gnu",
+            "delta-0.23.0-aarch64-unknown-linux-gnu"}, f"delta release trees: {releases}")
+        ensure(all({name.split("/", 1)[1] for name in tree} == {"delta", "LICENSE", "README.md"} for tree in releases),
+               "a delta release tree is not the archive's")
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            exact = {
+                ".local/state/dotfiles/delta.installed": b"delta installed by dotfiles bootstrap\n",
+                ".local/state/loomatic/delta.installed": b"delta installed by loomatic bootstrap\n",
+                ".config/delta/lazygit.yml": DELTA_LAZYGIT,
+            }
+            ensure(hashlib.sha256(DELTA_GITCONFIG).hexdigest() == entries["~/.config/delta/gitconfig"]
+                   and hashlib.sha256(DELTA_LAZYGIT).hexdigest() == entries["~/.config/delta/lazygit.yml"],
+                   "the fixtures are not the last managed delta files")
+            for relative, content in exact.items():
+                (home / relative).parent.mkdir(parents=True, exist_ok=True)
+                (home / relative).write_bytes(content)
+            edited = DELTA_GITCONFIG + b"  features = mine\n"
+            (home / ".config/delta/gitconfig").write_bytes(edited)
+            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                app.retire_fingerprinted_paths("git")
+            for relative, content in exact.items():
+                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
+                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
+            ensure((home / ".config/delta/gitconfig").read_bytes() == edited, "an edited delta gitconfig was retired")
+            ensure(f"Preserving modified retired path {home / '.config/delta/gitconfig'}" in output.getvalue(),
+                   "the kept delta gitconfig was not reported")
 
     def test_conditional_rollback_restores_own_writes_and_keeps_concurrent_changes(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

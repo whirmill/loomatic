@@ -58,5 +58,37 @@
       "9fd164a1b54426f4c06f909681117ec32bd663bff567cd754e2266db2a9f8b73",
       "f51ca712283c03532d55d785092b8879220ee030c39271b8b7e81984174ba988"
     ]
+  },
+  "git": {
+    "~/.config/delta/gitconfig": "42e787702422a14062b3b1d1fb044c6856a253eec9ce31884d7c0dc1a3348062",
+    "~/.config/delta/lazygit.yml": "59cb31ee02854558367b37050a454f52797d1addc1d0c5601010ca98a691b813",
+    "~/.local/state/dotfiles/delta.installed": [
+      "e47e2768430dc691e75548520165f0dd43e7e4e5d0e3f586e4cf8ea641120e52",
+      "f6b7445332fedba445c40fb7a2df5f405be31b43db52fa385dc509f21407d349"
+    ],
+    "~/.local/state/loomatic/delta.installed": [
+      "e47e2768430dc691e75548520165f0dd43e7e4e5d0e3f586e4cf8ea641120e52",
+      "f6b7445332fedba445c40fb7a2df5f405be31b43db52fa385dc509f21407d349"
+    ],
+    "~/.local/share/delta/0.23.0": [
+      {
+        "delta-0.23.0-aarch64-apple-darwin/LICENSE": "3c7f629a291a54889b6be5db2fc470462f27005c315d81edc1630f1d34046fd4",
+        "delta-0.23.0-aarch64-apple-darwin/README.md": "c64d9cf005e59f2c18d25155a22daa14df777dd32110f252ba00294529183f30",
+        "delta-0.23.0-aarch64-apple-darwin/delta": "64f99b78ad4cf6a2b748e37de8d067e2c639f80f6b4812ae4584330378047574"
+      },
+      {
+        "delta-0.23.0-aarch64-unknown-linux-gnu/LICENSE": "3c7f629a291a54889b6be5db2fc470462f27005c315d81edc1630f1d34046fd4",
+        "delta-0.23.0-aarch64-unknown-linux-gnu/README.md": "c64d9cf005e59f2c18d25155a22daa14df777dd32110f252ba00294529183f30",
+        "delta-0.23.0-aarch64-unknown-linux-gnu/delta": "cae0fa5dc201cbf65a722128e7220b50d2cd83c32a5c268642a18cc0e9ddc3f5"
+      },
+      {
+        "delta-0.23.0-x86_64-unknown-linux-gnu/LICENSE": "3c7f629a291a54889b6be5db2fc470462f27005c315d81edc1630f1d34046fd4",
+        "delta-0.23.0-x86_64-unknown-linux-gnu/README.md": "c64d9cf005e59f2c18d25155a22daa14df777dd32110f252ba00294529183f30",
+        "delta-0.23.0-x86_64-unknown-linux-gnu/delta": "6c2ca1815688128cffe0c24d2158182606c85c250998a3ceb53f553cdffc02b1"
+      }
+    ]
+  },
+  "gh-dash": {
+    "~/.local/bin/gh-dash-diff-pager": "b0957983676fd69f5353046a230717e3a33af8d9a7509955d3749e14543277ae"
   }
 }

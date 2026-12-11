@@ -352,131 +352,6 @@ zsh_env_reapply_paths() {
 
 zsh_env_reapply_paths
 
-# The opt-in delta component's lazygit overlay (docs/delta.md): lazygit reads
-# its own config.yml, then ~/.config/delta/lazygit.yml (later files win), only
-# while the overlay is installed and lazygit is on PATH. An LG_CONFIG_FILE set
-# anywhere else (an empty one too, in secrets.zsh too) wins; the value this
-# sets is recomputed in every shell (tracked in ZSH_DELTA_LG_CONFIG_FILE).
-# lazygit refuses a listed file that is missing, so config.yml is listed only
-# when it exists. Its path is found in pure zsh, as lazygit 0.66.3 finds it
-# (no process at shell start). When that path is uncertain, or a comma in a
-# path would split the list, nothing is set: lazygit then reads its config.yml
-# alone, as without the component.
-
-# REPLY: the absolute path $1 as lazygit's Go code sees it (adrg/xdg ExpandHome
-# of ~ and $HOME when $2 is set, then filepath.Clean). Returns 1 for a relative
-# path or a .. component (a lexical clean can differ from the filesystem's).
-zsh_delta_lg_path() {
-  emulate -L zsh
-  local p="$1" s=/
-  if [[ -n "${2:-}" && "$p" == '~'* ]]; then
-    p="$HOME/${p:1}"
-  elif [[ -n "${2:-}" && "$p" == '$HOME'* ]]; then
-    p="$HOME/${p:5}"
-  fi
-  REPLY=
-  [[ "$p" == /* && "$p/" != */../* ]] || return 1
-  while :; do
-    case "$p" in
-      *//*) p="${p//$s$s/$s}" ;;
-      */./*) p="${p//$s.$s/$s}" ;;
-      /.) p=/ ;;
-      ?*/.) p="${p%/.}" ;;
-      ?*/) p="${p%/}" ;;
-      *) break ;;
-    esac
-  done
-  REPLY="$p"
-}
-
-# REPLY: the config.yml lazygit 0.66.3 reads without LG_CONFIG_FILE (its
-# findConfigFile with github.com/adrg/xdg 0.5.3), empty when none exists.
-# Returns 1 when that is uncertain: another platform, a relative HOME or
-# CONFIG_DIR, a .. component, or a config.yml that is not a readable file.
-# Like lazygit, it reads only exported variables.
-zsh_delta_lazygit_user_config() {
-  emulate -L zsh
-  local name base found= config_home=
-  local -a defaults dirs bases
-  REPLY=
-  zsh_delta_lg_path "$HOME" || return 1
-  if [[ "${(t)CONFIG_DIR}" == *export* && -n "$CONFIG_DIR" ]]; then
-    zsh_delta_lg_path "$CONFIG_DIR/config.yml" || return 1
-    [[ -e "$REPLY" ]] && found="$REPLY"
-  else
-    case "$OSTYPE" in
-      darwin*)
-        config_home="$HOME/Library/Application Support"
-        defaults=("$HOME/Library/Preferences" "/Library/Application Support" /Library/Preferences "$HOME/.config") ;;
-      linux*)
-        config_home="$HOME/.config"
-        defaults=(/etc/xdg) ;;
-      *) return 1 ;;
-    esac
-    # A relative or empty value falls back to the default, as in adrg/xdg; an
-    # absolute one that zsh_delta_lg_path refuses has a .. component.
-    if [[ "${(t)XDG_CONFIG_HOME}" == *export* ]]; then
-      if zsh_delta_lg_path "$XDG_CONFIG_HOME" 1; then
-        config_home="$REPLY"
-      elif [[ "$XDG_CONFIG_HOME" == (/|'~'|'$HOME')* ]]; then
-        return 1
-      fi
-    fi
-    if [[ "${(t)XDG_CONFIG_DIRS}" == *export* ]]; then
-      for base in "${(@s.:.)XDG_CONFIG_DIRS}"; do
-        if zsh_delta_lg_path "$base" 1; then
-          dirs+=("$REPLY")
-        elif [[ "$base" == (/|'~'|'$HOME')* ]]; then
-          return 1
-        fi
-      done
-    fi
-    (( $#dirs )) || dirs=("${defaults[@]}")
-    bases=("$config_home" "${dirs[@]}")
-    for name in jesseduffield/lazygit lazygit; do
-      for base in "${bases[@]}"; do
-        zsh_delta_lg_path "$base/$name/config.yml" || return 1
-        if [[ -e "$REPLY" ]]; then
-          found="$REPLY"
-          break 2
-        fi
-      done
-    done
-  fi
-  REPLY=
-  [[ -z "$found" ]] && return 0
-  [[ -f "$found" && -r "$found" ]] || return 1
-  REPLY="$found"
-}
-
-zsh_delta_lazygit_config() {
-  emulate -L zsh
-  local overlay="$HOME/.config/delta/lazygit.yml" ours="${ZSH_DELTA_LG_CONFIG_FILE:-}" value= REPLY= dir= lazygit=
-  if (( ${+LG_CONFIG_FILE} )) && [[ -z "$ours" || "$LG_CONFIG_FILE" != "$ours" ]]; then
-    unset ZSH_DELTA_LG_CONFIG_FILE
-    return 0
-  fi
-  if [[ -f "$overlay" && -r "$overlay" && "$overlay" != *,* ]]; then
-    # lazygit on PATH, looked up directly: $commands would fill zsh's command
-    # table from every PATH directory (about 3 ms per shell start).
-    for dir in "${path[@]}"; do
-      [[ -n "$dir" && -f "$dir/lazygit" && -x "$dir/lazygit" ]] && lazygit=1 && break
-    done
-  fi
-  if [[ -n "$lazygit" ]] && zsh_delta_lazygit_user_config; then
-    if [[ -z "$REPLY" ]]; then
-      value="$overlay"
-    elif [[ "$REPLY" != *,* ]]; then
-      value="$REPLY,$overlay"
-    fi
-  fi
-  if [[ -n "$value" ]]; then
-    export LG_CONFIG_FILE="$value" ZSH_DELTA_LG_CONFIG_FILE="$value"
-  elif [[ -n "$ours" ]]; then
-    unset LG_CONFIG_FILE ZSH_DELTA_LG_CONFIG_FILE
-  fi
-}
-
 # Per-process marker: .zshrc skips the duplicate login-shell startup source.
 # Explicitly sourcing env.zsh still runs all initialization.
 typeset -g ZSH_ENV_SOURCED_THIS_SHELL=1
@@ -500,9 +375,8 @@ export SOURCES_ROOT="${SOURCES_ROOT:-$HOME/Sources}"
 # Inside a delegated lane only: the lane's exec-time guard shims
 # for git, gh, kubectl and helm ($LOOMATIC_LANE_SHIMS, set only by lane start,
 # so also with LOOMATIC_LANE removed) go first on PATH,
-# after every other PATH change (secrets.zsh's too; the lazygit overlay below
-# sets no PATH), once. Outside a lane nothing changes. .zshrc calls this again
-# at its end.
+# after every other PATH change (secrets.zsh's too), once. Outside a lane
+# nothing changes. .zshrc calls this again at its end.
 zsh_lane_shims_first() {
   emulate -L zsh
   local shims=${LOOMATIC_LANE_SHIMS:-}
@@ -514,5 +388,11 @@ zsh_lane_shims_first() {
 }
 zsh_lane_shims_first
 
-# After secrets.zsh, so its LG_CONFIG_FILE, CONFIG_DIR, XDG_* and PATH count.
-zsh_delta_lazygit_config
+# The retired delta component's lazygit overlay exported LG_CONFIG_FILE and
+# recorded its value in ZSH_DELTA_LG_CONFIG_FILE. A shell that inherits them
+# (from a process started before the sync) drops that value, never an
+# LG_CONFIG_FILE set elsewhere (secrets.zsh's too: this runs after it).
+if [[ -n "${ZSH_DELTA_LG_CONFIG_FILE:-}" ]]; then
+  [[ "${LG_CONFIG_FILE-}" == "$ZSH_DELTA_LG_CONFIG_FILE" ]] && unset LG_CONFIG_FILE
+  unset ZSH_DELTA_LG_CONFIG_FILE
+fi

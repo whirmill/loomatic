@@ -32,9 +32,8 @@ rendered or left machine-local.
 | `vast-llm/` | optional Vast.ai kit: launcher, profiles and instance scripts (`/vast` lives in `pi/.pi/agent/packages/pi-vast`); `lib/flow.sh`, the profiles, instance scripts and bench are shared with azure-llm |
 | `azure-llm/` | optional Azure GPU kit: launcher, Azure profiles (a vast-llm profile + VM sizes), the managed-identity guard (`/azure` lives in `pi/.pi/agent/packages/pi-azure`) |
 | `discord/` | optional `discord` CLI (`discord/bin/discord`) driving a configured Discord bot; the shared `discord` skill lives in `skills/` |
-| `delta/` | optional delta component: the git include (`.config/delta/gitconfig`, pager and `git add -p` filter with a fallback when delta is missing) and the lazygit overlay (`.config/delta/lazygit.yml`, delta diff renderer, read after lazygit's own `config.yml` through `LG_CONFIG_FILE` from `zsh/.config/zsh/env.zsh`) |
 | `glow/` | optional `glow` Markdown viewer's managed config (`glow/.config/glow/glow.yml`, synced to glow's native path per platform), see [glow](glow.md) |
-| `gh-dash/` | optional `gh-dash` GitHub dashboard's managed config and delta-aware diff pager (`gh-dash/.config/gh-dash/config.yml`, `gh-dash/bin/gh-dash-diff-pager`), see [gh-dash](gh-dash.md) |
+| `gh-dash/` | optional `gh-dash` GitHub dashboard's managed config (`gh-dash/.config/gh-dash/config.yml`), see [gh-dash](gh-dash.md) |
 | `posting/` | optional `posting` API client's managed config (`posting/.config/posting/config.yaml`), see [posting](posting.md) |
 | `harlequin/` | optional `harlequin` SQL TUI's managed config (`harlequin/.config/harlequin/config.toml`, synced to Harlequin's user config path per platform; the `lazydocker` component syncs no files), see [lazydocker-harlequin](lazydocker-harlequin.md) |
 | `yazi/` | optional `yazi` file manager's managed config (`yazi/.config/yazi/yazi.toml`), see [yazi](yazi.md) |
@@ -80,7 +79,9 @@ and `kubernetes-azure` only install pinned dependencies; each is defined in
 When a rename or removal leaves a formerly managed file behind, list it in
 `config/retired-paths.json` under its component (`claude`, `codex`, `pi`, ...):
 `"~/path/to/file": "<sha256>"` (or a list of every former revision), or
-`"~/path/to/dir": {"relative/file": "<sha256>"}` for a directory. Before syncing
+`"~/path/to/dir": {"relative/file": "<sha256>"}` for a directory (or a list of such maps, one per former file
+set: a pinned release directory under `~/.local/share` lists one per platform archive, and takes along the
+`~/.local/bin` links into it). Before syncing
 the component, bootstrap moves only an exact match into
 the run's backup directory (`~/.local/state/loomatic/backups/<timestamp>/`) and reports anything modified, symlinked or behind a
 symlinked parent; retired targets are part of the rollback journal. Remove

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import io
 import re
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,11 +13,13 @@ from unittest.mock import patch
 
 from bootstrap import BootstrapApp, load_manifest
 from gate_python import system_path
+import retired_paths
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "gh-dash/.config/gh-dash/config.yml"
-PAGER_PATH = ROOT / "gh-dash/bin/gh-dash-diff-pager"
+# The diff pager the component synced until delta was retired, frozen: the gh-dash sync retires an exact copy.
+RETIRED_PAGER = b"#!/bin/sh\n\nif command -v delta >/dev/null 2>&1; then\n\texec delta --paging always\nfi\n\nexec less\n"
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -28,7 +32,7 @@ def version_fixture() -> bytes:
 
 
 class GhDashBootstrapTests(unittest.TestCase):
-    def test_gh_dash_opt_in_pin_config_and_pager(self) -> None:
+    def test_gh_dash_opt_in_pin_and_config(self) -> None:
         manifest = load_manifest(ROOT / "config/bootstrap.toml")
         component = manifest["components"]["gh-dash"]
         dependency = manifest["dependencies"]["gh-dash"]
@@ -69,7 +73,6 @@ class GhDashBootstrapTests(unittest.TestCase):
         roots = {(root.get("platform"), root["source"], root["target"]) for root in component["sync_roots"]}
         ensure(roots == {
             (None, "gh-dash/.config/gh-dash/config.yml", "~/.config/gh-dash/config.yml"),
-            (None, "gh-dash/bin/gh-dash-diff-pager", "~/.local/bin/gh-dash-diff-pager"),
         }, f"sync roots: {roots}")
 
         config = CONFIG_PATH.read_text()
@@ -85,22 +88,10 @@ class GhDashBootstrapTests(unittest.TestCase):
         ensure("smartFilteringAtLaunch: false" in config, "review-requested filter is narrowed by launch directory")
         ensure("project:" not in config.lower() and "token" not in config.lower(), "unsupported project filter or secret in config")
         ensure('"#F8F8F2"' in config and '"#44475A"' in config, "Dracula palette drifted")
-
-        with tempfile.TemporaryDirectory(prefix="gh-dash-pager-") as raw:
-            temp = Path(raw)
-            bindir = temp / "bin"
-            bindir.mkdir()
-            marker = temp / "called"
-            for command in ("delta", "less"):
-                stub = bindir / command
-                stub.write_text(f"#!/bin/sh\nprintf '{command} %s\\n' \"$*\" >> '{marker}'\ncat >/dev/null\n")
-                stub.chmod(0o755)
-            for present, expected in ((True, "delta --paging always"), (False, "less ")):
-                if not present:
-                    (bindir / "delta").unlink()
-                subprocess.run([str(PAGER_PATH)], input=b"diff", env={"PATH": system_path(bindir)}, check=True)
-                ensure(expected in marker.read_text(), f"diff pager did not select {expected}")
-                marker.write_text("")
+        # No pager: gh-dash's own default (less, with LESS=CRX) opens a diff.
+        ensure("pager:" not in config and not (ROOT / "gh-dash/bin").exists(), "a diff pager is still configured")
+        ensure(retired_paths.load(ROOT)["gh-dash"]["~/.local/bin/gh-dash-diff-pager"]
+               == hashlib.sha256(RETIRED_PAGER).hexdigest(), "the retired diff pager is not fingerprinted")
 
         for platform, host in (("darwin", "darwin-arm64"), ("linux", "linux-x64")):
             with tempfile.TemporaryDirectory(prefix="gh-dash-home-") as raw:
@@ -113,13 +104,22 @@ class GhDashBootstrapTests(unittest.TestCase):
                 (home / ".config/gh-dash").mkdir(parents=True)
                 (home / ".config/gh-dash/config.yml").write_text("prSections: []\n")
                 ensure("gh-dash" not in app.installed_opt_in_components(), "gh-dash's own config marked it installed")
-                app.sync_component("gh-dash")
+                # The retired diff pager: an exact copy leaves (darwin), an edited one stays and is reported (linux).
+                pager = home / ".local/bin/gh-dash-diff-pager"
+                pager.parent.mkdir(parents=True)
+                pager.write_bytes(RETIRED_PAGER if platform == "darwin" else RETIRED_PAGER + b"# mine\n")
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    app.sync_component("gh-dash")
                 marker = home / ".local/state/loomatic/gh-dash.installed"
                 ensure(marker.is_file(), f"the sync wrote no installed marker on {platform}")
                 ensure((home / ".config/gh-dash/config.yml").read_text() == config, f"config not synced on {platform}")
-                synced_pager = home / ".local/bin/gh-dash-diff-pager"
-                ensure(synced_pager.read_text() == PAGER_PATH.read_text(), f"pager not synced on {platform}")
-                ensure(synced_pager.stat().st_mode & 0o111, f"pager is not executable on {platform}")
+                if platform == "darwin":
+                    ensure(not pager.exists() and (app.backup_dir / ".local/bin/gh-dash-diff-pager").read_bytes()
+                           == RETIRED_PAGER, "the exact retired pager did not move into the backup")
+                else:
+                    ensure(pager.read_bytes() == RETIRED_PAGER + b"# mine\n", "an edited pager was retired")
+                    ensure(f"Preserving modified retired path {pager}" in output.getvalue(), "the kept pager unreported")
 
                 url = installer["urls"][host]
                 machine = assets[host][2]

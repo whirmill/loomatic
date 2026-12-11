@@ -195,6 +195,22 @@ kits (`colab-qwen`, `vast-llm`, `azure-llm`) install it. Each install writes the
 install record without the component and dependency names the manifest no longer
 has.
 
+### Retired: delta, glow and Elixir
+
+The opt-in `delta` component (git-delta as the git and lazygit pager) is gone; git
+falls back to its standard pager and lazygit to its own diff. As with Ghostty, the
+default `git` component retires what delta installed (`config/retired-paths.json`):
+an exact copy of the last managed `~/.config/delta/gitconfig` and
+`~/.config/delta/lazygit.yml`, the `delta.installed` marker (under
+`~/.local/state/loomatic/` or `~/.local/state/dotfiles/`), and the pinned release
+directory `~/.local/share/delta/0.23.0` when it is exactly the release archive's,
+together with the `~/.local/bin/delta` link into it. The `gh-dash` sync retires
+its former `~/.local/bin/gh-dash-diff-pager` (gh-dash now opens diffs in its
+default `less`). A shell that inherits the overlay's `LG_CONFIG_FILE` from a
+process started before the sync drops it. A Homebrew `git-delta` or a distro
+`delta` is never uninstalled, and an edited file stays and is logged ("Preserving
+modified retired path ...").
+
 ### Overlay: your machine-local files from a repository of your own
 
 The machine-local files Loomatic reads but never writes (the contract profile,
@@ -304,8 +320,7 @@ Opt-in: `colab-qwen` ([Colab/Qwen runbook](colab-qwen.md)), `vast-llm`
 ([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits also
 install the `tmux` binary: their Pi packages run each launcher job in a private, config-free tmux server),
 `kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS, herdr-core on Linux](herdr.md#herdr-app-and-herdr-core)),
-`discord` ([Discord bot CLI](discord.md)), `delta`
-([delta diffs in git and lazygit](delta.md)), `glow` ([Markdown viewer](glow.md)),
+`discord` ([Discord bot CLI](discord.md)), `glow` ([Markdown viewer](glow.md)),
 `gh-dash` ([GitHub PR and issue dashboard](gh-dash.md)), `lnav-jless` ([logs and JSON viewer](lnav-jless.md)),
 `posting` ([API client](posting.md)),
 `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)),

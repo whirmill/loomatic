@@ -7,12 +7,14 @@ SHA-256 of each formerly managed revision; a directory maps every relative file
 to its SHA-256, or to the list of its formerly managed revisions' SHA-256. A
 directory whose file set changed over its revisions lists one such map per file
 set; any of them may match. Only an exact copy is retired (moved into the bootstrap backup);
-anything else stays where it is and is reported.
+anything else stays where it is and is reported. A retired pinned release directory under ~/.local/share
+takes along the ~/.local/bin symbolic links that point into it (they would dangle without it).
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -66,10 +68,25 @@ def matches(path: Path, fingerprint: Any) -> bool:
     return path.is_file() and digest(path) in accepted(fingerprint)
 
 
+def bin_links(home: Path, directory: Path) -> list[Path]:
+    """The symbolic links in ~/.local/bin pointing into directory, a release directory under ~/.local/share (the
+    layout a pinned archive install creates); none when ~/.local/bin or an ancestor is itself a link."""
+    bin_dir = home / ".local/bin"
+    if not directory.is_relative_to(home / ".local/share") or linked(home, bin_dir / "-") or not bin_dir.is_dir():
+        return []
+    found: list[Path] = []
+    for entry in sorted(bin_dir.iterdir()):
+        if entry.is_symlink() and Path(os.path.normpath(bin_dir / os.readlink(entry))).is_relative_to(directory):
+            found.append(entry)
+    return found
+
+
 def paths(repo: Path, home: Path, component: str) -> list[Path]:
     """Targets sync may move into the backup; a rollback must restore them."""
-    return [path for path in (target(home, relative) for relative in load(repo).get(component, {}))
-            if not linked(home, path)]
+    listed = [path for path in (target(home, relative) for relative in load(repo).get(component, {}))
+              if not linked(home, path)]
+    return listed + [link for path in listed if path.is_dir() and not path.is_symlink()
+                     for link in bin_links(home, path)]
 
 
 def split(repo: Path, home: Path, component: str) -> tuple[list[Path], list[Path]]:
@@ -80,5 +97,10 @@ def split(repo: Path, home: Path, component: str) -> tuple[list[Path], list[Path
         path = target(home, relative)
         if not path.exists() and not path.is_symlink():
             continue
-        (exact if not linked(home, path) and matches(path, fingerprint) else modified).append(path)
+        if not linked(home, path) and matches(path, fingerprint):
+            exact.append(path)
+            if path.is_dir():
+                exact.extend(bin_links(home, path))
+        else:
+            modified.append(path)
     return exact, modified

@@ -22,8 +22,9 @@ python3 scripts/bootstrap.py install --yes --components gh-dash --dependencies n
   before replacement. The opt-in installed marker is
   `~/.local/state/loomatic/gh-dash.installed`, which the install writes (not the
   config, which gh-dash can write itself when it has none).
-- Diff pager: `~/.local/bin/gh-dash-diff-pager` runs `delta --paging always`
-  when delta is on `PATH`, and otherwise falls back to `less`.
+- Diff pager: none configured, so gh-dash opens a diff in its default `less`.
+  The `~/.local/bin/gh-dash-diff-pager` wrapper of earlier syncs (it preferred
+  the retired delta) is retired by the next gh-dash sync when unedited.
 - The component is not a platform default or dependency alias. Later
   `install --changed-since installed` runs keep its pinned binary and config current.
 
@@ -76,7 +77,7 @@ GitHub CLI login already on the machine.
 |---|---|
 | `j` / `k` or arrows | Move through items |
 | `h` / `l` or arrows | Move between sections |
-| `d` | Open the selected PR diff using delta when available |
+| `d` | Open the selected PR diff in `less` |
 | `?` | Show the current key bindings |
 | `q` | Quit |
 
@@ -94,8 +95,7 @@ reports release freshness without editing the manifest.
 
 ## Remove
 
-Delete `~/.local/bin/gh-dash`, `~/.local/share/gh-dash`,
-`~/.local/bin/gh-dash-diff-pager`, `~/.config/gh-dash/config.yml` and
+Delete `~/.local/bin/gh-dash`, `~/.local/share/gh-dash`, `~/.config/gh-dash/config.yml` and
 `~/.local/state/loomatic/gh-dash.installed`, then drop `"gh-dash"` from
 `components` and `dependencies` in `~/.local/state/loomatic/installed.json` so
 `--changed-since installed` stops reinstalling it.

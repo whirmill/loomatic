@@ -13,9 +13,6 @@ issuesSections:
   - title: Mentioning me
     filters: is:open mentions:@me sort:updated-desc
 
-pager:
-  diff: gh-dash-diff-pager
-
 defaults:
   view: prs
   refetchIntervalMinutes: 5

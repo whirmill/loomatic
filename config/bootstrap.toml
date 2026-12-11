@@ -662,19 +662,13 @@ label = "gh-dash (GitHub dashboard)"
 installed_marker = "~/.local/state/loomatic/gh-dash.installed"
 description = "Opt-in gh-dash 4.27.0 (dlvhdr/gh-dash) TUI for your open PRs in any repository, PRs requesting your review, and open issues involving, assigned to or mentioning you; uses the existing gh login and Dracula colors."
 dependencies = ["gh", "gh-dash"]
-consequences = ["Installs gh if missing and the exact gh-dash 4.27.0 upstream binary for macOS arm64 or Linux x86_64 with SHA-256 verification. gh-dash uses the existing GitHub CLI login and adds no credentials.", "Syncs a managed config to ~/.config/gh-dash/config.yml and a diff-pager wrapper to ~/.local/bin; opening a diff uses delta when present and falls back to less otherwise. See docs/gh-dash.md."]
-targets = ["~/.config/gh-dash/config.yml", "~/.local/bin/gh-dash-diff-pager"]
-backup_targets = ["~/.config/gh-dash/config.yml", "~/.local/bin/gh-dash-diff-pager"]
+consequences = ["Installs gh if missing and the exact gh-dash 4.27.0 upstream binary for macOS arm64 or Linux x86_64 with SHA-256 verification. gh-dash uses the existing GitHub CLI login and adds no credentials.", "Syncs a managed config to ~/.config/gh-dash/config.yml; opening a diff uses gh-dash's default pager (less). See docs/gh-dash.md."]
+targets = ["~/.config/gh-dash/config.yml"]
+backup_targets = ["~/.config/gh-dash/config.yml"]
 
 [[components.gh-dash.sync_roots]]
 source = "gh-dash/.config/gh-dash/config.yml"
 target = "~/.config/gh-dash/config.yml"
-type = "file"
-backup = true
-
-[[components.gh-dash.sync_roots]]
-source = "gh-dash/bin/gh-dash-diff-pager"
-target = "~/.local/bin/gh-dash-diff-pager"
 type = "file"
 backup = true
 
@@ -1147,30 +1141,6 @@ backup = true
 [[components.git.sync_roots]]
 source = "git/bin/git-ff-default"
 target = "~/.local/bin/git-ff-default"
-type = "file"
-backup = true
-
-[components.delta]
-kind = "sync"
-group = "core"
-label = "delta diffs (git, lazygit)"
-# Opt-in: its install writes this state file, so --changed-since keeps it current where installed.
-installed_marker = "~/.local/state/loomatic/delta.installed"
-description = "Opt-in delta (git-delta 0.23.0, exact pin) as the pager of git and the diff renderer of lazygit, with the Dracula syntax theme; without delta both behave as before."
-dependencies = ["delta"]
-consequences = ["Syncs ~/.config/delta/gitconfig (included by the managed ~/.gitconfig before ~/.gitconfig.local) and a lazygit overlay; both use delta only when it is on PATH and otherwise fall back to git's and lazygit's own output. lazygit's config.yml is never written.", "Installs exactly delta 0.23.0 (SHA-256-verified GitHub release) under ~/.local/share/delta/0.23.0, linked from ~/.local/bin/delta, for darwin-arm64 and linux-x64/arm64; a Homebrew git-delta stays shadowed, and nothing installs with --skip-dependency-install (docs/delta.md)."]
-targets = ["~/.config/delta/gitconfig", "~/.config/delta/lazygit.yml"]
-backup_targets = ["~/.config/delta/gitconfig", "~/.config/delta/lazygit.yml"]
-
-[[components.delta.sync_roots]]
-source = "delta/.config/delta/gitconfig"
-target = "~/.config/delta/gitconfig"
-type = "file"
-backup = true
-
-[[components.delta.sync_roots]]
-source = "delta/.config/delta/lazygit.yml"
-target = "~/.config/delta/lazygit.yml"
 type = "file"
 backup = true
 
@@ -1908,38 +1878,6 @@ package = "lazygit"
 [dependencies.lazygit.installers.pacman]
 method = "package"
 package = "lazygit"
-
-[dependencies.delta]
-group = "core"
-label = "delta"
-description = "git-delta diff pager, pinned for the delta component."
-detect_commands = ["delta"]
-version_command = ["delta", "--version"]
-version_regex = '^delta ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-pinned_version = "0.23.0"
-managed_only = true
-consequences = ["Exactly delta 0.23.0 from github.com/dandavison/delta (SHA-256 from the release's asset digests) under ~/.local/share/delta/0.23.0, linked from ~/.local/bin/delta; a Homebrew git-delta or distro copy stays shadowed.", "No darwin-x64 artifact upstream: on an Intel Mac the install fails before any download, naming the missing platform (darwin, x86_64)."]
-
-[dependencies.delta.installers.default]
-method = "archive-release"
-name = "delta"
-version = "0.23.0"
-command = "delta"
-
-[dependencies.delta.installers.default.binary_paths]
-darwin-arm64 = "delta-0.23.0-aarch64-apple-darwin/delta"
-linux-x64 = "delta-0.23.0-x86_64-unknown-linux-gnu/delta"
-linux-arm64 = "delta-0.23.0-aarch64-unknown-linux-gnu/delta"
-
-[dependencies.delta.installers.default.urls]
-darwin-arm64 = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-apple-darwin.tar.gz"
-linux-x64 = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-unknown-linux-gnu.tar.gz"
-linux-arm64 = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-unknown-linux-gnu.tar.gz"
-
-[dependencies.delta.installers.default.sha256]
-"https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-apple-darwin.tar.gz" = "59d7c09bf77d0e7c16de6a763401192a0fb21d72f76d037caa75493fbbfa751e"
-"https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-unknown-linux-gnu.tar.gz" = "eca9c305f0164bc51413f68aa0722c5bf9d879881fe006a65464ff4325519f26"
-"https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-unknown-linux-gnu.tar.gz" = "372f3247b8a53201f254a914afebf168e56428d2bb4a2066c6cdf917c6a2ba21"
 
 [dependencies.lsp-markdown]
 group = "editor"

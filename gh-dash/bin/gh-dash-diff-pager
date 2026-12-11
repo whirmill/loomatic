@@ -1,7 +1,0 @@
-#!/bin/sh
-
-if command -v delta >/dev/null 2>&1; then
-	exec delta --paging always
-fi
-
-exec less
