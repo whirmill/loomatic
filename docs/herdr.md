@@ -260,6 +260,14 @@ it was up, or after a run of 60 s or more), one when it is back up (its
 <name> run N (...)` that `run` prints then; without `--ready`, once a run lasted
 60 s). `stop` still ends it: the hook sees the stopping mark and breaks the loop.
 
+Before each run `run` prints a header (start time, run number and cwd, the
+command, the restart policy, the stop command), before the marker line; after
+each exit the hook prints one line: the exit code (the signal's name for
+128 + N) and whether the command runs again. These lines carry the run's token,
+as Rex's runner prints them. Herdr reports the first `--ready` match only: when
+that match is a line carrying the token (the header), `start` reads the pane
+until a line without it matches, the command ends or the timeout passes.
+
 The pane is followed by its `svc-<name>` label and shell identity (PID and
 start time). A herdr-layout move changes the pane ID but not the shell; an
 unrelated pane or a restored shell using the old ID is not the service. The

@@ -471,7 +471,8 @@ class RexServiceTest(unittest.TestCase):
         # No allow list recorded, and none in the window (security review of PR #68, finding 1).
         self.assertEqual(self.record("web")["lane"], {"name": "lane-x", "allow": ""})
         self.wait_for(gate.exists, what="the service's output")
-        lines = [line for line in OSC.sub("", self.output("block:01")).splitlines() if line.strip()]
+        token = self.record("web")["token"]  # the runner's own lines carry it: the header, the exit line
+        lines = [line for line in OSC.sub("", self.output("block:01")).splitlines() if line.strip() and token not in line]
         self.assertEqual(lines[:6], [str(shims), "lane-x", "hook.loomatic-lane-guard.event", "[]", "1",
                                      "[]"], lines)
         # A coordinator's restart keeps the lane the service was started for; a coordinator's own service has none.
@@ -580,6 +581,33 @@ class RexServiceTest(unittest.TestCase):
         self.stop("boom")
 
     # The runner ------------------------------------------------------------------------------
+
+    def test_the_runner_prints_a_header_on_every_run_and_a_line_on_every_exit(self) -> None:
+        # A silent command (caffeinate) leaves the window empty but for the runner's own lines, which carry its token.
+        done = self.start("quiet", "sh", "-c", "sleep 0.3; kill -TERM $$", respawn="0.1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        token = self.record("quiet")["token"]
+        self.wait_for(lambda: "(run 2) in " in self.output("block:01"), what="the second run's header")
+        self.assertEqual(self.cli("stop", "quiet").returncode, 0)
+        lines = [line for line in OSC9.sub("", OSC.sub("", self.output("block:01"))).splitlines() if line.strip()]
+        prefix = f"mux-service quiet ({token}): "
+        self.assertTrue(all(line.startswith(prefix) for line in lines), lines)
+        lines = [line.removeprefix(prefix) for line in lines]
+        self.assertRegex(lines[0], rf"^started \d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d \(run 1\) in {re.escape(str(self.cwd.resolve()))}$")
+        self.assertEqual(lines[1], "command: sh -c 'sleep 0.3; kill -TERM $$'")
+        self.assertRegex(lines[2], r"^restart policy: respawns 0.1 s after each exit \(doubling up to [0-9.]+ s while it "
+                                   r"exits within [0-9.]+ s\); a Ctrl-C by hand ends it$")
+        self.assertEqual(lines[3], "stop: mux-service stop quiet")
+        self.assertRegex(lines[4], r"^exited with code 143 \(SIGTERM\); runs again in [0-9.]+ s \(Ctrl-C stops it for good\)$")
+        self.assertRegex(lines[5], r"^started .* \(run 2\) in ")
+        self.assertIn("exited with code 130 (SIGINT); not run again (stopped by mux-service stop)", lines)
+
+        done = self.start("once", "sh", "-c", "sleep 0.5; exit 3")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.wait_for(lambda: (r := self.record("once")) and r.get("shell_pid"), what="the shell")
+        out = self.output(self.record("once")["block_id"])
+        self.assertIn("restart policy: runs once, no respawn (start it again: mux-service restart once)", out)
+        self.assertIn("exited with code 3; not run again (no --respawn; start it again: mux-service restart once)", out)
 
     def test_exit_is_reported_once_and_the_window_keeps_a_shell(self) -> None:
         gate = self.tmp / "go"

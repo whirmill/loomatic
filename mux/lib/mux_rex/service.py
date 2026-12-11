@@ -19,7 +19,9 @@ the wait is reported at once.
 The window runs this module's runner (`run`) through your interactive login shell: it runs the
 command, watches for the --ready line on every run, and with --respawn SECONDS runs it again after
 each exit: SECONDS after a run that lasted MUX_SERVICE_FAST_S (60), else doubling from SECONDS up to
-MUX_SERVICE_BACKOFF_MAX_S (300); it never gives up. A Ctrl-C typed by hand stops it for good. When it
+MUX_SERVICE_BACKOFF_MAX_S (300); it never gives up. Before each run it prints a header (start, run, cwd, command,
+restart policy, stop command) and after each exit one line (exit code or signal, whether it runs again), all
+carrying its token. A Ctrl-C typed by hand stops it for good. When it
 ends, the runner execs your login shell, so the window stays open with the output on screen.
 
 From a delegated lane (mux_shared.lane_caller), `start` records the lane (`lane`: its name, or "(unnamed)") and
@@ -752,15 +754,21 @@ class Runner:
                 self.await_hangup()
             if self.hung_up:
                 break
-            again, delay = self.exited(code, self.interrupted_since(run_start) or code == 130)
+            again, delay, why = self.exited(code, self.interrupted_since(run_start) or code == 130)
             if not again:
+                self.say(f"exited with {core.exit_text(code)}; not run again ({why})")
                 break
-            self.say(f"exited with code {code}; runs again in {delay:g} s (Ctrl-C stops it for good)")
+            self.say(f"exited with {core.exit_text(code)}; runs again in {delay:g} s (Ctrl-C stops it for good)")
             if not self.pause(delay):
+                if not self.hung_up:
+                    self.say("not run again (interrupted while it waited to respawn)")
                 break
         return self.finish(code)
 
     def run_once(self, data: Record, run_start: float) -> int:
+        for line in CORE.header(data, int(data.get("exits") or 0) + 1, run_start, f"{PROG} stop {self.name}{via(data)}",
+                                f"{PROG} restart {self.name}{via(data)}"):
+            self.say(line)
         health = data.get("health")
         done = threading.Event()
         if health == "starting":
@@ -790,13 +798,14 @@ class Runner:
         self.child = None
         return 128 - code if code < 0 else code
 
-    def exited(self, code: int, interrupted: bool) -> tuple[bool, float]:
-        """Record this exit and report a transition; whether to run it again, and after how long."""
+    def exited(self, code: int, interrupted: bool) -> tuple[bool, float, str]:
+        """Record this exit and report a transition; whether to run it again, after how long, and why not."""
         now = time.time()
         with locked():
             data = read_record(self.name)
             if data is None or data.get("token") != self.token or stopping(data):
-                return False, 0.0  # stopped on purpose, or a record a newer start replaced: quiet
+                # stopped on purpose, or a record a newer start replaced: quiet
+                return False, 0.0, f"stopped by {PROG} stop" if data and stopping(data) else "no longer its record"
             outcome = CORE.record_exit(data, code, now, interrupted=interrupted, respawn=True)
             write_record(self.name, data)
         was, again, delay = outcome.was, outcome.again, outcome.delay
@@ -817,7 +826,8 @@ class Runner:
                 report("done" if code == 0 else "error", msg)
                 if code != 0:
                     notify_terminal(msg)
-        return again, delay
+        why = "interrupted by hand" if interrupted else f"no --respawn; start it again: {PROG} restart {self.name}{via(data)}"
+        return again, delay, why
 
     def pause(self, delay: float) -> bool:
         """Sleep the respawn delay; False when a Ctrl-C (by hand or a stop) or a hangup ends the loop."""
