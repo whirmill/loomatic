@@ -729,7 +729,8 @@ group = "core"
 description = "Yazi terminal file manager, pinned for the opt-in yazi component."
 detect_commands = ["yazi"]
 version_command = ["yazi", "--version"]
-version_regex = '^Yazi ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
+# 26.x prints "Yazi" and then an indented "Version: 26.9.1 (<commit> <date>)" line; older releases one line.
+version_regex = '^Yazi(?: |\s*\n\s*Version: )([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
 pinned_version = "26.9.1"
 managed_only = true
 consequences = ["Exactly yazi 26.9.1 from github.com/sxyazi/yazi under ~/.local/share/yazi/26.9.1, linked from ~/.local/bin/yazi; a system package copy stays installed and shadowed.", "The optional PDF and archive preview helpers are not installed by bootstrap."]
