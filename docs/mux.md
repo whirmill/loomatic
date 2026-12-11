@@ -280,8 +280,8 @@ and `herdr-layout` place the panes.
 Each pane is an interactive shell in the current directory with the tool's command typed into it (Rex:
 the shell block's `initial_input`; Herdr: `pane.send_input` with Enter), so quitting the tool leaves a shell
 there. A tool that is not installed, lazygit outside a Git worktree, or no mux-job log yet, makes its pane
-print a note instead, naming the fix (btop is no Loomatic component, so its note names the system package
-manager): the preset still opens, with exit status 0,
+print a note instead, naming the fix (btop is a default Loomatic dependency, so its note names the bootstrap
+command and the system package manager): the preset still opens, with exit status 0,
 and the report line ends with `a note instead of: <panes>`. Panes are labeled `<preset>:<tool>`
 (`review:nvim`, `ops:logs`). A preset already open (a tab of its label) is not opened again: the command says
 so and changes nothing. Closing the panes or the tab is the user's, as for any pane.

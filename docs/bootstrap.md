@@ -428,7 +428,7 @@ in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repos
 
 Default dependencies (`full` alias): the `base` toolchain (`git zsh curl
 neovim tree-sitter c-compiler make unzip tar ripgrep fd bat fzf jq timeout watch
-direnv chafa nvm gh lazygit herdr`), the default language servers (`lsp` alias,
+direnv chafa nvm gh lazygit btop herdr`), the default language servers (`lsp` alias,
 [Language servers](#language-servers)), `yaml-tools`, `playwright-cli`, the `agent-shell` tools (`uv yq shellcheck shfmt actionlint
 ast-grep glab`) and `ruff`; Linux adds `rex`, the pinned Rex server and CLI
 binary, so a Linux machine can be a Rex host.
@@ -447,6 +447,10 @@ manager. Notable install paths:
   and g-prefixes only the tools macOS already has; `gnubin` stays off `PATH`, so
   the BSD tools are not shadowed. Linux already ships it in `coreutils`. `watch`
   is the Homebrew formula on macOS and `procps` on Linux.
+- `btop` (the resource monitor `mux-layout ops` opens) comes from the native
+  package manager, installed only when missing: btop publishes Linux builds
+  only, so a pinned release could not cover macOS, and every supported
+  distribution packages it.
 - The `agent-shell` tools come from Homebrew when it is available (macOS), which
   keeps upgrading them; the manifest version is only a floor. Without Homebrew
   they are pinned, checksum-verified upstream releases under
