@@ -64,10 +64,43 @@ def backups(home: Path, name: str) -> list[Path]:
 class RetirementManifestTests(unittest.TestCase):
     """Source-only: the retirement entries cover exactly the two old packages' managed files."""
 
+    def test_the_former_gpu_job_runner_is_retired_by_every_component_that_installed_it(self) -> None:
+        # pi-gpu-common/tmux-job.ts (now gpu-job.ts) was installed by the Pi baseline and by each GPU kit: each of
+        # them retires the same last managed copy, and none still installs that name.
+        former = "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts"
+        manifest = retired_paths.load(REPO)
+        digests = {component: manifest.get(component, {}).get(former)
+                   for component in ("pi", "colab-qwen", "vast-llm", "azure-llm")}
+        self.assertEqual(len(set(digests.values())), 1, digests)
+        self.assertRegex(digests["pi"], r"^[0-9a-f]{64}$")
+        with tempfile.TemporaryDirectory() as raw:
+            targets = {target for _, target, _ in pi_config.source_roots(REPO, Path(raw))}
+            self.assertIn(Path(raw) / ".pi/agent/packages/pi-gpu-common/gpu-job.ts", targets)
+            self.assertNotIn(Path(raw) / ".pi/agent/packages/pi-gpu-common/tmux-job.ts", targets)
+        # The last committed copy (before the commit that removed it) is an exact match; an edited one is kept.
+        source = "pi/.pi/agent/packages/pi-gpu-common/tmux-job.ts"
+        removed = subprocess.run(["git", "-C", str(REPO), "log", "--diff-filter=D", "--format=%H", "-1", "--", source],
+                                 capture_output=True, text=True, check=True).stdout.strip()
+        if not removed:
+            self.skipTest("no history with tmux-job.ts in this checkout")
+        last = subprocess.run(["git", "-C", str(REPO), "show", f"{removed}^:{source}"], capture_output=True,
+                              check=True).stdout
+        self.assertEqual(hashlib.sha256(last).hexdigest(), digests["pi"])
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            path = home / ".pi/agent/packages/pi-gpu-common/tmux-job.ts"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(last)
+            for component in digests:
+                self.assertEqual(retired_paths.split(REPO, home, component), ([path], []), component)
+            path.write_bytes(last + b"// mine\n")
+            self.assertEqual(retired_paths.split(REPO, home, "pi"), ([], [path]))
+
     def test_retired_directories_list_the_old_file_sets(self) -> None:
         manifest = retired_paths.load(REPO)["pi"]
+        # The old packages' directories; pi-gpu-common's former runner file is the next test's.
         entries = {relative: value for relative, value in manifest.items()
-                   if relative.startswith("~/.pi/agent/packages/")}
+                   if relative.startswith("~/.pi/agent/packages/") and isinstance(value, dict)}
         self.assertEqual(set(entries), {f"~/.pi/agent/packages/{name}" for name in OLD})
         with tempfile.TemporaryDirectory() as raw:
             core = {target.relative_to(Path(raw) / ".pi/agent/packages/loomatic-core").as_posix()
