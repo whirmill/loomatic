@@ -118,9 +118,10 @@ instead of editing them by hand on every machine, list them in a
 `loomatic-overlay.toml` there and install with
 `python3 scripts/bootstrap.py install --yes --overlay <path>`: the bootstrap
 copies them over the managed baseline with the usual backups, applies a
-per-machine section with `--overlay-machine <label>`, remembers the path for
-later installs and refuses `secrets.zsh`, keys, tokens, auth stores and
-sessions. Layout and rules: [Overlay](docs/bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own).
+per-machine section with `--overlay-machine <label>`, installs the opt-in
+components and dependencies its `[selection]` names along with the defaults,
+remembers the path for later installs and refuses `secrets.zsh`, keys, tokens,
+auth stores and sessions. Layout and rules: [Overlay](docs/bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
 ## The author's defaults
 

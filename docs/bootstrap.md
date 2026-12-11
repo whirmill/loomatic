@@ -281,7 +281,50 @@ format = 1
 [machines.box2.files]                      # only with --overlay-machine box2
 "~/.config/mux/routing.toml" = "box2/routing.toml"
 "~/.gitconfig.local" = "box2/gitconfig.local"   # wins over [files] for this target
+
+[selection]                                # every machine: opt-in items to install with the defaults
+components = ["posting", "yazi"]
+dependencies = ["kubernetes-azure"]        # dependency names or aliases (here the kubectl/helm/... toolchain)
+
+[machines.box2.selection]                  # only with --overlay-machine box2; added to [selection]
+components = ["lazydocker", "harlequin"]
 ```
+
+The optional `[selection]` names the opt-in components and dependencies you
+want on your machines, so a new machine gets them from the overlay rather than
+from a `--components` list typed by hand:
+
+- **Adds, never removes.** An install without `--components`/`--packages` (or
+  `LOOMATIC_PACKAGES`) installs the platform defaults plus `[selection]`
+  `components` plus, with `--overlay-machine <label>`, that label's
+  `[machines.<label>.selection]` `components`; the same holds for
+  `dependencies` without `--dependencies` (or `LOOMATIC_DEPENDENCIES`). An
+  explicit list still wins, as without an overlay: `--components claude`
+  installs claude only (`default` there means the platform defaults, without
+  the selection). The interactive selector starts with the selection ticked.
+  A selected dependency limited to other platforms (`platforms` in the
+  manifest, such as `herdr-app`) is left out on this one, with a log line.
+- **Checked like the rest.** `[selection]` and every
+  `[machines.<label>.selection]` (the other machines' too) may hold only
+  `components` and `dependencies`, lists of names; a name the manifest does not
+  know stops the install before anything is written, listing the valid ones
+  (`all`, `default` and `none` are not names here). A component the manifest
+  renamed (`renamed_from`) is accepted by its former name and installed under
+  its current one. A label matching no `[machines.<label>]` table, whether it
+  holds `files`, `selection` or both, is refused as for the files.
+- **When a selection change lands.** The remembered overlay is reread on every
+  install, but `install --changed-since installed` still syncs only what the
+  install record and the installed markers hold: a newly selected component or
+  dependency is named in its log ("Overlay selection not installed yet") and
+  installed by the next install without `--changed-since`, `--components` and
+  `--dependencies` (`python3 scripts/bootstrap.py install --yes`; with
+  `--skip-dependency-install` the selected dependencies are not installed).
+  Once installed it is in the install record, and later `--changed-since`
+  runs keep it current. Removing a name from the selection uninstalls nothing.
+- **Reported.** `python3 scripts/check_machines.py` (and `check_all.py
+  --machine`) reads each machine's remembered overlay there and warns about a
+  selected component that machine has neither as a default nor in its install
+  record, with the install command as the remedy.
 
 Allowed targets (any other is refused; `ALLOWED_TARGETS` in
 `scripts/bootstrap_app/overlay.py` is the list):
@@ -333,7 +376,8 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
   a merge included, reapplies it (pull your overlay repository yourself first).
   `--overlay none` forgets it, leaving its installed files in place; a
   remembered overlay that moved stops the install until you pass the new path
-  or `none`. `--deps-only` and dry runs apply and record nothing.
+  or `none`. `--deps-only` and dry runs apply and record nothing (a
+  `--deps-only` run reads no overlay, so it installs no selected dependency).
 
 Platform runbooks: [macOS](macos-bootstrap-runbook.md),
 [Linux](linux-bootstrap-runbook.md).
@@ -375,6 +419,8 @@ install only (the manifest check enforces it), never a config path the tool or
 another installer can create on its own (a tool may write a default config on
 first launch). A component installed before this rule and missing from the install
 record is no longer found: install it once with `--components <name>`.
+To have opt-in items on every machine of yours without typing them, list them
+in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
 Default dependencies (`full` alias): the `base` toolchain (`git zsh curl
 neovim tree-sitter c-compiler make unzip tar ripgrep fd bat fzf jq timeout watch
