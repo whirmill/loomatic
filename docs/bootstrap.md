@@ -195,7 +195,7 @@ kits (`colab-qwen`, `vast-llm`, `azure-llm`) install it. Each install writes the
 install record without the component and dependency names the manifest no longer
 has.
 
-### Retired: delta, glow and Elixir
+### Retired: delta, glow, Elixir, gh-dash, lnav and jless
 
 The opt-in `delta` component (git-delta as the git and lazygit pager) is gone; git
 falls back to its standard pager and lazygit to its own diff. As with Ghostty, the
@@ -204,10 +204,9 @@ an exact copy of the last managed `~/.config/delta/gitconfig` and
 `~/.config/delta/lazygit.yml`, the `delta.installed` marker (under
 `~/.local/state/loomatic/` or `~/.local/state/dotfiles/`), and the pinned release
 directory `~/.local/share/delta/0.23.0` when it is exactly the release archive's,
-together with the `~/.local/bin/delta` link into it. The `gh-dash` sync retires
-its former `~/.local/bin/gh-dash-diff-pager` (gh-dash now opens diffs in its
-default `less`). A shell that inherits the overlay's `LG_CONFIG_FILE` from a
-process started before the sync drops it. A Homebrew `git-delta` or a distro
+together with the `~/.local/bin/delta` link into it. A shell that inherits the
+overlay's `LG_CONFIG_FILE` from a process started before the sync drops it. A
+Homebrew `git-delta` or a distro
 `delta` is never uninstalled, and an edited file stays and is logged ("Preserving
 modified retired path ...").
 
@@ -240,6 +239,13 @@ and on Linux `sudo apt-get remove elixir` (`sudo dnf remove elixir`,
 (`~/Library/Caches/mix/installs` on macOS, `~/.cache/mix/installs` on Linux) and
 the installed Elixir tree-sitter parser are not Loomatic's either: remove them by
 hand (`:TSUninstall elixir` in Neovim).
+
+The opt-in `gh-dash` component (GitHub dashboard) is gone; use `gh pr list`,
+`gh pr status` and `gh issue list`. The default `git` component retires an exact
+copy of its last managed `~/.config/gh-dash/config.yml`, the former
+`~/.local/bin/gh-dash-diff-pager`, the `gh-dash.installed` marker and the pinned
+`~/.local/share/gh-dash/4.27.0` with its `~/.local/bin/gh-dash` link. gh-dash's
+own state and cache, and a Homebrew `gh-dash` or `gh` extension, stay.
 
 ### Overlay: your machine-local files from a repository of your own
 
@@ -351,7 +357,7 @@ Opt-in: `colab-qwen` ([Colab/Qwen runbook](colab-qwen.md)), `vast-llm`
 install the `tmux` binary: their Pi packages run each launcher job in a private, config-free tmux server),
 `kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS, herdr-core on Linux](herdr.md#herdr-app-and-herdr-core)),
 `discord` ([Discord bot CLI](discord.md)),
-`gh-dash` ([GitHub PR and issue dashboard](gh-dash.md)), `lnav-jless` ([logs and JSON viewer](lnav-jless.md)),
+`lnav-jless` ([logs and JSON viewer](lnav-jless.md)),
 `posting` ([API client](posting.md)),
 `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)),
 and `yazi` ([file manager](yazi.md)).
@@ -359,10 +365,9 @@ and `yazi` ([file manager](yazi.md)).
 it is installed: the install record names it, or its installed marker exists.
 The marker is `~/.local/state/loomatic/<component>.installed`, written by the
 install only (the manifest check enforces it), never a config path the tool or
-another installer can create on its own (gh-dash can write a default config).
-A component installed before
-this rule and missing from the install record is no longer found: install it
-once with `--components <name>`.
+another installer can create on its own (a tool may write a default config on
+first launch). A component installed before this rule and missing from the install
+record is no longer found: install it once with `--components <name>`.
 
 Default dependencies (`full` alias): the `base` toolchain (`git zsh curl
 neovim tree-sitter c-compiler make unzip tar ripgrep fd bat fzf jq timeout watch

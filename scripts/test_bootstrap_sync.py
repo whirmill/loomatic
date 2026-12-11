@@ -634,6 +634,38 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure(f"Preserving modified retired path {home / '.config/glow/glow.yml'}" in output.getvalue(),
                    "the kept glow.yml was not reported")
 
+    def test_retired_gh_dash_files_leave_with_the_git_sync(self) -> None:
+        # The removed gh-dash component: the git sync retires its exact files, marker and raw-binary release
+        # directory (one per platform, the binary's SHA-256 being the download's); its config is checked by
+        # digest only (too long to inline), an edited one stays.
+        repo = Path(__file__).resolve().parents[1]
+        ensure(not (repo / "gh-dash").exists(), "the gh-dash sources are still shipped")
+        entries = retired_paths.load(repo)["git"]
+        ensure([set(tree) for tree in entries["~/.local/share/gh-dash/4.27.0"]] == [{"gh-dash"}, {"gh-dash"}],
+               "gh-dash release trees")
+        pager = b"#!/bin/sh\n\nif command -v delta >/dev/null 2>&1; then\n\texec delta --paging always\nfi\n\nexec less\n"
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            exact = {
+                ".local/bin/gh-dash-diff-pager": pager,
+                ".local/state/dotfiles/gh-dash.installed": b"gh-dash installed by dotfiles bootstrap\n",
+                ".local/state/loomatic/gh-dash.installed": b"gh-dash installed by loomatic bootstrap\n",
+            }
+            edited = b"prSections: []\n"
+            for relative, content in {**exact, ".config/gh-dash/config.yml": edited}.items():
+                (home / relative).parent.mkdir(parents=True, exist_ok=True)
+                (home / relative).write_bytes(content)
+            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                app.retire_fingerprinted_paths("git")
+            for relative, content in exact.items():
+                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
+                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
+            ensure((home / ".config/gh-dash/config.yml").read_bytes() == edited, "an edited gh-dash config was retired")
+            ensure(f"Preserving modified retired path {home / '.config/gh-dash/config.yml'}" in output.getvalue(),
+                   "the kept gh-dash config was not reported")
+
     def test_retired_elixir_prints_its_manual_removal_once(self) -> None:
         # Elixir is no longer a dependency: Loomatic's own ElixirLS release leaves with the nvim sync, a package
         # manager's or Mason's copy stays, and the first install after the change (the record still names it)
@@ -718,7 +750,8 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
                     app.retire_fingerprinted_paths("git")
-                ensure(all(os.path.lexists(path) for path in gone) == dry_run, f"dry_run={dry_run}: {output.getvalue()}")
+                ensure(all(os.path.lexists(path) for path in gone) == dry_run,
+                       f"dry_run={dry_run}: {output.getvalue()}")
             ensure((app.backup_dir / ".local/share/tool/1.0.0/tool-1.0.0/tool").read_bytes() == binary,
                    "the exact release directory was not backed up")
             ensure((app.backup_dir / ".local/bin/tool").is_symlink(), "the link was not backed up as a link")

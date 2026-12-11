@@ -32,7 +32,6 @@ rendered or left machine-local.
 | `vast-llm/` | optional Vast.ai kit: launcher, profiles and instance scripts (`/vast` lives in `pi/.pi/agent/packages/pi-vast`); `lib/flow.sh`, the profiles, instance scripts and bench are shared with azure-llm |
 | `azure-llm/` | optional Azure GPU kit: launcher, Azure profiles (a vast-llm profile + VM sizes), the managed-identity guard (`/azure` lives in `pi/.pi/agent/packages/pi-azure`) |
 | `discord/` | optional `discord` CLI (`discord/bin/discord`) driving a configured Discord bot; the shared `discord` skill lives in `skills/` |
-| `gh-dash/` | optional `gh-dash` GitHub dashboard's managed config (`gh-dash/.config/gh-dash/config.yml`), see [gh-dash](gh-dash.md) |
 | `posting/` | optional `posting` API client's managed config (`posting/.config/posting/config.yaml`), see [posting](posting.md) |
 | `harlequin/` | optional `harlequin` SQL TUI's managed config (`harlequin/.config/harlequin/config.toml`, synced to Harlequin's user config path per platform; the `lazydocker` component syncs no files), see [lazydocker-harlequin](lazydocker-harlequin.md) |
 | `yazi/` | optional `yazi` file manager's managed config (`yazi/.config/yazi/yazi.toml`), see [yazi](yazi.md) |

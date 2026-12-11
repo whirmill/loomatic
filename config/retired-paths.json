@@ -134,10 +134,28 @@
         "delta-0.23.0-x86_64-unknown-linux-gnu/README.md": "c64d9cf005e59f2c18d25155a22daa14df777dd32110f252ba00294529183f30",
         "delta-0.23.0-x86_64-unknown-linux-gnu/delta": "6c2ca1815688128cffe0c24d2158182606c85c250998a3ceb53f553cdffc02b1"
       }
+    ],
+    "~/.config/gh-dash/config.yml": [
+      "85fd1a8d357678e694f034a6355f77e437b51ec96aaae05ff27cd630f957b18d",
+      "4ded9fb42260a560c25d48ae108fb4bbe0686db0dbe99e2cae13c9b92870cdcc"
+    ],
+    "~/.local/bin/gh-dash-diff-pager": "b0957983676fd69f5353046a230717e3a33af8d9a7509955d3749e14543277ae",
+    "~/.local/share/gh-dash/4.27.0": [
+      {
+        "gh-dash": "ed00ad658134bbdd1bbc30ab695a83c0e679c3c5576b834c43477921ed8a1e21"
+      },
+      {
+        "gh-dash": "45f9765e1870e4b81c05b4ee7e87449a8222bf589b69f354484709377275ee5f"
+      }
+    ],
+    "~/.local/state/dotfiles/gh-dash.installed": [
+      "065301c0392be99ca704fbf0de378231cd327ae0235c83955fa922b76ebbe08b",
+      "db021ea80f66ec24286f9c7ab14eb6687c2a9e2d7af8f4abc51d2a254013169d"
+    ],
+    "~/.local/state/loomatic/gh-dash.installed": [
+      "065301c0392be99ca704fbf0de378231cd327ae0235c83955fa922b76ebbe08b",
+      "db021ea80f66ec24286f9c7ab14eb6687c2a9e2d7af8f4abc51d2a254013169d"
     ]
-  },
-  "gh-dash": {
-    "~/.local/bin/gh-dash-diff-pager": "b0957983676fd69f5353046a230717e3a33af8d9a7509955d3749e14543277ae"
   },
   "nvim": {
     "~/.local/share/elixir-ls/v0.31.1": {

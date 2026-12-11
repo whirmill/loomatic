@@ -32,9 +32,10 @@ LOCK_TIMEOUT_KNOB = "INSTALL_LOCK_TIMEOUT"
 LOCK_TIMEOUT_ENV = loomatic_paths.knob_name(LOCK_TIMEOUT_KNOB)
 DEFAULT_LOCK_TIMEOUT = 300.0
 TERMINATING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
-# Elixir left the defaults (docs/bootstrap.md, "Retired: delta, glow and Elixir"). The ElixirLS release Loomatic
-# unpacked itself is retired by fingerprint (config/retired-paths.json); a package manager's or Mason's copy is never
-# uninstalled: the first install after the change (its record still names these dependencies) prints how to.
+# Elixir left the defaults (docs/bootstrap.md, "Retired: delta, glow, Elixir, gh-dash, lnav and jless"). The
+# ElixirLS release Loomatic unpacked itself is retired by fingerprint (config/retired-paths.json); a package
+# manager's or Mason's copy is never uninstalled: the first install after the change (its record still names these
+# dependencies) prints how to.
 RETIRED_ELIXIR = ("elixir", "lsp-elixir")
 ELIXIR_REMOVAL = {"apt-get": "sudo apt-get remove {}", "dnf": "sudo dnf remove {}", "yay": "yay -Rs {}",
                   "pacman": "sudo pacman -Rs {}", "brew": "brew uninstall {}"}

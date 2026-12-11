@@ -593,50 +593,6 @@ target = "~/.local/lib/discord/discord_cli"
 type = "dir"
 delete = true
 
-[components.gh-dash]
-kind = "sync"
-group = "terminal"
-label = "gh-dash (GitHub dashboard)"
-# Opt-in: its install writes this state file (gh-dash can write a default config when it has none).
-installed_marker = "~/.local/state/loomatic/gh-dash.installed"
-description = "Opt-in gh-dash 4.27.0 (dlvhdr/gh-dash) TUI for your open PRs in any repository, PRs requesting your review, and open issues involving, assigned to or mentioning you; uses the existing gh login and Dracula colors."
-dependencies = ["gh", "gh-dash"]
-consequences = ["Installs gh if missing and the exact gh-dash 4.27.0 upstream binary for macOS arm64 or Linux x86_64 with SHA-256 verification. gh-dash uses the existing GitHub CLI login and adds no credentials.", "Syncs a managed config to ~/.config/gh-dash/config.yml; opening a diff uses gh-dash's default pager (less). See docs/gh-dash.md."]
-targets = ["~/.config/gh-dash/config.yml"]
-backup_targets = ["~/.config/gh-dash/config.yml"]
-
-[[components.gh-dash.sync_roots]]
-source = "gh-dash/.config/gh-dash/config.yml"
-target = "~/.config/gh-dash/config.yml"
-type = "file"
-backup = true
-
-[dependencies.gh-dash]
-group = "terminal"
-label = "gh-dash"
-description = "GitHub pull request and issue dashboard, pinned for the gh-dash component."
-detect_commands = ["gh-dash"]
-version_command = ["gh-dash", "--version"]
-version_regex = 'module version: v([0-9]+\.[0-9]+\.[0-9]+),'
-pinned_version = "4.27.0"
-managed_only = true
-consequences = ["Exactly gh-dash 4.27.0 from dlvhdr/gh-dash's official release (SHA-256 verified) under ~/.local/share/gh-dash/4.27.0, linked from ~/.local/bin/gh-dash; a package-manager copy stays installed and shadowed.", "Upstream ships the selected macOS arm64 and Linux x86_64 binaries; other host architectures have no configured asset."]
-
-[dependencies.gh-dash.installers.default]
-method = "archive-release"
-name = "gh-dash"
-version = "4.27.0"
-command = "gh-dash"
-binary_path = "gh-dash"
-raw_binary = true
-
-[dependencies.gh-dash.installers.default.urls]
-darwin-arm64 = "https://github.com/dlvhdr/gh-dash/releases/download/v4.27.0/gh-dash_v4.27.0_darwin-arm64"
-linux-x64 = "https://github.com/dlvhdr/gh-dash/releases/download/v4.27.0/gh-dash_v4.27.0_linux-amd64"
-
-[dependencies.gh-dash.installers.default.sha256]
-"https://github.com/dlvhdr/gh-dash/releases/download/v4.27.0/gh-dash_v4.27.0_darwin-arm64" = "ed00ad658134bbdd1bbc30ab695a83c0e679c3c5576b834c43477921ed8a1e21"
-"https://github.com/dlvhdr/gh-dash/releases/download/v4.27.0/gh-dash_v4.27.0_linux-amd64" = "45f9765e1870e4b81c05b4ee7e87449a8222bf589b69f354484709377275ee5f"
 [components.lnav-jless]
 kind = "dependencies"
 group = "terminal"
