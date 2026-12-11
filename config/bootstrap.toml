@@ -4,8 +4,8 @@ linux = ["zsh", "rex", "mux", "nvim", "codex", "pi", "claude", "antigravity", "e
 default = ["zsh", "mux", "nvim", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git", "ssh"]
 
 [defaults.dependencies]
-darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-elixir", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "rex", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-elixir", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "rex", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [aliases.dependencies]
@@ -17,8 +17,8 @@ agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
 kubernetes-azure = ["kubectl", "helm", "kubelogin", "azure-cli", "az-log-analytics"]
 base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr"]
 nvim = ["curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd"]
-lsp = ["lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-elixir", "lsp-rust", "lsp-python", "yaml-tools"]
-full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-elixir", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+lsp = ["lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools"]
+full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [components.zsh]
 kind = "sync"
@@ -1915,58 +1915,6 @@ darwin-arm64 = "https://github.com/LuaLS/lua-language-server/releases/download/3
 "https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-linux-arm64.tar.gz" = "17b8e401a874440adeb649e5024c364f2bb9d15156c74a40e56d1ae9a1b2e4f2"
 "https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-darwin-x64.tar.gz" = "6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448ebf4c09cc"
 "https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-darwin-arm64.tar.gz" = "79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f"
-
-[dependencies.elixir]
-group = "editor"
-description = "Elixir runtime required by ElixirLS."
-detect_commands = ["elixir"]
-skip_with_package_flag = true
-consequences = ["Installs Elixir only when it is missing.", "Provides the runtime used by the ElixirLS launcher."]
-
-[dependencies.elixir.installers.brew]
-method = "package"
-package = "elixir"
-
-[dependencies.elixir.installers.apt-get]
-method = "package"
-package = "elixir"
-
-[dependencies.elixir.installers.dnf]
-method = "package"
-package = "elixir"
-
-[dependencies.elixir.installers.yay]
-method = "package"
-package = "elixir"
-
-[dependencies.elixir.installers.pacman]
-method = "package"
-package = "elixir"
-
-[dependencies.lsp-elixir]
-group = "editor"
-description = "ElixirLS language server for Elixir projects."
-detect_commands = ["elixir-ls"]
-skip_with_package_flag = true
-requires = ["elixir"]
-consequences = ["Installs ElixirLS through the native package manager where available.", "Provides Elixir diagnostics and navigation to Neovim."]
-
-[dependencies.lsp-elixir.installers.brew]
-method = "package"
-package = "elixir-ls"
-
-[dependencies.lsp-elixir.installers.yay]
-method = "package"
-package = "elixir-ls"
-
-[dependencies.lsp-elixir.installers.default]
-method = "archive-release"
-name = "elixir-ls"
-version = "v0.31.1"
-url = "https://github.com/elixir-lsp/elixir-ls/releases/download/v0.31.1/elixir-ls-v0.31.1.zip"
-binary_path = "language_server.sh"
-command = "elixir-ls"
-sha256 = "bac08322ea3698157eb2373bb5b65e38c15df9dd41e1c06f142f874367fa472f"
 
 [dependencies.lsp-rust]
 group = "editor"

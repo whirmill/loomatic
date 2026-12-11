@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import shutil
 import signal
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -31,6 +32,12 @@ LOCK_TIMEOUT_KNOB = "INSTALL_LOCK_TIMEOUT"
 LOCK_TIMEOUT_ENV = loomatic_paths.knob_name(LOCK_TIMEOUT_KNOB)
 DEFAULT_LOCK_TIMEOUT = 300.0
 TERMINATING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+# Elixir left the defaults (docs/bootstrap.md, "Retired: delta, glow and Elixir"). The ElixirLS release Loomatic
+# unpacked itself is retired by fingerprint (config/retired-paths.json); a package manager's or Mason's copy is never
+# uninstalled: the first install after the change (its record still names these dependencies) prints how to.
+RETIRED_ELIXIR = ("elixir", "lsp-elixir")
+ELIXIR_REMOVAL = {"apt-get": "sudo apt-get remove {}", "dnf": "sudo dnf remove {}", "yay": "yay -Rs {}",
+                  "pacman": "sudo pacman -Rs {}", "brew": "brew uninstall {}"}
 
 
 def lock_timeout() -> float:
@@ -159,6 +166,32 @@ class InstallMixin:
         that write Pi's files under the shared configuration lock, possibly outside --home (PI_CODING_AGENT_DIR)."""
         return [name for name in components
                 if (kind := CUSTOM_KINDS.get(self.components[name]["kind"])) is not None and kind.style == "kit"]
+
+    def report_retired_elixir(self) -> None:
+        """Name the commands that remove the Elixir copies Loomatic no longer manages, once: only while the install
+        record still lists elixir or lsp-elixir (the record this run writes drops them). Runs nothing."""
+        if not set(RETIRED_ELIXIR) & set(self.read_install_record().get("dependencies") or []):
+            return
+        commands: list[str] = []
+        brew = shutil.which("brew")
+        if brew:  # <prefix>/bin/brew: the formulae Homebrew has, from <prefix>/opt (no brew process)
+            opt = Path(brew).parent.parent / "opt"
+            if formulae := [name for name in ("elixir-ls", "elixir") if (opt / name).exists()]:
+                commands.append(ELIXIR_REMOVAL["brew"].format(" ".join(formulae)))
+                if (opt / "erlang").exists():
+                    commands.append("brew uninstall erlang (Homebrew refuses while another formula needs it)")
+        managers = [name for name in self.platform.available_installers() if name != "brew"]
+        if managers:  # a system copy: on PATH outside the home (Loomatic's own ElixirLS link is retired)
+            packages = [name for name in ("elixir-ls", "elixir")
+                        if (found := shutil.which(name)) and not Path(found).is_relative_to(self.home)
+                        and (name == "elixir" or managers[0] == "yay")]
+            if packages:
+                commands.append(ELIXIR_REMOVAL[managers[0]].format(" ".join(packages)))
+        if (self.home / ".local/share/nvim/mason/packages/elixir-ls").is_dir():
+            commands.append('nvim --headless "+MasonUninstall elixir-ls" +qa')
+        for command in commands:
+            self.runner.log(f"Loomatic no longer installs Elixir or ElixirLS and never uninstalls them; if nothing "
+                            f"else of yours uses them, remove them with: {command}")
 
     def configuration_rollback_paths(self, components: list[str]) -> list[Path]:
         """Return exactly the home paths this run may restore on failure."""
@@ -358,6 +391,7 @@ class InstallMixin:
                                                 only_dependencies=only)
         except ValueError as error:
             raise BootstrapError(str(error)) from error
+        self.report_retired_elixir()
         self.write_install_record(components=[] if deps_only else components, dependencies=installed,
                                   advance=advance_record and not deps_only and not skip_dependency_install)
         # Only a successful run prunes: a failed one keeps every backup it may need.

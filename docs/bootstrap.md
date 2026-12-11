@@ -220,6 +220,27 @@ files and runbooks in Neovim (`nvim -R FILE`; `mux-layout review` opens it) or
 and so do glow's own log directory (`~/Library/Caches/glow`, `~/.cache/glow`) and
 an empty `~/.local/share/glow`: remove them by hand if you like.
 
+Elixir is no longer a default dependency on any platform (`elixir` and
+`lsp-elixir` are gone), and Neovim has no ElixirLS server, Elixir parser or
+Elixir indent any more. The default `nvim` component retires the ElixirLS release
+Loomatic unpacked itself (`~/.local/share/elixir-ls/v0.31.1`, exact, with its
+`~/.local/bin/elixir-ls` link; installed where no Homebrew or `yay` copy was
+available). A package manager's Elixir, Erlang or ElixirLS, and an ElixirLS that
+Mason installed, are never uninstalled: the first install after this change
+prints the removal command for each copy it finds, for example on macOS
+
+```sh
+brew uninstall elixir-ls elixir
+brew uninstall erlang   # Homebrew refuses while another formula needs it
+nvim --headless "+MasonUninstall elixir-ls" +qa   # only if Mason installed it
+```
+
+and on Linux `sudo apt-get remove elixir` (`sudo dnf remove elixir`,
+`sudo pacman -Rs elixir`, `yay -Rs elixir-ls elixir`). ElixirLS's Mix cache
+(`~/Library/Caches/mix/installs` on macOS, `~/.cache/mix/installs` on Linux) and
+the installed Elixir tree-sitter parser are not Loomatic's either: remove them by
+hand (`:TSUninstall elixir` in Neovim).
+
 ### Overlay: your machine-local files from a repository of your own
 
 The machine-local files Loomatic reads but never writes (the contract profile,

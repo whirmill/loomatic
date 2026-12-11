@@ -634,6 +634,54 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure(f"Preserving modified retired path {home / '.config/glow/glow.yml'}" in output.getvalue(),
                    "the kept glow.yml was not reported")
 
+    def test_retired_elixir_prints_its_manual_removal_once(self) -> None:
+        # Elixir is no longer a dependency: Loomatic's own ElixirLS release leaves with the nvim sync, a package
+        # manager's or Mason's copy stays, and the first install after the change (the record still names it)
+        # prints the command that removes it, running nothing.
+        repo = Path(__file__).resolve().parents[1]
+        manifest = bootstrap.load_manifest(repo / "config/bootstrap.toml")
+        ensure(not {"elixir", "lsp-elixir"} & set(manifest["dependencies"]), "Elixir is still a dependency")
+        trees = retired_paths.load(repo)["nvim"]["~/.local/share/elixir-ls/v0.31.1"]
+        ensure("language_server.sh" in trees and len(trees) == 17, "the ElixirLS release tree is not the archive's")
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            home, prefix = root / "home", root / "homebrew"
+            for formula in ("elixir", "elixir-ls", "erlang"):
+                (prefix / "opt" / formula).mkdir(parents=True)
+            (home / ".local/share/nvim/mason/packages/elixir-ls").mkdir(parents=True)
+            app = BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=False)
+            record = app.install_record_path()
+            record.parent.mkdir(parents=True)
+            record.write_text(json.dumps({"format": 1, "components": ["nvim"],
+                                          "dependencies": ["git", "elixir", "lsp-elixir"]}))
+            located = {"brew": str(prefix / "bin/brew"), "elixir": "/usr/bin/elixir",
+                       "elixir-ls": str(home / ".local/bin/elixir-ls")}
+
+            def notices(installers: list[str]) -> list[str]:
+                output = io.StringIO()
+                which = {name: path for name, path in located.items() if name != "brew" or "brew" in installers}
+                with contextlib.redirect_stdout(output), \
+                        patch("shutil.which", side_effect=lambda name, *args, **kwargs: which.get(name)), \
+                        patch.object(app.platform, "available_installers", return_value=installers), \
+                        patch("subprocess.run", side_effect=AssertionError("a process ran")):
+                    app.report_retired_elixir()
+                return [line.split("remove them with: ", 1)[1] for line in output.getvalue().splitlines()
+                        if "remove them with: " in line]
+
+            mason = 'nvim --headless "+MasonUninstall elixir-ls" +qa'
+            ensure(notices(["brew"]) == ["brew uninstall elixir-ls elixir",
+                                         "brew uninstall erlang (Homebrew refuses while another formula needs it)",
+                                         mason], f"macOS: {notices(['brew'])}")
+            # Linux: the system elixir; Loomatic's own ~/.local/bin/elixir-ls link is no package (it is retired).
+            ensure(notices(["apt-get"]) == ["sudo apt-get remove elixir", mason], f"apt: {notices(['apt-get'])}")
+            located["elixir-ls"] = "/usr/bin/elixir-ls"
+            ensure(notices(["yay", "pacman"]) == ["yay -Rs elixir-ls elixir", mason], f"yay: {notices(['yay'])}")
+            # Once the record no longer names Elixir, nothing more is printed.
+            with contextlib.redirect_stdout(io.StringIO()):
+                app.write_install_record(components=["nvim"], dependencies=["git"], advance=False)
+            ensure("elixir" not in record.read_text(), "the install record kept Elixir")
+            ensure(notices(["brew"]) == [], "the notice repeats after the record dropped Elixir")
+
     def test_a_retired_release_directory_takes_its_bin_links(self) -> None:
         # A pinned archive install leaves ~/.local/share/<tool>/<version> and a ~/.local/bin link into it: an exact
         # directory moves into the backup with every link into it; an edited one keeps its link, and links into

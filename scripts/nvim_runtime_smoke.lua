@@ -43,18 +43,6 @@ local fixtures = {
 	{ server = "lemminx", file = "main.xml", lines = { "<root><value>1</value></root>" } },
 	{ server = "taplo", file = "main.toml", lines = { "value = 1" } },
 	{
-		server = "elixirls",
-		file = "lib/main.ex",
-		marker = "mix.exs",
-		marker_lines = {
-			"defmodule Smoke.MixProject do",
-			"  use Mix.Project",
-			'  def project, do: [app: :smoke, version: "0.1.0"]',
-			"end",
-		},
-		lines = { "defmodule Smoke do", "  def value, do: 1", "end" },
-	},
-	{
 		server = "marksman",
 		file = "README.md",
 		marker = ".marksman.toml",

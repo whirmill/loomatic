@@ -138,5 +138,26 @@
   },
   "gh-dash": {
     "~/.local/bin/gh-dash-diff-pager": "b0957983676fd69f5353046a230717e3a33af8d9a7509955d3749e14543277ae"
+  },
+  "nvim": {
+    "~/.local/share/elixir-ls/v0.31.1": {
+      "VERSION": "381b1837d3f90ff195c6783527f8b4bd0e7bf8dcf89b00da8fb0465052b1f01a",
+      "debug_adapter.bat": "e71c0f932cc73d6dfcc36f947d98ba71c42b98a7a553d897dd8e3175776f255e",
+      "debug_adapter.sh": "c23e83d4821dc3935dbbc2638dfd4cd17449a50263e7072d6108da767cb695ef",
+      "elixir_check.bat": "09ec75f4f75ef0a87645f0085acdc9a9cfcaec319ad6d2f47210c5a068cc8364",
+      "elixir_check.sh": "3f9442fae2bd360e44c8273d37493b4612c6f3f59a1c485e4ca31b4a28590182",
+      "exec.bash": "b93e3e473636543398bc94b6683e7993b8a3dffc3f1a7cef9e7a52963e78f633",
+      "exec.zsh": "f28316aad47cf57789b5eca2c0e06f8d52161e36da15fa74a9562547c873bcae",
+      "installer.exs": "b2c9b27d4a413adf08dbf8fa73f67f968097127225aa19f62fb85ed840efcb6b",
+      "language_server.bat": "92a61d5ab18ab6dbd5d135353a40579982e6a3deded1d38e326f647af1869c51",
+      "language_server.sh": "6ddb1fd4057ac54843a482e41430daab6d7e8397aca9c301a6117f8bb23175a1",
+      "launch.exs": "2a31ea2988a143201f28ec3e4abc1507a8ae27cd620c3697312749aebfa0281c",
+      "launch.fish": "e5a2ec52025a26ade6b41d0217e3851a21e273f095272a7c09e5198c3fdfbe85",
+      "launch.sh": "7d39a4a67c0e2c7843486d29458f2e19d70d0c28026e6ebbe66f33cab762a090",
+      "quiet_install.exs": "306d9c835e85eb8e2b1e0588ba9ab095779850ad0da142b69b3d1187357e848e",
+      "tcp_to_stdio_bridge.exs": "6a499227f0a9a81b23aecbdb2482aa8aac0b1ad1d4fbaabc6d340c8ab3be7850",
+      "test_installer.sh": "42829fb6eaf95730b51daa8e07fd85ca969295032e429fda519668d2f1881ff4",
+      "test_installer_all.sh": "6322c396c3c6db82aaf5d3d4c900b465d9eb2b40462b8f8c88d7ff1c016b6142"
+    }
   }
 }
