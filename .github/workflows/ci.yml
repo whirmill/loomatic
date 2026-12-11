@@ -55,7 +55,7 @@ jobs:
         with:
           node-version: "24.24.0" # config/bootstrap.toml [dependencies.pi-coding-agent] node_version
 
-      # A current Git (the lane guard's config-based hooks), zsh and tmux; gh is preinstalled on both images.
+      # A current Git (the lane guard's config-based hooks) and zsh; gh is preinstalled on both images.
       - name: Install tools (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -63,7 +63,7 @@ jobs:
           for attempt in 1 2 3; do sudo add-apt-repository -y ppa:git-core/ppa && break
             [ "$attempt" = 3 ] && exit 1; sleep 30; done
           sudo apt-get update -q
-          sudo apt-get install -y -q git zsh tmux
+          sudo apt-get install -y -q git zsh
           # The runner image leaves some zsh function directories group-writable, so
           # compinit refuses them ("insecure directories"); tighten what compaudit lists.
           zsh -c 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod g-w,o-w
@@ -72,7 +72,7 @@ jobs:
         # The vast-llm and colab scripts target Linux (bash 4+, nproc): Homebrew's bash
         # and coreutils give the macOS runner what a workstation with Homebrew has.
         run: |
-          brew install git tmux bash coreutils
+          brew install git bash coreutils
           # A workstation's Homebrew has coreutils' timeout unprefixed; the runner only gtimeout.
           [ -e "$(brew --prefix)/bin/timeout" ] || ln -s "$(brew --prefix)/bin/gtimeout" "$(brew --prefix)/bin/timeout"
           "$(brew --prefix)/bin/timeout" --version | head -n 1
@@ -85,7 +85,6 @@ jobs:
           git --version
           zsh --version
           bash --version | head -n 1
-          tmux -V
           gh --version | head -n 1
 
       # pytest, pytest-xdist and ruff, exactly as uv.lock pins them, into .venv on the Python above.

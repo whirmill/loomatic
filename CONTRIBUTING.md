@@ -28,7 +28,7 @@ for a pull request or make the change.
 The scripts are standard-library Python; the tests run under pytest (`pyproject.toml`'s `dev` group, `uv.lock`).
 The bootstrap runs on Python 3.11+, but the tests pin behaviour of newer
 releases: run them on Python 3.14 with a recent SQLite (uv's managed CPython
-has both, as in CI), with Node 24, a current Git, zsh and tmux (the GPU kits' job runner) installed:
+has both, as in CI), with Node 24, a current Git and zsh installed:
 
 ```sh
 python3 scripts/check_all.py                  # every source check and hermetic test (pytest -n auto), in temporary homes

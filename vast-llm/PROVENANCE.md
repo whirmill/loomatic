@@ -36,9 +36,9 @@ The original package's `SHA256SUMS` was verified again before the import.
   deadline, falls back to stop and says the disk stays billable; standard library only, deadline read
   from a file (for `vast-llm extend`), key never printed.
 - `connect-pi.sh` → `vast-llm tunnel` and `vast-llm pi-sync`: a loopback `-L` tunnel, and the Pi
-  provider added without touching the others (merge shared with colab-qwen).
+  provider added without touching the others (merge shared with colab-llm).
 - `/vast` in Pi (`pi/.pi/agent/packages/pi-vast`) and the opt-in `vast-llm` bootstrap component follow
-  the colab-qwen pattern; they did not exist in the trial.
+  the colab-llm pattern; they did not exist in the trial.
 - Renting, manual from the console in the trial, is automated with the official CLI
   `vastai==1.8.3` (isolated with `uvx`), always with an explicit offer ID, deadline and confirmation.
 
@@ -53,7 +53,7 @@ The original package's `SHA256SUMS` was verified again before the import.
 - Hardware: profiles chosen on Vast offer prices of late October 2026 (4× RTX 6000D, 8× 4090 48 GB,
   4× A100 80 GB for GLM; 8× 3090 and 2× RTX PRO 6000 for DeepSeek; one GPU for the Qwen models) instead of the V100s.
 - vLLM runtime `0.32.0` for the Qwen safetensors (NVFP4, AWQ, FP8, BF16): the version, the uv install and
-  the arguments (`qwen3`, `qwen3_coder`, MTP) come from the colab-qwen kit, not from the trial. The trial's
+  the arguments (`qwen3`, `qwen3_coder`, MTP) come from the colab-llm kit, not from the trial. The trial's
   Qwen preset (unsloth Q8_0, 4 slots) is replaced by the downloaded abliterated Q8 GGUFs.
 
 ## What is excluded

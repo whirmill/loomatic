@@ -534,23 +534,24 @@ linux-arm64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli
 "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz" = "b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613"
 "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz" = "5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479"
 
-[components.colab-qwen]
-kind = "sync_colab_qwen"
-installed_marker = "~/.local/state/loomatic/colab-qwen.installed"
-# Its Pi package runs each launcher job in a private local tmux server (pi-gpu-common/tmux-job.ts).
-dependencies = ["tmux"]
+[components.colab-llm]
+kind = "sync_colab_llm"
+installed_marker = "~/.local/state/loomatic/colab-llm.installed"
+# Named colab-qwen until 2026-12: an install record or marker under that name is this component; its sync first
+# moves ~/.local/{state,share}/colab-qwen and ~/.config/colab-qwen to the colab-llm names (scripts/colab_llm.py).
+renamed_from = ["colab-qwen"]
+# Its Pi package runs each launcher job with mux-job (pi-gpu-common/gpu-job.ts; the default mux component).
 group = "ai"
-description = "Opt-in Colab/Qwen launcher and Pi extension for macOS/Linux; files only, no login or GPU allocation."
-consequences = ["Copies allowlisted code to ~/.local/share/colab-qwen, stopping before writes on modified or unmanaged files; seeds ~/.config/colab-qwen profiles and prompt only when absent; runtime stays in ~/.local/state/colab-qwen.", "Additively seeds only the colab provider in Pi's models.json, preserving existing fields, providers and credentials (honors PI_CODING_AGENT_DIR).", "Does not install the Colab CLI, generate keys, authenticate or start paid resources (docs/colab-qwen.md)."]
-targets = ["~/.local/share/colab-qwen", "~/.config/colab-qwen", "~/.local/bin/colab-llm", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-colab", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu-common", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
+description = "Opt-in Colab launcher and Pi extension for macOS/Linux; files only, no login or GPU allocation."
+consequences = ["Copies allowlisted code to ~/.local/share/colab-llm, stopping before writes on modified or unmanaged files; seeds ~/.config/colab-llm profiles and prompt only when absent; runtime stays in ~/.local/state/colab-llm.", "Additively seeds only the colab provider in Pi's models.json, preserving existing fields, providers and credentials (honors PI_CODING_AGENT_DIR).", "Does not install the Colab CLI, generate keys, authenticate or start paid resources (docs/colab-llm.md)."]
+targets = ["~/.local/share/colab-llm", "~/.config/colab-llm", "~/.local/bin/colab-llm", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-colab", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu-common", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
 backup_targets = []
 managed_sections = ["code", "extension", "colab_provider"]
 
 [components.vast-llm]
 kind = "sync_vast_llm"
 installed_marker = "~/.local/state/loomatic/vast-llm.installed"
-# Its Pi package runs each launcher job in a private local tmux server (pi-gpu-common/tmux-job.ts).
-dependencies = ["tmux"]
+# Its Pi package runs each launcher job with mux-job (pi-gpu-common/gpu-job.ts; the default mux component).
 group = "ai"
 description = "Opt-in vast-llm launcher and /vast Pi package for macOS/Linux; files only, no Vast call or rental."
 consequences = ["Copies the allowlisted launcher, profiles and scripts to ~/.local/share/vast-llm and ~/.local/bin/vast-llm, stopping before writes on modified or unmanaged files; runtime stays in ~/.local/state/vast-llm.", "Enables ./packages/pi-vast and additively seeds only the vast provider in Pi's models.json; copies VAST_API_KEY from the environment or secrets.zsh into ~/.config/vastai/vast_api_key (mode 600) only when one exists.", "Does not create SSH keys or rent instances (docs/vast-llm.md)."]
@@ -561,8 +562,7 @@ managed_sections = ["code", "package", "vast_provider"]
 [components.azure-llm]
 kind = "sync_azure_llm"
 installed_marker = "~/.local/state/loomatic/azure-llm.installed"
-# Its Pi package runs each launcher job in a private local tmux server (pi-gpu-common/tmux-job.ts).
-dependencies = ["tmux"]
+# Its Pi package runs each launcher job with mux-job (pi-gpu-common/gpu-job.ts; the default mux component).
 group = "ai"
 description = "Opt-in azure-llm launcher and /azure Pi package for macOS/Linux; files only, no Azure call, login or rental."
 consequences = ["Copies the allowlisted launcher, profiles and scripts to ~/.local/share/azure-llm and ~/.local/bin/azure-llm, stopping before writes on modified or unmanaged files; runtime stays in ~/.local/state/azure-llm.", "Seeds ~/.config/azure-llm/config.toml (mode 600) with an empty subscription pin only when absent (the kit acts only once it is filled and refuses production subscriptions); enables ./packages/pi-azure and additively seeds only the azure provider in Pi's models.json.", "Does not log in to Azure, install az, create SSH keys or rent VMs (docs/azure-llm.md)."]
@@ -1084,33 +1084,6 @@ package = "curl"
 [dependencies.curl.installers.pacman]
 method = "package"
 package = "curl"
-
-[dependencies.tmux]
-group = "shell"
-description = "Local tmux binary the opt-in GPU kits (colab-qwen, vast-llm, azure-llm) run as a config-free detached job runner (tmux -L <job> -f /dev/null); no tmux config is managed."
-detect_commands = ["tmux"]
-skip_with_package_flag = true
-consequences = ["Uses the native package manager for the current platform.", "Only installs tmux when it is missing."]
-
-[dependencies.tmux.installers.brew]
-method = "package"
-package = "tmux"
-
-[dependencies.tmux.installers.apt-get]
-method = "package"
-package = "tmux"
-
-[dependencies.tmux.installers.dnf]
-method = "package"
-package = "tmux"
-
-[dependencies.tmux.installers.yay]
-method = "package"
-package = "tmux"
-
-[dependencies.tmux.installers.pacman]
-method = "package"
-package = "tmux"
 
 [dependencies.neovim]
 group = "editor"

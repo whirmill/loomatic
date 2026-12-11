@@ -193,7 +193,7 @@ runs on the default branch after each batch of merges. Details:
 | [github-keys.md](docs/github-keys.md) | commit signing and GitHub SSH authentication |
 | [codex-mcp-startup-latency.md](docs/codex-mcp-startup-latency.md) | Codex MCP startup troubleshooting |
 | [browser-tools-and-process-lifecycle.md](docs/browser-tools-and-process-lifecycle.md) | browser routing and owned processes |
-| [colab-qwen.md](docs/colab-qwen.md) | optional Colab/Qwen kit |
+| [colab-llm.md](docs/colab-llm.md) | optional Colab kit |
 | [vast-llm.md](docs/vast-llm.md) | Vast.ai GPU instances serving GLM, DeepSeek and Qwen (llama.cpp / vLLM) for Pi |
 | [azure-llm.md](docs/azure-llm.md) | Azure GPU VMs (spot, North Europe, pinned subscription) serving the vast-llm profiles for Pi |
 | [discord.md](docs/discord.md) | optional Discord bot CLI and the shared discord skill: setup, intents, permissions |

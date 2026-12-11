@@ -1,20 +1,30 @@
 /** Opt-in Colab UI. No login, network or resource allocation on Pi startup. */
+import { createHash } from "node:crypto";
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { complete, ENV, exec, HOME, quote, text, tmuxJob } from "../pi-gpu-common/tmux-job.ts";
+import { complete, ENV, exec, gpuJob, HOME, text } from "../pi-gpu-common/gpu-job.ts";
 
 const CLI = `${HOME}/.local/bin/colab-llm`;
-const CONFIG = `${HOME}/.config/colab-qwen`;
-const STATE = `${HOME}/.local/state/colab-qwen`;
+const CONFIG = `${HOME}/.config/colab-llm`;
+const STATE = `${HOME}/.local/state/colab-llm`;
 const SESSION = process.env.COLAB_LLM_SESSION || "llm";
 const PROMPT = `${CONFIG}/system-append.md`;
 const SUBS = ["status", "start", "load", "up", "stop", "log", "tunnel", "profiles"];
-const jobs = tmuxJob({
+/** The session's mux-job name: colab-<session> when that is a valid name, else colab-<hash of the session>. */
+export function muxName(session: string): string {
+	return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(session) && session.length <= 22
+		? `colab-${session}` : `colab-${createHash("sha256").update(session).digest("hex").slice(0, 12)}`;
+}
+const jobs = gpuJob({
 	name: "colab", cli: CLI, marker: "colab-llm", state: STATE, log: `${STATE}/job-${SESSION}.log`, job: `${STATE}/job-${SESSION}.json`,
-	prefix: `colab-qwen-${SESSION}`, session: /^colab-qwen-[a-zA-Z0-9_-]+-\d+-\d+$/, busy: "Job running: /colab log or /colab stop",
-	setup: session => `export COLAB_QWEN_CANCEL_FILE=${quote(`${STATE}/cancel-${session}`)}; `,
-	// The generic run: a tmux failure never echoes the CLI's payload either.
-	spawn: args => run("tmux", args),
+	muxName: muxName(SESSION), prefix: `colab-llm-${SESSION}`, run: /^colab-llm-[a-zA-Z0-9_-]+-\d+-\d+$/,
+	busy: "Job running: /colab log or /colab stop",
+	// The launcher's knobs and the Colab CLI's path; HF_TOKEN only on the launcher's explicit opt-in (gated repos).
+	envNames: ["COLAB_BIN", "GPU_UTIL", "VLLM_VERSION", "LLM_CATALOG"], envPrefixes: ["COLAB_LLM_"],
+	envExtra: (run, source) => ({
+		COLAB_LLM_CANCEL_FILE: `${STATE}/cancel-${run}`,
+		...(source.COLAB_LLM_USE_HF_TOKEN === "1" && source.HF_TOKEN ? { HF_TOKEN: source.HF_TOKEN } : {}),
+	}),
 	notice: (info, ok) => ok ? `colab ${info.command}: done` : "Job failed or interrupted: /colab log. The GPU may still be billing: /colab stop",
 	// A job reattached after restart may no longer describe the live VM: only a start in this session switches.
 	model: info => ["up", "load"].includes(info.command) ? info.args[1] : undefined,

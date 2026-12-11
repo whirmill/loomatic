@@ -11,7 +11,7 @@ from typing import Any
 import antigravity_config
 import azure_llm
 import claude_config
-import colab_qwen
+import colab_llm
 import engram_config
 import loomatic_paths
 import orchestration_config
@@ -71,12 +71,12 @@ CUSTOM_KINDS: dict[str, CustomKind] = {
                                  worktrunk_config, "Worktrunk", preflight=True, home_paths=True),
     "sync_orchestration": CustomKind(("mux/skills",), "orchestration_config.py", "managed",
                                      orchestration_config, "Orchestration", preflight=True, home_paths=True),
-    "sync_colab_qwen": CustomKind(("colab-qwen", "llm-catalog"), "colab_qwen.py", "kit", colab_qwen, "Colab"),
+    "sync_colab_llm": CustomKind(("colab-llm", "llm-catalog"), "colab_llm.py", "kit", colab_llm, "Colab"),
     # vast-llm ships colab_profiles.py too.
-    "sync_vast_llm": CustomKind(("vast-llm", "llm-catalog", "colab-qwen/lib/colab_profiles.py"), "vast_llm.py", "kit",
+    "sync_vast_llm": CustomKind(("vast-llm", "llm-catalog", "colab-llm/lib/colab_profiles.py"), "vast_llm.py", "kit",
                                 vast_llm, "vast-llm"),
     # azure-llm ships vast-llm's instance scripts, profiles, flow and bench, and colab_profiles.py.
-    "sync_azure_llm": CustomKind(("azure-llm", "vast-llm", "llm-catalog", "colab-qwen/lib/colab_profiles.py"),
+    "sync_azure_llm": CustomKind(("azure-llm", "vast-llm", "llm-catalog", "colab-llm/lib/colab_profiles.py"),
                                  "azure_llm.py", "kit", azure_llm, "azure-llm"),
 }
 # The installer itself, split across modules, with the shared modules every component's sync, download and
