@@ -18,6 +18,36 @@
       "12cf0be075009d39c6f1e3d2f83d547b010ae012ff2fe684b1b6e89dc3f83015",
       "7b057333a5a03fea5de9ed0404bdea881de2e34c0f4bc901a38105722e3a9be0",
       "df35a440912bff8d22f1a054c2020783ae2ed5e1140f3e4e75efd96547a02ec1"
+    ],
+    "~/.local/state/dotfiles/lnav-jless.installed": [
+      "64270bd3853623ad5385c0199b929554e7ab00807bfec7d665190abea82a96f8",
+      "e1c564067a4ecff5bf282e7a235371b9ee656207e7570a8b37e38fadf605d0d0"
+    ],
+    "~/.local/state/loomatic/lnav-jless.installed": [
+      "64270bd3853623ad5385c0199b929554e7ab00807bfec7d665190abea82a96f8",
+      "e1c564067a4ecff5bf282e7a235371b9ee656207e7570a8b37e38fadf605d0d0"
+    ],
+    "~/.local/share/lnav/0.14.1": [
+      {
+        "lnav-0.14.1/NEWS.md": "edb52fa81e7695465731d2a08b27b144ac02e3122222163e9fa1aa3890765c49",
+        "lnav-0.14.1/README": "366af17619b94bb04cb7330f2bae8a09b749819fffdf4086f124a2e081035b7b",
+        "lnav-0.14.1/lnav": "67a1a185023c30f5e4b6e0908ed4a852084ea3aace378999644ebab2992b831a",
+        "lnav-0.14.1/lnav.1": "38d9551a0e5017d9d24e885773a2fba77dabcc3899e27b19b3c67d2d623b0578"
+      },
+      {
+        "lnav-0.14.1/NEWS.md": "edb52fa81e7695465731d2a08b27b144ac02e3122222163e9fa1aa3890765c49",
+        "lnav-0.14.1/README": "366af17619b94bb04cb7330f2bae8a09b749819fffdf4086f124a2e081035b7b",
+        "lnav-0.14.1/lnav": "b67463a8f16b74086b2d956bab2b85c52f6f9c9fe2e717bed12e2b4b20cc15e4",
+        "lnav-0.14.1/lnav.1": "38d9551a0e5017d9d24e885773a2fba77dabcc3899e27b19b3c67d2d623b0578"
+      }
+    ],
+    "~/.local/share/jless/0.9.0": [
+      {
+        "jless": "7f27cf2b698bb68ca082e6be671442d7896719691011652a61460c61c10c04f5"
+      },
+      {
+        "jless": "1d25b19fa8e88973370739aaa562b02dbfed46f7d5c71c3ba3e51a9683717d85"
+      }
     ]
   },
   "pi": {
@@ -57,6 +87,125 @@
     "~/.local/state/loomatic/ghostty.installed": [
       "9fd164a1b54426f4c06f909681117ec32bd663bff567cd754e2266db2a9f8b73",
       "f51ca712283c03532d55d785092b8879220ee030c39271b8b7e81984174ba988"
+    ],
+    "~/Library/Preferences/glow/glow.yml": "a9144fb29c1310175f2b3e13b0f551edb78743d1cbbf74349fdfd805800c4bab",
+    "~/.config/glow/glow.yml": "a9144fb29c1310175f2b3e13b0f551edb78743d1cbbf74349fdfd805800c4bab",
+    "~/.local/state/dotfiles/glow.installed": [
+      "e9ddbe1b1511a84459f3397aad41f4c04f9a59b274941c488c0890b73a34579f",
+      "f0564b1adfc722b6e5cce808a9a3d1c68e00820973960b59bed5567a6bc887ad"
+    ],
+    "~/.local/state/loomatic/glow.installed": [
+      "e9ddbe1b1511a84459f3397aad41f4c04f9a59b274941c488c0890b73a34579f",
+      "f0564b1adfc722b6e5cce808a9a3d1c68e00820973960b59bed5567a6bc887ad"
+    ],
+    "~/.local/share/glow/3.1.0": [
+      {
+        "glow_3.1.0_Darwin_arm64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Darwin_arm64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Darwin_arm64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Darwin_arm64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Darwin_arm64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Darwin_arm64/glow": "9c8cc0b6f0817fc3b92b5a4da7a9ae8fd5c0691d215e7e9a1f823397c14eacaf",
+        "glow_3.1.0_Darwin_arm64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      },
+      {
+        "glow_3.1.0_Darwin_x86_64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Darwin_x86_64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Darwin_x86_64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Darwin_x86_64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Darwin_x86_64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Darwin_x86_64/glow": "d46fb6c27bd4b5935f17b4bb8f11dd7abc958fadc27f2df9c68aa8ac2074736a",
+        "glow_3.1.0_Darwin_x86_64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      },
+      {
+        "glow_3.1.0_Linux_arm64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Linux_arm64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Linux_arm64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Linux_arm64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Linux_arm64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Linux_arm64/glow": "59ccd250d534cc004fe4a59083600f5d5378b2bcfbe2f7fc1e7fc0cb37249ffd",
+        "glow_3.1.0_Linux_arm64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      },
+      {
+        "glow_3.1.0_Linux_x86_64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Linux_x86_64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Linux_x86_64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Linux_x86_64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Linux_x86_64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Linux_x86_64/glow": "023bccde16e4c18a23cf3090a712b84feb386ea519d1cac44e9d1609618eac70",
+        "glow_3.1.0_Linux_x86_64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      }
     ]
+  },
+  "git": {
+    "~/.config/delta/gitconfig": "42e787702422a14062b3b1d1fb044c6856a253eec9ce31884d7c0dc1a3348062",
+    "~/.config/delta/lazygit.yml": "59cb31ee02854558367b37050a454f52797d1addc1d0c5601010ca98a691b813",
+    "~/.local/state/dotfiles/delta.installed": [
+      "e47e2768430dc691e75548520165f0dd43e7e4e5d0e3f586e4cf8ea641120e52",
+      "f6b7445332fedba445c40fb7a2df5f405be31b43db52fa385dc509f21407d349"
+    ],
+    "~/.local/state/loomatic/delta.installed": [
+      "e47e2768430dc691e75548520165f0dd43e7e4e5d0e3f586e4cf8ea641120e52",
+      "f6b7445332fedba445c40fb7a2df5f405be31b43db52fa385dc509f21407d349"
+    ],
+    "~/.local/share/delta/0.23.0": [
+      {
+        "delta-0.23.0-aarch64-apple-darwin/LICENSE": "3c7f629a291a54889b6be5db2fc470462f27005c315d81edc1630f1d34046fd4",
+        "delta-0.23.0-aarch64-apple-darwin/README.md": "c64d9cf005e59f2c18d25155a22daa14df777dd32110f252ba00294529183f30",
+        "delta-0.23.0-aarch64-apple-darwin/delta": "64f99b78ad4cf6a2b748e37de8d067e2c639f80f6b4812ae4584330378047574"
+      },
+      {
+        "delta-0.23.0-aarch64-unknown-linux-gnu/LICENSE": "3c7f629a291a54889b6be5db2fc470462f27005c315d81edc1630f1d34046fd4",
+        "delta-0.23.0-aarch64-unknown-linux-gnu/README.md": "c64d9cf005e59f2c18d25155a22daa14df777dd32110f252ba00294529183f30",
+        "delta-0.23.0-aarch64-unknown-linux-gnu/delta": "cae0fa5dc201cbf65a722128e7220b50d2cd83c32a5c268642a18cc0e9ddc3f5"
+      },
+      {
+        "delta-0.23.0-x86_64-unknown-linux-gnu/LICENSE": "3c7f629a291a54889b6be5db2fc470462f27005c315d81edc1630f1d34046fd4",
+        "delta-0.23.0-x86_64-unknown-linux-gnu/README.md": "c64d9cf005e59f2c18d25155a22daa14df777dd32110f252ba00294529183f30",
+        "delta-0.23.0-x86_64-unknown-linux-gnu/delta": "6c2ca1815688128cffe0c24d2158182606c85c250998a3ceb53f553cdffc02b1"
+      }
+    ],
+    "~/.config/gh-dash/config.yml": [
+      "85fd1a8d357678e694f034a6355f77e437b51ec96aaae05ff27cd630f957b18d",
+      "4ded9fb42260a560c25d48ae108fb4bbe0686db0dbe99e2cae13c9b92870cdcc"
+    ],
+    "~/.local/bin/gh-dash-diff-pager": "b0957983676fd69f5353046a230717e3a33af8d9a7509955d3749e14543277ae",
+    "~/.local/share/gh-dash/4.27.0": [
+      {
+        "gh-dash": "ed00ad658134bbdd1bbc30ab695a83c0e679c3c5576b834c43477921ed8a1e21"
+      },
+      {
+        "gh-dash": "45f9765e1870e4b81c05b4ee7e87449a8222bf589b69f354484709377275ee5f"
+      }
+    ],
+    "~/.local/state/dotfiles/gh-dash.installed": [
+      "065301c0392be99ca704fbf0de378231cd327ae0235c83955fa922b76ebbe08b",
+      "db021ea80f66ec24286f9c7ab14eb6687c2a9e2d7af8f4abc51d2a254013169d"
+    ],
+    "~/.local/state/loomatic/gh-dash.installed": [
+      "065301c0392be99ca704fbf0de378231cd327ae0235c83955fa922b76ebbe08b",
+      "db021ea80f66ec24286f9c7ab14eb6687c2a9e2d7af8f4abc51d2a254013169d"
+    ]
+  },
+  "nvim": {
+    "~/.local/share/elixir-ls/v0.31.1": {
+      "VERSION": "381b1837d3f90ff195c6783527f8b4bd0e7bf8dcf89b00da8fb0465052b1f01a",
+      "debug_adapter.bat": "e71c0f932cc73d6dfcc36f947d98ba71c42b98a7a553d897dd8e3175776f255e",
+      "debug_adapter.sh": "c23e83d4821dc3935dbbc2638dfd4cd17449a50263e7072d6108da767cb695ef",
+      "elixir_check.bat": "09ec75f4f75ef0a87645f0085acdc9a9cfcaec319ad6d2f47210c5a068cc8364",
+      "elixir_check.sh": "3f9442fae2bd360e44c8273d37493b4612c6f3f59a1c485e4ca31b4a28590182",
+      "exec.bash": "b93e3e473636543398bc94b6683e7993b8a3dffc3f1a7cef9e7a52963e78f633",
+      "exec.zsh": "f28316aad47cf57789b5eca2c0e06f8d52161e36da15fa74a9562547c873bcae",
+      "installer.exs": "b2c9b27d4a413adf08dbf8fa73f67f968097127225aa19f62fb85ed840efcb6b",
+      "language_server.bat": "92a61d5ab18ab6dbd5d135353a40579982e6a3deded1d38e326f647af1869c51",
+      "language_server.sh": "6ddb1fd4057ac54843a482e41430daab6d7e8397aca9c301a6117f8bb23175a1",
+      "launch.exs": "2a31ea2988a143201f28ec3e4abc1507a8ae27cd620c3697312749aebfa0281c",
+      "launch.fish": "e5a2ec52025a26ade6b41d0217e3851a21e273f095272a7c09e5198c3fdfbe85",
+      "launch.sh": "7d39a4a67c0e2c7843486d29458f2e19d70d0c28026e6ebbe66f33cab762a090",
+      "quiet_install.exs": "306d9c835e85eb8e2b1e0588ba9ab095779850ad0da142b69b3d1187357e848e",
+      "tcp_to_stdio_bridge.exs": "6a499227f0a9a81b23aecbdb2482aa8aac0b1ad1d4fbaabc6d340c8ab3be7850",
+      "test_installer.sh": "42829fb6eaf95730b51daa8e07fd85ca969295032e429fda519668d2f1881ff4",
+      "test_installer_all.sh": "6322c396c3c6db82aaf5d3d4c900b465d9eb2b40462b8f8c88d7ff1c016b6142"
+    }
   }
 }

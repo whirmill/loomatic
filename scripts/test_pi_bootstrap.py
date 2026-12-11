@@ -6,6 +6,7 @@ import io
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -1113,6 +1114,35 @@ class PiBootstrapTests(unittest.TestCase):
             older = f"{major}.{minor}.{patch - 1}" if patch else f"{major}.{minor - 1}.0" if minor else f"{major - 1}.0.0"
             self.assertIsNone(accepted_version(name, config, template.format(older)), name)
         self.assertEqual(accepted_version("shfmt", MANIFEST["dependencies"]["shfmt"], "v3.14.1"), "3.14.1")
+
+    def test_semgrep_version_probe_skips_the_update_check_and_reads_the_version_line(self) -> None:
+        # semgrep 1.186.0 --version, as seen live: the version on stdout, then (from a network check) an update
+        # notice on stderr. The probe turns the check and metrics off, and still accepts the notice's shape.
+        config = MANIFEST["dependencies"]["semgrep"]
+        self.assertEqual(config["version_command"], ["env", "SEMGREP_ENABLE_VERSION_CHECK=0",
+                                                     "SEMGREP_SEND_METRICS=off", "semgrep", "--version"])
+        notice = "\\nA new version of Semgrep is available. See https://semgrep.dev/docs/upgrading\\n"
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            seen = home / "seen"
+            semgrep = home / "bin/semgrep"
+            semgrep.parent.mkdir()
+            for always_notice in (True, False):
+                checks = "true" if always_notice else '[ "$SEMGREP_ENABLE_VERSION_CHECK" != 0 ]'
+                semgrep.write_text(
+                    "#!/bin/sh\n"
+                    f"echo \"$SEMGREP_ENABLE_VERSION_CHECK $SEMGREP_SEND_METRICS\" > '{seen}'\n"
+                    "printf '1.186.0\\n'\n"
+                    f"if {checks}; then\n"
+                    f"  printf '{notice}' >&2\nfi\n")
+                semgrep.chmod(0o755)
+                app = self.app(home)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertTrue(app.dependency_command_check_passes(
+                        {**config, "_resolved_detect_command": str(semgrep)}), always_notice)
+                self.assertEqual(seen.read_text(), "0 off\n")
+        self.assertIsNone(re.search(config["version_regex"], "1.185.0\n" + notice))
+        self.assertIsNone(re.search(config["version_regex"], "semgrep 1.186.0.1\n"))
 
     def test_homebrew_retires_a_shadowing_pinned_link(self) -> None:
         def executable(path: Path, version: str) -> None:

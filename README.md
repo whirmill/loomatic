@@ -196,12 +196,8 @@ runs on the default branch after each batch of merges. Details:
 | [vast-llm.md](docs/vast-llm.md) | Vast.ai GPU instances serving GLM, DeepSeek and Qwen (llama.cpp / vLLM) for Pi |
 | [azure-llm.md](docs/azure-llm.md) | Azure GPU VMs (spot, North Europe, pinned subscription) serving the vast-llm profiles for Pi |
 | [discord.md](docs/discord.md) | optional Discord bot CLI and the shared discord skill: setup, intents, permissions |
-| [delta.md](docs/delta.md) | optional delta pager for git and lazygit: pin, fallback without delta, keys, overrides |
-| [glow.md](docs/glow.md) | optional glow Markdown viewer for lane result files and docs: install, open with, key bindings |
-| [gh-dash.md](docs/gh-dash.md) | optional GitHub PR and issue dashboard: install, sections, diff pager, key bindings |
 | [posting.md](docs/posting.md) | optional Posting API client (requests as YAML files): install, collections, curl/Postman/OpenAPI import, key bindings |
 | [lazydocker-harlequin.md](docs/lazydocker-harlequin.md) | optional lazydocker container TUI and Harlequin SQL TUI (PostgreSQL adapter) for the Docker-only databases on 127.0.0.1: install, connect, adapters, key bindings |
-| [lnav-jless.md](docs/lnav-jless.md) | optional lnav log navigator and jless JSON viewer: install, mux-job logs, lane state, settings, key bindings |
 | [yazi.md](docs/yazi.md) | optional yazi file manager: install, nvim opener, previews and key bindings |
 | [llm-catalog/README.md](llm-catalog/README.md) | model catalog shared by the Colab, Vast and Azure kits |
 | [nvim-treesitter-bootstrap-notes.md](docs/nvim-treesitter-bootstrap-notes.md) | editor |

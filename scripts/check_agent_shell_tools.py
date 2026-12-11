@@ -71,7 +71,14 @@ def main() -> int:
                     continue
                 raise RuntimeError(f"Required command missing from PATH: {name}")
             config = MANIFEST["dependencies"][name]
-            version = run([command, *config["version_command"][1:]]).strip()
+            # An `env NAME=value` prefix stays; the probed command is the one found on PATH.
+            probe = list(config["version_command"])
+            index = 0
+            if probe[0] == "env":
+                index = 1
+                while "=" in probe[index]:
+                    index += 1
+            version = run([*probe[:index], command, *probe[index + 1:]]).strip()
             accepted = accepted_version(name, config, version)
             if not accepted:
                 raise RuntimeError(f"Wrong version or implementation for {name}: {version}")

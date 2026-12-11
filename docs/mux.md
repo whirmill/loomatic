@@ -274,16 +274,16 @@ and `herdr-layout` place the panes.
 
 | Command | Opens |
 |---|---|
-| `mux-layout review [FILE]` | a new tab `review` (`review:<file name>` with a FILE): lazygit in the current Git worktree on the left, [glow](glow.md) on FILE on the right (`glow -p`); without FILE, glow's browser on the lane state directory (`${XDG_STATE_HOME:-~/.local/state}/herdr-lane`: lane results and briefs), else on the current directory |
-| `mux-layout ops` | a new tab `ops`: btop on the left; on the right [lnav](lnav-jless.md) on this backend's mux-job logs (`${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>`; lnav's default logs when there are none yet) above `watch -n 10 mux-service list` |
+| `mux-layout review [FILE]` | a new tab `review` (`review:<file name>` with a FILE): lazygit in the current Git worktree on the left, Neovim read-only on FILE on the right (`nvim -R`); without FILE, Neovim on the lane state directory (`${XDG_STATE_HOME:-~/.local/state}/herdr-lane`: lane results and briefs), else on the current directory |
+| `mux-layout ops` | a new tab `ops`: btop on the left; on the right `tail -n 20 -F` on this backend's mux-job logs (`${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>/*.log`, the logs present when it opens; a note when there are none yet) above `watch -n 10 mux-service list` |
 
 Each pane is an interactive shell in the current directory with the tool's command typed into it (Rex:
 the shell block's `initial_input`; Herdr: `pane.send_input` with Enter), so quitting the tool leaves a shell
-there. A tool that is not installed, or lazygit outside a Git worktree, makes its pane print a note instead,
-naming the fix (the opt-in component and its bootstrap command: `glow`, `lnav-jless`; btop is
-no Loomatic component, so its note names the system package manager): the preset still opens, with exit status 0,
+there. A tool that is not installed, lazygit outside a Git worktree, or no mux-job log yet, makes its pane
+print a note instead, naming the fix (btop is no Loomatic component, so its note names the system package
+manager): the preset still opens, with exit status 0,
 and the report line ends with `a note instead of: <panes>`. Panes are labeled `<preset>:<tool>`
-(`review:glow`, `ops:lnav`). A preset already open (a tab of its label) is not opened again: the command says
+(`review:nvim`, `ops:logs`). A preset already open (a tab of its label) is not opened again: the command says
 so and changes nothing. Closing the panes or the tab is the user's, as for any pane.
 
 On Rex, each preset is one `session.new_window` (`focus: false`). On Herdr, each preset opens a tab

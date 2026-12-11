@@ -368,24 +368,24 @@ class PresetTests(unittest.TestCase):
     def test_presets_match_the_shared_module(self) -> None:
         self.assertEqual(layout.PRESETS, layout.load_presets().PRESETS)
 
-    def test_review_opens_lazygit_and_glow_in_a_new_tab(self) -> None:
-        self.tools("lazygit", "glow")
+    def test_review_opens_lazygit_and_nvim_in_a_new_tab(self) -> None:
+        self.tools("lazygit", "nvim")
         result = self.worktree / "result-1.md"
         result.write_text("RESULT: done\n")
         herdr = FakeHerdr({"t1": "m"})
         report = self.run_preset(herdr, "review", "result-1.md")
-        self.assertEqual(report, "review: opened lazygit, glow in tab review:result-1, focus unchanged")
+        self.assertEqual(report, "review: opened lazygit, nvim in tab review:result-1, focus unchanged")
         tab = next(tab for tab, label in herdr.tab_labels.items() if label == "review:result-1")
-        git, glow = layout.leaves(herdr.tree(tab))
-        self.assertEqual(layout.shape(herdr.tree(tab)), ("right", git, glow))
+        git, viewer = layout.leaves(herdr.tree(tab))
+        self.assertEqual(layout.shape(herdr.tree(tab)), ("right", git, viewer))
         self.assertEqual((herdr.labels[git], herdr.typed[git]), ("review:lazygit", "lazygit"))
-        self.assertEqual((herdr.labels[glow], herdr.typed[glow]), ("review:glow", f"glow -p '{result.resolve()}'"))
+        self.assertEqual((herdr.labels[viewer], herdr.typed[viewer]), ("review:nvim", f"nvim -R '{result.resolve()}'"))
         self.assertEqual(herdr.tree("t1"), "m")
         self.assert_no_focus(herdr)
         self.assertEqual(self.run_preset(herdr, "review", "result-1.md"),
                          "review is already open: tab review:result-1 (close it to open it again)")
 
-    def test_review_notes_missing_glow_and_a_directory_outside_git(self) -> None:
+    def test_review_notes_missing_nvim_and_a_directory_outside_git(self) -> None:
         self.tools("lazygit")
         (self.state / "herdr-lane").mkdir(parents=True)
         outside = self.tmp / "plain"
@@ -393,18 +393,18 @@ class PresetTests(unittest.TestCase):
         herdr = FakeHerdr({"t1": "m"})
         self.run_preset(herdr, "review", cwd=outside)
         tab = next(tab for tab, label in herdr.tab_labels.items() if label == "review")
-        git, glow = layout.leaves(herdr.tree(tab))
+        git, viewer = layout.leaves(herdr.tree(tab))
         self.assertIn("not a Git worktree", herdr.typed[git])
-        self.assertIn("glow is not installed", herdr.typed[glow])
-        self.assertIn("--components glow", herdr.typed[glow])
+        self.assertIn("nvim is not installed", herdr.typed[viewer])
+        self.assertIn("default dependency", herdr.typed[viewer])
 
     def test_review_without_a_file_browses_the_lane_results(self) -> None:
-        self.tools("lazygit", "glow")
+        self.tools("lazygit", "nvim")
         (self.state / "herdr-lane").mkdir(parents=True)
         herdr = FakeHerdr({"t1": "m"})
         self.run_preset(herdr, "review")
-        glow = layout.leaves(herdr.tree(next(iter(set(herdr.tabs) - {"t1"}))))[1]
-        self.assertEqual(herdr.typed[glow], f"glow '{self.state / 'herdr-lane'}'")
+        viewer = layout.leaves(herdr.tree(next(iter(set(herdr.tabs) - {"t1"}))))[1]
+        self.assertEqual(herdr.typed[viewer], f"nvim -R '{self.state / 'herdr-lane'}'")
 
     def test_review_of_a_missing_file_opens_nothing(self) -> None:
         herdr = FakeHerdr({"t1": "m"})
@@ -413,32 +413,32 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(list(herdr.tabs), ["t1"])
         self.assertEqual(herdr.typed, {})
 
-    def test_ops_opens_btop_lnav_and_services_in_a_new_tab(self) -> None:
-        self.tools("btop", "lnav", "watch", "mux-service")
+    def test_ops_opens_btop_logs_and_services_in_a_new_tab(self) -> None:
+        self.tools("btop", "watch", "mux-service")
         jobs = self.state / "mux-job" / "herdr"
         jobs.mkdir(parents=True)
         (jobs / "build.log").write_text("ok\n")
         herdr = FakeHerdr({"t1": "m"})
         self.assertEqual(self.run_preset(herdr, "ops"),
-                         "ops: opened btop, lnav, services in tab ops, focus unchanged")
+                         "ops: opened btop, logs, services in tab ops, focus unchanged")
         tab = next(tab for tab, label in herdr.tab_labels.items() if label == "ops")
-        btop, lnav, services = layout.leaves(herdr.tree(tab))
-        self.assertEqual(layout.shape(herdr.tree(tab)), ("right", btop, ("down", lnav, services)))
-        self.assertEqual(herdr.typed, {btop: "btop", lnav: f"lnav '{jobs}'",
+        btop, logs, services = layout.leaves(herdr.tree(tab))
+        self.assertEqual(layout.shape(herdr.tree(tab)), ("right", btop, ("down", logs, services)))
+        self.assertEqual(herdr.typed, {btop: "btop", logs: f"tail -n 20 -F '{jobs}'/*.log",
                                        services: "watch -n 10 mux-service list"})
-        self.assertEqual([herdr.labels[pane] for pane in (btop, lnav, services)],
-                         ["ops:btop", "ops:lnav", "ops:services"])
+        self.assertEqual([herdr.labels[pane] for pane in (btop, logs, services)],
+                         ["ops:btop", "ops:logs", "ops:services"])
         self.assert_no_focus(herdr)
         self.assertEqual(self.run_preset(herdr, "ops"), "ops is already open: tab ops (close it to open it again)")
 
     def test_ops_notes_each_missing_tool(self) -> None:
         herdr = FakeHerdr({"t1": "m"})
         report = self.run_preset(herdr, "ops")
-        self.assertTrue(report.endswith("; a note instead of: btop, lnav, services"), report)
+        self.assertTrue(report.endswith("; a note instead of: btop, logs, services"), report)
         tab = next(tab for tab, label in herdr.tab_labels.items() if label == "ops")
-        btop, lnav, services = (herdr.typed[pane] for pane in layout.leaves(herdr.tree(tab)))
+        btop, logs, services = (herdr.typed[pane] for pane in layout.leaves(herdr.tree(tab)))
         self.assertIn("btop is not installed", btop)
-        self.assertIn("--components lnav-jless", lnav)
+        self.assertIn("no mux-job logs yet", logs)
         self.assertIn("watch is not installed", services)
 
 
