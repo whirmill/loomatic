@@ -114,7 +114,8 @@ class ToolkitBootstrapTests(unittest.TestCase):
                     "os.uname", return_value=SimpleNamespace(machine="x86_64")), patch(
                     "bootstrap_downloads.fetch", return_value=buffer.getvalue()) as download, patch.object(
                     app.runner, "run", side_effect=AssertionError("apt-get ran")), patch.dict(
-                    "os.environ", {"PATH": system_path(home / ".local/bin")}):
+                    # Only the home's bin: a machine's own /usr/bin/lazygit would (rightly) be kept.
+                    "os.environ", {"PATH": str(home / ".local/bin")}):
                 app.install_dependency("lazygit")
             download.assert_called_once_with(url, sha256=default["sha256"][url])
             link = home / ".local/bin/lazygit"
