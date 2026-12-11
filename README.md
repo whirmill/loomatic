@@ -198,7 +198,6 @@ runs on the default branch after each batch of merges. Details:
 | [discord.md](docs/discord.md) | optional Discord bot CLI and the shared discord skill: setup, intents, permissions |
 | [posting.md](docs/posting.md) | optional Posting API client (requests as YAML files): install, collections, curl/Postman/OpenAPI import, key bindings |
 | [lazydocker-harlequin.md](docs/lazydocker-harlequin.md) | optional lazydocker container TUI and Harlequin SQL TUI (PostgreSQL adapter) for the Docker-only databases on 127.0.0.1: install, connect, adapters, key bindings |
-| [lnav-jless.md](docs/lnav-jless.md) | optional lnav log navigator and jless JSON viewer: install, mux-job logs, lane state, settings, key bindings |
 | [yazi.md](docs/yazi.md) | optional yazi file manager: install, nvim opener, previews and key bindings |
 | [llm-catalog/README.md](llm-catalog/README.md) | model catalog shared by the Colab, Vast and Azure kits |
 | [nvim-treesitter-bootstrap-notes.md](docs/nvim-treesitter-bootstrap-notes.md) | editor |

@@ -18,6 +18,36 @@
       "12cf0be075009d39c6f1e3d2f83d547b010ae012ff2fe684b1b6e89dc3f83015",
       "7b057333a5a03fea5de9ed0404bdea881de2e34c0f4bc901a38105722e3a9be0",
       "df35a440912bff8d22f1a054c2020783ae2ed5e1140f3e4e75efd96547a02ec1"
+    ],
+    "~/.local/state/dotfiles/lnav-jless.installed": [
+      "64270bd3853623ad5385c0199b929554e7ab00807bfec7d665190abea82a96f8",
+      "e1c564067a4ecff5bf282e7a235371b9ee656207e7570a8b37e38fadf605d0d0"
+    ],
+    "~/.local/state/loomatic/lnav-jless.installed": [
+      "64270bd3853623ad5385c0199b929554e7ab00807bfec7d665190abea82a96f8",
+      "e1c564067a4ecff5bf282e7a235371b9ee656207e7570a8b37e38fadf605d0d0"
+    ],
+    "~/.local/share/lnav/0.14.1": [
+      {
+        "lnav-0.14.1/NEWS.md": "edb52fa81e7695465731d2a08b27b144ac02e3122222163e9fa1aa3890765c49",
+        "lnav-0.14.1/README": "366af17619b94bb04cb7330f2bae8a09b749819fffdf4086f124a2e081035b7b",
+        "lnav-0.14.1/lnav": "67a1a185023c30f5e4b6e0908ed4a852084ea3aace378999644ebab2992b831a",
+        "lnav-0.14.1/lnav.1": "38d9551a0e5017d9d24e885773a2fba77dabcc3899e27b19b3c67d2d623b0578"
+      },
+      {
+        "lnav-0.14.1/NEWS.md": "edb52fa81e7695465731d2a08b27b144ac02e3122222163e9fa1aa3890765c49",
+        "lnav-0.14.1/README": "366af17619b94bb04cb7330f2bae8a09b749819fffdf4086f124a2e081035b7b",
+        "lnav-0.14.1/lnav": "b67463a8f16b74086b2d956bab2b85c52f6f9c9fe2e717bed12e2b4b20cc15e4",
+        "lnav-0.14.1/lnav.1": "38d9551a0e5017d9d24e885773a2fba77dabcc3899e27b19b3c67d2d623b0578"
+      }
+    ],
+    "~/.local/share/jless/0.9.0": [
+      {
+        "jless": "7f27cf2b698bb68ca082e6be671442d7896719691011652a61460c61c10c04f5"
+      },
+      {
+        "jless": "1d25b19fa8e88973370739aaa562b02dbfed46f7d5c71c3ba3e51a9683717d85"
+      }
     ]
   },
   "pi": {

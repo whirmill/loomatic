@@ -247,6 +247,14 @@ copy of its last managed `~/.config/gh-dash/config.yml`, the former
 `~/.local/share/gh-dash/4.27.0` with its `~/.local/bin/gh-dash` link. gh-dash's
 own state and cache, and a Homebrew `gh-dash` or `gh` extension, stay.
 
+The opt-in `lnav-jless` component (lnav and jless) is gone: `mux-layout ops`
+follows the mux-job logs with `tail -F`, and `jq` (a default dependency) reads
+JSON. The default `mux` component retires the `lnav-jless.installed` marker and
+the pinned `~/.local/share/lnav/0.14.1` and `~/.local/share/jless/0.9.0` with
+their `~/.local/bin/lnav` and `~/.local/bin/jless` links, each only when exact.
+lnav's own configuration and state (`~/.config/lnav`, `~/.lnav`) and a Homebrew
+or distro lnav or jless stay.
+
 ### Overlay: your machine-local files from a repository of your own
 
 The machine-local files Loomatic reads but never writes (the contract profile,
@@ -357,7 +365,6 @@ Opt-in: `colab-qwen` ([Colab/Qwen runbook](colab-qwen.md)), `vast-llm`
 install the `tmux` binary: their Pi packages run each launcher job in a private, config-free tmux server),
 `kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS, herdr-core on Linux](herdr.md#herdr-app-and-herdr-core)),
 `discord` ([Discord bot CLI](discord.md)),
-`lnav-jless` ([logs and JSON viewer](lnav-jless.md)),
 `posting` ([API client](posting.md)),
 `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)),
 and `yazi` ([file manager](yazi.md)).

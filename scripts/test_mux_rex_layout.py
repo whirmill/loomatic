@@ -579,15 +579,16 @@ class MuxRexLayoutTest(unittest.TestCase):
         self.assertEqual((done.returncode, done.stderr), (1, "mux-layout: review: no such file: nope.md\n"))
         self.assertEqual(self.calls(), [])
 
-    def test_ops_opens_btop_lnav_and_services(self) -> None:
+    def test_ops_opens_btop_logs_and_services(self) -> None:
         self.seed([window("window:w1", "work", leaf("block:main"))])
-        out = self.preset("ops", tools=("lnav", "watch", "mux-service"))
-        self.assertEqual(out, "ops: opened btop, lnav, services in tab ops, focus unchanged; a note instead of: btop\n")
+        out = self.preset("ops", tools=("watch", "mux-service"))
+        self.assertEqual(out, "ops: opened btop, logs, services in tab ops, focus unchanged; a note instead of: btop, logs\n")
         self.assertEqual(self.layouts(), {"work": "main", "ops": ("h", 0.5, "new1", ("v", 0.5, "new2", "new3"))})
         opened = self.opened("ops")
         self.assertIn("btop is not installed", opened["new1"][1])
         self.assertEqual([opened[b][:2] for b in ("new2", "new3")],
-                         [("ops:lnav", "lnav\n"), ("ops:services", "watch -n 10 mux-service list\n")])
+                         [("ops:logs", opened["new2"][1]), ("ops:services", "watch -n 10 mux-service list\n")])
+        self.assertIn("no mux-job logs yet", opened["new2"][1])  # none yet: a note, not tail on an empty glob
         self.assert_focus_kept()
 
     def test_preset_usage(self) -> None:

@@ -666,6 +666,29 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure(f"Preserving modified retired path {home / '.config/gh-dash/config.yml'}" in output.getvalue(),
                    "the kept gh-dash config was not reported")
 
+    def test_retired_lnav_and_jless_leave_with_the_mux_sync(self) -> None:
+        # The removed lnav-jless component synced no files: the mux sync retires its marker and the two pinned
+        # release directories (one tree per platform archive, each with its ~/.local/bin link, as above).
+        repo = Path(__file__).resolve().parents[1]
+        entries = retired_paths.load(repo)["mux"]
+        ensure([set(tree) for tree in entries["~/.local/share/lnav/0.14.1"]]
+               == [{"lnav-0.14.1/lnav", "lnav-0.14.1/lnav.1", "lnav-0.14.1/NEWS.md", "lnav-0.14.1/README"}] * 2,
+               "lnav release trees")
+        ensure([set(tree) for tree in entries["~/.local/share/jless/0.9.0"]] == [{"jless"}] * 2, "jless release trees")
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            exact = {f".local/state/{state}/lnav-jless.installed": f"lnav-jless installed by {who} bootstrap\n".encode()
+                     for state, who in (("dotfiles", "dotfiles"), ("loomatic", "loomatic"))}
+            for relative, content in exact.items():
+                (home / relative).parent.mkdir(parents=True, exist_ok=True)
+                (home / relative).write_bytes(content)
+            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
+            with contextlib.redirect_stdout(io.StringIO()):
+                app.retire_fingerprinted_paths("mux")
+            for relative, content in exact.items():
+                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
+                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
+
     def test_retired_elixir_prints_its_manual_removal_once(self) -> None:
         # Elixir is no longer a dependency: Loomatic's own ElixirLS release leaves with the nvim sync, a package
         # manager's or Mason's copy stays, and the first install after the change (the record still names it)

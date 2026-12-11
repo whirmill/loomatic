@@ -43,8 +43,7 @@ rendered or left machine-local.
 | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` | overview and docs index, contribution and vulnerability-reporting policy, MIT licence, third-party licences |
 | `AGENTS.md` | the repository guidelines agents read in this checkout |
 
-Some components sync no files and have no directory: `herdr-app`, `lnav-jless`
-([lnav-jless](lnav-jless.md)), `lazydocker` ([lazydocker-harlequin](lazydocker-harlequin.md))
+Some components sync no files and have no directory: `herdr-app`, `lazydocker` ([lazydocker-harlequin](lazydocker-harlequin.md))
 and `kubernetes-azure` only install pinned dependencies; each is defined in
 `config/bootstrap.toml`.
 

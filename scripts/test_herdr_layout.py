@@ -413,32 +413,32 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(list(herdr.tabs), ["t1"])
         self.assertEqual(herdr.typed, {})
 
-    def test_ops_opens_btop_lnav_and_services_in_a_new_tab(self) -> None:
-        self.tools("btop", "lnav", "watch", "mux-service")
+    def test_ops_opens_btop_logs_and_services_in_a_new_tab(self) -> None:
+        self.tools("btop", "watch", "mux-service")
         jobs = self.state / "mux-job" / "herdr"
         jobs.mkdir(parents=True)
         (jobs / "build.log").write_text("ok\n")
         herdr = FakeHerdr({"t1": "m"})
         self.assertEqual(self.run_preset(herdr, "ops"),
-                         "ops: opened btop, lnav, services in tab ops, focus unchanged")
+                         "ops: opened btop, logs, services in tab ops, focus unchanged")
         tab = next(tab for tab, label in herdr.tab_labels.items() if label == "ops")
-        btop, lnav, services = layout.leaves(herdr.tree(tab))
-        self.assertEqual(layout.shape(herdr.tree(tab)), ("right", btop, ("down", lnav, services)))
-        self.assertEqual(herdr.typed, {btop: "btop", lnav: f"lnav '{jobs}'",
+        btop, logs, services = layout.leaves(herdr.tree(tab))
+        self.assertEqual(layout.shape(herdr.tree(tab)), ("right", btop, ("down", logs, services)))
+        self.assertEqual(herdr.typed, {btop: "btop", logs: f"tail -n 20 -F '{jobs}'/*.log",
                                        services: "watch -n 10 mux-service list"})
-        self.assertEqual([herdr.labels[pane] for pane in (btop, lnav, services)],
-                         ["ops:btop", "ops:lnav", "ops:services"])
+        self.assertEqual([herdr.labels[pane] for pane in (btop, logs, services)],
+                         ["ops:btop", "ops:logs", "ops:services"])
         self.assert_no_focus(herdr)
         self.assertEqual(self.run_preset(herdr, "ops"), "ops is already open: tab ops (close it to open it again)")
 
     def test_ops_notes_each_missing_tool(self) -> None:
         herdr = FakeHerdr({"t1": "m"})
         report = self.run_preset(herdr, "ops")
-        self.assertTrue(report.endswith("; a note instead of: btop, lnav, services"), report)
+        self.assertTrue(report.endswith("; a note instead of: btop, logs, services"), report)
         tab = next(tab for tab, label in herdr.tab_labels.items() if label == "ops")
-        btop, lnav, services = (herdr.typed[pane] for pane in layout.leaves(herdr.tree(tab)))
+        btop, logs, services = (herdr.typed[pane] for pane in layout.leaves(herdr.tree(tab)))
         self.assertIn("btop is not installed", btop)
-        self.assertIn("--components lnav-jless", lnav)
+        self.assertIn("no mux-job logs yet", logs)
         self.assertIn("watch is not installed", services)
 
 
