@@ -62,6 +62,33 @@ and tree-sitter CLI 0.26.1+. Language tools already available on the system
 `PATH` take precedence; Mason uses `PATH = "append"` and installs only missing
 configured tools.
 
+## Language Servers
+
+`loomatic.config.servers` lists every server; one is enabled only while its
+executable is on `PATH` (or in Mason's `bin`). The bootstrap installs the
+default ones at pinned versions (`lsp` alias, see
+[Language servers](../../../docs/bootstrap.md#language-servers)):
+
+- Python: `basedpyright` for types, hover and navigation (its import organizing
+  off) and `ruff` for lint, formatting (conform's `ruff_format`) and import
+  sorting (its code action); ruff's hover is off so the two do not repeat.
+- `ts_ls`, `html`, `cssls`, `eslint` (with the project's own ESLint), `jsonls`,
+  `yamlls`, `taplo`, `lua_ls`, `marksman`, `lemminx`, `bashls` (ShellCheck
+  diagnostics, shfmt formatting), `dockerls` and
+  `docker_compose_language_service` (beside `yamlls` on `compose.yaml`,
+  `docker-compose.yml` and their `compose.*.yaml` variants, which get the
+  `yaml.docker-compose` filetype here).
+
+Those have a Mason package in `loomatic.config.mason`, which fills one in only
+where the bootstrap has not installed it. The opt-in servers have none, so Mason
+never downloads them: `rust_analyzer`, `gopls`, `terraformls` (`.tf` files get
+the `terraform` filetype here), `postgres_lsp` (projects with a
+`postgres-language-server.jsonc`) and `tailwindcss`. Install them with
+`python3 scripts/bootstrap.py deps install --dependencies lsp-extra --yes`;
+`:checkhealth loomatic` lists the installed and missing ones. rustup's
+`rust-analyzer` proxy counts as installed even without the component: run
+`rustup component add rust-analyzer` (the `lsp-rust` dependency does).
+
 ## Maintenance
 
 - Edit this snapshot, then use bootstrap to synchronize it.

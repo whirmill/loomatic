@@ -11,7 +11,8 @@ change made there.
 1. Installs the dependency set through apt, dnf, pacman or yay, then probes every
    version again: Neovim `0.12+`, tree-sitter CLI `0.26.1+`, a C compiler, `make`,
    archive and search tools, the shell and Git toolchain, language servers,
-   `herdr`, `gh`, `lazygit`, the `agent-shell` tools, `ruff` and the pinned `rex`
+   `herdr`, `gh`, `lazygit`, `btop`, `tree`, `pv`, `gitleaks`, `yamllint`, the `agent-shell` tools, `ruff`
+   and the pinned `rex`
    server binary ([Rex server](#rex-server-linux-only)).
 2. Installs `antigen` to `~/.antigen/antigen.zsh` and `nvm` to `~/.nvm` with the
    official pinned `install.sh` and `PROFILE=/dev/null`, so repo-managed shell
@@ -38,6 +39,11 @@ Fallbacks when packages are missing or too old:
   ([Pinned harnesses](#pinned-harnesses)). Other architectures and libcs are not
   covered.
 - `gh`: its pinned, SHA-256-verified release installed to `~/.local/bin/gh`.
+- `lazygit` with apt (Ubuntu 24.04 and Debian 12 have no package) or no supported
+  package manager: the pinned lazygit 0.67.0 release, SHA-256 verified against its
+  `checksums.txt`, under `~/.local/share/lazygit/0.67.0`, linked from
+  `~/.local/bin/lazygit`; dnf, pacman and yay install their package. An installed
+  lazygit of any version is kept.
 - Global npm packages (language servers, Playwright CLI) with a system npm
   whose global prefix is root-owned (`/usr` on Arch and Manjaro): installed with
   `npm install -g --prefix ~/.local`, binaries in `~/.local/bin`. Pi always
@@ -110,11 +116,17 @@ connecting user. It warns when no `ClientAliveInterval` directive is visible;
 when sshd configuration files cannot be read, it prints a note instead of
 assuming the setting is absent.
 
+## Opt-in tools
+
+Stack-specific tools (pandoc, act, psql, redis-cli, hadolint, ty, tfswitch, the 1Password CLI, dive and the
+opt-in language servers) install only on request: the list, how each installs and the command are in
+[Opt-in tools](bootstrap.md#opt-in-tools).
+
 ## Kubernetes on Azure (opt-in)
 
 The `kubernetes-azure` component installs the AKS toolchain from its official linux-amd64/arm64
-artifacts at the same pins as macOS, with no pacman, AUR, apt or sudo; distro packages stay installed
-and shadowed. Pins, install and check commands:
+artifacts at the same pins as macOS (kubectl, helm, kubelogin, k9s, stern, argocd, azure-cli), with no
+pacman, AUR, apt or sudo; distro packages stay installed and shadowed. Pins, install and check commands:
 [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
 
 ## Fresh machine

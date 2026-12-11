@@ -259,6 +259,22 @@ their `~/.local/bin/lnav` and `~/.local/bin/jless` links, each only when exact.
 lnav's own configuration and state (`~/.config/lnav`, `~/.lnav`) and a Homebrew
 or distro lnav or jless stay.
 
+### Retired: chafa and yaml-tools
+
+`chafa` (terminal image previews) is no longer a default dependency: nothing in Loomatic uses it (Yazi
+previews images with its own previewer). `yaml-tools` is gone too: it installed yamllint and PyYAML into the
+user's Python with `pip install --user --break-system-packages` (or the distribution's packages on Linux);
+the default `yamllint` is now a standalone pinned uv tool, and no Loomatic script imports PyYAML. Neither is
+ever uninstalled: an unmanaged `~/.local/bin/yamllint` (the pip script's link) moves to the bootstrap backup
+when the pinned yamllint installs, and the first install after this change, while the install record still
+names them, prints the removal command for each copy it finds, for example
+
+```sh
+brew uninstall chafa
+python3 -m pip uninstall --break-system-packages yamllint PyYAML   # keep PyYAML if your scripts import yaml
+sudo apt-get remove chafa yamllint python3-yaml                    # Linux (dnf, pacman and yay likewise)
+```
+
 ### Overlay: your machine-local files from a repository of your own
 
 The machine-local files Loomatic reads but never writes (the contract profile,
@@ -428,10 +444,12 @@ in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repos
 
 Default dependencies (`full` alias): the `base` toolchain (`git zsh curl
 neovim tree-sitter c-compiler make unzip tar ripgrep fd bat fzf jq timeout watch
-direnv chafa nvm gh lazygit herdr`), language servers (`lsp` alias), `yaml-tools`,
-`playwright-cli`, the `agent-shell` tools (`uv yq shellcheck shfmt actionlint
-ast-grep glab`) and `ruff`; Linux adds `rex`, the pinned Rex server and CLI
-binary, so a Linux machine can be a Rex host.
+direnv nvm gh lazygit btop tree pv herdr`), the default language servers (`lsp` alias,
+[Language servers](#language-servers)), `gitleaks`, `yamllint`, `playwright-cli`, the `agent-shell` tools
+(`uv yq shellcheck shfmt actionlint ast-grep glab`) and `ruff`; Linux adds `rex`, the pinned Rex server and CLI
+binary, so a Linux machine can be a Rex host. Loomatic is a general development environment, so these serve
+every project on the machine, not only this repository; stack-specific tools are opt-in
+([Opt-in tools](#opt-in-tools)).
 Harness components also pull their own CLIs (`claude-code`, `codex-cli`,
 `pi-coding-agent`, `antigravity-cli`, `worktrunk`) and the agent toolbelt every root contract names:
 `agent-search` (`ripgrep fd jq fzf gh`) and `agent-shell`. The contracts send
@@ -447,6 +465,14 @@ manager. Notable install paths:
   and g-prefixes only the tools macOS already has; `gnubin` stays off `PATH`, so
   the BSD tools are not shadowed. Linux already ships it in `coreutils`. `watch`
   is the Homebrew formula on macOS and `procps` on Linux.
+- `lazygit` comes from Homebrew, dnf, pacman or yay when missing; with apt
+  (Ubuntu 24.04 and Debian 12 have no package) or without a supported package
+  manager it is the pinned, SHA-256-verified 0.67.0 release under
+  `~/.local/share/lazygit/0.67.0`, linked from `~/.local/bin`.
+- `btop` (the resource monitor `mux-layout ops` opens) comes from the native
+  package manager, installed only when missing: btop publishes Linux builds
+  only, so a pinned release could not cover macOS, and every supported
+  distribution packages it.
 - The `agent-shell` tools come from Homebrew when it is available (macOS), which
   keeps upgrading them; the manifest version is only a floor. Without Homebrew
   they are pinned, checksum-verified upstream releases under
@@ -460,6 +486,12 @@ manager. Notable install paths:
   linked from `~/.local/bin/ruff`; only that managed copy satisfies the pin
   (`bootstrap.py pins --dependencies ruff` reports a newer release). The
   bootstrap installs the CLI only and configures no project for it.
+- `gitleaks` 8.30.1 (secret scanning: `gitleaks git` over history, `gitleaks git --staged` or
+  `gitleaks dir` before a commit) is an exact, SHA-256-verified release pin under
+  `~/.local/share/gitleaks/8.30.1`; the bootstrap installs only the CLI and adds no hook or CI job.
+- `yamllint` 1.38.0 (the YAML linter the implementation skill's focused checks run) is an exact
+  uv tool like `ruff` (`--exclude-newer 2026-01-14T00:00:00Z`), linked from `~/.local/bin/yamllint`.
+- `tree` and `pv` come from the native package manager, installed only when missing.
 - The `nvim` alias guarantees Neovim `0.12+` and tree-sitter CLI `0.26.1+`; on
   Linux an older distro Neovim is shadowed by a checksum-verified `0.12.6` archive.
 - On Linux, as on macOS, Claude Code, Codex, agy, Worktrunk and `herdr` always
@@ -467,20 +499,110 @@ manager. Notable install paths:
   pinned npm package); without a usable package, `gh` installs its pinned,
   SHA-256-verified release into `~/.local/bin` (the version is in the manifest).
 
+### Language servers
+
+Neovim enables a server only while its executable is on `PATH` (Mason's `bin` counts), so each one below works as soon
+as it is installed and costs nothing where it is not. The defaults install on every machine (`lsp` alias); every npm one
+requires `nvm`, is an exact package with npm's `--before` cutoff and keeps an installed copy of any version; taplo and
+StyLua are exact SHA-256-verified release pins under `~/.local/share/<tool>/<version>`, linked from `~/.local/bin`.
+
+| Dependency | Neovim server(s) | Package and pin | Default |
+|---|---|---|---|
+| `lsp-python` | `basedpyright` (types, hover) | npm `basedpyright@1.39.9` | yes |
+| `ruff` | `ruff` (lint, format, imports) | uv tool `ruff==0.17.7` | yes |
+| `lsp-lua` | `lua_ls` | Homebrew/pacman, else release 3.19.2 | yes |
+| `lsp-markdown` | `marksman` | Homebrew/pacman, else release 2026-02-08 | yes |
+| `lsp-js-ts` | `ts_ls` | npm `typescript@7.0.2`, `typescript-language-server@5.3.0` | yes |
+| `lsp-web` | `html`, `cssls`, `eslint`, `jsonls` | npm `vscode-langservers-extracted@4.10.0` (one package for the four) | yes |
+| `lsp-bash` | `bashls` (ShellCheck diagnostics) | npm `bash-language-server@5.8.1` | yes |
+| `lsp-docker` | `dockerls` | npm `dockerfile-language-server-nodejs@0.15.0` | yes |
+| `lsp-compose` | `docker_compose_language_service` | npm `@microsoft/compose-language-service@1.0.0` | yes |
+| `lsp-yaml` | `yamlls` | npm `yaml-language-server@2.0.0` | yes |
+| `lsp-toml` | `taplo` | taplo 0.10.0 release | yes |
+| `stylua` | (Lua formatter) | StyLua 2.6.0 release | yes |
+| `lsp-rust` | `rust_analyzer` | `rustup component add rust-analyzer` (the toolchain's version; needs rustup) | opt-in |
+| `lsp-go` | `gopls` | `go install golang.org/x/tools/gopls@v0.25.0` into `~/.local/bin` (needs Go) | opt-in |
+| `lsp-terraform` | `terraformls` | terraform-ls 0.39.1 from releases.hashicorp.com | opt-in |
+| `lsp-sql` | `postgres_lsp` | postgres-language-server 0.28.2 release | opt-in |
+| `lsp-tailwind` | `tailwindcss` | npm `@tailwindcss/language-server@0.16.0` | opt-in |
+
+The opt-in servers (`lsp-extra` alias) are never downloaded by Mason, which only fills in a missing default server or
+tool (and `lemminx` and `prettierd`, which the bootstrap does not install). Install them on a machine that has their
+stacks, `rustup` and Go first for the first two (or name `lsp-extra` in an overlay `[selection]`):
+
+```sh
+python3 scripts/bootstrap.py deps install --dependencies lsp-extra --yes
+python3 scripts/bootstrap.py doctor --components none --dependencies lsp,lsp-extra
+```
+
+`lsp-sql` is the Postgres language server (PostgreSQL is the database the skills and Harlequin target): `sqlls`
+(`sql-language-server` 1.7.1, its last release) does not install on the Node 24 nvm provides, since its `sqlite3`
+dependency has no prebuilt binary there and its bundled node-gyp fails to build one. `lsp-svg` is now `lsp-web`: the
+same npm package, named for the four servers it gives.
+
+### Opt-in tools
+
+Stack-specific tools are dependencies outside every default and alias: install one on the machines that need it
+with `deps install --dependencies <names>`, or list them under `dependencies` in your overlay's
+[`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own) (per machine under
+`[machines.<label>.selection]`), never in this manifest; `install --changed-since installed` keeps them current
+there afterwards (the install record names them). The release tools are exact, SHA-256-verified pins under `~/.local/share/<tool>/<version>`, linked
+from `~/.local/bin`, where only the managed copy satisfies the pin; the package-manager tools install only when
+missing and keep any version.
+
+| Dependency | Tool | How |
+|---|---|---|
+| `pandoc` | document converter | native package (`pandoc-cli` on Arch); no LaTeX engine |
+| `act` | GitHub Actions run locally in Docker (needs a running Docker) | act 0.2.99 release |
+| `psql` | PostgreSQL client for databases outside Docker | Homebrew `libpq` (keg-only, put on `PATH` by `env.zsh`), `postgresql-client` (apt), `postgresql` (dnf), `postgresql-libs` (pacman, yay) |
+| `redis-cli` | Redis/Valkey client for servers outside Docker | Homebrew `redis` (not started), `redis-tools` (apt), `redis` (dnf), `valkey` (pacman, yay); `valkey-cli` also counts |
+| `hadolint` | Dockerfile linter | hadolint 2.16.1 release |
+| `ty` | Astral's Python type checker | uv tool `ty==1.4.0` (`--exclude-newer 2026-12-11T00:00:00Z`) |
+| `bash` | bash 4+ on macOS (`/bin/bash` is 3.2) | Homebrew `bash`, macOS only; probed in the C locale |
+| `tfswitch` | Terraform version switcher | tfswitch 1.21.0 release |
+| `1password-cli` | 1Password CLI `op` | Homebrew cask `1password-cli` on macOS; the 2.43.0 zip from cache.agilebits.com on Linux (SHA-256 recorded at pin time: 1Password publishes a detached `op.sig`, no checksum file) |
+| `dive` | Docker image layer explorer, beside `lazydocker` | dive 0.13.1 release |
+
+Loomatic never runs `op`: its dependency has no version probe, so neither install nor doctor executes it, and
+nothing signs in or reads a secret with it. The stack-specific language servers are opt-in the same way
+([Language servers](#language-servers)), and so are `k9s`, `stern` and `argocd`, through the `kubernetes-azure`
+component. Everything above at once, for example:
+
+```sh
+python3 scripts/bootstrap.py deps install --yes --dependencies \
+  lsp-extra,pandoc,act,psql,redis-cli,hadolint,ty,bash,tfswitch,1password-cli,dive
+python3 scripts/bootstrap.py install --yes --components kubernetes-azure --dependencies none
+```
+
+(`bash` is macOS only: drop it on Linux; an overlay `[selection]` that names it leaves it out there by itself.)
+The same set as an overlay selection:
+
+```toml
+[selection]
+components = ["kubernetes-azure"]
+dependencies = ["lsp-extra", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch",
+                "1password-cli", "dive"]
+```
+
 ### Kubernetes on Azure (opt-in)
 
 `kubernetes-azure` syncs no files: it installs the AKS toolchain at exact pins, the same on macOS and
 Linux (x64/ARM64), without a package manager or sudo: kubectl 1.37.4 (dl.k8s.io), helm 4.3.3
-(get.helm.sh) and kubelogin 0.2.22 from their official darwin-arm64/x64 and linux-amd64/arm64
-artifacts (SHA-256 verified, under `~/.local/share/<tool>/<version>`, linked from `~/.local/bin`), and
+(get.helm.sh), kubelogin 0.2.22, k9s 0.60.0 (the cluster TUI), stern 1.35.0 (multi-pod log tailing)
+and the Argo CD CLI `argocd` 3.6.6 from their official darwin-arm64/x64 and linux-amd64/arm64
+artifacts (SHA-256 verified against each release's checksums file, under
+`~/.local/share/<tool>/<version>`, linked from `~/.local/bin`), and
 azure-cli 2.94.1 as a uv tool (`uv tool install azure-cli==2.94.1`) on Python 3.13 resolved with
 `--exclude-newer 2026-12-09T00:00:00Z`. Only those managed copies satisfy the pins, and
 `~/.local/bin` must come first on `PATH`. Other copies are neither used nor removed, even at the same
-version: Homebrew's `kubernetes-cli`, `helm` and `azure-cli` (and Docker Desktop's kubectl) on macOS,
+version: Homebrew's `kubernetes-cli`, `helm`, `k9s`, `stern`, `argocd` and `azure-cli` (and Docker Desktop's kubectl) on macOS,
 distro packages on Linux (Manjaro's `helm`, the AUR `kubelogin`, `kubectl`, `azure-cli`; no pacman,
 AUR, apt or sudo) stay shadowed by `~/.local/bin`, and doctor lists them under "Pinned versions"; an
 unmanaged `~/.local/bin/kubelogin` moves to the bootstrap backup. Homebrew or distro upgrades of those
 packages no longer change what runs.
+A Homebrew `k9s` already on the machine keeps working where `~/.local/bin` is not first on `PATH`, and is
+listed by doctor as shadowed; `brew uninstall k9s` once the pinned one is in use. k9s, stern and argocd write
+no config here: k9s skins and `~/.config/argocd` contexts stay user-owned, and `argocd login` is yours to run.
 kubelogin 0.2.22 is Azure/kubelogin (the AKS credential plugin; its
 `--login azurecli` uses az), never int128's OIDC plugin of the same name.
 The az extension log-analytics 1.0.0b3 (for `az monitor log-analytics
@@ -771,5 +893,3 @@ a failure); an interrupt stops them.
   `python3 scripts/setup_nvim.py` (isolated by default, `--live` after it passes);
   read the [Treesitter notes](nvim-treesitter-bootstrap-notes.md) before
   changing pins.
-- `chafa --format=kitty image.png` previews images on a terminal with the Kitty graphics protocol
-  (sixels or Unicode/ANSI blocks elsewhere).

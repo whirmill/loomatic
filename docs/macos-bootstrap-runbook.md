@@ -12,8 +12,8 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    former Ghostty config and tmux profile are retired
    ([Retired: Ghostty and the tmux profile](bootstrap.md#retired-ghostty-and-the-tmux-profile)).
 2. Installs missing dependencies through Homebrew, including Neovim `0.12+`,
-   tree-sitter CLI `0.26.1+`, `gh`, language servers and the `agent-shell`
-   tools. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
+   tree-sitter CLI `0.26.1+`, `gh`, `btop`, `tree`, `pv`, language servers and the `agent-shell`
+   tools; `gitleaks` and `yamllint` are exact pins (a release archive and a uv tool), never Homebrew. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
    official artifacts, not Homebrew; global npm packages (Pi) go to `~/.local`
    with `--prefix` when npm's global prefix is Homebrew's, so they never write
    into brew-owned paths such as a `pi-coding-agent` formula's
@@ -34,11 +34,18 @@ package), the same as on Linux; Homebrew copies (casks and formulae such as `her
 shadowed. Versions, the managed paths and the self-updater settings:
 [pinned harnesses](bootstrap.md#pinned-harnesses).
 
+## Opt-in tools
+
+Stack-specific tools (pandoc, act, psql, redis-cli, hadolint, ty, tfswitch, the 1Password CLI, dive, Homebrew bash 4+ and the
+opt-in language servers) install only on request: the list, how each installs and the command are in
+[Opt-in tools](bootstrap.md#opt-in-tools).
+
 ## Kubernetes on Azure (opt-in)
 
 The `kubernetes-azure` component installs the AKS toolchain from its official darwin-arm64/x64
-artifacts at the same pins as Linux; Homebrew's `kubernetes-cli`, `helm` and `azure-cli` (and Docker
-Desktop's kubectl) stay installed and shadowed. Pins, install and check commands:
+artifacts at the same pins as Linux (kubectl, helm, kubelogin, k9s, stern, argocd, azure-cli); Homebrew's
+`kubernetes-cli`, `helm`, `k9s`, `stern`, `argocd` and `azure-cli` (and Docker Desktop's kubectl) stay installed
+and shadowed by the pinned copies in `~/.local/bin`. Pins, install and check commands:
 [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
 
 ## Fresh machine

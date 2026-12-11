@@ -4,9 +4,9 @@ linux = ["zsh", "rex", "mux", "nvim", "codex", "pi", "claude", "antigravity", "e
 default = ["zsh", "mux", "nvim", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git", "ssh"]
 
 [defaults.dependencies]
-darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "rex", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "rex", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [aliases.dependencies]
 # The agent toolbelt every harness component (pi, claude, codex) requires: pinned,
@@ -14,11 +14,14 @@ default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", 
 agent-shell = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
 agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
 # The kubernetes-azure component's pinned toolchain (doctor --dependencies kubernetes-azure).
-kubernetes-azure = ["kubectl", "helm", "kubelogin", "azure-cli", "az-log-analytics"]
-base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr"]
+kubernetes-azure = ["kubectl", "helm", "kubelogin", "k9s", "stern", "argocd", "azure-cli", "az-log-analytics"]
+base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr"]
 nvim = ["curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd"]
-lsp = ["lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools"]
-full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "chafa", "nvm", "gh", "lazygit", "herdr", "lsp-markdown", "lsp-svg", "lsp-js-ts", "lsp-lua", "lsp-rust", "lsp-python", "yaml-tools", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+lsp = ["lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua"]
+# Opt-in language servers: deps install --dependencies lsp-extra (Neovim enables each only while its
+# executable is on PATH; Mason never downloads them).
+lsp-extra = ["lsp-rust", "lsp-go", "lsp-terraform", "lsp-sql", "lsp-tailwind"]
+full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [components.zsh]
 kind = "sync"
@@ -677,6 +680,36 @@ linux-arm64 = "https://github.com/jesseduffield/lazydocker/releases/download/v0.
 "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/lazydocker_0.25.2_Linux_x86_64.tar.gz" = "0d9dbfc26068b218e7ed84b104748cadc6e3cf733c0afd35465306fb39b9523c"
 "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/lazydocker_0.25.2_Linux_arm64.tar.gz" = "005c38b685aaa557e7d646d83a3dadb5024340eeed8c6a2e1949eee6f530de23"
 
+[dependencies.dive]
+group = "terminal"
+label = "dive"
+description = "Opt-in dive, the Docker image layer explorer, pinned."
+detect_commands = ["dive"]
+version_command = ["dive", "--version"]
+version_regex = '(?m)^dive ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.13.1"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies dive). Exactly dive 0.13.1 from its GitHub release (SHA-256 as in the release's checksums file) under ~/.local/share/dive/0.13.1, linked from ~/.local/bin/dive; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/dive moves to the bootstrap backup.", "Docker itself is not installed or configured; dive talks to the daemon DOCKER_HOST or the default socket names."]
+
+[dependencies.dive.installers.default]
+method = "archive-release"
+name = "dive"
+version = "0.13.1"
+command = "dive"
+binary_path = "dive"
+
+[dependencies.dive.installers.default.urls]
+darwin-arm64 = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_amd64.tar.gz"
+linux-x64 = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_amd64.tar.gz"
+linux-arm64 = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_arm64.tar.gz"
+
+[dependencies.dive.installers.default.sha256]
+"https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_arm64.tar.gz" = "38b7fa95a13e7f4d0b3060c875fe7427c2a0613ecff674bb45156eb34bca0b09"
+"https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_amd64.tar.gz" = "04e4c1bac21be3aef99799cf0e470149a072ea4786be50718aa846cd13746523"
+"https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_amd64.tar.gz" = "0970549eb4a306f8825a84145a2534153badb4d7dcf3febd1967c706367c3d0e"
+"https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_arm64.tar.gz" = "2fcd2cf20f634ccdb41efac44048b204bfc867c115641f37a7420693ed480a18"
+
 [components.harlequin]
 kind = "sync"
 group = "terminal"
@@ -763,13 +796,13 @@ linux-arm64 = "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-aar
 kind = "dependencies"
 group = "cloud"
 label = "Kubernetes on Azure (AKS)"
-description = "Opt-in AKS toolchain at exact pins, identical on macOS and Linux: kubectl 1.37.4, helm 4.3.3, kubelogin 0.2.22 (Azure/kubelogin), azure-cli 2.94.1 and its log-analytics extension 1.0.0b3."
-dependencies = ["kubectl", "helm", "kubelogin", "azure-cli", "az-log-analytics"]
+description = "Opt-in AKS toolchain at exact pins, identical on macOS and Linux: kubectl 1.37.4, helm 4.3.3, kubelogin 0.2.22 (Azure/kubelogin), k9s 0.60.0, stern 1.35.0, argocd 3.6.6, azure-cli 2.94.1 and its log-analytics extension 1.0.0b3."
+dependencies = ["kubectl", "helm", "kubelogin", "k9s", "stern", "argocd", "azure-cli", "az-log-analytics"]
 # It syncs no files: a dependency install writes this marker, so --changed-since re-applies its pins here.
 installed_marker = "~/.local/state/loomatic/kubernetes-azure.installed"
-consequences = ["Installs only its five pinned dependencies (nothing with --skip-dependency-install); syncs no files and never logs in, touches a kubeconfig or contacts a cluster or Azure.", "kubectl, helm and Azure/kubelogin (the AKS plugin, not int128's) are SHA-256-verified official releases under ~/.local/share/<tool>/<version>; azure-cli is a uv tool at 2.94.1; all are linked from ~/.local/bin, with no package manager or sudo.", "A pin is satisfied only by the managed copy: other PATH copies stay installed and shadowed (bootstrap doctor lists them); a different ~/.local/bin/<command> moves to the bootstrap backup."]
-targets = ["~/.local/bin/kubectl", "~/.local/bin/helm", "~/.local/bin/kubelogin", "~/.local/bin/az", "~/.local/share/kubectl", "~/.local/share/helm", "~/.local/share/kubelogin", "~/.local/share/uv/tools/azure-cli"]
-backup_targets = ["~/.local/bin/kubectl", "~/.local/bin/helm", "~/.local/bin/kubelogin", "~/.local/bin/az"]
+consequences = ["Installs only its eight pinned dependencies (nothing with --skip-dependency-install); syncs no files and never logs in, touches a kubeconfig or contacts a cluster or Azure.", "kubectl, helm, Azure/kubelogin (the AKS plugin, not int128's), k9s, stern and argocd are SHA-256-verified official releases under ~/.local/share/<tool>/<version>; azure-cli is a uv tool at 2.94.1; all are linked from ~/.local/bin, with no package manager or sudo.", "A pin is satisfied only by the managed copy: other PATH copies stay installed and shadowed (bootstrap doctor lists them); a different ~/.local/bin/<command> moves to the bootstrap backup."]
+targets = ["~/.local/bin/kubectl", "~/.local/bin/helm", "~/.local/bin/kubelogin", "~/.local/bin/k9s", "~/.local/bin/stern", "~/.local/bin/argocd", "~/.local/bin/az", "~/.local/share/kubectl", "~/.local/share/helm", "~/.local/share/kubelogin", "~/.local/share/k9s", "~/.local/share/stern", "~/.local/share/argocd", "~/.local/share/uv/tools/azure-cli"]
+backup_targets = ["~/.local/bin/kubectl", "~/.local/bin/helm", "~/.local/bin/kubelogin", "~/.local/bin/k9s", "~/.local/bin/stern", "~/.local/bin/argocd", "~/.local/bin/az"]
 
 [dependencies.kubectl]
 group = "cloud"
@@ -871,6 +904,97 @@ linux-arm64 = "https://github.com/Azure/kubelogin/releases/download/v0.2.22/kube
 "https://github.com/Azure/kubelogin/releases/download/v0.2.22/kubelogin-darwin-amd64.zip" = "6f4a17811e5d5815bb005daae5dabce3d016c2caac84a097f1db4263344f113e"
 "https://github.com/Azure/kubelogin/releases/download/v0.2.22/kubelogin-linux-amd64.zip" = "716cbcb1880bca8f0e976b8917d06fcfe04de2c1e737eaaabbb26e2782330119"
 "https://github.com/Azure/kubelogin/releases/download/v0.2.22/kubelogin-linux-arm64.zip" = "306a31d80af443d06fb71e04d2feaf65a6c9cf2e7e806e87b895b77fe2093ea6"
+
+[dependencies.k9s]
+group = "cloud"
+label = "k9s"
+description = "k9s, the Kubernetes terminal UI, pinned for the kubernetes-azure component."
+detect_commands = ["k9s"]
+version_command = ["k9s", "version", "--short"]
+version_regex = '(?m)^Version\s+v([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.60.0"
+managed_only = true
+consequences = ["Exactly k9s 0.60.0 from its GitHub release (SHA-256 as in the release's checksums.sha256) under ~/.local/share/k9s/0.60.0, linked from ~/.local/bin/k9s; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/k9s moves to the bootstrap backup. A Homebrew k9s keeps working but no longer runs from a shell where ~/.local/bin comes first.", "Never writes a k9s config or skin, and reads only the kubeconfig kubectl uses."]
+
+[dependencies.k9s.installers.default]
+method = "archive-release"
+name = "k9s"
+version = "0.60.0"
+command = "k9s"
+binary_path = "k9s"
+
+[dependencies.k9s.installers.default.urls]
+darwin-arm64 = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_amd64.tar.gz"
+linux-x64 = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_amd64.tar.gz"
+linux-arm64 = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_arm64.tar.gz"
+
+[dependencies.k9s.installers.default.sha256]
+"https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_arm64.tar.gz" = "5a4c07e8c3192791ff0a84b1a61741ae3991830bf01b5d4753d0427af147a3ed"
+"https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_amd64.tar.gz" = "2bce2cb1104d65a6d20ad96c336183b2d4f5f94664c751f5f95d946f650f4140"
+"https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_amd64.tar.gz" = "5a85507b091a02d5891c90c2265d94f3ceb87b37bd9104f463fb919e7d71c53d"
+"https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_arm64.tar.gz" = "02f77292730706f30448a7ed30024558505b889a8d04d0a33fbb89ee9a1d3acc"
+
+[dependencies.stern]
+group = "cloud"
+label = "stern"
+description = "stern, multi-pod and multi-container Kubernetes log tailing, pinned for the kubernetes-azure component."
+detect_commands = ["stern"]
+version_command = ["stern", "--version"]
+version_regex = '(?m)^version: ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "1.35.0"
+managed_only = true
+consequences = ["Exactly stern 1.35.0 from its GitHub release (SHA-256 as in the release's checksums.txt) under ~/.local/share/stern/1.35.0, linked from ~/.local/bin/stern; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/stern moves to the bootstrap backup."]
+
+[dependencies.stern.installers.default]
+method = "archive-release"
+name = "stern"
+version = "1.35.0"
+command = "stern"
+binary_path = "stern"
+
+[dependencies.stern.installers.default.urls]
+darwin-arm64 = "https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_darwin_amd64.tar.gz"
+linux-x64 = "https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_linux_amd64.tar.gz"
+linux-arm64 = "https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_linux_arm64.tar.gz"
+
+[dependencies.stern.installers.default.sha256]
+"https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_darwin_arm64.tar.gz" = "951ba00a33ea09b9e64c8ab7b71443b9be4d65f6f6c91b184fbec6d684d9dd0a"
+"https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_darwin_amd64.tar.gz" = "6a0b9d99a73a70326fc30079d1b70f03c9593f1b1d441c64a93907e79baec815"
+"https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_linux_amd64.tar.gz" = "03729b01a8fcfab25f6ea53389bd38bc37400ff86d90cd2dcda541f248cf843e"
+"https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_linux_arm64.tar.gz" = "b12f5e2ee0d01f6f21e0759cced0be2d8df9cd4e93e6a3cf11393170ae0f43cf"
+
+[dependencies.argocd]
+group = "cloud"
+label = "Argo CD CLI"
+description = "Argo CD CLI (argocd), pinned for the kubernetes-azure component."
+detect_commands = ["argocd"]
+version_command = ["argocd", "version", "--client", "--short"]
+version_regex = '(?m)^argocd: v([0-9]+\.[0-9]+\.[0-9]+)(?:\+\S*)?\s*$'
+pinned_version = "3.6.6"
+managed_only = true
+consequences = ["Exactly argocd 3.6.6 from its GitHub release (SHA-256 as in the release's cli_checksums.txt) under ~/.local/share/argocd/3.6.6, linked from ~/.local/bin/argocd; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/argocd moves to the bootstrap backup.", "Never logs in: argocd login, ~/.config/argocd and its contexts stay user-owned."]
+
+[dependencies.argocd.installers.default]
+method = "archive-release"
+raw_binary = true
+name = "argocd"
+version = "3.6.6"
+command = "argocd"
+binary_path = "argocd"
+
+[dependencies.argocd.installers.default.urls]
+darwin-arm64 = "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-darwin-arm64"
+darwin-x64 = "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-darwin-amd64"
+linux-x64 = "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-linux-amd64"
+linux-arm64 = "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-linux-arm64"
+
+[dependencies.argocd.installers.default.sha256]
+"https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-darwin-arm64" = "b13b5c39a353e522c5d4390cbba6808b4b383c3043b411d7143fe100a2840817"
+"https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-darwin-amd64" = "3d9a97c2ffba4b9064b83811295eee35aa4a2fc80249eb7bf36f61e69dc4c500"
+"https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-linux-amd64" = "7d501846c7fadf6e2cd3d077fb522f5464f9000b795c0530a154ed080dba8a51"
+"https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-linux-arm64" = "00f13d0d5d84b8c9652613573027a19f9034dc6a8fc98c8113df3d4919de7027"
 
 [dependencies.azure-cli]
 group = "cloud"
@@ -1481,33 +1605,6 @@ package = "direnv"
 method = "package"
 package = "direnv"
 
-[dependencies.chafa]
-group = "shell"
-description = "Terminal image previewer (Kitty graphics protocol, sixels, Unicode/ANSI fallback)."
-detect_commands = ["chafa"]
-skip_with_package_flag = true
-consequences = ["Installs chafa only when it is missing.", "Provides inline image previews with chafa --format=kitty on terminals that support the Kitty graphics protocol.", "Falls back to text/ANSI rendering on terminals without graphics protocol support."]
-
-[dependencies.chafa.installers.brew]
-method = "package"
-package = "chafa"
-
-[dependencies.chafa.installers.apt-get]
-method = "package"
-package = "chafa"
-
-[dependencies.chafa.installers.dnf]
-method = "package"
-package = "chafa"
-
-[dependencies.chafa.installers.yay]
-method = "package"
-package = "chafa"
-
-[dependencies.chafa.installers.pacman]
-method = "package"
-package = "chafa"
-
 [dependencies.nvm]
 group = "runtime"
 description = "Node Version Manager installed with the official upstream install script on macOS and Linux."
@@ -1659,13 +1756,9 @@ group = "core"
 description = "Terminal Git UI for repository browsing and staging."
 detect_commands = ["lazygit"]
 skip_with_package_flag = true
-consequences = ["Uses the native package manager when supported.", "Only installs lazygit when it is missing.", "Keeps terminal Git inspection and staging workflows available on fresh machines."]
+consequences = ["Installs lazygit only when it is missing; an installed copy, of any version, is kept.", "Homebrew, dnf, pacman or yay install their package; with apt (Ubuntu 24.04 and Debian 12 have no lazygit package) or no supported package manager, the SHA-256-verified lazygit 0.67.0 release (checksums.txt) goes under ~/.local/share/lazygit/0.67.0, linked from ~/.local/bin/lazygit, with no sudo."]
 
 [dependencies.lazygit.installers.brew]
-method = "package"
-package = "lazygit"
-
-[dependencies.lazygit.installers.apt-get]
 method = "package"
 package = "lazygit"
 
@@ -1680,6 +1773,106 @@ package = "lazygit"
 [dependencies.lazygit.installers.pacman]
 method = "package"
 package = "lazygit"
+
+[dependencies.lazygit.installers.default]
+method = "archive-release"
+name = "lazygit"
+version = "0.67.0"
+command = "lazygit"
+binary_path = "lazygit"
+
+[dependencies.lazygit.installers.default.urls]
+darwin-arm64 = "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_darwin_x86_64.tar.gz"
+linux-x64 = "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_linux_x86_64.tar.gz"
+linux-arm64 = "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_linux_arm64.tar.gz"
+
+[dependencies.lazygit.installers.default.sha256]
+"https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_darwin_arm64.tar.gz" = "aa022063125f758ba32acde9f983d86cf61ed29251bc591e15c663ff9db97f08"
+"https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_darwin_x86_64.tar.gz" = "3038d8745ae35bba758351995967db76e7c5e8b88da80d0f86fb4f55211754eb"
+"https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_linux_x86_64.tar.gz" = "0347b058ceccd067f412e6db1a40217a4161fca53663183ffe34d0ac429a3f87"
+"https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_linux_arm64.tar.gz" = "9d526b51c288110f5bf5d799075ba877705d350ca19537d2b8d8a7c8e5c2b1db"
+
+[dependencies.btop]
+group = "terminal"
+description = "btop resource monitor (CPU, memory, disks, network, processes); mux-layout ops opens it."
+detect_commands = ["btop"]
+skip_with_package_flag = true
+consequences = ["Installs btop with the native package manager only when it is missing (Homebrew on macOS, where upstream publishes no build; the distribution's package on Linux); an installed copy, of any version, is kept.", "Writes no btop config: ~/.config/btop stays btop's own."]
+
+[dependencies.btop.installers.brew]
+method = "package"
+package = "btop"
+
+[dependencies.btop.installers.apt-get]
+method = "package"
+package = "btop"
+
+[dependencies.btop.installers.dnf]
+method = "package"
+package = "btop"
+
+[dependencies.btop.installers.yay]
+method = "package"
+package = "btop"
+
+[dependencies.btop.installers.pacman]
+method = "package"
+package = "btop"
+
+[dependencies.tree]
+group = "shell"
+description = "tree, the recursive directory listing."
+detect_commands = ["tree"]
+skip_with_package_flag = true
+consequences = ["Installs tree with the native package manager only when it is missing; an installed copy, of any version, is kept."]
+
+[dependencies.tree.installers.brew]
+method = "package"
+package = "tree"
+
+[dependencies.tree.installers.apt-get]
+method = "package"
+package = "tree"
+
+[dependencies.tree.installers.dnf]
+method = "package"
+package = "tree"
+
+[dependencies.tree.installers.yay]
+method = "package"
+package = "tree"
+
+[dependencies.tree.installers.pacman]
+method = "package"
+package = "tree"
+
+[dependencies.pv]
+group = "shell"
+description = "pv (Pipe Viewer), progress, rate and ETA for data moving through a pipe."
+detect_commands = ["pv"]
+skip_with_package_flag = true
+consequences = ["Installs pv with the native package manager only when it is missing; an installed copy, of any version, is kept."]
+
+[dependencies.pv.installers.brew]
+method = "package"
+package = "pv"
+
+[dependencies.pv.installers.apt-get]
+method = "package"
+package = "pv"
+
+[dependencies.pv.installers.dnf]
+method = "package"
+package = "pv"
+
+[dependencies.pv.installers.yay]
+method = "package"
+package = "pv"
+
+[dependencies.pv.installers.pacman]
+method = "package"
+package = "pv"
 
 [dependencies.lsp-markdown]
 group = "editor"
@@ -1715,13 +1908,15 @@ darwin-arm64 = "https://github.com/artempyanykh/marksman/releases/download/2026-
 "https://github.com/artempyanykh/marksman/releases/download/2026-02-08/marksman-linux-arm64" = "db8e124527f7f8048e3e6c91821b9c52ef173d92c01e47d221bf1337afd962fb"
 "https://github.com/artempyanykh/marksman/releases/download/2026-02-08/marksman-macos" = "6a801c17b5ac0dba69787c5282b3b3bd416e66c96253fae098d311c6bbd1833b"
 
-[dependencies.lsp-svg]
+[dependencies.lsp-web]
 group = "editor"
-description = "HTML/SVG language server for Neovim diagnostics on SVG files."
+label = "HTML, CSS, ESLint and JSON language servers"
+description = "vscode-langservers-extracted: the HTML (and SVG), CSS, ESLint and JSON language servers Neovim runs, from one npm package."
 detect_commands = ["vscode-html-language-server"]
-consequences = ["Installs the VS Code HTML language server (vscode-langservers-extracted 4.10.0, npm --before its publish day) globally with npm when it is missing; an installed copy, of any version, is kept.", "Provides a practical LSP backend for SVG/XML-like document editing through Neovim."]
+requires = ["nvm"]
+consequences = ["Installs vscode-langservers-extracted 4.10.0 globally with npm (--before its publish day) when vscode-html-language-server is missing; an installed copy, of any version, is kept.", "One package gives Neovim's html, cssls, eslint and jsonls servers (vscode-html/css/eslint/json-language-server); the eslint server lints with each project's own ESLint and configuration."]
 
-[dependencies.lsp-svg.installers.default]
+[dependencies.lsp-web.installers.default]
 method = "npm-global"
 package = "vscode-langservers-extracted@4.10.0"
 # npm --before: the day after 4.10.0 was published (2024-05-08T02:25Z).
@@ -1731,6 +1926,7 @@ before = "2024-05-09T00:00:00Z"
 group = "editor"
 description = "TypeScript language server used for JavaScript and TypeScript projects."
 detect_commands = ["typescript-language-server"]
+requires = ["nvm"]
 consequences = ["Installs typescript-language-server 5.3.0 and TypeScript 7.0.2 globally with npm (--before the day after the later one was published) when missing; an installed copy, of any version, is kept.", "Covers JavaScript and TypeScript LSP workflows for Neovim."]
 
 [dependencies.lsp-js-ts.installers.default]
@@ -1781,36 +1977,20 @@ darwin-arm64 = "https://github.com/LuaLS/lua-language-server/releases/download/3
 
 [dependencies.lsp-rust]
 group = "editor"
-description = "rust-analyzer language server for Rust projects."
+description = "Opt-in rust-analyzer language server for Rust projects, as the rustup component of the active toolchain."
 detect_commands = ["rust-analyzer"]
+# rustup's rust-analyzer proxy exists without the component; it then fails this probe.
 verify_command = ["rust-analyzer", "--version"]
-skip_with_package_flag = true
-consequences = ["Installs rust-analyzer through the native package manager when missing.", "Provides Rust diagnostics and navigation to Neovim."]
+consequences = ["Opt-in only (deps install --dependencies lsp-rust): rustup component add rust-analyzer on every platform, so it matches the toolchain's rustc and std; its version follows that toolchain (rustup update), not the manifest.", "Fails, installing nothing, when rustup is not on PATH: install rustup first (https://rustup.rs, or brew install rustup). Neovim enables its rust_analyzer server only while rust-analyzer runs; Mason never downloads it."]
 
-[dependencies.lsp-rust.installers.brew]
+[dependencies.lsp-rust.installers.default]
 method = "rust-analyzer"
-package = "rust-analyzer"
-
-[dependencies.lsp-rust.installers.apt-get]
-method = "package"
-package = "rust-analyzer"
-
-[dependencies.lsp-rust.installers.dnf]
-method = "package"
-package = "rust-analyzer"
-
-[dependencies.lsp-rust.installers.yay]
-method = "package"
-package = "rust-analyzer"
-
-[dependencies.lsp-rust.installers.pacman]
-method = "package"
-package = "rust-analyzer"
 
 [dependencies.lsp-python]
 group = "editor"
 description = "basedpyright language server for Python projects."
 detect_commands = ["basedpyright-langserver"]
+requires = ["nvm"]
 consequences = ["Installs basedpyright 1.39.9 globally with npm (--before its publish day) when missing; an installed copy, of any version, is kept.", "Provides Python diagnostics for Neovim."]
 
 [dependencies.lsp-python.installers.default]
@@ -1819,34 +1999,242 @@ package = "basedpyright@1.39.9"
 # npm --before: the day after 1.39.9 was published (2026-06-27T02:18Z).
 before = "2026-06-28T00:00:00Z"
 
-[dependencies.yaml-tools]
+[dependencies.lsp-bash]
 group = "editor"
-description = "YAML validation tools and PyYAML module for plugin/skill validators."
-detect_commands = ["yamllint"]
-verify_command = ["python3", "-c", "import yaml"]
-consequences = ["Installs yamllint 1.38.0 and PyYAML 6.0.3 into the current user's Python environment when yamllint is missing (the Linux package-manager installers take the distribution's versions); an installed copy, of any version, is kept.", "Lets plugin-creator validation and YAML syntax checks run on fresh machines."]
+label = "bash-language-server"
+description = "bash-language-server for shell scripts in Neovim, with ShellCheck diagnostics from the agent toolbelt's shellcheck."
+detect_commands = ["bash-language-server"]
+requires = ["nvm"]
+consequences = ["Installs bash-language-server 5.8.1 globally with npm (--before its publish day) when missing; an installed copy, of any version, is kept.", "Its diagnostics come from the shellcheck on PATH (agent-shell installs it); Neovim formats shell files with shfmt through conform."]
 
-[dependencies.yaml-tools.installers.default]
-method = "python-user"
-# Exact pins; pip has no publish-date cutoff here, so transitive packages (yamllint's pathspec) still float.
-packages = ["yamllint==1.38.0", "PyYAML==6.0.3"]
-commands = ["yamllint"]
+[dependencies.lsp-bash.installers.default]
+method = "npm-global"
+package = "bash-language-server@5.8.1"
+# npm --before: the day after 5.8.1 was published (2026-09-19T20:44Z).
+before = "2026-09-20T00:00:00Z"
 
-[dependencies.yaml-tools.installers.apt-get]
-method = "package-list"
-packages = ["yamllint", "python3-yaml"]
+[dependencies.lsp-docker]
+group = "editor"
+label = "Dockerfile language server"
+description = "Dockerfile language server (rcjsuen/dockerfile-language-server) for Dockerfiles in Neovim."
+detect_commands = ["docker-langserver"]
+requires = ["nvm"]
+consequences = ["Installs dockerfile-language-server-nodejs 0.15.0 globally with npm (--before its publish day) when docker-langserver is missing; an installed copy, of any version, is kept.", "Needs no Docker daemon: it only reads Dockerfiles."]
 
-[dependencies.yaml-tools.installers.dnf]
-method = "package-list"
-packages = ["yamllint", "python3-pyyaml"]
+[dependencies.lsp-docker.installers.default]
+method = "npm-global"
+package = "dockerfile-language-server-nodejs@0.15.0"
+# npm --before: the day after 0.15.0 was published (2025-10-15T20:57Z).
+before = "2025-10-16T00:00:00Z"
 
-[dependencies.yaml-tools.installers.yay]
-method = "package-list"
-packages = ["yamllint", "python-yaml"]
+[dependencies.lsp-compose]
+group = "editor"
+label = "Docker Compose language service"
+description = "Microsoft's Docker Compose language service for compose files in Neovim."
+detect_commands = ["docker-compose-langserver"]
+requires = ["nvm"]
+consequences = ["Installs @microsoft/compose-language-service 1.0.0 globally with npm (--before its publish day) when docker-compose-langserver is missing; an installed copy, of any version, is kept.", "Neovim runs it beside yamlls on compose.yaml and docker-compose.yml; it needs no Docker daemon."]
 
-[dependencies.yaml-tools.installers.pacman]
-method = "package-list"
-packages = ["yamllint", "python-yaml"]
+[dependencies.lsp-compose.installers.default]
+method = "npm-global"
+package = "@microsoft/compose-language-service@1.0.0"
+# npm --before: the day after 1.0.0 was published (2026-07-29T19:08Z).
+before = "2026-07-30T00:00:00Z"
+
+[dependencies.lsp-yaml]
+group = "editor"
+label = "yaml-language-server"
+description = "Red Hat's yaml-language-server for YAML files in Neovim (schemas from the SchemaStore catalog)."
+detect_commands = ["yaml-language-server"]
+requires = ["nvm"]
+consequences = ["Installs yaml-language-server 2.0.0 globally with npm (--before its publish day) when missing; an installed copy, of any version, is kept, and Mason no longer downloads one.", "Neovim's yamlls server runs it; schema downloads happen in the editor, never in the bootstrap."]
+
+[dependencies.lsp-yaml.installers.default]
+method = "npm-global"
+package = "yaml-language-server@2.0.0"
+# npm --before: the day after 2.0.0 was published (2026-10-16T01:03Z).
+before = "2026-10-17T00:00:00Z"
+
+[dependencies.lsp-toml]
+group = "editor"
+label = "taplo (TOML)"
+description = "taplo, the TOML toolkit whose language server Neovim runs on TOML files, pinned."
+detect_commands = ["taplo"]
+version_command = ["taplo", "--version"]
+version_regex = '(?m)^taplo ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.10.0"
+managed_only = true
+consequences = ["Exactly taplo 0.10.0 from its GitHub release (one gzip-compressed binary per platform; taplo publishes no checksum file, so the SHA-256 are the release assets' own) under ~/.local/share/taplo/0.10.0, linked from ~/.local/bin/taplo; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/taplo moves to the bootstrap backup. Mason's copy, if any, is no longer used.", "Neovim's taplo server runs it; nothing is formatted or configured by the bootstrap."]
+
+[dependencies.lsp-toml.installers.default]
+method = "archive-release"
+raw_binary = true
+name = "taplo"
+version = "0.10.0"
+command = "taplo"
+binary_path = "taplo"
+
+[dependencies.lsp-toml.installers.default.urls]
+darwin-arm64 = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-aarch64.gz"
+darwin-x64 = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-x86_64.gz"
+linux-x64 = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-x86_64.gz"
+linux-arm64 = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-aarch64.gz"
+
+[dependencies.lsp-toml.installers.default.sha256]
+"https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-aarch64.gz" = "713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d"
+"https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-x86_64.gz" = "898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2"
+"https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-x86_64.gz" = "8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156"
+"https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-aarch64.gz" = "033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07bccdcc3"
+
+[dependencies.stylua]
+group = "editor"
+label = "StyLua"
+description = "StyLua, the Lua formatter Neovim's conform runs on Lua files, pinned."
+detect_commands = ["stylua"]
+version_command = ["stylua", "--version"]
+version_regex = '(?m)^stylua ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "2.6.0"
+managed_only = true
+consequences = ["Exactly StyLua 2.6.0 from its GitHub release (SHA-256 as GitHub lists them for the release assets; StyLua publishes no checksum file) under ~/.local/share/stylua/2.6.0, linked from ~/.local/bin/stylua; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/stylua moves to the bootstrap backup. Mason's copy, if any, is no longer used."]
+
+[dependencies.stylua.installers.default]
+method = "archive-release"
+name = "stylua"
+version = "2.6.0"
+command = "stylua"
+binary_path = "stylua"
+
+[dependencies.stylua.installers.default.urls]
+darwin-arm64 = "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-aarch64.zip"
+darwin-x64 = "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-x86_64.zip"
+linux-x64 = "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-x86_64.zip"
+linux-arm64 = "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-aarch64.zip"
+
+[dependencies.stylua.installers.default.sha256]
+"https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-aarch64.zip" = "dab9b66d340ca5ffc8225211f1dcf89b84783e09b8cbec8c518497eba81f3c42"
+"https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-x86_64.zip" = "90779aa873837b2dff8eb3361bd27950303914c24265a59cae0a0d0629d71585"
+"https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-x86_64.zip" = "a485f72bbfa22e4642e77a84b5edc2611a5cab7477b34e2e709dd8f78e919895"
+"https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-aarch64.zip" = "8e67539e5fdf7a81cd03cf592b0df18d3bb96ee17a5ea5d9bf67b86387b903b0"
+
+[dependencies.lsp-tailwind]
+group = "editor"
+label = "Tailwind CSS language server"
+description = "Opt-in Tailwind CSS language server for projects that use Tailwind, in Neovim."
+detect_commands = ["tailwindcss-language-server"]
+requires = ["nvm"]
+consequences = ["Opt-in only (deps install --dependencies lsp-tailwind): installs @tailwindcss/language-server 0.16.0 globally with npm (--before its publish day) when missing; an installed copy, of any version, is kept.", "Neovim enables its tailwindcss server only while tailwindcss-language-server is on PATH; Mason never downloads it."]
+
+[dependencies.lsp-tailwind.installers.default]
+method = "npm-global"
+package = "@tailwindcss/language-server@0.16.0"
+# npm --before: the day after 0.16.0 was published (2026-07-17T15:29Z).
+before = "2026-07-18T00:00:00Z"
+
+[dependencies.lsp-go]
+group = "editor"
+label = "gopls"
+description = "Opt-in gopls, the Go language server, built with the user's Go at an exact module version."
+detect_commands = ["gopls"]
+version_command = ["gopls", "version"]
+version_regex = '(?m)^golang\.org/x/tools/gopls v([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.25.0"
+consequences = ["Opt-in only (deps install --dependencies lsp-go): GOBIN=~/.local/bin go install golang.org/x/tools/gopls@v0.25.0, which Go verifies against its checksum database (sum.golang.org); a gopls of another version is replaced by the one in ~/.local/bin, first on PATH.", "Needs Go on PATH and fails, installing nothing, without it: Go is the user's (brew install go, the distribution's golang package), never installed or upgraded here. Neovim enables its gopls server only while gopls is on PATH; Mason never downloads it."]
+
+[dependencies.lsp-go.installers.default]
+method = "go-install"
+package = "golang.org/x/tools/gopls@v0.25.0"
+version = "0.25.0"
+
+[dependencies.lsp-terraform]
+group = "editor"
+label = "terraform-ls"
+description = "Opt-in terraform-ls, HashiCorp's Terraform language server for Neovim, pinned."
+detect_commands = ["terraform-ls"]
+version_command = ["terraform-ls", "--version"]
+version_regex = '(?m)^v?([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.39.1"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies lsp-terraform). Exactly terraform-ls 0.39.1 from releases.hashicorp.com (SHA-256 as in the release's SHA256SUMS) under ~/.local/share/terraform-ls/0.39.1, linked from ~/.local/bin/terraform-ls; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/terraform-ls moves to the bootstrap backup.", "Neovim enables its terraformls server only while terraform-ls is on PATH; Mason never downloads it."]
+
+[dependencies.lsp-terraform.installers.default]
+method = "archive-release"
+name = "terraform-ls"
+version = "0.39.1"
+command = "terraform-ls"
+binary_path = "terraform-ls"
+
+[dependencies.lsp-terraform.installers.default.urls]
+darwin-arm64 = "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_darwin_arm64.zip"
+darwin-x64 = "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_darwin_amd64.zip"
+linux-x64 = "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_linux_amd64.zip"
+linux-arm64 = "https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_linux_arm64.zip"
+
+[dependencies.lsp-terraform.installers.default.sha256]
+"https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_darwin_arm64.zip" = "07748aa989fc3b9f6e4538ff83bc2e607ebc20c7587ce6556ae555d631e70b1b"
+"https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_darwin_amd64.zip" = "25814afdbec9163de4ad8db58960195b9fc65ddc5405a5df7163bbdbd08b5325"
+"https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_linux_amd64.zip" = "fe2a158e4a1a8ec8047dae9e06c439b468412aa579929ba28b2e1258cedef9c0"
+"https://releases.hashicorp.com/terraform-ls/0.39.1/terraform-ls_0.39.1_linux_arm64.zip" = "a72a6d9f72580cfc30cc06d3c973fd5f55790f62e3ddb195998435070d9af36d"
+
+[dependencies.tfswitch]
+group = "cloud"
+label = "tfswitch"
+description = "Opt-in tfswitch (warrensbox/terraform-switcher), which installs and switches the Terraform version a project asks for, pinned."
+detect_commands = ["tfswitch"]
+version_command = ["tfswitch", "--version"]
+version_regex = '(?m)^Version: v([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "1.21.0"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies tfswitch). Exactly tfswitch 1.21.0 from its GitHub release (SHA-256 as in the release's checksums file) under ~/.local/share/tfswitch/1.21.0, linked from ~/.local/bin/tfswitch; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/tfswitch moves to the bootstrap backup.", "Installs tfswitch only: the Terraform binaries it downloads, and where, stay its own (its default is ~/bin)."]
+
+[dependencies.tfswitch.installers.default]
+method = "archive-release"
+name = "tfswitch"
+version = "1.21.0"
+command = "tfswitch"
+binary_path = "tfswitch"
+
+[dependencies.tfswitch.installers.default.urls]
+darwin-arm64 = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_amd64.tar.gz"
+linux-x64 = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_amd64.tar.gz"
+linux-arm64 = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_arm64.tar.gz"
+
+[dependencies.tfswitch.installers.default.sha256]
+"https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_arm64.tar.gz" = "a22c106975f47f99e63053dab4a8f72d293d12399ec0f66eb87703866c67f704"
+"https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_amd64.tar.gz" = "ecb12854e49675311df2bd803d264f1d420a48f3357a4586fd39ffcdac58bbb5"
+"https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_amd64.tar.gz" = "ccab30665f0594ce49f942c7b6b3f90d7cf8b826390cce81d9daeccff0d8a6b6"
+"https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_arm64.tar.gz" = "59005714f87e5db8c54aa31349d73b3fdb74f0bc4081f7e56714ef50a14f146e"
+
+[dependencies.lsp-sql]
+group = "editor"
+label = "Postgres language server"
+description = "Opt-in Postgres language server (supabase-community/postgres-language-server) for SQL files in Neovim, pinned."
+detect_commands = ["postgres-language-server"]
+version_command = ["postgres-language-server", "--version"]
+version_regex = '(?m)^Version: ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.28.2"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies lsp-sql). Exactly postgres-language-server 0.28.2 from its GitHub release (SHA-256 as GitHub lists them for the release assets) under ~/.local/share/postgres-language-server/0.28.2, linked from ~/.local/bin/postgres-language-server; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/postgres-language-server moves to the bootstrap backup.", "Neovim enables its postgres_lsp server only while postgres-language-server is on PATH; Mason never downloads it. Database connections come from a project's postgres-language-server.jsonc, never from the bootstrap."]
+
+[dependencies.lsp-sql.installers.default]
+method = "archive-release"
+raw_binary = true
+name = "postgres-language-server"
+version = "0.28.2"
+command = "postgres-language-server"
+binary_path = "postgres-language-server"
+
+[dependencies.lsp-sql.installers.default.urls]
+darwin-arm64 = "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_aarch64-apple-darwin"
+darwin-x64 = "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_x86_64-apple-darwin"
+linux-x64 = "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_x86_64-unknown-linux-gnu"
+linux-arm64 = "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_aarch64-unknown-linux-gnu"
+
+[dependencies.lsp-sql.installers.default.sha256]
+"https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_aarch64-apple-darwin" = "e6d113284280977265e9d9000a47d9600d0fb58fe6d5d076726328678f5a66ec"
+"https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_x86_64-apple-darwin" = "8c709d766ea9c6715a150dbca7c9c0e07dc0b6e585ba329449b0a22839921eca"
+"https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_x86_64-unknown-linux-gnu" = "82ff82e39be65824378afa5d02626a1b42e8d8e48f97cb4938e4d477c8a9be52"
+"https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/postgres-language-server_aarch64-unknown-linux-gnu" = "7be7de3660df047fd712f8fca4d6c42ecf1515daad952715eb02e29053ce256c"
 
 [dependencies.worktrunk]
 group = "ai"
@@ -2133,6 +2521,55 @@ python = "3.13"
 # The day after 0.17.7 reached PyPI (2026-12-10T16:21Z); ruff has no runtime dependencies.
 exclude_newer = "2026-12-11T00:00:00Z"
 
+[dependencies.gitleaks]
+group = "shell"
+label = "gitleaks"
+description = "gitleaks, the secret scanner for diffs, staged changes and Git history, pinned."
+detect_commands = ["gitleaks"]
+version_command = ["gitleaks", "version"]
+version_regex = '(?m)^v?([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "8.30.1"
+managed_only = true
+consequences = ["Exactly gitleaks 8.30.1 from its GitHub release (SHA-256 as in the release's checksums file) under ~/.local/share/gitleaks/8.30.1, linked from ~/.local/bin/gitleaks; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/gitleaks moves to the bootstrap backup.", "Installs the CLI only: no Git hook, CI job or configuration is written, and nothing is scanned by the bootstrap."]
+
+[dependencies.gitleaks.installers.default]
+method = "archive-release"
+name = "gitleaks"
+version = "8.30.1"
+command = "gitleaks"
+binary_path = "gitleaks"
+
+[dependencies.gitleaks.installers.default.urls]
+darwin-arm64 = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_x64.tar.gz"
+linux-x64 = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+linux-arm64 = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz"
+
+[dependencies.gitleaks.installers.default.sha256]
+"https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz" = "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"
+"https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_x64.tar.gz" = "dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709"
+"https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+"https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz" = "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+
+[dependencies.yamllint]
+group = "shell"
+label = "yamllint"
+description = "yamllint, the YAML linter the implementation skill's focused checks run on changed YAML files, pinned."
+detect_commands = ["yamllint"]
+requires = ["uv"]
+version_command = ["yamllint", "--version"]
+version_regex = '^yamllint ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
+pinned_version = "1.38.0"
+managed_only = true
+consequences = ["Exactly yamllint 1.38.0 as a uv tool on Python 3.13, resolved with --exclude-newer 2026-01-14T00:00:00Z, linked from ~/.local/bin/yamllint; other installs stay shadowed, and a different ~/.local/bin/yamllint (such as the pip --user script the retired yaml-tools left) moves to the bootstrap backup.", "Installs the CLI only: no .yamllint is written and nothing is linted by the bootstrap; moving the pin is a repository change."]
+
+[dependencies.yamllint.installers.default]
+method = "uv-tool"
+package = "yamllint==1.38.0"
+python = "3.13"
+# The day after 1.38.0 reached PyPI (2026-01-13T07:47Z); its pathspec and PyYAML resolve with the same cutoff.
+exclude_newer = "2026-01-14T00:00:00Z"
+
 [dependencies.glab]
 group = "shell"
 description = "glab CLI for noninteractive bash workflows."
@@ -2171,6 +2608,215 @@ linux-x64 = "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/gla
 "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_darwin_amd64.tar.gz" = "81fa05337d7d4dd92e33c0341a568ebb7255819cfbe02da10d29b8977dfd993a"
 "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_linux_arm64.tar.gz" = "7c4befd271203745b674caae2a69590ea5f9c6e5dee78bd3b40ba0e2a7c74749"
 "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_linux_amd64.tar.gz" = "580dbca43835b47267e512476a442f6b2e8785a82b26ccacee22bd7010662b2d"
+
+[dependencies.pandoc]
+group = "shell"
+description = "Opt-in pandoc, the document converter (Markdown, HTML, DOCX, PDF through a LaTeX engine)."
+detect_commands = ["pandoc"]
+skip_with_package_flag = true
+consequences = ["Opt-in only (deps install --dependencies pandoc): installs pandoc with the native package manager only when it is missing; an installed copy, of any version, is kept.", "No LaTeX engine is installed: PDF output needs one of your own."]
+
+[dependencies.pandoc.installers.brew]
+method = "package"
+package = "pandoc"
+
+[dependencies.pandoc.installers.apt-get]
+method = "package"
+package = "pandoc"
+
+[dependencies.pandoc.installers.dnf]
+method = "package"
+package = "pandoc"
+
+[dependencies.pandoc.installers.yay]
+method = "package"
+package = "pandoc-cli"
+
+[dependencies.pandoc.installers.pacman]
+method = "package"
+package = "pandoc-cli"
+
+[dependencies.act]
+group = "shell"
+label = "act"
+description = "Opt-in act (nektos/act), which runs GitHub Actions workflows locally in Docker containers, pinned."
+detect_commands = ["act"]
+version_command = ["act", "--version"]
+version_regex = '(?m)^act version ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "0.2.99"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies act). Exactly act 0.2.99 from its GitHub release (SHA-256 as in the release's checksums.txt) under ~/.local/share/act/0.2.99, linked from ~/.local/bin/act; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/act moves to the bootstrap backup.", "It needs a running Docker daemon, which is not installed or configured; ~/.actrc and its runner images stay user-owned."]
+
+[dependencies.act.installers.default]
+method = "archive-release"
+name = "act"
+version = "0.2.99"
+command = "act"
+binary_path = "act"
+
+[dependencies.act.installers.default.urls]
+darwin-arm64 = "https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_x86_64.tar.gz"
+linux-x64 = "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_x86_64.tar.gz"
+linux-arm64 = "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_arm64.tar.gz"
+
+[dependencies.act.installers.default.sha256]
+"https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_arm64.tar.gz" = "53e650238211e6af86458c252e896dac30497eb16fecf08dd7fef4d9ce6eec5b"
+"https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_x86_64.tar.gz" = "67129cc527906cad2cbfe90fbae73d0fc9c077d481c8fea2da874c94e0500203"
+"https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_x86_64.tar.gz" = "244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd"
+"https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_arm64.tar.gz" = "e7544abd0d74a06fd63a158a45c0f935c54a3f8759bf4c615034b1eb66d3a950"
+
+[dependencies.psql]
+group = "shell"
+description = "Opt-in psql, the PostgreSQL client (libpq), for databases outside Docker; local ones stay docker exec."
+detect_commands = ["psql"]
+# Homebrew's libpq is keg-only: its psql is not on PATH until the managed zsh environment adds it.
+detect_paths = ["/opt/homebrew/opt/libpq/bin/psql", "/usr/local/opt/libpq/bin/psql"]
+skip_with_package_flag = true
+consequences = ["Opt-in only (deps install --dependencies psql): installs the client only, never a server, with the native package manager when psql is missing: Homebrew libpq (keg-only; ~/.config/zsh/env.zsh puts /opt/homebrew/opt/libpq/bin on PATH), postgresql-client (apt), postgresql (dnf) or postgresql-libs (pacman, yay).", "Connections, ~/.pgpass and service files stay user-owned."]
+
+[dependencies.psql.installers.brew]
+method = "package"
+package = "libpq"
+
+[dependencies.psql.installers.apt-get]
+method = "package"
+package = "postgresql-client"
+
+[dependencies.psql.installers.dnf]
+method = "package"
+package = "postgresql"
+
+[dependencies.psql.installers.yay]
+method = "package"
+package = "postgresql-libs"
+
+[dependencies.psql.installers.pacman]
+method = "package"
+package = "postgresql-libs"
+
+[dependencies.redis-cli]
+group = "shell"
+description = "Opt-in redis-cli (or Valkey's valkey-cli), the Redis/Valkey client, for servers outside Docker."
+detect_commands = ["redis-cli", "valkey-cli"]
+skip_with_package_flag = true
+consequences = ["Opt-in only (deps install --dependencies redis-cli): installs it with the native package manager when neither redis-cli nor valkey-cli is on PATH: Homebrew redis (the server is not started), redis-tools (apt), redis (dnf) or valkey (pacman, yay, whose package also links redis-cli).", "Never starts a server: local Redis or Valkey stays a Docker container (docker exec)."]
+
+[dependencies.redis-cli.installers.brew]
+method = "package"
+package = "redis"
+
+[dependencies.redis-cli.installers.apt-get]
+method = "package"
+package = "redis-tools"
+
+[dependencies.redis-cli.installers.dnf]
+method = "package"
+package = "redis"
+
+[dependencies.redis-cli.installers.yay]
+method = "package"
+package = "valkey"
+
+[dependencies.redis-cli.installers.pacman]
+method = "package"
+package = "valkey"
+
+[dependencies.hadolint]
+group = "shell"
+label = "hadolint"
+description = "Opt-in hadolint, the Dockerfile linter, pinned."
+detect_commands = ["hadolint"]
+version_command = ["hadolint", "--version"]
+version_regex = '(?m)^Haskell Dockerfile Linter ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+pinned_version = "2.16.1"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies hadolint). Exactly hadolint 2.16.1 from its GitHub release (SHA-256 as in the release's checksums.sha256) under ~/.local/share/hadolint/2.16.1, linked from ~/.local/bin/hadolint; a Homebrew or distro copy stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/hadolint moves to the bootstrap backup."]
+
+[dependencies.hadolint.installers.default]
+method = "archive-release"
+raw_binary = true
+name = "hadolint"
+version = "2.16.1"
+command = "hadolint"
+binary_path = "hadolint"
+
+[dependencies.hadolint.installers.default.urls]
+darwin-arm64 = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-arm64"
+darwin-x64 = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-x86_64"
+linux-x64 = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-x86_64"
+linux-arm64 = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-arm64"
+
+[dependencies.hadolint.installers.default.sha256]
+"https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-arm64" = "9c04539bd0eb6306b07bb42431013ddc2099f3d3e2363449df11709008d61712"
+"https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-x86_64" = "a92fe0bfefe1d4aa5082c54ad051f1e9c8b5b21f0a9cfa475867ee1cd5882672"
+"https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-x86_64" = "a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244"
+"https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-arm64" = "1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e"
+
+[dependencies.ty]
+group = "shell"
+label = "ty"
+description = "Opt-in ty, Astral's Python type checker, pinned (projects usually pin their own in their dev dependencies)."
+detect_commands = ["ty"]
+requires = ["uv"]
+version_command = ["ty", "--version"]
+version_regex = '^ty ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
+pinned_version = "1.4.0"
+managed_only = true
+consequences = ["Opt-in only (deps install --dependencies ty): exactly ty 1.4.0 as a uv tool on Python 3.13, resolved with --exclude-newer 2026-12-11T00:00:00Z, linked from ~/.local/bin/ty; other installs stay shadowed, and a different ~/.local/bin/ty moves to the bootstrap backup.", "A project's own ty (uv run ty) is the one its checks use; this is the global CLI."]
+
+[dependencies.ty.installers.default]
+method = "uv-tool"
+package = "ty==1.4.0"
+python = "3.13"
+# The day after 1.4.0 reached PyPI (2026-12-10T21:25Z); ty has no runtime dependencies.
+exclude_newer = "2026-12-11T00:00:00Z"
+
+[dependencies.bash]
+group = "shell"
+label = "bash 4+ (macOS)"
+description = "Opt-in Homebrew bash on macOS, whose /bin/bash is 3.2, for scripts that need bash 4 or newer (the vast-llm and colab-llm scripts target it; CI installs it the same way)."
+platforms = ["darwin"]
+detect_commands = ["bash"]
+# /bin/bash (3.2) fails the probe when it comes first on PATH; Homebrew's then still counts.
+detect_paths = ["/opt/homebrew/bin/bash", "/usr/local/bin/bash"]
+# bash translates "version" (GNU bash, versione 5.3 in an Italian locale): probe it in the C locale.
+version_command = ["env", "LC_ALL=C", "bash", "--version"]
+version_regex = '(?m)^GNU bash, version ([0-9]+\.[0-9]+\.[0-9]+)'
+minimum_version = "4.0.0"
+consequences = ["Opt-in, macOS only (deps install --dependencies bash): brew install bash when no bash 4+ is found; /bin/bash and the login shell (zsh) are left alone, and Homebrew keeps it upgraded.", "Scripts that run env bash get it wherever Homebrew's bin comes before /bin on PATH, as the managed zsh profile sets it."]
+
+[dependencies.bash.installers.brew]
+method = "package"
+package = "bash"
+
+[dependencies.1password-cli]
+group = "shell"
+label = "1Password CLI (op)"
+description = "Opt-in 1Password CLI (op), installed only: Loomatic never runs it, signs in or reads a secret with it."
+detect_commands = ["op"]
+# No version_command on purpose: not even doctor runs op.
+consequences = ["Opt-in only (deps install --dependencies 1password-cli), installed only when op is missing: on macOS Homebrew's 1password-cli cask (1Password's own signed build, kept current by Homebrew); on Linux the 1Password CLI 2.43.0 zip from cache.agilebits.com, its SHA-256 recorded when pinned (1Password publishes a detached op.sig signature, no checksum file), under ~/.local/share/1password-cli/2.43.0, linked from ~/.local/bin/op.", "Loomatic never runs op, not even to probe its version; sign-in, the desktop app integration and every secret stay yours."]
+
+[dependencies.1password-cli.installers.darwin]
+method = "brew-cask"
+package = "1password-cli"
+without_homebrew = "install the 1Password CLI by hand from https://developer.1password.com/docs/cli/get-started/"
+
+[dependencies.1password-cli.installers.default]
+method = "archive-release"
+name = "1password-cli"
+version = "2.43.0"
+command = "op"
+binary_path = "op"
+
+[dependencies.1password-cli.installers.default.urls]
+linux-x64 = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_amd64_v2.43.0.zip"
+linux-arm64 = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_arm64_v2.43.0.zip"
+
+[dependencies.1password-cli.installers.default.sha256]
+"https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_amd64_v2.43.0.zip" = "bf8618bc435d44f024459f31c7e6c55f7497dcc4f05caf0168c59edd1facc751"
+"https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_arm64_v2.43.0.zip" = "1c346b87679da8e9457a0a2895501c5a3b9289f00f3bfdfdfdffd485eddf9857"
 
 [dependencies.semgrep]
 group = "optional"

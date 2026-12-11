@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from bootstrap import BootstrapApp, load_manifest, parse_version, version_at_least
 from bootstrap_sync import apply_directory_sync_plan, plan_directory_sync
+from gate_python import system_path
 from setup_nvim import TOOLCHAIN_DEPENDENCIES, build_nvim_commands, isolated_environment, run_commands
 
 
@@ -273,6 +274,93 @@ vim.api.nvim_create_autocmd('VimEnter', {
                 ensure(completed.returncode == 0, f"nvim failed for {flag or 'no flag'}: {completed.stderr}")
                 events = log_path.read_text(encoding="utf-8").splitlines()
                 ensure(events == expected, f"IDE flag {flag or '(none)'} produced {events}, expected {expected}")
+
+    def test_language_servers_enable_only_with_their_executables(self) -> None:
+        """Each server is enabled while its executable is on PATH; a default one also while Mason installs it, an
+        opt-in one never: Mason gets no package for it."""
+        nvim = shutil.which("nvim")
+        if not nvim:
+            self.skipTest("Neovim executable absent")
+        config_root = Path(__file__).resolve().parents[1] / "nvim/.config/nvim"
+        fixture = """
+local calls = {}
+package.preload['mason'] = function() return { setup = function() end } end
+package.preload['mason-lspconfig'] = function()
+  return { setup = function(opts) calls.servers = opts.ensure_installed end }
+end
+package.preload['mason-tool-installer'] = function()
+  return { setup = function(opts) calls.packages = opts.ensure_installed end }
+end
+local ok, err = pcall(function()
+  local config = require 'loomatic.config'
+  require('loomatic.core.options').setup()
+  require('loomatic.tooling.lsp').setup()
+  local enabled = {}
+  for name in pairs(config.servers) do
+    if vim.lsp.is_enabled(name) then enabled[#enabled + 1] = name end
+  end
+  table.sort(enabled)
+  local defaults = {}
+  for name in pairs(config.mason.servers) do defaults[#defaults + 1] = name end
+  table.sort(defaults)
+  local servers = {}
+  for name, server in pairs(config.servers) do servers[name] = server.executable end
+  local ruff = vim.lsp.config.ruff
+  local client = { server_capabilities = { hoverProvider = true } }
+  ruff.on_attach(client)
+  local file = assert(io.open(vim.env.LOOMATIC_TEST_LOG, 'w'))
+  file:write(vim.json.encode {
+    enabled = enabled, defaults = defaults, servers = servers, mason_servers = calls.servers or {},
+    mason_packages = calls.packages or {}, ruff_hover = client.server_capabilities.hoverProvider,
+    basedpyright = vim.lsp.config.basedpyright.settings, python = require('loomatic.config').formatters_by_ft.python,
+    filetypes = vim.tbl_map(function(name) return vim.filetype.match { filename = name } end,
+      { 'compose.yaml', 'docker-compose.yml', 'compose.prod.yaml', 'docker-compose.override.yml', 'other.yaml', 'main.tf', 'x.tfvars' }),
+  })
+  file:close()
+end)
+if not ok then vim.api.nvim_err_writeln(tostring(err)); vim.cmd 'cquit 1' end
+vim.cmd 'qall!'
+"""
+        opt_in = {"rust_analyzer", "gopls", "terraformls", "postgres_lsp", "tailwindcss"}
+        with tempfile.TemporaryDirectory(prefix="nvim-lsp-enable-") as raw:
+            root = Path(raw)
+            script = root / "fixture.lua"
+            script.write_text(fixture, encoding="utf-8")
+            (root / "empty-config").mkdir()
+            env = isolated_environment(root / "xdg", root / "empty-config")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            # Two opt-in servers and two default ones are installed; Mason's bin is empty.
+            for name in ("gopls", "terraform-ls", "basedpyright-langserver", "taplo"):
+                (bin_dir / name).write_text("#!/bin/sh\nexit 0\n")
+                (bin_dir / name).chmod(0o755)
+            path = system_path(bin_dir)
+            log_path = root / "result.json"
+            completed = subprocess.run(
+                [nvim, "--headless", "-u", "NONE", "-i", "NONE", "--cmd", f"set rtp^={config_root}", "-c", f"luafile {script}"],
+                env=env | {"PATH": path, "LOOMATIC_TEST_LOG": str(log_path)}, text=True, capture_output=True, timeout=60,
+                check=False,
+            )
+            ensure(completed.returncode == 0, f"nvim failed: {completed.stderr}")
+            result = json.loads(log_path.read_text(encoding="utf-8"))
+            servers = result["servers"]
+            on_path = {name for name, executable in servers.items() if shutil.which(executable, path=path)}
+        defaults = set(result["defaults"])
+        ensure(set(servers) == defaults | opt_in, f"servers are neither default nor opt-in: {sorted(set(servers) - defaults)}")
+        ensure(not defaults & opt_in, f"an opt-in server has a Mason package: {sorted(defaults & opt_in)}")
+        ensure({"gopls", "terraformls", "basedpyright", "taplo"} <= on_path, f"fixture executables not found: {on_path}")
+        expected = sorted(defaults | (opt_in & on_path))
+        ensure(result["enabled"] == expected, f"enabled {result['enabled']}, expected {expected}")
+        ensure(not opt_in & set(result["mason_servers"]), f"Mason installs an opt-in server: {result['mason_servers']}")
+        ensure(set(result["mason_servers"]) == defaults - on_path, f"Mason servers: {result['mason_servers']}")
+        ensure("basedpyright" not in result["mason_servers"] and "taplo" not in result["mason_packages"],
+               "Mason installs a server that is already on PATH")
+        ensure(result["ruff_hover"] is False, "ruff answers hover beside basedpyright")
+        ensure(result["basedpyright"] == {"basedpyright": {"disableOrganizeImports": True}}, f"basedpyright: {result['basedpyright']}")
+        ensure(result["python"] == ["ruff_format"], f"Python formatter: {result['python']}")
+        compose = "yaml.docker-compose"
+        ensure(result["filetypes"] == [compose, compose, compose, compose, "yaml", "terraform", "terraform-vars"],
+               f"filetypes the servers attach to: {result['filetypes']}")
 
     def test_repository_manifest_neovim_contract(self) -> None:
         root = Path(__file__).resolve().parents[1]

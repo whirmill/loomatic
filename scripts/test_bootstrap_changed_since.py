@@ -383,14 +383,14 @@ class ChangedSinceTests(unittest.TestCase):
         record.parent.mkdir(parents=True)
         base = self.git("rev-parse", "HEAD")
         record.write_text(json.dumps({"format": 1, "commit": base, "components": ["ghostty", "tmux", "vast-llm", "zsh"],
-                                      "dependencies": ["chafa", "ghostty-font", "tmux"]}))
+                                      "dependencies": ["btop", "ghostty-font", "tmux"]}))
         app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
         with contextlib.redirect_stdout(io.StringIO()):
             app.write_install_record(components=["herdr"], dependencies=["git"], advance=False)
         written = json.loads(record.read_text())
-        # A partial install keeps every still-known opt-in (vast-llm) and dependency (chafa); tmux is gone too.
+        # A partial install keeps every still-known opt-in (vast-llm) and dependency (btop); tmux is gone too.
         self.assertEqual((written["commit"], written["components"], written["dependencies"]),
-                         (base, ["herdr", "vast-llm", "zsh"], ["chafa", "git"]))
+                         (base, ["herdr", "vast-llm", "zsh"], ["btop", "git"]))
 
     def test_an_unknown_ref_fails_clearly(self) -> None:
         with self.assertRaisesRegex(Exception, "--changed-since nope"):

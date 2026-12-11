@@ -110,8 +110,8 @@ def review(cwd: str, env: Mapping[str, str], result: str | None) -> Preset:
 def ops(cwd: str, env: Mapping[str, str], backend: str) -> Preset:
     """btop, `tail -F` on this backend's mux-job logs (a note while there are none), the services every 10 s."""
     btop_note = None if tool("btop", env) else (
-        "btop is not installed (no Loomatic component): install it with the system package manager "
-        "(brew install btop, pacman -S btop, apt install btop)")
+        "btop is not installed (a default Loomatic dependency): install it with "
+        "python3 scripts/bootstrap.py deps install --dependencies btop --yes, or brew install btop, apt install btop")
     jobs = state_home(env) / "mux-job" / backend
     # The shell in the pane expands the glob: every log there when the line runs.
     logs_line = f"tail -n 20 -F {shlex.quote(str(jobs))}/*.log"

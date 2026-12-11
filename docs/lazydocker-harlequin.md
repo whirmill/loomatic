@@ -49,6 +49,10 @@ config). Docker itself is not installed or configured by either component.
 lazydocker                    # the local daemon (DOCKER_HOST, else the default socket)
 ```
 
+Beside it, the opt-in `dive` dependency (dive 0.13.1, an exact SHA-256-verified
+release pin, `python3 scripts/bootstrap.py deps install --dependencies dive --yes`)
+explores an image's layers and wasted space: `dive <image>`.
+
 No managed config: its colors follow the terminal's palette (Dracula in Rex
 and Herdr), like lazygit. Its own config, if you write one, is
 `~/.config/lazydocker/config.yml` on Linux and

@@ -6,6 +6,8 @@ import fcntl
 import os
 import shutil
 import signal
+import site
+import sys
 import time
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -37,8 +39,16 @@ TERMINATING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # manager's or Mason's copy is never uninstalled: the first install after the change (its record still names these
 # dependencies) prints how to.
 RETIRED_ELIXIR = ("elixir", "lsp-elixir")
-ELIXIR_REMOVAL = {"apt-get": "sudo apt-get remove {}", "dnf": "sudo dnf remove {}", "yay": "yay -Rs {}",
-                  "pacman": "sudo pacman -Rs {}", "brew": "brew uninstall {}"}
+PACKAGE_REMOVAL = {"apt-get": "sudo apt-get remove {}", "dnf": "sudo dnf remove {}", "yay": "yay -Rs {}",
+                   "pacman": "sudo pacman -Rs {}", "brew": "brew uninstall {}"}
+# chafa (no consumer) and yaml-tools (yamllint and PyYAML in the user's Python; the standalone pinned yamllint
+# replaces it) left the defaults (docs/bootstrap.md, "Retired: chafa and yaml-tools"), and are never uninstalled
+# either: the same once-only notice names how to. Their distribution packages, per package manager.
+RETIRED_PACKAGES = {
+    "chafa": dict.fromkeys(PACKAGE_REMOVAL, "chafa"),
+    "yaml-tools": {"apt-get": "yamllint python3-yaml", "dnf": "yamllint python3-pyyaml", "yay": "yamllint python-yaml",
+                   "pacman": "yamllint python-yaml"},
+}
 
 
 def lock_timeout() -> float:
@@ -178,7 +188,7 @@ class InstallMixin:
         if brew:  # <prefix>/bin/brew: the formulae Homebrew has, from <prefix>/opt (no brew process)
             opt = Path(brew).parent.parent / "opt"
             if formulae := [name for name in ("elixir-ls", "elixir") if (opt / name).exists()]:
-                commands.append(ELIXIR_REMOVAL["brew"].format(" ".join(formulae)))
+                commands.append(PACKAGE_REMOVAL["brew"].format(" ".join(formulae)))
                 if (opt / "erlang").exists():
                     commands.append("brew uninstall erlang (Homebrew refuses while another formula needs it)")
         managers = [name for name in self.platform.available_installers() if name != "brew"]
@@ -187,11 +197,33 @@ class InstallMixin:
                         if (found := shutil.which(name)) and not Path(found).is_relative_to(self.home)
                         and (name == "elixir" or managers[0] == "yay")]
             if packages:
-                commands.append(ELIXIR_REMOVAL[managers[0]].format(" ".join(packages)))
+                commands.append(PACKAGE_REMOVAL[managers[0]].format(" ".join(packages)))
         if (self.home / ".local/share/nvim/mason/packages/elixir-ls").is_dir():
             commands.append('nvim --headless "+MasonUninstall elixir-ls" +qa')
         for command in commands:
             self.runner.log(f"Loomatic no longer installs Elixir or ElixirLS and never uninstalls them; if nothing "
+                            f"else of yours uses them, remove them with: {command}")
+
+    def report_retired_packages(self) -> None:
+        """Name how to remove chafa and yaml-tools' packages, once: only while the install record still lists them
+        (the record this run writes drops them). Copies under the home (Loomatic's own) are not packages. Runs
+        nothing; PyYAML may have other users, so the notice says to check first."""
+        recorded = set(RETIRED_PACKAGES) & set(self.read_install_record().get("dependencies") or [])
+        if not recorded:
+            return  # no package-manager probe for a run that has nothing to say
+        managers = self.platform.available_installers()
+        commands: list[str] = []
+        for name in sorted(recorded):
+            command = "chafa" if name == "chafa" else "yamllint"
+            system = [copy for copy in self.command_copies(command) if not Path(copy).is_relative_to(self.home)]
+            if system and managers and (packages := RETIRED_PACKAGES[name].get(managers[0])):
+                commands.append(PACKAGE_REMOVAL[managers[0]].format(packages))
+            if name == "yaml-tools" and (Path(site.getusersitepackages()) / "yamllint").is_dir():
+                # Its pip --user install; the standalone yamllint moved the ~/.local/bin/yamllint script it left.
+                commands.append(f"{Path(sys.executable).name} -m pip uninstall --break-system-packages yamllint PyYAML "
+                                "(keep PyYAML if your own scripts import yaml)")
+        for command in commands:
+            self.runner.log(f"Loomatic no longer installs chafa or yaml-tools and never uninstalls them; if nothing "
                             f"else of yours uses them, remove them with: {command}")
 
     def configuration_rollback_paths(self, components: list[str]) -> list[Path]:
@@ -393,6 +425,7 @@ class InstallMixin:
         except ValueError as error:
             raise BootstrapError(str(error)) from error
         self.report_retired_elixir()
+        self.report_retired_packages()
         self.write_install_record(components=[] if deps_only else components, dependencies=installed,
                                   advance=advance_record and not deps_only and not skip_dependency_install)
         # Only a successful run prunes: a failed one keeps every backup it may need.

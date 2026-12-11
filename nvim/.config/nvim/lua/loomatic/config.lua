@@ -44,7 +44,24 @@ M.parser_for_filetype = {
   vim = 'vim',
   xml = 'xml',
   yaml = 'yaml',
+  ['yaml.docker-compose'] = 'yaml',
   zsh = 'bash',
+}
+
+-- Filetypes the language servers expect and Neovim does not detect by itself: Compose files (the Compose
+-- language service attaches to yaml.docker-compose, yamlls too) and Terraform (.tf is TinyFugue otherwise).
+M.filetypes = {
+  extension = { tf = 'terraform', tfvars = 'terraform-vars' },
+  filename = {
+    ['compose.yaml'] = 'yaml.docker-compose',
+    ['compose.yml'] = 'yaml.docker-compose',
+    ['docker-compose.yaml'] = 'yaml.docker-compose',
+    ['docker-compose.yml'] = 'yaml.docker-compose',
+  },
+  pattern = {
+    ['.*/compose%.[%w%-_.]+%.ya?ml'] = 'yaml.docker-compose',
+    ['.*/docker%-compose%.[%w%-_.]+%.ya?ml'] = 'yaml.docker-compose',
+  },
 }
 
 M.indent_parsers = {
@@ -62,8 +79,15 @@ M.indent_parsers = {
   yaml = true,
 }
 
+-- Every language server Neovim knows. A server is enabled only while its executable is on PATH (or in
+-- Mason's bin), except a default one that Mason is about to install. The defaults come from the bootstrap
+-- (`lsp` alias in config/bootstrap.toml) and have a Mason package below, which fills one in only where it
+-- is missing; the opt-in servers (`lsp-extra` alias) have none, so Mason never downloads them.
 M.servers = {
   ts_ls = { executable = 'typescript-language-server' },
+  html = { executable = 'vscode-html-language-server' },
+  cssls = { executable = 'vscode-css-language-server' },
+  eslint = { executable = 'vscode-eslint-language-server' },
   jsonls = { executable = 'vscode-json-language-server' },
   yamlls = { executable = 'yaml-language-server' },
   lemminx = { executable = 'lemminx' },
@@ -79,23 +103,53 @@ M.servers = {
     },
   },
   marksman = { executable = 'marksman' },
+  -- Python: basedpyright for types, hover and navigation; ruff for lint, format and import sorting.
+  basedpyright = {
+    executable = 'basedpyright-langserver',
+    settings = { basedpyright = { disableOrganizeImports = true } },
+  },
+  ruff = {
+    executable = 'ruff',
+    on_attach = function(client)
+      client.server_capabilities.hoverProvider = false
+    end,
+  },
+  bashls = { executable = 'bash-language-server' },
+  dockerls = { executable = 'docker-langserver' },
+  docker_compose_language_service = { executable = 'docker-compose-langserver' },
+  -- Opt-in: enabled only when installed (bootstrap deps install --dependencies lsp-extra).
+  rust_analyzer = { executable = 'rust-analyzer' },
+  gopls = { executable = 'gopls' },
+  terraformls = { executable = 'terraform-ls' },
+  postgres_lsp = { executable = 'postgres-language-server' },
+  tailwindcss = { executable = 'tailwindcss-language-server' },
 }
 
 M.formatters_by_ft = {
   lua = { 'stylua' },
+  python = { 'ruff_format' },
   json = { 'prettierd', 'prettier', stop_after_first = true },
   jsonc = { 'prettierd', 'prettier', stop_after_first = true },
 }
 
+-- Mason packages for the default servers and tools only: never for an opt-in server.
 M.mason = {
   servers = {
     ts_ls = 'typescript-language-server',
+    html = 'html-lsp',
+    cssls = 'css-lsp',
+    eslint = 'eslint-lsp',
     jsonls = 'json-lsp',
     yamlls = 'yaml-language-server',
     lemminx = 'lemminx',
     taplo = 'taplo',
     lua_ls = 'lua-language-server',
     marksman = 'marksman',
+    basedpyright = 'basedpyright',
+    ruff = 'ruff',
+    bashls = 'bash-language-server',
+    dockerls = 'dockerfile-language-server',
+    docker_compose_language_service = 'docker-compose-language-service',
   },
   tools = {
     prettierd = 'prettierd',

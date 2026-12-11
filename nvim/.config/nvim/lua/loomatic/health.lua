@@ -54,6 +54,14 @@ function M.check()
   else
     vim.health.warn('Tools not found on PATH: ' .. table.concat(tools, ', '))
   end
+
+  local present, absent = require('loomatic.tooling').opt_in_servers()
+  if #present > 0 then
+    vim.health.ok('Opt-in language servers enabled: ' .. table.concat(present, ', '))
+  end
+  if #absent > 0 then
+    vim.health.info('Opt-in language servers not installed (bootstrap lsp-extra): ' .. table.concat(absent, ', '))
+  end
 end
 
 return M

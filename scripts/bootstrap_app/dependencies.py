@@ -169,12 +169,32 @@ class DependenciesMixin:
                 self.runner.run([*env, "extension", "remove", "--name", extension])
             self.runner.run([*env, "extension", "add", "--source", str(wheel), "--yes"])
 
-    def install_rust_analyzer(self, installer_name: str, package: str) -> None:
-        if shutil.which("rustup"):
-            self.runner.run(["rustup", "component", "add", "rust-analyzer"])
-            return
-        self.platform.prepare_installer(installer_name, self.runner.run, self.runner.dry_run)
-        self.runner.run(self.platform.install_command(installer_name, package))
+    def install_rust_analyzer(self) -> None:
+        """rust-analyzer the same way on every platform: the rustup component of the active toolchain, so it matches
+        the rustc and std it analyzes. Without rustup nothing is installed: Rust projects need it anyway."""
+        rustup = shutil.which("rustup")
+        if not rustup:
+            if self.runner.dry_run:
+                self.runner.log("Would run rustup component add rust-analyzer (rustup is missing)")
+                return
+            raise BootstrapError("lsp-rust installs rust-analyzer with rustup component add rust-analyzer, and rustup is "
+                                 "not on PATH: install rustup first (https://rustup.rs, or brew install rustup on macOS)")
+        self.runner.run([rustup, "component", "add", "rust-analyzer"])
+
+    def install_go_tool(self, name: str, installer_config: dict[str, Any]) -> None:
+        """go install <module>@v<version> into ~/.local/bin. Go verifies the module against its checksum database
+        (sum.golang.org), so the exact module version is the pin; Go itself is the user's, never installed here."""
+        package = str(installer_config["package"])
+        go = shutil.which("go")
+        if not go:
+            if self.runner.dry_run:
+                self.runner.log(f"Would run go install {package} (Go is missing)")
+                return
+            raise BootstrapError(f"{name} is built with go install {package}, and go is not on PATH: install Go first "
+                                 "(brew install go on macOS, the distribution's golang package on Linux)")
+        bin_dir = self.home / ".local/bin"
+        self.ensure_directory(bin_dir)
+        self.runner.run(["env", f"GOBIN={bin_dir}", go, "install", package])
 
     def fallback_dependency_installer(self, config: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
         fallback = config.get("fallback_installer")
@@ -288,12 +308,11 @@ class DependenciesMixin:
         if method == "az-extension":
             self.install_az_extension(name, installer_config)
             return
-        if method == "python-user":
-            packages = installer_config.get("packages") or [installer_config["package"]]
-            self.install_python_user(packages, installer_config.get("commands", []))
-            return
         if method == "rust-analyzer":
-            self.install_rust_analyzer(installer_name, installer_config["package"])
+            self.install_rust_analyzer()
+            return
+        if method == "go-install":
+            self.install_go_tool(name, installer_config)
             return
         raise BootstrapError(f"Unsupported installer method for {name}: {method}")
 
@@ -433,13 +452,12 @@ class DependenciesMixin:
                 cutoff = f" --exclude-newer {exclude_newer}" if exclude_newer else ""
                 extras = "".join(f" --with {extra}" for extra in installer_config.get("with", []))
                 return f"uv tool install --python {installer_config['python']}{cutoff}{extras} {installer_config['package']} (isolated)"
-            if method == "python-user":
-                packages = installer_config.get("packages") or [installer_config["package"]]
-                return "python3 -m pip install --user --break-system-packages " + " ".join(packages)
             if method == "az-extension":
                 return f"az extension add --source {installer_config['url']} (SHA-256 verified)"
             if method == "rust-analyzer":
-                return f"rustup component add rust-analyzer or {installer_name} install {installer_config['package']}"
+                return "rustup component add rust-analyzer (the active toolchain's; needs rustup)"
+            if method == "go-install":
+                return f"go install {installer_config['package']} into ~/.local/bin (needs Go)"
             return method or "custom installer"
         if name == "gh":
             return "download latest gh release to ~/.local/bin/gh"

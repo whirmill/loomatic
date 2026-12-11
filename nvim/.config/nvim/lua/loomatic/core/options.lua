@@ -23,6 +23,8 @@ function M.setup()
   opt.cmdheight = 0
   opt.confirm = true
   opt.completeopt = { 'menu', 'menuone', 'noselect' }
+
+  vim.filetype.add(require('loomatic.config').filetypes)
 end
 
 return M

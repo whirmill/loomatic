@@ -95,7 +95,7 @@ function M.setup()
   local server_capabilities = capabilities()
   for name, server in pairs(enabled) do
     local settings = vim.deepcopy(server)
-    settings.executable = nil
+    settings.executable = nil -- ours, not an LSP config field
     settings.capabilities = vim.tbl_deep_extend('force', {}, server_capabilities, settings.capabilities or {})
     vim.lsp.config(name, settings)
     vim.lsp.enable(name)
