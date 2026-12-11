@@ -6,13 +6,17 @@ SHA-256-verified pins. Downloads and package managers are faked; every home is t
 """
 from __future__ import annotations
 
+import io
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from bootstrap import BootstrapApp, load_manifest
 from bootstrap_manifest import validate_manifest
+from gate_python import system_path
 
 ROOT = Path(__file__).resolve().parents[1]
 MANAGERS = {"brew", "apt-get", "dnf", "yay", "pacman"}
@@ -54,6 +58,45 @@ class ToolkitBootstrapTests(unittest.TestCase):
                     app.platform.key = platform
                     with patch.object(app.platform, "available_installers", return_value=available):
                         ensure(app.select_dependency_installer(config)[0] == available[0], f"{name} on {available}")
+
+    def test_lazygit_installs_its_pinned_release_where_apt_has_no_package(self) -> None:
+        data = manifest()
+        config = data["dependencies"]["lazygit"]
+        installers = config["installers"]
+        ensure(set(installers) == {"brew", "dnf", "yay", "pacman", "default"}, f"lazygit installers: {sorted(installers)}")
+        default = installers["default"]
+        ensure(default["method"] == "archive-release" and default["version"] == "0.67.0", f"lazygit release: {default}")
+        ensure(set(default["urls"]) == {"darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"}, "lazygit platforms")
+        ensure(set(default["sha256"]) == set(default["urls"].values()), "lazygit digests do not match its URLs")
+        ensure(not {"pinned_version", "managed_only"} & set(config), "an installed lazygit of any version is kept")
+        with tempfile.TemporaryDirectory() as raw:
+            app = BootstrapApp(repo_root=ROOT, home=Path(raw), manifest=data, dry_run=False)
+            for platform, available, expected in (("linux", ["apt-get"], "default"), ("linux", [], "default"),
+                                                  ("linux", ["dnf"], "dnf"), ("linux", ["pacman"], "pacman"),
+                                                  ("darwin", ["brew"], "brew"), ("darwin", [], "default")):
+                app.platform.key = platform
+                with patch.object(app.platform, "available_installers", return_value=available):
+                    ensure(app.select_dependency_installer(config)[0] == expected, f"lazygit on {platform} {available}")
+        url = default["urls"]["linux-x64"]
+        body = b"#!/bin/sh\necho 'version=0.67.0'\n"
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            info = tarfile.TarInfo("lazygit")
+            info.size, info.mode = len(body), 0o755
+            archive.addfile(info, io.BytesIO(body))
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            app = BootstrapApp(repo_root=ROOT, home=home, manifest=data, dry_run=False)
+            app.platform.key = "linux"
+            with patch.object(app.platform, "available_installers", return_value=["apt-get"]), patch(
+                    "os.uname", return_value=SimpleNamespace(machine="x86_64")), patch(
+                    "bootstrap_downloads.fetch", return_value=buffer.getvalue()) as download, patch.object(
+                    app.runner, "run", side_effect=AssertionError("apt-get ran")), patch.dict(
+                    "os.environ", {"PATH": system_path(home / ".local/bin")}):
+                app.install_dependency("lazygit")
+            download.assert_called_once_with(url, sha256=default["sha256"][url])
+            link = home / ".local/bin/lazygit"
+            ensure(link.is_symlink() and link.resolve() == home / ".local/share/lazygit/0.67.0/lazygit", "lazygit not linked")
 
 
 if __name__ == "__main__":

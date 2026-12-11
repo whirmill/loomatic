@@ -1753,13 +1753,9 @@ group = "core"
 description = "Terminal Git UI for repository browsing and staging."
 detect_commands = ["lazygit"]
 skip_with_package_flag = true
-consequences = ["Uses the native package manager when supported.", "Only installs lazygit when it is missing.", "Keeps terminal Git inspection and staging workflows available on fresh machines."]
+consequences = ["Installs lazygit only when it is missing; an installed copy, of any version, is kept.", "Homebrew, dnf, pacman or yay install their package; with apt (Ubuntu 24.04 and Debian 12 have no lazygit package) or no supported package manager, the SHA-256-verified lazygit 0.67.0 release (checksums.txt) goes under ~/.local/share/lazygit/0.67.0, linked from ~/.local/bin/lazygit, with no sudo."]
 
 [dependencies.lazygit.installers.brew]
-method = "package"
-package = "lazygit"
-
-[dependencies.lazygit.installers.apt-get]
 method = "package"
 package = "lazygit"
 
@@ -1774,6 +1770,25 @@ package = "lazygit"
 [dependencies.lazygit.installers.pacman]
 method = "package"
 package = "lazygit"
+
+[dependencies.lazygit.installers.default]
+method = "archive-release"
+name = "lazygit"
+version = "0.67.0"
+command = "lazygit"
+binary_path = "lazygit"
+
+[dependencies.lazygit.installers.default.urls]
+darwin-arm64 = "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_darwin_arm64.tar.gz"
+darwin-x64 = "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_darwin_x86_64.tar.gz"
+linux-x64 = "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_linux_x86_64.tar.gz"
+linux-arm64 = "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_linux_arm64.tar.gz"
+
+[dependencies.lazygit.installers.default.sha256]
+"https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_darwin_arm64.tar.gz" = "aa022063125f758ba32acde9f983d86cf61ed29251bc591e15c663ff9db97f08"
+"https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_darwin_x86_64.tar.gz" = "3038d8745ae35bba758351995967db76e7c5e8b88da80d0f86fb4f55211754eb"
+"https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_linux_x86_64.tar.gz" = "0347b058ceccd067f412e6db1a40217a4161fca53663183ffe34d0ac429a3f87"
+"https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_linux_arm64.tar.gz" = "9d526b51c288110f5bf5d799075ba877705d350ca19537d2b8d8a7c8e5c2b1db"
 
 [dependencies.btop]
 group = "terminal"

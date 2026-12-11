@@ -447,6 +447,10 @@ manager. Notable install paths:
   and g-prefixes only the tools macOS already has; `gnubin` stays off `PATH`, so
   the BSD tools are not shadowed. Linux already ships it in `coreutils`. `watch`
   is the Homebrew formula on macOS and `procps` on Linux.
+- `lazygit` comes from Homebrew, dnf, pacman or yay when missing; with apt
+  (Ubuntu 24.04 and Debian 12 have no package) or without a supported package
+  manager it is the pinned, SHA-256-verified 0.67.0 release under
+  `~/.local/share/lazygit/0.67.0`, linked from `~/.local/bin`.
 - `btop` (the resource monitor `mux-layout ops` opens) comes from the native
   package manager, installed only when missing: btop publishes Linux builds
   only, so a pinned release could not cover macOS, and every supported

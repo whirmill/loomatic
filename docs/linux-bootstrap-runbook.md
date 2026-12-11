@@ -38,6 +38,11 @@ Fallbacks when packages are missing or too old:
   ([Pinned harnesses](#pinned-harnesses)). Other architectures and libcs are not
   covered.
 - `gh`: its pinned, SHA-256-verified release installed to `~/.local/bin/gh`.
+- `lazygit` with apt (Ubuntu 24.04 and Debian 12 have no package) or no supported
+  package manager: the pinned lazygit 0.67.0 release, SHA-256 verified against its
+  `checksums.txt`, under `~/.local/share/lazygit/0.67.0`, linked from
+  `~/.local/bin/lazygit`; dnf, pacman and yay install their package. An installed
+  lazygit of any version is kept.
 - Global npm packages (language servers, Playwright CLI) with a system npm
   whose global prefix is root-owned (`/usr` on Arch and Manjaro): installed with
   `npm install -g --prefix ~/.local`, binaries in `~/.local/bin`. Pi always
