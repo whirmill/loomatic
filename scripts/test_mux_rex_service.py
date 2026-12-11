@@ -600,7 +600,9 @@ class RexServiceTest(unittest.TestCase):
         self.assertEqual(lines[3], "stop: mux-service stop quiet")
         self.assertRegex(lines[4], r"^exited with code 143 \(SIGTERM\); runs again in [0-9.]+ s \(Ctrl-C stops it for good\)$")
         self.assertRegex(lines[5], r"^started .* \(run 2\) in ")
-        self.assertIn("exited with code 130 (SIGINT); not run again (stopped by mux-service stop)", lines)
+        # The stop's Ctrl-C, or a run ending by itself as the stop comes: either way, stopped.
+        self.assertRegex(lines[-1], r"^exited with code (130 \(SIGINT\)|143 \(SIGTERM\)); not run again \(stopped by "
+                                    r"mux-service stop\)$")
 
         done = self.start("once", "sh", "-c", "sleep 0.5; exit 3")
         self.assertEqual(done.returncode, 0, done.stderr)

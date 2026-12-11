@@ -1289,12 +1289,15 @@ class ServiceAndDirenvTests(unittest.TestCase):
         for backend in ("rex", "herdr"):
             with self.subTest(backend=backend):
                 result = self.serve(backend, probe, env, self.base)
-                lines = [line for line in result.stdout.splitlines() if not line.startswith(("\x1b", "mux-service"))]
+                # Not the runner's own lines (its header and exit line carry its token, t1) nor its notices.
+                lines = [line for line in result.stdout.splitlines()
+                         if not line.startswith(("\x1b", "mux-service")) and "(t1): " not in line]
                 self.assertEqual(lines, [str(SHIMS), "lane-x", "3", str(SHIMS / "gh")], result.stderr)
         # Without a lane in the record (a coordinator's service) the window's environment is left as it is.
         result = self.serve("herdr", probe, env, self.base, lane=None)
-        self.assertEqual(result.stdout.splitlines()[0], str(self.box.fake), result.stderr)
-        self.assertEqual(result.stdout.splitlines()[-1], str(self.box.fake / "gh"))
+        lines = [line for line in result.stdout.splitlines() if "(t1): " not in line]
+        self.assertEqual(lines[0], str(self.box.fake), result.stderr)
+        self.assertEqual(lines[-1], str(self.box.fake / "gh"))
 
     def test_second_review_bypasses_behind_a_service_are_refused_at_exec_time(self) -> None:
         repos = Repos(self.base / "r")

@@ -274,16 +274,22 @@ class ServiceTests(unittest.TestCase):
     def test_a_ready_match_on_the_runners_own_line_waits_for_the_services(self) -> None:
         # Herdr reports the first match only; the runner's header carries the token, so it is not the service ready.
         self.set_state(lambda state: state.setdefault("output", {}).update({"w1:p1": ["booting"]}))
-        late = threading.Timer(1.0, lambda: self.set_state(lambda state: state["output"].update({"w1:p1": [
-            "booting", "policy loaded"]})))
+        shown: list[float] = []
+
+        def show() -> None:
+            self.set_state(lambda state: state["output"].update({"w1:p1": ["booting", "policy loaded"]}))
+            shown.append(time.monotonic())
+
+        late = threading.Timer(1.0, show)
         late.start()
         self.addCleanup(late.cancel)
         result = self.run_tool("start", "web", "--cwd", "/tmp", "--ready", "policy", "--timeout-s", "20", "--",
                                "./serve", FAKE_MATCHED_RUNNER="web")
+        ended = time.monotonic()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.record("web")["health"], "up")
-        reads = [c for c in self.calls() if c.startswith("pane read w1:p1")]
-        self.assertGreaterEqual(len(reads), 2, reads)  # it read the pane until the service's own line came
+        late.join()
+        self.assertGreater(ended, shown[0])  # it read the pane until the service's own line came
         # A service line never comes: not ready at the deadline, and it stays up.
         result = self.run_tool("start", "api", "--cwd", "/tmp", "--ready", "policy", "--timeout-s", "1", "--",
                                "./serve", FAKE_MATCHED_RUNNER="api")
