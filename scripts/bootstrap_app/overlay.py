@@ -11,12 +11,23 @@ An overlay is a directory (often a private Git repository, never this one) holdi
     [machines.box2.files]                # only with --overlay-machine box2; wins over [files] for a target
     "~/.config/mux/routing.toml" = "box2/routing.toml"
 
+    [selection]                          # optional components and dependencies to install with the defaults
+    components = ["posting"]
+    dependencies = ["kubernetes-azure"]  # a dependency or a dependency alias
+
+    [machines.box2.selection]            # added to [selection] with --overlay-machine box2
+    components = ["lazydocker"]
+
 A target must be one of ALLOWED_TARGETS, the machine-local files Loomatic reads and leaves to the user; secret
 paths (DENIED_TARGETS, SECRET_PATTERNS) are refused by name before any file is read, and a source holding a
 private key is refused without printing it. The files are copied (never linked) inside the install's
 configuration journal, before the components sync: the contracts render with the overlay's profile and the
 Codex config merges its config.local.toml in the same run, and a failed install restores them. A target whose
 content changes is backed up first, like every other managed target; an identical one is left alone.
+
+The selection (OverlaySelection) only names manifest items, never paths: an install without --components
+(--dependencies) adds them to the platform defaults; the names are checked against the manifest by load_overlay,
+every machine's section included, and a name the manifest renamed (renamed_from) maps to the current one.
 """
 from __future__ import annotations
 
@@ -101,11 +112,54 @@ class OverlayFile:
     section: str  # "files" or "machines.<label>.files"
 
 
+SELECTION_KINDS = {"components": "component names", "dependencies": "dependency or dependency alias names"}
+
+
+@dataclass(frozen=True)
+class SelectionCatalog:
+    """The names a selection may use, from the bootstrap manifest: each accepted name -> the manifest items it
+    selects (itself; a dependency alias's members; a former name's current one, renamed_from)."""
+
+    components: Mapping[str, tuple[str, ...]]
+    dependencies: Mapping[str, tuple[str, ...]]
+
+    @classmethod
+    def of(cls, manifest: Mapping[str, Any]) -> SelectionCatalog:
+        def names(section: str, aliases: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+            items = manifest.get(section, {})
+            known = {name: (name,) for name in items}
+            for alias, members in aliases.items():  # an alias wins over a name, as in --dependencies
+                if isinstance(members, list):
+                    known[alias] = tuple(member for member in members if isinstance(member, str))
+            for name, config in items.items():
+                former = config.get("renamed_from") if isinstance(config, dict) else None
+                for old in former if isinstance(former, list) else ():
+                    if isinstance(old, str) and old not in known:
+                        known[old] = (name,)
+            return known
+        aliases = manifest.get("aliases", {}).get("dependencies", {})
+        return cls(names("components", {}), names("dependencies", aliases if isinstance(aliases, dict) else {}))
+
+
+@dataclass(frozen=True)
+class OverlaySelection:
+    """The optional components and dependencies an overlay selects for this machine: [selection], then
+    [machines.<label>.selection], as manifest names (aliases expanded, renamed names mapped), in order."""
+
+    components: tuple[str, ...] = ()
+    dependencies: tuple[str, ...] = ()
+    sections: tuple[str, ...] = ()  # the sections that contributed, for the log
+
+    def __bool__(self) -> bool:
+        return bool(self.components or self.dependencies)
+
+
 @dataclass(frozen=True)
 class OverlayPlan:
     root: Path
     machine: str | None
     files: tuple[OverlayFile, ...]
+    selection: OverlaySelection = OverlaySelection()
 
     def changed(self) -> list[OverlayFile]:
         """The files whose target is missing or holds other bytes (read here only to compare, never shown)."""
@@ -209,9 +263,36 @@ def file_table(value: object, section: str) -> dict[str, object]:
     return value
 
 
+def selection_table(value: object, section: str, catalog: SelectionCatalog | None) -> dict[str, tuple[str, ...]]:
+    """[section] as kind -> the manifest names it selects. Only components and dependencies lists of names are
+    accepted; with a catalog every name must be one the manifest knows (refused with the valid ones)."""
+    if not isinstance(value, dict):
+        raise BootstrapError(f"overlay: [{section}] must be a table with components and dependencies lists")
+    unknown = sorted(set(value) - set(SELECTION_KINDS))
+    if unknown:
+        raise BootstrapError(f"overlay: [{section}]: unknown keys {', '.join(unknown)} "
+                             f"(known: {', '.join(SELECTION_KINDS)})")
+    chosen: dict[str, tuple[str, ...]] = {}
+    for kind in SELECTION_KINDS:
+        names = value.get(kind, [])
+        if not isinstance(names, list) or any(not isinstance(name, str) or not name.strip() for name in names):
+            raise BootstrapError(f"overlay: [{section}] {kind} must be a list of {SELECTION_KINDS[kind]}")
+        if catalog is None:
+            chosen[kind] = tuple(names)
+            continue
+        known: Mapping[str, tuple[str, ...]] = getattr(catalog, kind)
+        missing = [name for name in names if name not in known]
+        if missing:
+            raise BootstrapError(f"overlay: [{section}] {kind}: unknown {', '.join(repr(name) for name in missing)} "
+                                 f"(valid: {', '.join(sorted(known))})")
+        chosen[kind] = tuple(item for name in names for item in known[name])
+    return chosen
+
+
 def load_overlay(root: Path, home: Path, *, machine: str | None = None,
-                 env: Mapping[str, str] | None = None) -> OverlayPlan:
-    """Read and check the overlay at root for home: every refusal happens here, before an install writes anything."""
+                 env: Mapping[str, str] | None = None, catalog: SelectionCatalog | None = None) -> OverlayPlan:
+    """Read and check the overlay at root for home: every refusal happens here, before an install writes anything.
+    catalog (SelectionCatalog.of(the bootstrap manifest)) checks the selection's names; without it only its shape."""
     environ = os.environ if env is None else env
     root = root.expanduser()
     if not root.is_dir():
@@ -224,20 +305,26 @@ def load_overlay(root: Path, home: Path, *, machine: str | None = None,
         manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         raise BootstrapError(f"overlay: {manifest_path} is not valid TOML ({error})") from None
-    unknown = sorted(set(manifest) - {"format", "files", "machines"})
+    unknown = sorted(set(manifest) - {"format", "files", "selection", "machines"})
     if unknown:
-        raise BootstrapError(f"overlay: {manifest_path}: unknown keys {', '.join(unknown)} (known: format, files, machines)")
+        raise BootstrapError(f"overlay: {manifest_path}: unknown keys {', '.join(unknown)} "
+                             "(known: format, files, selection, machines)")
     if manifest.get("format") != OVERLAY_FORMAT:
         raise BootstrapError(f"overlay: {manifest_path}: needs format = {OVERLAY_FORMAT}")
     machines = manifest.get("machines", {})
     if not isinstance(machines, dict):
-        raise BootstrapError(f"overlay: {manifest_path}: [machines] must hold one [machines.<label>.files] table each")
+        raise BootstrapError(f"overlay: {manifest_path}: [machines] must hold one [machines.<label>] table each, "
+                             "with a files and/or a selection table")
     sections: list[tuple[str, dict[str, object]]] = [("files", file_table(manifest.get("files", {}), "files"))]
+    selections = [("selection", selection_table(manifest.get("selection", {}), "selection", catalog))]
     for label, table in machines.items():
-        if not isinstance(table, dict) or set(table) - {"files"}:
-            raise BootstrapError(f"overlay: {manifest_path}: [machines.{label}] may hold only a files table")
-        # Every section is checked, the other machines' too: a refused target fails on any machine.
+        if not isinstance(table, dict) or set(table) - {"files", "selection"}:
+            raise BootstrapError(f"overlay: {manifest_path}: [machines.{label}] may hold only a files and a "
+                                 "selection table")
+        # Every section is checked, the other machines' too: a refused target or name fails on any machine.
         sections.append((f"machines.{label}.files", file_table(table.get("files", {}), f"machines.{label}.files")))
+        selections.append((f"machines.{label}.selection",
+                           selection_table(table.get("selection", {}), f"machines.{label}.selection", catalog)))
     for section, table in sections:
         for name in table:
             if reason := secret_reason(name):
@@ -246,11 +333,12 @@ def load_overlay(root: Path, home: Path, *, machine: str | None = None,
                 raise BootstrapError(f"overlay: [{section}] refuses {name}: not a machine-local target Loomatic knows "
                                      f"(allowed: {', '.join(ALLOWED_TARGETS)})")
     if machine is not None and machines and machine not in machines:
-        # Fail closed: a mistyped or stale label would otherwise install only the common [files], silently
-        # leaving out what that machine needs (or, for a target in both, putting another machine's file there).
-        raise BootstrapError(f"overlay: {manifest_path}: machine label {machine!r} matches no [machines.<label>.files] "
-                             f"table (labels: {', '.join(sorted(machines))}); pass one of them with "
-                             f"--overlay-machine, or add [machines.{machine}.files]")
+        # Fail closed: a mistyped or stale label would otherwise install only the common [files] and [selection],
+        # silently leaving out what that machine needs (or, for a target in both, putting another machine's file
+        # there).
+        raise BootstrapError(f"overlay: {manifest_path}: machine label {machine!r} matches no [machines.<label>] table "
+                             f"(labels: {', '.join(sorted(machines))}); pass one of them with --overlay-machine, or "
+                             f"add [machines.{machine}.files] or [machines.{machine}.selection]")
     chosen = dict(sections[0][1])
     origin = {name: "files" for name in chosen}
     if machine is not None:
@@ -267,7 +355,14 @@ def load_overlay(root: Path, home: Path, *, machine: str | None = None,
         check_content(name, source, content)
         target = resolve_target(name, home, environ)
         files.append(OverlayFile(name, source, target, content, ALLOWED_TARGETS[name].mode, origin[name]))
-    return OverlayPlan(root, machine, tuple(files))
+    # The selection adds up: the common one, then this machine's (never another machine's).
+    applied = [(section, table) for section, table in selections
+               if section == "selection" or machine is not None and section == f"machines.{machine}.selection"]
+    selection = OverlaySelection(
+        components=tuple(dict.fromkeys(name for _, table in applied for name in table["components"])),
+        dependencies=tuple(dict.fromkeys(name for _, table in applied for name in table["dependencies"])),
+        sections=tuple(section for section, table in applied if table["components"] or table["dependencies"]))
+    return OverlayPlan(root, machine, tuple(files), selection)
 
 
 def mux_dispatch_core(repo_root: Path) -> Any:
@@ -299,7 +394,7 @@ class OverlayMixin:
     mux_backend_file: OverlayFile | None = None  # what install --mux-backend (or the TUI's choice) writes
 
     def set_overlay(self, root: Path, machine: str | None) -> OverlayPlan:
-        self.overlay = load_overlay(root, self.home, machine=machine)
+        self.overlay = load_overlay(root, self.home, machine=machine, catalog=SelectionCatalog.of(self.manifest))
         known = f" (machine {machine})" if machine else ""
         self.runner.log(f"Overlay {self.overlay.root}{known}: "
                         f"{', '.join(item.target_name for item in self.overlay.files) or 'no files'}")
@@ -308,6 +403,58 @@ class OverlayMixin:
             # a label that matches none of them.
             self.runner.log(f"Overlay: no [machines.{machine}.files] entries; the common [files] apply")
         return self.overlay
+
+    def overlay_selection(self) -> OverlaySelection:
+        return self.overlay.selection if self.overlay is not None else OverlaySelection()
+
+    def selectable_here(self, dependency: str) -> bool:
+        """A dependency limited to other platforms (`platforms`) is left out of an overlay selection on this one."""
+        platforms = self.dependencies.get(dependency, {}).get("platforms")
+        return not platforms or self.platform.key in platforms
+
+    def add_overlay_selection(self, components: list[str], dependencies: list[str], *, components_given: bool,
+                              dependencies_given: bool) -> tuple[list[str], list[str]]:
+        """components and dependencies with the overlay's selection added, each unless the command line (or its
+        environment knob) chose that list: the selection adds to the platform defaults, never replaces them."""
+        selection = self.overlay_selection()
+        if not selection:
+            return components, dependencies
+        where = " and ".join(f"[{section}]" for section in selection.sections)
+        if selection.components:
+            if components_given:
+                self.runner.log(f"Overlay selection {where}: components not added, --components (or "
+                                "LOOMATIC_PACKAGES) chooses them")
+            else:
+                added = [name for name in selection.components if name not in components]
+                components = [*components, *added]
+                self.runner.log(f"Overlay selection {where}: components {', '.join(added) or 'none new'} "
+                                "added to the defaults")
+        if selection.dependencies:
+            if dependencies_given:
+                self.runner.log(f"Overlay selection {where}: dependencies not added, --dependencies (or "
+                                "LOOMATIC_DEPENDENCIES) chooses them")
+            else:
+                elsewhere = [name for name in selection.dependencies if not self.selectable_here(name)]
+                added = [name for name in selection.dependencies
+                         if name not in dependencies and name not in elsewhere]
+                dependencies = [*dependencies, *added]
+                self.runner.log(f"Overlay selection {where}: dependencies {', '.join(added) or 'none new'} "
+                                "added to the defaults")
+                if elsewhere:
+                    self.runner.log(f"Overlay selection: {', '.join(elsewhere)} not installed on "
+                                    f"{self.platform.key} (limited to other platforms)")
+        return components, dependencies
+
+    def pending_overlay_selection(self) -> tuple[list[str], list[str]]:
+        """The selected components and dependencies this home does not have yet (neither a default nor installed
+        per its markers and install record): a --changed-since run leaves them to the next full install."""
+        selection = self.overlay_selection()
+        if not selection:
+            return [], []
+        installed = {*self.default_components(), *self.installed_opt_in_components()}
+        used = self.used_dependencies()
+        return ([name for name in selection.components if name not in installed],
+                [name for name in selection.dependencies if name not in used and self.selectable_here(name)])
 
     def set_mux_backend(self, backend: str) -> None:
         """Plan `backend = "<backend>"` in this home's mux config: written by apply_overlay (journaled, backed up,

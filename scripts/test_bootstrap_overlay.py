@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """`install --overlay PATH`: the overlay manifest, its allow-list and secret refusals, backups, symlink safety,
-rollback, the remembered overlay and the contracts rendered with its profile (temporary homes, fixture overlays)."""
+rollback, the remembered overlay, the contracts rendered with its profile and its [selection] of optional
+components and dependencies (temporary homes, fixture overlays)."""
 from __future__ import annotations
 
 import contextlib
@@ -17,7 +18,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 
 from bootstrap import BootstrapApp, BootstrapError, load_manifest
-from bootstrap_app.overlay import OVERLAY_MANIFEST, load_overlay
+from bootstrap_app.overlay import OVERLAY_MANIFEST, OverlaySelection, SelectionCatalog, load_overlay
 
 REPO = Path(__file__).resolve().parents[1]
 MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
@@ -31,6 +32,16 @@ ROUTING = '[roles.writer]\nkind = "claude"\neffort = "high"\n'
 DIRENVRC = 'use_tool_config() {\n  export EXAMPLE_TOOL_CONFIG_DIR="$HOME/.config/example-tool/$1"\n}\n'
 DIRENV_TOML = '[global]\nhide_env_diff = true\n'
 MUX_CONFIG = 'backend = "herdr"\n'
+# A manifest for the selection: defaults, opt-in components (one renamed), dependencies limited to one platform each
+# and an alias.
+SELECTABLE = {
+    "defaults": {"components": {"default": ["base"]}, "dependencies": {"default": ["git"]}},
+    "components": {name: {"kind": "sync", **({"renamed_from": ["old-kit"]} if name == "kit" else {})}
+                   for name in ("base", "extra", "kit", "other")},
+    "dependencies": {"git": {}, "tool": {}, "darwin-tool": {"platforms": ["darwin"]},
+                     "linux-tool": {"platforms": ["linux"]}},
+    "aliases": {"dependencies": {"pair": ["tool", "git"]}},
+}
 
 
 def quiet() -> contextlib.AbstractContextManager[object]:
@@ -114,7 +125,7 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(chosen["~/.config/loomatic/profile.toml"], ("profile.toml", "files"))
         self.assertNotIn("~/.codex/config.local.toml", chosen)
         # A label matching no machine table fails closed instead of installing only the common [files].
-        message = self.refused(r"machine label 'box9' matches no \[machines.<label>.files\] table", machine="box9")
+        message = self.refused(r"machine label 'box9' matches no \[machines.<label>\] table", machine="box9")
         self.assertIn("labels: box2, box3", message)
         # Without any machine table a label has nothing to miss: the common [files] apply.
         self.manifest('[files]\n"~/.gitconfig.local" = "gitconfig.local"\n')
@@ -127,7 +138,7 @@ class OverlayTests(unittest.TestCase):
         self.manifest('[extra]\n')
         self.refused("unknown keys extra")
         self.manifest('[machines.box2]\nother = 1\n')
-        self.refused(r"\[machines.box2\] may hold only a files table")
+        self.refused(r"\[machines.box2\] may hold only a files and a selection table")
         (self.overlay / OVERLAY_MANIFEST).unlink()
         self.refused("missing or not a regular file")
 
@@ -383,6 +394,155 @@ class OverlayTests(unittest.TestCase):
         self.assertIn("inside this repository", inside.stderr)
         machine_only = self.run_bootstrap("--components", "claude", "--overlay-machine", "box2")
         self.assertIn("--overlay-machine needs --overlay", machine_only.stderr)
+
+    # The selection: [selection] and [machines.<label>.selection], optional components and dependencies an overlay
+    # adds to the platform defaults
+
+    def selection(self, text: str = "") -> None:
+        self.manifest('[selection]\ncomponents = ["extra", "old-kit"]\ndependencies = ["pair", "darwin-tool", '
+                      '"linux-tool"]\n[machines.box2.selection]\ncomponents = ["other", "extra"]\n'
+                      '[machines.box3.files]\n"~/.gitconfig.local" = "gitconfig.local"\n' + text)
+        self.write("gitconfig.local", "[user]\n  name = Example User\n")
+
+    def load(self, machine: str | None = None) -> OverlaySelection:
+        return load_overlay(self.overlay, self.home, machine=machine, env={},
+                            catalog=SelectionCatalog.of(SELECTABLE)).selection
+
+    def test_the_common_selection_and_a_machine_one_add_up_with_aliases_and_former_names_resolved(self) -> None:
+        self.selection()
+        common = self.load()
+        self.assertEqual(common.components, ("extra", "kit"))  # old-kit is kit's former name (renamed_from)
+        self.assertEqual(common.dependencies, ("tool", "git", "darwin-tool", "linux-tool"))  # pair expanded
+        self.assertEqual(common.sections, ("selection",))
+        box2 = self.load("box2")
+        self.assertEqual(box2.components, ("extra", "kit", "other"))
+        self.assertEqual(box2.sections, ("selection", "machines.box2.selection"))
+        self.assertEqual(self.load("box3").components, ("extra", "kit"))  # a files-only label: the common one
+        # Without a catalog only the shape is checked and the names are kept as written.
+        self.assertEqual(load_overlay(self.overlay, self.home, env={}).selection.components, ("extra", "old-kit"))
+        self.manifest('[files]\n')
+        self.assertFalse(self.load())
+
+    def test_unknown_names_fail_closed_on_every_machine_with_the_valid_ones(self) -> None:
+        for text, section in (('[selection]\ncomponents = ["extra", "nope"]\n', "selection"),
+                              ('[machines.box9.selection]\ndependencies = ["missing-tool"]\n',
+                               "machines.box9.selection")):
+            with self.subTest(section=section):
+                self.manifest(text)
+                with self.assertRaises(BootstrapError) as caught:
+                    self.load("box2" if section == "selection" else None)
+                message = str(caught.exception)
+                self.assertIn(f"[{section}]", message)
+                self.assertIn("unknown 'nope'" if section == "selection" else "unknown 'missing-tool'", message)
+                self.assertIn("valid: base, extra, kit, old-kit, other" if section == "selection"
+                              else "valid: darwin-tool, git, linux-tool, pair, tool", message)
+        # A default name is accepted (it is installed anyway); selectors are not names.
+        for token in ("all", "default", "none"):
+            self.manifest(f'[selection]\ncomponents = ["{token}"]\n')
+            with self.assertRaisesRegex(BootstrapError, f"unknown '{token}'"):
+                self.load()
+
+    def test_the_selection_shape_is_checked(self) -> None:
+        for text, pattern in (
+                ('[selection]\ncomponents = ["extra"]\nfiles = ["x"]\n', r"\[selection\]: unknown keys files"),
+                ('[selection]\ncomponents = "extra"\n', r"components must be a list of component names"),
+                ('[selection]\ndependencies = [1]\n', r"dependencies must be a list of dependency"),
+                ('[selection]\ncomponents = [""]\n', r"components must be a list"),
+                ('selection = ["extra"]\n', r"\[selection\] must be a table"),
+                ('[machines.box2.selection]\npath = "~/.ssh"\n', r"\[machines.box2.selection\]: unknown keys path"),
+                ('[machines.box2]\nselection = 1\n', r"\[machines.box2.selection\] must be a table")):
+            with self.subTest(text=text):
+                self.manifest(text)
+                with self.assertRaisesRegex(BootstrapError, pattern):
+                    self.load()
+
+    def test_an_unmatched_label_is_refused_when_the_machine_tables_hold_only_selections(self) -> None:
+        self.manifest('[selection]\ncomponents = ["extra"]\n[machines.box2.selection]\ncomponents = ["other"]\n')
+        with self.assertRaisesRegex(BootstrapError, r"machine label 'box9' matches no \[machines.<label>\] table "
+                                                    r"\(labels: box2\).*\[machines.box9.selection\]"):
+            self.load("box9")
+        self.manifest('[selection]\ncomponents = ["extra"]\n')  # no machine table: the common selection applies
+        self.assertEqual(self.load("box9").components, ("extra",))
+
+    def test_the_selection_adds_to_the_defaults_unless_the_command_line_gives_the_list(self) -> None:
+        self.selection()
+        app = self.app(SELECTABLE, dry_run=True)
+        with quiet():
+            app.set_overlay(self.overlay, "box2")
+        here = "darwin-tool" if app.platform.key == "darwin" else "linux-tool"
+        elsewhere = "linux-tool" if here == "darwin-tool" else "darwin-tool"
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            components, dependencies = app.add_overlay_selection(
+                app.resolve_components(None), app.resolve_dependencies(None), components_given=False,
+                dependencies_given=False)
+        self.assertEqual(components, ["base", "extra", "kit", "other"])  # the defaults stay, first
+        self.assertEqual(dependencies, ["git", "tool", here])  # git already a default; the other platform's left out
+        self.assertIn("[selection] and [machines.box2.selection]: components extra, kit, other added", output.getvalue())
+        self.assertIn(f"{elsewhere} not installed on {app.platform.key}", output.getvalue())
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            given = app.add_overlay_selection(["base"], ["git"], components_given=True, dependencies_given=True)
+        self.assertEqual(given, (["base"], ["git"]))
+        self.assertIn("components not added, --components", output.getvalue())
+        self.assertIn("dependencies not added, --dependencies", output.getvalue())
+        # A --changed-since run names what this home does not have yet: here kit (by its former name) is recorded.
+        record = self.home / ".local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"format": 1, "components": ["kit"], "dependencies": ["tool"]}))
+        self.assertEqual(app.pending_overlay_selection(), (["extra", "other"], [here]))
+        app.overlay = None
+        self.assertEqual(app.add_overlay_selection(["base"], ["git"], components_given=False,
+                                                   dependencies_given=False), (["base"], ["git"]))
+        self.assertEqual(app.pending_overlay_selection(), ([], []))
+
+    # The command line, with the real manifest
+
+    def real_selection(self) -> None:
+        self.manifest('[selection]\ncomponents = ["posting"]\ndependencies = ["kubectl"]\n'
+                      '[machines.box2.selection]\ncomponents = ["lazydocker"]\n')
+
+    def test_cli_dry_run_plans_defaults_and_selection_and_writes_nothing(self) -> None:
+        self.real_selection()
+        planned = self.run_bootstrap("--dry-run", "--overlay", str(self.overlay), "--overlay-machine", "box2")
+        self.assertEqual(planned.returncode, 0, planned.stderr + planned.stdout[-2000:])
+        self.assertIn("Overlay selection [selection] and [machines.box2.selection]: components posting, lazydocker "
+                      "added to the defaults", planned.stdout)
+        self.assertIn("dependencies kubectl added to the defaults", planned.stdout)
+        self.assertIn(f"{self.home}/.config/posting/config.yaml", planned.stdout)  # its sync is planned
+        self.assertIn("lazydocker syncs no files", planned.stdout)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+        explicit = self.run_bootstrap("--dry-run", "--components", "claude", "--dependencies", "git",
+                                      "--overlay", str(self.overlay), "--overlay-machine", "box2")
+        self.assertEqual(explicit.returncode, 0, explicit.stderr)
+        self.assertIn("components not added, --components", explicit.stdout)
+        self.assertIn("dependencies not added, --dependencies", explicit.stdout)
+        self.assertNotIn(".config/posting", explicit.stdout)
+        self.assertNotIn("lazydocker", explicit.stdout)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_cli_refuses_an_unknown_selection_name_before_any_write(self) -> None:
+        self.manifest('[selection]\ncomponents = ["posting", "no-such-tool"]\n')
+        refused = self.run_bootstrap("--overlay", str(self.overlay))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("[selection] components: unknown 'no-such-tool' (valid: ", refused.stderr)
+        self.assertIn("posting", refused.stderr.split("valid:", 1)[1])
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_cli_changed_since_names_the_selection_it_leaves_to_the_next_full_install(self) -> None:
+        self.real_selection()
+        head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        record = self.home / ".local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"format": 1, "commit": head, "components": ["posting"], "dependencies": [],
+                                      "overlay": {"path": str(self.overlay), "machine": "box2"}}))
+        synced = self.run_bootstrap("--dry-run", "--changed-since", "installed")
+        self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])
+        self.assertIn("Overlay selection not installed yet: components lazydocker; dependencies kubectl. "
+                      "--changed-since syncs only what is installed", synced.stdout)
+        self.assertNotIn("added to the defaults", synced.stdout)
 
 
 if __name__ == "__main__":

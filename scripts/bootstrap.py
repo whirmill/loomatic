@@ -76,11 +76,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     install.add_argument("--yes", action="store_true", help="Accept defaults without interactive TUI.")
     install.add_argument("--overlay", metavar="PATH",
                          help="Install the machine-local files listed in PATH/loomatic-overlay.toml (a directory of your own, "
-                              "outside this repository) over the managed baseline, and remember PATH in the install "
-                              "record so later installs, --changed-since ones included, reapply it; `none` forgets it. "
-                              "See docs/bootstrap.md, Overlay.")
+                              "outside this repository) over the managed baseline, add its [selection] of optional "
+                              "components and dependencies to the defaults (unless --components/--dependencies give "
+                              "the list), and remember PATH in the install record so later installs, --changed-since "
+                              "ones included, reapply it; `none` forgets it. See docs/bootstrap.md, Overlay.")
     install.add_argument("--overlay-machine", metavar="LABEL",
-                         help="Also apply the overlay's [machines.LABEL.files] section (remembered with the overlay).")
+                         help="Also apply the overlay's [machines.LABEL.files] and [machines.LABEL.selection] "
+                              "sections (remembered with the overlay).")
     install.add_argument("--mux-backend", choices=MUX_BACKENDS,
                          help="Write backend = rex|herdr to ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml: this "
                               "machine's multiplexer outside a Rex or Herdr session (inside one, the session "
@@ -331,9 +333,20 @@ def main(argv: list[str] | None = None) -> int:
             dependencies = only_dependencies = app.dependencies_changed_since(base)
             if not args.skip_dependency_install:
                 app.runner.log(f"Dependencies changed since {shown}: {', '.join(dependencies) or 'none'}")
+        # It syncs what the home already has; the overlay's selection is not installed here, but named.
+        pending = [f"{kind} {', '.join(names)}" for kind, names in zip(("components", "dependencies"),
+                                                                       app.pending_overlay_selection()) if names]
+        if pending and not args.deps_only:
+            app.runner.log(f"Overlay selection not installed yet: {'; '.join(pending)}. --changed-since syncs only "
+                           "what is installed; the next install without --changed-since, --components or "
+                           "--dependencies installs them")
     else:
         components = app.resolve_components(packages_raw)
         dependencies = app.resolve_dependencies(dependencies_raw)
+        # The overlay's [selection] (and this machine's) adds to the platform defaults, unless a list is given.
+        components, dependencies = app.add_overlay_selection(
+            components, dependencies, components_given=bool(split_selector(packages_raw or "")),
+            dependencies_given=bool(split_selector(dependencies_raw or "")))
 
     mux_backend = args.mux_backend
     if mux_backend and args.deps_only:

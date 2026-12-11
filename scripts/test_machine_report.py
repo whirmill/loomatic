@@ -606,6 +606,37 @@ class MachineReportTests(unittest.TestCase):
         (box / ".gemini/GEMINI.md").write_bytes(b"# older\n")
         self.assertIn("installed files do not match origin/main: files differ: ~/.gemini/GEMINI.md", faraway())
 
+    def test_a_component_the_remembered_overlay_selects_is_expected_there(self) -> None:
+        # The reference knows kit by its current name; the overlay may still use the former one (renamed_from).
+        self.ref.manifest = {**MANIFEST, "components": {**MANIFEST["components"],
+                                                        "kit": {"kind": "sync", "renamed_from": ["old-kit"]}}}
+        overlay = self.base / "overlay"
+        overlay.mkdir()
+        (overlay / "loomatic-overlay.toml").write_text(
+            'format = 1\n[selection]\ncomponents = ["antigravity", "zsh"]\n'
+            '[machines.box.selection]\ncomponents = ["old-kit", "ghost"]\n'
+            '[machines.other.selection]\ncomponents = ["pi-only-elsewhere"]\n')
+        record = self.home("box") / ".local/state/loomatic/installed.json"
+        faraway = lambda: "\n".join(line for line in self.lines() if line.split(":")[0].endswith(" faraway"))
+
+        def remember(components: list[str], path: Path = overlay) -> None:
+            record.write_text(json.dumps({"format": 1, "commit": self.commit, "components": components,
+                                          "dependencies": [], "overlay": {"path": str(path), "machine": "box"}}))
+        remember([])
+        text = faraway()
+        self.assertIn("WARNING machine faraway: overlay selection not installed there: antigravity, kit. "
+                      "Remedy there, in its Loomatic checkout at origin/main: python3 scripts/bootstrap.py install --yes",
+                      text)
+        self.assertIn("note: overlay selection names components origin/main does not have: ghost", text)
+        self.assertNotIn("pi-only-elsewhere", text)  # another machine's selection
+        remember(["antigravity", "old-kit"])  # a record still naming the former name counts
+        self.assertNotIn("overlay selection not installed", faraway())
+        remember([], self.base / "gone")
+        text = faraway()
+        self.assertNotIn("overlay selection not installed", text)
+        self.assertIn("note: overlay selection not checked there: the remembered overlay's loomatic-overlay.toml: "
+                      "not readable", text)
+
     def test_root_contracts_are_compared_with_the_render_of_the_machines_profile(self) -> None:
         # The reference's contracts/ render with each machine's ~/.config/loomatic/profile.toml.
         self.ref.contracts = {"codex.md": "# Codex\nAnswer in {{language.user}}.\n"}
