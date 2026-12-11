@@ -49,6 +49,68 @@ local fixtures = {
 		marker_lines = { "[core]" },
 		lines = { "# Smoke" },
 	},
+	{
+		server = "basedpyright",
+		servers = { "basedpyright", "ruff" },
+		file = "main.py",
+		marker = "pyproject.toml",
+		marker_lines = { "[project]", 'name = "smoke"' },
+		lines = { "value=1" },
+	},
+	{ server = "html", file = "index.html", lines = { "<!doctype html><title>smoke</title>" } },
+	{ server = "cssls", file = "main.css", lines = { "a { color: red; }" } },
+	{
+		server = "eslint",
+		servers = { "eslint", "ts_ls" },
+		file = "main.js",
+		marker = "eslint.config.js",
+		marker_lines = { "export default [];" },
+		lines = { "const value = 1;" },
+	},
+	{ server = "bashls", file = "main.sh", lines = { "#!/bin/sh", "echo smoke" } },
+	{ server = "dockerls", file = "Dockerfile", lines = { "FROM scratch" } },
+	{
+		server = "docker_compose_language_service",
+		servers = { "docker_compose_language_service", "yamlls" },
+		file = "compose.yaml",
+		lines = { "services:", "  app:", "    image: scratch" },
+	},
+	-- Opt-in servers: checked where installed (lsp-extra), and otherwise required to stay disabled.
+	{
+		server = "rust_analyzer",
+		optional = true,
+		file = "src/main.rs",
+		marker = "Cargo.toml",
+		marker_lines = { "[package]", 'name = "smoke"', 'version = "0.1.0"', 'edition = "2021"' },
+		lines = { "fn main() {}" },
+	},
+	{
+		server = "gopls",
+		optional = true,
+		requires = { "go" },
+		file = "main.go",
+		marker = "go.mod",
+		marker_lines = { "module smoke", "", "go 1.22" },
+		lines = { "package main", "", "func main() {}" },
+	},
+	{ server = "terraformls", optional = true, file = "main.tf", marker = ".terraform/.keep", marker_lines = {}, lines = { 'terraform {}' } },
+	{
+		server = "postgres_lsp",
+		optional = true,
+		file = "query.sql",
+		marker = "postgres-language-server.jsonc",
+		marker_lines = { "{}" },
+		lines = { "select 1;" },
+	},
+	{
+		server = "tailwindcss",
+		servers = { "cssls", "tailwindcss" },
+		optional = true,
+		file = "app.css",
+		marker = "tailwind.config.js",
+		marker_lines = { "module.exports = { content: [] };" },
+		lines = { "a { color: red; }" },
+	},
 }
 
 local function client_names(buf)
@@ -65,32 +127,65 @@ local function cleanup_buffer(buf)
 	end
 end
 
+local servers = require("loomatic.config").servers
+local checked, skipped = {}, {}
+
+local function installed(fixture)
+	if vim.fn.executable(servers[fixture.server].executable) ~= 1 then
+		return false
+	end
+	for _, executable in ipairs(fixture.requires or {}) do
+		if vim.fn.executable(executable) ~= 1 then
+			return false
+		end
+	end
+	return true
+end
+
 local ok, failure = pcall(function()
 	for index, fixture in ipairs(fixtures) do
+		if fixture.optional and not installed(fixture) then
+			if vim.fn.executable(servers[fixture.server].executable) ~= 1 then
+				assert(not vim.lsp.is_enabled(fixture.server), fixture.server .. " is enabled but not installed")
+			end
+			skipped[#skipped + 1] = fixture.server
+			goto continue
+		end
+		checked[#checked + 1] = fixture.server
 		local directory = vim.fs.joinpath(root, fixture.server)
 		vim.fn.mkdir(vim.fs.dirname(vim.fs.joinpath(directory, fixture.file)), "p")
 		if fixture.marker then
-			vim.fn.writefile(fixture.marker_lines, vim.fs.joinpath(directory, fixture.marker))
+			local marker = vim.fs.joinpath(directory, fixture.marker)
+			vim.fn.mkdir(vim.fs.dirname(marker), "p")
+			vim.fn.writefile(fixture.marker_lines, marker)
 		end
-		if fixture.server == "ts_ls" then
+		-- The TypeScript server and the ESLint server run the project's own typescript and eslint.
+		local local_packages = ({
+			ts_ls = { "typescript@5.9.3" },
+			eslint = { "typescript@5.9.3", "eslint@9.39.5" },
+		})[fixture.server]
+		if local_packages then
 			local npm = vim.system(
-				{ "npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--save-dev", "typescript@5.9.3" },
+				vim.list_extend({ "npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--save-dev" }, local_packages),
 				{ cwd = directory, text = true }
 			):wait(120000)
-			assert(npm.code == 0, "unable to provision fixture-local TypeScript: " .. (npm.stderr or ""))
+			local wanted = table.concat(local_packages, " ")
+			assert(npm.code == 0, "unable to provision fixture-local " .. wanted .. ": " .. (npm.stderr or ""))
 		end
 		local filename = vim.fs.joinpath(directory, fixture.file)
 		vim.fn.writefile(fixture.lines, filename)
 		vim.cmd.edit(vim.fn.fnameescape(filename))
 		local buf = vim.api.nvim_get_current_buf()
 
+		local expected = vim.deepcopy(fixture.servers or { fixture.server })
+		table.sort(expected)
 		local attached = vim.wait(30000, function()
-			return #vim.lsp.get_clients({ bufnr = buf }) > 0
+			return #vim.lsp.get_clients({ bufnr = buf }) >= #expected
 		end, 100)
 		local names = client_names(buf)
 		assert(attached, ("%s did not attach to %s"):format(fixture.server, fixture.file))
 		assert(
-			#names == 1 and names[1] == fixture.server,
+			vim.deep_equal(names, expected),
 			("%s attached clients: %s"):format(fixture.file, table.concat(names, ", "))
 		)
 		assert(not vim.tbl_contains(names, "stylua"), "stylua started as an LSP")
@@ -117,9 +212,14 @@ local ok, failure = pcall(function()
 			require("conform").format({ bufnr = buf, async = false, lsp_format = "never" })
 			local formatted = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
 			assert(formatted:find('"value": 1', 1, true), "Prettierd did not format the JSON fixture")
+		elseif fixture.server == "basedpyright" then
+			require("conform").format({ bufnr = buf, async = false, lsp_format = "never" })
+			local formatted = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+			assert(formatted:find("value = 1", 1, true), "Ruff did not format the Python fixture")
 		end
 
 		cleanup_buffer(buf)
+		::continue::
 	end
 
 	for _, client in ipairs(vim.lsp.get_clients()) do
@@ -135,4 +235,4 @@ end)
 
 vim.fn.delete(root, "rf")
 assert(ok, failure)
-print(vim.json.encode({ loaded_startup_plugins = stats.loaded, lsp_fixtures = #fixtures, status = "ok" }))
+print(vim.json.encode({ loaded_startup_plugins = stats.loaded, lsp_fixtures = checked, opt_in_not_installed = skipped, status = "ok" }))
