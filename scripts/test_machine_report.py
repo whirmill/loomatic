@@ -367,10 +367,10 @@ class MachineReportTests(unittest.TestCase):
     def test_symlinks_into_the_checkout_are_named(self) -> None:
         box = self.home("box")
         repo = box / "Sources/o/example-repo"
-        (repo / "glow/Library").mkdir(parents=True)
+        (repo / "harlequin/Library").mkdir(parents=True)
         (box / ".local/state/loomatic/installed.json").write_text(
             json.dumps({"format": 1, "commit": self.commit, "components": [], "dependencies": [], "repo": str(repo)}))
-        (box / "Library").symlink_to("Sources/o/example-repo/glow/Library")  # relative, like stow's
+        (box / "Library").symlink_to("Sources/o/example-repo/harlequin/Library")  # relative, like stow's
         (box / ".local/bin/ssh-fix-perms").symlink_to(repo / "ssh/bin/ssh-fix-perms")  # broken
         (box / "elsewhere").symlink_to(box / ".config")  # not into the checkout
         text = "\n".join(line for line in self.lines() if " faraway" in line.split(":")[0])

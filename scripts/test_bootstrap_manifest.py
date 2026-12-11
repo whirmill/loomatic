@@ -47,19 +47,6 @@ def rex_tarball(version: str) -> bytes:
     return buffer.getvalue()
 
 
-def glow_tarball(directory: str, version: str) -> bytes:
-    """A tar.gz laid out like glow's release archive: `<directory>/glow` reporting `version`, plus a README."""
-    import tarfile
-    script = f"#!/bin/sh\necho 'glow version {version} (fixture)'\n".encode()
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        for name, data, mode in ((f"{directory}/README.md", b"# glow\n", 0o644), (f"{directory}/glow", script, 0o755)):
-            info = tarfile.TarInfo(name)
-            info.size, info.mode = len(data), mode
-            archive.addfile(info, io.BytesIO(data))
-    return buffer.getvalue()
-
-
 HARNESS_PINS = {"claude-code":"2.1.341", "codex-cli": "0.177.1", "pi-coding-agent": "1.9.1",
                 "antigravity-cli": "1.5.28", "herdr": "0.9.5", "worktrunk": "0.84.0"}
 
@@ -285,80 +272,6 @@ class BootstrapManifestTests(unittest.TestCase):
                            if call.args and isinstance(call.args[0], (list, tuple))), "systemctl was run")
             backups = list(app.backup_dir.rglob("rex")) if app.backup_dir.exists() else []
             ensure(any(b.is_file() and b.read_text().startswith("#!/bin/sh") for b in backups), "the replaced rex was not backed up")
-
-    def test_glow_is_an_opt_in_exact_pin_with_a_native_config_path(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        manifest = load_manifest(root / "config/bootstrap.toml")
-        component, config = manifest["components"]["glow"], manifest["dependencies"]["glow"]
-        default = config["installers"]["default"]
-        # Opt-in everywhere: no default component, default dependency or alias names it.
-        for platform, names in manifest["defaults"]["components"].items():
-            ensure("glow" not in names, f"glow is a {platform} default component")
-        for platform, names in manifest["defaults"]["dependencies"].items():
-            ensure("glow" not in names, f"glow is a {platform} default dependency")
-        for alias, names in manifest["aliases"]["dependencies"].items():
-            ensure("glow" not in names, f"glow is in the {alias} alias")
-        ensure(component["kind"] == "sync" and component["dependencies"] == ["glow"], f"glow component: {component}")
-        # Never the config: glow writes it itself on first launch, which would opt a Homebrew glow's home in.
-        ensure(component["installed_marker"] == "~/.local/state/loomatic/glow.installed", "glow marker")
-        ensure(component["installed_marker"] not in component["targets"], "glow marker is a path glow can write")
-        # Exact pin, one managed archive installer, SHA-256 per URL for both OSes and both architectures.
-        ensure(config["pinned_version"] == default["version"] == "3.1.0" and config["managed_only"], "glow pin drifted")
-        ensure(set(config["installers"]) == {"default"} and default["method"] == "archive-release", "glow installer")
-        ensure(re.search(config["version_regex"], "glow version 3.1.0 (6ede681)\n").group(1) == "3.1.0", "glow version regex")
-        hosts = {"darwin-arm64": "Darwin_arm64", "darwin-x64": "Darwin_x86_64",
-                 "linux-x64": "Linux_x86_64", "linux-arm64": "Linux_arm64"}
-        ensure(set(default["urls"]) == set(default["binary_paths"]) == set(hosts), f"glow hosts: {default['urls']}")
-        for host, asset in hosts.items():
-            url = default["urls"][host]
-            ensure(url == f"https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_{asset}.tar.gz",
-                   f"glow URL for {host}: {url}")
-            ensure(len(default["sha256"][url]) == 64, f"glow {host} lacks a digest")
-            ensure(default["binary_paths"][host] == f"glow_3.1.0_{asset}/glow", f"glow binary path for {host}")
-        # One config source, synced to glow's native path on each platform.
-        roots = {root_["platform"]: (root_["source"], root_["target"]) for root_ in component["sync_roots"]}
-        ensure(roots == {"darwin": ("glow/.config/glow/glow.yml", "~/Library/Preferences/glow/glow.yml"),
-                         "linux": ("glow/.config/glow/glow.yml", "~/.config/glow/glow.yml")}, f"glow roots: {roots}")
-        source = (root / "glow/.config/glow/glow.yml").read_text()
-        ensure(re.search(r'(?m)^style: "dracula"$', source) and re.search(r"(?m)^loadRemoteImages: false$", source),
-               "glow config lost its style or the remote-image guard")
-        for platform, machine, asset in (("darwin", "arm64", "Darwin_arm64"), ("linux", "aarch64", "Linux_arm64")):
-            with tempfile.TemporaryDirectory() as raw:
-                home = Path(raw).resolve()
-                app = BootstrapApp(repo_root=root, home=home, manifest=manifest, dry_run=False)
-                app.platform.key = platform
-                ensure(app.component_dependencies(["glow"]) == ["glow"], "glow does not bring its dependency")
-                ensure("glow" not in app.installed_opt_in_components(), "glow counted as installed on a fresh home")
-                native, other = roots[platform][1], roots["linux" if platform == "darwin" else "darwin"][1]
-                # A glow installed elsewhere (Homebrew) writes its config on first launch: that opts no home in.
-                (home / native[2:]).parent.mkdir(parents=True)
-                (home / native[2:]).write_text("# glow's own default\n")
-                ensure("glow" not in app.installed_opt_in_components(), f"glow's own config marked it on {platform}")
-                # A dry run writes no marker either.
-                dry = BootstrapApp(repo_root=root, home=home, manifest=manifest, dry_run=True)
-                dry.platform.key = platform
-                with contextlib.redirect_stdout(io.StringIO()):
-                    dry.sync_component("glow")
-                ensure("glow" not in app.installed_opt_in_components(), f"a dry run marked glow on {platform}")
-                with contextlib.redirect_stdout(io.StringIO()):
-                    app.sync_component("glow")
-                ensure((home / native[2:]).read_text() == source, f"glow config not synced on {platform}")
-                ensure(not (home / other[2:]).exists(), f"glow synced the other platform's path on {platform}")
-                ensure((home / ".local/state/loomatic/glow.installed").is_file(), f"the sync wrote no marker on {platform}")
-                ensure(app.installed_opt_in_components() == ["glow"], f"the install does not mark glow on {platform}")
-                url = default["urls"][f"{platform}-arm64"]
-                with patch("shutil.which", return_value=None), patch(
-                    "os.uname", return_value=SimpleNamespace(machine=machine)
-                ), patch("bootstrap_downloads.fetch", return_value=glow_tarball(f"glow_3.1.0_{asset}", "3.1.0")) as download, \
-                        contextlib.redirect_stdout(io.StringIO()):
-                    app.install_dependency("glow")
-                download.assert_called_once_with(url, sha256=default["sha256"][url])
-                installed = home / f".local/share/glow/3.1.0/glow_3.1.0_{asset}/glow"
-                target = home / ".local/bin/glow"
-                ensure(target.is_symlink() and target.resolve() == installed, f"glow not linked on {platform}")
-                with patch.dict("os.environ", {"PATH": system_path(home / '.local/bin')}):
-                    app.invalidate_dependency_probe("glow")
-                    ensure(app.is_dependency_present("glow", config), f"glow did not end on the pin on {platform}")
 
     def test_harness_pins_are_exact_and_validated(self) -> None:
         from copy import deepcopy

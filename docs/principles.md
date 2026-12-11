@@ -80,8 +80,8 @@ work instead of for scrolling.
 - **sd, universal-ctags, tokei or scc, difftastic, delta and bat (for agents), repomix, jc, gron and
   dasel** were evaluated in the same review (an internal note, not public) and not adopted, with no separate
   reason recorded for each; the general rule of [principle 3](#3-nothing-extra-without-an-identified-gap)
-  applies. delta and bat are still installed for people: bat is in the base dependencies and delta is an
-  optional component with its [own page](delta.md); the agents just do not rely on them.
+  applies. bat is still installed for people (it is in the base dependencies); the agents just do not rely
+  on it. delta was an optional component for people until it was retired (docs/bootstrap.md).
 
 **Enforced.**
 - `contracts/common/tools.md` (the text). `INVARIANTS` in `scripts/test_root_contracts.py` pins the

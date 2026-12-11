@@ -58,9 +58,6 @@ ENV_ZSH_FUNCTIONS_REQUIRED = (
     "zsh_project_node_hook",
     "zsh_ff_default_hook",
     "zsh_env_reapply_paths",
-    "zsh_delta_lg_path",
-    "zsh_delta_lazygit_user_config",
-    "zsh_delta_lazygit_config",
 )
 FAKE_NVM = """nvm() {
   [[ $1 == version ]] || return 1
@@ -521,6 +518,28 @@ class ZshAgentShellTests(unittest.TestCase):
             default = run_zsh(["-c", show], {k: v for k, v in env.items() if k != "KUBECONFIG"})
             self.assertEqual(default.returncode, 0, default.stderr)
             self.assertIn(f"K={home}/.kube/config:{home}/.kube/config", default.stdout.splitlines())
+
+    def test_env_zsh_drops_only_the_retired_delta_lazygit_overlay(self) -> None:
+        # A process started before the sync that retired the delta component may still export the overlay's
+        # LG_CONFIG_FILE (to a file the sync moved away): a new shell drops it, never a value set elsewhere.
+        with tempfile.TemporaryDirectory(prefix="zsh-delta-overlay-") as raw:
+            home = Path(raw).resolve()
+            env = {k: v for k, v in fixture(home).items() if k not in ("LG_CONFIG_FILE", "ZSH_DELTA_LG_CONFIG_FILE")}
+            show = ('source ~/.config/zsh/env.zsh; print -r -- "L=${LG_CONFIG_FILE-unset}:'
+                    '${ZSH_DELTA_LG_CONFIG_FILE-unset}"')
+            overlay = f"{home}/.config/delta/lazygit.yml"
+            cases = (
+                ("ours", {"LG_CONFIG_FILE": overlay, "ZSH_DELTA_LG_CONFIG_FILE": overlay}, "L=unset:unset"),
+                ("theirs", {"LG_CONFIG_FILE": "/tmp/mine.yml", "ZSH_DELTA_LG_CONFIG_FILE": overlay},
+                 "L=/tmp/mine.yml:unset"),
+                ("plain", {"LG_CONFIG_FILE": "/tmp/mine.yml"}, "L=/tmp/mine.yml:unset"),
+                ("none", {}, "L=unset:unset"),
+            )
+            for label, extra, expected in cases:
+                with self.subTest(case=label):
+                    result = run_zsh(["-c", show], {**env, **extra})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(expected, result.stdout.splitlines(), result.stdout)
 
     def test_env_zsh_pi_osc52_only_in_multiplexers_on_linux(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zsh-pi-osc52-") as raw:

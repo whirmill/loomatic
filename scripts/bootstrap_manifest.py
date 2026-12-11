@@ -40,7 +40,7 @@ def _installer_urls(installer: dict[str, Any]) -> list[str]:
 
 def installed_marker(name: str) -> str:
     """The opt-in marker of component name: a state file the bootstrap writes when it installs the component.
-    Never one of its targets: a tool can write its own config (glow on first launch), which would opt a home in."""
+    Never one of its targets: a tool can write its own config on first launch, which would opt a home in."""
     return f"~/{STATE}/{name}.installed"
 
 

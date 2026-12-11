@@ -550,19 +550,19 @@ class MuxRexLayoutTest(unittest.TestCase):
         self.assertEqual((self.state()["active"], self.state()["windows"][0]["focused"]), ("window:w1", "block:main"))
         self.assertTrue(all(not call["args"].get("focus") for call in self.calls()))
 
-    def test_review_opens_lazygit_and_glow_in_a_new_tab(self) -> None:
+    def test_review_opens_lazygit_and_nvim_in_a_new_tab(self) -> None:
         self.seed([window("window:w1", "work", leaf("block:main"))])
         worktree = self.tmp / "worktree"
         (worktree / ".git").mkdir(parents=True)
         (worktree / "result-7.md").write_text("RESULT: done\n")
-        out = self.preset("review", "result-7.md", tools=("lazygit", "glow"))
-        self.assertEqual(out, "review: opened lazygit, glow in tab review:result-7, focus unchanged\n")
+        out = self.preset("review", "result-7.md", tools=("lazygit", "nvim"))
+        self.assertEqual(out, "review: opened lazygit, nvim in tab review:result-7, focus unchanged\n")
         self.assertEqual(self.layouts(), {"work": "main", "review:result-7": ("h", 0.5, "new1", "new2")})
         self.assertEqual(self.opened("review:result-7"), {
             "new1": ("review:lazygit", "lazygit\n", str(worktree)),
-            "new2": ("review:glow", f"glow -p '{worktree / 'result-7.md'}'\n", str(worktree))})
+            "new2": ("review:nvim", f"nvim -R '{worktree / 'result-7.md'}'\n", str(worktree))})
         self.assert_focus_kept()
-        self.assertEqual(self.preset("review", "result-7.md", tools=("lazygit", "glow")),
+        self.assertEqual(self.preset("review", "result-7.md", tools=("lazygit", "nvim")),
                          "review is already open: tab review:result-7 (close it to open it again)\n")
 
     def test_review_notes_and_a_missing_file(self) -> None:
@@ -570,24 +570,25 @@ class MuxRexLayoutTest(unittest.TestCase):
         plain = self.tmp / "plain"
         plain.mkdir()
         self.preset("review", cwd=plain, tools=("lazygit",))
-        (git, _, _), (glow, glow_line, _) = self.opened("review").values()
-        self.assertEqual((git, glow), ("review:lazygit", "review:glow"))
+        (git, _, _), (viewer, viewer_line, _) = self.opened("review").values()
+        self.assertEqual((git, viewer), ("review:lazygit", "review:nvim"))
         self.assertIn("not a Git worktree", self.opened("review")["new1"][1])
-        self.assertIn("glow is not installed", glow_line)
+        self.assertIn("nvim is not installed", viewer_line)
         self.log_path.write_text("")
         done = self.mux_layout("review", "nope.md", cwd=plain)
         self.assertEqual((done.returncode, done.stderr), (1, "mux-layout: review: no such file: nope.md\n"))
         self.assertEqual(self.calls(), [])
 
-    def test_ops_opens_btop_lnav_and_services(self) -> None:
+    def test_ops_opens_btop_logs_and_services(self) -> None:
         self.seed([window("window:w1", "work", leaf("block:main"))])
-        out = self.preset("ops", tools=("lnav", "watch", "mux-service"))
-        self.assertEqual(out, "ops: opened btop, lnav, services in tab ops, focus unchanged; a note instead of: btop\n")
+        out = self.preset("ops", tools=("watch", "mux-service"))
+        self.assertEqual(out, "ops: opened btop, logs, services in tab ops, focus unchanged; a note instead of: btop, logs\n")
         self.assertEqual(self.layouts(), {"work": "main", "ops": ("h", 0.5, "new1", ("v", 0.5, "new2", "new3"))})
         opened = self.opened("ops")
         self.assertIn("btop is not installed", opened["new1"][1])
         self.assertEqual([opened[b][:2] for b in ("new2", "new3")],
-                         [("ops:lnav", "lnav\n"), ("ops:services", "watch -n 10 mux-service list\n")])
+                         [("ops:logs", opened["new2"][1]), ("ops:services", "watch -n 10 mux-service list\n")])
+        self.assertIn("no mux-job logs yet", opened["new2"][1])  # none yet: a note, not tail on an empty glob
         self.assert_focus_kept()
 
     def test_preset_usage(self) -> None:

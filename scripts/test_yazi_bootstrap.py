@@ -33,6 +33,11 @@ def ensure(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
+# `yazi --version` of the pinned 26.9.1 release (macOS arm64), as printed live.
+VERSION_OUTPUT = ("Yazi\n    Version: 26.9.1 (8dd895c 2026-09-01)\n    Debug  : false\n"
+                  "    Triple : aarch64-apple-darwin (macos-aarch64)\n    Rustc  : 1.98.0 (88d9e12a 2026-08-18)\n\n")
+
+
 def zip_fixture(triple: str) -> bytes:
     import io
 
@@ -41,7 +46,7 @@ def zip_fixture(triple: str) -> bytes:
     with zipfile.ZipFile(output, "w") as archive:
         item = zipfile.ZipInfo(path)
         item.external_attr = 0o100755 << 16
-        archive.writestr(item, "#!/bin/sh\necho 'Yazi 26.9.1'\n")
+        archive.writestr(item, f"#!/bin/sh\nprintf '%s' '{VERSION_OUTPUT}'\n")
     return output.getvalue()
 
 
@@ -64,8 +69,12 @@ class YaziBootstrapTests(unittest.TestCase):
             ensure("yazi" not in names, f"yazi is in the {alias} dependency alias")
         ensure(dependency["pinned_version"] == default["version"] == PIN and dependency["managed_only"], "yazi pin drifted")
         ensure(default["method"] == "archive-release", f"unexpected installer: {default}")
+        ensure(re.search(dependency["version_regex"], VERSION_OUTPUT).group(1) == PIN,
+               "yazi version regex rejects the release's two-line output")
         ensure(re.search(dependency["version_regex"], "Yazi 26.9.1 (x86_64-unknown-linux-gnu)\n").group(1) == PIN,
-               "yazi version regex rejects the upstream platform suffix")
+               "yazi version regex rejects the one-line output")
+        for other in ("Version: 26.9.1\n", "Yazi\nDebug: false\nVersion: 26.9.1\n", "ya\n    Version: 26.9.1\n"):
+            ensure(re.search(dependency["version_regex"], other) is None, f"yazi version regex accepts {other!r}")
         ensure(set(default["urls"]) == set(default["binary_paths"]) == set(HOSTS), "platform assets are incomplete")
         ensure(set(default["sha256"]) == set(default["urls"].values()), "a release URL lacks a digest")
         for host, (triple, _, _) in HOSTS.items():
