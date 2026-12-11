@@ -25,6 +25,8 @@ ref, as last fetched), never against the running worktree:
   ~/.config/zsh/secrets.names.local (one NAME per line, # comments), the kube context names, the signing keys of the
   harnesses expected there and allowed_signers, and which harness logins exist (presence,
   never contents);
+- the components the remembered overlay's selection names ([selection] and [machines.<label>.selection] of its
+  loomatic-overlay.toml there; names only) that the machine has neither as a default nor in its install record;
 - symlinks in the home (depth 1) and ~/.local/bin into the recorded Loomatic checkout
   (stow-era leftovers: the bootstrap installs real files);
 - names of legacy home-root bootstrap backups left in the home root (~/.dotfiles-prestow-*,
@@ -92,6 +94,7 @@ import render_contracts  # noqa: E402  the root contracts render with a machine'
 from forge import machine_list  # noqa: E402
 sys.dont_write_bytecode = _bytecode
 REF = os.environ.get("MACHINE_REPORT_REF") or "origin/main"
+OVERLAY_MANIFEST = "loomatic-overlay.toml"  # bootstrap_app.overlay.OVERLAY_MANIFEST (that package is not imported here)
 # The installed files come from the reference's own tree, never from the running worktree: the sync roots of its
 # config/bootstrap.toml (kind "sync", per platform) and, for the kinds that render more than sync roots
 # (CUSTOM_KINDS in scripts/bootstrap_app/core.py), the roots below, in the same shape. A "dir" root lists the
@@ -187,6 +190,23 @@ try:
                 target = pathlib.Path(os.path.normpath(entry.parent / os.readlink(entry)))
                 if any(target == root or root in target.parents for root in roots):
                     checkout_links.append(str(entry.relative_to(home)))
+except Exception:
+    pass
+# The remembered overlay's [selection] components for this machine (the common table and its label's): names only,
+# read from that overlay's manifest; never its files.
+overlay_selection = None
+try:
+    remembered = record.get("overlay") if isinstance(record, dict) else None
+    if isinstance(remembered, dict) and remembered.get("path"):
+        overlay_selection = {"error": "no tomllib (Python < 3.11)"}
+        import tomllib
+        overlay_selection = {"error": "not readable"}
+        manifest = tomllib.loads((pathlib.Path(remembered["path"]) / SPEC["overlay_manifest"]).read_text())
+        machines = manifest.get("machines") or {}
+        label = remembered.get("machine")
+        tables = [manifest.get("selection") or {}, ((machines.get(label) or {}).get("selection") or {}) if label else {}]
+        overlay_selection = {"components": sorted({name for table in tables for name in table.get("components") or []
+                                                   if isinstance(name, str)})}
 except Exception:
     pass
 if record is not None:
@@ -395,7 +415,7 @@ if (SPEC.get("probe_platform") or sys.platform).startswith("linux"):
                     pending.extend(pathlib.Path(item) for item in matches)
     sshd_clientalive = "present" if found else "unreadable" if unreadable else "absent"
 host = {"platform": sys.platform, "arch": platform.machine().lower()}
-print(json.dumps({"notify": notify, "host": host, "rex": rex, "versions": versions, "presence": presence, "pi_node": node, "record": record, "digests": digests, "profile": profile, "profile_path": profile_path, "profile_kind": profile_kind, "secrets": secrets, "secrets_local": secrets_local,
+print(json.dumps({"notify": notify, "host": host, "rex": rex, "versions": versions, "presence": presence, "pi_node": node, "record": record, "overlay_selection": overlay_selection, "digests": digests, "profile": profile, "profile_path": profile_path, "profile_kind": profile_kind, "secrets": secrets, "secrets_local": secrets_local,
                   "contexts": contexts, "signing": signing, "allowed_signers": allowed, "logins": logins,
                   "heavy_max": heavy, "lane_budget": budget, "lane_budget_source": budget_source, "memory_sync": sync, "memory_sync_personal": personal_sync, "socks": socks, "checkout_links": checkout_links,
                   "sshd_clientalive": sshd_clientalive, "mux_backend": mux_backend,
@@ -886,7 +906,7 @@ def saved_machines() -> tuple[list[Machine], list[str]]:
 
 def probe(machine: Machine, ref: Reference) -> Machine:
     spec = {"pins": ref.pins, "presence": ref.presence, "files": sorted({item.path for item in ref.files}), "profiles": [render_contracts.PROFILE],
-            "records": [loomatic_paths.INSTALL_RECORD], "signing": list(SIGNING), "origin": ref.origin,
+            "records": [loomatic_paths.INSTALL_RECORD], "overlay_manifest": OVERLAY_MANIFEST, "signing": list(SIGNING), "origin": ref.origin,
             "socks": list(machine.socks), "claude": ref.claude,
             "sshd_config_root": os.environ.get("MACHINE_REPORT_SSHD_CONFIG_ROOT"),
             "probe_platform": os.environ.get("MACHINE_REPORT_TEST_PLATFORM")}
@@ -914,6 +934,32 @@ def behind(commit: str, ref: Reference) -> str:
         return f"at {commit[:12]}, unknown here"
     ahead = git("rev-list", "--count", f"{ref.commit}..{commit}", root=ref.root).stdout.strip()
     return f"at {commit[:12]}, {count.stdout.strip()} behind{f' and {ahead} ahead of' if ahead not in ('', '0') else ''} {ref.ref}"
+
+
+def overlay_selection_lines(selection: object, ref: Reference, components: set[str], recorded: list[str],
+                            there: str, checkout: str, notes: list[str]) -> list[str]:
+    """The components the machine's remembered overlay selects ([selection] and its label's) that it does not have
+    (a full install adds them); a name the reference renamed (renamed_from) counts as the current one, one it does
+    not know is a note."""
+    if not isinstance(selection, dict):
+        return []
+    if selection.get("error"):
+        notes.append(f"overlay selection not checked {there}: the remembered overlay's {OVERLAY_MANIFEST}: "
+                     f"{selection['error']}")
+        return []
+    known = ref.manifest.get("components", {})
+    renamed = {former: name for name, config in known.items()
+               for former in (config.get("renamed_from") or []) if isinstance(former, str)}
+    selected = [renamed.get(name, name) for name in selection.get("components") or []]
+    installed = components | {renamed.get(name, name) for name in recorded}  # a record still naming a former name
+    unknown = sorted({name for name in selected if name not in known})
+    if unknown:
+        notes.append(f"overlay selection names components {ref.ref} does not have: {', '.join(unknown)}")
+    missing = sorted({name for name in selected if name in known and name not in installed})
+    if not missing:
+        return []
+    return [f"overlay selection not installed {there}: {', '.join(missing)}. Remedy {there}, {checkout}: "
+            "python3 scripts/bootstrap.py install --yes (the remembered overlay adds them to the defaults)"]
 
 
 def report(machine: Machine, ref: Reference, everyone: list[Machine]) -> list[str]:
@@ -958,6 +1004,8 @@ def report(machine: Machine, ref: Reference, everyone: list[Machine]) -> list[st
                                   there, checkout)
         # Symmetric with a Rex host's Herdr state: on a Herdr machine Rex saved too, Rex is the other backend.
         (problems if machine.rex_host else rex_notes).extend(found)
+    problems += overlay_selection_lines(seen.get("overlay_selection"), ref, components,
+                                        list(record.get("components") or []), there, checkout, notes)
     for component, absent in ref.missing_for(host, components, seen.get("presence") or {}).items():
         problems.append(f"{component} is installed but {', '.join(absent)} is missing {there}. Remedy {there}, {checkout}: "
                         f"python3 scripts/bootstrap.py install --yes --components {component} --dependencies none")
