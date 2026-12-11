@@ -766,13 +766,12 @@ class Runner:
                                           env={**os.environ, **NO_PAGER})
         except OSError as error:
             os.close(reader)
+            os.close(writer)
             text = f"{PROG}: cannot run {self.summary}: {error}\n".encode()
             log.write(text)
             sys.stdout.buffer.write(text)
             sys.stdout.flush()
             return 127
-        finally:
-            os.close(writer)
         child = self.child
         recorded = self.store.update(self.name, self.token, job_pgid=child.pid)
         if self.hung_up:  # the window closed while the job was starting
@@ -784,35 +783,51 @@ class Runner:
             with contextlib.suppress(OSError):
                 os.killpg(child.pid, signal.SIGCONT)
         plain = LogText()
+
+        def take(chunk: bytes) -> None:
+            if text := plain.feed(chunk):
+                log.write(text)
+            with contextlib.suppress(OSError):
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.flush()
+
+        def read() -> bytes:
+            try:
+                return os.read(reader, 65536)
+            except OSError:  # EIO: the last writer closed the terminal (Linux)
+                return b""
+
+        # The runner keeps its own writer open until the job has exited and its output is read: macOS drops a
+        # terminal's unread output when its last writer closes, so a job that writes and exits at once lost it.
+        mine: int | None = writer
         exited_at: float | None = None
         held = False
         try:
             while True:
                 ready, _, _ = select.select([reader], [], [], 0.2)
                 if ready:
-                    try:
-                        chunk = os.read(reader, 65536)
-                    except OSError:  # EIO: the last writer closed the terminal (Linux)
-                        chunk = b""
+                    chunk = read()
                     if not chunk:
                         break
-                    if text := plain.feed(chunk):
-                        log.write(text)
-                    with contextlib.suppress(OSError):
-                        sys.stdout.buffer.write(chunk)
-                        sys.stdout.flush()
+                    take(chunk)
                 elif text := plain.tick():
                     log.write(text)
                 if pty and outer is not None and (now := window_size(outer)) and now != size:
                     size = now  # the window was resized: the job's terminal follows (it gets SIGWINCH from the window)
                     set_size(reader, size)
-                if child.poll() is not None:
-                    # A process the job left behind may hold its terminal open (and keep writing): drain a moment,
-                    # then stop reading, whether or not output still comes.
-                    exited_at = exited_at or time.monotonic()
-                    if time.monotonic() - exited_at > 1.0:
-                        held = True
-                        break
+                if child.poll() is None:
+                    continue
+                if mine is not None:
+                    while select.select([reader], [], [], 0)[0] and (chunk := read()):
+                        take(chunk)
+                    os.close(mine)
+                    mine = None
+                # A process the job left behind may hold its terminal open (and keep writing): drain a moment, then
+                # stop reading, whether or not output still comes.
+                exited_at = exited_at or time.monotonic()
+                if time.monotonic() - exited_at > 1.0:
+                    held = True
+                    break
             code = child.wait()
             if held and pty:
                 # Its terminal goes away: what the job left on it hangs up, as in a closed terminal (a pipe's reader
@@ -822,6 +837,8 @@ class Runner:
             if text := plain.close():
                 log.write(text)
         finally:
+            if mine is not None:
+                os.close(mine)
             os.close(reader)
         if owned:
             give_terminal(os.getpgrp())

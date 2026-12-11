@@ -267,7 +267,45 @@ sys.exit(code)
 """
 
 
+QUICK_JOBS = """import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from mux_job import core
+class Store:
+    def update(self, *args, **changes):
+        return None
+class Backend:
+    store = Store()
+# A loaded machine: the runner is not scheduled before the job wrote and exited.
+real_select = core.select.select
+def late_select(*args):
+    if late:
+        late.pop()
+        core.time.sleep(0.2)
+    return real_select(*args)
+core.select.select = late_select
+lost = []
+for run in range(int(sys.argv[3])):
+    late = [True]
+    path = Path(sys.argv[2]) / f"{run}.log"
+    log = core.Log(path, 1e6)
+    code = core.Runner(Backend(), "quick", "token", ["sh", "-c", "echo one; echo two >&2; echo three"]).execute(log)
+    log.close()
+    if code or path.read_text() != "one\\ntwo\\nthree\\n":
+        lost.append((run, code, path.read_text()))
+print(lost)
+"""
+
+
 class RunnerTerminalTest(unittest.TestCase):
+    def test_a_job_that_writes_and_exits_at_once_keeps_all_its_output(self) -> None:
+        # macOS drops a terminal's unread output when its last writer closes: the runner holds one until it read.
+        tmp = Path(tempfile.mkdtemp(prefix="mux-job-quick-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        done = subprocess.run([sys.executable, "-B", "-c", QUICK_JOBS, str(LIB), str(tmp), "10"],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        self.assertEqual((done.returncode, done.stdout.splitlines()[-1:]), (0, ["[]"]), done.stderr)  # none lost
+
     def test_the_jobs_terminal_takes_the_windows_size_and_follows_it(self) -> None:
         tmp = Path(tempfile.mkdtemp(prefix="mux-job-pty-"))
         self.addCleanup(shutil.rmtree, tmp, True)
