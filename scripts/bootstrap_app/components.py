@@ -167,7 +167,7 @@ class ComponentsMixin:
     def write_installed_marker(self, name: str, config: dict) -> None:
         """Write the opt-in marker (a state file under ~/.local/state/loomatic/ that only this bootstrap writes)
         once the component is installed: --changed-since picks the component where it exists. Never a file the
-        tool itself creates (glow writes its config on first launch), so a tool installed elsewhere is no opt-in."""
+        tool itself creates (gh-dash writes a default config), so a tool installed elsewhere is no opt-in."""
         marker = config.get("installed_marker")
         if not marker or self.runner.dry_run:
             return

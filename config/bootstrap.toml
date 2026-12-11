@@ -593,67 +593,6 @@ target = "~/.local/lib/discord/discord_cli"
 type = "dir"
 delete = true
 
-[components.glow]
-kind = "sync"
-group = "terminal"
-label = "glow (Markdown viewer)"
-# Opt-in: its install writes this state file (glow writes its own config on first launch, so not that).
-installed_marker = "~/.local/state/loomatic/glow.installed"
-description = "Opt-in glow 3.1.0 (charmbracelet/glow) to read Markdown rendered in a pane (lane briefs and result files, plans, runbooks), with a managed Dracula config; see docs/glow.md."
-dependencies = ["glow"]
-consequences = ["Installs the glow dependency (exact pin, SHA-256-verified official release) unless dependency installation is skipped.", "Syncs the managed glow.yml as a real file to glow's native config path, ~/Library/Preferences/glow/glow.yml on macOS and ~/.config/glow/glow.yml on Linux; a conflicting local config is backed up first.", "The config keeps remote images off (no request to an image host) and mouse capture off; glow fetches nothing unless given an http(s) or GitHub/GitLab URL."]
-targets = ["~/Library/Preferences/glow/glow.yml", "~/.config/glow/glow.yml"]
-backup_targets = ["~/Library/Preferences/glow/glow.yml", "~/.config/glow/glow.yml"]
-
-[[components.glow.sync_roots]]
-source = "glow/.config/glow/glow.yml"
-target = "~/Library/Preferences/glow/glow.yml"
-platform = "darwin"
-type = "file"
-backup = true
-
-[[components.glow.sync_roots]]
-source = "glow/.config/glow/glow.yml"
-target = "~/.config/glow/glow.yml"
-platform = "linux"
-type = "file"
-backup = true
-
-[dependencies.glow]
-group = "terminal"
-label = "glow"
-description = "Terminal Markdown renderer and pager, pinned for the glow component."
-detect_commands = ["glow"]
-version_command = ["glow", "--version"]
-version_regex = '^glow version ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
-pinned_version = "3.1.0"
-managed_only = true
-consequences = ["Exactly glow 3.1.0 from its GitHub release (SHA-256 as in the release's checksums.txt) for darwin-arm64/x64 and linux-x64/arm64, under ~/.local/share/glow/3.1.0, linked from ~/.local/bin/glow; a Homebrew or distro glow stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/glow moves to the bootstrap backup.", "No package manager and no sudo; the shell completions and man page in the archive are not installed."]
-
-[dependencies.glow.installers.default]
-method = "archive-release"
-name = "glow"
-version = "3.1.0"
-command = "glow"
-
-[dependencies.glow.installers.default.binary_paths]
-darwin-arm64 = "glow_3.1.0_Darwin_arm64/glow"
-darwin-x64 = "glow_3.1.0_Darwin_x86_64/glow"
-linux-x64 = "glow_3.1.0_Linux_x86_64/glow"
-linux-arm64 = "glow_3.1.0_Linux_arm64/glow"
-
-[dependencies.glow.installers.default.urls]
-darwin-arm64 = "https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Darwin_arm64.tar.gz"
-darwin-x64 = "https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Darwin_x86_64.tar.gz"
-linux-x64 = "https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Linux_x86_64.tar.gz"
-linux-arm64 = "https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Linux_arm64.tar.gz"
-
-[dependencies.glow.installers.default.sha256]
-"https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Darwin_arm64.tar.gz" = "83b9436168493e5bf11b544f17282c1dee7ae68a0048e0d684813395145c9080"
-"https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Darwin_x86_64.tar.gz" = "a4e47dc3b017558d9da5b6c74908e6ccb535c13d979feaca1bfc93a1cccdde78"
-"https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Linux_x86_64.tar.gz" = "cd7d25a9dda31e658b543b22628838f84fb4752d531ddbef882c3ef8133096d7"
-"https://github.com/charmbracelet/glow/releases/download/v3.1.0/glow_3.1.0_Linux_arm64.tar.gz" = "909b02376eafd60480e19b2549aded0ee7e5533c438aa0bdabafcb144bc16991"
-
 [components.gh-dash]
 kind = "sync"
 group = "terminal"

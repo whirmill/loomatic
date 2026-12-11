@@ -57,6 +57,54 @@
     "~/.local/state/loomatic/ghostty.installed": [
       "9fd164a1b54426f4c06f909681117ec32bd663bff567cd754e2266db2a9f8b73",
       "f51ca712283c03532d55d785092b8879220ee030c39271b8b7e81984174ba988"
+    ],
+    "~/Library/Preferences/glow/glow.yml": "a9144fb29c1310175f2b3e13b0f551edb78743d1cbbf74349fdfd805800c4bab",
+    "~/.config/glow/glow.yml": "a9144fb29c1310175f2b3e13b0f551edb78743d1cbbf74349fdfd805800c4bab",
+    "~/.local/state/dotfiles/glow.installed": [
+      "e9ddbe1b1511a84459f3397aad41f4c04f9a59b274941c488c0890b73a34579f",
+      "f0564b1adfc722b6e5cce808a9a3d1c68e00820973960b59bed5567a6bc887ad"
+    ],
+    "~/.local/state/loomatic/glow.installed": [
+      "e9ddbe1b1511a84459f3397aad41f4c04f9a59b274941c488c0890b73a34579f",
+      "f0564b1adfc722b6e5cce808a9a3d1c68e00820973960b59bed5567a6bc887ad"
+    ],
+    "~/.local/share/glow/3.1.0": [
+      {
+        "glow_3.1.0_Darwin_arm64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Darwin_arm64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Darwin_arm64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Darwin_arm64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Darwin_arm64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Darwin_arm64/glow": "9c8cc0b6f0817fc3b92b5a4da7a9ae8fd5c0691d215e7e9a1f823397c14eacaf",
+        "glow_3.1.0_Darwin_arm64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      },
+      {
+        "glow_3.1.0_Darwin_x86_64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Darwin_x86_64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Darwin_x86_64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Darwin_x86_64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Darwin_x86_64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Darwin_x86_64/glow": "d46fb6c27bd4b5935f17b4bb8f11dd7abc958fadc27f2df9c68aa8ac2074736a",
+        "glow_3.1.0_Darwin_x86_64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      },
+      {
+        "glow_3.1.0_Linux_arm64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Linux_arm64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Linux_arm64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Linux_arm64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Linux_arm64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Linux_arm64/glow": "59ccd250d534cc004fe4a59083600f5d5378b2bcfbe2f7fc1e7fc0cb37249ffd",
+        "glow_3.1.0_Linux_arm64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      },
+      {
+        "glow_3.1.0_Linux_x86_64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Linux_x86_64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Linux_x86_64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Linux_x86_64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Linux_x86_64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Linux_x86_64/glow": "023bccde16e4c18a23cf3090a712b84feb386ea519d1cac44e9d1609618eac70",
+        "glow_3.1.0_Linux_x86_64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      }
     ]
   },
   "git": {

@@ -30,7 +30,6 @@ EXPECTED_SOURCES = {
     "herdr": ("github", "herdrdev/herdr"),
     "worktrunk": ("github", "max-sixty/worktrunk"),
     "rex": ("superlogical", "rex/stable"),
-    "glow": ("github", "charmbracelet/glow"),
     "gh-dash": ("github", "dlvhdr/gh-dash"),
     "lnav": ("github", "tstack/lnav"),
     "jless": ("github", "PaulJuliusMartinez/jless"),
@@ -90,7 +89,6 @@ def fixtures(manifest: dict[str, object]) -> dict[str, object]:
         url["herdr"]: b"not json",
         url["worktrunk"]: {"name": "no tag"},
         url["rex"]: {"product": "rex", "channel": "stable", "version": pin["rex"]},
-        url["glow"]: {"tag_name": f"v{pin['glow']}"},
         url["gh-dash"]: {"tag_name": f"v{pin['gh-dash']}"},
         url["lnav"]: {"tag_name": f"v{pin['lnav']}"},
         url["jless"]: {"tag_name": f"v{pin['jless']}"},
@@ -146,7 +144,7 @@ class BootstrapPinsTests(unittest.TestCase):
         expected = {"codex-cli": "behind", "claude-code": "current", "antigravity-cli": "unknown", "kubectl": "current",
                     "helm": "ahead", "kubelogin": "unknown", "azure-cli": "behind", "az-log-analytics": "behind",
                     "pi-coding-agent": "current", "herdr": "unknown", "worktrunk": "unknown", "rex": "current",
-                    "glow": "current", "lnav": "current", "jless": "current",
+                    "lnav": "current", "jless": "current",
                     "yazi": "current", "posting": "current",
                     "lazydocker": "current", "harlequin": "behind", "ruff": "current"}
         expected["gh-dash"] = "current"
@@ -168,7 +166,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(reports["gh-dash"].cutoff is None, "no cutoff for the exact release pin")
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
-        ensure(f"uv --exclude-newer {azure}" in text and "4 of 21 pins behind upstream" in text, text)
+        ensure(f"uv --exclude-newer {azure}" in text and "4 of 20 pins behind upstream" in text, text)
         ensure("kubelogin: HTTP 403 (rate limited)" in text, text)
 
     def test_dependency_filter_and_unknown_names(self) -> None:
@@ -196,7 +194,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source", "cutoff"], output)
         ensure([line.split()[0] for line in lines[1:3]] == ["kubectl", "helm"], output)
         code, output = run_cli(["pins"], FakeHTTP({}))
-        ensure(code == 0 and "0 of 21 pins behind upstream" in output and "network error" in output, output)
+        ensure(code == 0 and "0 of 20 pins behind upstream" in output and "network error" in output, output)
 
 
 if __name__ == "__main__":

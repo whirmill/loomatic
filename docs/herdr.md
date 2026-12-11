@@ -97,7 +97,7 @@ desktop and on a phone, and the user collects lanes beside the coordinator when
 they want a split view.
 
 `herdr-layout review [FILE]` and `ops` (or `mux-layout`) open the layout
-presets: a new tab with lazygit and glow, or btop, lnav and the services; every pane opens without
+presets: a new tab with lazygit and Neovim, or btop, lnav and the services; every pane opens without
 focus and a missing tool leaves a note in its pane
 ([mux](mux.md#layout-presets)). No key binds them.
 

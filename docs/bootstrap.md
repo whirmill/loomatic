@@ -211,6 +211,15 @@ process started before the sync drops it. A Homebrew `git-delta` or a distro
 `delta` is never uninstalled, and an edited file stays and is logged ("Preserving
 modified retired path ...").
 
+The opt-in `glow` component (Markdown viewer) is gone too: read lane briefs, result
+files and runbooks in Neovim (`nvim -R FILE`; `mux-layout review` opens it) or
+`less`. The default `zsh` component retires the last managed `glow.yml` (at
+`~/Library/Preferences/glow/` on macOS, `~/.config/glow/` on Linux), the
+`glow.installed` marker and the pinned `~/.local/share/glow/3.1.0` with its
+`~/.local/bin/glow` link, each only when exact. A Homebrew or distro `glow` stays,
+and so do glow's own log directory (`~/Library/Caches/glow`, `~/.cache/glow`) and
+an empty `~/.local/share/glow`: remove them by hand if you like.
+
 ### Overlay: your machine-local files from a repository of your own
 
 The machine-local files Loomatic reads but never writes (the contract profile,
@@ -320,7 +329,7 @@ Opt-in: `colab-qwen` ([Colab/Qwen runbook](colab-qwen.md)), `vast-llm`
 ([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits also
 install the `tmux` binary: their Pi packages run each launcher job in a private, config-free tmux server),
 `kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS, herdr-core on Linux](herdr.md#herdr-app-and-herdr-core)),
-`discord` ([Discord bot CLI](discord.md)), `glow` ([Markdown viewer](glow.md)),
+`discord` ([Discord bot CLI](discord.md)),
 `gh-dash` ([GitHub PR and issue dashboard](gh-dash.md)), `lnav-jless` ([logs and JSON viewer](lnav-jless.md)),
 `posting` ([API client](posting.md)),
 `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)),
@@ -329,8 +338,8 @@ and `yazi` ([file manager](yazi.md)).
 it is installed: the install record names it, or its installed marker exists.
 The marker is `~/.local/state/loomatic/<component>.installed`, written by the
 install only (the manifest check enforces it), never a config path the tool or
-another installer can create on its own (glow writes its config on first launch;
-gh-dash can write a default one too). A component installed before
+another installer can create on its own (gh-dash can write a default config).
+A component installed before
 this rule and missing from the install record is no longer found: install it
 once with `--components <name>`.
 

@@ -70,6 +70,23 @@ DELTA_LAZYGIT = (
     b'      name: git\n'
 )
 
+# The glow component's last managed config, frozen likewise: the zsh sync retires an exact copy.
+GLOW_CONFIG = (
+    b'# Managed by loomatic bootstrap (glow component, docs/glow.md): edit the repository copy.\n'
+    b'# Dracula, as in Herdr and Rex; glow -s auto picks dark or light instead.\n'
+    b'style: "dracula"\n'
+    b'# Word-wrap width: 0 fits the terminal, at most 120 columns.\n'
+    b'width: 0\n'
+    b'# TUI file browser: hidden and git-ignored files stay out of the list (glow -a shows them).\n'
+    b'all: false\n'
+    b"# Open files in glow's own pager or TUI, not $PAGER (glow -p uses $PAGER).\n"
+    b'pager: false\n'
+    b'# Mouse capture stays off so the terminal keeps text selection.\n'
+    b'mouse: false\n'
+    b"# Never fetch http(s) images: that would send this machine's IP address to the image host.\n"
+    b'loadRemoteImages: false\n'
+)
+
 
 def argparse_accepts_separator_before_subcommand() -> bool:
     """Whether this Python's argparse takes `-- <subcommand>` (newer releases do; 3.11 and early 3.12 do not)."""
@@ -539,7 +556,9 @@ exec(code, {'__name__': '__main__', '__file__': script})
             edited = b"set -g mouse on\n"
             (home / ".tmux.conf").write_bytes(edited)
             listed = {path.relative_to(home).as_posix() for path in retired_paths.paths(repo, home, "zsh")}
-            ensure(listed == {*exact, ".tmux.conf"}, f"zsh retires {sorted(listed)}")
+            glow = {"Library/Preferences/glow/glow.yml", ".config/glow/glow.yml", ".local/share/glow/3.1.0",
+                    ".local/state/dotfiles/glow.installed", ".local/state/loomatic/glow.installed"}
+            ensure(listed == {*exact, ".tmux.conf", *glow}, f"zsh retires {sorted(listed)}")
             app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
@@ -583,6 +602,37 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure((codex / "mcp-census.md").read_bytes() == edited, "an edited census was retired")
             ensure(f"Preserving modified retired path {codex / 'mcp-census.md'}" in output.getvalue(),
                    "the kept census was not reported")
+
+    def test_retired_glow_files_leave_with_the_zsh_sync(self) -> None:
+        # The removed glow component's config (one source, synced to glow's native path per platform), markers and
+        # pinned release directory per platform archive (with its ~/.local/bin/glow link) leave with the zsh sync.
+        repo = Path(__file__).resolve().parents[1]
+        ensure(not (repo / "glow").exists(), "the glow sources are still shipped")
+        entries = retired_paths.load(repo)["zsh"]
+        ensure({next(iter(tree)).split("/")[0] for tree in entries["~/.local/share/glow/3.1.0"]} == {
+            f"glow_3.1.0_{asset}" for asset in ("Darwin_arm64", "Darwin_x86_64", "Linux_x86_64", "Linux_arm64")},
+            "glow release trees")
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            exact = {
+                "Library/Preferences/glow/glow.yml": GLOW_CONFIG,
+                ".local/state/dotfiles/glow.installed": b"glow installed by dotfiles bootstrap\n",
+                ".local/state/loomatic/glow.installed": b"glow installed by loomatic bootstrap\n",
+            }
+            edited = GLOW_CONFIG.replace(b'style: "dracula"', b'style: "light"')
+            for relative, content in {**exact, ".config/glow/glow.yml": edited}.items():
+                (home / relative).parent.mkdir(parents=True, exist_ok=True)
+                (home / relative).write_bytes(content)
+            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                app.retire_fingerprinted_paths("zsh")
+            for relative, content in exact.items():
+                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
+                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
+            ensure((home / ".config/glow/glow.yml").read_bytes() == edited, "an edited glow.yml was retired")
+            ensure(f"Preserving modified retired path {home / '.config/glow/glow.yml'}" in output.getvalue(),
+                   "the kept glow.yml was not reported")
 
     def test_a_retired_release_directory_takes_its_bin_links(self) -> None:
         # A pinned archive install leaves ~/.local/share/<tool>/<version> and a ~/.local/bin link into it: an exact

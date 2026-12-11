@@ -368,24 +368,24 @@ class PresetTests(unittest.TestCase):
     def test_presets_match_the_shared_module(self) -> None:
         self.assertEqual(layout.PRESETS, layout.load_presets().PRESETS)
 
-    def test_review_opens_lazygit_and_glow_in_a_new_tab(self) -> None:
-        self.tools("lazygit", "glow")
+    def test_review_opens_lazygit_and_nvim_in_a_new_tab(self) -> None:
+        self.tools("lazygit", "nvim")
         result = self.worktree / "result-1.md"
         result.write_text("RESULT: done\n")
         herdr = FakeHerdr({"t1": "m"})
         report = self.run_preset(herdr, "review", "result-1.md")
-        self.assertEqual(report, "review: opened lazygit, glow in tab review:result-1, focus unchanged")
+        self.assertEqual(report, "review: opened lazygit, nvim in tab review:result-1, focus unchanged")
         tab = next(tab for tab, label in herdr.tab_labels.items() if label == "review:result-1")
-        git, glow = layout.leaves(herdr.tree(tab))
-        self.assertEqual(layout.shape(herdr.tree(tab)), ("right", git, glow))
+        git, viewer = layout.leaves(herdr.tree(tab))
+        self.assertEqual(layout.shape(herdr.tree(tab)), ("right", git, viewer))
         self.assertEqual((herdr.labels[git], herdr.typed[git]), ("review:lazygit", "lazygit"))
-        self.assertEqual((herdr.labels[glow], herdr.typed[glow]), ("review:glow", f"glow -p '{result.resolve()}'"))
+        self.assertEqual((herdr.labels[viewer], herdr.typed[viewer]), ("review:nvim", f"nvim -R '{result.resolve()}'"))
         self.assertEqual(herdr.tree("t1"), "m")
         self.assert_no_focus(herdr)
         self.assertEqual(self.run_preset(herdr, "review", "result-1.md"),
                          "review is already open: tab review:result-1 (close it to open it again)")
 
-    def test_review_notes_missing_glow_and_a_directory_outside_git(self) -> None:
+    def test_review_notes_missing_nvim_and_a_directory_outside_git(self) -> None:
         self.tools("lazygit")
         (self.state / "herdr-lane").mkdir(parents=True)
         outside = self.tmp / "plain"
@@ -393,18 +393,18 @@ class PresetTests(unittest.TestCase):
         herdr = FakeHerdr({"t1": "m"})
         self.run_preset(herdr, "review", cwd=outside)
         tab = next(tab for tab, label in herdr.tab_labels.items() if label == "review")
-        git, glow = layout.leaves(herdr.tree(tab))
+        git, viewer = layout.leaves(herdr.tree(tab))
         self.assertIn("not a Git worktree", herdr.typed[git])
-        self.assertIn("glow is not installed", herdr.typed[glow])
-        self.assertIn("--components glow", herdr.typed[glow])
+        self.assertIn("nvim is not installed", herdr.typed[viewer])
+        self.assertIn("default dependency", herdr.typed[viewer])
 
     def test_review_without_a_file_browses_the_lane_results(self) -> None:
-        self.tools("lazygit", "glow")
+        self.tools("lazygit", "nvim")
         (self.state / "herdr-lane").mkdir(parents=True)
         herdr = FakeHerdr({"t1": "m"})
         self.run_preset(herdr, "review")
-        glow = layout.leaves(herdr.tree(next(iter(set(herdr.tabs) - {"t1"}))))[1]
-        self.assertEqual(herdr.typed[glow], f"glow '{self.state / 'herdr-lane'}'")
+        viewer = layout.leaves(herdr.tree(next(iter(set(herdr.tabs) - {"t1"}))))[1]
+        self.assertEqual(herdr.typed[viewer], f"nvim -R '{self.state / 'herdr-lane'}'")
 
     def test_review_of_a_missing_file_opens_nothing(self) -> None:
         herdr = FakeHerdr({"t1": "m"})

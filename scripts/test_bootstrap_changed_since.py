@@ -156,20 +156,18 @@ class ChangedSinceTests(unittest.TestCase):
         self.write("vast-llm/bin/vast-llm", "#!/bin/sh\n")
         self.write("scripts/colab_qwen.py", "# changed\n")
         self.write("antigravity/.gemini/x", "x\n")
-        self.write("glow/.config/glow/glow.yml", "style: dark\n")
         self.write("gh-dash/.config/gh-dash/config.yml", "prSections: []\n")
         self.commit("opt-in sources")
-        names = ("vast-llm", "colab-qwen", "glow", "gh-dash", "yazi")
+        names = ("vast-llm", "colab-qwen", "gh-dash", "yazi")
         picked = self.picked(base)
         for name in names:
             self.assertNotIn(name, picked)
         # Antigravity is a default harness like pi, claude and codex: picked with no installed marker.
         self.assertEqual(picked, ["antigravity"])
-        # Files the tools (or another installer) write themselves opt no home in: glow writes its config on
-        # first launch, gh-dash a default config.
+        # Files the tools (or another installer) write themselves opt no home in: gh-dash writes a default
+        # config when it has none.
         home = self.root / "home"
-        for path in ("Library/Preferences/glow/glow.yml", ".config/glow/glow.yml", ".config/gh-dash/config.yml",
-                     ".config/yazi/yazi.toml",
+        for path in (".config/gh-dash/config.yml", ".config/yazi/yazi.toml",
                      ".local/share/vast-llm/x", ".local/share/colab-qwen/x"):
             (home / path).parent.mkdir(parents=True, exist_ok=True)
             (home / path).write_text("x\n")
