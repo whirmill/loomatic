@@ -1,0 +1,279 @@
+"""Guard's git push rules (GitRules): the push a git command line makes, the remote it reaches and the capability
+it needs, from the repository the command runs in.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+
+from .base import GIT_TIMEOUT, PUSH_CAPABILITIES, Refusal
+from .git_args import GIT_CONFIG_ENV, GIT_CONFIG_ENV_PAIRS, Push, ZERO_OID, normalize, parse_push
+
+
+class GitRules:
+    """Guard's git push rules (a mixin of Guard, whose __init__ sets the state they read)."""
+
+    # ---------------------------------------------------------------- git push
+
+    def run_git(self, cwd: str, *args: str, environ: dict[str, str] | None = None) -> str | None:
+        try:
+            result = subprocess.run([self.git_program, "-C", cwd, *self.repo_options, *args], capture_output=True,
+                                    text=True, timeout=GIT_TIMEOUT, check=False,
+                                    env={**(self.environ if environ is None else environ), **self.git_env})
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    def git_globals(self, args: list[str], env: dict[str, str] | None = None
+                    ) -> tuple[str | None, list[str], int, list[str], bool]:
+        """git's own options before its subcommand: (the directory it runs in, None when the guard cannot resolve
+        it, its `-c`/`--config-env` settings, the subcommand's index, its --git-dir/--work-tree as absolute
+        options, whether one of those is no existing directory (a .git file for --git-dir) from there)."""
+        cwd: str | None = None if self.unresolved else self.cwd
+        configs: list[str] = []
+        repository: list[str] = []
+        named: list[tuple[str, str]] = []
+        index = 0
+        while index < len(args) and args[index].startswith("-"):
+            word = args[index]
+            name, has_value, value = word.partition("=")
+            if word == "-C" and index + 1 < len(args):
+                cwd = self.directory(cwd, args[index + 1], env)
+                index += 2
+            elif word in ("-c", "--config-env") and index + 1 < len(args):
+                configs.append(args[index + 1])
+                index += 2
+            elif name == "--config-env" and has_value:
+                configs.append(value)
+                index += 1
+            elif name in ("--git-dir", "--work-tree") and (has_value or index + 1 < len(args)):
+                named.append((name, value if has_value else args[index + 1]))
+                index += 1 if has_value else 2
+            elif word in ("--namespace", "--attr-source", "--exec-path") and index + 1 < len(args):
+                index += 2 if word != "--exec-path" else 1  # --exec-path alone prints it
+            else:
+                index += 1
+        for name, path in named:  # relative to the directory git ends up in (after every -C)
+            resolved = None if cwd is None else self.directory(cwd, path, env, file_ok=name == "--git-dir")
+            if resolved is None:
+                return cwd, configs, index, repository, True
+            repository.append(f"{name}={resolved}")
+        return cwd, configs, index, repository, False
+
+    def line_env(self, env: dict[str, str]) -> dict[str, str | None]:
+        """The environment this line gives the command beyond the guard's own: its prefix assignments, and the
+        variables the line set (export, X=...) or removed (unset: None) before it."""
+        changed: dict[str, str | None] = {key: self.variables.get(key) for key in set(self.variables) | set(self.environ)
+                                          if self.variables.get(key) != self.environ.get(key)}
+        return {**changed, **env}
+
+    def git(self, args: list[str], env: dict[str, str]) -> Refusal | None:
+        """The first push rule this git command line breaks that the lane does not hold (None: none)."""
+        cwd, configs, index, repository, lost = self.git_globals(args, env)
+        if index >= len(args):
+            return None
+        if args[index] in ("send-pack", "http-push"):  # plumbing that pushes without any pre-push hook
+            return self.unchecked_push(f"git {args[index]}, which pushes without the lane's pre-push check")
+        if args[index] != "push":
+            return None
+        push = parse_push(args[index + 1:])
+        cwd = None if lost else cwd  # an unresolved --git-dir or --work-tree: the remote is unknown
+        line = self.line_env(env)
+        git_env: dict[str, str] = {}
+        for key in ("GIT_DIR", "GIT_WORK_TREE"):  # set or removed by the line: resolved from where git runs
+            if key in line:
+                value = line[key]
+                path = None if cwd is None or not value else self.directory(cwd, value, env, file_ok=key == "GIT_DIR")
+                if path is None:
+                    cwd = None
+                    break
+                git_env[key] = path
+        saved = self.repo_options, self.git_env
+        self.repo_options = repository
+        self.git_env = git_env
+        try:
+            for refusal in self.push_rules(cwd, configs, push, line):
+                if refusal.capability not in self.allowed:
+                    return refusal
+        finally:
+            self.repo_options, self.git_env = saved
+        return None
+
+    def push_rules(self, cwd: str | None, configs: list[str], push: Push, env: dict[str, str | None] | None = None
+                   ) -> Iterator[Refusal]:
+        """Every push rule a `git push` command line breaks, in order: push-mirror (another remote, or
+        configuration that redirects the push), merge, push-force, and a push that would skip the lane's
+        pre-push check. In a directory the guard cannot resolve (cwd None: a --cwd, cd or git -C it cannot
+        expand or that is no directory now, another machine) it cannot tell the remote or the default branch:
+        the push needs both push-mirror and merge (behind mux-service or direnv exec nothing else checks it)."""
+        keys = [setting.split("=", 1)[0].lower() for setting in configs]
+        redirect = next((key for key in keys if (key.startswith("remote.") and key.endswith((".url", ".pushurl")))
+                         or (key.startswith("url.") and key.endswith((".insteadof", ".pushinsteadof")))), None)
+        if redirect:
+            yield Refusal("push-mirror", f"git push -c {redirect}, which can send the push to another remote")
+        repository = push.repository
+        if (cwd is None or not os.path.isdir(cwd)) and repository != ".":
+            where = (f"in {self.unresolved or 'its git -C, --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE directory'}"
+                     ", which the guard cannot resolve")
+            yield Refusal("push-mirror", f"a git push {where} (it cannot tell the remote)")
+            yield Refusal("merge", f"a git push {where} (it cannot tell the default branch)")
+        elif cwd is not None and os.path.isdir(cwd):
+            config = self.forge_config(cwd)
+            owning = config.get("remote") if isinstance(config.get("remote"), str) and config.get("remote") else "origin"
+            if repository is None:
+                repository = self.default_push_remote(cwd)
+            kind = self.remote_kind(cwd, repository, owning) if repository not in (None, ".") else "local"
+            if kind == "other":
+                yield Refusal("push-mirror", f"git push to {repository}, which is not the owning remote {owning}")
+            elif kind == "owning":  # the owning remote's default branch changes only through a merge
+                default = self.default_branch(cwd, owning, config)
+                if self.pushes_branch(cwd, default, push.refspecs, push.flags):
+                    yield Refusal("merge", f"git push to the default branch {default} of the owning remote {owning}")
+        if push.force and repository != ".":
+            yield Refusal("push-force", f"a force push or branch deletion (git push {push.force})")
+        skipping = "--no-verify" if push.no_verify else next(
+            (f"-c {key}" for key in keys if key.startswith(("hook.", "include.", "includeif."))), None) or next(
+            (f"{key}=..." for key in (env or {}) if key in GIT_CONFIG_ENV or key.startswith(GIT_CONFIG_ENV_PAIRS)), None)
+        if skipping and (refusal := self.unchecked_push(f"git push {skipping}, which can skip the lane's pre-push check")):
+            yield refusal
+
+    def unchecked_push(self, what: str) -> Refusal | None:
+        """A push the lane's pre-push check would not see: refused unless the lane holds every push capability."""
+        missing = [capability for capability in PUSH_CAPABILITIES if capability not in self.allowed]
+        return Refusal(missing[0], what) if missing else None
+
+    def remote_kind(self, cwd: str, repository: str, owning: str) -> str:
+        """"owning" (the owning remote, by name or by one of its URLs), "other" (another remote or URL) or
+        "unknown" (not a remote git knows: the push fails on its own)."""
+        if repository == owning:
+            return "owning"
+        if repository in (self.run_git(cwd, "remote") or "").split():
+            return "other"
+        if ":" not in repository and "/" not in repository:
+            return "unknown"
+        return "owning" if normalize(repository) in self.owning_urls(cwd, owning) else "other"
+
+    def pre_push(self, cwd: str, remote: str, updates: list[tuple[str, str, str, str]], url: str | None = None
+                 ) -> Refusal | None:
+        """The lane's pre-push check on git's own data: the remote git pushes to (its name, or the URL
+        when the push names one), the URL it resolved (pushurl, insteadOf and pushInsteadOf applied) and each
+        ref update (local ref, local object, remote ref, remote object), as git hands them to a pre-push hook.
+        The same rules as `git push` on the command line; the URL must be one of the owning remote's own, read
+        without this command's `-c` settings."""
+        if remote == "." and url in (None, "."):  # into this repository: local, like `git push .` on the command line
+            return None
+        refusals: list[Refusal] = []
+        config = self.forge_config(cwd)
+        owning = config.get("remote") if isinstance(config.get("remote"), str) and config.get("remote") else "origin"
+        target_url = url or remote
+        if normalize(target_url) not in self.owning_urls(cwd, owning):
+            refusals.append(Refusal("push-mirror", f"git push to {target_url}, which is not a URL of the owning remote "
+                                                   f"{owning}"))
+        else:
+            default = self.default_branch(cwd, owning, config)
+            if any(target == f"refs/heads/{default}" for _, _, target, _ in updates):
+                refusals.append(Refusal("merge", f"git push to the default branch {default} of the owning remote {owning}"))
+        for _, local, target, old in updates:
+            if ZERO_OID.match(local):
+                refusals.append(Refusal("push-force", f"deleting {target} on {remote}"))
+            elif not ZERO_OID.match(old) and not self.git_succeeds(cwd, "merge-base", "--is-ancestor", old, local):
+                refusals.append(Refusal("push-force", f"a force push (not a fast-forward) of {target} on {remote}"))
+        return next((refusal for refusal in refusals if refusal.capability not in self.allowed), None)
+
+    def owning_urls(self, cwd: str, owning: str) -> set[str]:
+        """The owning remote's fetch and push URLs (insteadOf and pushInsteadOf applied) from the repository's and
+        the user's configuration, without the settings of this one command (`-c`, --config-env and
+        GIT_CONFIG_COUNT/KEY_n/VALUE_n: what a lane can change for one push)."""
+        environ = {key: value for key, value in self.environ.items()
+                   if key not in ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT") and not key.startswith(GIT_CONFIG_ENV_PAIRS)}
+        urls: set[str] = set()
+        for url_flags in (("--all",), ("--push", "--all")):
+            listed = self.run_git(cwd, "remote", "get-url", *url_flags, owning, environ=environ) or ""
+            urls.update(listed.splitlines())  # one URL a line: a path may hold a space
+        return {normalize(url) for url in urls}
+
+    def git_succeeds(self, cwd: str, *args: str) -> bool:
+        try:
+            return subprocess.run([self.git_program, "-C", cwd, *self.repo_options, *args], capture_output=True,
+                                  timeout=GIT_TIMEOUT, check=False, env={**self.environ, **self.git_env}).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def repository_top(self, cwd: str) -> Path | None:
+        """The repository's own worktree, from its git directory (never the current directory or --work-tree,
+        which a command line sets): a linked worktree's `gitdir` file, else core.worktree in the repository's
+        config file, else the directory holding `.git`. None for a bare repository."""
+        git_dir = self.run_git(cwd, "rev-parse", "--absolute-git-dir")
+        if not git_dir:
+            return None
+        directory = Path(git_dir)
+        try:
+            linked = (directory / "gitdir").read_text().strip()
+        except (OSError, UnicodeError):
+            linked = ""
+        if linked:  # absolute, or relative to the git directory (worktree.useRelativePaths, git 2.48+)
+            return (directory / linked).resolve().parent
+        worktree = self.run_git(cwd, "config", "--file", str(directory / "config"), "--get", "core.worktree",
+                                environ={key: value for key, value in self.environ.items() if not key.startswith("GIT_")})
+        if worktree:
+            return (directory / worktree).resolve()
+        return directory.parent if directory.name == ".git" else None
+
+    def forge_config(self, cwd: str) -> dict:
+        import tomllib  # here: a shim run by an older python3 (env -i) still reads gh and kubectl (3.11+ for this)
+
+        top = self.repository_top(cwd)
+        if top:
+            try:
+                return tomllib.loads((top / ".agents/forge.toml").read_text())
+            except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+                pass
+        return {}
+
+    def owning_remote(self, cwd: str) -> str:
+        remote = self.forge_config(cwd).get("remote")
+        return remote if isinstance(remote, str) and remote else "origin"
+
+    def default_branch(self, cwd: str, owning: str, config: dict) -> str:
+        """<owning>/HEAD, else forge.toml `default_branch`, else main."""
+        head = self.run_git(cwd, "symbolic-ref", "--short", "-q", f"refs/remotes/{owning}/HEAD")
+        if head and head.startswith(f"{owning}/"):
+            return head[len(owning) + 1:]
+        named = config.get("default_branch")
+        return named if isinstance(named, str) and named else "main"
+
+    def pushes_branch(self, cwd: str, branch: str, refspecs: list[str], flags: set[str]) -> bool:
+        """Whether this push updates or deletes refs/heads/<branch> on the remote."""
+        if flags & {"--all", "--branches", "--mirror"}:
+            return True
+        current = self.run_git(cwd, "symbolic-ref", "--short", "-q", "HEAD")
+        if not refspecs:
+            if flags & {"--tags"}:
+                return False
+            upstream = self.run_git(cwd, "config", "--get", f"branch.{current}.merge") if current else None
+            return current == branch or upstream in (branch, f"refs/heads/{branch}")
+        for spec in refspecs:
+            spec = spec[1:] if spec.startswith("+") else spec
+            source, _, target = spec.partition(":")
+            target = target or source
+            if target == "HEAD":
+                target = current or ""
+            if target.startswith("refs/heads/"):
+                target = target[len("refs/heads/"):]
+            elif target.startswith("refs/"):
+                continue
+            if target == branch:
+                return True
+        return False
+
+    def default_push_remote(self, cwd: str) -> str | None:
+        branch = self.run_git(cwd, "symbolic-ref", "--short", "-q", "HEAD")
+        keys = ([f"branch.{branch}.pushRemote"] if branch else []) + ["remote.pushDefault"] + (
+            [f"branch.{branch}.remote"] if branch else [])
+        for key in keys:
+            value = self.run_git(cwd, "config", "--get", key)
+            if value:
+                return value
+        return "origin"

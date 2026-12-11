@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""herdr-lane status, history, read, whoami and checkpoint."""
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+import time
+import unittest
+import unittest.mock
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
+
+import fake_rex_hygiene as hygiene
+from test_herdr_lane import LifecycleTestCase, TOOL, no_auto_prune  # noqa: E402
+
+
+class LifecycleStatusTests(LifecycleTestCase):
+    """status, history, read, whoami, checkpoint."""
+
+    def test_whoami_finds_the_own_pane_by_session_not_the_inherited_pane_id(self) -> None:
+        result = self.run_tool("whoami")
+        self.assertEqual(json.loads(result.stdout)["pane_id"], "w1:p1")
+        # agy exports its conversation, the session Herdr records for it.
+        agy = self.run_tool("whoami", CLAUDE_CODE_SESSION_ID="", ANTIGRAVITY_CONVERSATION_ID="own-session")
+        self.assertEqual(json.loads(agy.stdout or "{}").get("pane_id"), "w1:p1", agy.stderr)
+
+    def test_an_unknown_own_pane_explains_the_recovery(self) -> None:
+        result = self.run_tool("start", "lane-u", "--kind", "claude", "--cwd", str(self.cwd),
+                               CLAUDE_CODE_SESSION_ID="other", HERDR_PANE_ID="w9:p9")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Pass --workspace", result.stderr)
+        self.assertEqual(self.calls_of("tab create"), [])
+        explicit = self.run_tool("start", "lane-u", "--kind", "claude", "--cwd", str(self.cwd), "--workspace", "w1",
+                                 CLAUDE_CODE_SESSION_ID="other", HERDR_PANE_ID="w9:p9")
+        self.assertEqual(explicit.returncode, 0, explicit.stderr)
+
+    def test_status_of_a_lane_on_an_unreachable_local_herdr_names_herdr_status(self) -> None:
+        started = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stderr)
+        real = self.bin_dir / "herdr-real"
+        (self.bin_dir / "herdr").rename(real)
+        (self.bin_dir / "herdr").write_text('#!/bin/sh\nif [ -n "$FAKE_DOWN" ]; then echo \'{"error":{"code":'
+                                           f'"server_unreachable"}}}}\' >&2; exit 1; fi\nexec "{real}" "$@"\n')
+        (self.bin_dir / "herdr").chmod(0o755)
+        rows = json.loads(self.run_tool("status", "--all", "--json", FAKE_DOWN="1").stdout)
+        self.assertEqual([(row["lane"], row["state"]) for row in rows],
+                         [("lane-s", "unknown: Herdr not reachable (herdr status)")])
+
+    def test_status_lists_own_workspace_lanes_with_state_and_result(self) -> None:
+        self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd))
+        # Started from outside any pane (no coordinator) into another workspace: not this caller's.
+        self.run_tool("start", "lane-o", "--kind", "codex", "--cwd", str(self.cwd), "--workspace", "w2",
+                      CLAUDE_CODE_SESSION_ID="other", HERDR_PANE_ID="w9:p9")
+        self.run_tool("start", "lane-g", "--kind", "pi", "--cwd", str(self.cwd))
+        self.run_tool("wait", "lane-s", "--until-file", str(self.result_file("RESULT: done\n")))
+        state = json.loads(self.state.read_text())
+        state["panes"] = [p for p in state["panes"] if p.get("agent") != "lane-g"]
+        self.state.write_text(json.dumps(state))
+        rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
+        self.assertEqual(sorted(rows), ["lane-g", "lane-s"])
+        self.assertEqual(rows["lane-s"]["state"], "idle")
+        self.assertEqual(rows["lane-s"]["result"], "RESULT: done")
+        self.assertFalse(rows["lane-s"]["wait_armed"])
+        self.assertIn("ends with 'RESULT: done'", rows["lane-s"]["last_event"])
+        self.assertTrue(rows["lane-g"]["state"].startswith("gone"))
+        everything = self.run_tool("status", "--all").stdout
+        self.assertIn("lane-o  w1:p3  codex  idle  wait none", everything)
+        self.assertIn(f"result: {self.cwd / 'result.md'}: RESULT: done", everything)
+        # A new send makes the old line stale for the next task.
+        self.run_tool("send", "lane-s", "task 2", "--timeout-min", "0.01")
+        rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
+        self.assertEqual(rows["lane-s"]["result"], "RESULT: done (from before the last send)")
+
+    def test_status_shows_the_herdr_heavy_slot_a_lane_holds(self) -> None:
+        self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
+        pane = next(p["pane_id"] for p in self.panes() if p.get("label") == "lane-h")
+        release = self.cwd / "release"
+        heavy = TOOL.with_name("herdr-heavy")
+        holder = subprocess.Popen([sys.executable, str(heavy), sys.executable, "-c",
+                                   "import os, time\nend = time.time() + 30\n"
+                                   f"while not os.path.exists({str(release)!r}) and time.time() < end: time.sleep(0.05)"],
+                                  env={**self.env, "HERDR_PANE_ID": pane, "HERDR_HEAVY_MAX": "2"}, cwd=self.cwd)
+        try:
+            deadline = time.monotonic() + 10
+            while not list(Path(self.env["HERDR_HEAVY_DIR"]).glob("slot-*.json")) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            real = {"HERDR_HEAVY_MAX": "2", "HERDR_HEAVY_BIN": str(heavy)}
+            rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json", **real).stdout)}
+            self.assertEqual([(slot["slot"], slot["pid"]) for slot in rows["lane-h"]["heavy"]], [(1, holder.pid)])
+            text = self.run_tool("status", **real).stdout
+            self.assertIn(f"  heavy: slot 1  pid {holder.pid}", text)
+            self.assertIn("herdr-heavy: 1/2 slots busy, load", text)
+        finally:
+            release.touch()
+            holder.wait(timeout=10)
+
+    def test_status_flags_lanes_waiting_for_input_or_without_a_wait(self) -> None:
+        for lane in ("lane-b", "lane-w", "lane-i", "lane-a", "lane-q"):
+            self.assertEqual(self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.cwd), "--force")
+                             .returncode, 0)
+        result = self.result_file("findings\n")
+        self.run_tool("send", "lane-i", "go", "--until-file", str(result), "--timeout-min", "0.01")
+        self.set_status("lane-b", "blocked")
+        self.set_status("lane-w", "working")
+        self.set_status("lane-a", "working")
+        # lane-a has an armed wait: a live process that is a herdr-lane wait on it.
+        armed = subprocess.Popen(["sh", "-c", "sleep 30; :", "herdr-lane", "wait", "lane-a"])
+        try:
+            pid = self.base / "xdg/herdr-lane/lane-a.pid"
+            pid.write_text(json.dumps({"pid": armed.pid, "lane": "lane-a"}))
+            rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
+            self.assertEqual(rows["lane-b"]["marks"], ["WAITING FOR INPUT", "NO WAIT ARMED"])
+            self.assertIn("herdr-lane read lane-b", rows["lane-b"]["warnings"][0])
+            self.assertEqual(rows["lane-w"]["marks"], ["NO WAIT ARMED"])
+            self.assertIn("never `... &`", rows["lane-w"]["warnings"][0])
+            self.assertEqual(rows["lane-i"]["marks"], ["IDLE, NO RESULT"])
+            self.assertIn(f"re-arm with herdr-lane wait lane-i --until-file {result}", rows["lane-i"]["warnings"][0])
+            self.assertEqual((rows["lane-a"]["marks"], rows["lane-a"]["warnings"], rows["lane-a"]["wait_armed"]),
+                             ([], [], True))
+            self.assertEqual(rows["lane-q"]["marks"], [])  # idle and never sent to: nothing to flag
+            text = self.run_tool("status").stdout
+            self.assertIn("lane-b  w1:p2  claude  blocked  wait none  [WAITING FOR INPUT]  [NO WAIT ARMED]", text)
+            self.assertIn("  warning: lane-w is working and no wait is armed", text)
+            self.assertTrue(text.rstrip().endswith("warning: 3 lane(s) need you: lane-b, lane-i, lane-w "
+                                                   "(see each warning above)"), text)
+            # A fresh result with no wait is "result unread", not "idle, no result".
+            result.write_text("RESULT: done\n")
+            rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
+            self.assertEqual(rows["lane-i"]["marks"], ["result unread (no wait armed)"])
+        finally:
+            armed.kill()
+            armed.wait()
+
+    def test_status_flags_only_what_the_coordinator_was_not_told(self) -> None:
+        """A result a wait delivered is no "result unread" once that wait is gone."""
+        self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        result = self.result_file("RESULT: done\n")
+        told = self.run_tool("wait", "lane-t", "--until-file", str(result))
+        self.assertIn("ends with 'RESULT: done'", told.stdout)
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        # Told, not yet acknowledged: flagged until `result` (or `ack`) acknowledges it.
+        self.assertEqual((row["marks"], row["owed"], row["told"]["kind"], row["told"]["via"]),
+                         (["RESULT UNACKED"], [], "result", "wait"))
+        self.assertIsInstance(row["told"]["pid"], int)
+        text = self.run_tool("status").stdout
+        self.assertIn("  [RESULT UNACKED]", text)
+        self.assertRegex(text, r"  told: result \d+ s ago via wait pid \d+ \(event #\d+, herdr-lane history lane-t\)")
+        self.assertNotIn("not told yet", text)
+        self.assertEqual(self.run_tool("result", "lane-t").returncode, 0)
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertEqual((row["marks"], row["owed"], row["told"]["kind"], row["told"]["via"]), ([], [], "read", "result"))
+        # Rewritten since it was told: news again.
+        result.write_text("more\nRESULT: done\n")
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertEqual((row["marks"], row["owed"]), (["result unread (no wait armed)"], ["result"]))
+        self.assertIn("  not told yet: result (no wait armed)", self.run_tool("status").stdout)
+        # A once-per-send outcome already told is not owed again; one never told is.
+        sent = self.base / "xdg/herdr-lane/lane-t.sent"
+        result.unlink()
+        self.run_tool("send", "lane-t", "go", "--no-wait")
+        record = self.record("lane-t")
+        record.pop("result_file")
+        (self.base / "xdg/herdr-lane/lane-t.lane").write_text(json.dumps(record))
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertEqual((row["situation"], row["owed"], row["told"]), ("settled", ["settled"], None))
+        sent.write_text(json.dumps({**json.loads(sent.read_text()), "reported": ["settled"]}))
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertEqual((row["situation"], row["owed"]), ("settled", []))
+
+    def test_history_prints_what_the_coordinator_was_told(self) -> None:
+        self.run_tool("start", "lane-y", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        result = self.result_file("secret body line\nRESULT: done\n")
+        self.run_tool("send", "lane-y", "the prompt body", "--no-wait", "--until-file", str(result))
+        time.sleep(0.01)
+        result.write_text("secret body, rewritten\nRESULT: done\n")  # the lane's new result
+        self.run_tool("wait", "lane-y", "--until-file", str(result), "--timeout-min", "0.5")
+        shown = self.run_tool("history", "lane-y")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        rows = shown.stdout.splitlines()
+        self.assertEqual([row.split("  ")[2] for row in rows], ["start", "send", "armed", "result"])
+        self.assertRegex(rows[0], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  #1  start  pane w1:p2 claude in ")
+        self.assertRegex(rows[3], r"  #4  result  via wait \d+  'RESULT: done' \(lane idle\)  \(send #2, by w9:p9\)$")
+        self.assertIn("(it already ended with a RESULT: line)", rows[1])
+        for text in ("secret body", "the prompt body"):
+            self.assertNotIn(text, shown.stdout)
+            self.assertNotIn(text, (self.base / "xdg/herdr-lane/lane-y.events").read_text())
+        raw = json.loads(self.run_tool("history", "lane-y", "--json", "--lines", "1").stdout)
+        self.assertEqual([(row["ev"], row["seq"]) for row in raw], [("result", 4)])
+        self.assertEqual(raw[0]["sha256"], hashlib.sha256(result.read_bytes()).hexdigest())
+        self.assertIn("[... 3 earlier events; --lines N shows more]", self.run_tool("history", "lane-y", "--lines", "1").stdout)
+        # A second lane of that name: its own history, the first one's with --all.
+        self.run_tool("close", "lane-y")
+        self.run_tool("start", "lane-y", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        self.assertEqual([row.split("  ")[2] for row in self.run_tool("history", "lane-y").stdout.splitlines()], ["start"])
+        earlier = self.run_tool("history", "lane-y", "--all").stdout.splitlines()
+        self.assertEqual([row.split("  ")[2] for row in earlier],
+                         ["start", "send", "armed", "result", "ack", "close", "start"])  # close acknowledged it
+        self.assertRegex(earlier[4], r"  #5  ack  via close \d+  'RESULT: done' \(told in event #4\)  \(send #2, by w9:p9\)$")
+        self.assertEqual(self.run_tool("history", "lane-y", "--lines", "0").returncode, 2)
+        none = self.run_tool("history", "lane-none")
+        self.assertIn("lane-none: no events recorded here", none.stdout)
+        self.assertEqual(self.run_tool("history", "lane-none", "--json").stdout.strip(), "[]")
+        # Inside a lane started from another machine, the history is on its coordinator's machine.
+        (self.base / "xdg/herdr-lane/lane-m.mirror").write_text(json.dumps({"pane_id": "w1:p1",
+                                                                            "coordinator_host": "box3"}))
+        inside = self.run_tool("history", "lane-m", LOOMATIC_LANE="lane-m")
+        self.assertEqual(inside.returncode, 0, inside.stderr)
+        self.assertIn("lane-m: its history is on its coordinator's machine (box3)", inside.stdout)
+
+    def test_read_prints_the_lanes_recent_screen(self) -> None:
+        self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        result = self.run_tool("read", "lane-r", "--lines", "40")
+        self.assertEqual((result.returncode, result.stdout), (0, "  Opus 5.5 · Claude Max\n"), result.stderr)
+        self.assertEqual(self.calls_of("agent read")[-1], "herdr agent read lane-r --source recent-unwrapped --lines 40")
+        # Read-only: it runs inside a lane too.
+        self.assertEqual(self.run_tool("read", "lane-r", LOOMATIC_LANE="lane-r").returncode, 0)
+        self.assertEqual(self.run_tool("read", "lane-r", "--lines", "0").returncode, 2)
+
+    def test_checkpoint_from_a_lane_pane_records_and_notifies_on_its_machine(self) -> None:
+        self.assertEqual(self.run_tool("start", "lane-c", "--kind", "claude", "--cwd", str(self.cwd)).returncode, 0)
+        pane = self.panes()[-1]["pane_id"]
+        lane_env = {"CLAUDE_CODE_SESSION_ID": "lane-session", "HERDR_PANE_ID": pane}
+        result = self.run_tool("checkpoint", "night lanes may be released", **lane_env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.base / "xdg/herdr-lane/lane-c.checkpoints"
+        self.assertIn(f"checkpoint recorded for lane lane-c in {log}", result.stdout)
+        self.assertIn("Keep working.", result.stdout)
+        entry = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual((entry["pane"], entry["text"]), (pane, "night lanes may be released"))
+        self.assertIn("herdr notification show Lane lane-c: checkpoint --body night lanes may be released",
+                      self.calls_of("notification"))
+        # On a lane's machine the start record lives with the coordinator: the agent name suffices.
+        (self.base / "xdg/herdr-lane/lane-c.lane").unlink()
+        text = self.base / "decision.md"
+        text.write_text("pick a db:\npostgres or sqlite\n")
+        remote = self.run_tool("checkpoint", "--file", str(text), **lane_env)
+        self.assertEqual(remote.returncode, 0, remote.stderr)
+        self.assertEqual(json.loads(log.read_text().splitlines()[-1])["text"], "pick a db:\npostgres or sqlite")
+
+    def test_checkpoint_finds_a_local_lane_by_its_record_when_its_agent_has_no_name(self) -> None:
+        self.assertEqual(self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd)).returncode, 0)
+        state = json.loads(self.state.read_text())
+        state["panes"][-1]["unnamed"] = True
+        self.state.write_text(json.dumps(state))
+        pane = state["panes"][-1]["pane_id"]
+        result = self.run_tool("checkpoint", "x", CLAUDE_CODE_SESSION_ID="lane-session", HERDR_PANE_ID=pane)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.base / "xdg/herdr-lane/lane-r.checkpoints").exists())
+
+    def test_checkpoint_outside_a_lane_explains_and_fails(self) -> None:
+        coordinator = self.run_tool("checkpoint", "x")  # the coordinator's own pane: no agent name, no record
+        self.assertEqual(coordinator.returncode, 1)
+        self.assertIn("pane w1:p1 is not a lane", coordinator.stderr)
+        self.assertIn("herdr-lane start names a lane's agent after the lane", coordinator.stderr)
+        nowhere = self.run_tool("checkpoint", "x", CLAUDE_CODE_SESSION_ID="other", HERDR_PANE_ID="w7:p7")
+        self.assertEqual(nowhere.returncode, 1)
+        self.assertIn("not run from a Herdr pane", nowhere.stderr)
+        self.assertIn("HERDR_PANE_ID=w7:p7", nowhere.stderr)
+        for args in ((), ("x", "--file", "y"), ("  ",)):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_tool("checkpoint", *args).returncode, 2)
+        self.assertFalse((self.base / "xdg/herdr-lane").exists() and
+                         list((self.base / "xdg/herdr-lane").glob("*.checkpoints")))
+        self.assertEqual(self.calls_of("notification"), [])
+
+    def test_send_without_until_file_waits_on_the_recorded_result_file(self) -> None:
+        self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd))
+        result = self.result_file("RESULT: BLOCKED which port?\n")
+        self.run_tool("wait", "lane-s", "--until-file", str(result))
+        out = self.run_tool("send", "lane-s", "use 8080", "--timeout-min", "0.02").stdout
+        self.assertIn(f"Waits on the recorded result file {result} (--until-file default).", out)
+        self.assertIn("timed out", out)  # the old BLOCKED line does not count, and idle alone does not end it
+        self.assertIn(f"re-arm with herdr-lane wait lane-s --until-file {result}", out)
+
+
+NO_AUTO_PRUNE = no_auto_prune()
+
+
+def setUpModule() -> None:
+    NO_AUTO_PRUNE.start()
+    hygiene.install()
+
+
+def tearDownModule() -> None:
+    NO_AUTO_PRUNE.stop()
+    hygiene.finish()
+
+
+if __name__ == "__main__":
+    unittest.main()

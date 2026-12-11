@@ -1,0 +1,256 @@
+"""check_all.py, the thin gate around pytest: its flags, the retry of the failed tests, the runtime selection and the
+--machine lines. A fake pytest and fake runtime commands; no real suite runs."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import check_all
+
+# Stands for `python -m pytest`: logs its argv; the first run fails tests/b and tests/a[sub] (recorded as conftest.py
+# records them), the retry (test ids as arguments) exits with the code in $FAKE_DIR/retry.code.
+FAKE_PYTEST = """
+import json, os, sys
+from pathlib import Path
+fake = Path(os.environ["FAKE_DIR"])
+with (fake / "calls.log").open("a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+cache = Path(next(arg for arg in sys.argv if arg.startswith("cache_dir=")).split("=", 1)[1])
+record = cache / "v/check_all/failed"
+record.parent.mkdir(parents=True, exist_ok=True)
+if any(arg.startswith("tests/") for arg in sys.argv):  # the retry, by test id
+    code = int((fake / "retry.code").read_text())
+    record.write_text(json.dumps(["tests/b"] if code else []))
+    raise SystemExit(code)
+record.write_text(json.dumps(["tests/b", "tests/a[sub]"]))
+raise SystemExit(int((fake / "first.code").read_text()))
+"""
+
+
+@pytest.fixture
+def fake_pytest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    script = tmp_path / "fake_pytest.py"
+    script.write_text(FAKE_PYTEST)
+    monkeypatch.setattr(check_all, "pytest_command", lambda: [sys.executable, str(script)])
+    monkeypatch.setenv("FAKE_DIR", str(tmp_path))
+    return tmp_path
+
+
+def calls(directory: Path) -> list[list[str]]:
+    return [json.loads(line) for line in (directory / "calls.log").read_text().splitlines()]
+
+
+def gate(directory: Path, first: int, retry: int, *, retries: bool = True, jobs: str = "auto",
+         extra: tuple[str, ...] = ()) -> tuple[bool, check_all.Retries]:
+    (directory / "first.code").write_text(str(first))
+    (directory / "retry.code").write_text(str(retry))
+    state = check_all.Retries(enabled=retries)
+    return check_all.pytest_suite(jobs, list(extra), dict(os.environ), state), state
+
+
+def test_a_passing_suite_runs_once_with_its_workers(fake_pytest: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    passed, state = gate(fake_pytest, 0, 1, jobs="3", extra=("-k", "x"))
+    assert passed and state.flaky == []
+    [argv] = calls(fake_pytest)
+    assert argv[argv.index("-n") + 1] == "3" and argv[-2:] == ["-k", "x"]
+    assert check_all.FAILED not in capsys.readouterr().out
+
+
+def test_one_job_runs_without_workers(fake_pytest: Path) -> None:
+    gate(fake_pytest, 0, 0, jobs="1")
+    assert "-n" not in calls(fake_pytest)[0]
+
+
+def test_the_failed_tests_pass_on_their_retry_without_workers(fake_pytest: Path,
+                                                              capsys: pytest.CaptureFixture[str]) -> None:
+    passed, state = gate(fake_pytest, 1, 0, extra=("-k", "x"))
+    assert passed and state.flaky == ["tests/a[sub]", "tests/b"]
+    first, retry = calls(fake_pytest)
+    assert "-n" in first and "-n" not in retry
+    assert retry[-2:] == ["tests/a[sub]", "tests/b"] and "-k" not in retry  # only the failed ids
+    out = capsys.readouterr().out
+    assert f"{check_all.RETRY}tests/a[sub]" in out and check_all.FAILED not in out
+    assert check_all.flaky_summary(state.flaky) == [f"{check_all.FLAKY}tests/a[sub]{check_all.FLAKY_END}",
+                                                    f"{check_all.FLAKY}tests/b{check_all.FLAKY_END}"]
+
+
+def test_a_failure_on_the_retry_fails_the_gate_naming_what_failed_again(
+        fake_pytest: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    passed, state = gate(fake_pytest, 1, 1)
+    assert not passed and state.flaky == []
+    assert f"{check_all.FAILED}tests/b" in capsys.readouterr().out
+
+
+def test_no_retry_and_failures_without_failed_tests_are_not_retried(
+        fake_pytest: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert not gate(fake_pytest, 1, 0, retries=False)[0]
+    assert len(calls(fake_pytest)) == 1
+    (fake_pytest / "calls.log").unlink()
+    # An exit other than 1 (interrupted, usage error, nothing collected) is no test failure to retry.
+    assert not gate(fake_pytest, 2, 0)[0]
+    assert len(calls(fake_pytest)) == 1
+    assert "FAILED tests/a[sub], tests/b" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("extra", [("-x",), ("-vx",), ("--exitfirst",), ("--maxfail=1",), ("--maxfail", "2"),
+                                   ("--sw",), ("--stepwise-skip",)])
+def test_a_run_stopped_early_is_never_retried(fake_pytest: Path, capsys: pytest.CaptureFixture[str],
+                                               extra: tuple[str, ...]) -> None:
+    # The first failure stopped the run: a passing retry of it alone would pass tests that never ran.
+    passed, state = gate(fake_pytest, 1, 0, extra=extra)
+    assert not passed and state.flaky == []
+    assert len(calls(fake_pytest)) == 1
+    out = capsys.readouterr().out
+    assert "stops the run early" in out and f"{check_all.FAILED}tests/a[sub], tests/b" in out
+
+
+def test_what_stops_a_run_early() -> None:
+    assert check_all.stops_early(["-q", "-x"]) == "-x"
+    assert check_all.stops_early(["--maxfail=3"]) == "--maxfail=3"
+    # A value-taking short option ends its cluster; a bare `--` ends the options; -k's value is no flag.
+    assert check_all.stops_early(["-kx", "-n", "1", "-k", "max", "--", "-x"]) is None
+    assert check_all.stops_early(["-q", "scripts/test_x.py"]) is None
+
+
+def test_flags_and_pytest_arguments() -> None:
+    args = check_all.parse(["--jobs", "2", "--", "scripts/test_x.py", "--jobs", "-k", "y"])
+    assert (args.jobs, args.machine_jobs, args.pytest_args) == ("2", "2", ["scripts/test_x.py", "--jobs", "-k", "y"])
+    args = check_all.parse([])
+    assert (args.jobs, args.machine_jobs, args.pytest_args, args.changed) == ("auto", "auto", [], None)
+    assert check_all.parse(["--changed"]).changed == "origin/main"
+    with pytest.raises(SystemExit):
+        check_all.parse(["--jobs", "0"])
+
+
+@pytest.mark.parametrize("argv, refused", [
+    (["--runtime-only"], "needs --changed"),
+    (["--changed", "--runtime-only", "--jobs", "2"], "--jobs"),
+    (["--changed", "--runtime-only", "--machine", "all"], "--machine"),
+    (["--changed", "--runtime-only", "--", "-k", "x"], "pytest arguments"),
+])
+def test_runtime_only_refuses_what_runs_the_suite(argv: list[str], refused: str,
+                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        check_all.parse(argv)
+    assert raised.value.code == 2 and refused in capsys.readouterr().err
+
+
+def test_runtime_only_lines() -> None:
+    assert check_all.parse(["--changed", "main", "--runtime-only"]).runtime_only
+    assert check_all.runtime_only_summary(["rex"], ["pi"]) == (
+        "[check_all] RUNTIME-ONLY passed (runtime checks passed: rex; skipped (not passing): pi; the pytest suite "
+        "not run here, CI is its gate)")
+    assert check_all.runtime_only_summary(None, failed="check_rex_runtime.py").startswith(
+        "[check_all] RUNTIME-ONLY FAILED at check_rex_runtime.py")
+
+
+def test_runtime_selection() -> None:
+    assert check_all.selected({"rex/init.lua", "docs/x.md"}, "") == ["rex"]
+    assert check_all.selected({"skills/a/SKILL.md"}, "") == ["pi", "claude", "antigravity"]
+    assert check_all.selected(set(), "+version = 'worktrunk 1'\n--- a/config\n") == ["worktrunk"]
+    assert check_all.selected({"scripts/test_x.py"}, "") == []
+    # A shared mux module or launcher calls for both backends' checks, as a backend's own package does for its own.
+    for shared in ("mux/lib/mux_dispatch/handoff.py", "mux/lib/mux_layout_presets.py", "mux/lib/mux_notify.py",
+                   "mux/bin/mux", "mux/lib/mux_lane/state.py"):
+        assert {"herdr", "rex"} <= set(check_all.selected({shared}, "")), shared
+    assert "herdr" in check_all.selected({"mux/lib/mux_herdr/job.py"}, "")
+    assert "rex" in check_all.selected({"mux/lib/mux_rex/job.py"}, "")
+    assert check_all.runtime_summary("main", [], []) == "[check_all] No runtime checks selected for paths changed " \
+                                                         "since main"
+    assert check_all.runtime_summary("main", ["rex"], ["pi"]).endswith("passed: rex; skipped (not passing): pi")
+
+
+def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"rex/init.lua", "worktrunk/x"}, ""))
+    monkeypatch.setattr(check_all.shutil, "which", lambda name: "/bin/true" if name == "wt" else None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(check_all, "run", lambda command, **_: ran.append(command))
+    assert check_all.runtime_checks(Path("/repo"), "main", {}) == (["worktrunk"], ["rex"])
+    assert [Path(command[1]).name for command in ran] == ["check_worktrunk_runtime.py"]
+    assert "rex runtime check: rex is not installed" in capsys.readouterr().out
+
+
+def test_rex_as_the_shim_without_rex_app_is_skipped(monkeypatch: pytest.MonkeyPatch,
+                                                    capsys: pytest.CaptureFixture[str]) -> None:
+    # A Mac with the rex component's shim but no Rex.app (Herdr may be its backend): skipped, never failed.
+    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"rex/init.lua"}, ""))
+    monkeypatch.setattr(check_all.shutil, "which", lambda name: "/home/x/.local/bin/rex" if name == "rex" else None)
+    monkeypatch.setattr(check_all, "missing_rex_cli", lambda: "the rex on PATH finds no Rex CLI")
+    ran: list[list[str]] = []
+    monkeypatch.setattr(check_all, "run", lambda command, **_: ran.append(command))
+    assert check_all.runtime_checks(Path("/repo"), "main", {}) == ([], ["rex"])
+    assert ran == []
+    assert "Skipped check_rex_runtime.py: the rex on PATH finds no Rex CLI" in capsys.readouterr().out
+    # A usable Rex runs the check.
+    monkeypatch.setattr(check_all, "missing_rex_cli", lambda: None)
+    assert check_all.runtime_checks(Path("/repo"), "main", {}) == (["rex"], [])
+    assert [Path(command[1]).name for command in ran] == ["check_rex_runtime.py"]
+
+
+def test_a_runtime_check_is_retried_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    counter = tmp_path / "count"
+    script = tmp_path / "check_flaky.py"
+    script.write_text(f"from pathlib import Path\np = Path({str(counter)!r})\nn = int(p.read_text() if p.exists() "
+                      "else 0) + 1\np.write_text(str(n))\nraise SystemExit(0 if n > 1 else 3)\n")
+    state = check_all.Retries()
+    check_all.run([sys.executable, str(script)], env={}, retries=state)
+    assert state.flaky == ["check_flaky.py"]
+    counter.write_text("-5")
+    with pytest.raises(subprocess.CalledProcessError):
+        check_all.run([sys.executable, str(script)], env={}, retries=check_all.Retries())
+    assert f"{check_all.FAILED}check_flaky.py (exit 3)" in capsys.readouterr().out
+
+
+def test_the_hermetic_environment() -> None:
+    env = check_all.hermetic_env(check_all.source_environment({
+        "PATH": "/bin", "XDG_CONFIG_HOME": "/home/x/.config", "HERDR_HEAVY_DIR": "/shared", "LOOMATIC_LANE": "l"}))
+    assert env == {"PATH": "/bin", "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+                   "LOOMATIC_REX_AGENT_SETUP": "0", "LOOMATIC_HERDR_AGENT_SETUP": "0", "MUX_NOTICE_TTY": "none",
+                   "HERDR_HEAVY_DIR_REQUIRED": "1"}
+
+
+def test_the_remote_suite_script() -> None:
+    script = check_all.remote_script(False, "2", ["-k", "a b"])
+    assert script.endswith("python3 scripts/check_all.py --no-retry --jobs 2 -- -k 'a b'\n")
+    assert check_all.remote_script(True).endswith("scripts/check_all.py --jobs auto\n")
+    assert 'UV_CACHE_DIR="${UV_CACHE_DIR:-' in script  # uv's cache survives the temporary HOME
+    # Neither backend's pane, server or choice leaks into the remote suite.
+    for name in ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER",
+                 "REX_BIN_DIR", "REX_APP", "MUX_BACKEND"):
+        assert f" -u {name} " in script, name
+    assert check_all.ssh_command("me@box", "echo hi")[-2:] == ["me@box", "zsh -lc 'echo hi'"]
+
+
+def test_suite_lines() -> None:
+    passed = f"x\n{check_all.PASSED}\n===== 10 passed in 3.2s =====\n{check_all.FLAKY}t::a{check_all.FLAKY_END}\n"
+    assert check_all.suite_line("box", 0, passed) == "machine box: hermetic suite passed (10 passed in 3.2s; " \
+                                                     "flaky: t::a)"
+    failed = check_all.suite_line("box", 1, f"  {check_all.FAILED}quoted\n{check_all.FAILED}t::b\n")
+    assert failed.startswith("WARNING machine box: hermetic suite failed (exit 1) at t::b\n")
+    assert check_all.suite_line("box", 255, "ssh: connect refused").startswith("WARNING machine box: unreachable")
+
+
+def test_the_conftest_records_failed_tests_and_subtests_under_xdist(tmp_path: Path) -> None:
+    """The real record check_all retries from: a plain failure and a unittest subTest failure, replayed from xdist
+    workers; a passing test is not in it."""
+    (tmp_path / "test_sample.py").write_text(
+        "import unittest\n"
+        "class T(unittest.TestCase):\n"
+        "    def test_ok(self):\n        pass\n"
+        "    def test_plain(self):\n        self.fail('no')\n"
+        "    def test_sub(self):\n"
+        "        for i in range(2):\n"
+        "            with self.subTest(i=i):\n                self.assertEqual(i, 0)\n")
+    cache = tmp_path / "cache"
+    scripts = Path(check_all.__file__).resolve().parent
+    result = subprocess.run([sys.executable, "-m", "pytest", "-p", "conftest", "-c", os.devnull, "--rootdir",
+                             str(tmp_path), "-o", f"cache_dir={cache}", "-n", "2", "-q", str(tmp_path)],
+                            cwd=tmp_path, env=os.environ | {"PYTHONPATH": str(scripts)}, capture_output=True,
+                            text=True, check=False)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert check_all.failed_tests(cache) == ["test_sample.py::T::test_plain", "test_sample.py::T::test_sub"]

@@ -1,0 +1,978 @@
+{
+  "models": {
+    "glm-5.3-flash-abl": {
+      "repo": "huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF",
+      "revision": "c43a994637c10f5c376b7a471b3afc7663f80b9b",
+      "entry": "UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf",
+      "files": [
+        {"path": "UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf", "bytes": 9429984, "sha256": "b59c030090f012b38213bc8c4f78ce10767f2693d730d0dbcd3dc16a5f69e2bc"},
+        {"path": "UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00002-of-00006.gguf", "bytes": 49198039392, "sha256": "8731c940c7b7a980cb7e4cce89f6e218f544c17ea076ebb47aeeea885b2d905f"},
+        {"path": "UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00003-of-00006.gguf", "bytes": 49988626464, "sha256": "7ec9740148702149d67455a104dadec29b1fb94731a6995a40e19a99b39584df"},
+        {"path": "UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00004-of-00006.gguf", "bytes": 48700701504, "sha256": "3cf71f88ce285885c884a4caff7e63459eb049688fa41f1a115c762e35cd4621"},
+        {"path": "UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00005-of-00006.gguf", "bytes": 49026026912, "sha256": "9e55e6be21b068ebec48129fe7a3b307c6005d451bcf2540c3110808c9389763"},
+        {"path": "UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00006-of-00006.gguf", "bytes": 2784498048, "sha256": "cbce8cca70019bef74b2ec6f225e807ad37f941bb33152091c4a5d6c44463f1e"}
+      ],
+      "pi": {
+        "name": "GLM-5.3-Flash abliterated UD-Q4_K_XL",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 8192,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95
+        },
+        "thinkingLevelMap": {
+          "off": null,
+          "minimal": null,
+          "low": "low",
+          "medium": null,
+          "high": "high",
+          "xhigh": null,
+          "max": "max"
+        }
+      }
+    },
+    "deepseek-v4-flash-abl": {
+      "repo": "huihui-ai/Huihui-DeepSeek-V4-Flash-0731-abliterated-GGUF",
+      "revision": "a8dfba9c1e43bdf324ee2c7787ed01c70975ffb4",
+      "entry": "DeepSeek-V4-Flash-Q4_K-0731.gguf",
+      "files": [
+        {"path": "DeepSeek-V4-Flash-Q4_K-0731.gguf", "bytes": 164633502592, "sha256": "cef5fe745703f67c3cc799c312b597ced82a86cf10611dd7ec553ae27be1eacd"}
+      ],
+      "pi": {
+        "name": "DeepSeek-V4-Flash 0731 abliterated Q4_K",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 8192,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template"
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 1.0
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null,
+          "xhigh": null,
+          "max": null
+        }
+      }
+    },
+    "swift-1.5-uncensored-nvfp4": {
+      "repo": "ajgazin/Swift-1.5-Qwen3.8-27B-Uncensored-NVFP4",
+      "revision": "e4899aa5eb4d138aeefd41ad54da7c5a12a9560f",
+      "entry": "config.json",
+      "files": [
+        {"path": "chat_template.jinja", "bytes": 8952, "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"},
+        {"path": "config.json", "bytes": 87492, "sha256": "f86a8fdcc5406e30958d7335af88df4f437954517ec58c93155c41e6b3e12bd5"},
+        {"path": "generation_config.json", "bytes": 202, "sha256": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"},
+        {"path": "hf_quant_config.json", "bytes": 53746, "sha256": "0d7b10b1cbb900b8bd5f19dc679c9d95fe0362b2b3d09bfff8e8420b443ac7bb"},
+        {"path": "merges.txt", "bytes": 3353259, "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"},
+        {"path": "model-00001-of-00005.safetensors", "bytes": 4998045552, "sha256": "4485a16aba4578b337101f7241ba98af90fd83f41119c4cb1686d058af70fc30"},
+        {"path": "model-00002-of-00005.safetensors", "bytes": 4967606040, "sha256": "2d89d8fdbbcfa4828a9e6b333feda8c103c01727cfda21ffeaa05fb81b68137b"},
+        {"path": "model-00003-of-00005.safetensors", "bytes": 4962035216, "sha256": "fa26111c47f112ea8b726fa67d9197f1b813332a263179edc3592fc868158116"},
+        {"path": "model-00004-of-00005.safetensors", "bytes": 4991280104, "sha256": "a856a4070d6d1be8e75b564344b4a6303afea34422693c0b112aebad317f4f98"},
+        {"path": "model-00005-of-00005.safetensors", "bytes": 2002728656, "sha256": "06ba69670e5b886b3085ecb2f4618dcd70d1a168921428943bc4f6b424bacbd8"},
+        {"path": "model.safetensors.index.json", "bytes": 214866, "sha256": "14daf4e9786181e0daf69f1eb1a15285f635b0e83335f54b2bb796006579442c"},
+        {"path": "preprocessor_config.json", "bytes": 390, "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"},
+        {"path": "quantization/calib-manifest.json", "bytes": 10045, "sha256": "d9977fbf1a22496ec16001de1db184abf4000d41a38d684943dbb02ab8435209"},
+        {"path": "quantization/calibration-manifest.json", "bytes": 6941, "sha256": "d17a16c13c6a6ac4eac34ca3b549f84a2d115f14f1c45206f60bf2728a11b18c"},
+        {"path": "quantization/heldout-likelihood.json", "bytes": 179, "sha256": "dfef7024001a83f0bca80515cc54c82d19fb7cef056abf667b48454a01505945"},
+        {"path": "quantization/logs/nvfp4.log", "bytes": 15716, "sha256": "2a4c167469f61dd1d37b301cc3b33c49e6a7c3e2721852f125e4395b28179ccc"},
+        {"path": "quantization/modelopt-recipe.json", "bytes": 222114, "sha256": "f49e993f3322d1ed356bc2f9edc01e935cf035a78960da40af8e396a5fb4f0ff"},
+        {"path": "quantization/pip-freeze.txt", "bytes": 1976, "sha256": "460d91bd392800ca7a52ad91ef34a1a8301d32f8fd56b122347a6703d1ecf2f2"},
+        {"path": "quantization/precision-inventory.csv", "bytes": 239924, "sha256": "da8bf579b1e2257640d9dc185dbdae5423a81e4d725ffecb98a7c794f858cfa7"},
+        {"path": "quantization/quantizer-summary.txt", "bytes": 318035, "sha256": "86baa10fa615118f61ad643c6949a4e80e9226cc5d485d7ac6c98f0cd5b7bae4"},
+        {"path": "quantization/versions.json", "bytes": 198, "sha256": "168178acfcf472e3df52ccabf05cc808272bf4cf7814b1fd038c949d9aa4c923"},
+        {"path": "tokenizer.json", "bytes": 12809320, "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"},
+        {"path": "tokenizer_config.json", "bytes": 17928, "sha256": "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"},
+        {"path": "video_preprocessor_config.json", "bytes": 385, "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"},
+        {"path": "vocab.json", "bytes": 6722759, "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"}
+      ],
+      "pi": {
+        "name": "Swift 1.5 Qwen3.8 27B Uncensored NVFP4",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "huihui-qwen3.8-abl-nvfp4": {
+      "repo": "sakamakismile/Huihui-Qwen3.8-27B-abliterated-NVFP4",
+      "revision": "36276309d30211d9babf72f22d1605dc2dc6357c",
+      "entry": "config.json",
+      "files": [
+        {"path": "chat_template.jinja", "bytes": 8952, "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"},
+        {"path": "config.json", "bytes": 15632, "sha256": "783a7999e813d3388e93bbe9ac865a62ed729196b40b07fa2b3c32258f8aaea1"},
+        {"path": "generation_config.json", "bytes": 225, "sha256": "069f479d9098b15e9246a782bfa0dedf8bc38d8153233d8215e4e16839fd2908"},
+        {"path": "merges.txt", "bytes": 3353259, "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"},
+        {"path": "model-mtp-bf16.safetensors", "bytes": 849400424, "sha256": "90fa0e3eed5a647c035c6df9ecabc416c0f8d573ff84ac12485b085f00a7cdf2"},
+        {"path": "model.safetensors", "bytes": 19709883808, "sha256": "cb595ed2770d612737c1114dcdc79c191925eacafdf0b5c90ecdc4cf982ae058"},
+        {"path": "model.safetensors.index.json", "bytes": 238113, "sha256": "17bca6239df2e5a846bf01c90d235623c61dc30cd98c9fd7439b5cb4e45ca118"},
+        {"path": "preprocessor_config.json", "bytes": 390, "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"},
+        {"path": "processor_config.json", "bytes": 1191, "sha256": "d89ef49ce9cd37fbf510158e13c1ef063d9286411c1ec9049932dbe0487143b1"},
+        {"path": "recipe.yaml", "bytes": 218, "sha256": "6c2685b6ea5abc77609c9fc0c7acd24e6a36c51a56ac47da68f5cc87acb4a74c"},
+        {"path": "tokenizer.json", "bytes": 19989325, "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"},
+        {"path": "tokenizer_config.json", "bytes": 1165, "sha256": "792fa3f0cb88b111e54ef3134c873531008c4df471d108da17903426e308aa7b"},
+        {"path": "video_preprocessor_config.json", "bytes": 385, "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"},
+        {"path": "vocab.json", "bytes": 6722759, "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"}
+      ],
+      "pi": {
+        "name": "Huihui Qwen3.8 27B abliterated NVFP4",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "ara-qwen3.8-abl-nvfp4": {
+      "repo": "aday777/Qwen3.8-27B-ARA-abliterated-NVFP4-MTP",
+      "revision": "df03f976e0f0c06f952dba7034220087f8582f51",
+      "entry": "config.json",
+      "files": [
+        {"path": "BUILD_MANIFEST.json", "bytes": 3986, "sha256": "4521df2d687688e154afae2166fe6cd3f3b1d52299e61637bf936fedb00ce368"},
+        {"path": "LICENSE", "bytes": 11544, "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"},
+        {"path": "SHA256SUMS", "bytes": 1782, "sha256": "652b8601b431b3f80b43c0d121d538edf8c54f2a980f393be047d69c551d9ad3"},
+        {"path": "VALIDATION_REPORT.json", "bytes": 2169, "sha256": "16c9fd663fad49f7000a12ce32d1c0e7640c9a1061dbb90eb3c169116a44ec5f"},
+        {"path": "build_qwen38_abliterated_nvfp4.py", "bytes": 23525, "sha256": "8b18cfb668927f761dd9e590b7c36db011607824047d421dbec8549cbfc86627"},
+        {"path": "calibration_snapshot.json", "bytes": 41176, "sha256": "b97b1caa8f9676fd7144cc12c9cde3a6d69fef9a26accdf8a4aa82ac2cb64b76"},
+        {"path": "chat_template.jinja", "bytes": 8952, "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"},
+        {"path": "config.json", "bytes": 15698, "sha256": "0b2c05e53e721307ebcb1696881cead10e01a3ca7f09db28eb0477b55cc5692c"},
+        {"path": "generation_config.json", "bytes": 214, "sha256": "d0d0ed2e37cdfafef4a5067d5ea2407b05f4fb50526e47c008a5b235d50240fb"},
+        {"path": "model-00001-of-00004.safetensors", "bytes": 4999186512, "sha256": "b031a9572ba71cc278a435722b4a76ed6f58e2309c42e3a7153e3dddc70227bc"},
+        {"path": "model-00002-of-00004.safetensors", "bytes": 4956656288, "sha256": "51cbd44471bce38f9cbe5cab9449662310e69c6238ed5355466c0ec5531cd4b6"},
+        {"path": "model-00003-of-00004.safetensors", "bytes": 4973006664, "sha256": "b5292fef77ad2b45eec1f4f3e1b8d4834ea44bc6bffcb4189209c74d278971f1"},
+        {"path": "model-00004-of-00004.safetensors", "bytes": 4781029712, "sha256": "e9fbe4c34918fb161aa705b8a4be512025769775e5b3b7594448f04e9c288261"},
+        {"path": "model-mtp-bf16.safetensors", "bytes": 849400424, "sha256": "90fa0e3eed5a647c035c6df9ecabc416c0f8d573ff84ac12485b085f00a7cdf2"},
+        {"path": "model.safetensors.index.json", "bytes": 278231, "sha256": "7d5b403686ef104b6d1e2e6c2dec7f55981e1d1ece9ce8023992bd1a4274c916"},
+        {"path": "processor_config.json", "bytes": 1191, "sha256": "d89ef49ce9cd37fbf510158e13c1ef063d9286411c1ec9049932dbe0487143b1"},
+        {"path": "recipe.yaml", "bytes": 256, "sha256": "53030a44e901b94f524e7056cbcbc8c562b67979016288e2bffdb7141c01dab2"},
+        {"path": "tokenizer.json", "bytes": 19989424, "sha256": "445a1c450cb82eba3dac6d4cac5d6ce9a6be0ab6e326bf919934d71e604a871f"},
+        {"path": "tokenizer_config.json", "bytes": 1269, "sha256": "dcb88c4a1dff8096b6fd919e458d987351b499f86db65d1b997ed515a90cc35c"},
+        {"path": "vllm_uuid_sitecustomize.py", "bytes": 1305, "sha256": "6770bf8d72072a8484806876a0c0449a63c83dbe1e2133374b90472828261d1e"}
+      ],
+      "pi": {
+        "name": "Qwen3.8 27B ARA abliterated NVFP4",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "swift-qwen3.8-abl-nvfp4": {
+      "repo": "kaushikvira/Qwen3.8-27B-swift-abliterated-NVFP4-HF",
+      "revision": "bab8b6f958f3dae40be668c6b5d771d127479696",
+      "entry": "config.json",
+      "files": [
+        {"path": "chat_template.jinja", "bytes": 8952, "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"},
+        {"path": "config.json", "bytes": 13106, "sha256": "1c99f40bcb27d279c61300279ed8615f22943f73b0856bd76dcbfc2269974704"},
+        {"path": "generation_config.json", "bytes": 257, "sha256": "adb5ea779e68eb64a375615f814f8b07e5b8f29621df50b133adadad1b696061"},
+        {"path": "model.safetensors", "bytes": 17551358344, "sha256": "ae1b3e07b5a95f85f406ad6f98b3db432618cefbeeb93bae18f6a49a33238c87"},
+        {"path": "model.safetensors.index.json", "bytes": 186937, "sha256": "403345a6e643fd2af4300577d44f7ca665e4ac1c6b5971e34fb2ada780e0e875"},
+        {"path": "model_mtp.safetensors", "bytes": 849400392, "sha256": "96b0ece72ff6a70fbbee5ca2de9aa8ad3b74743c32c856bd4c91d0eb313cd8b3"},
+        {"path": "recipe.yaml", "bytes": 17690, "sha256": "a720aceba8d5e3d4d19ed4fee8c60b99d15e14e6e4e410e5f7b92118ab9aa9c7"},
+        {"path": "tokenizer.json", "bytes": 19989325, "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"},
+        {"path": "tokenizer_config.json", "bytes": 1124, "sha256": "66e427c470fe580fe8c7b5725d857af23d8417e37fae62667ec698306a19987b"}
+      ],
+      "pi": {
+        "name": "Qwen3.8 27B Swift abliterated NVFP4",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "qwen3.8-abl-awq": {
+      "repo": "twolven/Qwen3.8-27B-abliterated-AWQ-MTP",
+      "revision": "c2f5341e7c9a1c55e6d61cfc8e6d0ca897bd7443",
+      "entry": "config.json",
+      "files": [
+        {"path": "LICENSE", "bytes": 11544, "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"},
+        {"path": "chat_template.jinja", "bytes": 8952, "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"},
+        {"path": "chat_template_medium.jinja", "bytes": 8953, "sha256": "0af1e396568d92bf10507fb58260f62ed6a72fd07ccaab53dc680dd4eb334a02"},
+        {"path": "config.json", "bytes": 20650, "sha256": "5cac12087df9690ce133dc9d66b9104c818014fea6b788f2f676359ca06635fc"},
+        {"path": "generation_config.json", "bytes": 244, "sha256": "a91811aa69c29e9d383296829a35dd01fa32a8cb15160bb522c76632e4e1325e"},
+        {"path": "merges.txt", "bytes": 3353259, "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"},
+        {"path": "model-mtp.safetensors", "bytes": 849400424, "sha256": "90fa0e3eed5a647c035c6df9ecabc416c0f8d573ff84ac12485b085f00a7cdf2"},
+        {"path": "model.safetensors", "bytes": 18698467264, "sha256": "45b0a57904ef1ac9bc6ff3d6dc1c06e7b0ba25c6e1ed1d3b8ca71fbfb8942ac9"},
+        {"path": "model.safetensors.index.json", "bytes": 205894, "sha256": "1ce86d0f057fcb4475872dc398bbbf75d4dd7507eeafd4ba15fe821c3b4022e0"},
+        {"path": "preprocessor_config.json", "bytes": 390, "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"},
+        {"path": "processor_config.json", "bytes": 1191, "sha256": "d89ef49ce9cd37fbf510158e13c1ef063d9286411c1ec9049932dbe0487143b1"},
+        {"path": "recipe.yaml", "bytes": 36501, "sha256": "00ef86f5e11aa465370bd0d79ea0da0dffe7b484b5e38b1bf8b3d5e35fca1260"},
+        {"path": "tokenizer.json", "bytes": 19989424, "sha256": "e56427d66f44411c2dec1288b236f6d2c3eeafd611d1d0e2e92ad9301616e1e7"},
+        {"path": "tokenizer_config.json", "bytes": 1165, "sha256": "792fa3f0cb88b111e54ef3134c873531008c4df471d108da17903426e308aa7b"},
+        {"path": "video_preprocessor_config.json", "bytes": 385, "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"},
+        {"path": "vocab.json", "bytes": 6722759, "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"}
+      ],
+      "pi": {
+        "name": "Qwen3.8 27B abliterated AWQ",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "huihui-qwen3.8-abl-awq": {
+      "repo": "shawnw3i/Huihui-Qwen3.8-27B-abliterated-AWQ-MTP",
+      "revision": "2ed4fd44ddc181a74659737e6189cc95bd7945c9",
+      "entry": "config.json",
+      "files": [
+        {"path": "chat_template.jinja", "bytes": 8952, "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"},
+        {"path": "config.json", "bytes": 10269, "sha256": "b77b15a1c15256e04de9860a34ef23425409603ebd28d414e0a544b57d084461"},
+        {"path": "generation_config.json", "bytes": 214, "sha256": "6ef70d6670f24f03a9041724c7663ef26bc1e678d10f79c93fe11c192ba14b7d"},
+        {"path": "model-00001-of-00007.safetensors", "bytes": 3195494888, "sha256": "c4d45b783459c59ce7bc9f8201f4bf9ea7d4fbb9d5d6a7d7802bf7603616136e"},
+        {"path": "model-00002-of-00007.safetensors", "bytes": 3220949984, "sha256": "098d468b9728dad9d08bb7d41017c31eedc7a81b8feb528454df0f4bc3a4b038"},
+        {"path": "model-00003-of-00007.safetensors", "bytes": 3209626328, "sha256": "93d93db108fa0dab6bbcc9f5dad14ef7a4bddf8d0b2ad0649c40aa63bb103a6a"},
+        {"path": "model-00004-of-00007.safetensors", "bytes": 3195515896, "sha256": "9a187af997b67ff3c4e2b8229e53e3f6109a5852286a3c39ea1cefba71b363d4"},
+        {"path": "model-00005-of-00007.safetensors", "bytes": 1266345264, "sha256": "76c9b2c3acac04bf93b3ed150a384e7c3202fa5c94febfc863dcb188a22764fc"},
+        {"path": "model-00006-of-00007.safetensors", "bytes": 2542807272, "sha256": "55a14ee79d3e5a65a8731d89426f4df477e8bdc7daa7976d41254d8afb9432f0"},
+        {"path": "model-00007-of-00007.safetensors", "bytes": 2542796896, "sha256": "6866cf8adcccc4cc6a00e74bc025f1a774fb52103b70f2674d0288272951a733"},
+        {"path": "model.safetensors.index.json", "bytes": 191090, "sha256": "37e769fdd57025b9b987e4ed68d70bbee8e3c56c035907a4b75638a9cf1b55d4"},
+        {"path": "model_extra_tensors.safetensors", "bytes": 849400392, "sha256": "1d8268aa85ace093a561e3e7b63b9d390dac1cd55a90cd55b5ec509c3c9da9fe"},
+        {"path": "preprocessor_config.json", "bytes": 443, "sha256": "3a159dfec9978a186a72ba085e0ad6a050f3968d8b364218d7bd13f5c89381f2"},
+        {"path": "processor_config.json", "bytes": 1220, "sha256": "bfbc24af59a3e73a9cd0653b8d4ae758dfaec4e3e6c15dfb1c6c8ee8d5683c85"},
+        {"path": "quantization_config.json", "bytes": 6292, "sha256": "93856ade46e0826f8548e3aa45c4fb927808cbe3b3d84b85143ba81bbb0873eb"},
+        {"path": "tokenizer.json", "bytes": 19989325, "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"},
+        {"path": "tokenizer_config.json", "bytes": 1165, "sha256": "792fa3f0cb88b111e54ef3134c873531008c4df471d108da17903426e308aa7b"}
+      ],
+      "pi": {
+        "name": "Huihui Qwen3.8 27B abliterated AWQ",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "huihui-qwen3.8-abl-fp8": {
+      "repo": "munekazu/Huihui-Qwen3.8-27B-abliterated-FP8",
+      "revision": "badcb1961b646b3bdf1fc9ebdd9727826a55a48f",
+      "entry": "config.json",
+      "files": [
+        {"path": "LICENSE", "bytes": 11544, "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"},
+        {"path": "chat_template.jinja", "bytes": 8952, "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"},
+        {"path": "config.json", "bytes": 51350, "sha256": "74227dd615bf1ea975aa676bdf355a0379858c12f394b5365cd9dfa5fc2c70bc"},
+        {"path": "generation_config.json", "bytes": 202, "sha256": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"},
+        {"path": "merges.txt", "bytes": 3353259, "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"},
+        {"path": "model-00001-of-00006.safetensors", "bytes": 5562796088, "sha256": "e3d0c7adba7a4e8e22d158dcc47d4d4f0e111d8c24c152a0f2b2608db3d13e48"},
+        {"path": "model-00002-of-00006.safetensors", "bytes": 5405153392, "sha256": "5b1277bbd4d398828aa60e3dff21030749ede6e0861fee1d4b0686c14ebee32c"},
+        {"path": "model-00003-of-00006.safetensors", "bytes": 5428601696, "sha256": "72f634ff15dbafb602c3329d443b815587315d040db2138e478d06e826d3258e"},
+        {"path": "model-00004-of-00006.safetensors", "bytes": 5380355664, "sha256": "35bfafdde728cfffac250df0b5b2aab25ca2e9be702a2e116c490e96f258ef65"},
+        {"path": "model-00005-of-00006.safetensors", "bytes": 5370922936, "sha256": "7e01afeef7d46f894fedbba7853a84df6f1996bcda46d78dd7e2db942da411ed"},
+        {"path": "model-00006-of-00006.safetensors", "bytes": 3719036896, "sha256": "12b4ce179cba0660685dfe5d00219ae5eaaa25c56eb1994c2ef30df5e4b93ce2"},
+        {"path": "model.safetensors.index.json", "bytes": 156034, "sha256": "518471c85d407082fdcec0c3f4e6d8d4db8a09e0b8264679f3a4512495dab693"},
+        {"path": "preprocessor_config.json", "bytes": 390, "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"},
+        {"path": "tokenizer.json", "bytes": 12809320, "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"},
+        {"path": "tokenizer_config.json", "bytes": 17928, "sha256": "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"},
+        {"path": "video_preprocessor_config.json", "bytes": 385, "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"},
+        {"path": "vocab.json", "bytes": 6722759, "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"}
+      ],
+      "pi": {
+        "name": "Huihui Qwen3.8 27B abliterated FP8",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "huihui-qwen3.8-abl-fp8-v2": {
+      "repo": "batsclamp/Huihui-Qwen3.8-27B-abliterated-FP8-v2",
+      "revision": "da58723b348475fa3b719b944d604bac7be72b47",
+      "entry": "config.json",
+      "files": [
+        {"path": "LICENSE", "bytes": 11544, "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"},
+        {"path": "chat_template.jinja", "bytes": 8952, "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"},
+        {"path": "config.json", "bytes": 30195, "sha256": "8909c4bb131e2dd2b38a6bbe0d6db709a44f57e87e326b9a0f849a645c5bb30c"},
+        {"path": "generation_config.json", "bytes": 214, "sha256": "d0d0ed2e37cdfafef4a5067d5ea2407b05f4fb50526e47c008a5b235d50240fb"},
+        {"path": "merges.txt", "bytes": 3353259, "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"},
+        {"path": "model-00001-of-00003.safetensors", "bytes": 19978305544, "sha256": "858bb5496046e5e88f079e7428a0eb3bda832fdc6d257fae7bbebff6baba0f41"},
+        {"path": "model-00002-of-00003.safetensors", "bytes": 15950589024, "sha256": "8578d1152782562164a26c29f966018d3aceedd51b5d8e2c20270d79f56706e9"},
+        {"path": "model-00003-of-00003.safetensors", "bytes": 849400424, "sha256": "90fa0e3eed5a647c035c6df9ecabc416c0f8d573ff84ac12485b085f00a7cdf2"},
+        {"path": "model.safetensors.index.json", "bytes": 138132, "sha256": "7853ea0f371bdfbcbbd95fab700898e462bed9b44cc09225e186371a8c42bbd6"},
+        {"path": "preprocessor_config.json", "bytes": 390, "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"},
+        {"path": "processor_config.json", "bytes": 1191, "sha256": "d89ef49ce9cd37fbf510158e13c1ef063d9286411c1ec9049932dbe0487143b1"},
+        {"path": "recipe.yaml", "bytes": 339, "sha256": "821946dc9f38eae0bf0a5434f744730d050cb07846f18e2335d30d17b680c7b5"},
+        {"path": "tokenizer.json", "bytes": 19989325, "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"},
+        {"path": "tokenizer_config.json", "bytes": 1124, "sha256": "66e427c470fe580fe8c7b5725d857af23d8417e37fae62667ec698306a19987b"},
+        {"path": "video_preprocessor_config.json", "bytes": 385, "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"},
+        {"path": "vocab.json", "bytes": 6722759, "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"}
+      ],
+      "pi": {
+        "name": "Huihui Qwen3.8 27B abliterated FP8 v2",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "swift-1.5-abl-bf16": {
+      "repo": "grimlee/Swift-1.5-Qwen3.8-27B-Abliterated",
+      "revision": "0e35abf5d32233d3b574ed1b8951264221b8872d",
+      "entry": "config.json",
+      "files": [
+        {"path": "ABLITERATION_METADATA.json", "bytes": 1570, "sha256": "c58d643f51e1ab744936d91310f81f223aa30f1595e6e2c2da85a10e6d32eaa4"},
+        {"path": "LICENSE", "bytes": 13306, "sha256": "1367057bf17041aa1d69286a1400be5f464d2f8b8f54f600088b209eac1850be"},
+        {"path": "LICENSE-APACHE-2.0", "bytes": 11544, "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"},
+        {"path": "NOTICE", "bytes": 1133, "sha256": "be30f3d464974990e40e9833bc6f356fd89fe16733c6c1a581d97106b8ae741d"},
+        {"path": "benchmarks/quantization-20260921.json", "bytes": 11943, "sha256": "698d1b8235b91793e5713d55a88ead0f273fd70ce94a3f622236af610240a001"},
+        {"path": "chat_template.jinja", "bytes": 8952, "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"},
+        {"path": "config.json", "bytes": 4312, "sha256": "191e0af232104ed8b65258cf3fb2b842e288008baca7633c11b82a1ac7203aab"},
+        {"path": "eval/humanevalplus_pos46_lam1.2_paired_report.json", "bytes": 7979, "sha256": "efa19b84f0f0940813674da41adb9afbb9829bd8d33aa64da6bd9ec02ef0d1c1"},
+        {"path": "eval/mbppplus_pos46_lam1.2_paired_report.json", "bytes": 14139, "sha256": "0991d03b03555bc01262cf51d3c19346d05b8779ca357177c58ed5a1d9e149d9"},
+        {"path": "generation_config.json", "bytes": 202, "sha256": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"},
+        {"path": "merges.txt", "bytes": 3353259, "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"},
+        {"path": "model-00001-of-00018.safetensors", "bytes": 3966730552, "sha256": "e95f1b53f56bbcf80732acb2f2340f3545486f67ae7121f1d070402007f8af39"},
+        {"path": "model-00002-of-00018.safetensors", "bytes": 3043080328, "sha256": "7f9cdd6e50337e5daca0997b2b3e1537f5e7ce2ec8dce9ddb8c7c1c0c2ee905a"},
+        {"path": "model-00003-of-00018.safetensors", "bytes": 2542796952, "sha256": "940b19ed67c039189b36be89b4c40807f98291c12b2f5e9d355c50ab3a270bce"},
+        {"path": "model-00004-of-00018.safetensors", "bytes": 3988973152, "sha256": "0e0027463f601c2df4bdc68da1898a28c7497cdf919c9945a7221d3f9fd88d5b"},
+        {"path": "model-00005-of-00018.safetensors", "bytes": 2099339864, "sha256": "e9e63a224454e1b50e39c838ce03e2d479f8c81d464e9ec325836669a8de0879"},
+        {"path": "model-00006-of-00018.safetensors", "bytes": 3979553696, "sha256": "3df995da8d86ca5b8c9a035e10b84cc799a96d4586f2813d4b2c87277c6c9a92"},
+        {"path": "model-00007-of-00018.safetensors", "bytes": 2108759344, "sha256": "9a4f16396094408c2f3f2fa8b484cc7522e3be5729509aefcd616e2c5da5d846"},
+        {"path": "model-00008-of-00018.safetensors", "bytes": 3979553696, "sha256": "ac4b9202270ecb7bbdfd20e674e7b2773c4fff0cb0cfb7328d8e4eb628cd4827"},
+        {"path": "model-00009-of-00018.safetensors", "bytes": 2108759344, "sha256": "d134ce407d87657e5858660afb54ca4576841d92c7c1b558498f6684662ebc5a"},
+        {"path": "model-00010-of-00018.safetensors", "bytes": 3979553696, "sha256": "ed208a9868204aef6b2a204adc8f7f3103d9884d2e29e3bb2a052037913c8db4"},
+        {"path": "model-00011-of-00018.safetensors", "bytes": 2108759344, "sha256": "1351a308265b9fa9b4de250d6925119e4248a75b664ea5b0dd4c41eca799a95b"},
+        {"path": "model-00012-of-00018.safetensors", "bytes": 3979553696, "sha256": "74dafd4a1d222b43881bc48c5da827011af73dbceb17f92a5f8750af8c1fc87e"},
+        {"path": "model-00013-of-00018.safetensors", "bytes": 2108759344, "sha256": "ea249e2f9691935a7a94321f7b84107e69f2cb5ac9b7ab0306b7443891321ceb"},
+        {"path": "model-00014-of-00018.safetensors", "bytes": 3979553696, "sha256": "b2c555d0db54abaa9e02d0b0d424a9955ee72d3ac3f42b86387c7211d530e7b5"},
+        {"path": "model-00015-of-00018.safetensors", "bytes": 2108759344, "sha256": "5ecc95a45dd03097dfced513910499d7c2967f37223fa9983a6150a2f46532f8"},
+        {"path": "model-00016-of-00018.safetensors", "bytes": 3979564040, "sha256": "0ef7e7082d74eaea6a2b1bef84dfbd35d6abafa466086dbea38825f07e942d27"},
+        {"path": "model-00017-of-00018.safetensors", "bytes": 2108759344, "sha256": "d11b4050ce25ec495b347e4d9435103fe66740ac76cbb89ca05a6ae4963fe50d"},
+        {"path": "model-00018-of-00018.safetensors", "bytes": 3392197344, "sha256": "9612c8f2dd9eae73193e1c9489e25448f63d5202fc9464a1df2037a8a14685f7"},
+        {"path": "model.safetensors.index.json", "bytes": 112214, "sha256": "bd9f76c08ed50dccdb8a3de2c4e03a321bf6f506b99f838be11b584f36091461"},
+        {"path": "preprocessor_config.json", "bytes": 390, "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"},
+        {"path": "swift-1.5-planet-demo.mp4", "bytes": 4738825, "sha256": "1cda6924169e8b83e5d6d7299baf8329ed1b1a182a481aa0e06344e0f5c00111"},
+        {"path": "tokenizer.json", "bytes": 12809320, "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"},
+        {"path": "tokenizer_config.json", "bytes": 17928, "sha256": "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"},
+        {"path": "ukisai-banner.png", "bytes": 307739, "sha256": "8577252b8b37e331f06f7ddecdf3bfa1c497e164f9eb36d78c37232d1b8492ca"},
+        {"path": "video_preprocessor_config.json", "bytes": 385, "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"},
+        {"path": "vocab.json", "bytes": 6722759, "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"}
+      ],
+      "pi": {
+        "name": "Swift 1.5 Qwen3.8 27B abliterated BF16",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "swift-1.5-abl-q8": {
+      "repo": "mradermacher/Swift-1.5-Qwen3.8-27B-Abliterated-GGUF",
+      "revision": "ded51b02bf1efb330c9c032f810e881f1c3dd2f7",
+      "entry": "Swift-1.5-Qwen3.8-27B-Abliterated.Q8_0.gguf",
+      "files": [
+        {"path": "Swift-1.5-Qwen3.8-27B-Abliterated.Q8_0.gguf", "bytes": 29047085568, "sha256": "601bc628ed03d714da1398cc6967924fdac2e5fba646f002dc59a9bc108c950d"}
+      ],
+      "pi": {
+        "name": "Swift 1.5 Qwen3.8 27B abliterated Q8_0",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "huihui-qwen3.8-abl-q8": {
+      "repo": "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
+      "revision": "1c69098e9c32db6dc06fc48f1d6cc75ad07da89e",
+      "entry": "Huihui-Qwen3.8-27B-abliterated-Q8_0.gguf",
+      "files": [
+        {"path": "Huihui-Qwen3.8-27B-abliterated-Q8_0.gguf", "bytes": 29047084320, "sha256": "427b9416c2aba9d21da4e90ddac50a2bc8b6d0bfef675af3580a43aa38e000c3"}
+      ],
+      "pi": {
+        "name": "Huihui Qwen3.8 27B abliterated Q8_0",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "qwen4-35b-a3b-q8": {
+      "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
+      "revision": "d41263c4956a3c8eaec6b6f3b7139b0f82fb7f2e",
+      "entry": "Qwen4-35B-A3B-Q8_0-00001-of-00003.gguf",
+      "files": [
+        {"path": "Qwen4-35B-A3B-Q8_0-00001-of-00003.gguf", "bytes": 10948032, "sha256": "b03df4acf9c15005f646f0fe5800e08f6612d8e91542037c5efec740752afe97"},
+        {"path": "Qwen4-35B-A3B-Q8_0-00002-of-00003.gguf", "bytes": 42619392576, "sha256": "3c4409015f3c39342f41797094ba5d0789c4001c8cf5ad0162292f9737146ff7"},
+        {"path": "Qwen4-35B-A3B-Q8_0-00003-of-00003.gguf", "bytes": 6373625248, "sha256": "1711040e2f336c3772a028c25efd184327278ee07461ae4f2e913da883f15a8d"}
+      ],
+      "pi": {
+        "name": "Qwen4 35B-A3B Q8_0",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "qwen4-35b-a3b-heretic-q8": {
+      "repo": "synthetic0x/Qwen4-35B-A3B-Heretic-GGUF",
+      "revision": "92d5a6c6dd014ae2b13dfb5a29a1e192dcf483f5",
+      "entry": "Qwen4-35B-A3B-Heretic-Q8_0.gguf",
+      "files": [
+        {"path": "Qwen4-35B-A3B-Heretic-Q8_0.gguf", "bytes": 59402710752, "sha256": "ea8d8436010048759950f20954f78be20a5fea315982053ec70a0609f214a0ab"}
+      ],
+      "pi": {
+        "name": "Qwen4 35B-A3B Heretic abliterated Q8_0",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "qwen4-35b-a3b-heretic-bf16": {
+      "repo": "synthetic0x/Qwen4-35B-A3B-Heretic",
+      "revision": "8eaf42bdb95da44be1b5bbb58d32ccb73fdd3385",
+      "entry": "config.json",
+      "files": [
+        {"path": "LICENSE", "bytes": 11544, "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"},
+        {"path": "config.json", "bytes": 4124, "sha256": "a90841e170467bb35177c7eff0c9221b1383bb514d40fccbcf38fcf10849ac6c"},
+        {"path": "encoding_qwen4.py", "bytes": 32745, "sha256": "65b904c1196040fce39387469b9c94a80d005a031eef441fdcdc282f2ee50ad7"},
+        {"path": "generation_config.json", "bytes": 219, "sha256": "b9aa8f5966389cd4dced72004370e9d744da217c81a68c7616ed68a1d004ea6c"},
+        {"path": "model-00001-of-00017.safetensors", "bytes": 4357761592, "sha256": "f1f70d7a5d2ff99505c96a97f5e8da02b9ecd92d7cc0be5d1c00d90615f15b3f"},
+        {"path": "model-00002-of-00017.safetensors", "bytes": 40960938224, "sha256": "93a5e3251b48bf075192ebda11c71691428454c9db4026406b15fe43083156fc"},
+        {"path": "model-00003-of-00017.safetensors", "bytes": 4601914720, "sha256": "75d227281f3d1a7f92e2869274fe77a71d9f49d0171c0d8ba685576ce064d2e0"},
+        {"path": "model-00004-of-00017.safetensors", "bytes": 3941547464, "sha256": "d378ffeb3c31ab79bd6f2c3b0f93b07c18e43872122f2c5474aa248e6dd48c97"},
+        {"path": "model-00005-of-00017.safetensors", "bytes": 4559855592, "sha256": "4adf1eb1b81440c532cff30175ec5d9ecc7a180599988067bab9247076eb978f"},
+        {"path": "model-00006-of-00017.safetensors", "bytes": 4985165512, "sha256": "7f16e0ff1d793a68612fa9b2cc22516661c18f8c0702de7a23824cc34131d83d"},
+        {"path": "model-00007-of-00017.safetensors", "bytes": 4053108560, "sha256": "3a0f804abe503c3408b0924ae43be440d383658fea968c9f744e0ad80bf767f6"},
+        {"path": "model-00008-of-00017.safetensors", "bytes": 4559855664, "sha256": "b2f9a6960d3f8e52791f07faf2ff799939960ae6bd68f12a7809c8cd65e740f9"},
+        {"path": "model-00009-of-00017.safetensors", "bytes": 4985165600, "sha256": "7269bb579f4c5727ad7f819d20c99088d7f27e5e03396c0edce0e5869891229f"},
+        {"path": "model-00010-of-00017.safetensors", "bytes": 4053108560, "sha256": "d7f850cf0c769ed0e134b7e0d9cad352bf3520f98c77a816fec945a24deb7d71"},
+        {"path": "model-00011-of-00017.safetensors", "bytes": 4559855664, "sha256": "13e24832b44fe1a947c37795eb109ad790354f432f10987eb0615ccd97d93ab8"},
+        {"path": "model-00012-of-00017.safetensors", "bytes": 4985165600, "sha256": "2eee1a3579356a9ce49275f88c0575e8d4c66f8ac48e00bcf2d07c047bc87393"},
+        {"path": "model-00013-of-00017.safetensors", "bytes": 4053108560, "sha256": "defb6ac04b0b741082e3a7b68cdc6a9ec11be05929f00eb4814f66cb33855a66"},
+        {"path": "model-00014-of-00017.safetensors", "bytes": 4559855664, "sha256": "94f71b34e9638187e1d2459efc24f6f7e2aef89a9f22c36b4fe07711600eaf6e"},
+        {"path": "model-00015-of-00017.safetensors", "bytes": 4985165600, "sha256": "fdecd6c0b0b60d5a6a990cefd863b35bce496731e658a26dbedaea7e2eb9cd14"},
+        {"path": "model-00016-of-00017.safetensors", "bytes": 4053108560, "sha256": "edb03707e74a3eaddb3441d89bf8ac73734b4e6c2225004f4c9659b0ad7956c7"},
+        {"path": "model-00017-of-00017.safetensors", "bytes": 3674788440, "sha256": "1912ae3bedd6541b52879ca96333b4a8b9b92d87b74a484841244db42b1d191a"},
+        {"path": "model.safetensors.index.json", "bytes": 147397, "sha256": "bafd22df837f4d9304d1e9f02d019c0e2af63241d0981aa28b50fe62d84ed54e"},
+        {"path": "preprocessor_config.json", "bytes": 476, "sha256": "87f21cf5bc2c54d3932ae6f9c1a7a7bae4fa08f622a78b92242ff291f1aaad3b"},
+        {"path": "processing_qwen4.py", "bytes": 31336, "sha256": "8dc71255f89c3011b1b5ff58fc273b924c758a7cc08b80655a319d41b582bef8"},
+        {"path": "processor_config.json", "bytes": 1466, "sha256": "33da6c14b3c366f671e6014f477330ff11296e4a9d19965a6ea4682418aa23dd"},
+        {"path": "qwen4_detector.py", "bytes": 7781, "sha256": "c2d6667ed07497bda43030ad7e5b971d5248dd36a1e95f85fa2d80c8f42c3e05"},
+        {"path": "tiktoken.model", "bytes": 4827458, "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315"},
+        {"path": "tokenization_qwen4.py", "bytes": 14766, "sha256": "ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18"},
+        {"path": "tokenizer-compat/chat_template.jinja", "bytes": 11897, "sha256": "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"},
+        {"path": "tokenizer-compat/merges.txt", "bytes": 3600846, "sha256": "c816d8f77053cf52c4e3f7eca130460b3f6cc72c1eac31bb0251db38a86a75dd"},
+        {"path": "tokenizer-compat/tokenizer.json", "bytes": 13305274, "sha256": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"},
+        {"path": "tokenizer-compat/tokenizer_config.json", "bytes": 8645, "sha256": "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"},
+        {"path": "tokenizer-compat/vocab.json", "bytes": 6970804, "sha256": "af00aa80af1c7596b813f6f4123ffc70791aeafcf903f66dc5506cf8d93b7b42"},
+        {"path": "tokenizer_config.json", "bytes": 7334, "sha256": "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15"},
+        {"path": "video_preprocessor_config.json", "bytes": 471, "sha256": "c84e9c5e79d3d05b7cdd19362a03d9b41cc1cc1af4c41b7ddabe399c1628a85a"}
+      ],
+      "pi": {
+        "name": "Qwen4 35B-A3B Heretic abliterated (BF16→FP8)",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        }
+      }
+    },
+    "qwen3-4b": {
+      "repo": "Qwen/Qwen3-4B",
+      "revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+      "entry": "config.json",
+      "files": [
+        {"path": "LICENSE", "bytes": 11343, "sha256": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e"},
+        {"path": "config.json", "bytes": 726, "sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a"},
+        {"path": "generation_config.json", "bytes": 239, "sha256": "2325da0f15bb848e018c5ae071b7943332e9f871d6b60e2ed22ca97d4cb993d2"},
+        {"path": "merges.txt", "bytes": 1671853, "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"},
+        {"path": "model-00001-of-00003.safetensors", "bytes": 3957900840, "sha256": "328a91d3122359d5547f9d79521205bc0a46e1f79a792dfe650e99fc2d651223"},
+        {"path": "model-00002-of-00003.safetensors", "bytes": 3987450520, "sha256": "6cd087b316306a68c562436b5492edbcf6e16c6dba3a1308279caa5a58e21ca5"},
+        {"path": "model-00003-of-00003.safetensors", "bytes": 99630640, "sha256": "e4bf436957184f4eeb86a80e9db394503f1f56446b2e6b7edeac5b81470f4ca1"},
+        {"path": "model.safetensors.index.json", "bytes": 32819, "sha256": "6dc0981b8829fead746441f68f38f24c5ca4a3a66351f652c26c6df0efc43ab2"},
+        {"path": "tokenizer.json", "bytes": 11422654, "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"},
+        {"path": "tokenizer_config.json", "bytes": 9732, "sha256": "d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101"},
+        {"path": "vocab.json", "bytes": 2776833, "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"}
+      ],
+      "pi": {
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "maxTokens": 8192,
+        "compat": {
+          "supportsDeveloperRole": false,
+          "thinkingFormat": "qwen-chat-template",
+          "requiresReasoningContentOnAssistantMessages": true
+        },
+        "samplingParams": {
+          "temperature": 0.6,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0
+        },
+        "samplingParamsByThinkingLevel": {
+          "off": {
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "presence_penalty": 1.5
+          }
+        },
+        "thinkingLevelMap": {
+          "minimal": null,
+          "low": null,
+          "medium": null
+        },
+        "name": "Qwen3 4B",
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        }
+      }
+    }
+  }
+}

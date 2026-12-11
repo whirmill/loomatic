@@ -1,0 +1,25 @@
+# Forge policy read by forge-task (skills/forge-pr-workflow/scripts/forge_task.py).
+# origin owns issues, PRs and the Project; history uses merge commits.
+repo = "whirmill/loomatic"
+remote = "origin"
+merge_method = "merge"
+# The merge commit's author email is this checkout's user.email (a per-repository identity), not the
+# GitHub account's primary email.
+merge_author = "git"
+# The check the main ruleset requires. A draft PR's run reports the gate as skipped (ci.yml skips drafts),
+# and with this list that leftover skipped check no longer stops forge-task finish.
+required_checks = ["gate (macos-latest)"]
+
+# Project Status per step; the Loomatic Project has no release stage.
+[status]
+planned = "Backlog"
+start = "In progress"
+ready = "In review"
+merged = "Done"
+
+# After finish fast-forwards main here and on every saved Rex host and Herdr machine: bring each machine's
+# installed dotfiles to the merge from the commit its last install recorded (files of the changed
+# components, and only the dependencies whose manifest table changed). Bounded, never fatal.
+[post_merge]
+command = "python3 scripts/bootstrap.py install --yes --changed-since installed"
+timeout = 900

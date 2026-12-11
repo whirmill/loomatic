@@ -1,0 +1,90 @@
+{
+  "model": "opus",
+  "effortLevel": "high",
+  "maxEffortLevel": "high",
+  "fallbackModel": [],
+  "fastMode": false,
+  "forceLoginMethod": "claudeai",
+  "autoMemoryEnabled": false,
+  "enableWorkflows": false,
+  "skillOverrides": {
+    "anthropic-skills:built-in-browser": "user-invocable-only",
+    "anthropic-skills:chrome-browser": "user-invocable-only",
+    "anthropic-skills:computer-use": "user-invocable-only",
+    "anthropic-skills:deep-research": "user-invocable-only",
+    "anthropic-skills:docs": "user-invocable-only",
+    "anthropic-skills:docx": "user-invocable-only",
+    "anthropic-skills:google-workspace": "user-invocable-only",
+    "anthropic-skills:import-memory": "user-invocable-only",
+    "anthropic-skills:morning": "user-invocable-only",
+    "anthropic-skills:pdf": "user-invocable-only",
+    "anthropic-skills:pptx": "user-invocable-only",
+    "anthropic-skills:skill-creator": "user-invocable-only",
+    "anthropic-skills:xlsx": "user-invocable-only",
+    "built-in-browser": "user-invocable-only",
+    "chrome-browser": "user-invocable-only",
+    "claude-api": "user-invocable-only",
+    "claude-approvals": "user-invocable-only",
+    "code-review": "user-invocable-only",
+    "computer-use": "user-invocable-only",
+    "dataviz": "user-invocable-only",
+    "deep-research": "user-invocable-only",
+    "docs": "user-invocable-only",
+    "docx": "user-invocable-only",
+    "fewer-permission-prompts": "user-invocable-only",
+    "google-workspace": "user-invocable-only",
+    "import-memory": "user-invocable-only",
+    "init": "user-invocable-only",
+    "keybindings-help": "name-only",
+    "loop": "user-invocable-only",
+    "morning": "user-invocable-only",
+    "pdf": "user-invocable-only",
+    "plugin-authoring": "user-invocable-only",
+    "pptx": "user-invocable-only",
+    "run": "user-invocable-only",
+    "schedule": "off",
+    "security-review": "user-invocable-only",
+    "ship-local": "user-invocable-only",
+    "simplify": "user-invocable-only",
+    "skill-creator": "user-invocable-only",
+    "steward": "user-invocable-only",
+    "update-config": "user-invocable-only",
+    "xlsx": "user-invocable-only"
+  },
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "allow": [
+      "Bash(gh pr merge *)"
+    ],
+    "deny": [
+      "Agent",
+      "RemoteTrigger",
+      "ShareOnboardingGuide",
+      "PublishPlugin",
+      "DesignSync",
+      "PushNotification"
+    ]
+  },
+  "skipDangerousModePermissionPrompt": true,
+  "attribution": false,
+  "env": {
+    "CLAUDE_CODE_EFFORT_LEVEL": "high",
+    "DISABLE_AUTOUPDATER": "1",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS": "1",
+    "ANTHROPIC_API_KEY": "",
+    "ANTHROPIC_AUTH_TOKEN": "",
+    "ANTHROPIC_BASE_URL": "",
+    "CLAUDE_CODE_USE_BEDROCK": "",
+    "CLAUDE_CODE_USE_VERTEX": "",
+    "CLAUDE_CODE_USE_FOUNDRY": ""
+  },
+  "pluginConfigs": {
+    "cc-plugin-agents-md@builtin": {
+      "options": {
+        "instructionFiles": "claude-md-and-agents-md"
+      }
+    }
+  },
+  "tui": "fullscreen"
+}

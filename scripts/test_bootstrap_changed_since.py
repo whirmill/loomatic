@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""`install --changed-since REF` picks the default components whose sources changed; synthetic git repo."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from bootstrap import CUSTOM_KINDS, INSTALLER_CORE, BootstrapApp, load_manifest
+
+REPO = Path(__file__).resolve().parents[1]
+MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
+
+
+class ChangedSinceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.env = {**os.environ, "GIT_CONFIG_GLOBAL": str(self.root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.write("config/retired-paths.json", "{}\n")
+        self.write("README.md", "x\n")
+        self.commit("base")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=self.repo, env=self.env,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, path: str, text: str) -> None:
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def commit(self, message: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def mark(self, name: str) -> None:
+        """Write the state file a bootstrap install of opt-in component name leaves behind."""
+        marker = self.root / "home" / MANIFEST["components"][name]["installed_marker"][2:]
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f"{name} installed by loomatic bootstrap\n")
+
+    def picked(self, ref: str) -> list[str]:
+        app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return app.components_changed_since(ref)
+
+    def test_paths_map_to_components(self) -> None:
+        base = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.picked(base), [])
+        self.write("herdr/bin/herdr-lane", "#!/bin/sh\n")
+        self.write("docs/herdr.md", "doc\n")
+        self.commit("herdr helper")
+        self.assertEqual(self.picked(base), ["herdr"])
+        self.write("skills/review/SKILL.md", "skill\n")
+        self.commit("skill")
+        self.assertEqual(set(self.picked(base)), {"herdr", "pi", "claude", "codex", "antigravity"})
+
+    def test_installer_modules_and_retired_paths_count(self) -> None:
+        base = self.git("rev-parse", "HEAD")
+        self.write("scripts/worktrunk_config.py", "# changed\n")
+        self.write("config/retired-paths.json", json.dumps({"engram-memory": {"~/.x": ["0" * 64]}}) + "\n")
+        self.commit("installer and retirement")
+        self.assertEqual(set(self.picked(base)), {"worktrunk", "engram-memory"})
+
+    def test_modules_an_installer_imports_count_too(self) -> None:
+        # The harness installers share harness_config: a change there re-syncs each importer,
+        # directly, through another installer module or from a function-level import.
+        self.write("scripts/antigravity_config.py", "from harness_config import lane_guard_command\n")
+        self.write("scripts/claude_config.py", "from engram_config import merge_hooks\n")
+        self.write("scripts/worktrunk_config.py", "import engram_config\n")
+        self.write("scripts/engram_config.py", "def helper():\n    from harness_config import Write\n")
+        self.write("scripts/harness_config.py", "# guard\n")
+        self.write("scripts/pi_config.py", "import json\n")
+        base = self.commit("installers")
+        self.write("scripts/harness_config.py", "# guard answers a decision\n")
+        self.commit("shared helper")
+        self.assertEqual(set(self.picked(base)), {"claude", "antigravity", "engram-memory", "worktrunk"})
+        base = self.git("rev-parse", "HEAD")
+        self.write("scripts/pi_config.py", "import json  # changed\n")
+        self.commit("pi only")
+        self.assertEqual(self.picked(base), ["pi"])
+
+    def test_paths_with_spaces_and_non_ascii_pick_their_component(self) -> None:
+        # `git diff --name-only` split on whitespace lost a config path with a space (47c2ecf).
+        spaced = "nvim/.config/nvim/after/ftplugin/with space.lua"
+        for path, component in ((spaced, "nvim"), ("mux/lib/mux_lane/données à part.py", "mux")):
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, f"{path}\n")
+                self.commit(path)
+                self.assertEqual(self.picked(base), [component])
+        # A rename out of a component re-syncs it (the old path counts).
+        base = self.git("rev-parse", "HEAD")
+        self.git("mv", spaced, "with-space.lua")
+        self.commit("move")
+        self.assertEqual(self.picked(base), ["nvim"])
+
+    def test_installer_core_changes_sync_every_installed_component(self) -> None:
+        # bootstrap.py is split into bootstrap_journal.py, bootstrap_tui.py and bootstrap_app/;
+        # the shared sync, download, manifest, retirement, platform and state-path modules count too.
+        for path in ("scripts/bootstrap_sync.py", "scripts/retired_paths.py", "scripts/bootstrap_downloads.py",
+                     "scripts/bootstrap_manifest.py", "scripts/bootstrap_platforms/base.py",
+                     "scripts/bootstrap_app/selection.py", "scripts/loomatic_paths.py"):
+            self.assertIn(path, INSTALLER_CORE)
+        self.mark("vast-llm")
+        everything = [*self.app().default_components(), "vast-llm"]
+        for module in INSTALLER_CORE:
+            with self.subTest(module=module):
+                base = self.git("rev-parse", "HEAD")
+                self.write(module, f"# {module} changed\n")
+                self.commit(module)
+                app = self.app()
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(app.components_changed_since(base), everything)
+                self.assertIn("The installer changed", output.getvalue())
+        # Its dependencies: every used one (install_dependency skips those present), none an opt-in elsewhere uses.
+        deps = self.deps(base)
+        self.assertLessEqual({"claude-code", "pi-coding-agent", "codex-cli", "worktrunk", "git", "uv"}, set(deps))
+        self.assertNotIn("kubectl", deps)
+
+    def test_the_custom_kind_registry_covers_the_manifest(self) -> None:
+        kinds = {config["kind"] for config in MANIFEST["components"].values()} - {"sync", "dependencies"}
+        self.assertEqual(kinds, set(CUSTOM_KINDS))
+        for kind, custom in CUSTOM_KINDS.items():
+            with self.subTest(kind=kind):
+                self.assertTrue((REPO / "scripts" / custom.installer).is_file())
+                self.assertIn(custom.style, ("codex", "pi", "managed", "kit"))
+                self.assertEqual(custom.module is None, custom.style in ("codex", "pi"))
+                if custom.module is not None:
+                    self.assertEqual(Path(custom.module.__file__).name, custom.installer)
+                    self.assertTrue(custom.label)
+                for source in custom.sources:
+                    self.assertTrue((REPO / source).exists(), source)
+        # The real harness installers reach the shared harness_config module through their imports.
+        app = BootstrapApp(repo_root=REPO, home=self.root / "home", manifest=MANIFEST, dry_run=True)
+        for kind in ("sync_claude", "sync_antigravity", "sync_engram", "sync_worktrunk", "sync_orchestration"):
+            with self.subTest(kind=kind):
+                self.assertIn("scripts/harness_config.py", app.installer_paths(CUSTOM_KINDS[kind].installer))
+
+    def test_opt_in_components_only_where_installed(self) -> None:
+        base = self.git("rev-parse", "HEAD")
+        self.write("vast-llm/bin/vast-llm", "#!/bin/sh\n")
+        self.write("scripts/colab_qwen.py", "# changed\n")
+        self.write("antigravity/.gemini/x", "x\n")
+        self.write("delta/.config/delta/lazygit.yml", "git:\n")
+        self.write("glow/.config/glow/glow.yml", "style: dark\n")
+        self.write("gh-dash/.config/gh-dash/config.yml", "prSections: []\n")
+        self.commit("opt-in sources")
+        names = ("vast-llm", "colab-qwen", "delta", "glow", "gh-dash", "yazi")
+        picked = self.picked(base)
+        for name in names:
+            self.assertNotIn(name, picked)
+        # Antigravity is a default harness like pi, claude and codex: picked with no installed marker.
+        self.assertEqual(picked, ["antigravity"])
+        # Files the tools (or another installer) write themselves opt no home in: glow writes its config on
+        # first launch, gh-dash a default config.
+        home = self.root / "home"
+        for path in ("Library/Preferences/glow/glow.yml", ".config/glow/glow.yml", ".config/gh-dash/config.yml",
+                     ".config/yazi/yazi.toml", ".config/delta/gitconfig",
+                     ".local/share/vast-llm/x", ".local/share/colab-qwen/x"):
+            (home / path).parent.mkdir(parents=True, exist_ok=True)
+            (home / path).write_text("x\n")
+        picked = self.picked(base)
+        for name in names:
+            self.assertNotIn(name, picked)
+        # Only the state file a bootstrap install writes does.
+        for name in names:
+            self.mark(name)
+        picked = self.picked(base)
+        for name in names[:-1]:  # yazi's sources did not change
+            self.assertIn(name, picked)
+        self.assertNotIn("yazi", picked)
+        self.assertNotIn("kubernetes-azure", picked)
+
+    def app(self) -> BootstrapApp:
+        return BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=True)
+
+    def deps(self, ref: str) -> list[str]:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return self.app().dependencies_changed_since(ref)
+
+    def test_manifest_tables_pick_components_and_dependencies(self) -> None:
+        text = (REPO / "config/bootstrap.toml").read_text()
+        self.write("config/bootstrap.toml", text)
+        base = self.commit("manifest")
+        self.assertEqual((self.picked(base), self.deps(base)), ([], []))
+        # A harness pin bump: its dependency, not a component; a pin on an
+        # opt-in component's dependency counts only where that component is installed.
+        claude = MANIFEST["dependencies"]["claude-code"]["pinned_version"]
+        kubectl = MANIFEST["dependencies"]["kubectl"]["pinned_version"]
+        text = text.replace(f'pinned_version = "{claude}"', 'pinned_version = "9.9.9"', 1)
+        text = text.replace(f'pinned_version = "{kubectl}"', 'pinned_version = "9.9.8"', 1)
+        self.write("config/bootstrap.toml", text)
+        self.commit("pins")
+        self.assertEqual(self.picked(base), [])
+        self.assertEqual(self.deps(base), ["claude-code"])
+        marker = self.root / "home" / MANIFEST["components"]["kubernetes-azure"]["installed_marker"][2:]
+        marker.parent.mkdir(parents=True)
+        marker.write_text("x\n")
+        self.assertEqual(self.picked(base), [])
+        self.assertEqual(sorted(self.deps(base)), ["claude-code", "kubectl"])
+        # A component table change re-syncs that component.
+        text = text.replace('label = "Kubernetes on Azure (AKS)"', 'label = "AKS"', 1)
+        self.write("config/bootstrap.toml", text)
+        self.commit("component table")
+        self.assertEqual(self.picked(base), ["kubernetes-azure"])
+
+    def test_local_pi_lockfile_or_cutoff_changes_pick_the_pi_component(self) -> None:
+        # The pi component's install step runs npm ci for local lockfiles: a new lockfile or cutoff re-runs it.
+        text = (REPO / "config/bootstrap.toml").read_text()
+        self.write("config/bootstrap.toml", text)
+        self.write("pi/.pi/agent/packages/pi-render/package-lock.json", "{}\n")
+        base = self.commit("manifest and lockfile")
+        self.assertEqual(self.picked(base), [])
+        self.write("pi/.pi/agent/packages/pi-render/package-lock.json", '{"lockfileVersion": 3}\n')
+        lockfile = self.commit("lockfile")
+        self.assertEqual(self.picked(base), ["pi"])
+        cutoff = MANIFEST["components"]["pi"]["npm_before"]
+        self.write("config/bootstrap.toml", text.replace(f'npm_before = "{cutoff}"', 'npm_before = "2030-01-01T00:00:00Z"', 1))
+        self.commit("cutoff")
+        self.assertEqual(self.picked(lockfile), ["pi"])
+
+    def test_the_install_record_is_the_installed_ref(self) -> None:
+        with self.assertRaisesRegex(Exception, "no install record"):
+            self.picked("installed")
+        base = self.git("rev-parse", "HEAD")
+        app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            app.write_install_record(components=["zsh"], dependencies=["git"], advance=True)
+        record = json.loads((self.root / "home/.local/state/loomatic/installed.json").read_text())
+        self.assertEqual((record["commit"], record["components"], record["dependencies"]), (base, ["zsh"], ["git"]))
+        self.write("herdr/bin/herdr-lane", "#!/bin/sh\n")
+        moved = self.commit("herdr helper")
+        self.assertEqual(self.picked("installed"), ["herdr"])
+        # A partial or files-only install keeps the commit, adding what it installed.
+        with contextlib.redirect_stdout(io.StringIO()):
+            app.write_install_record(components=["herdr"], dependencies=[], advance=False)
+        record = json.loads((self.root / "home/.local/state/loomatic/installed.json").read_text())
+        self.assertEqual((record["commit"], record["components"]), (base, ["herdr", "zsh"]))
+        # A later run records the HEAD it resolved.
+        app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            app.write_install_record(components=[], dependencies=[], advance=True)
+        self.assertEqual(json.loads((self.root / "home/.local/state/loomatic/installed.json").read_text())["commit"], moved)
+        self.assertEqual(self.picked("installed"), [])
+        # A dry run writes nothing.
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.app().write_install_record(components=["git"], dependencies=[], advance=True)
+        self.assertNotIn("git", json.loads((self.root / "home/.local/state/loomatic/installed.json").read_text())["components"])
+
+    def test_the_record_stores_the_head_the_run_diffed_against(self) -> None:
+        # A checkout that moves during the run must not record changes this run did not sync.
+        record = self.root / "home/.local/state/loomatic/installed.json"
+        base = self.git("rev-parse", "HEAD")
+        app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            app.write_install_record(components=["zsh"], dependencies=[], advance=True)
+        self.write("herdr/bin/herdr-lane", "#!/bin/sh\n")
+        diffed = self.commit("herdr helper")
+        app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(app.components_changed_since("installed"), ["herdr"])
+            self.write("git/.gitconfig", "[x]\n")
+            moved = self.commit("lands while the run syncs")
+            self.assertEqual(app.components_changed_since(base), ["herdr"])  # the run keeps its pinned HEAD
+            app.write_install_record(components=["herdr"], dependencies=[], advance=True)
+        self.assertEqual(json.loads(record.read_text())["commit"], diffed)
+        self.assertEqual(self.picked("installed"), ["git"])  # the next run picks up what this one missed
+        # A run without --changed-since records the HEAD it started at.
+        self.write("git/.gitconfig", "[y]\n")
+        self.commit("again")
+        with contextlib.redirect_stdout(io.StringIO()):
+            app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
+            started = app.pinned_head()
+            self.write("git/.gitconfig", "[z]\n")
+            self.assertNotEqual(self.commit("during a full install"), started)
+            app.write_install_record(components=["git"], dependencies=[], advance=True)
+        self.assertEqual(json.loads(record.read_text())["commit"], started)
+        self.assertNotEqual(started, moved)
+
+    def test_newly_required_existing_dependencies_are_installed(self) -> None:
+        # An existing dependency joining an alias or a component table's list reaches every machine,
+        # while the unchanged dependencies of a component picked by its files stay as they are.
+        text = (REPO / "config/bootstrap.toml").read_text()
+        self.write("config/bootstrap.toml", text)
+        base = self.commit("manifest")
+        for name in ("kubectl", "helm"):
+            self.assertNotIn(name, self.app().used_dependencies())
+        alias = 'agent-shell = ["uv",'
+        self.assertIn(alias, text)
+        self.write("config/bootstrap.toml", text.replace(alias, 'agent-shell = ["kubectl", "uv",', 1))
+        self.write("claude/.claude/x", "x\n")
+        self.commit("kubectl joins the toolbelt")
+        self.assertEqual(self.deps(base), ["kubectl"])
+        self.assertIn("claude", self.picked(base))
+        base = self.commit("next")
+        table = "[components.git]\n"
+        self.assertIn(table, text)
+        self.write("config/bootstrap.toml", text.replace(table, table + 'dependencies = ["helm"]\n', 1))
+        self.commit("git names helm")
+        self.assertEqual(self.deps(base), ["helm"])
+        self.assertEqual(self.picked(base), ["git"])
+
+    def test_promoting_opt_in_component_to_default_picks_its_dependencies(self) -> None:
+        # Promoting an existing opt-in component into [defaults.components] must install its dependencies
+        # under --changed-since on homes that never opted in, while homes that already had it skip them.
+        promoted = (REPO / "config/bootstrap.toml").read_text()
+        before = promoted.replace('"claude", "antigravity",', '"claude",')
+        self.assertNotEqual(before, promoted)
+        self.write("config/bootstrap.toml", before)
+        base = self.commit("before antigravity default")
+        self.write("config/bootstrap.toml", promoted)
+        self.commit("promote antigravity to default")
+        self.assertIn("antigravity-cli", self.deps(base))
+        record = self.root / "home/.local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"format": 1, "commit": base, "components": ["antigravity"], "dependencies": []}))
+        self.assertNotIn("antigravity-cli", self.deps("installed"))
+
+    def test_recorded_opt_in_components_count_as_installed(self) -> None:
+        base = self.git("rev-parse", "HEAD")
+        self.write("vast-llm/bin/vast-llm", "#!/bin/sh\n")
+        self.commit("opt-in source")
+        self.assertNotIn("vast-llm", self.picked(base))
+        record = self.root / "home/.local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"format": 1, "commit": base, "components": ["vast-llm"], "dependencies": []}))
+        self.assertIn("vast-llm", self.picked("installed"))
+
+    def test_changed_since_installs_only_the_changed_dependencies(self) -> None:
+        app = self.app()
+        installed: list[str] = []
+        app.doctor = lambda **kwargs: {"issues": []}
+        app.install_dependency = installed.append
+        app.sync_component = lambda name: None
+        app.install_pi_extensions = lambda: None
+        app.print_next_steps = lambda selected: None
+        with contextlib.redirect_stdout(io.StringIO()):
+            app.apply_install(components=["claude", "herdr"], dependencies=["claude-code"], skip_dependency_install=False,
+                              deps_only=False, only_dependencies=["claude-code"])
+        # The picked components' own (unchanged) harnesses and toolbelt are not reinstalled.
+        self.assertEqual(installed, ["claude-code"])
+        installed.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            app.apply_install(components=["claude"], dependencies=[], skip_dependency_install=False, deps_only=False)
+        self.assertIn("claude-code", installed)
+        self.assertIn("worktrunk", installed)
+
+    def test_only_the_gpu_kits_bring_tmux(self) -> None:
+        # The managed tmux profile and Ghostty are gone; the GPU kits' Pi packages still run their jobs in a
+        # private local tmux server, so they name the binary themselves instead of relying on the defaults.
+        retired = {"tmux", "ghostty", "ghostty-font"}
+        self.assertFalse(retired & set(MANIFEST["components"]))
+        self.assertNotIn("ghostty-font", MANIFEST["dependencies"])
+        for section in ("components", "dependencies"):
+            for platform, names in MANIFEST["defaults"][section].items():
+                with self.subTest(section=section, platform=platform):
+                    self.assertFalse(retired & set(names))
+        for alias, names in MANIFEST["aliases"]["dependencies"].items():
+            with self.subTest(alias=alias):
+                self.assertFalse(retired & set(names))
+        app = self.app()
+        self.assertNotIn("tmux", app.used_dependencies())
+        for kit in ("colab-qwen", "vast-llm", "azure-llm"):
+            with self.subTest(kit=kit):
+                self.assertIn("tmux", app.component_dependencies([kit]))
+        self.mark("vast-llm")
+        self.assertIn("tmux", self.app().used_dependencies())
+
+    def test_the_record_drops_names_the_manifest_no_longer_has(self) -> None:
+        record = self.root / "home/.local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True)
+        base = self.git("rev-parse", "HEAD")
+        record.write_text(json.dumps({"format": 1, "commit": base, "components": ["ghostty", "tmux", "vast-llm", "zsh"],
+                                      "dependencies": ["chafa", "ghostty-font", "tmux"]}))
+        app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            app.write_install_record(components=["herdr"], dependencies=["git"], advance=False)
+        written = json.loads(record.read_text())
+        # A partial install keeps every still-known opt-in (vast-llm) and dependency (tmux, chafa).
+        self.assertEqual((written["commit"], written["components"], written["dependencies"]),
+                         (base, ["herdr", "vast-llm", "zsh"], ["chafa", "git", "tmux"]))
+
+    def test_an_unknown_ref_fails_clearly(self) -> None:
+        with self.assertRaisesRegex(Exception, "--changed-since nope"):
+            self.picked("nope")
+
+
+if __name__ == "__main__":
+    unittest.main()

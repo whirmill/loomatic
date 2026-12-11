@@ -1,0 +1,147 @@
+"""Mid-task checkpoints."""
+from __future__ import annotations
+
+import contextlib
+import json
+import re
+import time
+from pathlib import Path
+
+import mux_shared
+
+from . import ctx
+from .backend import lane_backend, using
+from .api import agent_name, lane_agent, mux_label, notify_failure, own_pane, own_pane_env, recorded_lane
+from .config import CHECKPOINT_PATTERN, CHECKPOINT_PREFIX, LANE_NAME
+from .errors import LaneError, Unreachable
+from .remote import remote
+from .state import rearm_command, state_path
+from .texts import engine
+
+
+def checkpoint_entries(spec: dict) -> tuple[list[str], list[str]]:
+    """(the lane's checkpoint log texts, the checkpoint file's matching lines), read on this machine."""
+    logged: list[str] = []
+    if spec.get("lane"):
+        with contextlib.suppress(OSError):
+            for line in state_path(spec["lane"], ".checkpoints").read_text(errors="replace").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    entry = None
+                logged.append(str(entry["text"]) if isinstance(entry, dict) and "text" in entry else line.strip())
+    matched: list[str] = []
+    if spec.get("file"):
+        pattern = re.compile(spec.get("pattern") or CHECKPOINT_PATTERN)
+        with contextlib.suppress(OSError):
+            text = Path(spec["file"]).expanduser().read_text(encoding="utf-8-sig", errors="replace")
+            matched = [line.strip() for line in text.splitlines() if pattern.search(line)]
+    return logged, matched
+
+
+def checkpoint_counts(spec: dict) -> dict:
+    """The baseline: how many checkpoints there are now; only later ones end a wait."""
+    logged, matched = checkpoint_entries(spec)
+    return {"log": len(logged), "lines": len(matched)}
+
+
+def checkpoint_news(spec: dict) -> dict:
+    """The counts now and the texts of the checkpoints recorded after the baseline in `spec`."""
+    logged, matched = checkpoint_entries(spec)
+    texts = logged[int(spec.get("log") or 0):] + [CHECKPOINT_PREFIX.sub("", line) or line
+                                                   for line in matched[int(spec.get("lines") or 0):]]
+    return {"log": len(logged), "lines": len(matched), "texts": texts}
+
+
+def new_checkpoints(lane: str, spec: dict) -> dict | None:
+    """Checkpoints recorded after the baseline in `spec`, with the new counts and the lane's state now."""
+    news = checkpoint_news(spec)
+    if not news["texts"]:
+        return None
+    _, state, _ = lane_agent(lane)
+    return {**news, "state": state or "unknown"}
+
+
+def checkpoint_text(texts: list) -> str:
+    return " | ".join(" ".join(str(text).split())[:500] for text in texts)[:1500] or "(empty)"
+
+
+def checkpoint_spec(lane: str, options: dict | None, marker: dict, fresh: bool = False) -> tuple[dict | None, str]:
+    """What this wait watches for checkpoints, with its baseline: (spec, note), spec None when off.
+
+    The baseline comes from the send marker when it watched the same things, else it is counted
+    now, on the lane's machine. A lane machine whose herdr-lane predates checkpoints gets none.
+    """
+    if options is None:
+        return None, ""
+    name = lane if LANE_NAME.fullmatch(lane) else None
+    if not name:  # a pane ID: its agent name, which `start` set to the lane name
+        with contextlib.suppress(LaneError, KeyError, TypeError):
+            name = agent_name(lane)
+    spec = {"lane": name, "file": options.get("file"), "pattern": options.get("pattern") or CHECKPOINT_PATTERN}
+    if not spec["lane"] and not spec["file"]:
+        return None, ""
+    old = marker.get("checkpoints")
+    if not fresh and isinstance(old, dict) and all(old.get(key) == spec[key] for key in ("lane", "file", "pattern")):
+        return old, ""
+    if ctx.MACHINE:
+        try:
+            counts = remote("checkpoints", "--marker", json.dumps(spec), timeout=60)
+        except Unreachable:
+            raise
+        except LaneError:
+            return None, (f" Checkpoints are off for this wait: {engine()} on {ctx.MACHINE['label']} predates them "
+                          "(sync the herdr component there).")
+    else:
+        counts = checkpoint_counts(spec)
+    spec.update(log=int(counts.get("log") or 0), lines=int(counts.get("lines") or 0))
+    return spec, ""
+
+
+def checkpoint_message(lane: str, until_file: Path | None, found: dict, note: str) -> str:
+    """A checkpoint ended the wait: its text, the lane's state and the re-arm command."""
+    ctx.CHECKPOINTED = True
+    text = checkpoint_text(found.get("texts") or [])
+    return (f"{mux_label()} lane {lane}: CHECKPOINT {text} (still {found.get('state') or 'unknown'}); "
+            f"re-arm: {rearm_command(lane, until_file)}.{note} The lane keeps working: act on the checkpoint, "
+            "then re-arm.")
+
+
+def checkpoint(text: str) -> int:
+    """`herdr-lane checkpoint`, run by a lane in its own pane on whatever machine it runs on (on the
+    multiplexer its start or mirror record names, when LOOMATIC_LANE names a lane recorded here). A remote
+    lane's checkpoint goes to <lane>.checkpoints on its own machine, where the coordinator's remote watch and
+    the `remote checkpoints` op read it."""
+    named = mux_shared.lane_var()  # "" outside a named lane: the launcher's multiplexer
+    with using(lane_backend(named) if named else None):
+        return record_checkpoint(text)
+
+
+def record_checkpoint(text: str) -> int:
+    try:
+        pane = own_pane()["pane_id"]
+    except LaneError:
+        variable = "HERDR_PANE_ID" if mux_label() == "Herdr" else "REX_BLOCK"
+        raise LaneError(f"not run from a {mux_label()} pane this machine's {mux_label()} knows ({variable}="
+                        f"{own_pane_env() or '(unset)'}): only a lane records checkpoints, "
+                        "in its own pane") from None
+    name = None
+    with contextlib.suppress(LaneError, KeyError, TypeError):
+        name = agent_name(pane, local=True)
+    if not (name and LANE_NAME.fullmatch(name)):
+        name = recorded_lane(pane)
+    if not name:
+        raise LaneError(f"pane {pane} is not a lane: its agent has no lane name ({ctx.TOOL} start names a "
+                        "lane's agent after the lane) and no lane record here (start or mirror record) names "
+                        "it. A coordinator or an ordinary pane has no wait to wake.")
+    path = state_path(name, ".checkpoints")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "pane": pane, "text": text}) + "\n")
+    failed = notify_failure(f"Lane {name}: checkpoint", text[:500], sound=False)
+    print(f"checkpoint recorded for lane {name} in {path}"
+          + ("" if failed is None else f" (the {mux_label()} notification failed: {failed})")
+          + "; a wait armed on the lane wakes its coordinator. Keep working.")
+    return 0

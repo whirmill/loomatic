@@ -1,0 +1,171 @@
+"""What a coordinator hands a lane: briefs, files, capabilities; reading its screen."""
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import ctx
+from .api import screen_text
+from .backend import current_name
+from .config import CAPABILITIES, LANE_NAME, PUT_MAX
+from .errors import LaneError, Unreachable
+from .remote import remote
+from .state import (
+    lane_dir, log, put_local, set_machine, set_record_allow, state_path, update_record, use_lane_machine,
+)
+from .texts import STANDING_RULES, engine, tool_words
+
+
+def read_lane(lane: str, lines: int | None) -> int:
+    """`herdr-lane read`: the lane's recent screen, read on the lane's machine."""
+    use_lane_machine(lane)
+    if ctx.MACHINE:
+        try:
+            answer = remote("read", "--lane", lane, *(["--lines", str(lines)] if lines else []), timeout=60)
+            text, error = answer.get("text"), answer.get("error") or (None if "text" in answer else "no answer")
+        except Unreachable:
+            raise
+        except LaneError as failure:  # an older herdr-lane there knows no `read`: the multiplexer's own route
+            text, error = screen_text(lane, lines)
+            if text is None:
+                route = (f"herdr --machine {ctx.MACHINE['label']} agent read" if current_name() == "herdr"
+                         else f"rex -S {ctx.MACHINE['label']} capture")
+                raise LaneError(f"{failure}; {route} failed too ({error})") from failure
+    else:
+        text, error = screen_text(lane, lines)
+    if text is None:
+        where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
+        raise LaneError(f"cannot read lane {lane}{where} ({error}): {ctx.TOOL} status shows whether its pane is gone")
+    sys.stdout.write(text if text.endswith("\n") or not text else text + "\n")
+    return 0
+
+
+def put_data(lane: str, name: str, data: bytes) -> tuple[str, bool]:
+    """Write `data` into the lane's directory on its machine: (path there, whether it replaced one)."""
+    if not ctx.MACHINE:
+        target, replaced = put_local(lane, name, data)
+        return str(target), replaced
+    if len(data) > PUT_MAX:
+        raise LaneError(f"put: {len(data)} bytes is above the {PUT_MAX}-byte bound")
+    answer = remote("put", "--lane", lane, "--data", name, data=base64.b64encode(data).decode(), timeout=120)
+    if not answer.get("file"):
+        raise LaneError(f"put on {ctx.MACHINE['label']} failed: {answer.get('error') or 'no answer'}")
+    return answer["file"], bool(answer.get("replaced"))
+
+
+def new_result_file(lane: str) -> Path:
+    """A result file name for a new task, in the lane's directory on its machine."""
+    if not LANE_NAME.fullmatch(lane):
+        raise LaneError("a new result file needs the lane's name, not a pane ID")
+    if ctx.MACHINE:
+        directory = remote("dir", "--lane", lane, timeout=60).get("dir")
+        if not directory:
+            raise LaneError(f"{engine()} on {ctx.MACHINE['label']} allocated no directory (sync the herdr component there)")
+    else:
+        directory = lane_dir(lane)
+        directory.mkdir(parents=True, exist_ok=True)
+    return Path(directory) / f"result-{time.strftime('%Y%m%d-%H%M%S')}.md"
+
+
+def kickoff(record: dict) -> str:
+    """The prompt that hands a lane its brief."""
+    who = f"coordinator pane {record['coordinator']}" if record.get("coordinator") else "your coordinator"
+    return (f"You are a delegated root for {who}. Read and follow {record['brief']}. Write your whole result to "
+            f"{record['brief_result']}; its last line is `RESULT: done` or `RESULT: BLOCKED <reason>`.")
+
+
+def brief(args: argparse.Namespace) -> int:
+    """`herdr-lane brief`: the lane's assignment from the task and the standing rules, stored on its machine."""
+    record = use_lane_machine(args.lane)
+    if not record.get("pane_id"):
+        raise LaneError(f"{args.lane}: no start record here ({ctx.TOOL} start creates it)")
+    try:
+        task = args.task.expanduser().read_text(encoding="utf-8-sig").strip()
+    except (OSError, UnicodeDecodeError) as error:
+        raise LaneError(f"cannot read {args.task}: {error}") from None
+    missing = [name for name in ("Objective", "Acceptance")
+               if not re.search(rf"^#+\s*{name}\b", task, re.I | re.M)]
+    if missing:
+        raise LaneError(f"{args.task} has no section headed {' or '.join(missing)} (`## Objective`, `## Acceptance`)")
+    cwd, branch = record.get("cwd"), args.branch or record.get("branch")
+    if not branch and not ctx.MACHINE and cwd:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            branch = subprocess.run(["git", "-C", cwd, "branch", "--show-current"], capture_output=True, text=True,
+                                    timeout=10).stdout.strip()
+    if args.writes and not branch:
+        raise LaneError("a writer's brief names its branch: pass --branch")
+    result = args.result or new_result_file(args.lane)
+    forge = args.forge or ("commit locally only; no push, issue, PR or merge" if args.writes
+                           else "none: no commit, push, issue, PR or merge")
+    fields = [("Coordinator", (f"pane {record['coordinator']}" if record.get("coordinator") else "the pane that prompts you")
+               + (", on another machine: reach it only through your result file and checkpoints" if ctx.MACHINE else "")),
+              ("Machine", ctx.MACHINE["label"] if ctx.MACHINE else None), ("Working directory", cwd), ("Branch", branch),
+              ("Ownership", "writer" if args.writes else "read-only: change nothing but your result file and checkpoints"),
+              ("You may write", "; ".join(args.writes or []) or None), ("Forge and Git authority", forge),
+              ("Granted capabilities", ", ".join(record.get("allow") or []) or None),
+              ("Load these skills", ", ".join(args.skill or []) or None),
+              ("Checks to run", "; ".join(args.check or []) or None),
+              ("Shared or rate-limited services", "; ".join(args.service or []) or None)]
+    text = (f"# Assignment: lane {args.lane}\n\n" + "".join(f"- {name}: {value}\n" for name, value in fields if value)
+            + f"\n{task}\n\n## Standing rules\n\n" + tool_words(STANDING_RULES).format(result=result) + "\n")
+    path, _ = put_data(args.lane, f"brief-{time.strftime('%Y%m%d-%H%M%S')}.md", text.encode())
+    # One locked read-modify-write: an `allow` since the record was read above is kept, and one now waits.
+    record = update_record(state_path(args.lane, ".lane"), lambda data: data.update(brief=path, brief_result=str(result)))
+    if record is None:
+        raise LaneError(f"{args.lane}: its start record is gone (closed meanwhile?); the brief stays at {path}")
+    where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
+    print(f"brief: {path}{where}\nresult: {result}{where}\nprompt: {kickoff(record)}\n"
+          f"next: {ctx.TOOL} send {args.lane} --brief --timeout-min <n> (Claude Code: its own run_in_background "
+          "command; Pi: lane_wait with that prompt and result_file)")
+    return 0
+
+
+def put(lane: str, source: Path, name: str | None) -> int:
+    """`herdr-lane put`: copy a local file into the lane's directory on the lane's machine."""
+    if not use_lane_machine(lane):
+        raise LaneError(f"{lane}: no start record here ({ctx.TOOL} start creates it)")
+    try:
+        data = source.expanduser().read_bytes()
+    except OSError as error:
+        raise LaneError(f"cannot read {source}: {error}") from None
+    target, replaced = put_data(lane, name or source.name, data)
+    where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
+    print(f"{target}{where}" + (" (replaced the earlier copy)" if replaced else ""))
+    return 0
+
+
+def allow(lane: str, changes: list[str]) -> int:
+    """`lane allow`: change a running lane's capabilities; its guard reads them from the record."""
+    path = state_path(lane, ".lane")
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        raise LaneError(f"{lane}: no start record here ({ctx.TOOL} start creates it)") from None
+    old = [cap for cap in record.get("allow") or [] if cap in CAPABILITIES]
+    caps = set(old)
+    for change in changes:
+        sign, cap = change[:1], change[1:]
+        if sign not in ("+", "-") or cap not in CAPABILITIES:
+            raise LaneError(f"allow takes +CAP or -CAP, not {change!r} (known: {', '.join(CAPABILITIES)})")
+        caps = caps | {cap} if sign == "+" else caps - {cap}
+    new = sorted(caps, key=CAPABILITIES.index)
+    set_machine(record)
+    if ctx.MACHINE:  # the guard there reads the mirror record: change it first, or nothing
+        answer = remote("allow", "--lane", lane, "--pane", str(record.get("pane_id")), "--data", json.dumps(new),
+                        timeout=60)
+        if not answer.get("changed"):
+            raise LaneError(f"the mirror record of {lane} on {ctx.MACHINE['label']} is missing or names another pane: "
+                            "its guard would not see the change; nothing was changed")
+    if not set_record_allow(path, record.get("pane_id"), new):
+        raise LaneError(f"{lane}: its start record could not be updated")
+    log(state_path(lane, ".log"), f"allow {','.join(old) or 'none'} -> {','.join(new) or 'none'}")
+    print(f"{lane}: capabilities {','.join(old) or 'none'} -> {','.join(new) or 'none'}; its lane authority guard "
+          "applies them from its next command (LOOMATIC_LANE_ALLOW in its pane keeps the start value)")
+    return 0

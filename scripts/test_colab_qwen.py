@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""Hermetic Colab integration checks: no network, real credentials or paid resources."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True  # importing the source modules below must not dirty the checkout
+
+from bootstrap import BootstrapApp, BootstrapError
+import colab_qwen
+from colab_profiles import configuration_lock, load_profiles, merge_models, provider
+from harness_config import HOOK_PYTHON, bootstrap_python
+import bytecode_snapshot
+
+REPO = Path(__file__).resolve().parents[1]
+MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+
+
+class ColabTests(unittest.TestCase):
+    def tearDown(self) -> None:
+        # What this test wrote, not what an ordinary run (a bootstrap install) left before it.
+        self.assertEqual(bytecode_snapshot.written(self.bytecode, REPO / "colab-qwen/lib"), [],
+                         "Colab tests must not write bytecode into the checkout")
+
+    def setUp(self) -> None:
+        self.bytecode = bytecode_snapshot.snapshot(REPO / "colab-qwen/lib")
+        temporary = tempfile.TemporaryDirectory(prefix="colab-tests-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.home = self.root / "home with spaces"
+        self.home.mkdir()
+        self.agent = self.home / ".pi/agent"
+        self.env = patch.dict(os.environ, {"HOME": str(self.home), "PI_CODING_AGENT_DIR": "", "COLAB_LLM_PORT": "18000", "COLAB_LLM_SESSION": "llm", "COLAB_BIN": ""})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def app(self, *, repo: Path = REPO, dry: bool = False) -> BootstrapApp:
+        return BootstrapApp(repo_root=repo, home=self.home, manifest=MANIFEST, dry_run=dry)
+
+    def install(self, *, app: BootstrapApp | None = None) -> None:
+        # Fail if the file-only component attempts any dependency/network/auth command.
+        with contextlib.redirect_stdout(io.StringIO()), patch.object(BootstrapApp, "pi_api_keys", side_effect=AssertionError("credential read")), patch("subprocess.run", side_effect=AssertionError("external bootstrap command")):
+            (app or self.app()).apply_install(components=["colab-qwen"], dependencies=[], skip_dependency_install=True, deps_only=False)
+
+    def snapshot(self) -> dict[str, bytes]:
+        return {str(p.relative_to(self.home)): p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+
+    def seed(self, name: str, value: bytes) -> Path:
+        path = self.agent / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(value)
+        return path
+
+    def fake(self, name: str, body: str) -> Path:
+        path = self.home / ".local/bin" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/usr/bin/env bash\n" + body + "\n")
+        path.chmod(0o755)
+        return path
+
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(self.home / ".local/bin/colab-llm"), *args], text=True, capture_output=True, env=os.environ.copy(), timeout=10)
+
+    def test_default_ssh_socket_fits_macos_temporary_listener(self) -> None:
+        config = (REPO / "colab-qwen/ssh_config").read_text()
+        line = next(line for line in config.splitlines() if line.strip().startswith("ControlPath "))
+        template = shlex.split(line)[1]
+        path = template.replace("%d", "/Users/example").replace("%n", "llm").replace("%C", "a" * 40)
+        # OpenSSH appends a dot + 16 random bytes while creating its master socket.
+        self.assertLess(len(path.encode()) + 17 + 1, 104)
+        self.assertIn("/colab-qwen/ssh/cm-", path)
+
+    def test_opt_in_only(self) -> None:
+        for platform in ("darwin", "linux", "default"):
+            self.assertNotIn("colab-qwen", MANIFEST["defaults"]["components"][platform])
+
+    def test_repeat_preserves_local_and_never_reads_auth(self) -> None:
+        protected = {"auth.json": b"opaque-fixture", "extensions/local.ts": b"// local", "sessions/example": b"session", "trust.json": b"trust"}
+        for name, value in protected.items(): self.seed(name, value)
+        self.seed("settings.json", b'{"defaultProvider":"personal"}')
+        models = {"local": True, "providers": {"personal": {"apiKey": "fixture-only", "models": [{"id": "personal"}]}, "colab": {"baseUrl": "http://custom.invalid/v1", "apiKey": "fixture-only", "headers": {"X-Local": "yes"}, "models": [{"id": "qwen3.8-27b-swift-a100", "contextWindow": 42, "samplingParams": {"top_k": 99}}, {"id": "my-profile"}]}}}
+        self.seed("models.json", json.dumps(models).encode())
+        self.install()
+        merged = json.loads((self.agent / "models.json").read_text())
+        self.assertEqual(merged["providers"]["personal"], models["providers"]["personal"])
+        c = merged["providers"]["colab"]
+        self.assertEqual(c["baseUrl"], "http://custom.invalid/v1")
+        self.assertEqual(c["apiKey"], "fixture-only")
+        self.assertEqual(c["models"][0]["contextWindow"], 42)
+        self.assertEqual(c["models"][0]["samplingParams"]["top_k"], 99)
+        for name, value in protected.items(): self.assertEqual((self.agent / name).read_bytes(), value)
+        before = self.snapshot()
+        stats = {p: (self.home / p).stat().st_mtime_ns for p in before}
+        self.install()
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual(stats, {p: (self.home / p).stat().st_mtime_ns for p in before})
+        self.assertFalse((self.home / ".local/state/colab-qwen").exists())
+        self.assertFalse((self.home / "colab-qwen").exists())
+        # The component copies its files; the only link is the hooks' interpreter every install records.
+        self.assertEqual(sorted(p for p in self.home.rglob("*") if p.is_symlink()), [self.home / HOOK_PYTHON])
+        self.assertEqual(os.readlink(self.home / HOOK_PYTHON), bootstrap_python())
+        self.assertEqual((self.agent / "models.json").stat().st_mode & 0o777, 0o600)
+
+    def test_custom_agent_outside_home_and_rollback(self) -> None:
+        custom = self.root / "custom-agent"
+        with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(custom)}):
+            app = self.app()
+            # Inject a failure after writes: the enclosing bootstrap journal restores external Pi files too.
+            original = app.ensure_local_templates
+            app.ensure_local_templates = lambda _: (_ for _ in ()).throw(OSError("injected"))
+            with self.assertRaisesRegex(OSError, "injected"): self.install(app=app)
+            self.assertFalse((custom / "models.json").exists())
+            self.assertFalse(self.snapshot())
+            app.ensure_local_templates = original
+            self.install(app=app)
+            self.assertTrue((custom / "models.json").exists())
+            self.assertFalse((self.agent / "models.json").exists())
+
+    def test_dry_run_no_writes(self) -> None:
+        self.install(app=self.app(dry=True))
+        self.assertEqual(self.snapshot(), {})
+
+    def test_changed_plan_and_competing_writer_are_preserved(self) -> None:
+        writes = colab_qwen.plan(REPO, self.home)
+        self.seed("models.json", b'{"providers":{"personal":{"models":[{"id":"fixture"}]}}}')
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "changed since planning"):
+            colab_qwen.apply(writes)
+        self.assertEqual(self.snapshot(), before)
+        (self.agent / "models.json").unlink()
+        writes = colab_qwen.plan(REPO, self.home)
+        prompt = self.home / ".config/colab-qwen/system-append.md"
+        prompt.parent.mkdir(parents=True)
+        prompt.write_text("concurrent personal prompt")
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "changed since planning"):
+            colab_qwen.apply(writes)
+        self.assertEqual(self.snapshot(), before)
+        with configuration_lock([self.agent]):
+            with self.assertRaisesRegex(BootstrapError, "writer is active"):
+                self.install()
+        self.assertEqual(self.snapshot(), before)
+
+    def test_rollback_preserves_intervening_external_edit(self) -> None:
+        app = self.app()
+        replacement = b'{"providers":{"personal":{"models":[{"id":"external-fixture"}]}}}'
+        def external_edit_then_fail(_: set[str]) -> None:
+            (self.agent / "models.json").write_bytes(replacement)
+            raise OSError("injected concurrent edit")
+        app.ensure_local_templates = external_edit_then_fail
+        with self.assertRaisesRegex(OSError, "injected concurrent edit"):
+            self.install(app=app)
+        self.assertEqual((self.agent / "models.json").read_bytes(), replacement)
+        self.assertFalse((self.home / ".local/bin/colab-llm").exists())
+
+    def test_bad_json_and_unmanaged_conflicts_fail_before_writes(self) -> None:
+        for value in (b"malformed fixture (not a credential)", b"[]", b'{"providers":[]}', b'{"providers":{"colab":{"models":[{}]}}}'):
+            target = self.seed("models.json", value)
+            before = self.snapshot()
+            with self.assertRaises(BootstrapError): self.install()
+            self.assertEqual(self.snapshot(), before)
+            target.unlink()
+        self.install()
+        (self.home / ".local/share/colab-qwen/colab-llm").write_text("local edit")
+        before = self.snapshot()
+        with self.assertRaisesRegex(BootstrapError, "reconcile manually"): self.install()
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_receipt_under_its_former_name_vouches_for_nothing(self) -> None:
+        """A home a sync before the project's rename left (the receipt named .dotfiles-managed.json, which earlier
+        syncs renamed) is no longer read: its files are not ours to overwrite, so the install refuses and changes
+        nothing (fail safe). Mutation caught: read_receipt falling back to the former name again."""
+        self.install()
+        code = self.home / ".local/share/colab-qwen"
+        launcher = self.home / ".local/bin/colab-llm"
+        launcher.write_bytes(launcher.read_bytes() + b"# drift\n")
+        receipt = json.loads((code / ".loomatic-managed.json").read_text())
+        receipt["files"]["launcher"] = hashlib.sha256(launcher.read_bytes()).hexdigest()
+        (code / ".loomatic-managed.json").unlink()
+        (code / ".dotfiles-managed.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+        before = self.snapshot()
+        with self.assertRaisesRegex(BootstrapError, "reconcile manually"):
+            self.install()
+        self.assertEqual(self.snapshot(), before)
+
+    def test_symlink_and_repo_target_refused(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        (self.home / ".local").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(BootstrapError, "symlinked"): self.install()
+        self.assertEqual(list(outside.iterdir()), [])
+        (self.home / ".local").unlink()
+        with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(REPO / "pi/.pi/agent")}):
+            with self.assertRaisesRegex(BootstrapError, "repository"): self.install()
+        with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": "relative/agent"}):
+            with self.assertRaisesRegex(BootstrapError, "absolute"): self.install()
+
+    def test_update_source_and_local_config_seeds(self) -> None:
+        self.install()
+        config = self.home / ".config/colab-qwen"
+        doc = json.loads((config / "profiles.json").read_text())
+        doc["profiles"][doc["default"]]["max_len"] = 12345
+        (config / "profiles.json").write_text(json.dumps(doc))
+        prompt = config / "system-append.md"
+        prompt.rename(prompt.with_suffix(".md.off"))
+        repo = self.root / "updated-repo"
+        shutil.copytree(REPO / "colab-qwen", repo / "colab-qwen")
+        shutil.copytree(REPO / "llm-catalog", repo / "llm-catalog")
+        for package in ("pi-colab", "pi-gpu-common"):
+            shutil.copytree(REPO / "pi/.pi/agent/packages" / package, repo / "pi/.pi/agent/packages" / package)
+        launcher = repo / "colab-qwen/colab-llm"
+        launcher.write_text(launcher.read_text() + "\n# new managed revision\n")
+        self.install(app=self.app(repo=repo))
+        self.assertEqual((self.home / ".local/share/colab-qwen/colab-llm").read_bytes(), launcher.read_bytes())
+        self.assertEqual(json.loads((config / "profiles.json").read_text()), doc)
+        self.assertFalse(prompt.exists())
+
+    def test_local_cli_proxy_and_stop_without_cache_or_auth(self) -> None:
+        self.install()
+        for command in ("--help", "profiles", "pi-sync"):
+            self.assertEqual(self.run_cli(command).returncode, 0)
+        self.assertFalse((self.home / ".local/state/colab-qwen").exists())
+        calls = self.root / "calls"
+        fake_colab = self.fake("colab", f'printf "%s\\n" "$*" >> {str(calls)!r}; exit 0')
+        self.fake("ssh", f'printf "ssh %s\\n" "$*" >> {str(calls)!r}; exit 7')
+        with patch.dict(os.environ, {"COLAB_BIN": str(fake_colab)}):
+            self.assertNotEqual(self.run_cli("up", "test-t4").returncode, 0)  # no key, no allocation
+            self.assertFalse(calls.exists())
+            result = self.run_cli("stop")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            commands = calls.read_text().splitlines()
+            self.assertEqual(commands[0], "stop -s llm")
+            self.assertFalse(any("cache" in line or "usage" in line or "new" in line for line in commands))
+            self.assertNotIn("failed:", result.stdout)
+            proxy = self.home / ".local/share/colab-qwen/lib/proxy.sh"
+            result = subprocess.run([str(proxy), "llm"], capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(calls.read_text().splitlines(), commands)
+            store = self.home / ".config/colab-cli/sessions.json"
+            store.parent.mkdir(parents=True)
+            store.write_text('{"llm": {"fixture": true}}')
+            result = subprocess.run([str(proxy), "llm"], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("ssh --proxy-mode -s llm -i", calls.read_text())
+            # A broken personal profile must never block the shared stop path.
+            (self.home / ".config/colab-qwen/profiles.json").write_text("invalid fixture JSON")
+            self.assertEqual(self.run_cli("stop").returncode, 0)
+            # Failure to stop is not presented as a successful shutdown.
+            fake_colab.write_text("#!/usr/bin/env bash\nexit 7\n")
+            self.assertNotEqual(self.run_cli("stop").returncode, 0)
+
+    def test_proxy_survives_parent_job_hangup(self) -> None:
+        self.install()
+        store = self.home / ".config/colab-cli/sessions.json"
+        store.parent.mkdir(parents=True)
+        store.write_text('{"llm": {"fixture": true}}')
+        # Simulate the HUP delivered when a launching tmux PTY disappears.
+        # No SSH/auth: the fake CLI merely signals itself and reports survival.
+        fake_colab = self.fake("colab", "kill -HUP $$\nprintf 'bridge-alive\\n'")
+        proxy = self.home / ".local/share/colab-qwen/lib/proxy.sh"
+        with patch.dict(os.environ, {"COLAB_BIN": str(fake_colab)}):
+            result = subprocess.run([str(proxy), "llm"], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "bridge-alive")
+
+    def test_stubbed_up_with_native_bash_and_empty_include_list(self) -> None:
+        self.install()
+        # All external operations and credential readers are fake, including
+        # the macOS Keychain command; even the public HF metadata request is disabled.
+        fake_colab = self.fake("colab", 'if [ "$1" = sessions ]; then echo "[llm] endpoint | Hardware: T4 | Shape: STANDARD"; fi')
+        credential_reader = self.root / "credential-reader-called"
+        self.fake("security", f'touch {str(credential_reader)!r}; exit 1')
+        self.fake("scp", "exit 0")
+        self.fake("ssh", '''case "$*" in
+          *"probe.sh setup"*) printf 'install=done\\ndl=done\\nbytes=0\\n' ;;
+          *"probe.sh boot"*) printf 'health=200\\nalive=1\\ntotal=0\\n' ;;
+        esac
+        exit 0''')
+        installed = self.home / ".local/share/colab-qwen"
+        (installed / "lib/hfsize.py").write_text("print(0)\n")
+        key = self.home / ".local/state/colab-qwen/ssh/id_ed25519"
+        key.parent.mkdir(parents=True)
+        key.write_text("not-a-key-test-fixture")
+        with patch.dict(os.environ, {"COLAB_BIN": str(fake_colab), "HF_TOKEN": "", "COLAB_LLM_USE_HF_TOKEN": "0"}):
+            result = subprocess.run(["/bin/bash", str(installed / "colab-llm"), "up", "test-t4"],
+                                    text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ready: colab/test-t4", result.stdout)
+        self.assertFalse(credential_reader.exists(), "Public model must not query Keychain")
+        self.assertEqual(key.read_text(), "not-a-key-test-fixture")
+
+    def test_cancelled_inflight_allocation_is_stopped(self) -> None:
+        self.install()
+        calls = self.root / "allocation-calls"
+        cancel = self.root / "cancel"
+        fake_colab = self.fake("colab", f'''printf '%s\\n' "$*" >> {str(calls)!r}
+        if [ "$1" = new ]; then touch {str(cancel)!r}; fi
+        exit 0''')
+        self.fake("ssh", "exit 7")
+        key = self.home / ".local/state/colab-qwen/ssh/id_ed25519"
+        key.parent.mkdir(parents=True)
+        key.write_text("not-a-key-fixture")
+        with patch.dict(os.environ, {"COLAB_BIN": str(fake_colab), "COLAB_QWEN_CANCEL_FILE": str(cancel)}):
+            result = self.run_cli("start", "T4")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("allocation cancelled", result.stdout)
+            self.assertEqual(calls.read_text().splitlines(), ["sessions", "new -s llm --gpu T4", "stop -s llm"])
+            calls.unlink()
+            self.assertNotEqual(self.run_cli("start", "T4").returncode, 0)
+            self.assertFalse(calls.exists(), "already-cancelled job must not query or allocate")
+
+    def test_idle_watch_stops_the_vm_when_vllm_is_quiet(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        self.install()
+        calls = self.root / "idle-calls"
+        fake_colab = self.fake("colab", f"printf '%s\\n' \"$*\" >> {str(calls)!r}; exit 0")
+        self.fake("ssh", "exit 0")
+        metrics = {"text": 'vllm:num_requests_running{model_name="m"} 1\nvllm:prompt_tokens_total{model_name="m"} 10\n'}
+
+        class Metrics(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                data = metrics["text"].encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Metrics)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        state = self.home / ".local/state/colab-qwen/serving-llm"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text("profile=test-t4\n")
+        env = {"COLAB_BIN": str(fake_colab), "COLAB_LLM_PORT": str(server.server_address[1]), "COLAB_LLM_IDLE_POLL": "1"}
+        with patch.dict(os.environ, env):
+            watch = subprocess.Popen([str(self.home / ".local/bin/colab-llm"), "idle-watch", "0.05"], text=True,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ.copy())
+            time.sleep(4.5)  # a running request: never idle
+            self.assertIsNone(watch.poll())
+            self.assertFalse(calls.exists())
+            metrics["text"] = 'vllm:num_requests_running{model_name="m"} 0\nvllm:prompt_tokens_total{model_name="m"} 10\n'
+            output, _ = watch.communicate(timeout=20)
+        self.assertIn("idle for", output)
+        self.assertEqual(calls.read_text().splitlines(), ["stop -s llm"])
+        self.assertFalse(state.exists())
+        self.assertFalse((self.home / ".local/state/colab-qwen/idle-llm.pid").exists())
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux not installed")
+    def test_private_tmux_server_inherits_explicit_environment(self) -> None:
+        tmux = shutil.which("tmux")
+        label = f"colab-qwen-test-{os.getpid()}-{self.root.name}"
+        result_file = self.root / "environment.json"
+        script = self.root / "capture.py"
+        script.write_text("import json, os, pathlib\n" +
+                          f"pathlib.Path({str(result_file)!r}).write_text(json.dumps({{k:os.environ.get(k) for k in ('COLAB_LLM_SESSION','COLAB_LLM_PORT','PI_CODING_AGENT_DIR')}}))\n")
+        env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "COLAB_LLM_SESSION": "custom-session",
+               "COLAB_LLM_PORT": "19000", "PI_CODING_AGENT_DIR": str(self.root / "custom-agent")}
+        try:
+            result = subprocess.run([tmux, "-L", label, "-f", "/dev/null", "new-session", "-d", "-s", label, sys.executable, str(script)],
+                                    env=env, text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for _ in range(100):
+                if result_file.exists(): break
+                time.sleep(0.05)
+            self.assertEqual(json.loads(result_file.read_text()), {k: env[k] for k in ("COLAB_LLM_SESSION", "COLAB_LLM_PORT", "PI_CODING_AGENT_DIR")})
+        finally:
+            subprocess.run([tmux, "-L", label, "kill-session", "-t", f"={label}"], env=env, capture_output=True, timeout=10)
+
+    def test_custom_pi_sync_is_idempotent(self) -> None:
+        custom = self.root / "agent"
+        with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(custom)}):
+            self.install()
+            path = custom / "models.json"
+            before = path.read_bytes()
+            self.assertEqual(self.run_cli("pi-sync").returncode, 0)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertFalse(self.agent.exists())
+        document = load_profiles(REPO / "colab-qwen/profiles.json")
+        desired = provider(document, "18000")
+        merged = merge_models({}, desired)
+        self.assertEqual(merge_models(merged, desired), merged)
+        with self.assertRaises(ValueError): provider(document, "invalid")
+
+    def test_colab_models_join_an_existing_model_scope(self) -> None:
+        self.seed("settings.json", b'{"enabledModels":["zai/glm-5.3-flash","colab/x"]}')
+        self.install()
+        settings = json.loads((self.agent / "settings.json").read_text())
+        self.assertEqual(settings["enabledModels"], ["zai/glm-5.3-flash", "colab/x", "colab/*"])
+        self.assertEqual(colab_qwen.plan(REPO, self.home), [])  # added once, then stable
+
+    def test_existing_colab_glob_is_kept_and_no_scope_is_not_created(self) -> None:
+        self.seed("settings.json", b'{"enabledModels":["colab/*","zai/glm-5.3-flash"]}')
+        self.install()
+        self.assertEqual(json.loads((self.agent / "settings.json").read_text())["enabledModels"], ["colab/*", "zai/glm-5.3-flash"])
+        self.seed("settings.json", b'{"theme":"local"}')
+        self.install()
+        settings = json.loads((self.agent / "settings.json").read_text())
+        self.assertNotIn("enabledModels", settings)  # Pi offers every model without a scope
+        self.assertEqual(settings["theme"], "local")
+
+
+if __name__ == "__main__":
+    unittest.main()

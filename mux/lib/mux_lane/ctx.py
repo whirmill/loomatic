@@ -1,0 +1,77 @@
+"""Mutable state of one herdr-lane process."""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+from pathlib import Path
+
+CURRENT: list[subprocess.Popen[str]] = []  # the running herdr and ssh calls, stopped with this wait
+_STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+def stopped_with(call: subprocess.Popen[str]) -> None:
+    """A finished CURRENT call that died of a stop signal while a replacement marker of this process
+    (REPLACED_MARKERS) names it was stopped with this process: raise that signal here first, so the wait or watch
+    takes its stop path (ended replaced) instead of reporting `exit -15` as the lane's outcome. A replacer writes
+    the marker before any signal and signals this process before its group (processes.replace_running), so this
+    is a second guard. Without such a marker the call was killed on its own (by someone else, or by a process-tree
+    stop that reached it first): the wait or watch reports that failure, as it always did. Only where a stop
+    handler of this tool is installed; otherwise nothing changes."""
+    if call.returncode is None or call.returncode >= 0 or -call.returncode not in _STOP_SIGNALS:
+        return
+    handler = signal.getsignal(-call.returncode)
+    if not callable(handler) or handler is signal.default_int_handler:
+        return
+    if any(_names_this_process(marker) for marker in REPLACED_MARKERS):
+        signal.raise_signal(-call.returncode)
+
+
+def _names_this_process(marker: Path) -> bool:
+    try:
+        record = json.loads(marker.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("pid") == os.getpid()
+
+
+# The replacement markers of this wait or watch (`<lane>.replaced`, `<lane>.watch.replaced`), set where its stop
+# handler is installed: stopped_with reads them.
+REPLACED_MARKERS: list[Path] = []
+# The lane's saved Herdr machine (`herdr machine`), from `start --machine` or the lane's record;
+# None is this machine. Herdr calls about the lane go through `herdr --machine`, checks that
+# must run where the lane runs go through `herdr-lane remote` there over SSH.
+MACHINE: dict | None = None  # {"label": ..., "target": ssh target}
+REARM_EXTRA = ""  # the checkpoint options of this wait, repeated in every re-arm command it prints
+CHECKPOINTED = False  # this wait ended on a non-settling event (exit 4): a checkpoint or a job notice
+NOTICE = False  # ...the job notice (the Codex wake's title)
+# The once-per-send outcomes reported after the last wait (engine.ONCE), for its send marker;
+# None when unknown (a plain `herdr agent wait`, an older herdr-lane on the lane's machine).
+REPORTED: list[str] | None = None
+# What this wait or watch told the coordinator, staged until it has the outcome (ledger.stage/flush);
+# None: events are written at once.
+TOLD: list[tuple] | None = None
+# Pending result-seen marks staged while building an outcome, executed in exact delivery order:
+# local: print -> mark_seen() (lock-free) -> ledger.flush(True);
+# remote: print -> ledger.flush(True) -> remote("seen") (bounded, best effort).
+SEEN: list[tuple[str, Path, dict | None]] = []
+# True from just before printing/waking an outcome until after its flush (or detached flusher handoff)
+# completes and stop signals are unblocked: stopped() is a no-op while True so a late SIGTERM never
+# overwrites a delivered outcome with "ended stopped".
+DELIVERING = False
+# True once a stop handler (sending/watching stopped()) runs: a second stop signal meanwhile (a replacement
+# signals the wait, then its group; a re-raise by stopped_with; a tree stop beside a replacement) is the same
+# stop, never a second run that would find the replacement marker already taken and log the wait as stopped.
+STOPPING = False
+# The last watch's own event message per lane (watching.watch), each logged to its lane's .log.
+WATCH_LINES: dict[str, str] = {}
+# The multiplexer of the lane being worked on (backend.py): its start record's `backend`, set with the
+# machine route (state.set_machine); None means the launcher's, LAUNCHER_BACKEND.
+BACKEND: str | None = None
+# The multiplexer the launcher stands for, for new lanes and calls that name no recorded lane: herdr-lane's own
+# identity (Herdr), or the backend the `lane` launcher chose (mux_dispatch). None: `lane` with no backend chosen
+# (there is no built-in one, issue #142): only commands keyed by a lane record run, on that record's backend;
+# anything else exits 2 naming `mux backend set` (backend.no_choice).
+LAUNCHER_BACKEND: str | None = "herdr"
+TOOL = "herdr-lane"  # the command name in hints (`lane` when the neutral launcher runs on Rex)

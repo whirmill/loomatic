@@ -1,0 +1,35 @@
+# Settings the Pi baseline (pi/.pi/agent/settings.json and web-search.json) once managed and no longer
+# does. Sync removes each only while the installed entry or value is exactly a formerly managed one; anything
+# the user changed or added stays, and an entry the baseline still manages is an error. When you remove
+# something from the baseline, list it here.
+#
+#   [[keys]]                          # a settings.json key: its path and every value the baseline gave it
+#   path = ["someKey"]
+#   values = ["former"]
+#
+# models: enabledModels entries no longer selectable; their modelThinkingLevels entry goes too, at any level.
+# skills: managed skills entries (the "-<path>" exclusions) the baseline dropped.
+# packages: packages entries exactly as the baseline last wrote them ("npm:name@version", or the table).
+# [[web_search_keys]]: like [[keys]], for web-search.json.
+# [[models_json]]: a models.json model (pi/.pi/agent/models.json) the baseline dropped, removed while the
+# installed entry equals one of its former tables exactly (a model you changed or extended stays; write numbers
+# as models.json does: 1 and 1.0 differ). Its
+# provider is never removed, even when left with no models.
+#
+#   [[models_json]]
+#   provider = "openrouter"
+#   id = "vendor/model"
+#   values = [{ id = "vendor/model", name = "Model", reasoning = true, input = ["text"], contextWindow = 1, maxTokens = 1, cost = { input = 0, output = 0, cacheRead = 0, cacheWrite = 0 } }]
+keys = []
+# Models the curated picker dropped: Terra, the older native Claude models, two OpenRouter entries, the
+# openai sign-in Luna and the zai models.
+models = ["openai/gpt-6.1-sol", "openai/gpt-6-astra",
+          "openai/gpt-5.6-terra", "anthropic/claude-opus-5", "anthropic/claude-sonnet-5", "anthropic/claude-fable-5",
+          "openrouter/xiaomi/mimo-v2.6-flash", "openrouter/qwen/qwen3-coder-next",
+          # 2026-12-10: the openai sign-in route (Luna moved to openai-codex) and the zai models.
+          "openai/gpt-6-luna", "zai/glm-5.3", "zai/glm-5.3-flash", "zai/glm-5.3-highspeed"]
+skills = []
+# 2026-12-11: herdr-lane-wait and pi-rex-status merged into ./packages/loomatic-core (#130).
+packages = ["./packages/herdr-lane-wait", "./packages/pi-rex-status"]
+web_search_keys = []
+models_json = []

@@ -1,0 +1,120 @@
+# Posting: API requests in a pane
+
+The opt-in `posting` component installs [Posting](https://github.com/darvid/posting)
+2.11.1 (Apache-2.0), a terminal API client whose requests are plain YAML files on
+disk: what an agent tried can be saved as a file and reused by hand in the TUI.
+
+## Install
+
+```sh
+python3 scripts/bootstrap.py install --yes --components posting --dependencies none
+```
+
+The component brings its dependency (and uv, if missing); `--dependencies none`
+keeps the run from installing the default toolchain too. Check it with
+`python3 scripts/bootstrap.py doctor --components posting --dependencies posting`.
+
+- It is `uv tool install posting==<pin>` on Python 3.13 with
+  `--exclude-newer 2026-12-01T00:00:00Z`, so every machine resolves the same
+  transitive set (uv keeps the cutoff in the tool receipt). Environment:
+  `~/.local/share/uv/tools/posting`, linked from `~/.local/bin/posting`. Only this
+  managed copy satisfies the pin: a Homebrew or distro copy stays installed and
+  shadowed (doctor lists it), and a different `~/.local/bin` command moves to the
+  bootstrap backup.
+- Posting has no `--version`: bootstrap, doctor and the machine report read its
+  version with the managed environment's Python
+  (`importlib.metadata.version("posting")`).
+- macOS (arm64) and Linux (x64, arm64) resolve to wheels only, so no compiler is
+  needed. It runs over SSH on a Linux machine.
+- Moving a pin is a repository change: the version and, when the dependencies
+  should move too, the cutoff (`python3 scripts/bootstrap.py pins` reports when a pin
+  is behind PyPI).
+
+### Managed config
+
+| File | Synced to (macOS and Linux) | What it sets |
+|---|---|---|
+| `posting/.config/posting/config.yaml` | `~/.config/posting/config.yaml` | Textual's `dracula` theme (as in Herdr and Rex); variables only from the `--env` files, never from the shell environment (`use_host_environment: false`, Posting's default kept explicit); values of variables named like secrets (`token`, `key`, `password`, `secret`) masked in the URL bar preview |
+
+It is synced as a real file; a conflicting local config is backed up first.
+Posting uses XDG paths on macOS too: with `XDG_CONFIG_HOME` set elsewhere it reads
+`$XDG_CONFIG_HOME/posting/config.yaml` instead. Posting creates an empty
+`config.yaml` on its first run when none exists; that does not mark the component
+installed, since its marker is the bootstrap's own
+`~/.local/state/loomatic/posting.installed`.
+
+What stays user-owned and is never synced: collections and `.env` files; Posting's
+response history (`~/.local/share/posting/history`, one private SQLite file per
+collection, at most 100 responses; it holds response bodies, so it may hold tokens a
+server returned).
+
+## Collections
+
+A collection is a directory; each request is one `<name>.posting.yaml` file, and
+subdirectories are folders in the collection browser. Variables are written
+`$NAME` or `${NAME}` and come from `.env` files given with `-e` (several merge, the
+last wins):
+
+```yaml
+name: Create item
+method: POST
+url: ${BASE_URL}/v1/items
+headers:
+- name: Content-Type
+  value: application/json
+body:
+  content: '{"name": "demo"}'
+auth:
+  type: bearer_token
+  bearer_token:
+    token: ${API_TOKEN}
+```
+
+```sh
+posting --collection api --env api/.env       # open a collection with an environment
+posting                                       # the default collection (~/.local/share/posting/default)
+```
+
+Keep secrets out of request files: write `${API_TOKEN}` and put the value in an
+untracked `.env`.
+
+### Import
+
+| From | How |
+|---|---|
+| curl | paste the whole `curl ...` command into the URL bar of a new request (`ctrl+n`): method, URL, headers and body are filled in |
+| OpenAPI 3 | `posting import spec.yaml -o api` writes one request per operation and a README; the generated `.env` (server URL, auth placeholders) lands in the **current directory**, not in `-o`: move it next to the collection |
+| Postman v2.1 | `posting import -t postman collection.json -o api` keeps the folders and writes `<collection name>.env` from the collection's variables; `{{base_url}}` in URLs becomes `$BASE_URL`, but `{{var}}` in headers stays as written (edit it to `$VAR`), and a raw body is imported only when its language is JSON |
+
+Out of Posting: `export: copy as curl` and `export: copy as YAML` in the command
+palette (`ctrl+p`).
+
+## Key bindings that matter (Posting)
+
+| Key | Action |
+|---|---|
+| `ctrl+j` (or `alt+enter`) | send the request |
+| `ctrl+n` | new request |
+| `ctrl+s` | save the request (overwrites the open one) |
+| `ctrl+l` | focus the URL bar |
+| `ctrl+t` | method selector |
+| `ctrl+o` | jump mode: one key moves focus to any widget |
+| `/` in the collection browser, `ctrl+shift+p` | search requests by name |
+| `ctrl+p` | command palette (theme, layout, environment switch, export as curl/YAML) |
+| `ctrl+shift+v` | show the variables in scope |
+| `ctrl+m` | expand the focused section (request or response) |
+| `f1` | help for the focused widget |
+| `ctrl+c` | quit |
+
+## Remove
+
+Run `uv tool uninstall posting`, delete the config above and
+`~/.local/state/loomatic/posting.installed`, then drop `"posting"` from
+`components` and `dependencies` in `~/.local/state/loomatic/installed.json` so
+`--changed-since` stops reinstalling it (either the marker or the record keeps
+it installed).
+
+The former opt-in `httpie` component was removed. Where it was installed, run
+`uv tool uninstall httpie`, delete `~/.config/httpie/config.json` and
+`~/.local/state/loomatic/httpie.installed`, and drop `httpie` from
+`~/.local/state/loomatic/installed.json`.

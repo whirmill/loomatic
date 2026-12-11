@@ -1,0 +1,4 @@
+#!/bin/sh
+# A delegated lane's exec-time guard shim: lane-shim.sh, beside it, does the work.
+# shellcheck source=lane-shim.sh
+. "${0%/*}/lane-shim.sh"

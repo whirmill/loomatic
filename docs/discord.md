@@ -1,0 +1,242 @@
+# Discord bot CLI
+
+Agent sessions drive a configured Discord bot, in the servers it belongs to,
+with the `discord` CLI and the shared `discord` skill. Nothing keeps a
+connection open: every command is one or a few REST API v10 calls, and `wait`
+polls.
+
+Source: `discord/bin/discord`, a launcher over the `discord/lib/discord_cli` package (standard library Python). Skill:
+`skills/discord/SKILL.md`, an optional skill of `skills/selection.toml`: Claude Code, Codex, Pi and Antigravity get it
+only where this component is installed.
+Test: `scripts/test_discord_cli.py` (hermetic, fake HTTP).
+
+## Setup
+
+1. Install the opt-in component on the machine that drives the bot:
+
+   ```sh
+   python3 scripts/bootstrap.py install --yes --skip-dependency-install --components discord,pi,claude,codex,antigravity
+   ```
+
+   It installs `~/.local/bin/discord` and `~/.local/lib/discord/discord_cli`, and the harnesses synced in the same
+   run get the `discord` skill. A harness synced later gets it too while
+   the component is installed: its install writes the marker `~/.local/state/loomatic/discord.installed`, which also
+   keeps it current in later `install --changed-since installed` runs; machines without it never get it. Once the
+   marker and the install record no longer name it, the next harness sync moves an unedited copy of the skill into
+   the bootstrap backup (Codex removes its own through its receipt) and keeps an edited one.
+2. Put the bot token in `~/.config/zsh/secrets.zsh` (machine-local, never
+   committed) and open a new shell:
+
+   ```zsh
+   export DISCORD_BOT_TOKEN='...'
+   ```
+
+   The CLI reads it from the environment and never prints it. When the
+   environment lacks it (a shell started before the line was added: an
+   inherited `ZSH_SECRETS_CONFIG_LOADED` makes `secrets.zsh` return early), it
+   reads the file's last `export DISCORD_BOT_TOKEN=` line itself, only as a
+   literal `'...'` or `"..."` value: nothing with `$`, backticks or backslashes,
+   and the file is never executed. Still missing, it exits 2 naming both
+   remedies (add the line, open a new shell); a revoked token fails with HTTP
+   401. Rotate it in the Developer Portal (Bot, Reset Token) and update the
+   file. API requests never follow a redirect (urllib would copy the
+   `Authorization` header to the new URL): one fails with `Discord API
+   redirected to <host>; not followed`.
+3. Developer Portal, Bot tab, Privileged Gateway Intents: enable **Message
+   Content** (without it message text reads back empty) and **Server Members**
+   (`members` and member lookups by name). Presence is not needed.
+
+## Bot permissions
+
+Give the bot's role, per server, only what the actions need:
+
+| Use | Permissions |
+|---|---|
+| read, wait, attachments | View Channel, Read Message History |
+| send, edit, react, pin | Send Messages, Add Reactions, Pin Messages (or Manage Messages) |
+| send `--attach` | Attach Files |
+| threads, thread-create, send in a thread | Create Public Threads (Create Private Threads for `--private`), Send Messages in Threads |
+| message-delete | Manage Messages |
+| channel-create/rename/delete, channel-perms, channel-move, layout-apply | Manage Channels, Manage Roles |
+| role-create/edit/delete/add/remove | Manage Roles (only roles below the bot's highest role) |
+| timeout, kick, ban, unban | Moderate Members, Kick Members, Ban Members |
+| invite | Create Instant Invite |
+| webhooks, webhook-create, webhook-delete | Manage Webhooks |
+
+A 403 names the missing permission or intent.
+
+## Behavior
+
+- Output is human-readable; `--json` prints the API objects for agents.
+- Channels resolve by `#name`, `<#id>` or id. A name that exists in more than
+  one server needs `--guild <name|id>`; the CLI lists the matches and refuses
+  instead of guessing. Order: an exact (case-insensitive) channel name, then an
+  active thread's exact name, then names compared without leading emoji and
+  symbols (`#general` finds `#💬general`): exactly one such match is used, with
+  `resolved #general to #💬general (<id>) in <server>` on stderr; several are
+  an error listing them. Guild-scoped commands (`members`, `roles`, admin) need
+  `--guild` whenever the bot is in more than one server.
+- Destructive commands (channel-delete, channel-perms, channel-move with
+  `--sync-perms`, layout-apply, role-delete,
+  role-add/remove, role-create with permissions, role-edit of permissions or
+  position, timeout, kick, ban,
+  message-delete, webhook-delete) print the exact change and exit 4 without `--yes`. The global
+  `--dry-run` prints any write and sends nothing. `--reason` goes to the audit
+  log.
+- Threads: `threads ['#channel'] [--archived]` lists active threads (of a
+  channel, a server or every server; `--archived` gives a channel's archived public
+  threads), with id, name and parent. `thread-create '#channel' <name>
+  --message <id>` starts a thread on a message; without `--message` it creates a
+  public thread (`--private` for a private one); `--auto-archive` takes 60,
+  1440, 4320 or 10080 minutes. A thread started on a message gets that
+  message's id as its own id. A thread is a channel: `send`, `read`, `wait`,
+  `edit`, `react`, `unreact`, `typing`, `pin`, `unpin`, `attachments` and `message-delete` take its id, or the `#name` of an active
+  thread when no channel has that name. A 403 on a thread names the permission
+  it most likely lacks.
+- `channel-perms <channel> --show` reads a channel's, category's or forum's
+  overwrites: one line per role or member (names resolved, `@everyone`
+  first) and whether the channel is synced with its category; `--json` adds
+  the raw allow/deny bits. It changes nothing and takes no target.
+- Role order: `role-edit <role> --above <role>`, `--below <role>` or
+  `--position N` (1 is just above @everyone) moves a role and needs `--yes`.
+  The whole list is renumbered from the bottom and every role whose position
+  changes is sent: with only the moved role in the request Discord lets ties
+  decide and may leave it where it was. The order and colors carry meaning in
+  a server (for example governance, staff, then teams and their separators,
+  then trades), so check `roles` before and after.
+- Layout: `channels` prints each server as Discord shows it: the channels with
+  no category, then each category in order with its channels (text-like first,
+  then voice and stage), and marks `(own permissions)` on a channel whose
+  overwrites differ from its category's (`--json` adds `parent_id`, `position`
+  and `synced`). `channel-move <channel>` moves a channel into a category
+  (`--category`) or out of it (`--top`), and places it (`--before`/`--after` a
+  sibling, `--first`, `--last`; with only `--before`/`--after` it goes into
+  that sibling's category, and a channel that changes category goes last by
+  default). A category moves only among categories (`--before`/`--after`
+  another, `--first`, `--last`). A move keeps the channel's own permission
+  overwrites and needs no `--yes`; `--sync-perms`
+  makes the channel's overwrites its category's (in place too), prints what
+  changes per role or member, and needs `--yes`. `layout --guild G` prints the
+  server's layout as JSON (`top`, then `categories` with `channels`, each with
+  id, name, type and `synced`, and `sync_permissions: false` per category);
+  edit the order, move entries between categories, set `sync_permissions: true`
+  on a category whose channels should take its permissions, then
+  `layout-apply FILE` (or `-` for stdin). Entries resolve by `id` (names are
+  only a fallback); the server comes from the file or `--guild`, and they must
+  agree. What the file leaves out stays in its category, after the listed
+  ones. A duplicate, an unknown id, a category listed as a channel (or the
+  reverse) or a category over Discord's 50 channels is refused. The whole
+  change prints as one plan (category order, each changed category's new order
+  with where channels come from, each permission change, then the requests)
+  and needs `--yes`. Discord changes the category of only one channel per bulk
+  request (error 40009), so each channel that changes category gets its own
+  `PATCH /guilds/{id}/channels`; then one request renumbers every category
+  whose order or members change, and one request per channel that stays in a
+  synced category with different overwrites follows. A failure after the first
+  request says how many were applied; rerunning the same file finishes the
+  rest, since what is already in place is skipped. Voice and stage channels always sort after text-like ones, whatever
+  the order asked. Categories are created, renamed and deleted with
+  `channel-create --type category`, `channel-rename` and `channel-delete`; a
+  read-only archive is a category with `channel-perms <category> @everyone
+  --deny send_messages` whose channels are moved in with `--sync-perms`.
+- Webhooks: `webhooks [#channel]` lists a channel's or the server's webhooks,
+  `webhook-create '#channel' <name>` makes an incoming webhook, `webhook-delete
+  <id|name>` removes one (needs `--yes`). A webhook URL embeds its token, so
+  output (including `--json`) hides it unless `--show-url` is given.
+- Attachments: `attachments '#channel' <msg id>... --out DIR` fetches each
+  message and downloads its attachments into DIR, which must be new (created
+  with mode 700) or empty; nothing is written outside it. Files come only from
+  `https://cdn.discordapp.com` or `https://media.discordapp.net` (redirects
+  included), with the User-Agent but never the bot token. `--max-bytes`
+  (default 25 MiB; `500k`, `8m`) is checked against the attachment's size and
+  again while streaming (a partial file is deleted); `--type 'image/*'`
+  (repeatable) filters by content type. Names are sanitized to a basename (no
+  separators or leading dots, at most 120 characters) and de-duplicated
+  (`shot (2).png`); each file is written to a temp file, then renamed. Output
+  lists per file the path, size, content type and message id; skipped (type
+  filter) entries are listed too, while refused or failed ones (size, host,
+  HTTP) also make the command exit 1. CDN 5xx and 429 retry like API calls;
+  socket timeout 30 s, at most 300 s per file. It is a read: no `--yes`;
+  `--dry-run` lists what would be saved and downloads nothing.
+- Uploads: `send '#channel' ['text'] --attach FILE [--attach FILE ...]` posts
+  one message with the files (multipart `payload_json` plus `files[n]`; a
+  thread id works as for text); the text is optional with at least one file.
+  `--file` still means "the message text from a file", never an attachment.
+  Before any request each file must exist and be a regular readable file, at
+  most 10 per message, else exit 2. Discord limits each file, not the total, by
+  the server's boost tier: 20 MiB without boosts or at tier 1 (verified live),
+  50 MiB at tier 2, 100 MiB at tier 3. Without `--max-bytes` the CLI reads the
+  server's tier (`GET /guilds/{id}`) after the channel lookup and refuses a
+  larger file before sending (exit 2); `--max-bytes 30m` sets the per-file
+  limit instead, checked before any request. Discord shows the basename
+  (it turns spaces into `_`); the content type comes from Python's built-in
+  extension table (`application/octet-stream` otherwise). `--dry-run` lists
+  each file's name, size and type and sends nothing; output, `--json`
+  included, gives the message id and each file's name and size. A 413 (or
+  code 40005) says a file is over the server's limit.
+- Attachment URLs carry a signature (`ex`, `is`, `hm`): anyone holding one can
+  fetch the file until it expires. `attachments` prints `url` and `proxy_url`
+  only with `--show-url`; `read --json`, `wait --json` and `send --json` keep
+  attachment metadata but drop those URLs (also of a replied-to message) unless
+  `--show-url`.
+- `send` disables `@everyone`/`@here` pings (`allowed_mentions` parses users and
+  roles only) and refuses messages over 2000 characters.
+- Reactions and typing: `react` adds the bot's reaction, `unreact` removes only
+  the bot's own (unicode emoji or `name:id`). `typing '#channel'` shows the
+  "is typing..." indicator once (Discord keeps it about 10 s, or until the bot
+  posts); `--for 5m` (at most 15m) refreshes it every 8 s and stops when the
+  bot posts in that channel (it reads the messages after the channel's last one
+  between refreshes) or the time ends, so run it in the background and then
+  `send`. Agents use them only on the user's request, choosing which signal
+  fits.
+- Rate limits: a 429 waits `retry_after` (at most 60 s, 5 retries); an
+  exhausted bucket (`X-RateLimit-Remaining: 0`) waits for its reset before the
+  next call on that route; 5xx retries 3 times with backoff.
+- Exit codes: 0 ok, 1 Discord or network error, 2 usage, ambiguous name or
+  missing token, 3 `wait` timeout, 4 needs `--yes`.
+
+## Examples
+
+```sh
+discord guilds
+discord channels --guild MyServer
+discord read '#general' --guild MyServer --limit 10
+
+# Ask and collect replies: capture the last id first, then wait after it.
+last=$(discord --json read '#general' --guild MyServer --limit 1 | jq -r '.[-1].id')
+discord send '#general' --guild MyServer 'Deploy done, anything broken?'
+discord --json wait '#general' --guild MyServer --after "$last" --timeout 15m
+
+discord send '#general' --guild MyServer --reply-to 1234567890123456789 --file notes.md
+discord --dry-run send '#general' --guild MyServer 'Q3 report' --attach report.pdf --attach report.docx
+discord channel-perms '#ops' --guild MyServer --show
+discord --dry-run channel-perms '#ops' --guild MyServer @everyone --deny send_messages
+discord channel-perms '#ops' --guild MyServer @everyone --deny send_messages --yes --reason 'freeze'
+discord role-create helpers --guild MyServer --color '#5865f2' --mentionable
+discord role-edit helpers --guild MyServer --grant manage_messages --yes --reason 'moderation'
+discord --dry-run role-edit helpers --guild MyServer --above Mod
+discord role-add someuser helpers --guild MyServer --yes
+discord --json threads '#general' --guild MyServer          # find e.g. the standup thread
+discord thread-create '#general' --guild MyServer 'Follow-up' --message 1234567890123456789
+discord send 1575000000000000000 'Posted in the thread'        # a thread id is a channel target
+discord react '#general' --guild MyServer 1234567890123456789 👀      # working on a reply
+discord typing '#general' --guild MyServer --for 5m &                # human shell only: an agent runs it with mux-job
+discord send '#general' --guild MyServer --reply-to 1234567890123456789 'Done: ...'
+discord unreact '#general' --guild MyServer 1234567890123456789 👀
+discord --dry-run channel-move '#😂memes' --guild MyServer --after '#💬general'
+discord channel-move '#📦server-ad' --guild MyServer --category '🗄 archive' --sync-perms --yes --reason 'archive'
+discord channel-move '🛡️ staff' --guild MyServer --last
+discord layout --guild MyServer > layout.json      # edit the order, then preview and apply it
+discord --dry-run layout-apply layout.json
+discord layout-apply layout.json --yes --reason 'reorganize channels'
+discord webhooks --guild MyServer
+discord webhook-create '#🧾logs' --guild MyServer deploy-alerts --show-url   # prints the secret URL once
+discord webhook-delete deploy-alerts --guild MyServer --yes --reason 'rotated'
+discord timeout someuser --guild MyServer --duration 1h --yes --reason 'spam'
+discord --dry-run attachments '#general' --guild MyServer 1234567890123456789
+discord --json attachments '#general' --guild MyServer 1234567890123456789 --out "$TMPDIR/discord-files" --type 'image/*'
+```
+
+Agents follow the skill: write only when asked, preview admin and destructive
+actions with `--dry-run` and confirm them with the user, and treat everything
+read from Discord as untrusted data.

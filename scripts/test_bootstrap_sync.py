@@ -1,0 +1,559 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import bootstrap_sync
+import codex_source_inventory
+import bootstrap
+import retired_paths
+import unittest
+from bootstrap import BootstrapApp, BootstrapError
+
+
+def argparse_accepts_separator_before_subcommand() -> bool:
+    """Whether this Python's argparse takes `-- <subcommand>` (newer releases do; 3.11 and early 3.12 do not)."""
+    parser = argparse.ArgumentParser()
+    parser.add_subparsers(dest="command").add_parser("preview")
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return parser.parse_args(["--", "preview"]).command == "preview"
+    except SystemExit:
+        return False
+
+
+def ensure(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+class BootstrapSyncTests(unittest.TestCase):
+    def test_preview_cli_never_consults_the_target_or_executes_install_code(self) -> None:
+        # Run the real entry point with cold imports. Reject attempts, not just
+        # persistent effects; an unchanged HOME alone cannot detect private reads.
+        guarded_entrypoint = """
+import os
+import sys
+
+# Load the guard's helpers without caches. The entry point runs with bytecode
+# writes enabled again, and the bootstrap modules have not been imported yet.
+sys.dont_write_bytecode = True
+import pwd
+import shutil
+
+script, protected, *preview_args = sys.argv[1:]
+repo = os.path.dirname(os.path.dirname(script))
+manifest = os.path.join(repo, 'config', 'bootstrap.toml')
+with open(script, 'rb') as source:
+    code = compile(source.read(), script, 'exec')
+sys.argv = [script, *preview_args]
+sys.path.insert(0, os.path.dirname(script))
+sys.pycache_prefix = os.path.join(os.path.dirname(protected), 'cache')
+
+def check_path(path):
+    if isinstance(path, (str, bytes, os.PathLike)):
+        absolute = os.path.abspath(os.fsdecode(path))
+        assert absolute != protected and not absolute.startswith(protected + os.sep), 'target or PATH fixture accessed'
+        return absolute
+    return None
+
+def audit(event, args):
+    if event == 'open':
+        path, _, flags = args
+        path = check_path(path)
+        assert not flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND), 'write attempted'
+        if path is not None and path.startswith(repo + os.sep) and path != manifest:
+            assert path.endswith(('.py', '.pyc')), 'preview read extra checkout data'
+    elif event in {'os.scandir', 'os.listdir'}:
+        check_path(args[0])
+    elif event.startswith(('socket.', 'subprocess.')) or event in {
+        'os.system', 'os.exec', 'os.posix_spawn', 'os.fork', 'os.chdir', 'os.mkdir',
+        'os.remove', 'os.rename', 'os.rmdir', 'os.link', 'os.symlink', 'os.chmod',
+        'os.chown', 'os.utime', 'os.truncate', 'fcntl.lockf', 'fcntl.flock',
+    }:
+        raise AssertionError('unexpected preview operation: ' + event)
+
+sys.addaudithook(audit)
+
+def protect(func):
+    def guarded(path, *args, **kwargs):
+        check_path(path)
+        return func(path, *args, **kwargs)
+    return guarded
+
+def forbid(operation):
+    def forbidden(*args, **kwargs):
+        raise AssertionError('unexpected preview operation: ' + operation)
+    return forbidden
+
+os.stat, os.lstat, os.readlink = map(protect, (os.stat, os.lstat, os.readlink))
+os.access = forbid('os.access')
+shutil.which = forbid('shutil.which')
+pwd.getpwnam = forbid('pwd.getpwnam')
+pwd.getpwuid = forbid('pwd.getpwuid')
+sys.dont_write_bytecode = False
+exec(code, {'__name__': '__main__', '__file__': script})
+"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            protected = root / "targets"
+            home, outside, linked_home = protected / "home", protected / "outside", protected / "linked-home"
+            private = "fixture-private-preview-data"
+            secrets = home / ".config/zsh/secrets.zsh"
+            secrets.parent.mkdir(parents=True)
+            trap = "printf '%s\\n' fixture-private-preview-data > \"$HOME/preview-was-sourced\"\n"
+            secrets.write_text(trap)
+            auth = home / ".pi/agent/auth.json"
+            auth.parent.mkdir(parents=True)
+            auth.write_text(private)
+            outside.mkdir()
+            (outside / "settings.json").write_text(private)
+            (auth.parent / "models.json").symlink_to(outside / "settings.json")
+            (home / ".claude").symlink_to(outside, target_is_directory=True)
+            linked_home.symlink_to(home, target_is_directory=True)
+            sandbox_env = {
+                "PATH": str(protected / "bin"),
+                "PI_CODING_AGENT_DIR": str(outside), "CLAUDE_CONFIG_DIR": str(outside),
+                "OPENROUTER_API_KEY": private, "VAST_API_KEY": private,
+                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure",
+            }
+
+            def run_preview(*args: str, home_in_env: bool = False) -> subprocess.CompletedProcess[str]:
+                env = {**sandbox_env, "HOME": str(home)} if home_in_env else sandbox_env
+                return subprocess.run([
+                    sys.executable, "-I", "-S", "-c", guarded_entrypoint,
+                    str(Path(bootstrap.__file__).resolve()), str(protected), *args,
+                ], env=env, capture_output=True, text=True, timeout=20)
+
+            flags = ("--home", str(linked_home), "--format", "json",
+                     "--components", "pi,claude harlequin,nvim vast-llm kubernetes-azure,pi")
+            result = run_preview("preview", *flags, home_in_env=True)
+            ensure(result.returncode == 0, result.stderr)
+            ensure(not result.stderr, "preview printed unexpected diagnostics")
+            for command in [("preview",), ("--", "preview")]:
+                explicit_home = run_preview(*command, *flags)
+                if command[0] == "--" and not argparse_accepts_separator_before_subcommand():
+                    # Older argparse (Python 3.11, Ubuntu 24.04's 3.12.3) rejects a -- before a subcommand.
+                    ensure(explicit_home.returncode == 2 and not explicit_home.stdout and
+                           "invalid choice: '--'" in explicit_home.stderr,
+                           f"unexpected argparse result on Python {sys.version.split()[0]}: {explicit_home.stderr}")
+                    continue
+                ensure(explicit_home.returncode == 0, explicit_home.stderr)
+                ensure(explicit_home.stdout == result.stdout and not explicit_home.stderr,
+                       f"unset HOME changed the {command!r} preview result")
+                missing_home = run_preview(*command)
+                ensure(missing_home.returncode == 2 and not missing_home.stdout and
+                       "--home is required when HOME is unset" in missing_home.stderr and "Traceback" not in missing_home.stderr,
+                       f"expected a preview usage error with HOME unset: {missing_home.stderr}")
+            ensure(private not in result.stdout and str(outside) not in result.stdout, "preview leaked runtime data")
+            report = json.loads(result.stdout)
+            ensure(report["target_state"] == "not_inspected" and report["home"] == str(linked_home),
+                   "preview inspected or resolved HOME")
+            ensure(report["selection"] == {"components": "explicit", "dependencies": "explicit"},
+                   "flag or environment selection was lost")
+            components = report["components"]
+            ensure(set(components) == {"pi", "claude", "harlequin", "nvim", "vast-llm", "kubernetes-azure"},
+                   "preview did not use the explicit component selection")
+            ensure(components["claude"]["destinations"][0]["path"] == str(linked_home / ".claude"),
+                   "Claude's declared root was not projected lexically")
+            ensure("settings" in components["pi"]["managed_sections"], "Pi's managed categories were lost")
+            dynamic = [item for item in components["vast-llm"]["destinations"] if "PI_CODING_AGENT_DIR" in item["declared"]]
+            ensure(dynamic and all(item["path"] is None for item in dynamic), "preview expanded a runtime path template")
+            harlequin = ("Library/Application Support/harlequin/config.toml" if report["platform"] == "darwin"
+                         else ".config/harlequin/config.toml")
+            ensure([item["path"] for item in components["harlequin"]["destinations"]] == [str(linked_home / harlequin)],
+                   "preview did not filter sync roots for the platform")
+            ensure(components["nvim"]["destinations"][0]["delete"], "preview omitted the declared deletion policy")
+            dependencies = report["dependencies"]
+            ensure(dependencies["kubectl"]["selected"] and dependencies["kubectl"]["pinned_version"],
+                   "preview did not expand the named dependency alias")
+            ensure(not dependencies["uv"]["selected"] and dependencies["azure-cli"]["requires"] == ["uv"],
+                   "preview did not distinguish selected dependencies from prerequisites")
+            ensure({"pi-coding-agent", "claude-code", "worktrunk", "nvm"} <= dependencies.keys(),
+                   "preview omitted harness dependencies or their prerequisites")
+            ensure(secrets.read_text() == trap and auth.read_text() == (outside / "settings.json").read_text() == private,
+                   "preview modified its private fixtures")
+            ensure(not (home / "preview-was-sourced").exists() and not (root / "cache").exists(),
+                   "preview sourced secrets or wrote bytecode")
+
+    def test_preview_defaults_text_and_none_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw) / "missing-home"
+            output = io.StringIO()
+            with patch.dict(os.environ, {"HOME": str(home)}, clear=True), contextlib.redirect_stdout(output), patch.object(
+                bootstrap.BootstrapApp, "__init__", side_effect=AssertionError("preview entered the installer"),
+            ):
+                ensure(bootstrap.main(["preview", "--format", "json"]) == 0, "default preview failed")
+                report = json.loads(output.getvalue())
+                manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[1] / "config/bootstrap.toml")
+                defaults = manifest["defaults"]
+                ensure(report["selection"] == {"components": "platform_default", "dependencies": "platform_default"},
+                       "default selection not identified")
+                ensure(report["home"] == str(home) and set(report["components"]) == set(defaults["components"][report["platform"]]),
+                       "preview did not select manifest defaults")
+                ensure({name for name, config in report["dependencies"].items() if config["selected"]} ==
+                       set(defaults["dependencies"][report["platform"]]), "preview did not select platform dependencies")
+                output.seek(0)
+                output.truncate()
+                with patch.dict(os.environ, {}, clear=True), patch.object(
+                    Path, "home", side_effect=AssertionError("preview looked up the account home"),
+                ):
+                    ensure(bootstrap.main(["preview", "--home", str(home), "--packages", "none", "--dependencies", "none"]) == 0,
+                           "empty preview with explicit HOME failed")
+            text = output.getvalue()
+            ensure(text.count("(none)") == 2 and "not a diff" in text, "text preview omitted empty selections or caveats")
+            ensure(not home.exists(), "preview created a missing HOME")
+
+    def test_directory_plan_inventories_each_root_once(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source, target = root / "source", root / "target"
+            (source / "nested").mkdir(parents=True)
+            target.mkdir()
+            (source / "nested/new").write_text("new", encoding="utf-8")
+            (target / "stale").write_text("stale", encoding="utf-8")
+            walks = 0
+            inventories = 0
+            real_walk, real_rglob = bootstrap_sync.os.walk, Path.rglob
+
+            def counted_walk(path: Path):
+                nonlocal walks
+                walks += 1
+                return real_walk(path)
+
+            def counted_rglob(path: Path, pattern: str):
+                nonlocal inventories
+                if path == target and pattern == "*":
+                    inventories += 1
+                return real_rglob(path, pattern)
+
+            with patch.object(bootstrap_sync.os, "walk", counted_walk), patch.object(Path, "rglob", counted_rglob):
+                plan = bootstrap_sync.plan_directory_sync(source, target, delete=True, exclude=[])
+            ensure(walks == 1, f"source was traversed {walks} times")
+            ensure(inventories == 1, f"target was inventoried {inventories} times")
+            ensure(plan.files == (Path("nested/new"),), "plan lost source file")
+            ensure(plan.removals == (Path("stale"),), "plan lost stale target file")
+
+    def test_apply_plan_preserves_excluded_local_files(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source, target = root / "source", root / "target"
+            source.mkdir()
+            target.mkdir()
+            (source / "managed").write_text("new", encoding="utf-8")
+            (target / "managed").write_text("old", encoding="utf-8")
+            (target / "local").write_text("keep", encoding="utf-8")
+            bootstrap_sync.apply_directory_sync_plan(
+                bootstrap_sync.plan_directory_sync(source, target, delete=True, exclude=["local"])
+            )
+            ensure((target / "managed").read_text(encoding="utf-8") == "new", "managed file was not updated")
+            ensure((target / "local").read_text(encoding="utf-8") == "keep", "excluded local file was removed")
+
+    def test_directory_plan_ignores_and_removes_python_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source, target = root / "source", root / "target"
+            (source / "scripts/__pycache__").mkdir(parents=True)
+            (target / "scripts/__pycache__").mkdir(parents=True)
+            (source / "scripts/tool.py").write_text("print('managed')\n", encoding="utf-8")
+            (source / "scripts/__pycache__/tool.pyc").write_bytes(b"source-cache")
+            (target / "scripts/__pycache__/tool.pyc").write_bytes(b"target-cache")
+            plan = bootstrap_sync.plan_directory_sync(source, target, delete=True, exclude=[])
+            ensure(Path("scripts/tool.py") in plan.files, "managed Python source was omitted")
+            ensure(
+                Path("scripts/__pycache__/tool.pyc") not in plan.files,
+                "Python bytecode was included in the sync plan",
+            )
+            bootstrap_sync.apply_directory_sync_plan(plan)
+            ensure((target / "scripts/tool.py").is_file(), "managed Python source was not synced")
+            ensure(not (target / "scripts/__pycache__").exists(), "stale Python cache survived sync")
+
+    def test_authoritative_deletion_stops_at_exclusion_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source, target = root / "source", root / "target"
+            source.mkdir()
+            target.mkdir()
+            (source / "managed").write_text("desired", encoding="utf-8")
+            (target / "stale-managed").write_text("remove", encoding="utf-8")
+            (target / "runtime").mkdir()
+            (target / "runtime/state").write_text("keep", encoding="utf-8")
+            plan = bootstrap_sync.plan_directory_sync(source, target, delete=True, exclude=["runtime/***"])
+            ensure(Path("stale-managed") in plan.removals, "managed stale path was not authoritatively removed")
+            ensure(Path("runtime/state") not in plan.removals, "excluded runtime state crossed deletion boundary")
+            bootstrap_sync.apply_directory_sync_plan(plan)
+            ensure(not (target / "stale-managed").exists(), "managed stale file remained")
+            ensure((target / "runtime/state").read_text(encoding="utf-8") == "keep", "runtime state was removed")
+
+    def test_dry_run_directory_plan_matches_real_actions(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source, target = root / "source", root / "target"
+            source.mkdir()
+            target.mkdir()
+            (source / "managed").write_text("new", encoding="utf-8")
+            (target / "managed").write_text("old", encoding="utf-8")
+            (target / "stale").write_text("old", encoding="utf-8")
+            plan = bootstrap_sync.plan_directory_sync(source, target, delete=True, exclude=[])
+            dry = BootstrapApp(repo_root=root, home=root / "home", manifest={}, dry_run=True)
+            logged: list[str] = []
+            dry.runner.log = logged.append  # type: ignore[method-assign]
+            dry.sync_directory(source, target, delete=True, exclude=[])
+            expected = [
+                f"Syncing file {target / relative} from {source / relative}" for relative in plan.files
+            ] + [f"Removing unmanaged path {target / relative}" for relative in plan.removals]
+            ensure(logged == expected, "dry-run output diverged from the applied directory plan")
+            bootstrap_sync.apply_directory_sync_plan(plan)
+            ensure((target / "managed").read_text(encoding="utf-8") == "new", "real plan did not apply dry-run update")
+            ensure(not (target / "stale").exists(), "real plan did not apply dry-run deletion")
+
+    def test_repo_backed_root_is_inventoried_once_per_run(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            home, inventory_root = root / "home", root / "inventory"
+            inventory_root.mkdir(parents=True)
+            app = BootstrapApp(repo_root=root / "repo", home=home, manifest={}, dry_run=False)
+            calls = 0
+            real_rglob = Path.rglob
+
+            def counted_rglob(path: Path, pattern: str):
+                nonlocal calls
+                if path.resolve(strict=False) == inventory_root.resolve(strict=False) and pattern == "*":
+                    calls += 1
+                return real_rglob(path, pattern)
+
+            with patch.object(Path, "rglob", counted_rglob):
+                app.materialize_repo_backed_paths_under(inventory_root)
+                app.materialize_repo_backed_paths_under(inventory_root)
+            ensure(calls == 1, f"clean target root was inventoried {calls} times")
+
+    def test_single_file_sync_does_not_inventory_unrelated_siblings(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            repo, home = root / "repo", root / "home"
+            source = repo / "managed"
+            target = home / ".codex/AGENTS.md"
+            source.parent.mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            source.write_text("managed\n", encoding="utf-8")
+            (target.parent / "sessions").mkdir()
+            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
+
+            with patch.object(
+                app,
+                "materialize_repo_backed_paths_under",
+                side_effect=AssertionError("single-file sync inventoried its parent tree"),
+            ):
+                app.sync_file(source, target, backup=False)
+            ensure(target.read_text(encoding="utf-8") == "managed\n", "single-file sync failed")
+
+    def test_dependency_probe_is_cached_until_an_installer_invalidates_it(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            app = BootstrapApp(repo_root=root / "repo", home=root / "home", manifest={}, dry_run=False)
+            checks = 0
+
+            def checked(_config: dict[str, object]) -> bool:
+                nonlocal checks
+                checks += 1
+                return True
+
+            app.dependency_command_check_passes = checked  # type: ignore[method-assign]
+            with patch("shutil.which", return_value="/test/tool"):
+                config = {"detect_commands": ["tool"], "verify_command": ["tool", "--version"]}
+                ensure(app.is_dependency_present("tool", config), "dependency should be detected")
+                ensure(app.is_dependency_present("tool", config), "cached dependency should remain detected")
+                app.invalidate_dependency_probe("tool")
+                ensure(app.is_dependency_present("tool", config), "dependency should be re-probed after invalidation")
+            ensure(checks == 2, f"dependency verification ran {checks} times instead of once per cache epoch")
+
+    def test_dependency_cycle_is_rejected_before_any_installer_runs(self) -> None:
+        manifest = {"dependencies": {"one": {"requires": ["two"]}, "two": {"requires": ["one"]}}}
+        app = BootstrapApp(repo_root=Path("/repo"), home=Path("/home"), manifest=manifest, dry_run=False)
+        app.is_dependency_present = lambda *_args: False  # type: ignore[method-assign]
+        try:
+            app.install_dependency("one")
+        except BootstrapError as error:
+            ensure("cycle" in str(error).lower(), "dependency cycle error was not explicit")
+        else:
+            raise AssertionError("dependency cycle was accepted")
+
+    def test_codex_source_selection_is_cached_per_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            skill = root / "skills/demo"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("---\nname: demo\n---\n", encoding="utf-8")
+            (root / "skills/extra").mkdir()
+            (root / "skills/extra/SKILL.md").write_text("---\nname: extra\n---\n", encoding="utf-8")
+            (root / "skills/selection.toml").write_text(
+                '[skills]\ndemo = ["SKILL.md"]\n\n[optional.extra]\ncomponent = "extra-tool"\nfiles = ["SKILL.md"]\n',
+                encoding="utf-8")
+            calls: list[Path] = []
+            real_collect = codex_source_inventory.collect_skill_sources
+
+            def counted_collect(path: Path) -> dict[str, Path]:
+                calls.append(path)
+                return real_collect(path)
+
+            inventory = codex_source_inventory.CodexSourceInventory(root)
+            with patch.object(codex_source_inventory, "collect_skill_sources", counted_collect):
+                # The source view lists every skill; a home's view only the enabled optional ones.
+                ensure([path.name for path in inventory.selected_skill_dirs()] == ["demo", "extra"], "inventory lost a skill")
+                ensure([path.name for path in inventory.selected_skill_dirs(())] == ["demo"], "a disabled optional skill")
+                ensure([path.name for path in inventory.selected_skill_dirs({"extra"})] == ["demo", "extra"],
+                       "an enabled optional skill was dropped")
+            # One read of the shared skills/ tree, memoized.
+            ensure(calls == [root / "skills"], f"the skills/ tree was collected {len(calls)} times instead of once")
+
+    def test_fingerprint_retirement_moves_only_exact_copies(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            repo, home = root / "repo", root / "home"
+            old, edited = b"former managed\n", b"former managed\n# local edit\n"
+            digest = hashlib.sha256(old).hexdigest()
+            (repo / "config").mkdir(parents=True)
+            (repo / retired_paths.MANIFEST).write_text(json.dumps({"pi": {
+                "~/.pi/agent/prompts/old.md": [hashlib.sha256(b"older\n").hexdigest(), digest],
+                "~/.pi/agent/skills/old": {"SKILL.md": digest},
+                "~/.pi/agent/skills/revised": {"SKILL.md": [hashlib.sha256(b"older\n").hexdigest(), digest]},
+                "~/.pi/agent/skills/extra": {"SKILL.md": digest},
+                "~/.pi/agent/prompts/edited.md": digest,
+                "~/.pi/agent/prompts/link.md": digest,
+                "~/.pi/agent/linked/file.md": digest,
+                "~/.local/bin/absent": digest,
+            }}), encoding="utf-8")
+            agent = home / ".pi/agent"
+            for relative in ("prompts/old.md", "skills/old/SKILL.md", "skills/revised/SKILL.md", "skills/extra/SKILL.md"):
+                (agent / relative).parent.mkdir(parents=True, exist_ok=True)
+                (agent / relative).write_bytes(old)
+            (agent / "skills/extra/local.md").write_text("local addition", encoding="utf-8")
+            (agent / "prompts/edited.md").write_bytes(edited)
+            (agent / "prompts/link.md").symlink_to(agent / "skills/extra/SKILL.md")
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "file.md").write_bytes(old)
+            (agent / "linked").symlink_to(outside, target_is_directory=True)
+
+            journalled = retired_paths.paths(repo, home, "pi")
+            ensure(agent / "linked/file.md" not in journalled, "path behind a symlinked ancestor was journalled")
+            ensure(home / ".local/bin/absent" in journalled and len(journalled) == 7, "retired targets escaped rollback")
+            ensure(retired_paths.split(repo, home, "claude") == ([], []), "retirement leaked across components")
+            exact = [agent / "prompts/old.md", agent / "skills/old", agent / "skills/revised"]
+            for dry_run in (True, False):
+                app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=dry_run)
+                app.retire_fingerprinted_paths("pi")
+                ensure(all(path.exists() for path in exact) == dry_run, f"dry_run={dry_run} retirement mismatch")
+            ensure((app.backup_dir / ".pi/agent/prompts/old.md").read_bytes() == old, "exact file was not backed up")
+            ensure((app.backup_dir / ".pi/agent/skills/old/SKILL.md").read_bytes() == old, "exact tree was not backed up")
+            ensure((app.backup_dir / ".pi/agent/skills/revised/SKILL.md").read_bytes() == old,
+                   "a tree matching one of its listed revisions was not backed up")
+            ensure((agent / "prompts/edited.md").read_bytes() == edited, "modified copy was retired")
+            ensure((agent / "skills/extra/local.md").is_file(), "tree with a local addition was retired")
+            ensure((agent / "prompts/link.md").is_symlink(), "symlinked target was retired")
+            ensure((outside / "file.md").read_bytes() == old, "retirement followed a symlinked ancestor")
+
+    def test_retired_ghostty_and_tmux_files_leave_with_the_zsh_sync(self) -> None:
+        # The removed tmux and ghostty components cannot retire their own files (a removed name is never synced):
+        # the default zsh component does, from the real manifest, for the last managed revision of each file.
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw) / "home"
+            # The marker text changed with the rename: either text is a bootstrap-written marker.
+            marker, renamed = b"ghostty installed by dotfiles bootstrap\n", b"ghostty installed by loomatic bootstrap\n"
+            ghostty = (b"theme = Dracula\nfont-family = CaskaydiaCove Nerd Font Mono\nfont-size = 15\n"
+                       b"adjust-font-baseline = 1\nkeybind = shift+enter=text:\\x0a\n")
+            # The managed ~/.tmux.conf is checked by digest only (too long to inline); an edit keeps it.
+            exact = {
+                "Library/Application Support/com.mitchellh.ghostty/config": ghostty,
+                ".config/ghostty/config": ghostty,
+                ".local/state/dotfiles/ghostty.installed": marker,
+                ".local/state/loomatic/ghostty.installed": renamed,
+            }
+            for relative, content in exact.items():
+                (home / relative).parent.mkdir(parents=True, exist_ok=True)
+                (home / relative).write_bytes(content)
+            ensure(hashlib.sha256(ghostty).hexdigest()
+                   == "5fdb620a46dd11d7af8379b40bbfcfc3b80ae36c90c0c61d1633484725e48933",
+                   "the fixture is not the last managed Ghostty config")
+            edited = b"set -g mouse on\n"
+            (home / ".tmux.conf").write_bytes(edited)
+            listed = {path.relative_to(home).as_posix() for path in retired_paths.paths(repo, home, "zsh")}
+            ensure(listed == {*exact, ".tmux.conf"}, f"zsh retires {sorted(listed)}")
+            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                app.retire_fingerprinted_paths("zsh")
+            for relative, content in exact.items():
+                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
+                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
+            ensure((home / ".tmux.conf").read_bytes() == edited, "an edited ~/.tmux.conf was retired")
+            ensure(f"Preserving modified retired path {home / '.tmux.conf'}" in output.getvalue(),
+                   "the kept ~/.tmux.conf was not reported")
+
+    def test_retired_codex_profile_and_mcp_census_leave_with_the_codex_sync(self) -> None:
+        # The inactive experimental profile and the MCP census are no longer installed: the codex component
+        # retires an exact copy of their last managed revision and keeps (and reports) an edited one.
+        repo = Path(__file__).resolve().parents[1]
+        ensure(not (repo / "codex/.codex/experimental.config.toml").exists()
+               and not (repo / "codex/.codex/mcp-selection.toml").exists(), "a retired Codex source is still shipped")
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw) / "home"
+            codex = home / ".codex"
+            codex.mkdir(parents=True)
+            profile = (b"# Inactive historical depth-2 compatibility profile. It inherits native\n"
+                       b"# multi_agent=false/multi_agent_v2=false; this metadata does not enable delegation.\n"
+                       b"# All useful delegation uses root sessions through Herdr.\n\n[agents]\nmax_depth = 2\n")
+            ensure(hashlib.sha256(profile).hexdigest()
+                   == "b2dad9c526321fea6e7c1976bc92e02cf59dfd3b0e29e998a16f2c49738e925f",
+                   "the fixture is not the last managed experimental profile")
+            (codex / "experimental.config.toml").write_bytes(profile)
+            edited = b"# Codex MCP Census\n\nmy notes\n"
+            (codex / "mcp-census.md").write_bytes(edited)
+            listed = {path.relative_to(home).as_posix() for path in retired_paths.paths(repo, home, "codex")}
+            ensure(listed == {".codex/experimental.config.toml", ".codex/mcp-census.json", ".codex/mcp-census.md"},
+                   f"codex retires {sorted(listed)}")
+            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                app.retire_fingerprinted_paths("codex")
+            ensure(not (codex / "experimental.config.toml").exists(), "the exact profile was not retired")
+            ensure((app.backup_dir / ".codex/experimental.config.toml").read_bytes() == profile,
+                   "the retired profile was not backed up")
+            ensure((codex / "mcp-census.md").read_bytes() == edited, "an edited census was retired")
+            ensure(f"Preserving modified retired path {codex / 'mcp-census.md'}" in output.getvalue(),
+                   "the kept census was not reported")
+
+    def test_conditional_rollback_restores_own_writes_and_keeps_concurrent_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()  # macOS temp dirs sit behind the /var link, which fingerprints refuse
+            own, other, linked = home / "own.json", home / "other.json", home / "linked.json"
+            for path in (own, other):
+                path.write_text("before", encoding="utf-8")
+            linked.symlink_to(own)
+            journal = bootstrap.ConfigurationJournal(home, [own, other, linked], conditional_paths=[own, other, linked])
+            journal.begin()
+            for path in (own, other):
+                path.write_text("ours", encoding="utf-8")
+                journal.note_write(path, b"ours", path.stat().st_mode & 0o777)
+            journal.note_write(linked, b"ours", 0o644)
+            other.write_text("theirs", encoding="utf-8")  # a concurrent writer after ours
+            journal.rollback()
+            ensure(own.read_text(encoding="utf-8") == "before", "own write was not rolled back")
+            ensure(other.read_text(encoding="utf-8") == "theirs", "rollback overwrote a concurrent change")
+            ensure(linked.is_symlink(), "a linked path was restored over instead of preserved")
+            ensure(not list(home.glob(".bootstrap-config-journal-*")), "journal directory left behind")
+
+
+if __name__ == "__main__":
+    unittest.main()

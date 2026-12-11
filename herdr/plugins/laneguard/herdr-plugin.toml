@@ -1,0 +1,26 @@
+id = "loomatic.laneguard"
+name = "Lane guard"
+version = "1.4.0"
+min_herdr_version = "0.9.5"
+description = "Notifies when a herdr-lane lane (started here or from another machine) is blocked, or has a fresh result, and no herdr-lane wait is armed on it; when a coordinator pane stops (idle or done) while lanes it started need a wait and none is armed; when a coordinator pane goes away with open lanes; and when a herdr-service pane goes away without herdr-service stop"
+platforms = ["macos", "linux"]
+
+# Every command runs the script on the Python the Loomatic bootstrap recorded, python3 on PATH only until one is
+# recorded (on one older than 3.11 the script stops with one line naming the fix).
+
+# Fires on every agent state change; only a lane with no armed wait that is `blocked`, or settled
+# with a fresh RESULT: line, notifies, and a coordinator pane that turns idle or done while lanes it
+# started need a wait nobody armed (once per idle spell, after a short re-check).
+[[events]]
+on = "pane.agent_status_changed"
+command = ["/bin/sh", "-c", "py=\"$HOME/.local/lib/loomatic/python3\"; [ -f \"$py\" ] && [ -x \"$py\" ] || py=python3; exec \"$py\" \"$HERDR_PLUGIN_ROOT/laneguard.py\""]
+
+# A herdr-service pane that exits or closes without `herdr-service stop` (closed by hand, its shell ended),
+# or a coordinator pane with open lanes.
+[[events]]
+on = "pane.exited"
+command = ["/bin/sh", "-c", "py=\"$HOME/.local/lib/loomatic/python3\"; [ -f \"$py\" ] && [ -x \"$py\" ] || py=python3; exec \"$py\" \"$HERDR_PLUGIN_ROOT/laneguard.py\""]
+
+[[events]]
+on = "pane.closed"
+command = ["/bin/sh", "-c", "py=\"$HOME/.local/lib/loomatic/python3\"; [ -f \"$py\" ] && [ -x \"$py\" ] || py=python3; exec \"$py\" \"$HERDR_PLUGIN_ROOT/laneguard.py\""]

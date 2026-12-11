@@ -1,0 +1,89 @@
+{
+  "default": "qwen3.8-27b-swift-a100",
+  "profiles": {
+    "qwen3.8-27b-swift-a100": {
+      "model": "swift-1.5-uncensored-nvfp4",
+      "gpu": "A100",
+      "max_len": 131072,
+      "vllm_args": [
+        "--language-model-only",
+        "--reasoning-parser",
+        "qwen3",
+        "--enable-auto-tool-choice",
+        "--tool-call-parser",
+        "qwen3_coder",
+        "--speculative-config",
+        "{\"method\":\"mtp\",\"num_speculative_tokens\":3}",
+        "--max-num-seqs",
+        "16"
+      ],
+      "pi": {
+        "name": "Qwen3.8 27B Swift 1.5 Uncensored (NVFP4 weights, Marlin, MTP) (Colab A100)"
+      }
+    },
+    "qwen3.8-27b-swift-a100-262k": {
+      "model": "swift-1.5-uncensored-nvfp4",
+      "gpu": "A100",
+      "max_len": 262144,
+      "vllm_args": [
+        "--language-model-only",
+        "--reasoning-parser",
+        "qwen3",
+        "--enable-auto-tool-choice",
+        "--tool-call-parser",
+        "qwen3_coder",
+        "--kv-cache-dtype",
+        "fp8",
+        "--speculative-config",
+        "{\"method\":\"mtp\",\"num_speculative_tokens\":3}",
+        "--max-num-seqs",
+        "16"
+      ],
+      "pi": {
+        "name": "Qwen3.8 27B Swift 1.5 Uncensored 262k (FP8 KV, MTP) (Colab A100)"
+      }
+    },
+    "qwen3.8-27b-swift": {
+      "model": "swift-1.5-uncensored-nvfp4",
+      "gpu": "G4",
+      "max_len": 262144,
+      "vllm_args": [
+        "--language-model-only",
+        "--reasoning-parser",
+        "qwen3",
+        "--enable-auto-tool-choice",
+        "--tool-call-parser",
+        "qwen3_coder",
+        "--kv-cache-dtype",
+        "fp8",
+        "--speculative-config",
+        "{\"method\":\"mtp\",\"num_speculative_tokens\":3}",
+        "--max-num-seqs",
+        "64"
+      ],
+      "pi": {
+        "name": "Qwen3.8 27B Swift 1.5 Uncensored (NVFP4+FP8, MTP) (Colab G4)"
+      }
+    },
+    "test-t4": {
+      "model": "qwen3-4b",
+      "gpu": "T4",
+      "max_len": 32768,
+      "share": false,
+      "vllm_args": [
+        "--dtype",
+        "half",
+        "--reasoning-parser",
+        "qwen3",
+        "--enable-auto-tool-choice",
+        "--tool-call-parser",
+        "hermes",
+        "--max-num-seqs",
+        "8"
+      ],
+      "pi": {
+        "name": "Qwen3 4B (pipeline test, FP16) (Colab T4)"
+      }
+    }
+  }
+}

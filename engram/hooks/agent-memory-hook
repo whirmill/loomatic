@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Engram recall and compaction checkpoints for Claude Code, Codex and Antigravity hooks.
+
+SessionStart injects the memory protocol plus a bounded recall (the branch
+checkpoint by reference, with an excerpt only on a resume) as
+additionalContext. PostCompact (Claude Code) saves compact_summary as the
+branch checkpoint. Antigravity (argument `antigravity`) registers the hook for
+SessionStart only, sends no event name or cwd (workspacePaths instead), takes
+the context as an injected system message and expects a JSON object on every
+exit. Silent outside Git, before install, when memory is disabled or on any
+failure: a memory problem never blocks the session.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+CLI = Path.home() / ".local/share/agent-memory/engram_memory.py"
+TIMEOUT = 20
+SOURCES = ("startup", "resume", "clear", "compact", "fork")
+
+# The obligations only; the skill holds the rules and the contract says memory is never authority.
+PROTOCOL = """Engram project memory is active here (rules: skill `engram-memory`).
+- Before investigating an area, incident or past decision, run `agent-memory search "<terms>"`.
+- Once durable knowledge is established (a decision and its rationale, a root cause, a non-obvious discovery, a convention), save it to project scope without being asked.
+- Verify the paths, commands and state a note names before relying on it."""
+
+
+def cli(args: list[str], cwd: str | None, stdin: str = "") -> dict | None:
+    result = subprocess.run([sys.executable, str(CLI), *args], cwd=cwd, input=stdin.encode(),
+                            capture_output=True, timeout=TIMEOUT, check=False)
+    if result.returncode != 0:
+        return None
+    try:
+        value = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def handle(harness: str, payload: object) -> dict | None:
+    """The hook's JSON reply, or None for silence."""
+    if not isinstance(payload, dict) or not CLI.is_file():
+        return None
+    if harness == "antigravity":
+        event = "SessionStart"
+        workspaces = payload.get("workspacePaths")
+        first = workspaces[0] if isinstance(workspaces, list) and workspaces else None
+        cwd = first if isinstance(first, str) else None
+    else:
+        event = payload.get("hook_event_name")
+        cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    if event == "SessionStart":
+        # Claude Code and Codex name the start (startup, resume, clear, compact, fork);
+        # Antigravity does not, so it gets a fresh start's recall.
+        source = payload.get("source")
+        recall = cli(["recall", "--source", source if source in SOURCES else "startup"], cwd)
+        if not recall or not recall.get("enabled"):
+            return None
+        text = str(recall.get("text") or "").strip() or "No notes saved yet for this repository."
+        context = f"{PROTOCOL}\n\n{text}"
+        if harness == "antigravity":
+            return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
+        return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
+    if event == "PostCompact":
+        summary = str(payload.get("compact_summary") or "").strip()
+        if summary:
+            cli(["checkpoint"], cwd, summary)
+    return None
+
+
+def main() -> int:
+    harness = sys.argv[1] if len(sys.argv) > 1 else "claude"
+    try:
+        payload = json.load(sys.stdin)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        payload = None
+    try:
+        reply = handle(harness, payload)
+    except (OSError, subprocess.TimeoutExpired):
+        reply = None
+    if reply is None and harness == "antigravity":
+        reply = {}
+    if reply is not None:
+        print(json.dumps(reply))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

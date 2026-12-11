@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from loomatic_paths import STATE
+
+NON_PACKAGE = {
+    "archive-release",
+    "download-file",
+    "download-binary",
+    "gh-release",
+    "nvm-install-script",
+    "az-extension",
+}
+FLOATING_URL_MARKERS = ("/latest/", "/main/", "/master/", "/HEAD/")
+MANAGED_METHODS = {"archive-release", "uv-tool", "npm-global"}
+# A dependency limited to some platforms (`platforms`) names these bootstrap platform keys.
+PLATFORMS = {"darwin", "linux"}
+
+
+def _is_digest(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value.lower())
+
+
+def _is_commit(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 40 and all(char in "0123456789abcdef" for char in value.lower())
+
+
+def _installer_urls(installer: dict[str, Any]) -> list[str]:
+    values: list[str] = []
+    url = installer.get("url")
+    if isinstance(url, str):
+        values.append(url)
+    urls = installer.get("urls", {})
+    if isinstance(urls, dict):
+        values.extend(value for value in urls.values() if isinstance(value, str))
+    return values
+
+
+def installed_marker(name: str) -> str:
+    """The opt-in marker of component name: a state file the bootstrap writes when it installs the component.
+    Never one of its targets: a tool can write its own config (glow on first launch), which would opt a home in."""
+    return f"~/{STATE}/{name}.installed"
+
+
+def validate_manifest(manifest: dict[str, Any]) -> list[str]:
+    issues: list[str] = []
+    dependencies = manifest.get("dependencies", {})
+    for name, config in dependencies.items():
+        if "depends_on" in config:
+            issues.append(f"dependencies.{name}.depends_on is unsupported; use requires")
+        requirements = config.get("requires", [])
+        if not isinstance(requirements, list) or any(not isinstance(item, str) for item in requirements):
+            issues.append(f"dependencies.{name}.requires must be a list of dependency names")
+            requirements = []
+        for requirement in requirements:
+            if requirement not in dependencies:
+                issues.append(f"dependencies.{name}.requires references unknown dependency {requirement}")
+        # minimum_version is a floor; pinned_version is exact (older and newer are wrong).
+        if config.get("minimum_version") and config.get("pinned_version"):
+            issues.append(f"dependencies.{name} must define minimum_version or pinned_version, not both")
+        bound = "pinned_version" if config.get("pinned_version") else "minimum_version"
+        version_fields = ("version_command", "version_regex", bound)
+        configured_version_fields = [field for field in version_fields if config.get(field)]
+        if configured_version_fields and len(configured_version_fields) != len(version_fields):
+            issues.append(f"dependencies.{name} must define version_command, version_regex, and minimum_version or pinned_version together")
+        if len(configured_version_fields) == len(version_fields):
+            try:
+                pattern = re.compile(str(config["version_regex"]))
+                if pattern.groups < 1:
+                    issues.append(f"dependencies.{name}.version_regex must capture the numeric version")
+            except re.error:
+                issues.append(f"dependencies.{name}.version_regex is invalid")
+            version = str(config[bound])
+            # A pin may name a pre-release exactly (az extensions ship 1.0.0b3); a minimum stays numeric.
+            pre_release = bound == "pinned_version" and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+[ab][0-9]+", version)
+            if not pre_release and (not version.split(".") or any(not part.isdigit() for part in version.split("."))):
+                issues.append(f"dependencies.{name}.{bound} must be dotted numeric")
+        if config.get("pinned_version"):
+            for installer_name, installer in config.get("installers", {}).items():
+                package = str(installer.get("package", ""))
+                versions = [installer["version"]] if "version" in installer else []
+                if installer.get("method") == "npm-global":
+                    versions.append(package.rpartition("@")[2])
+                    # A pin must resolve the same transitive set on every machine (npm --before).
+                    if config.get("managed_only") and not installer.get("before"):
+                        issues.append(f"dependencies.{name}.installers.{installer_name} must set before for a managed npm pin")
+                if installer.get("method") == "uv-tool":
+                    versions.append(package.partition("==")[2])
+                    # A pin must resolve the same transitive set on every machine.
+                    if not installer.get("exclude_newer"):
+                        issues.append(f"dependencies.{name}.installers.{installer_name} must set exclude_newer for a pinned uv tool")
+                if installer.get("method") in ("package", "brew-cask") or not versions:
+                    issues.append(f"dependencies.{name}.installers.{installer_name} must install the pinned version")
+                for version in versions:
+                    if str(version) != str(config["pinned_version"]):
+                        issues.append(f"dependencies.{name}.installers.{installer_name} installs {version}, not pinned {config['pinned_version']}")
+                # A vendor that addresses its release artifacts by commit (Rex) names that commit instead: the
+                # pin is the version, release_commit the build it is, and every URL must name one of them.
+                commit = installer.get("release_commit")
+                if commit is not None and not _is_commit(commit):
+                    issues.append(f"dependencies.{name}.installers.{installer_name}.release_commit must be a 40-hex commit")
+                for url in [installer.get("url"), *installer.get("urls", {}).values()]:
+                    if url and f"{config['pinned_version']}" not in str(url) and not (
+                            _is_commit(commit) and f"/{commit}/" in str(url)):
+                        issues.append(f"dependencies.{name}.installers.{installer_name} URL is not version-exact: {url}")
+
+        if config.get("managed_only"):
+            # Only the bootstrap-managed copy behind ~/.local/bin satisfies the pin.
+            installers = config.get("installers", {})
+            if not config.get("pinned_version"):
+                issues.append(f"dependencies.{name}.managed_only requires pinned_version")
+            if set(installers) != {"default"} or installers["default"].get("method") not in MANAGED_METHODS:
+                issues.append(f"dependencies.{name}.managed_only requires one default archive-release, uv-tool or npm-global installer")
+            elif installers["default"].get("method") == "npm-global" and (
+                    "packages" in installers["default"] or not installers["default"].get("package")):
+                # The managed root is ~/.local/lib/node_modules/<package>: exactly one package.
+                issues.append(f"dependencies.{name}.managed_only npm-global installs exactly one package")
+
+        fallback = config.get("fallback_installer")
+        fallback_names = fallback.values() if isinstance(fallback, dict) else ([fallback] if fallback else [])
+        for fallback_name in fallback_names:
+            if fallback_name not in config.get("installers", {}):
+                issues.append(f"dependencies.{name}.fallback_installer references missing installer {fallback_name}")
+
+        platforms = config.get("platforms")
+        if platforms is not None and (not isinstance(platforms, list) or not platforms
+                                      or any(item not in PLATFORMS for item in platforms)):
+            issues.append(f"dependencies.{name}.platforms must be a non-empty list of {', '.join(sorted(PLATFORMS))}")
+
+        node_version = config.get("node_version")
+        if node_version is not None and (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(node_version))
+                                         or name != "pi-coding-agent"):
+            # The Pi shim runs ~/.nvm/versions/node/v<node_version>/bin/node, the same on every machine.
+            issues.append(f"dependencies.{name}.node_version must be an exact Node version, and only Pi has one")
+
+        for installer_name, installer in config.get("installers", {}).items():
+            before = installer.get("before")
+            if before is not None and (installer.get("method") != "npm-global" or not re.fullmatch(
+                    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", str(before))):
+                issues.append(f"dependencies.{name}.installers.{installer_name}.before must be a UTC timestamp like "
+                              "2026-11-21T00:00:00Z on an npm-global installer")
+            if installer.get("method") == "uv-tool":
+                prefix = f"dependencies.{name}.installers.{installer_name}"
+                if not re.fullmatch(r"[a-zA-Z0-9_.-]+==[0-9]+(?:\.[0-9]+)+", str(installer.get("package", ""))):
+                    issues.append(f"{prefix}.package requires an exact numeric pin")
+                if not re.fullmatch(r"[0-9]+\.[0-9]+", str(installer.get("python", ""))):
+                    issues.append(f"{prefix}.python requires a major.minor version")
+                if "uv" not in requirements:
+                    issues.append(f"dependencies.{name}.requires must include uv")
+                exclude_newer = installer.get("exclude_newer")
+                if exclude_newer is not None and not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", str(exclude_newer)):
+                    issues.append(f"{prefix}.exclude_newer must be a UTC timestamp like 2026-09-02T00:00:00Z")
+            if installer.get("method") == "brew-cask" and not isinstance(installer.get("adopt", False), bool):
+                issues.append(f"dependencies.{name}.installers.{installer_name}.adopt must be true or false")
+            without_homebrew = installer.get("without_homebrew")
+            if without_homebrew is not None and (installer.get("method") != "brew-cask"
+                                                 or not isinstance(without_homebrew, str) or not without_homebrew.strip()):
+                # The hint a Mac without Homebrew logs instead of failing: how to install the app by hand.
+                issues.append(f"dependencies.{name}.installers.{installer_name}.without_homebrew must be a non-empty "
+                              "hint on a brew-cask installer")
+            if installer.get("method") == "herdr-core-release" and not str(
+                    installer.get("manifest_url", "")).startswith("https://"):
+                # The manifest gives each build's SHA-256: it is only as trustworthy as the https origin serving it.
+                issues.append(f"dependencies.{name}.installers.{installer_name}.manifest_url must be an https URL")
+            if installer.get("method") not in NON_PACKAGE:
+                continue
+            prefix = f"dependencies.{name}.installers.{installer_name}"
+            urls = _installer_urls(installer)
+            if not urls:
+                issues.append(f"{prefix}.url or urls missing")
+                continue
+            if any(marker in url for marker in FLOATING_URL_MARKERS for url in urls):
+                issues.append(f"{prefix} uses a floating download URL")
+            if installer.get("method") in {"download-file", "nvm-install-script"} and not _is_commit(installer.get("revision")):
+                issues.append(f"{prefix}.revision must be an immutable commit SHA")
+            digest = installer.get("sha256")
+            if isinstance(digest, str):
+                if len(urls) != 1 or not _is_digest(digest):
+                    issues.append(f"{prefix}.sha256 must be a SHA-256 digest for its single URL")
+                continue
+            if not isinstance(digest, dict):
+                issues.append(f"{prefix}.sha256 missing")
+                continue
+            for url in urls:
+                if not _is_digest(digest.get(url)):
+                    issues.append(f"{prefix}.sha256 missing or invalid for {url}")
+    default_lists = manifest.get("defaults", {}).get("components", {}).values()
+    defaults = {item for names in default_lists for item in names}
+    for name, component in manifest.get("components", {}).items():
+        # install --changed-since picks an opt-in component only where its marker shows it installed.
+        marker = component.get("installed_marker")
+        if (default_lists and name not in defaults and component.get("kind") != "dependencies"
+                and marker is None):
+            issues.append(f"components.{name}.installed_marker missing: an opt-in component that syncs files needs one")
+        elif marker is not None and marker != installed_marker(name):
+            # Only the bootstrap writes this state file, never a config the tool creates itself on first launch.
+            issues.append(f"components.{name}.installed_marker must be {installed_marker(name)}, "
+                          "a state file only the bootstrap writes")
+    for name, component in manifest.get("components", {}).items():
+        # The npm --before cutoff for the lockfiles of local Pi packages (npm ci in install_pi_extensions).
+        npm_before = component.get("npm_before")
+        if npm_before is not None and (component.get("kind") != "sync_pi" or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", str(npm_before))):
+            issues.append(f"components.{name}.npm_before must be a UTC timestamp like 2026-11-03T00:00:00Z "
+                          "on the sync_pi component")
+    for name, component in manifest.get("components", {}).items():
+        wanted = component.get("dependencies")
+        if wanted is None and component.get("kind") != "dependencies":
+            continue
+        if not isinstance(wanted, list) or not wanted or any(not isinstance(item, str) for item in wanted):
+            issues.append(f"components.{name}.dependencies must be a non-empty list of dependency names")
+            continue
+        for item in wanted:
+            if item not in dependencies:
+                issues.append(f"components.{name}.dependencies references unknown dependency {item}")
+    visited: set[str] = set()
+    visiting: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in visiting:
+            issues.append(f"dependencies.{name}.requires forms a cycle")
+            return
+        if name in visited:
+            return
+        visiting.add(name)
+        requirements = dependencies[name].get("requires", [])
+        if isinstance(requirements, list):
+            for requirement in requirements:
+                if isinstance(requirement, str) and requirement in dependencies:
+                    visit(requirement)
+        visiting.remove(name)
+        visited.add(name)
+
+    for name in dependencies:
+        visit(name)
+    return issues

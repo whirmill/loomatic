@@ -1,0 +1,94 @@
+# macOS bootstrap runbook
+
+macOS uses the same entry point as Linux. Homebrew covers general dependency
+installation; the AI harnesses and herdr use the same pinned official artifacts
+as Linux ([Pinned harnesses](#pinned-harnesses)).
+
+## What the script does
+
+1. Selects the Darwin defaults: `zsh`, `rex`, `nvim`, `git`, `ssh`,
+   `herdr`, `mux`, the AI harnesses (`codex`, `pi`, `claude`, `antigravity`) and their shared pieces
+   (`orchestration`, `engram-memory`, `worktrunk`). Rex is the terminal; the
+   former Ghostty config and tmux profile are retired
+   ([Retired: Ghostty and the tmux profile](bootstrap.md#retired-ghostty-and-the-tmux-profile)).
+2. Installs missing dependencies through Homebrew, including Neovim `0.12+`,
+   tree-sitter CLI `0.26.1+`, `gh`, language servers and the `agent-shell`
+   tools. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
+   official artifacts, not Homebrew; global npm packages (Pi) go to `~/.local`
+   with `--prefix` when npm's global prefix is Homebrew's, so they never write
+   into brew-owned paths such as a `pi-coding-agent` formula's
+   `/opt/homebrew/bin/pi`. Treesitter parser builds also need Apple Command
+   Line Tools (`xcode-select --install`).
+3. Installs `nvm` into `~/.nvm` with the upstream installer and
+   `PROFILE=/dev/null`, so shell startup stays repo-managed.
+4. Syncs managed files as real files, backing up conflicts into
+   `~/.local/state/loomatic/backups/<YYYYmmdd-HHMMSS>/` (the 10 most recent
+   runs are kept).
+5. Keeps auth, sessions, logs, caches, shell secrets, SSH keys, Git identity,
+   approvals and local overlays machine-local.
+
+## Pinned harnesses
+
+The AI harnesses, herdr and Worktrunk are exact pins from their official artifacts (Pi: its npm
+package), the same as on Linux; Homebrew copies (casks and formulae such as `herdr` and `pi-coding-agent`) stay installed and
+shadowed. Versions, the managed paths and the self-updater settings:
+[pinned harnesses](bootstrap.md#pinned-harnesses).
+
+## Kubernetes on Azure (opt-in)
+
+The `kubernetes-azure` component installs the AKS toolchain from its official darwin-arm64/x64
+artifacts at the same pins as Linux; Homebrew's `kubernetes-cli`, `helm` and `azure-cli` (and Docker
+Desktop's kubectl) stay installed and shadowed. Pins, install and check commands:
+[Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
+
+## Fresh machine
+
+```sh
+cd ~/Sources/loomatic
+python3 ./scripts/bootstrap.py                                     # interactive
+python3 ./scripts/bootstrap.py install --yes                       # non-interactive
+python3 ./scripts/bootstrap.py install --yes --skip-dependency-install   # files only
+```
+
+Neovim only:
+
+```sh
+python3 scripts/bootstrap.py deps install --dependencies nvim --yes
+python3 scripts/bootstrap.py install --yes --components nvim --dependencies none
+python3 scripts/bootstrap.py doctor --components nvim --dependencies nvim
+python3 scripts/setup_nvim.py
+```
+
+`setup_nvim.py` works in temporary HOME/XDG directories; pass `--live` only after
+it succeeds there.
+
+## After bootstrap
+
+- Fill in `~/.config/zsh/secrets.zsh` (mode 0600), `~/.gitconfig.local` and
+  `~/.ssh/config.local`; `~/.codex/config.local.toml` only for rare overrides.
+- Set up commit signing and the GitHub auth key: [GitHub keys](github-keys.md).
+- Log in to each harness yourself: [Pi](pi-harness.md),
+  [Claude Code](claude-code.md), [Codex](codex.md),
+  [Antigravity](antigravity.md) (`agy`). Run `agent-memory install` once for
+  the Engram core.
+- Herdr's agent integrations (native conversation restore) are installed by
+  the `herdr` component for each harness already set up in the home; after a
+  harness's first login, rerun the install to add its integration
+  ([Herdr](herdr.md)).
+
+## Validation
+
+CI runs the hermetic gate on GitHub-hosted runners; run the workstation gate, with the
+installed-runtime checks, on the machine you bootstrapped:
+
+```sh
+python3 scripts/check_all.py
+python3 scripts/check_all.py --changed --runtime-only   # the installed-runtime checks a change calls for
+```
+
+`check_all.py` runs source validators, hermetic tests and a bootstrap dry-run in a
+temporary home. `--changed` adds the installed-runtime checks (Pi, Claude Code,
+Worktrunk, Antigravity, Herdr, Rex), which run offline against what this machine
+has installed; the full list, to run one by hand, is in
+[validation](bootstrap.md#validation).
+Focused checks per area are listed in the harness runbooks.

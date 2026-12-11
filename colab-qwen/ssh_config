@@ -1,0 +1,14 @@
+# Isolated Colab SSH transport; never included in ~/.ssh/config.
+Host *
+  User root
+  IdentityFile "%d/.local/state/colab-qwen/ssh/id_ed25519"
+  IdentitiesOnly yes
+  ProxyCommand exec "$HOME/.local/share/colab-qwen/lib/proxy.sh" %n
+  StrictHostKeyChecking no
+  UserKnownHostsFile /dev/null
+  LogLevel ERROR
+  ControlMaster auto
+  # Keep room for OpenSSH's temporary suffix within macOS's 104-byte socket limit.
+  ControlPath "%d/.local/state/colab-qwen/ssh/cm-%n"
+  ControlPersist 15m
+  ServerAliveInterval 30

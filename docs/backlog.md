@@ -1,0 +1,43 @@
+# Backlog: initiatives to evaluate
+
+Ideas with evidence, not decisions. Pick one up as a normal issue and PR when it
+becomes worth it. The deferred Codex storage move has its own note:
+[codex-storage-portability-todo.md](codex-storage-portability-todo.md).
+
+## Worktree dependencies for worktrees made by hand
+
+`wt-hydrate` (worktrunk component, `~/.local/bin`) already hydrates a worktree
+explicitly: it copies the gitignored files a source worktree's
+`.worktreeinclude` selects (`wt step copy-ignored --require-include`, never
+secrets or virtual environments), then runs the locked install of the lockfiles
+at the worktree root (`pnpm install --frozen-lockfile`, `npm ci`, `yarn install
+--immutable`, `uv sync --locked`), in one heavy slot. `lane start --wt-branch`
+makes the worktree with `wt switch --no-hooks` and never hydrates it, since many
+lanes starting at once would all install at once: the lane runs `lane-heavy
+wt-hydrate` when its task needs the dependencies
+([orchestration](orchestration.md#hydrating-a-worktrees-dependencies)).
+
+Left to evaluate: a user-level `pre-start` or `post-start` hook in the managed
+`~/.config/worktrunk/config.toml` that runs `wt-hydrate` for worktrees created by
+hand or by Codex Desktop, which start without dependencies (about half of one pnpm
+project's worktrees had no `node_modules`, so its husky `pre-push` failed until an
+install ran), scoped to every repository or to `[projects."github.com/<owner>/<repo>"]`
+entries.
+
+## Re-measuring harness context
+
+The 2026-10-24 measurement of what each harness loads per session is applied:
+Pi's web tools load on request (`pi/.pi/agent/web-search.json`), Claude Code's
+claude.ai skills are user-invocable only and its connectors off per launch
+([lean context](claude-code.md#lean-context)), Codex runs with plugins and apps
+off (`features.plugins = false`, `features.apps = false`,
+[Codex](codex.md)), the four root contracts are rendered from `contracts/`
+under 6,400 bytes each (`BUDGET` in `scripts/test_root_contracts.py`), and the
+skill descriptions every session loads have a budget per harness in
+`scripts/test_skill_sizes.py`. Hooks are cheap (Worktrunk and Herdr hooks about
+50 ms per event; the Engram recall about 200 ms once per session, about 4 KB).
+
+To re-measure, compare instruction file sizes, the description sums
+(`python3 scripts/test_skill_sizes.py --report`), Pi extension tool definitions
+(loaded through the Pi SDK as `scripts/check_pi_runtime.mjs` does) and
+`codex plugin list`.

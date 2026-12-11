@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Type-check the lane state machines with basedpyright.
+
+The lane engine's closed sets of states are enums (mux/lib/mux_lane/kinds.py: Outcome, Submitted,
+Delivery), and the functions that branch on them are exhaustive `match` statements ending in
+`assert_never`. This gate runs basedpyright (standard mode, Python 3.11, reportMatchNotExhaustive as an
+error) over the modules that hold and branch on them (MODULES) and fails on any diagnostic.
+
+It proves its own reach on every run: a probe module beside them branches on each enum with one member
+left out, and the check fails unless basedpyright reports exactly those probes (one per enum) and nothing
+else. basedpyright comes from the default lsp-python dependency (config/bootstrap.toml, npm); the gate
+names the pinned version and, as the bootstrap keeps an installed copy of any version, runs the one it finds,
+saying so when it differs from the pin. Without basedpyright on PATH it skips with one SKIP line (exit 0).
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LIB = ROOT / "mux/lib"
+# The modules that define the enums or branch on them exhaustively.
+MODULES = ("mux_lane/kinds.py", "mux_lane/engine.py", "mux_lane/waiting.py", "mux_lane/ledger.py")
+PROBE = '''from __future__ import annotations
+
+from typing import assert_never
+
+from mux_lane.kinds import Delivery, Outcome, Submitted
+
+
+def outcome(kind: Outcome) -> int:
+    match kind:
+        case (Outcome.RESULT | Outcome.CHECKPOINT | Outcome.BLOCKED | Outcome.GONE | Outcome.FAILED
+              | Outcome.SETTLED | Outcome.QUIET | Outcome.IDLE_ON_JOB | Outcome.IDLE | Outcome.WORKING):
+            return 1
+        case _:
+            assert_never(kind)  # probe: Outcome.ERROR is not handled
+
+
+def submitted(value: Submitted) -> int:
+    match value:
+        case Submitted.WORKING | Submitted.BLOCKED | Submitted.EXITED:
+            return 1
+        case _:
+            assert_never(value)  # probe: Submitted.UNCONFIRMED is not handled
+
+
+def delivery(state: Delivery) -> int:
+    match state:
+        case Delivery.NONE | Delivery.PREDATES_ACK | Delivery.UNACKED:
+            return 1
+        case _:
+            assert_never(state)  # probe: Delivery.ACKED is not handled
+'''
+PROBE_NAME = "lane_types_probe.py"
+
+
+def pinned() -> str:
+    """The basedpyright version config/bootstrap.toml pins (the lsp-python dependency)."""
+    manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+    package = manifest["dependencies"]["lsp-python"]["installers"]["default"]["package"]
+    return package.rpartition("@")[2]
+
+
+def run(basedpyright: str, probe_dir: Path) -> list[dict]:
+    """basedpyright's diagnostics over MODULES and the probe, from its JSON report."""
+    files = [str(LIB / module) for module in MODULES] + [str(probe_dir / PROBE_NAME)]
+    config = {"typeCheckingMode": "standard", "pythonVersion": "3.11", "reportMatchNotExhaustive": "error",
+              "extraPaths": [str(LIB)], "include": files}
+    (probe_dir / "pyrightconfig.json").write_text(json.dumps(config))
+    # English messages whatever the locale (basedpyright localizes them).
+    env = {**os.environ, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+    result = subprocess.run([basedpyright, "-p", str(probe_dir / "pyrightconfig.json"), "--outputjson"],
+                            capture_output=True, text=True, timeout=600, cwd=probe_dir, env=env)
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        raise SystemExit(f"[check_lane_types] basedpyright gave no JSON report (exit {result.returncode}): "
+                         f"{(result.stderr or result.stdout).strip()[-500:]}") from None
+    if report.get("summary", {}).get("filesAnalyzed", 0) < len(files):
+        raise SystemExit(f"[check_lane_types] basedpyright analyzed {report.get('summary', {}).get('filesAnalyzed')} "
+                         f"of {len(files)} files")
+    return list(report.get("generalDiagnostics") or [])
+
+
+def main() -> int:
+    basedpyright = shutil.which("basedpyright")
+    pin = pinned()
+    if basedpyright is None:
+        # A machine (or a stripped PATH) without it skips with one note, never failing the gate.
+        print(f"[check_lane_types] SKIP: basedpyright is not on PATH, the lane state machines were not type-checked; "
+              f"install the default lsp-python dependency (basedpyright@{pin}, npm) with the Loomatic bootstrap")
+        return 0
+    version = subprocess.run([basedpyright, "--version"], capture_output=True, text=True, timeout=60).stdout.split()
+    found = version[1] if len(version) > 1 else "unknown"
+    note = "" if found == pin else f" (pinned {pin}; the bootstrap keeps an installed copy of any version)"
+    print(f"[check_lane_types] basedpyright {found}{note} over {', '.join(MODULES)}")
+    with tempfile.TemporaryDirectory(prefix="lane-types-") as raw:
+        probe_dir = Path(raw)
+        (probe_dir / PROBE_NAME).write_text(PROBE)
+        diagnostics = run(basedpyright, probe_dir)
+    probes = [item for item in diagnostics if Path(item.get("file", "")).name == PROBE_NAME]
+    real = [item for item in diagnostics if item not in probes]
+    for item in real:
+        start = item.get("range", {}).get("start", {})
+        path = Path(item.get("file", "?"))
+        shown = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+        print(f"{shown}:{start.get('line', 0) + 1}:{start.get('character', 0) + 1}: "
+              f"{item.get('severity')} {item.get('rule', '')}: {item.get('message', '').splitlines()[0]}")
+    probe_lines = sorted(item.get("range", {}).get("start", {}).get("line", -1) + 1 for item in probes)
+    expected = [number for number, line in enumerate(PROBE.splitlines(), 1) if "# probe:" in line]
+    if probe_lines != expected or any(item.get("severity") != "error" for item in probes):
+        print(f"[check_lane_types] FAILED: the non-exhaustive probes must be errors on lines {expected}, got "
+              f"{[(item.get('rule'), item.get('range', {}).get('start', {}).get('line', -1) + 1) for item in probes]}: "
+              "the check no longer proves exhaustiveness", file=sys.stderr)
+        return 1
+    if real:
+        print(f"[check_lane_types] FAILED: {len(real)} diagnostic(s) in the lane state modules", file=sys.stderr)
+        return 1
+    print(f"[check_lane_types] OK: no diagnostics; the {len(expected)} non-exhaustive probes were caught")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

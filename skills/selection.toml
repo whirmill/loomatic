@@ -1,0 +1,30 @@
+# The shared method skills of the harness-neutral skills/ tree, for every harness (scripts/skill_selection.py and
+# docs/repository-map.md say where each one installs them). Exact source files only; runtime caches and arbitrary
+# additions are never synced. Codex copies each selected skill's whole directory, its agents/ metadata included.
+# No provider integration belongs here (scripts/check_external_model_policy.py).
+[skills]
+implementation = ["SKILL.md", "scripts/focused_checks.py"]
+exploration = ["SKILL.md"]
+review = ["SKILL.md"]
+security-audit = ["SKILL.md"]
+incident-triage = ["SKILL.md"]
+git-publish-workflow = ["SKILL.md"]
+forge-pr-workflow = ["SKILL.md", "scripts/forge_task.py",
+                     "scripts/forge/__init__.py", "scripts/forge/core.py", "scripts/forge/finishing.py",
+                     "scripts/forge/issues.py", "scripts/forge/lanes.py", "scripts/forge/machine_list.py",
+                     "scripts/forge/machines.py",
+                     "scripts/forge/policy.py", "scripts/forge/project.py", "scripts/forge/pulls.py",
+                     "scripts/forge/texts.py"]
+finish-pr = ["SKILL.md"]
+modern-python = ["SKILL.md", "references/uv-commands.md", "references/pyproject.md", "references/pep723-scripts.md",
+                 "references/migration-checklist.md", "references/ruff-config.md", "references/testing.md", "NOTICE"]
+database-workflow = ["SKILL.md"]
+frontend-design = ["SKILL.md", "LICENSE.txt", "NOTICE", "references/WCAG.md"]
+browser-debug = ["SKILL.md", "scripts/browser_session.py", "scripts/owned-browser.json"]
+
+# A skill that belongs to an opt-in component: installed into every harness only where that component is installed
+# (selected in the bootstrap run, or its ~/.local/state/loomatic/<component>.installed marker or install record
+# entry exists). Elsewhere a harness sync removes an exact managed copy and keeps an edited one.
+[optional.discord]
+component = "discord"
+files = ["SKILL.md"]

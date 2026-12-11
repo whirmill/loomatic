@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Install, sync or inspect Loomatic's files: the command line over the bootstrap_app package."""
+import sys
+
+
+def _is_preview(argv: list[str]) -> bool:
+    # argparse may strip a leading -- before the subcommand; it still decides
+    # whether that spelling is valid on this Python version.
+    return argv[:1] == ["preview"] or argv[:2] == ["--", "preview"]
+
+
+# Set this before any file-backed import (including __future__) so no command writes import caches into the
+# checkout: a standalone preview, and every install, whose imports reach scripts/ and the kits' libraries
+# (colab-qwen/lib, vast-llm/lib, azure-llm/lib), where the bytecode guards of their tests would find them.
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
+# One clear line on an old interpreter (macOS's /usr/bin/python3 is 3.9) instead of a tomllib traceback.
+if sys.version_info < (3, 11):
+    sys.exit(f"bootstrap: needs Python 3.11+ (tomllib), not {sys.version.split()[0]} ({sys.executable}): "
+             "run it with a newer python3 (macOS: brew install python, then /opt/homebrew/bin/python3)")
+
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from bootstrap_app import BootstrapApp
+from bootstrap_app.overlay import MUX_BACKENDS, configured_mux_backend
+from bootstrap_app.core import (  # re-exported: tests and tools import them from bootstrap
+    CUSTOM_KINDS,
+    INSTALL_RECORD,
+    INSTALLER_CORE,
+    CustomKind,
+    load_manifest,
+    parse_version,
+    split_selector,
+    version_at_least,
+)
+from bootstrap_backups import BACKUP_ROOT, KEEP_RUNS, prune_backups, run_backup_dir  # re-exported
+from bootstrap_journal import (  # re-exported
+    BootstrapError,
+    ConfigurationJournal,
+    JournalEntry,
+    Runner,
+    RunResult,
+    shlex_quote,
+)
+from bootstrap_tui import BootstrapTUI, SelectionAborted, should_launch_tui  # re-exported
+from loomatic_paths import knob_value
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Python-first Loomatic bootstrap.")
+    subparsers = parser.add_subparsers(dest="command")
+    # Preview only needs a path label. In particular, don't fall back to an
+    # account database lookup via Path.home() when HOME is unset.
+    home_default = None if _is_preview(argv) else Path.home()
+
+    install = subparsers.add_parser("install", help="Install dependencies and sync selected components.")
+    install.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
+    install.add_argument("--packages", "--components", dest="packages", help="Space or comma separated component names.")
+    install.add_argument("--changed-since", metavar="REF",
+                         help="Sync only the default and already-installed opt-in components whose sources or manifest "
+                              "table changed since REF (all of them when the installer changed), and install only the "
+                              "dependencies whose manifest table changed or that the manifest newly requires; "
+                              "REF `installed` is the commit the last full install recorded in ~/" + INSTALL_RECORD + ".")
+    install.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
+    install.add_argument("--skip-dependency-install", action="store_true", help="Skip dependency installation.")
+    install.add_argument("--deps-only", action="store_true", help="Install dependencies only.")
+    install.add_argument("--dry-run", action="store_true",
+                         help="Log planned actions; planning still reads local files and can run commands. "
+                              "Use preview for a metadata-only view.")
+    install.add_argument("--yes", action="store_true", help="Accept defaults without interactive TUI.")
+    install.add_argument("--overlay", metavar="PATH",
+                         help="Install the machine-local files listed in PATH/loomatic-overlay.toml (a directory of your own, "
+                              "outside this repository) over the managed baseline, and remember PATH in the install "
+                              "record so later installs, --changed-since ones included, reapply it; `none` forgets it. "
+                              "See docs/bootstrap.md, Overlay.")
+    install.add_argument("--overlay-machine", metavar="LABEL",
+                         help="Also apply the overlay's [machines.LABEL.files] section (remembered with the overlay).")
+    install.add_argument("--mux-backend", choices=MUX_BACKENDS,
+                         help="Write backend = rex|herdr to ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml: this "
+                              "machine's multiplexer outside a Rex or Herdr session (inside one, the session "
+                              "decides; both stay installed). Optional: without it nothing is written, and the "
+                              "interactive selector offers the choice while none is set. On Linux, Herdr is the local "
+                              "terminal UI and Rex a server. Same as `mux backend set` (docs/mux.md, Backend choice).")
+
+    doctor = subparsers.add_parser("doctor", help="Validate manifest and platform state.")
+    doctor.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
+    doctor.add_argument("--components", help="Space or comma separated component names; use none to skip component checks.")
+    doctor.add_argument("--dependencies", help="Space or comma separated dependency names or aliases; use none to skip dependency checks.")
+    doctor.add_argument("--format", choices=("text", "json"), default="text")
+
+    preview = subparsers.add_parser("preview", help="Describe a selection from metadata without inspecting the target home.")
+    preview.add_argument("--home", type=Path, default=os.environ.get("HOME") or None,
+                         help="Target home for displaying paths (not inspected; defaults to $HOME).")
+    preview.add_argument("--packages", "--components", dest="packages", help="Space or comma separated component names.")
+    preview.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
+    preview.add_argument("--format", choices=("text", "json"), default="text")
+
+    list_parser = subparsers.add_parser("list", help="List manifest items.")
+    list_parser.add_argument("--kind", choices=("components", "dependencies", "all"), default="all")
+    list_parser.add_argument("--format", choices=("text", "json"), default="text")
+
+    pins = subparsers.add_parser("pins", help="Report each pinned version against the latest upstream release "
+                                              "(network, read-only; never edits the manifest or installs).")
+    pins.add_argument("--dependencies", help="Space or comma separated pinned dependency names (default: every pin).")
+    pins.add_argument("--format", choices=("text", "json"), default="text")
+    pins.add_argument("--json", dest="format", action="store_const", const="json", help="Same as --format json.")
+
+    deps = subparsers.add_parser("deps", help="Dependency helpers.")
+    deps_subparsers = deps.add_subparsers(dest="deps_command")
+    deps_install = deps_subparsers.add_parser("install", help="Install dependencies only.")
+    deps_install.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
+    deps_install.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
+    deps_install.add_argument("--dry-run", action="store_true", help="Print actions without mutating anything.")
+    deps_install.add_argument("--yes", action="store_true", help="Accept defaults without interactive TUI.")
+
+    deps_doctor = deps_subparsers.add_parser("doctor", help="Show dependency availability.")
+    deps_doctor.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
+    deps_doctor.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
+    deps_doctor.add_argument("--format", choices=("text", "json"), default="text")
+
+    args = parser.parse_args(argv)
+    if args.command == "preview" and args.home is None:
+        preview.error("--home is required when HOME is unset")
+    if args.command is None:
+        install_args = ["install", *argv]
+        return parser.parse_args(install_args)
+    return args
+
+
+def print_list(app: BootstrapApp, kind: str, output_format: str) -> None:
+    payload: dict[str, Any] = {}
+    if kind in {"components", "all"}:
+        payload["components"] = {
+            name: {
+                "group": config.get("group"),
+                "kind": config.get("kind"),
+                "description": config.get("description"),
+            }
+            for name, config in app.components.items()
+        }
+    if kind in {"dependencies", "all"}:
+        payload["dependencies"] = {
+            name: {
+                "group": config.get("group"),
+                "description": config.get("description"),
+                "detect_commands": config.get("detect_commands", []),
+            }
+            for name, config in app.dependencies.items()
+        }
+
+    if output_format == "json":
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return
+
+    for section, entries in payload.items():
+        print(section.capitalize())
+        for name, metadata in entries.items():
+            print(f"  {name}: {metadata['description']}")
+
+
+def print_doctor(report: dict[str, Any], output_format: str) -> None:
+    if output_format == "json":
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return
+
+    print(f"Platform: {report['platform']}")
+    print(f"Python: {report['python']}")
+    print("Available installers:", ", ".join(report["available_installers"]) or "(none)")
+    pins = {name: checks["pin"] for name, checks in report.get("dependencies", {}).items() if checks.get("pin")}
+    if pins:
+        print("Pinned versions:")
+        for name, pin in sorted(pins.items()):
+            found = f"{pin['version']} at {pin['command']}" if pin["version"] else pin["command"] or "missing"
+            state = ("ok" if pin["exact"] else "not the managed copy; install adds it" if pin.get("unmanaged")
+                     else "not on its pinned Node; install rewrites the shim"
+                     if pin.get("node") and not pin["node"]["exact"] and pin["version"] == pin["pinned"]
+                     else "wrong version; install replaces it")
+            print(f"  - {name} {pin['pinned']}: {found} ({state})")
+            for copy in pin["shadowed"]:
+                print(f"      shadowed, not used: {copy}")
+            node = pin.get("node")
+            if node:
+                node_state = "ok" if node["exact"] else "not the pinned Node; install rewrites the shim"
+                print(f"      shim Node: {node['version'] or 'unreadable'} at {node['path'] or 'no shim'} "
+                      f"(pin {node['pinned']}, {node_state})")
+            daemon = pin.get("daemon")
+            if daemon:
+                channel = ", latest channel" if daemon["follows_latest"] else ""
+                daemon_state = "ok" if daemon["exact"] else "not pinned; the codex component pins it"
+                print(f"      app-server daemon package: {daemon['version'] or 'unreadable'}{channel} at "
+                      f"{daemon['release'] or daemon['package']} ({daemon_state})")
+    if report["issues"]:
+        print("Issues:")
+        for issue in report["issues"]:
+            print(f"  - {issue}")
+    else:
+        print("Issues: none")
+
+
+def select_overlay(app: BootstrapApp, args: argparse.Namespace) -> None:
+    """Load the overlay this install applies: --overlay PATH, else the one the install record remembers;
+    `--overlay none` forgets it. Every refusal happens here, before anything is written."""
+    if args.overlay == "none":
+        if args.overlay_machine:
+            raise BootstrapError("--overlay-machine needs an overlay, not --overlay none")
+        if app.read_install_record().get("overlay"):
+            app.runner.log("Overlay: forgetting the remembered overlay (its installed files stay as they are)")
+        app.overlay_record = {}
+        return
+    if args.overlay:
+        if args.deps_only:
+            raise BootstrapError("--overlay installs files; --deps-only installs none")
+        root, machine = Path(args.overlay).expanduser().resolve(), args.overlay_machine
+    else:
+        remembered = app.read_install_record().get("overlay")
+        if not isinstance(remembered, dict) or not remembered.get("path"):
+            if args.overlay_machine:
+                raise BootstrapError("--overlay-machine needs --overlay PATH (no overlay is remembered)")
+            return
+        if args.deps_only:
+            return
+        root = Path(str(remembered["path"]))
+        machine = args.overlay_machine or remembered.get("machine")
+        if not root.is_dir():
+            raise BootstrapError(f"the remembered overlay {root} is gone: pass --overlay PATH where it is now, "
+                                 "or --overlay none to stop applying it")
+        app.runner.log(f"Overlay: reapplying the remembered {root}")
+    if root.is_relative_to(app.repo_root.resolve()):
+        raise BootstrapError(f"overlay: {root} is inside this repository; keep the overlay in a directory of your own")
+    plan = app.set_overlay(root, machine)
+    app.overlay_record = {"path": str(plan.root), **({"machine": machine} if machine else {})}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv or sys.argv[1:])
+    repo_root = Path(__file__).resolve().parents[1]
+    manifest = load_manifest(repo_root / "config/bootstrap.toml")
+
+    if args.command == "preview":
+        from bootstrap_preview import build_preview, print_preview
+
+        report = build_preview(
+            manifest, args.home,
+            components_raw=args.packages or knob_value("PACKAGES"),
+            dependencies_raw=args.dependencies or knob_value("DEPENDENCIES"),
+        )
+        print_preview(report, args.format)
+        return 0
+
+    if args.command == "pins":
+        from bootstrap_pins import build_report, render_json, render_text
+
+        names = None if args.dependencies is None else [name for name in args.dependencies.replace(",", " ").split() if name]
+        try:
+            reports = build_report(manifest, names=names)
+        except ValueError as error:
+            raise BootstrapError(str(error)) from error
+        # A report: pins behind upstream or unreachable sources still exit 0.
+        print(render_json(reports) if args.format == "json" else render_text(reports))
+        return 0
+
+    if args.command == "list":
+        app = BootstrapApp(repo_root=repo_root, home=Path.home(), manifest=manifest, dry_run=False)
+        print_list(app, args.kind, args.format)
+        return 0
+
+    if args.command == "doctor":
+        app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=False)
+        components = None if args.components is None else app.resolve_components(args.components)
+        dependencies = None if args.dependencies is None else app.resolve_dependencies(args.dependencies)
+        if args.format == "json":
+            with contextlib.redirect_stdout(sys.stderr):
+                report = app.doctor(components=components, dependencies=dependencies)
+        else:
+            report = app.doctor(components=components, dependencies=dependencies)
+        print_doctor(report, args.format)
+        return 0
+
+    if args.command == "deps" and args.deps_command == "doctor":
+        app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=False)
+        dependencies = None if args.dependencies is None else app.resolve_dependencies(args.dependencies)
+        if args.format == "json":
+            with contextlib.redirect_stdout(sys.stderr):
+                report = app.doctor(components=[], dependencies=dependencies)
+        else:
+            report = app.doctor(components=[], dependencies=dependencies)
+        report["dependencies"] = {
+            name: report["dependencies"][name]
+            for name in sorted(report["dependencies"])
+        }
+        print_doctor(report, args.format)
+        return 0
+
+    if args.command == "deps" and args.deps_command == "install":
+        app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
+        dependency_raw = args.dependencies or knob_value("DEPENDENCIES")
+        dependencies = app.resolve_dependencies(dependency_raw)
+        app.apply_install(
+            components=[],
+            dependencies=dependencies,
+            skip_dependency_install=False,
+            deps_only=True,
+        )
+        return 0
+
+    app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
+    # The commit the --changed-since diff is taken against and the install record stores, resolved once now.
+    app.pinned_head()
+    select_overlay(app, args)
+    packages_raw = args.packages or knob_value("PACKAGES")
+    dependencies_raw = args.dependencies or knob_value("DEPENDENCIES")
+    only_dependencies: list[str] | None = None
+    if args.changed_since:
+        if args.packages:
+            raise BootstrapError("--changed-since and --packages are exclusive")
+        base = app.resolve_changed_since(args.changed_since)
+        shown = args.changed_since if base == args.changed_since else f"{args.changed_since} ({base[:12]})"
+        components = app.components_changed_since(base)
+        app.runner.log(f"Components changed since {shown}: {', '.join(components) or 'none'}")
+        if dependencies_raw:
+            dependencies = app.resolve_dependencies(dependencies_raw)
+        else:
+            # Only the dependencies whose manifest table (pin, installer, cutoff) changed or that the manifest
+            # newly requires; a component picked by its files does not reinstall its unchanged dependencies.
+            dependencies = only_dependencies = app.dependencies_changed_since(base)
+            if not args.skip_dependency_install:
+                app.runner.log(f"Dependencies changed since {shown}: {', '.join(dependencies) or 'none'}")
+    else:
+        components = app.resolve_components(packages_raw)
+        dependencies = app.resolve_dependencies(dependencies_raw)
+
+    mux_backend = args.mux_backend
+    if mux_backend and args.deps_only:
+        raise BootstrapError("--mux-backend writes ~/.config/mux/config.toml; --deps-only writes no file")
+    if should_launch_tui(args):
+        tui = BootstrapTUI(
+            items=app.build_selection_items(),
+            component_defaults=components,
+            dependency_defaults=dependencies,
+            context=app.platform_context(),
+            # The choice is offered only while this machine has none; never forced (Enter applies without it).
+            offer_mux_backend=mux_backend is None and configured_mux_backend(app.home) is None,
+        )
+        components, dependencies = tui.run()
+        if tui.mux_backend and "mux" in components:
+            mux_backend = tui.mux_backend
+    if mux_backend:
+        app.set_mux_backend(mux_backend)
+
+    if not args.deps_only:
+        dependents = app.overlay_dependents(components)
+        if dependents:
+            # Their files render from an overlay file this run changes (the profile, the Codex config.local.toml).
+            app.runner.log(f"Overlay changes files they render from: also syncing {', '.join(dependents)}")
+            components = [*components, *dependents]
+
+    # The recorded commit moves when every installed component is brought to HEAD: a --changed-since
+    # run, or a selection covering the defaults (opt-in components installed earlier are re-synced only
+    # when named, so a defaults-only run on a home with opt-ins advances it too; their sources are
+    # picked again by the next --changed-since only if they change after it).
+    advance = bool(args.changed_since) or set(app.default_components()) <= set(components)
+    app.apply_install(
+        components=components,
+        dependencies=dependencies,
+        skip_dependency_install=args.skip_dependency_install,
+        deps_only=args.deps_only,
+        only_dependencies=only_dependencies,
+        advance_record=advance,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except SelectionAborted as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)
+    except BootstrapError as error:
+        print(f"bootstrap error: {error}", file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""rex-app-settings: apply the managed Rex.app settings through client actions (docs/rex.md).
+
+  rex-app-settings apply [--client ID] [--dry-run]
+  rex-app-settings show
+
+Rex.app keeps its settings (font, theme, notifications...) in the app, not in init.lua. Each
+`client.setting.<key>` action sets one of them. This applies the [mac] table of
+~/.config/rex/app-settings.toml (REX_APP_SETTINGS overrides the path) to every connected macOS app
+and the [ios] table to every iOS app, or only to the app whose client ID ends with --client. The app
+must be open with Remote Control on (Settings > General); it says so when it is off, and this stops
+for that app. Nothing runs during bootstrap.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+SECTIONS = {"macos": "mac", "ios": "ios"}
+REX_TIMEOUT = 20
+
+
+def settings_path() -> Path:
+    if os.environ.get("REX_APP_SETTINGS"):
+        return Path(os.environ["REX_APP_SETTINGS"])
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "rex" / "app-settings.toml"
+
+
+def load_settings(path: Path) -> dict[str, dict[str, object]]:
+    try:
+        data = tomllib.loads(path.read_text())
+    except FileNotFoundError:
+        sys.exit(f"rex-app-settings: {path} is missing: sync the rex component (Loomatic bootstrap)")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        sys.exit(f"rex-app-settings: cannot read {path}: {exc}")
+    tables: dict[str, dict[str, object]] = {}
+    for section in SECTIONS.values():
+        table = data.get(section, {})
+        if not isinstance(table, dict):
+            sys.exit(f"rex-app-settings: {path}: [{section}] must be a table")
+        for key, value in table.items():
+            if isinstance(value, dict) or isinstance(value, list):
+                sys.exit(f"rex-app-settings: {path}: [{section}] {key} must be a string, number or boolean")
+        tables[section] = table
+    return tables
+
+
+def rex(*args: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(["rex", *args], text=True, capture_output=True, timeout=REX_TIMEOUT, check=False)
+    except FileNotFoundError:
+        sys.exit("rex-app-settings: rex is not on PATH: sync the rex component (Loomatic bootstrap)")
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(["rex", *args], 1, "", f"rex {' '.join(args[:3])} timed out\n")
+
+
+def apps(only: str | None) -> list[tuple[str, str]]:
+    """(client ID, platform) of each connected Rex app, or of the one whose ID ends with `only`."""
+    done = rex("client", "ls", "--json")
+    if done.returncode != 0:
+        sys.exit(f"rex-app-settings: rex client ls failed: {done.stderr.strip()}")
+    try:
+        clients = json.loads(done.stdout).get("clients", [])
+    except (json.JSONDecodeError, AttributeError):
+        sys.exit("rex-app-settings: rex client ls --json printed something unexpected")
+    found = []
+    for client in clients:
+        info = client.get("info") or {}
+        client_id = client.get("client_id", "")
+        if info.get("kind") == "app" and (only is None or client_id.endswith(only)):
+            found.append((client_id, info.get("platform") or ""))
+    return found
+
+
+def apply(tables: dict[str, dict[str, object]], only: str | None, dry_run: bool) -> int:
+    targets = apps(only)
+    if not targets:
+        print("rex-app-settings: no connected Rex app" + (f" with an ID ending in {only}" if only else "")
+              + ": open Rex.app first", file=sys.stderr)
+        return 3
+    failed = False
+    for client_id, platform in targets:
+        section = SECTIONS.get(platform)
+        table = tables.get(section or "", {})
+        if not table:
+            print(f"{client_id} ({platform or 'unknown platform'}): nothing to apply")
+            continue
+        for key, value in table.items():
+            action = f"client.setting.{key}"
+            if dry_run:
+                print(f"{client_id}: would set {key} = {json.dumps(value)}")
+                continue
+            done = rex("-C", client_id, "do", action, "--args", json.dumps({"value": value}))
+            message = (done.stderr or done.stdout).strip()
+            # rex do can exit 0 with an error message when the app refuses.
+            if done.returncode != 0 or message.startswith("Error:"):
+                failed = True
+                print(f"{client_id}: {key}: {message or f'exit {done.returncode}'}", file=sys.stderr)
+                if "Remote Control" in message:
+                    break  # every other setting would be refused the same way
+                continue
+            print(f"{client_id}: set {key} = {json.dumps(value)}")
+    return 1 if failed else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="rex-app-settings", description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    apply_parser = sub.add_parser("apply", help="set the managed settings in the connected Rex apps")
+    apply_parser.add_argument("--client", help="only the app whose client ID ends with this")
+    apply_parser.add_argument("--dry-run", action="store_true", help="print what would be set")
+    sub.add_parser("show", help="print the managed settings")
+    args = parser.parse_args(argv)
+    path = settings_path()
+    tables = load_settings(path)
+    if args.command == "show":
+        print(json.dumps({"path": str(path), **tables}, indent=2))
+        return 0
+    return apply(tables, args.client, args.dry_run)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

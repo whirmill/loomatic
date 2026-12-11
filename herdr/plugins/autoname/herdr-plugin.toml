@@ -1,0 +1,14 @@
+id = "loomatic.autoname"
+name = "Auto-name agent panes"
+version = "1.1.0"
+min_herdr_version = "0.9.5"
+description = "Names an agent's unnamed pane and numbered tab after its task branch or session title"
+platforms = ["macos", "linux"]
+
+# Every command runs the script on the Python the Loomatic bootstrap recorded, python3 on PATH only until one is
+# recorded (on one older than 3.11 the script stops with one line naming the fix).
+
+# Fires on every agent state change (turn start and end): cheap no-op once named.
+[[events]]
+on = "pane.agent_status_changed"
+command = ["/bin/sh", "-c", "py=\"$HOME/.local/lib/loomatic/python3\"; [ -f \"$py\" ] && [ -x \"$py\" ] || py=python3; exec \"$py\" \"$HERDR_PLUGIN_ROOT/autoname.py\""]

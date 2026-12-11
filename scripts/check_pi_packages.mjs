@@ -1,0 +1,408 @@
+#!/usr/bin/env node
+// Offline local-package smoke: real config-only bootstrap, no npm installs,
+// private registry, publication, core downloads or model calls. pi-render's
+// lockfile is npm ci'd only by a full install, so here it has no node_modules
+// and draws plain text (check_pi_render.mjs covers it with Shiki installed).
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {pathToFileURL,fileURLToPath} from 'node:url';
+import {resolvePiSdk} from './pi_sdk.mjs';
+import {dropLaneMarkers} from './lane_markers.mjs';
+
+assert.equal(process.argv.length,2,'No flags supported; this check never accesses a registry');
+// The check behaves the same inside a delegated lane: its coordinator phase runs as a coordinator, and no lane
+// marker (LOOMATIC_LANE*, the former DOTFILES_LANE*, the shim PATH entries, the guard's Git hook pairs) reaches the fake environment, where
+// herdr-lane would refuse lane_wait's call before the fake herdr runs.
+dropLaneMarkers();
+const repo=fileURLToPath(new URL('../',import.meta.url));
+const sdk=resolvePiSdk();
+const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-package-check-')));
+const previous=process.env.PI_CODING_AGENT_DIR;
+const previousOffline=process.env.PI_OFFLINE;
+const previousEnv={HOME:process.env.HOME,PATH:process.env.PATH,HERDR_ENV:process.env.HERDR_ENV,HERDR_SOCKET_PATH:process.env.HERDR_SOCKET_PATH,LOOMATIC_LANE:process.env.LOOMATIC_LANE,LOOMATIC_LANE_ALLOW:process.env.LOOMATIC_LANE_ALLOW,MUX_BACKEND:process.env.MUX_BACKEND,MUX_JOB_REX:process.env.MUX_JOB_REX,MUX_JOB_POLL_S:process.env.MUX_JOB_POLL_S,XDG_STATE_HOME:process.env.XDG_STATE_HOME};
+const originalFetch=globalThis.fetch;
+let network=0;
+try {
+ const home=path.join(base,'home');
+ const agent=path.join(home,'.pi/agent');
+ const env={...process.env,HOME:home,PI_CODING_AGENT_DIR:agent,OPENROUTER_API_KEY:'',ANTHROPIC_API_KEY:'',ZAI_API_KEY:'',PYTHONDONTWRITEBYTECODE:'1',LOOMATIC_HERDR_AGENT_SETUP:'0'}; // never the real Herdr CLI's integrations
+ execFileSync('python3',[path.join(repo,'scripts/bootstrap.py'),'install','--yes','--packages','pi,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
+ // No host npm cache/dependency is needed: --skip-dependency-install syncs pi-render's files, not its node_modules.
+ const memory=path.join(agent,'packages/engram-memory');
+ for(const name of ['engram-memory','loomatic-core','pi-render']){
+  const metadata=JSON.parse(fs.readFileSync(path.join(agent,'packages',name,'package.json')));
+  assert.equal(metadata.private,true);assert(!metadata.publishConfig);
+  assert(!fs.existsSync(path.join(agent,'packages',name,'node_modules')));
+ }
+ const cwd=path.join(base,'cwd');fs.mkdirSync(cwd);
+ process.env.PI_CODING_AGENT_DIR=agent;process.env.PI_OFFLINE='1';
+ // lane_wait runs the installed neutral `lane`, which on Herdr execs the installed herdr-lane, against a fake herdr.
+ assert(fs.existsSync(path.join(home,'.local/bin/lane')),'lane_wait runs ~/.local/bin/lane when installed');
+ const fakeBin=path.join(base,'bin');fs.mkdirSync(fakeBin);
+ const herdrLog=path.join(base,'herdr.log');
+ fs.writeFileSync(path.join(fakeBin,'herdr'),`#!/bin/sh
+echo "$*" >> "${herdrLog}"
+case "$1 $2 $4 $5" in
+  "agent prompt"*) [ -n "$FAKE_CHECKPOINT" ] && printf '{"text": "%s"}\n' "$FAKE_CHECKPOINT" >> "$HOME/.local/state/herdr-lane/$3.checkpoints"
+    echo '{"result":{"agent":{"agent_status":"working"}}}' ;;
+  "agent wait --until working") case "$FAKE_RESUME" in
+    timeout) echo '{"error":{"code":"timeout"}}' >&2; exit 1 ;;
+    *) echo '{"result":{"agent":{"agent_status":"working"}}}' ;; esac ;;
+  "agent wait"*) case "$FAKE_SETTLE" in
+    hang) echo $$ > "${herdrLog}.pid"; exec sleep 30 ;;
+    *) echo '{"result":{"agent":{"agent_status":"done"}}}' ;; esac ;;
+  "pane list"*) echo '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","label":null,"agent_session":{"value":"pi-session"}}]}}' ;;
+  "tab list"*) echo '{"result":{"tabs":[{"tab_id":"w1:t2","label":"2"}]}}' ;;
+esac
+`,{mode:0o755});
+ // No Herdr event bus: the installed herdr-lane never reaches this pane's real server.
+ Object.assign(process.env,{HOME:home,PATH:`${fakeBin}:${process.env.PATH}`,HERDR_ENV:'1',HERDR_SOCKET_PATH:path.join(base,'no-herdr.sock')});
+ globalThis.fetch=async()=>{network++;throw new Error('No runtime network permitted')};
+ const {SettingsManager,DefaultResourceLoader,createEventBus}=await import(pathToFileURL(path.join(sdk,'dist/index.js')));
+ const settings=JSON.parse(fs.readFileSync(path.join(agent,'settings.json')));
+ const packages=settings.packages.filter(p=>typeof p==='string'&&p.startsWith('./packages/'));
+ assert.deepEqual(packages,['./packages/engram-memory','./packages/loomatic-core','./packages/pi-render']);
+ assert(!settings.packages.some(p=>JSON.stringify(p).includes('subagent')));
+ const bus=createEventBus();
+ const loader=new DefaultResourceLoader({cwd,agentDir:agent,noThemes:true,eventBus:bus,settingsManager:SettingsManager.inMemory({packages},{projectTrusted:false})});
+ loader.packageManager.installParsedSource=async()=>{throw new Error('No resource-loader installs')};
+ await loader.reload({projectTrusted:false});
+ assert.deepEqual(loader.getExtensions().errors,[]);
+ assert.deepEqual(loader.getSkills().diagnostics.filter(x=>x.type==='error'),[]);
+ const memories=loader.getSkills().skills.filter(s=>s.name==='engram-memory');
+ assert.equal(memories.length,1);
+ assert.equal(memories[0].filePath,path.join(memory,'skills/engram-memory/SKILL.md'));
+ const tools=loader.getExtensions().extensions.flatMap(e=>[...e.tools.keys()]);
+ assert.equal(tools.filter(n=>n==='subagent').length,0);
+ assert(!tools.some(n=>n.startsWith('mem_')),'No memory extension tools expected');
+ const memoryExtension=loader.getExtensions().extensions.find(e=>e.path===path.join(memory,'extensions/engram.ts'));
+ assert(memoryExtension,'Memory recall/checkpoint extension must load from local sources');
+ assert.equal(memoryExtension.tools.size,0);
+ assert(memoryExtension.handlers.has('session_compact')&&memoryExtension.handlers.has('before_agent_start'));
+ assert(!memoryExtension.handlers.has('session_before_compact'),'Memory must never cancel or replace compaction');
+ // pi-render only draws: one tool renderer and the UI lifecycle handlers of its prompt and footer; no tools,
+ // other handlers, commands, flags, keys or other renderers.
+ const render=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-render/index.ts'));
+ assert(render,'pi-render must load from local sources');
+ for(const kind of ['tools','commands','flags','shortcuts','messageRenderers','entryRenderers'])assert.equal(render[kind].size,0,`pi-render registered ${kind}`);
+ assert.deepEqual([...render.handlers.keys()].sort(),['agent_settled','agent_start','session_shutdown','session_start'],'pi-render handles only the UI lifecycle events');
+ assert.equal(render.toolRenderers?.length,1);
+ {
+  // Without node_modules the rows still render, as plain text, and the failed Shiki import never throws.
+  const theme={fg:(t,x)=>x,bold:x=>x,getFgAnsi:()=>'',getBgAnsi:()=>''};
+  const read=render.toolRenderers[0]('read',()=>undefined);
+  let redraws=0;
+  const context={args:{path:'a.ts'},state:{},cwd,executionStarted:true,argsComplete:true,isPartial:false,expanded:true,isError:false,outputPad:1,keyText:()=>'ctrl+o',invalidate:()=>{redraws++}};
+  const result={content:[{type:'text',text:'const a = 1;'}]};
+  assert.deepEqual(read.renderResult(result,{expanded:true,isPartial:false},theme,context).render(40).map(l=>l.trimEnd()),['   ⎿  Read 1 line','      1  const a = 1;']);
+  for(let i=0;i<100&&!redraws;i++)await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(read.renderResult(result,{expanded:true,isPartial:false},theme,context).render(40).map(l=>l.trimEnd()),['   ⎿  Read 1 line','      1  const a = 1;']);
+  assert.equal(read.renderCall({path:'a.ts'},theme,context).render(40)[0].replace(/\x1b\[[0-9;]*m/g,'').trimEnd(),' ⏺ Read(a.ts)');
+ }
+ // loomatic-core's rex-status.ts reports background lane/job waits as OSC 7501 child records only (Pi 1.9.1 owns root status); no tools, commands, flags, shortcuts or root lifecycle hooks.
+ const rexStatus=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/rex-status.ts'));
+ assert(rexStatus,'rex-status.ts must load from local sources');
+ for(const kind of ['tools','commands','flags','shortcuts','messageRenderers','entryRenderers'])assert.equal(rexStatus[kind].size,0,`rex-status.ts registered ${kind}`);
+ assert(!rexStatus.handlers.has('session_before_compact')&&!rexStatus.handlers.has('context_with_system'),'rex-status.ts must not replace compaction or system context');
+ for(const forbidden of ['agent_start','turn_start','tool_execution_start','tool_execution_end','turn_end','agent_end','agent_settled'])assert(!rexStatus.handlers.has(forbidden),`rex-status.ts must leave root status to Pi (registered ${forbidden})`);
+ assert.deepEqual([...rexStatus.handlers.keys()].sort(),['session_shutdown','session_start'],'rex-status.ts registers only session_start and session_shutdown');
+ // The coordinator waker adds job_wait and lane_wait, the lost-wake guard's two hooks, and runs nothing at startup.
+ const waker=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/index.ts'));
+ assert(waker,'Herdr lane waker must load from local sources');
+ assert.deepEqual([...waker.tools.keys()],['job_wait','lane_wait']);
+ assert.equal(tools.filter(n=>n==='lane_wait').length,1);
+ assert.equal(tools.filter(n=>n==='job_wait').length,1);
+ assert(waker.handlers.has('message_end')&&waker.handlers.has('agent_settled')&&waker.handlers.has('session_shutdown'));
+ assert(!waker.handlers.has('before_agent_start'),'naming is the Herdr autoname plugin, not a Pi hook');
+ // The dialog bridge turns Pi's blocking prompts into herdr:blocked for Herdr's Pi integration:
+ // one active:true per open prompt, one active:false per close, never below zero.
+ const bridge=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/blocked.ts'));
+ assert(bridge,'Herdr dialog bridge must load from local sources');
+ assert.equal(bridge.tools.size,0);
+ const blocked=[];bus.on('herdr:blocked',data=>blocked.push(data));
+ const fire=async(name,event)=>{for(const handler of bridge.handlers.get(name))await handler(event,{})};
+ await fire('ui_prompt_end',{type:'ui_prompt_end',reason:'ui_prompt',kind:'confirm'});
+ assert.deepEqual(blocked,[],'an end without a start emits nothing');
+ await fire('ui_prompt_start',{type:'ui_prompt_start',reason:'ui_prompt',kind:'custom',title:' Pick a color '});
+ await fire('ui_prompt_start',{type:'ui_prompt_start',reason:'ui_prompt',kind:'confirm'});
+ await fire('ui_prompt_end',{type:'ui_prompt_end',reason:'ui_prompt',kind:'confirm'});
+ await fire('ui_prompt_end',{type:'ui_prompt_end',reason:'ui_prompt',kind:'custom',title:'Pick a color'});
+ await fire('ui_prompt_end',{type:'ui_prompt_end',reason:'ui_prompt',kind:'custom'});
+ assert.deepEqual(blocked,[{active:true,label:'Pick a color'},{active:true,label:'Pi confirm prompt'},{active:false},{active:false}]);
+ // The Herdr status reporter (herdr-status.ts) adds no tool; inside a Herdr pane it follows Pi's run and waits.
+ const herdrStatus=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/herdr-status.ts'));
+ assert(herdrStatus,'Herdr status reporter must load from local sources');
+ assert.equal(herdrStatus.tools.size,0);
+ // The lane authority bridge asks the installed guard (mux component) about each bash call.
+ const guard=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/lane-authority.ts'));
+ assert(guard,'Lane authority bridge must load from local sources');
+ assert.equal(guard.tools.size,0);
+ // The root notifier bridge adds no tool; it only watches the question tool's calls.
+ const notifier=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/root-notify.ts'));
+ assert(notifier,'Root notifier bridge must load from local sources');
+ assert.equal(notifier.tools.size,0);
+ assert.deepEqual([...notifier.handlers.keys()],['tool_call'],'the root notifier registers only tool_call');
+ // The context sanitizer drops display-only empty custom/user messages (such as pi-worktrunk transition cards)
+ // before convertToLlm so google-interactions never receives `{ type: "text", text: "" }`.
+ const sanitizer=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/sanitize-context.ts'));
+ assert(sanitizer,'Context sanitizer must load from local sources');
+ for(const kind of ['tools','commands','flags','shortcuts','messageRenderers','entryRenderers'])assert.equal(sanitizer[kind].size,0,`sanitize-context registered ${kind}`);
+ assert.deepEqual([...sanitizer.handlers.keys()],['context'],'sanitize-context registers only context');
+ {
+  const {convertToLlm}=await import(pathToFileURL(path.join(sdk,'dist/core/messages.js')));
+  const input=[
+   {role:'user',content:[{type:'text',text:'switch worktree'}],timestamp:1},
+   {role:'custom',customType:'pi-worktrunk',content:'',display:true,details:{kind:'move'},timestamp:2},
+   {role:'custom',customType:'pi-worktrunk-continuation',content:'Worktrunk invocation completed.',display:false,timestamp:3},
+  ];
+  let messages=input;
+  for(const handler of sanitizer.handlers.get('context')){
+   const res=await handler({type:'context',messages},{cwd});
+   if(res?.messages)messages=res.messages;
+  }
+  assert.equal(messages.length,2,'empty pi-worktrunk transition card is dropped');
+  assert.equal(messages[1].customType,'pi-worktrunk-continuation');
+  const llm=convertToLlm(messages);
+  assert.equal(llm.length,2);
+  for(const m of llm){
+   if(m.role==='user'&&Array.isArray(m.content)){
+    for(const b of m.content)if(b.type==='text')assert.ok(b.text.length>0,'no empty text block reaches LLM');
+   }
+  }
+ }
+ const toolCall=async(command)=>{let reply;for(const handler of guard.handlers.get('tool_call'))reply=await handler({type:'tool_call',toolName:'bash',toolCallId:'t1',input:{command}},{cwd});return reply};
+ delete process.env.LOOMATIC_LANE;
+ assert.equal(await toolCall('gh pr merge 7'),undefined,'outside a lane nothing is refused');
+ process.env.LOOMATIC_LANE='lane-test';process.env.LOOMATIC_LANE_ALLOW='forge-ready';
+ const refused=await toolCall('cd /tmp && gh pr merge 7 --merge');
+ assert.equal(refused?.block,true);assert.match(refused.reason,/merge capability.*ask the coordinator/s);
+ assert.equal(await toolCall('gh pr view 7'),undefined);
+ process.env.LOOMATIC_LANE_ALLOW='merge';
+ assert.equal(await toolCall('gh pr merge 7'),undefined,'a granted capability passes');
+ process.env.LOOMATIC_LANE_ALLOW='';
+ assert.equal((await toolCall('gh pr merge 7'))?.block,true,'an empty allow list grants nothing');
+ delete process.env.LOOMATIC_LANE;delete process.env.LOOMATIC_LANE_ALLOW;
+ const runtime=loader.getExtensions().runtime;
+ const woken=[];const sent=[];runtime.sendMessage=(message,options)=>{woken.push(message.content);sent.push({message,options})};
+ const waitEvents=[];bus.on('mux:lane-wait',data=>waitEvents.push(data));
+ const laneWait=waker.tools.get('lane_wait').definition;
+ const settle=async(count)=>{for(let i=0;i<200&&woken.length<count;i++)await new Promise(r=>setTimeout(r,50))};
+ const lastWaits=()=>fs.readFileSync(herdrLog,'utf8').trim().split('\n').filter(l=>l.startsWith('agent wait'));
+ // The lane resumes first, then the settled wait wakes the coordinator; the turn ends at once.
+ const armed=await laneWait.execute('t1',{lane:'lane-a',timeout_minutes:1});
+ assert.equal(armed.terminate,true,'lane_wait must end the turn so the follow-up wake can arrive');
+ await settle(1);
+ assert.deepEqual(waitEvents.slice(0,2),[{active:true,lane:'lane-a',label:'Waiting for lane-a'},{active:false,lane:'lane-a'}]);
+ assert.deepEqual(lastWaits().slice(-2),['agent wait lane-a --until working --timeout 20000','agent wait lane-a --timeout 60000']);
+ assert.match(woken[0],/lane-a settled: done/);
+ // With a prompt it submits first, with the activity gate.
+ await laneWait.execute('t1b',{lane:'lane-p',prompt:'do it',timeout_minutes:1});await settle(2);
+ assert(fs.readFileSync(herdrLog,'utf8').includes('agent prompt lane-p do it --wait --until working --until blocked'));
+ assert.match(woken[1],/lane-p settled: done/);
+ // A stale dialog state that never resumes still gets the settled wait.
+ process.env.FAKE_RESUME='timeout';
+ await laneWait.execute('t2',{lane:'lane-b',timeout_minutes:1});await settle(3);
+ assert.match(woken[2],/lane-b settled: done/);
+ delete process.env.FAKE_RESUME;
+ // An external signal wakes with the failure; a replaced wait stays silent.
+ process.env.FAKE_SETTLE='hang';
+ await laneWait.execute('t3',{lane:'lane-c',timeout_minutes:1});
+ for(let i=0;i<100&&!lastWaits().some(l=>l==='agent wait lane-c --timeout 60000');i++)await new Promise(r=>setTimeout(r,50));
+ // Re-arming an armed lane without a prompt keeps its wait (a looping model cannot cancel it).
+ const again=await laneWait.execute('t3b',{lane:'lane-c',timeout_minutes:1});
+ assert.equal(again.terminate,true);assert.match(again.content[0].text,/Already armed/);
+ const replacedHang=fs.readFileSync(`${herdrLog}.pid`,'utf8');
+ await laneWait.execute('t4',{lane:'lane-c',prompt:'next',timeout_minutes:1});
+ await new Promise(r=>setTimeout(r,500));
+ assert.equal(woken.length,3,'a replaced wait must not wake');
+ // The new wait's own hang (`lane` adds a launcher step before herdr-lane: it may come later than 500 ms).
+ const alive=pid=>{try{process.kill(pid,0);return true}catch{return false}};
+ const newHang=()=>{const text=fs.readFileSync(`${herdrLog}.pid`,'utf8');return text!==replacedHang&&alive(Number(text))?Number(text):0};
+ for(let i=0;i<200&&!newHang();i++)await new Promise(r=>setTimeout(r,50));
+ const hang=newHang();assert(hang>0,'the replacing wait reached its own agent wait');
+ process.kill(hang,'SIGTERM');
+ await settle(4);
+ assert.equal(woken.length,4);assert.match(woken[3],/lane-c: the wait failed/);
+ // result_file replaces an armed plain wait with one that ends at the file's RESULT: line.
+ await laneWait.execute('t5',{lane:'lane-r',timeout_minutes:1});
+ for(let i=0;i<100&&!lastWaits().some(l=>l==='agent wait lane-r --timeout 60000');i++)await new Promise(r=>setTimeout(r,50));
+ const resultFile=path.join(base,'result.md');fs.writeFileSync(resultFile,'findings\nRESULT: done\n');
+ // After the RESULT: line the wait lets the lane finish its turn, which this one has.
+ delete process.env.FAKE_SETTLE;
+ const switched=await laneWait.execute('t6',{lane:'lane-r',result_file:resultFile,timeout_minutes:1});
+ assert.equal(switched.terminate,true);assert.doesNotMatch(switched.content[0].text,/Already armed/);
+ await settle(5);
+ assert.equal(woken.length,5,'only the result_file wait wakes');
+ assert.match(woken[4],/result\.md ends with 'RESULT: done'\. The lane is done\./);
+ // A checkpoint the lane records after the send wakes the coordinator too, with the re-arm command.
+ process.env.FAKE_CHECKPOINT='night lanes may be released';
+ const progress=path.join(base,'missing-result.md');
+ await laneWait.execute('t7',{lane:'lane-k',prompt:'go',result_file:progress,timeout_minutes:1});await settle(6);
+ delete process.env.FAKE_CHECKPOINT;
+ assert.equal(woken.length,6);
+ assert.match(woken[5],/Herdr lane lane-k: CHECKPOINT night lanes may be released \(still \w+\); re-arm: herdr-lane wait lane-k --until-file /);
+ // lane_wait wakes as a follow-up (its turn ended), each with a wake token for the lost-wake guard.
+ assert(sent.every(({message,options})=>message.customType==='herdr-lane'&&options.deliverAs==='followUp'&&options.triggerTurn===true&&typeof message.details?.wake==='string'));
+ const hook=async(name,event,ctx)=>{for(const handler of waker.handlers.get(name))await handler(event,ctx)};
+ const busy={isIdle:()=>false},idle={isIdle:()=>true};
+ // Every wake so far reached the conversation: the guard forgets them.
+ for(const {message} of sent)await hook('message_end',{type:'message_end',message:{role:'custom',customType:message.customType,content:message.content,details:message.details}},idle);
+ await hook('agent_settled',{type:'agent_settled',aborted:false},idle);
+ assert.equal(woken.length,6,'a delivered wake is never sent again');
+ // job_wait runs the installed mux-job (Rex backend) on job records written here; no rex events, so it polls.
+ const jobs=path.join(home,'.local/state/mux-job/rex');fs.mkdirSync(jobs,{recursive:true,mode:0o700});
+ fs.writeFileSync(path.join(fakeBin,'rex'),`#!/bin/sh
+case "$*" in *"block inspect"*) echo '{"block":{"block_id":"block:9","window_id":"window:9"}}' ;; *) exit 1 ;; esac
+`,{mode:0o755});
+ Object.assign(process.env,{MUX_BACKEND:'rex',MUX_JOB_REX:path.join(fakeBin,'rex'),MUX_JOB_POLL_S:'0.05'});
+ // Written whole and renamed into place, as mux-job does: its poll reads a half-written record as gone.
+ const writeAtomic=(file,text)=>{const temp=`${file}.${process.pid}.tmp`;fs.writeFileSync(temp,text,{mode:0o600});fs.renameSync(temp,file)};
+ const writeJob=(name,state,extra={})=>writeAtomic(path.join(jobs,`${name}.json`),JSON.stringify({name,token:'t',state,block_id:'block:9',summary:'pnpm test',...extra}));
+ const finishJob=(name,code)=>{writeAtomic(path.join(jobs,`${name}.result`),`mux-job ${name}: exit ${code} after 1.0 s (pnpm test)\n${code?`RESULT: BLOCKED exit ${code}`:'RESULT: done'}\n`);writeJob(name,code?'failed':'done',{exit_code:code})};
+ const jobWait=waker.tools.get('job_wait').definition;
+ waitEvents.length=0; // lane_wait's events were checked above; only job_wait's from here
+ writeJob('unit','running',{runner_pid:process.pid});writeJob('lint','running',{runner_pid:process.pid});
+ const started=await jobWait.execute('j1',{jobs:['unit','lint'],timeout_minutes:1},undefined,undefined,busy);
+ assert.equal(started.terminate,undefined,'job_wait must not end the turn');
+ assert.match(started.content[0].text,/Waiting for unit, lint \(up to 1 min each\); each outcome arrives as a message\. Keep working/);
+ assert.match((await jobWait.execute('j2',{jobs:['unit']},undefined,undefined,busy)).content[0].text,/Already waiting for unit\./);
+ assert.deepEqual(waitEvents,[{active:true,lane:'job-unit',label:'Waiting for job unit'},{active:true,lane:'job-lint',label:'Waiting for job lint'}]);
+ await new Promise(r=>setTimeout(r,400));
+ assert.equal(woken.length,6,'a running job wakes nobody');
+ finishJob('unit',0);await settle(7);
+ assert.match(woken[6],/^mux-job unit: exit 0 after 1\.0 s \(pnpm test\)\nRESULT: done$/);
+ assert.equal(sent[6].message.customType,'mux-job');assert.equal(sent[6].options.deliverAs,'steer');assert.equal(sent[6].options.triggerTurn,true);
+ assert.deepEqual(waitEvents.at(-1),{active:false,lane:'job-unit'});
+ // Esc cleared the queued steer before it reached the conversation: the settle sends it again, once.
+ await hook('agent_settled',{type:'agent_settled',aborted:true},idle);
+ assert.equal(woken.length,8);assert.equal(woken[7],woken[6]);assert.notEqual(sent[7].message.details.wake,sent[6].message.details.wake);
+ await hook('agent_settled',{type:'agent_settled',aborted:false},idle);
+ assert.equal(woken.length,8,'a wake sent while idle is not queued, so never re-sent');
+ // A queued wake that reached the conversation (message_end) is not re-sent.
+ await hook('message_end',{type:'message_end',message:{role:'assistant',content:[]}},busy);
+ finishJob('lint',2);await settle(9);
+ assert.match(woken[8],/RESULT: BLOCKED exit 2$/);
+ await hook('message_end',{type:'message_end',message:{role:'custom',customType:'mux-job',content:woken[8],details:sent[8].message.details}},busy);
+ await hook('agent_settled',{type:'agent_settled',aborted:true},idle);
+ assert.equal(woken.length,9);
+ // An unknown job and a bad name: the failure arrives, or the call is refused.
+ await jobWait.execute('j3',{jobs:['ghost']},undefined,undefined,idle);await settle(10);
+ assert.match(woken[9],/^mux-job wait ghost failed \(exit 1\): mux-job wait: no job named ghost/);
+ await assert.rejects(jobWait.execute('j4',{jobs:['Bad Name']},undefined,undefined,idle),/not a mux-job name/);
+ // The same guard covers lane_wait: a follow-up wake queued while busy and cleared is sent again. Its `lane` follows
+ // MUX_BACKEND, set to rex above for mux-job: these lanes are Herdr's.
+ process.env.MUX_BACKEND='herdr';
+ await laneWait.execute('t9',{lane:'lane-g',timeout_minutes:1},undefined,undefined,busy);await settle(11);
+ assert.match(woken[10],/lane-g settled: done/);
+ await hook('agent_settled',{type:'agent_settled',aborted:true},idle);
+ assert.equal(woken.length,12);assert.equal(woken[11],woken[10]);assert.equal(sent[11].options.deliverAs,'followUp');
+ // A result an earlier wait printed and nobody acknowledged (lane-r's): a re-arm without `prompt` is
+ // not armed (herdr-lane exits 2 at once) and that refusal wakes the coordinator like any outcome.
+ await laneWait.execute('t10',{lane:'lane-r',timeout_minutes:1},undefined,undefined,idle);await settle(13);
+ assert.equal(woken.length,13);
+ assert.match(woken[12],/^herdr-lane wait: not armed \(not a lane result\)[\s\S]*lane-r: 'RESULT: done' told [\s\S]*read it with herdr-lane result lane-r/);
+ // lane_wait on Rex: the same tool runs the same `lane`, which follows MUX_BACKEND to the Rex backend; the lane's
+ // start record names its block, whose root status record goes from working (the resume) to done (settled).
+ process.env.MUX_BACKEND='rex';
+ const rexLog=path.join(base,'rex.log'),rexLooks=path.join(base,'rex.looks');
+ fs.writeFileSync(path.join(fakeBin,'rex'),`#!/bin/sh
+echo "$*" >> "${rexLog}"
+case "$*" in
+  *"block inspect"*) echo '{"block":{"block_id":"block:9","window_id":"window:9"}}' ;;
+  *"block call -b block:7 program_status"*) n=$(($(cat "${rexLooks}" 2>/dev/null || echo 0) + 1)); echo $n > "${rexLooks}"
+    if [ $n -le 1 ]; then state=working; else state=done; fi
+    printf '{"records":[{"state":"%s","updated_at":"2026-12-11T10:00:0%sZ"}]}\\n' $state $n ;;
+  *) exit 1 ;;
+esac
+`,{mode:0o755});
+ fs.writeFileSync(path.join(home,'.local/state/herdr-lane/lane-x.lane'),JSON.stringify({backend:'rex',pane_id:'block:7',kind:'pi',cwd}));
+ waitEvents.length=0;
+ const rexArmed=await laneWait.execute('t11',{lane:'lane-x',timeout_minutes:1},undefined,undefined,idle);
+ assert.equal(rexArmed.terminate,true,'lane_wait on Rex ends the turn too');
+ await settle(14);
+ assert.equal(woken.length,14);
+ assert.match(woken[13],/^Rex lane lane-x settled: done\./);
+ assert.equal(sent[13].message.customType,'herdr-lane');assert.equal(sent[13].options.deliverAs,'followUp');
+ assert.deepEqual(waitEvents,[{active:true,lane:'lane-x',label:'Waiting for lane-x'},{active:false,lane:'lane-x'}]);
+ assert(fs.readFileSync(rexLog,'utf8').includes('--autostart=false block call -b block:7 program_status'));
+ // job_wait on Herdr: the same tool runs the same mux-job, which follows MUX_BACKEND to its Herdr records.
+ process.env.MUX_BACKEND='herdr';
+ const herdrJobs=path.join(home,'.local/state/mux-job/herdr');fs.mkdirSync(herdrJobs,{recursive:true,mode:0o700});
+ const writeHerdrJob=(name,state,extra={})=>writeAtomic(path.join(herdrJobs,`${name}.json`),JSON.stringify({name,token:'t',state,pane_id:'w1:p9',tab_id:'w1:t9',summary:'make build',...extra}));
+ writeHerdrJob('build','running',{runner_pid:process.pid});
+ waitEvents.length=0;
+ const herdrStarted=await jobWait.execute('j7',{jobs:['build'],timeout_minutes:1},undefined,undefined,busy);
+ assert.equal(herdrStarted.terminate,undefined,'job_wait on Herdr must not end the turn');
+ await new Promise(r=>setTimeout(r,400));
+ assert.equal(woken.length,14,'a running Herdr job wakes nobody');
+ writeAtomic(path.join(herdrJobs,'build.result'),'mux-job build: exit 0 after 1.0 s (make build)\nRESULT: done\n');
+ writeHerdrJob('build','done',{exit_code:0});
+ await settle(15);
+ assert.match(woken[14],/^mux-job build: exit 0 after 1\.0 s \(make build\)\nRESULT: done$/);
+ assert.equal(sent[14].message.customType,'mux-job');assert.equal(sent[14].options.deliverAs,'steer');
+ assert.deepEqual(waitEvents,[{active:true,lane:'job-build',label:'Waiting for job build'},{active:false,lane:'job-build'}]);
+ await hook('message_end',{type:'message_end',message:{role:'custom',customType:'mux-job',content:woken[14],details:sent[14].message.details}},busy);
+ process.env.MUX_BACKEND='rex';
+ // Session shutdown stops a running wait silently and clears its Rex child record (an inactive event).
+ writeJob('held','running',{runner_pid:process.pid});
+ await jobWait.execute('j5',{jobs:['held'],timeout_minutes:1},undefined,undefined,idle);
+ assert.deepEqual(waitEvents.at(-1),{active:true,lane:'job-held',label:'Waiting for job held'});
+ const beforeShutdown=woken.length;
+ await hook('session_shutdown',{type:'session_shutdown'},idle);
+ assert.deepEqual(waitEvents.at(-1),{active:false,lane:'job-held'});
+ await new Promise(r=>setTimeout(r,300));
+ assert.equal(woken.length,beforeShutdown,'a wait stopped at shutdown stays silent');
+ for(const key of ['MUX_BACKEND','MUX_JOB_REX','MUX_JOB_POLL_S'])delete process.env[key];
+ const storage=path.join(base,'memory-data');
+ const status=JSON.parse(execFileSync(path.join(home,'.local/bin/pi-memory'),['status'],{cwd,encoding:'utf8',env:{...env,PI_ENGRAM_HOME:storage}}));
+ assert.equal(status.enabled,false);assert.equal(status.installed,false);assert(!fs.existsSync(storage));
+ // Optional Colab, Vast and Azure packages are discoverable when explicitly enabled; they add
+ // no model-callable tool.
+ for(const source of ['./packages/pi-colab','./packages/pi-vast','./packages/pi-azure'])
+  assert.deepEqual(settings.packages.find(p=>p.source===source),{source,extensions:[]});
+ const integrations=new DefaultResourceLoader({cwd,agentDir:agent,noSkills:true,noThemes:true,
+  settingsManager:SettingsManager.inMemory({packages:['./packages/pi-colab','./packages/pi-vast','./packages/pi-azure']},{projectTrusted:false})});
+ integrations.packageManager.installParsedSource=async()=>{throw new Error('No installs')};
+ await integrations.reload({projectTrusted:false});
+ assert.deepEqual(integrations.getExtensions().errors,[]);
+ const loaded=integrations.getExtensions().extensions;
+ for(const command of ['colab','candor','vast','azure'])
+  assert.equal(loaded.filter(e=>e.commands.has(command)).length,1,`${command} loads exactly once`);
+ assert(loaded.every(e=>e.tools.size===0),'UI packages must not add model tools');
+ // A delegated lane (LOOMATIC_LANE, exported by lane start before Pi runs) gets no lane_wait,
+ // while the dialog bridge and the lane authority guard stay active there.
+ process.env.LOOMATIC_LANE='lane-probe';process.env.LOOMATIC_LANE_ALLOW='';
+ try {
+  const lane=new DefaultResourceLoader({cwd,agentDir:agent,noSkills:true,noThemes:true,eventBus:createEventBus(),
+   settingsManager:SettingsManager.inMemory({packages},{projectTrusted:false})});
+  lane.packageManager.installParsedSource=async()=>{throw new Error('No resource-loader installs')};
+  await lane.reload({projectTrusted:false});
+  assert.deepEqual(lane.getExtensions().errors,[]);
+  const laneExtensions=lane.getExtensions().extensions;
+  const extensionAt=file=>laneExtensions.find(e=>e.path===path.join(agent,'packages/loomatic-core',file));
+  assert(!laneExtensions.flatMap(e=>[...e.tools.keys()]).includes('lane_wait'),'A delegated lane must register no lane_wait');
+  const laneWaker=extensionAt('index.ts');
+  assert(laneWaker,'Herdr lane waker must still load in a lane');
+  assert.deepEqual([...laneWaker.tools.keys()],['job_wait'],'A delegated lane waits on its own mux-job jobs');
+  assert(laneWaker.handlers.has('session_shutdown')&&laneWaker.handlers.has('agent_settled'),'A lane stops its job waits and guards their wakes');
+  const laneBridge=extensionAt('blocked.ts');
+  assert(laneBridge?.handlers.has('ui_prompt_start')&&laneBridge.handlers.has('ui_prompt_end'),'Dialog bridge must stay active in a lane');
+  const laneGuard=extensionAt('lane-authority.ts');
+  assert(laneGuard?.handlers.has('tool_call'),'Lane authority guard must stay active in a lane');
+  const laneReply=await laneGuard.handlers.get('tool_call')[0]({type:'tool_call',toolName:'bash',toolCallId:'t8',input:{command:'gh pr merge 7'}},{cwd});
+  assert.equal(laneReply?.block,true,'The lane authority guard must refuse an ungranted merge in a lane');
+ } finally {
+  delete process.env.LOOMATIC_LANE;delete process.env.LOOMATIC_LANE_ALLOW;
+ }
+ assert.equal(network,0);
+ console.log(JSON.stringify({status:'PASS',installationSource:'bootstrap-local-files',privateRegistryRequired:false,packageInstalls:0,hostCacheDependency:null,nativeSubagents:0,memorySkills:1,exactLocalSkillPath:true,memoryExtensionTools:0,memoryExtensionLoaded:true,localLauncher:true,renderOnlyRenderer:true,laneWaitTool:true,laneWaitResumesFirst:true,laneWaitSignalWakes:true,laneWaitCheckpointWakes:true,laneWaitHiddenInLane:true,jobWaitTool:true,jobWaitKeepsTurn:true,laneWaitOnRex:true,jobWaitOnHerdr:true,lostWakeGuard:true,readOnlyStatus:true,inferenceCalls:0,runtimeNetworkCalls:network},null,2));
+} finally {
+ if(previous===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=previous;
+ if(previousOffline===undefined)delete process.env.PI_OFFLINE;else process.env.PI_OFFLINE=previousOffline;
+ for(const [key,value] of Object.entries(previousEnv))if(value===undefined)delete process.env[key];else process.env[key]=value;
+ globalThis.fetch=originalFetch;
+ fs.rmSync(base,{recursive:true,force:true});
+}

@@ -1,0 +1,1124 @@
+#!/usr/bin/env python3
+"""Run a persistent service in its own owned Herdr tab, verify it, tell when it exits, restart and stop it.
+
+  herdr-service start <name> --cwd DIR [--ready REGEX] [--timeout-s N] [--respawn SECONDS] [--workspace ID] [--machine M] -- <command>...
+  herdr-service restart <name> [--workspace ID] [--machine M]
+  herdr-service stop  <name>... [--machine M]
+  herdr-service list [--machine M]
+
+`start` checks --ready (a valid regex) and --cwd (a directory) first, then opens tab `svc-<name>` without taking focus in the dedicated `"services"`
+workspace (created unfocused and unique under a workspace lock, closing its
+initial idle shell pane once the service tab opens; pass `--workspace` /
+`--session` to target another workspace). It names its pane, runs the command
+there and, with --ready, waits for a matching output line (default 60 s); without, until the
+command began (at most 30 s). It
+refuses a name whose pane is still open and prints the tab, pane and stop
+command. A service that does not get ready exits 1 with its last output and
+stays up for you to inspect or stop; one that exits during the wait is reported
+at once. The pattern must not match the command line itself (Herdr reports the
+first match only, and the typed command is output too).
+
+The pane's shell (zsh) runs `{ herdr-service run <name> -- <command> } always
+{ herdr-service exited <name> $? ... }`: `run` starts the command and notes a
+Ctrl-C, the `always` block runs the exit hook however the command ended. The
+hook records the exit code and time and shows a Herdr notification with the
+code, the last output line that is not a debug line, and the restart command.
+A Ctrl-C typed by hand is recorded as "interrupted by hand" and never respawned.
+With --respawn SECONDS the command runs again after each exit: SECONDS after a
+run that lasted MUX_SERVICE_FAST_S (60), else doubling from SECONDS up to
+MUX_SERVICE_BACKOFF_MAX_S (300); it never gives up (each knob also as HERDR_SERVICE_*, the neutral name
+first). Notifications come on
+transitions only: down once (the first exit after the service was up), back up
+once (its --ready line matched again on a new run, or, without --ready, the run
+lasted MUX_SERVICE_FAST_S). A pane closed by hand or whose shell ended while the
+command runs is recorded and reported by the runner (its SIGHUP, whatever ID the pane
+has now), and otherwise by the laneguard plugin.
+
+The pane is followed by its label `svc-<name>` and shell identity: a pane that
+herdr-layout moved (and so got a new ID) is found again and the record updated.
+`start` refuses while a pane with that label is open.
+
+`restart` uses the recorded cwd, command, --ready, --timeout-s and --respawn; it
+targets the `"services"` workspace (moving legacy services from a caller's
+workspace into `"services"`), unless the service was pinned with `--workspace` /
+`--session` or an override is passed to `restart`. If an explicitly pinned
+workspace no longer exists, pass --workspace explicitly; restart will not pick
+another workspace or stop a live pane before checking. `--workspace services`
+(the default label) is the unpinned default on `start` and `restart`.
+
+`stop` marks the service as stopping (so its exit is quiet), sends Ctrl-C if
+busy, waits up to 15 s for the shell to be in the foreground, then closes it and
+verifies it is gone. It keeps a stopped record with the launch specification;
+repeating stop is harmless. `list` distinguishes stopped from running, exited
+(code, time, shell idle), stopping or gone, with the command to act on it.
+
+The waits run on Herdr's event bus (herdr_events: `pane.output_matched`,
+`pane.updated`, `pane.exited`), checking the pane only when it changes; without
+the module or the socket they fall back to `pane wait-output` and a 0.5 s check.
+
+With --machine <label> (a saved Herdr machine, `herdr machine list`) the whole
+command runs on that machine's herdr-service over SSH (a login shell, so its own
+PATH): the tab is owned there, the records live there, the waits use that
+server's events, notifications show on that server (Herdr forwards them), and
+--cwd is a path there. `start` without --workspace forwards the command as-is so
+the remote `herdr-service` creates or reuses its own `"services"` workspace
+(closing its initial idle shell pane); an explicit `--workspace` / `--session`
+is forwarded unchanged. The output and exit code are the remote command's; an
+unreachable machine exits 255 with SSH's message.
+
+From a delegated lane, `start` records the lane (`lane`: its name, or "(unnamed)") and `run` gives the command
+that lane's exec-time guard (LOOMATIC_LANE, an empty LOOMATIC_LANE_ALLOW: no capability in a service window, the
+shims first on PATH, the pre-push hook), or the start is refused when the guard cannot be set up here; `restart`
+keeps the recorded lane. Once that command is over for good, the pane's shell becomes a login shell with the same
+guard (the hidden `shell`, exec'd in the `always` block), as the Rex runner's. With --machine (or any abbreviation of it) the lane goes to the remote herdr-service as
+the hidden --lane-guard option, which an older one refuses (docs/orchestration.md, exec-time guard).
+
+Records: ${XDG_STATE_HOME:-~/.local/state}/herdr-service/<name>.json.
+"""
+from __future__ import annotations
+
+import sys
+
+# On a Python older than 3.11 (macOS's /usr/bin/python3 is 3.9) run again on the one the Loomatic bootstrap
+# recorded, or stop with one line naming the fix. So this file must keep parsing there (no `match` statement).
+if sys.version_info < (3, 11):
+    import os
+    _RECORDED = os.path.expanduser("~/.local/lib/loomatic/python3")
+    _USABLE = os.path.isfile(_RECORDED) and os.access(_RECORDED, os.X_OK)
+    if _USABLE and "LOOMATIC_PYTHON_REEXEC" not in os.environ:
+        os.environ["LOOMATIC_PYTHON_REEXEC"] = "1"  # once: a 3.11+ clears it below, an old one (any pid) stops here
+        os.execv(_RECORDED, [_RECORDED, os.path.abspath(__file__), *sys.argv[1:]])
+    sys.exit(f"{os.path.basename(__file__)}: needs Python 3.11+, not {sys.version.split()[0]} ({sys.executable}), "
+             + (f"and the one recorded at {_RECORDED} is not 3.11+ either" if _USABLE
+                else f"and none is recorded at {_RECORDED}") + ": rerun the Loomatic bootstrap with Python 3.11+")
+else:  # a launcher this one execs (mux -> herdr-*) checks its own interpreter again
+    import os
+    os.environ.pop("LOOMATIC_PYTHON_REEXEC", None)
+
+import argparse
+import calendar
+import contextlib
+import json
+import os
+import re
+import secrets
+import shlex
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+# The knobs (mux_service.core.KNOBS, under MUX_SERVICE_ then HERDR_SERVICE_): STOP_S (15) the grace period after Ctrl-C, FAST_S (60) a
+# run shorter than this is a fast exit, BACKOFF_MAX_S (300) the cap of the doubling respawn delay, POLL_S (1) how
+# often a respawned run is checked for --ready.
+# The typed line's hook protocol: a pane keeps the line it was typed with, so the hook knows which one ran it.
+# 1 (no --proto): `<command>; exited ...` and the shell's own `sleep` in the respawn loop.
+# 2: `{ run ... } always { exited ... --proto 2 }`, and the hook sleeps the respawn delay itself.
+PROTO = 2
+START_S = 30.0  # without --ready, how long `start` waits for the typed command to begin (as on Rex)
+# A command killed by SIGHUP most likely went with its pane: the runner waits this long for its own (as on Rex).
+HANGUP_GRACE_S = 1.0
+# Set by `--machine` on the caller's side, so hints printed here name that machine.
+MACHINE = os.environ.get("HERDR_SERVICE_MACHINE") or None
+VIA = f" --machine {MACHINE}" if MACHINE else ""
+
+
+# herdr/lib (repository) or ~/.local/lib/herdr (installed).
+for lib in (Path(__file__).resolve().parent.parent / "lib" / "herdr", Path(__file__).resolve().parent.parent / "lib"):
+    if (lib / "herdr_events.py").is_file():
+        sys.dont_write_bytecode = True  # no __pycache__ in the repository or the installed copy
+        sys.path.insert(0, str(lib))
+        break
+try:
+    import herdr_events as EVENTS
+except Exception:  # a missing or broken copy falls back to the pre-event waits
+    EVENTS = None
+try:
+    import herdr_shared
+except ImportError as error:
+    sys.exit(f"herdr-service: {error}" if error.name == "mux_shared"
+             else "herdr-service: its herdr_shared module is missing: sync the herdr component (Loomatic bootstrap)")
+try:  # beside mux_shared, which herdr_shared put on sys.path
+    from mux_service import core
+except ImportError:
+    sys.exit("herdr-service: its mux_service package is missing: sync the mux component (Loomatic bootstrap)")
+from mux_service.core import DEFAULT_WORKSPACE as DEFAULT_WORKSPACE_LABEL  # noqa: E402
+from mux_service.core import ServiceError, clock  # noqa: E402
+
+
+def subscribe(subscriptions: list[dict]):
+    """An event subscription, or None when the module or the socket is missing."""
+    if not EVENTS:
+        return None
+    socket = EVENTS.socket_path()
+    if not socket or not socket.exists():
+        return None
+    try:
+        return EVENTS.Subscription(subscriptions)
+    except EVENTS.EventsUnavailable:
+        return None
+
+
+def herdr(*args: str, timeout: float = 120) -> dict:
+    try:
+        result = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ServiceError(f"herdr {' '.join(args[:2])}: {error}") from None
+    try:
+        payload = json.loads(result.stdout or result.stderr or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    if result.returncode == 0:
+        return payload.get("result") or {}
+    code = (payload.get("error") or {}).get("code") or f"exit {result.returncode}"
+    raise ServiceError(f"herdr {' '.join(args[:2])} failed ({code})", code=code)
+
+
+# Records (mux_service.core.Store) ---------------------------------------------
+
+class Herdr(core.Backend):
+    name = "herdr"
+    prog = "herdr-service"
+    state_parts = ("herdr-service",)
+    place = "tab"
+    workspace_noun = "workspace"
+    workspace_hint = "a current workspace ID"
+    workspace_metavar = None
+    start_workspace_help = "the workspace to open the tab in (default: services)"
+    restart_workspace_help = "start it in this workspace instead of the default/recorded one"
+    machine_help = "a saved Herdr machine: run this command there"
+    lane_actions = ("start", "restart")
+    knob_prefixes = ("MUX_SERVICE_", "HERDR_SERVICE_")  # the neutral name wins, as on Rex
+    doc = __doc__ or ""
+
+    def dumps(self, data: dict) -> str:
+        return core.compact_json(data)
+
+    def find_workspace(self, target: str) -> tuple[str | None, str | None]:
+        return find_workspace(target)
+
+    def state_of(self, name: str, data: dict) -> tuple[str, bool]:
+        return state_of(name, data)
+
+    def handle_text(self, data: dict) -> str:
+        return data.get("pane_id") or "-"
+
+    def via(self) -> str:
+        return VIA
+
+    def add_hidden(self, commands) -> None:
+        # Hidden: the exit hook typed around the service's command in its pane, and the laneguard plugin's call.
+        hook = commands.add_parser("exited")
+        hook.add_argument("name")
+        hook.add_argument("code", type=int)
+        hook.add_argument("--respawn", action="store_true")
+        hook.add_argument("--token", required=True)
+        hook.add_argument("--proto", type=int, default=1)
+        gone = commands.add_parser("closed")
+        gone.add_argument("pane")
+        gone.add_argument("--name")
+        gone.add_argument("--token")
+        # Hidden: a lane service's pane shell after its command, exec'd in the `always` block (typed_line).
+        shell = commands.add_parser("shell")
+        shell.add_argument("name")
+        shell.add_argument("--token", required=True)
+        shell.add_argument("--lane", required=True)
+
+
+CORE = core.ServiceCore(Herdr())
+record_dir = CORE.store.record_dir
+record_path = CORE.store.record_path
+read_record = CORE.store.read_record
+write_record = CORE.store.write_record
+locked = CORE.store.locked  # one lock for every read-modify-write of the records (start, stop, exited, closed)
+workspace_locked = CORE.store.lock(".workspace.lock")  # the default 'services' workspace's lookup/creation
+operation = CORE.store.operation  # start/stop/restart of one name
+stopping = CORE.stopping
+respawn_delay = CORE.respawn_delay
+
+
+def launch_spec(data: dict) -> dict:
+    return {key: data[key] for key in ("cwd", "command", "ready", "timeout_s", "respawn", "workspace_id",
+                                       "session_label", "workspace_override", "machine", "lane")
+            if key in data}
+
+
+def active(data: dict) -> bool:
+    return not (data.get("stopped_at") or data.get("gone_at"))
+
+
+def same_pane_record(current: dict | None, observed: dict) -> bool:
+    """The same generation and pane binding; legacy records with no token require an exact match."""
+    return bool(current and (current == observed if not observed.get("token") else all(
+        current.get(key) == observed.get(key) for key in (
+            "token", "pane_id", "tab_id", "pane_shell", "stopping_at", "gone_at", "stopped_at"))))
+
+
+def same_shell_transition(current: dict | None, observed: dict) -> bool:
+    """The same recorded generation, shell and transition, independent of its pane/tab IDs."""
+    return bool(current and observed.get("token") and observed.get("pane_shell") and all(
+        current.get(key) == observed.get(key) for key in ("token", "pane_shell", "stopping_at", "gone_at", "stopped_at")))
+
+
+def active_token(data: dict | None, token: str) -> bool:
+    return bool(data and active(data) and data.get("token") == token and not stopping(data))
+
+
+def via(data: dict) -> str:
+    return f" --machine {data['machine']}" if data.get("machine") else ""
+
+
+# Panes -----------------------------------------------------------------------
+
+def pane_info(pane: str) -> dict | None:
+    try:
+        info = herdr("pane", "get", pane).get("pane")
+    except ServiceError as error:
+        if error.code == "pane_not_found":
+            return None
+        raise
+    if not isinstance(info, dict) or not info:
+        raise ServiceError(f"cannot verify pane {pane}: Herdr returned no pane details")
+    return info
+
+
+def process_info(pane: str) -> dict:
+    return herdr("pane", "process-info", "--pane", pane).get("process_info") or {}
+
+
+def shell_started_at(started: str) -> int:
+    return calendar.timegm(time.strptime(started, "%a %b %d %H:%M:%S %Y"))
+
+
+def shell_identity(pane: str) -> list | None:
+    """Read PID and start time, or None only if the pane has disappeared."""
+    try:
+        pid = process_info(pane).get("shell_pid")
+    except ServiceError as error:
+        if error.code != "pane_not_found":
+            raise
+        pid = None
+    if type(pid) is int and pid > 0:
+        try:
+            result = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="],
+                                    env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
+                                    capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ServiceError(f"cannot verify shell identity for {pane}: {error}") from None
+        started = result.stdout.strip()
+        if result.returncode == 0:
+            try:
+                shell_started_at(started)
+            except ValueError:
+                pass
+            else:
+                return [pid, started]
+    # A missing PID/start time could mean the pane closed during the probe, or merely that ownership is unknown.
+    if pane_info(pane) is None:
+        return None
+    raise ServiceError(f"cannot verify shell identity for {pane}; inspect it before retrying")
+
+
+def owned_pane(name: str, data: dict, pane: str) -> bool:
+    info = pane_info(pane)
+    if info is None or info.get("label") != f"svc-{name}":
+        return False
+    identity = shell_identity(pane)
+    if identity is None:
+        return False
+    if data.get("pane_shell"):
+        return identity == data["pane_shell"]
+    # Legacy record: at minimum, the shell must already have existed when start recorded it.
+    started = data.get("started_at")
+    if not isinstance(started, (int, float)):
+        raise ServiceError(f"cannot verify the legacy service {name} in {pane}; inspect it by hand")
+    return shell_started_at(identity[1]) <= started
+
+
+def labeled_panes(name: str) -> list[dict]:
+    return [row for row in herdr("pane", "list").get("panes") or [] if row.get("label") == f"svc-{name}"]
+
+
+def live_pane(name: str, data: dict) -> str | None:
+    """Resolve this generation's pane, including a verified move a peer already recorded."""
+    if not active(data) or not (pane := data.get("pane_id")):
+        return None
+    if owned_pane(name, data, pane) and same_pane_record(read_record(name), data):
+        return pane
+    rows = labeled_panes(name)
+    if not data.get("pane_shell") and len(rows) > 1:
+        raise ServiceError(f"multiple panes are labeled svc-{name}; cannot verify a legacy pane move")
+    matches = [row for row in rows if owned_pane(name, data, row["pane_id"])]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise ServiceError(f"multiple panes match the shell for svc-{name}; cannot verify the pane move")
+    moved = matches[0]
+    binding = {"pane_id": moved["pane_id"], "tab_id": moved.get("tab_id") or data.get("tab_id")}
+    with locked():
+        current = read_record(name)
+        if same_pane_record(current, data):
+            current.update(binding)
+            write_record(name, current)
+        elif not same_shell_transition(current, data) or any(current.get(key) != value for key, value in binding.items()):
+            return None  # a peer may publish this exact move, but not a different binding or transition
+        data.update(current)
+    return moved["pane_id"]
+
+
+def busy(pane: str) -> bool:
+    """True while anything but the shell holds the foreground."""
+    try:
+        info = process_info(pane)
+    except ServiceError as error:
+        if error.code == "pane_not_found":
+            return False
+        raise
+    shell = info.get("shell_pid")
+    return any(proc.get("pid") != shell for proc in info.get("foreground_processes") or [])
+
+
+def tail(pane: str, lines: int = 15) -> str:
+    """The pane's last output lines (`pane read` prints plain text, not JSON)."""
+    try:
+        result = subprocess.run(["herdr", "pane", "read", pane, "--source", "recent", "--lines", str(lines)],
+                                capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return "\n".join(line.rstrip() for line in result.stdout.splitlines() if line.strip())
+
+
+DEBUG_LINE = re.compile(r"^\s*(?:debug\d*:|\[?debug\]?[\s:]|DEBUG\b|\[DEBUG\])", re.I)
+
+
+def notify(title: str, body: str) -> None:
+    """A Herdr notification on this server; never fails the caller."""
+    try:
+        herdr("notification", "show", title, "--body", body, "--sound", "request")
+    except ServiceError:
+        pass
+
+
+def state_of(name: str, data: dict) -> tuple[str, bool]:
+    """This record's state from its own pane (`pane get`, then process-info), and whether the pane is open."""
+    if data.get("stopped_at"):
+        return "stopped", False
+    pane = live_pane(name, data)
+    if not pane:
+        return core.gone_state(data), False
+    if stopping(data):
+        return "stopping", True
+    if busy(pane):
+        return core.busy_state(data, starting_note=True), True
+    return core.idle_state(data), True
+
+
+# Commands --------------------------------------------------------------------
+
+def typed_line(name: str, data: dict) -> str:
+    """The line typed in the pane (zsh): the runner and the command, the exit hook in `always`, the respawn loop."""
+    tool = str(Path(__file__).absolute())
+    state = os.environ.get("XDG_STATE_HOME")
+    prefix = f"XDG_STATE_HOME={shlex.quote(state)} " if state else ""
+    token = ["--token", data["token"]]
+    run = f"{prefix}{shlex.join([tool, 'run', name, *token, '--'])} {shlex.join(data['command'])}"
+    hook = f"{prefix}{shlex.join([tool, 'exited', name])} $? {shlex.join(token)} --proto {PROTO}"
+    # A lane's service: once its command is over for good (in `always`, so after a Ctrl-C too) the pane's shell
+    # becomes one with the lane's exec-time guard, as the Rex runner's login shell keeps it (guarded_shell).
+    lane = data.get("lane")
+    shell = (f"exec {shlex.join([tool, 'shell', name, *token, '--lane', str(lane.get('name') or '')])}"
+             if isinstance(lane, dict) else "")
+    if not data.get("respawn"):
+        return f"{{ {run} }} always {{ {hook}{'; ' + shell if shell else ''} }}"
+    after = f"; (( _herdr_service_rc == 0 )) || {shell}" if shell else ""
+    return (f"while :; do {{ {run} }} always {{ {hook} --respawn; _herdr_service_rc=$?{after} }}; "
+            f"(( _herdr_service_rc == 0 )) || break; done")
+
+
+def find_workspace(target: str) -> tuple[str | None, str | None]:
+    """Match `target` by workspace_id first, then label; returns (workspace_id, label) or (None, None)."""
+    return core.match_workspace(herdr("workspace", "list").get("workspaces") or [], target, "workspace_id")
+
+
+def start_lane(name: str, given: dict | None) -> dict | None:
+    """The lane this start runs its command for (ServiceCore.start_lane, mux_shared.service_lane): the caller's,
+    else `given` (a restart's recorded lane, or --lane-guard from a caller on another machine); its exec-time guard
+    must be usable here, or no start."""
+    return CORE.start_lane(name, given)
+
+
+given_lane = core.given_lane  # --lane-guard's lane; --lane-allow is never trusted
+
+
+def start(args: argparse.Namespace) -> int:
+    name = args.name
+    lane = start_lane(name, given_lane(args))
+    # Checked before anything is created, as on Rex (with --machine this runs on that machine, for its paths).
+    if args.ready:
+        try:
+            re.compile(args.ready)
+        except re.error as error:
+            raise ServiceError(f"--ready {args.ready!r} is not a valid regex: {error}") from None
+    if not Path(args.cwd).expanduser().resolve().is_dir():
+        raise ServiceError(f"--cwd {Path(args.cwd).expanduser().resolve()} is not a directory")
+    with operation(name):
+        old = read_record(name)
+        if old:
+            state, open_ = state_of(name, old)
+            if open_:
+                raise ServiceError(f"{name} already has pane {old['pane_id']} ({state}); restart it: herdr-service "
+                                   f"restart {name}{VIA}, or stop it: herdr-service stop {name}{VIA}")
+        cwd = str(Path(args.cwd).expanduser().resolve())
+        spec: dict = {"cwd": cwd, "command": args.command, "ready": args.ready, "timeout_s": args.timeout_s,
+                      "respawn": args.respawn, "machine": MACHINE}
+        if lane is not None:
+            spec["lane"] = lane  # `run` runs the command with the lane's exec-time guard
+        if args.workspace and args.workspace != DEFAULT_WORKSPACE_LABEL:  # "services" is the unpinned default
+            wid, label = find_workspace(args.workspace)
+            spec["workspace_id"] = wid or args.workspace
+            spec["session_label"] = label
+            spec["workspace_override"] = True
+        else:
+            spec["workspace_id"] = None
+            spec["session_label"] = DEFAULT_WORKSPACE_LABEL
+        return launch(name, old, spec)
+
+
+def launch(name: str, old: dict | None, spec: dict) -> int:
+    """Publish only after creating the pane. Retain the last retryable spec until dispatch/readiness succeeds."""
+    if strays := labeled_panes(name):
+        pane = strays[0]["pane_id"]
+        raise ServiceError(f"pane {pane} is labeled svc-{name} but herdr-service has no record of it "
+                           f"(left over or started by hand); read it (herdr pane read {pane}) and close "
+                           f"it yourself, then start again")
+    label = f"svc-{name}"
+    if spec.get("workspace_id") is None:
+        def _extract_ws(made: dict) -> tuple[str, str | None]:
+            root = made.get("root_pane")
+            pane_id = root.get("pane_id") if isinstance(root, dict) else None
+            ws = made.get("workspace")
+            wid = ws.get("workspace_id") if isinstance(ws, dict) else None
+            return (str(wid) if wid else ""), (str(pane_id) if pane_id else None)
+
+        with workspace_locked():
+            ws_id, _ = find_workspace(DEFAULT_WORKSPACE_LABEL)
+            idle_pane = None
+            try:
+                if ws_id is None:
+                    made_ws = herdr("workspace", "create", "--label", DEFAULT_WORKSPACE_LABEL, "--cwd", spec["cwd"], "--no-focus")
+                    ws_id, idle_pane = _extract_ws(made_ws)
+                    if not ws_id:
+                        raise ServiceError("herdr workspace create returned no workspace_id")
+                try:
+                    created = herdr("tab", "create", "--workspace", ws_id, "--label", label, "--cwd", spec["cwd"], "--no-focus")
+                except ServiceError as error:
+                    if idle_pane is not None or error.code != "workspace_not_found":
+                        raise
+                    made_ws = herdr("workspace", "create", "--label", DEFAULT_WORKSPACE_LABEL, "--cwd", spec["cwd"], "--no-focus")
+                    ws_id, idle_pane = _extract_ws(made_ws)
+                    if not ws_id:
+                        raise ServiceError("herdr workspace create returned no workspace_id")
+                    created = herdr("tab", "create", "--workspace", ws_id, "--label", label, "--cwd", spec["cwd"], "--no-focus")
+            finally:
+                if idle_pane:
+                    with contextlib.suppress(ServiceError):
+                        herdr("pane", "close", idle_pane)
+        spec = {**spec, "workspace_id": ws_id, "session_label": DEFAULT_WORKSPACE_LABEL}
+    else:
+        created = herdr("tab", "create", "--workspace", spec["workspace_id"], "--label", label, "--cwd", spec["cwd"], "--no-focus")
+    pane, tab = created["root_pane"]["pane_id"], created["tab"]["tab_id"]
+    shell = shell_identity(pane)
+    if not shell:
+        raise ServiceError(f"cannot verify the new shell in {pane}; inspect that pane by hand")
+    data = {**spec, "pane_id": pane, "tab_id": tab, "pane_shell": shell,
+            "token": secrets.token_hex(16), "started_at": time.time(), "run_started_at": time.time(),
+            "health": "starting"}
+    if old:
+        data["retry_spec"] = old.get("retry_spec") or launch_spec(old)
+    published = False
+    where = f"{name}: tab {tab}, pane {pane}; stop with: herdr-service stop {name}{VIA}"
+    args = argparse.Namespace(name=name, **spec)
+    with contextlib.ExitStack() as stack:
+        try:
+            if shell_identity(pane) != shell:
+                raise ServiceError(f"{pane}: the new pane changed before it could be named")
+            require_launch_record(name, old, None)
+            herdr("pane", "rename", pane, label)
+            with locked():
+                old = require_launch_record(name, old, None)
+                write_record(name, data)
+                published = True
+            events = subscribe([{"type": "pane.output_matched", "pane_id": pane, "source": "recent",
+                                 "match": {"type": "regex", "value": args.ready}},
+                                {"type": "pane.updated"}, {"type": "pane.exited"}]) if args.ready else None
+            if events:
+                stack.callback(events.close)
+            if not owned_pane(name, data, pane):
+                raise ServiceError(f"{pane}: the new pane changed before the command could be sent")
+            require_launch_record(name, old, data)
+            herdr("pane", "run", pane, typed_line(name, data))
+        except (ServiceError, OSError) as error:
+            if not rollback_launch(name, pane, shell, old, data if published else None):
+                raise ServiceError(f"{error}; could not safely clean up pane {pane}, inspect it before retrying") from None
+            raise
+        if events:
+            try:
+                ready_on_events(events, args, pane, where)
+                args.ready = None  # ready
+            except EVENTS.EventsUnavailable:
+                pass  # the stream dropped: fall back to wait-output for the remaining check
+        if args.ready:
+            try:
+                herdr("pane", "wait-output", pane, "--regex", args.ready, "--source", "recent",
+                      "--timeout", str(int(args.timeout_s * 1000)), timeout=args.timeout_s + 10)
+            except ServiceError as error:
+                output = tail(pane) if owned_pane(name, data, pane) else ""
+                raise ServiceError(f"{name} not ready ({error}); it may still be running. {where}\n{output}") from None
+        if not spec.get("ready"):
+            wait_begun(name, data, pane, min(float(spec.get("timeout_s") or 60), START_S), where)
+        with locked():
+            current = read_record(name)
+            if not active_token(current, data["token"]):
+                raise ServiceError(f"{name}: its launch is no longer current; run herdr-service list")
+            if current.pop("retry_spec", None) is not None:
+                write_record(name, current)
+        if spec.get("ready"):
+            mark_up(name, data["token"])
+    respawn = f"; respawns {args.respawn:g} s after each exit" if args.respawn else ""
+    print(f"started {where}{respawn}")
+    return 0
+
+
+def wait_begun(name: str, data: dict, pane: str, limit: float, where: str) -> None:
+    """Without --ready, until the typed command began (the runner recorded its run, or the pane's foreground is not
+    its shell), as Rex waits for its runner; a pane that closed, or a command that never began, is an error."""
+    deadline = time.monotonic() + limit
+    while True:
+        current = read_record(name)
+        if not active_token(current, data["token"]):
+            raise ServiceError(f"{name}: its launch is no longer current; run herdr-service list")
+        if current.get("run_started_at") != data["run_started_at"] or current.get("exits"):
+            return
+        if not owned_pane(name, data, pane):
+            raise ServiceError(f"{name}: its pane closed before its command began. {where}")
+        if busy(pane):
+            return
+        if time.monotonic() >= deadline:
+            raise ServiceError(f"{name}: its command did not begin within {limit:g} s. {where}\n{tail(pane)}")
+        time.sleep(0.2)
+
+
+def require_launch_record(name: str, old: dict | None, candidate: dict | None) -> dict | None:
+    current = read_record(name)
+    if candidate:
+        valid = same_pane_record(current, candidate)
+    else:
+        # `closed` can record the old pane's loss while we create its successor. Preserve that update on rollback.
+        valid = current == old or (old and current and active(old) and current.get("gone_at")
+                                   and current == {**old, "gone_at": current["gone_at"]})
+    if not valid:
+        raise ServiceError(f"{name}: its record changed during launch; run herdr-service list")
+    return current
+
+
+def rollback_launch(name: str, pane: str, shell: list, old: dict | None, candidate: dict | None) -> bool:
+    """A failed setup may close only the pane it created, and restore only its own published generation."""
+    try:
+        if shell_identity(pane) == shell:
+            if candidate:
+                require_launch_record(name, old, candidate)
+            else:
+                # A replacement can win publication without owning our unpublished pane. Never close a
+                # pane referenced by any record, even if its binding still names a different ID for this shell.
+                with locked():
+                    for path in record_dir().glob("*.json"):
+                        current = read_record(path.stem)
+                        if current is None or current.get("pane_id") == pane or current.get("pane_shell") == shell:
+                            return False
+            with contextlib.suppress(ServiceError):
+                herdr("pane", "close", pane)
+            if shell_identity(pane) == shell:
+                return False
+        if candidate:
+            with locked():
+                current = read_record(name)
+                # A close event may have set gone_at for this same candidate while we were closing it.
+                if not current or not same_pane_record(current, {**candidate, "gone_at": current.get("gone_at")}):
+                    return False  # a replacement or move owns the record now
+                if old:
+                    write_record(name, old)
+                else:
+                    record_path(name).unlink()
+        return True
+    except (ServiceError, OSError):
+        return False
+
+
+def ready_on_events(events, args: argparse.Namespace, pane: str, where: str) -> None:
+    """Until the first --ready match, the service exits, or the timeout."""
+    command = shlex.join(args.command)
+    deadline = time.monotonic() + args.timeout_s
+    seen_busy = False
+    while True:
+        left = deadline - time.monotonic()
+        event = events.next(left) if left > 0 else None
+        if event is None:
+            state = "it is still running" if pane_info(pane) and busy(pane) else "it is not running"
+            raise ServiceError(f"{args.name} not ready after {args.timeout_s:g} s; {state}. {where}\n{tail(pane)}")
+        if EVENTS.pane_of(event) != pane:
+            continue
+        name = str(event.get("event")).replace(".", "_")
+        if name == "pane_output_matched":
+            line = str((event.get("data") or {}).get("matched_line") or "")
+            if command in line:
+                raise ServiceError(f"{args.name}: --ready {args.ready!r} matched the command line itself ({line.strip()!r}), "
+                                   f"not the service's output; use a pattern only the service prints. It is still "
+                                   f"running. {where}")
+            return
+        if name == "pane_exited":
+            raise ServiceError(f"{args.name}: its pane exited before it was ready. {where}")
+        if name == "pane_updated":
+            if busy(pane):
+                seen_busy = True
+            elif seen_busy:
+                raise ServiceError(f"{args.name} exited before it was ready (the shell is back in the foreground). "
+                                   f"{where}\n{tail(pane)}")
+
+
+def wait_until_idle(name: str, data: dict, pane: str, events) -> bool:
+    """True once this shell holds the foreground again (or the pane is gone) within STOP_S."""
+    deadline = time.monotonic() + CORE.knob("STOP_S")
+    while True:
+        require_stop_record(name, data)
+        if not owned_pane(name, data, pane) or not busy(pane):
+            return True
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        if not events:
+            time.sleep(min(0.5, left))
+            continue
+        # Check again only when this pane changes, or once more at the deadline.
+        try:
+            while (event := events.next(max(0.0, deadline - time.monotonic()))) is not None:
+                if EVENTS.pane_of(event) == pane:
+                    break
+        except EVENTS.EventsUnavailable:
+            events = None  # the stream dropped: check every 0.5 s for the rest
+
+
+def require_stop_record(name: str, data: dict) -> dict:
+    current = read_record(name)
+    if not same_pane_record(current, data):
+        raise ServiceError(f"{name}: its record changed during stop; run herdr-service list")
+    return current
+
+
+def pane_during_stop(name: str, data: dict, pane: str, verb: str, *args: str) -> None:
+    require_stop_record(name, data)
+    try:
+        herdr("pane", verb, pane, *args)
+    except ServiceError as error:
+        if error.code != "pane_not_found":
+            raise
+
+
+def stop_service(name: str, observed: dict) -> dict:
+    if observed.get("stopped_at"):
+        print(f"{name}: already stopped")
+        return observed
+    # Marked first, so the exit hook and laneguard stay quiet about this deliberate stop.
+    with locked():
+        data = require_stop_record(name, observed)
+        data["stopping_at"] = time.time()
+        write_record(name, data)
+    closed_pane = None
+    try:
+        if pane := live_pane(name, data):
+            events = subscribe([{"type": "pane.updated"}, {"type": "pane.exited"}, {"type": "pane.closed"}])
+            try:
+                if busy(pane) and owned_pane(name, data, pane):
+                    pane_during_stop(name, data, pane, "send-keys", "ctrl+c")
+                    if not wait_until_idle(name, data, pane, events):
+                        raise ServiceError(f"{name}: still running in {pane} after Ctrl-C; inspect it (herdr pane read {pane})")
+                if owned_pane(name, data, pane):
+                    pane_during_stop(name, data, pane, "close")
+                    closed_pane = pane
+                if live_pane(name, data):
+                    raise ServiceError(f"{name}: its pane is still open at {data['pane_id']}")
+            finally:
+                if events:
+                    events.close()
+        with locked():
+            current = require_stop_record(name, data)
+            stopped = {**(current.get("retry_spec") or launch_spec(current)), "token": current.get("token"),
+                       "stopped_at": time.time()}
+            write_record(name, stopped)
+    except BaseException:
+        with locked():
+            current = read_record(name)
+            # A peer may have rebound the pane while we were checking it. Clear only this attempt's mark.
+            if same_pane_record(current, data) or same_shell_transition(current, data):
+                current.pop("stopping_at", None)
+                write_record(name, current)
+        raise
+    print(f"{name}: stopped" + (f", pane {closed_pane} closed" if closed_pane else ""))
+    return stopped
+
+
+def stop(names: list[str]) -> int:
+    failed = 0
+    for name in names:
+        try:
+            with operation(name):
+                data = read_record(name)
+                if data is None:
+                    raise ServiceError(f"{name}: not started by herdr-service")
+                stop_service(name, data)
+        except ServiceError as error:
+            print(error)
+            failed = 1
+    return failed
+
+
+def restart(name: str, workspace: str | None, given: dict | None = None) -> int:
+    with operation(name):
+        data = read_record(name)
+        if data is None:
+            raise ServiceError(f"{name} was not started by herdr-service; start it with herdr-service start")
+        spec = dict(data.get("retry_spec") or launch_spec(data))
+        # The caller's lane, else the one a caller elsewhere forwarded, else the recorded one: a service a lane
+        # started keeps its guard when restarted.
+        lane = start_lane(name, given or spec.get("lane"))
+        spec.pop("lane", None)
+        if lane is not None:
+            spec["lane"] = lane
+        found = CORE.restart_target(name, workspace, spec.get("workspace_id"), bool(spec.get("workspace_override")))
+        if found:
+            new_spec = {"ready": None, "timeout_s": 60, "respawn": None, **spec,
+                        "workspace_id": found[0], "session_label": found[1], "workspace_override": True}
+        else:
+            new_spec = {"ready": None, "timeout_s": 60, "respawn": None, **spec,
+                        "workspace_id": None, "session_label": DEFAULT_WORKSPACE_LABEL}
+            new_spec.pop("workspace_override", None)
+        if live_pane(name, data):
+            data = stop_service(name, data)
+        return launch(name, data, new_spec)
+
+
+def last_output(pane: str | None, token: str) -> str:
+    """The service's last output line, preferring one that is not a debug line (`ssh -v`), without the typed
+    line and the run marker (both carry the token)."""
+    if not pane:
+        return ""
+    return core.last_line(tail(pane, 40), token)
+
+
+def run_command(name: str, token: str, command: list[str]) -> int:
+    """Typed in the pane before the command: run it, note a Ctrl-C (the exit hook reads it), watch for "up"."""
+    now = time.time()
+    with locked():
+        data = read_record(name)
+        if not active_token(data, token):
+            return 1
+        data["run_started_at"] = now
+        data.pop("interrupted_at", None)
+        data.pop("next_run_at", None)
+        write_record(name, data)
+    interrupts: list[float] = []
+    # Ctrl-C reaches the command and this runner alike (one foreground process group); the command decides how
+    # to end, and the runner records that it was asked to. A trapping command such as ssh exits 255, not 130.
+    signal.signal(signal.SIGINT, lambda *_: interrupts.append(time.time()))
+    done = threading.Event()
+    if data.get("health") != "up" and not (data.get("health") == "starting" and data.get("ready")):
+        marker = None
+        if data.get("ready") and data.get("health") == "down":
+            marker = f"herdr-service: {name} run {int(data.get('exits') or 0) + 1} ({token}.{int(now)})"
+            print(marker, flush=True)
+        threading.Thread(target=watch_up, args=(name, token, dict(data), marker, done), daemon=True).start()
+    held: list[subprocess.Popen] = []
+    hung_up = threading.Event()
+
+    def on_hangup(signum: int, _frame) -> None:
+        # The pane closed (by hand, or its shell ended): the same SIGHUP reaches the command; tell it on.
+        hung_up.set()
+        for child in held:
+            with contextlib.suppress(OSError):
+                child.send_signal(signum)
+
+    signal.signal(signal.SIGHUP, on_hangup)
+    env = None
+    if data.get("lane") is not None:  # started from a lane: the command runs with its exec-time guard
+        try:
+            env = {**os.environ, **herdr_shared.service_guard_env(data["lane"])}
+        except RuntimeError as error:
+            done.set()
+            print(f"herdr-service {name}: not running the command: it was started from a lane, but {error}",
+                  file=sys.stderr)
+            return 126
+    try:
+        child = subprocess.Popen(command, env=env)
+    except OSError as error:
+        done.set()
+        print(f"herdr-service {name}: cannot run {command[0]}: {error}", file=sys.stderr)
+        return 127
+    held.append(child)
+    signal.signal(signal.SIGTERM, lambda signum, _: child.send_signal(signum))
+    code = child.wait()
+    done.set()
+    if code == -signal.SIGHUP:  # a loaded machine may deliver the group's SIGHUP to the command first
+        hung_up.wait(HANGUP_GRACE_S)
+    if hung_up.is_set():
+        pane_gone(name, token)
+        return 128 + signal.SIGHUP
+    if interrupts:
+        with locked():
+            current = read_record(name)
+            if active_token(current, token):
+                current["interrupted_at"] = interrupts[0]
+                write_record(name, current)
+    return 128 - code if code < 0 else code  # never re-raised: the always block and the hook decide
+
+
+def pane_gone(name: str, token: str) -> None:
+    """The runner's pane closed while the command ran (its SIGHUP): record gone_at and tell, as `closed` does, without
+    the laneguard plugin and whatever ID the pane has now (a pane herdr-layout moved)."""
+    with locked():
+        current = read_record(name)
+        if not active_token(current, token):
+            return  # a stop closed it, or a newer start replaced it: quiet
+        current["gone_at"] = time.time()
+        write_record(name, current)
+    notify(f"Service {name}: its pane closed",
+           f"Pane {current.get('pane_id')} closed while the service ran (closed by hand, or its shell ended). "
+           f"Restart: herdr-service restart {name}{via(current)}")
+
+
+def guarded_shell(name: str, lane: str) -> int:
+    """A lane service's pane shell once its command is over: the login shell, with the lane's exec-time guard
+    (LOOMATIC_LANE, no capability, the shims first on PATH, the pre-push hook), as on Rex. A guard that cannot be
+    set up opens no shell (the pane's shell ends)."""
+    env = dict(os.environ)
+    try:
+        env.update(herdr_shared.service_guard_env({"name": lane or herdr_shared.UNNAMED_LANE, "allow": ""}))
+    except RuntimeError as error:
+        print(f"herdr-service {name}: no shell here: it ran for a lane, but {error}", file=sys.stderr)
+        return 126
+    shell = env.get("SHELL") or "/bin/zsh"
+    sys.stdout.flush()
+    try:
+        os.execve(shell, [f"-{Path(shell).name}"], env)  # a login shell, as the Rex runner execs
+    except OSError as error:
+        print(f"herdr-service {name}: cannot start your shell {shell}: {error}", file=sys.stderr)
+    return 127
+
+
+def watch_up(name: str, token: str, data: dict, marker: str | None, done: threading.Event) -> None:
+    """Mark the service up: its --ready line on this run (after the marker), or, without one, FAST_S alive."""
+    try:
+        pattern = re.compile(data["ready"]) if marker else None
+    except re.error:
+        pattern = None
+    if not pattern:
+        if not done.wait(CORE.knob("FAST_S")):
+            mark_up(name, token)
+        return
+    marker_id = marker[marker.rindex("(") + 1:-1]
+    deadline = time.monotonic() + float(data.get("timeout_s") or 60)
+    poll = CORE.knob("POLL_S")
+    seen = False
+    while not done.wait(poll) and time.monotonic() < deadline:
+        if not active_token(read_record(name), token):
+            return
+        try:
+            pane = live_pane(name, data)
+        except ServiceError:
+            continue  # ownership is unresolved; do not read this pane's output
+        if not pane:
+            continue
+        seen, ready = core.ready_after(tail(pane, 60).splitlines(), marker_id, seen, pattern, token)
+        if ready:
+            mark_up(name, token)
+            return
+
+
+def mark_up(name: str, token: str) -> None:
+    """The service is up; tell once when it comes back after being down."""
+    marked = CORE.mark_up(name, lambda data: active_token(data, token))
+    if marked is None:
+        return
+    was, data = marked
+    if was == "down" and active_token(read_record(name), token):
+        since = data.get("down_at")
+        since = f", down since {clock(since)}" if isinstance(since, (int, float)) else ""
+        notify(f"Service {name} is back up",
+               f"Up again at {time.strftime('%H:%M:%S')}{since}. Stop it: herdr-service stop {name}{via(data)}")
+
+
+def sleep_until(at: float) -> None:
+    while (left := at - time.time()) > 0:
+        time.sleep(min(left, 1.0))
+
+
+def exited(name: str, code: int, respawn: bool, token: str, proto: int = 1) -> int:
+    """Run in the service's pane after its command: record, notify on transitions; with --respawn, 0 runs it again.
+
+    Protocol 2 (the `always` line) sleeps the respawn delay here; protocol 1 (older panes) leaves it to the
+    shell's `sleep` and is respawned at its fixed interval."""
+    now = time.time()
+    if proto not in (1, PROTO):
+        with locked():
+            data = read_record(name)
+            if not active_token(data, token):
+                return 1
+            data["exit"], data["health"] = {"code": code, "at": now}, "down"
+            write_record(name, data)
+        if active_token(read_record(name), token):
+            notify(f"Service {name}: its pane runs an unknown hook protocol {proto}",
+                   f"Exit code {code}; not respawned. Restart it to retype its line: herdr-service restart {name}"
+                   f"{via(data)}")
+        return 1
+    with locked():
+        data = read_record(name)
+        if not active_token(data, token):
+            return 1  # stopped on purpose, or a record a newer start replaced: quiet, and end any loop
+        run_start = float(data.get("run_started_at") or now)
+        at = data.get("interrupted_at")
+        interrupted = code == 130 or (isinstance(at, (int, float)) and at >= run_start - 1)
+        # Protocol 2 sleeps the backoff delay in the hook; protocol 1's shell respawns at the fixed interval.
+        outcome = CORE.record_exit(data, code, now, interrupted=interrupted, respawn=respawn, backoff=proto >= 2)
+        was, again, delay = outcome.was, outcome.again, outcome.delay
+        data.pop("gave_up", None)
+        write_record(name, data)
+    hint = via(data)
+    if was not in ("down", "interrupted"):  # a transition: up (or starting) to down
+        try:
+            pane = live_pane(name, data)
+        except ServiceError:
+            pane = None
+        said = last_output(pane, token)
+        if not active_token(read_record(name), token):
+            return 1
+        said = f" Last output: {said}" if said else ""
+        when = time.strftime("%H:%M:%S", time.localtime(now))
+        if interrupted:
+            notify(f"Service {name} interrupted by hand",
+                   f"Ctrl-C at {when} (exit code {code}); not restarted.{said} "
+                   f"Restart: herdr-service restart {name}{hint}")
+        elif again:
+            notify(f"Service {name} is down; restarting in {delay:g} s",
+                   f"Exit code {code} at {when} (exit {data['exits']}).{said} It keeps respawning (backoff up to "
+                   f"{CORE.backoff_cap(data):g} s) and tells once it is back up. "
+                   f"Stop it: herdr-service stop {name}{hint}")
+        else:
+            notify(f"Service {name} exited",
+                   f"Exit code {code} at {when}; pane {data['pane_id']} is idle.{said} "
+                   f"Restart: herdr-service restart {name}{hint}")
+    if not again:
+        return 1
+    if proto < 2:
+        return 0 if active_token(read_record(name), token) else 1
+    try:
+        sleep_until(now + delay)  # Ctrl-C here (a stop, or by hand) ends the loop
+    except KeyboardInterrupt:
+        with locked():
+            data = read_record(name)
+            if active_token(data, token):
+                data.pop("next_run_at", None)
+                data["health"] = "interrupted"
+                write_record(name, data)
+        return 1
+    with locked():
+        data = read_record(name)
+        if not active_token(data, token):
+            return 1
+        data.pop("next_run_at", None)
+        write_record(name, data)
+    return 0
+
+
+def closed(pane: str, name: str | None = None, token: str | None = None) -> int:
+    """A pane event may describe an earlier occupant of the ID. Verify the observed generation is now gone."""
+    names = [name] if name else [path.stem for path in sorted(record_dir().glob("*.json"))]
+    for name in names:
+        data = read_record(name)
+        if not data or data.get("pane_id") != pane or not active(data) or stopping(data):
+            continue
+        if token is not None and data.get("token") != token:
+            continue
+        if live_pane(name, data):  # still there (stale event), or moved to a new ID
+            continue
+        with locked():
+            current = read_record(name)
+            if not same_pane_record(current, data) or stopping(current):
+                continue
+            current["gone_at"] = time.time()
+            write_record(name, current)
+        # Closing an idle shell after an exit already reported is not news.
+        told = current.get("exit") and (not current.get("respawn") or current.get("health") == "interrupted")
+        if not told and same_pane_record(read_record(name), current):
+            notify(f"Service {name}: its pane closed",
+                   f"Pane {pane} closed while the service ran (closed by hand, or its shell ended). "
+                   f"Restart: herdr-service restart {name}{via(current)}")
+    return 0
+
+
+def list_services() -> int:
+    return CORE.list_services()
+
+
+def on_machine(label: str, argv: list[str]) -> int:
+    """Run this herdr-service command on a saved Herdr machine (see the module help)."""
+    row = herdr_shared.saved_machine(label)
+    # Every --machine dropped (no second hop); from a lane, --lane-guard with its name (core.remote_args).
+    remote = ["env", f"HERDR_SERVICE_MACHINE={label}", "herdr-service",
+              *core.remote_args(argv, herdr_shared.lane_caller())]
+    # No timeout: the remote command is the user's (a start's --ready wait, a stop's grace period), so a held
+    # stream on an SSH connection of its own, one call per command anyway.
+    try:
+        return subprocess.run(herdr_shared.ssh_argv(row["target"], remote, held=True)).returncode
+    except OSError as error:
+        raise ServiceError(f"ssh to {label} failed: {error}") from None
+
+
+def main() -> int:
+    argv = sys.argv[1:]
+    parser, args, extra = CORE.parse(argv, lenient=("exited",))
+    if extra:  # a newer line's hook arguments: treat it as an unknown protocol
+        args.proto = max(args.proto, PROTO + 1)
+    CORE.check_names(parser, getattr(args, "names", []) + ([args.name] if getattr(args, "name", None) else []))
+    if args.action == "start":
+        if not args.command:
+            parser.error("give the command after --")
+        CORE.check_respawn(parser, args)
+    try:
+        if getattr(args, "machine", None):
+            return on_machine(args.machine, argv)
+        if args.action == "start":
+            return start(args)
+        if args.action == "restart":
+            return restart(args.name, args.workspace, given_lane(args))
+        if args.action == "stop":
+            return stop(args.names)
+        if args.action == "run":
+            if not args.command:
+                parser.error("give the command after --")
+            return run_command(args.name, args.token, args.command)
+        if args.action == "exited":
+            try:
+                return exited(args.name, args.code, args.respawn, args.token, args.proto)
+            except KeyboardInterrupt:
+                return 130
+        if args.action == "closed":
+            return closed(args.pane, args.name, args.token)
+        if args.action == "shell":
+            return guarded_shell(args.name, args.lane)
+        return list_services()
+    except (ServiceError, herdr_shared.HerdrError) as error:
+        print(f"herdr-service {args.action}: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Loomatic convenience launcher; the package is also usable without this shim.
+# Runs on the Python the Loomatic bootstrap recorded, never a python3 on PATH that may be too old.
+py="$HOME/.local/lib/loomatic/python3"
+if [ ! -f "$py" ] || [ ! -x "$py" ]; then
+  printf '%s\n' "pi-memory: no Python 3.11+ recorded at $py: rerun the Loomatic bootstrap with Python 3.11+" >&2
+  exit 2
+fi
+exec "$py" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/packages/engram-memory/cli/engram_memory.py" "$@"

@@ -1,0 +1,36 @@
+{
+  "name": "@whirmill/pi-loomatic-core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "description": "Herdr and Rex integration for Pi: send to a delegated lane and wake a Pi coordinator when it settles (herdr-lane), wait on mux-job jobs without ending the turn (job_wait), report Pi's blocking dialogs to Herdr as blocked, show Pi's activity and running waits in Herdr's sidebar and as Rex OSC 7501 child Program Status records, refuse lane commands the brief did not grant (lane authority guard), forward a root session's questions to ntfy (root notifier), move a running bash command to the background with Ctrl+B (/jobs), and strip empty custom/user text blocks before LLM requests",
+  "keywords": [
+    "pi-package"
+  ],
+  "files": [
+    "index.ts",
+    "wake.ts",
+    "background.ts",
+    "blocked.ts",
+    "lane-authority.ts",
+    "root-notify.ts",
+    "activity.ts",
+    "herdr-status.ts",
+    "sanitize-context.ts",
+    "rex-status.ts",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts",
+      "./blocked.ts",
+      "./lane-authority.ts",
+      "./root-notify.ts",
+      "./herdr-status.ts",
+      "./background.ts",
+      "./sanitize-context.ts",
+      "./rex-status.ts"
+    ]
+  }
+}

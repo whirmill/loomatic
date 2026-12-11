@@ -1,0 +1,475 @@
+#!/usr/bin/env bash
+# azure-llm — rent an Azure GPU VM (spot by default) in the pinned subscription, serve a catalog model with the shared
+# vast-llm instance scripts, expose it on localhost as pi's `azure` provider.
+#
+#   azure-llm profiles                                 list profiles (azure-llm/profiles.json: a vast-llm profile + VM sizes)
+#   azure-llm offers [PROFILE] [HOURS]                 read-only, no login: live Retail prices (spot and on-demand) of the
+#                                                      profile's sizes in its region, with the setup + HOURS (2) estimate
+#   azure-llm quota [PROFILE]                          read-only: the free vCPU quota the profile's sizes draw on
+#   azure-llm init-key                                 explicitly create a kit-only SSH key (no network)
+#   azure-llm up PROFILE --hours H [--size SIZE] [--on-demand] [--max-price USD] [--idle MIN] [--yes] [-- server flags]
+#                                                      PAID: one resource group per session (VM, disk, NIC, public IP,
+#                                                      NSG open to this computer's IP only), guard, setup, serve, tunnel
+#   azure-llm prepare [-- extra server flags]          resume the steps after the VM exists (idempotent)
+#   azure-llm status                                   VM state (eviction included), price, deadline, setup/server, tunnel
+#   azure-llm tunnel                                   (re)open the localhost tunnel
+#   azure-llm allow-ip                                 move the SSH rule to this computer's current public IP
+#   azure-llm extend H [--yes]                         PAID: move the deadline H hours later (at most 23 h from now)
+#   azure-llm idle MIN                                 delete after MIN minutes without requests (0 = off; default 30)
+#   azure-llm down [--yes]                             delete the session's resource group and read back that nothing is left
+#   azure-llm logs [N] | ssh [CMD] | bench [--prefill FILE...] [--json]
+#   azure-llm pi-sync                                  add the `azure` provider to pi's models.json (existing values kept)
+#
+# One session at a time, recorded in ~/.local/state/azure-llm/session. Authentication is your own `az login`; every az
+# call names the subscription pinned in ~/.config/azure-llm/config.toml, checked against `az account show` before
+# anything is created, and the kit refuses any subscription whose name says production. The guard on the VM deletes
+# the whole resource group at the deadline, after the idle limit, or when Azure schedules the spot eviction, with the
+# VM's own managed identity (no secret on the VM); an Azure auto-shutdown 10 min after the deadline is the backstop.
+# Env: AZURE_LLM_PORT (18082), AZURE_LLM_RUNTIME, AZURE_LLM_PROFILES, AZURE_LLM_CONFIG, AZURE_LLM_CALLER_IP, AZURE_LLM_POLL
+#      (10 s), AZURE_LLM_{BOOT,SETUP,LOAD}_MIN (20, 120, 40), AZURE_LLM_LOST_MIN (3), AZURE_LLM_STALL_MIN/_MB (10, 3000),
+#      AZURE_LLM_WARMUP (1), AZURE_LLM_AZ / AZURE_LLM_SSH / AZURE_LLM_SCP / AZURE_LLM_PRICES_URL (for tests).
+set -Eeuo pipefail
+on_error() { local rc=$?; say "failed: line $1 (exit $rc); Azure resources may still be billing: azure-llm status | azure-llm down"; return "$rc"; }
+trap 'on_error "$LINENO"' ERR
+
+DIR=$(cd "$(dirname "$0")" && pwd)
+# The shared vast-llm pieces: installed next to this file by the bootstrap, else read from the checkout.
+if [ -f "$DIR/lib/flow.sh" ]; then SHARED=$DIR; else SHARED=$(cd "$DIR/../vast-llm" && pwd); fi
+KIT=azure-llm KIT_ENV=AZURE_LLM RETRY_HINT='run azure-llm up again (another VM may get a faster link)'
+# shellcheck source-path=SCRIPTDIR source=../vast-llm/lib/flow.sh
+. "$SHARED/lib/flow.sh"
+STATE_DIR="$HOME/.local/state/azure-llm"
+STATE="$STATE_DIR/session"
+SSHDIR="$STATE_DIR/ssh"
+SSHCFG="$SSHDIR/config"
+KEY="$SSHDIR/id_ed25519"
+W=/workspace/vast-llm   # the shared instance scripts' directory
+VM=azure-llm            # the VM's name inside its session's resource group
+NSG=azure-llm-nsg
+POLL=${AZURE_LLM_POLL:-10}
+PORT=${AZURE_LLM_PORT:-18082}
+if ! [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || ! (( 10#$PORT >= 1 && 10#$PORT <= 65535 )); then
+  echo 'Invalid AZURE_LLM_PORT' >&2; exit 1
+fi
+PROFILE='' SERVED='' SERVED_ALIASES='' IMAGE='' DISK_GB='' CUDA_ARCH='' RUNTIME='' RUNTIME_KIND='' RUNTIME_URL='' RUNTIME_COMMIT=''
+VLLM_VERSION='' UV_VERSION='' VLLM_WHEELS='' VLLM_WHEEL_SHA256='' MODEL_REPO='' MODEL_REVISION='' MODEL_ENTRY='' MODEL_BYTES=''
+CTX='' CTX_PER_SLOT='' SLOTS='' SERVER_ARGS='' SERVER_ENV='' VM_SIZE='' VM_SIZES='' REGION='' ADMIN_USER='' ZONE='' VCPUS=''
+MEMORY_GB='' GPU='' SUBSCRIPTION='' SUBSCRIPTION_NAME='' REGION_OVERRIDE=''
+PY="$DIR/lib/azure_profiles.py"
+REMOTE_FILES=("$SHARED"/remote/setup.sh "$SHARED"/remote/fetch.py "$SHARED"/remote/serve.sh "$SHARED"/remote/sv.sh
+              "$SHARED"/remote/probe.sh "$SHARED"/remote/guard.py "$DIR"/remote/azure_guard.py "$DIR"/remote/arm-guard-azure.sh)
+
+# Every az call names the pinned subscription (the CLI's default subscription is never used) and its output format
+# (never core.output); the configured default group and location (`az configure --defaults`, AZURE_DEFAULTS_*) are
+# cleared, so no command is silently scoped to another resource group (an empty variable overrides ~/.azure/config).
+az_() { AZURE_DEFAULTS_GROUP='' AZURE_DEFAULTS_LOCATION='' "${AZURE_LLM_AZ:-az}" "$@" --subscription "$SUBSCRIPTION" --only-show-errors; }
+ssh_() { "${AZURE_LLM_SSH:-ssh}" -F "$SSHCFG" azure-llm "$@"; }
+scp_() { "${AZURE_LLM_SCP:-scp}" -q -F "$SSHCFG" "$@"; }
+kit_manifest() { python3 -I "$PY" manifest "$PROFILE"; }
+profile_env() { local assignments; assignments=$(python3 -I "$PY" env "$@") || return; eval "$assignments"; }
+runtime_label() {
+  if [ "$RUNTIME_KIND" != vllm ]; then echo "$RUNTIME (build sm_${CUDA_ARCH//;/,sm_})"
+  elif [ -n "$VLLM_WHEELS" ]; then echo "$RUNTIME (nightly wheel ${VLLM_WHEELS:0:12}, prebuilt)"
+  else echo "$RUNTIME (pip, prebuilt)"; fi
+}
+need_instance() { ID=$(state_get id); [ -n "$ID" ] || die 'no recorded session (azure-llm up PROFILE --hours H)'; }
+group_id() { echo "/subscriptions/$(state_get subscription)/resourceGroups/$ID"; }
+
+pinned() {  # the pinned subscription, refused when missing or production (no Azure call)
+  local assignments; assignments=$(python3 -I "$PY" config) || exit 1; eval "$assignments"
+}
+need_sub() {  # pinned() and the live account: the same ID and name, enabled, never production
+  local account
+  pinned
+  account=$(trap - ERR; az_ account show -o json 2>/dev/null) \
+    || die "az account show failed for the pinned subscription $SUBSCRIPTION_NAME (az login?); nothing was created"
+  python3 -I "$PY" check-account <<<"$account" || exit 1
+}
+need_session_sub() {  # a recorded session is only ever touched in the subscription it was created in
+  need_sub
+  [ "$(state_get subscription)" = "$SUBSCRIPTION" ] \
+    || die "session $ID was recorded in another subscription than the pinned one: check ~/.config/azure-llm/config.toml"
+}
+
+caller_ip() {  # this computer's public IPv4: the only source the NSG lets reach SSH
+  local ip=${AZURE_LLM_CALLER_IP:-}
+  [ -n "$ip" ] || ip=$(curl -fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)
+  [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "could not find this computer's public IPv4: set AZURE_LLM_CALLER_IP"
+  echo "$ip"
+}
+
+write_ssh_config() {  # write_ssh_config HOST USER
+  mkdir -p "$SSHDIR"; chmod 700 "$SSHDIR"
+  cat > "$SSHCFG" <<EOF
+# Generated by azure-llm for session $(state_get id); never included in ~/.ssh/config.
+Host azure-llm
+  HostName $1
+  Port 22
+  User $2
+  IdentityFile "$KEY"
+  IdentitiesOnly yes
+  UserKnownHostsFile "$SSHDIR/known_hosts"
+  StrictHostKeyChecking accept-new
+  ControlMaster auto
+  ControlPath "$SSHDIR/cm-%C"
+  ControlPersist 15m
+  ServerAliveInterval 30
+  ServerAliveCountMax 3
+  ConnectTimeout 15
+  LogLevel ERROR
+EOF
+}
+
+vm_state() {  # running | deallocated | stopped | starting | deleting | vm-gone | group-gone | unknown
+  local view exists err
+  err=$(mktemp)
+  if view=$(az_ vm get-instance-view -g "$ID" -n "$VM" -o json 2>"$err"); then
+    rm -f "$err"
+    python3 -I "$PY" vm-state <<<"$view" 2>/dev/null || echo unknown
+    return
+  fi
+  # Only Azure saying the VM (or its group) does not exist means gone: a network, token or subscription error
+  # (SubscriptionNotFound, HostNotFound...) is unknown, never a reason to delete a live session.
+  if ! grep -qE '\((ResourceNotFound|ResourceGroupNotFound)\)|Code: (ResourceNotFound|ResourceGroupNotFound)' "$err"; then
+    rm -f "$err"; echo unknown; return
+  fi
+  rm -f "$err"
+  exists=$(az_ group exists -n "$ID" -o tsv 2>/dev/null || echo unknown)
+  case "$exists" in true) echo vm-gone ;; false) echo group-gone ;; *) echo unknown ;; esac
+}
+state_note() {  # state_note STATE: what a non-running state means, or nothing
+  case "$1" in
+    vm-gone) if [ "$(state_get priority)" = spot ]; then echo 'the VM is gone but its resource group remains: Azure evicted the spot VM (policy Delete); the network, NSG and public IP may still bill: azure-llm down'
+             else echo 'the VM is gone but its resource group remains: azure-llm down removes the rest'; fi ;;
+    group-gone) echo "the session's resource group is gone: the guard deleted it (deadline, idle or spot eviction); azure-llm down clears the local record" ;;
+    deallocated) echo 'the VM is deallocated (the auto-shutdown backstop after the deadline, or Azure): compute stopped, the disk and public IP still bill: azure-llm down' ;;
+    stopped) echo 'the VM is stopped but still allocated: it bills as if running: azure-llm down' ;;
+  esac
+}
+
+delete_group() {  # delete the session's resource group, wait until Azure says it is gone, then look for leftovers
+  local out exists=unknown resources left rc=0
+  tunnel_down
+  out=$(trap - ERR; az_ group delete -n "$ID" --yes --no-wait --force-deletion-types Microsoft.Compute/virtualMachines -o none 2>&1) || true
+  for _ in $(seq 1 "${AZURE_LLM_DELETE_POLLS:-90}"); do
+    exists=$(az_ group exists -n "$ID" -o tsv 2>/dev/null || echo unknown)
+    [ "$exists" != false ] || break
+    sleep "$POLL"
+  done
+  [ "$exists" = false ] || die "resource group $ID still exists (delete response: ${out:0:200}); Azure may still be deleting it: azure-llm down again later, or check the portal"
+  # The whole pinned subscription (never a configured default group): resources of the session tagged elsewhere.
+  resources=$(trap - ERR; az_ resource list -o json 2>/dev/null) \
+    || die "resource group $ID is gone, but az could not list the subscription's resources to check for leftovers: azure-llm down again"
+  left=$(trap - ERR; python3 -I "$PY" leftovers "$ID" <<<"$resources") || rc=$?
+  [ "$rc" != 3 ] || die "resource group $ID is gone, but these resources of the session remain and may bill: ${left//$'\n'/; }"
+  [ "$rc" = 0 ] || die "resource group $ID is gone, but the resource list could not be read to check for leftovers: azure-llm down again"
+  rm -f "$STATE" "$SSHCFG" "$SSHDIR/known_hosts"
+  say "deleted: resource group $ID is gone, and no disk, NIC, public IP or other resource of the session is left"
+}
+
+gone() {  # gone STATE: the VM vanished while the kit waited on it: report, clean what is left, stop
+  case "$1" in
+    vm-gone) say "$(state_note vm-gone)"; say 'deleting what is left of the session'; delete_group
+             die "the VM was evicted or deleted before the model answered; nothing of the session is left" ;;
+    group-gone) rm -f "$STATE" "$SSHCFG" "$SSHDIR/known_hosts"
+                die "$(state_note group-gone | sed 's/; azure-llm down clears the local record//'); local record cleared" ;;
+  esac
+}
+
+LOST_T=''
+lost_check() {  # lost_check PROBE: stop once the VM has not answered over SSH for AZURE_LLM_LOST_MIN minutes
+  if [ -n "$1" ]; then LOST_T=''; return 0; fi
+  [ -n "$LOST_T" ] || LOST_T=$SECONDS
+  (( SECONDS - LOST_T >= ${AZURE_LLM_LOST_MIN:-3} * 60 )) || return 0
+  local st; st=$(vm_state)
+  gone "$st"
+  die "the VM has not answered over SSH for ${AZURE_LLM_LOST_MIN:-3} min (Azure: $st${st:+; }$(state_note "$st")): azure-llm status | azure-llm down"
+}
+
+wait_running() {
+  local limit=$(( ${AZURE_LLM_BOOT_MIN:-20} * 60 )) start=$SECONDS st last=''
+  while :; do
+    st=$(vm_state)
+    [ "$st" = "$last" ] || { say "VM $VM: $st"; last=$st; }
+    case "$st" in
+      running) return 0 ;;
+      vm-gone|group-gone) gone "$st" ;;
+      deallocated|stopped|deleting) die "VM $VM is $st: $(state_note "$st")" ;;
+    esac
+    (( SECONDS - start < limit )) || die "VM not running after ${AZURE_LLM_BOOT_MIN:-20} min (still billing?): azure-llm status | azure-llm down"
+    sleep "$POLL"
+  done
+}
+
+connect() {
+  local tries
+  for tries in $(seq 1 30); do
+    if ssh_ true 2>/dev/null; then say "ssh: $(state_get user)@$(state_get ip)"; break; fi
+    [ "$tries" -lt 30 ] || die "ssh to the VM failed for 5 min: azure-llm allow-ip (if your IP changed), azure-llm ssh to retry, azure-llm down to stop billing"
+    sleep "$POLL"
+  done
+  # The image's packages and the workspace (local NVMe) come from cloud-init.
+  ssh_ "cloud-init status --wait >/dev/null 2>&1; test -f /var/lib/azure-llm-ready" \
+    || die "cloud-init did not finish on the VM: azure-llm ssh sudo cat /var/log/cloud-init-output.log | tail -n 40"
+  ssh_ 'nvidia-smi -L' 2>/dev/null | sed 's/^/[azure-llm] /' | grep . \
+    || die 'no NVIDIA driver answers on the VM (image or size mismatch): azure-llm down'
+}
+
+arm_guard() {
+  local out
+  out=$(trap - ERR; ssh_ "bash $W/arm-guard-azure.sh $(group_id) $VM $(state_get deadline) $(state_get idle)" 2>&1) \
+    || die "guard: arming failed on the VM: ${out:0:400}"
+  # A new role assignment can take a few minutes to reach the VM's token.
+  for _ in 1 2 3 4 5 6; do
+    if ssh_ "python3 -I $W/azure_guard.py $(group_id) $VM --status" >/dev/null 2>&1; then
+      say "guard: armed, deletes resource group $ID at $(at "$(state_get deadline)") ($(hm "$(remaining)") from now)$(idle_label) or on spot eviction"
+      return 0
+    fi
+    [ "$(state_get identity)" = 1 ] || break
+    sleep "$POLL"
+  done
+  say "guard: WARNING the VM's identity cannot read its resource group (role assignment missing or not yet active); nothing"
+  say "guard: on the VM will delete it. The auto-shutdown backstop only deallocates the VM (disk and IP still bill): azure-llm down"
+}
+
+prepare() {  # prepare EXTRA_ARGS (already shell-quoted)
+  local out
+  need_instance
+  [ -f "$KEY" ] || die 'missing kit SSH key: azure-llm init-key'
+  need_session_sub
+  profile_env "$(state_get profile)" "$(state_get size)"
+  T0=$SECONDS
+  wait_running
+  connect
+  push "$1"
+  arm_guard
+  ssh_ "cd $W && setsid nohup bash setup.sh </dev/null >/dev/null 2>&1"
+  say "setup: $(runtime_label) and downloading $MODEL_REPO@${MODEL_REVISION:0:12} ($(gb "$MODEL_BYTES") GB) in parallel"
+  wait_setup
+  out=$(trap - ERR; ssh_ "bash $W/serve.sh" 2>&1) || die "serve: the server did not start: ${out:0:400}"
+  say "boot: $SERVED, context $CTX ($SLOTS x $(( CTX / SLOTS )))"
+  wait_server
+  warm_up
+  tunnel_up
+  say "ready: azure/$SERVED in $(( (SECONDS - T0) / 60 )) min; guard in $(hm "$(remaining)")"
+  say "pi --provider azure --model $SERVED   (first time: azure-llm pi-sync)"
+  [ -z "$SERVED_ALIASES" ] || say "same server, own Pi windows: azure/${SERVED_ALIASES// / azure/}"
+}
+
+move_deadline() {  # move_deadline EPOCH: the guard on the VM, the backstop and the group's tag
+  local out backstop
+  backstop=$(python3 -I "$PY" guard-time "$1") || exit 1
+  out=$(trap - ERR; ssh_ "bash $W/arm-guard-azure.sh $(group_id) $VM $1" 2>&1) || die "the guard on the VM was not updated: ${out:0:400}"
+  az_ vm auto-shutdown -g "$ID" -n "$VM" --time "$backstop" -o none >/dev/null 2>&1 \
+    || say 'backstop: WARNING the auto-shutdown time was not moved: it may deallocate the VM at the old deadline'
+  az_ group update -n "$ID" --set "tags.azure-llm-deadline=$1" -o none >/dev/null 2>&1 || true
+  state_set deadline "$1"
+}
+
+# The auto-shutdown backstop is a daily UTC time 10 min after the deadline: a deadline at most MAX_HOURS from now
+# keeps its first firing after the deadline (24 h would wrap to today, minutes after the start).
+MAX_HOURS=23
+hours_ok() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v h="$1" -v m="$MAX_HOURS" 'BEGIN { exit !(h > 0 && h <= m) }'; }
+price_ok() { [[ "$1" = -1 ]] || { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v p="$1" 'BEGIN { exit !(p > 0) }'; }; }
+
+cmd=${1:-help}; shift || true
+case "$cmd" in
+  profiles) python3 -I "$PY" list ;;
+  offers)
+    [ $# -le 2 ] && [[ -z "${2:-}" || "${2:-}" =~ ^[0-9]+([.][0-9]+)?$ ]] || die 'usage: azure-llm offers [PROFILE] [HOURS]'
+    region=''
+    if [ -f "${AZURE_LLM_CONFIG:-$HOME/.config/azure-llm/config.toml}" ]; then
+      region=$(python3 -I "$PY" config 2>/dev/null | sed -n "s/^REGION_OVERRIDE=//p" | tr -d "'") || region=''
+    fi
+    python3 -I "$PY" offers "${1:-}" "${2:-2}" "$region"
+    ;;
+  quota)
+    need_sub
+    profile_env ${1:+"$1"}
+    region=${REGION_OVERRIDE:-$REGION}
+    usage=$(az_ vm list-usage --location "$region" -o json)
+    for size in $VM_SIZES; do
+      for priority in spot regular; do
+        if line=$(trap - ERR; python3 -I "$PY" quota-check "$size" "$priority" <<<"$usage" 2>&1); then say "$size $priority: ok ($line)"
+        else say "$size $priority: ${line#azure-llm: }"; fi
+      done
+    done
+    ;;
+  init-key)
+    [ ! -e "$KEY" ] || die "key already exists: $KEY"
+    mkdir -p "$SSHDIR"; chmod 700 "$STATE_DIR" "$SSHDIR"
+    ssh-keygen -q -t ed25519 -N '' -C azure-llm -f "$KEY"
+    say "kit SSH key created: $KEY.pub (set on each VM by azure-llm up)"
+    ;;
+  up)
+    [ $# -ge 1 ] || die 'usage: azure-llm up PROFILE --hours H [--size SIZE] [--on-demand] [--max-price USD] [--idle MIN] [--yes] [-- server flags]'
+    profile=$1; shift
+    hours='' yes='' extra='' idle=30 size='' priority=spot max_price=-1
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --hours) hours=${2:-}; shift 2 || shift ;;
+        --size) size=${2:-}; shift 2 || shift ;;
+        --on-demand) priority=regular; shift ;;
+        --max-price) max_price=${2:-}; shift 2 || shift ;;
+        --idle) idle=${2:-}; shift 2 || shift ;;
+        --yes) yes=1; shift ;;
+        --) shift; extra=$(quote_args "$@"); break ;;
+        *) die "unknown option $1" ;;
+      esac
+    done
+    hours_ok "$hours" || die "--hours is required: a deadline between 0 and $MAX_HOURS hours (the auto-shutdown backstop is daily)"
+    [[ "$idle" =~ ^[0-9]+$ ]] || die '--idle takes whole minutes (0 = off)'
+    price_ok "$max_price" || die '--max-price takes USD per hour above 0 (-1 = up to the on-demand price)'
+    [ "$priority" = spot ] || [ "$max_price" = -1 ] || die '--max-price is for spot VMs only'
+    [ -z "$(state_get id)" ] || die "session $(state_get id) is already recorded: azure-llm status | azure-llm down"
+    [ -f "$KEY" ] || die 'missing kit SSH key: azure-llm init-key'
+    profile_env "$profile" "$size"
+    need_sub
+    region=${REGION_OVERRIDE:-$REGION}
+    # Read-only checks before anything is created: the size is offered to this subscription here, and enough quota is free.
+    # --all: without it az hides the sizes restricted for the subscription, so the reason would never show. The zone
+    # is one the size is offered in here and not restricted for this subscription (zone numbers differ per
+    # subscription), or none when the region has no zones.
+    skus=$(az_ vm list-skus --location "$region" --size "$VM_SIZE" --resource-type virtualMachines --all -o json) || die 'az vm list-skus failed (nothing created)'
+    ZONE=$(python3 -I "$PY" sku-check "$VM_SIZE" "$region" <<<"$skus") || exit 1
+    usage=$(az_ vm list-usage --location "$region" -o json) || die 'az vm list-usage failed (nothing created)'
+    quota=$(python3 -I "$PY" quota-check "$VM_SIZE" "$priority" <<<"$usage") || exit 1
+    ip=$(caller_ip)
+    dph=$(python3 -I "$PY" price "$PROFILE" "$VM_SIZE" "$priority" "$region" 2>/dev/null || true)
+    label=$([ "$priority" = spot ] && echo spot || echo on-demand)
+    if [ -n "$dph" ]; then
+      say "rent $VM_SIZE ($GPU, $VCPUS vCPU, $MEMORY_GB GB) $label in $region${ZONE:+ zone $ZONE} for $PROFILE: \$$dph/h with the disk (list price), up to ${hours} h = about \$$(awk -v p="$dph" -v h="$hours" 'BEGIN { printf "%.2f", p * h }')"
+    else
+      say "rent $VM_SIZE ($GPU, $VCPUS vCPU, $MEMORY_GB GB) $label in $region${ZONE:+ zone $ZONE} for $PROFILE: price unknown (Retail Prices API unreachable): azure-llm offers"
+    fi
+    say "subscription: $SUBSCRIPTION_NAME (pinned); quota: $quota; SSH open to $ip/32 only"
+    say "estimated setup before the model answers: ~$(python3 -I "$PY" setup-minutes "$PROFILE" "$VM_SIZE") min"
+    [ "$priority" = regular ] || say "spot: Azure may evict the VM at any time (it is then deleted, and so is the rest of the session); --on-demand avoids it"
+    say "the guard deletes the session's resource group at the deadline$( [ "$idle" = 0 ] || echo ", after $idle min idle"), or on eviction; azure-llm down ends it earlier"
+    [ -n "$yes" ] || confirm "Type the profile name to rent it:" "$PROFILE"
+    ID=$(python3 -I "$PY" rg-name "$PROFILE")
+    deadline=$(( $(date +%s) + $(awk -v h="$hours" 'BEGIN { printf "%d", h * 3600 }') ))
+    backstop=$(python3 -I "$PY" guard-time "$deadline") || exit 1   # before anything is created
+    rm -f "$STATE"
+    state_set id "$ID"; state_set subscription "$SUBSCRIPTION"; state_set region "$region"; state_set profile "$PROFILE"
+    state_set size "$VM_SIZE"; state_set priority "$priority"; state_set dph "${dph:-?}"; state_set deadline "$deadline"
+    state_set extra "$extra"; state_set idle "$idle"; state_set user "$ADMIN_USER"; state_set zone "$ZONE"
+    rm -f "$SSHDIR/known_hosts"   # a new VM has new host keys
+    tags=(managed-by=azure-llm "azure-llm-session=$ID" "azure-llm-deadline=$deadline" "azure-llm-profile=$PROFILE")
+    az_ group create -n "$ID" -l "$region" --tags "${tags[@]}" -o none || die "resource group not created: azure-llm down clears the record"
+    say "resource group: $ID"
+    az_ network nsg create -g "$ID" -n "$NSG" -l "$region" --tags "${tags[@]}" -o none
+    az_ network nsg rule create -g "$ID" --nsg-name "$NSG" -n ssh-from-caller --priority 1000 --direction Inbound \
+      --access Allow --protocol Tcp --source-address-prefixes "$ip/32" --source-port-ranges '*' \
+      --destination-address-prefixes '*' --destination-port-ranges 22 -o none
+    cloud=$(mktemp); python3 -I "$PY" cloud-init > "$cloud"
+    if [ "$priority" = spot ]; then rent=(--priority Spot --eviction-policy Delete --max-price "$max_price")
+    else rent=(--priority Regular); fi
+    zone=(); [ -z "$ZONE" ] || zone=(--zone "$ZONE")
+    # stdout stays pure JSON; az's stderr (notices, warnings) is kept apart and shown, never parsed.
+    err=$(mktemp)
+    out=$(trap - ERR; az_ vm create -g "$ID" -n "$VM" -l "$region" --image "$IMAGE" --size "$VM_SIZE" ${zone[@]+"${zone[@]}"} \
+      --admin-username "$ADMIN_USER" --authentication-type ssh --ssh-key-values "$KEY.pub" \
+      --nsg "$NSG" --public-ip-sku Standard --security-type Standard \
+      --os-disk-size-gb "$DISK_GB" --storage-sku Premium_LRS --os-disk-delete-option Delete --nic-delete-option Delete \
+      --custom-data "$cloud" --assign-identity '[system]' "${rent[@]}" --tags "${tags[@]}" -o json 2>"$err") \
+      || { msg=$(head -c 400 "$err"); rm -f "$cloud" "$err"; die "VM not created: $msg; the resource group may hold partial resources: azure-llm down"; }
+    [ ! -s "$err" ] || sed 's/^/[azure-llm] az: /' "$err" >&2
+    rm -f "$cloud" "$err"
+    # From here a VM bills: if its address cannot be read it is never left running unguarded, the session is deleted.
+    vm_ip=$( (trap - ERR; json 'print(d.get("publicIpAddress") or "")' <<<"$out") 2>/dev/null || true)
+    principal=$( (trap - ERR; json 'print((d.get("identity") or {}).get("systemAssignedIdentity") or "")' <<<"$out") 2>/dev/null || true)
+    [[ "$vm_ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || vm_ip=$(az_ vm show -d -g "$ID" -n "$VM" --query publicIps -o tsv 2>/dev/null || true)
+    [ -n "$principal" ] || principal=$(az_ vm show -g "$ID" -n "$VM" --query identity.principalId -o tsv 2>/dev/null || true)
+    if ! [[ "$vm_ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+      say "the VM's public IP could not be read (create output: ${out:0:200}): it cannot be guarded, deleting the session"
+      delete_group
+      die "the VM was created but its public IP could not be read: the session was deleted, nothing of it is left"
+    fi
+    state_set ip "$vm_ip"
+    write_ssh_config "$vm_ip" "$ADMIN_USER"
+    say "VM: $VM ($label) at $vm_ip"
+    # The guard's identity: Contributor on this resource group only, so it can delete the session and nothing else.
+    state_set identity 0
+    for _ in 1 2 3; do
+      if [ -n "$principal" ] && az_ role assignment create --assignee-object-id "$principal" --assignee-principal-type ServicePrincipal \
+          --role Contributor --scope "$(group_id)" -o none >/dev/null 2>&1; then state_set identity 1; break; fi
+      sleep "$POLL"
+    done
+    [ "$(state_get identity)" = 1 ] || say "guard: WARNING no role assignment for the VM's identity (you need Owner or User Access Administrator on the group)"
+    if az_ vm auto-shutdown -g "$ID" -n "$VM" --time "$backstop" -o none >/dev/null 2>&1; then
+      say "backstop: Azure deallocates the VM at $backstop UTC (10 min after the deadline) if it still runs"
+    else say 'backstop: WARNING the auto-shutdown schedule was not set'; fi
+    prepare "$extra"
+    ;;
+  prepare)
+    [ "${1:-}" != -- ] || { shift; state_set extra "$(quote_args "$@")"; }
+    prepare "$(state_get extra)"
+    ;;
+  status)
+    need_instance
+    need_session_sub
+    st=$(vm_state)
+    say "session $ID ($(state_get profile), $(state_get size), $(state_get priority)): $st, ~\$$(state_get dph)/h; deadline in $(hm "$(remaining)")$(idle_label)"
+    note=$(state_note "$st"); [ -z "$note" ] || say "$note"
+    if [ "$st" = running ] && [ -f "$SSHCFG" ]; then
+      p=$(probe)
+      say "build: $(probe_get build "$p"); download: $(probe_get download "$p"); server: $(probe_get server "$p"); guard: $(probe_get guard "$p")"
+    fi
+    if curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$PORT/health"; then say "tunnel: up on 127.0.0.1:$PORT"
+    else say "tunnel: down (azure-llm tunnel)"; fi
+    ;;
+  tunnel) need_instance; tunnel_up ;;
+  allow-ip)
+    need_instance; need_session_sub
+    ip=$(caller_ip)
+    az_ network nsg rule update -g "$ID" --nsg-name "$NSG" -n ssh-from-caller --source-address-prefixes "$ip/32" -o none
+    say "SSH now open to $ip/32 only"
+    ;;
+  idle)
+    need_instance
+    [[ "${1:-}" =~ ^[0-9]+$ ]] || die 'usage: azure-llm idle MINUTES   (0 = never delete for idleness)'
+    out=$(trap - ERR; ssh_ "bash $W/arm-guard-azure.sh $(group_id) $VM $(state_get deadline) $1" 2>&1) || die "idle: the guard on the VM was not updated: ${out:0:400}"
+    state_set idle "$1"
+    say "guard: deletes resource group $ID at $(at "$(state_get deadline)")$(idle_label)"
+    ;;
+  extend)
+    need_instance
+    hours_ok "${1:-}" || die "usage: azure-llm extend HOURS [--yes]   (HOURS above 0; the deadline stays within $MAX_HOURS h from now)"
+    need_session_sub
+    new=$(( $(state_get deadline) + $(awk -v h="$1" 'BEGIN { printf "%d", h * 3600 }') ))
+    (( new - $(date +%s) <= MAX_HOURS * 3600 )) || die "the deadline stays within $MAX_HOURS h from now (the auto-shutdown backstop is daily)"
+    dph=$(state_get dph)
+    if [[ "$dph" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+      say "extend by $1 h at \$$dph/h = about \$$(awk -v p="$dph" -v h="$1" 'BEGIN { printf "%.2f", p * h }')"
+    else say "extend by $1 h: price unknown (the Retail Prices API was unreachable at up): azure-llm offers"; fi
+    [ "${2:-}" = --yes ] || confirm "Type the resource group name to extend it:" "$ID"
+    move_deadline "$new"
+    say "deadline moved: $(at "$new") ($(hm "$(remaining)") from now)"
+    ;;
+  down)
+    need_instance
+    need_session_sub
+    [ "${1:-}" = --yes ] || confirm "Type the resource group name to delete it (VM, disk, network and weights):" "$ID"
+    delete_group
+    ;;
+  bench)
+    need_instance
+    profile_env "$(state_get profile)" "$(state_get size)"
+    snap=$(mktemp) note=''
+    if [ ! -f "$SSHCFG" ]; then note='no kit SSH config for this session (azure-llm prepare)'
+    elif ! (trap - ERR; ssh_ "$SNAPSHOT_CMD" >"$snap" 2>/dev/null); then note='the VM did not answer over the kit SSH'
+    fi
+    rc=0
+    python3 -I "$SHARED/lib/vast_bench.py" --url "http://127.0.0.1:$PORT/v1" --model "$SERVED" --profile "$PROFILE" \
+      --runtime "$RUNTIME" --runtime-kind "$RUNTIME_KIND" --instance "$ID" --dph "$(state_get dph)" \
+      --out "$STATE_DIR/bench" --snapshot "$snap" --snapshot-note "$note" "$@" || rc=$?
+    rm -f "$snap"
+    exit "$rc"
+    ;;
+  logs) need_instance; ssh_ "tail -n ${1:-40} $W/logs/server.log" ;;
+  ssh) need_instance; if [ $# -gt 0 ]; then ssh_ "$@"; else "${AZURE_LLM_SSH:-ssh}" -F "$SSHCFG" azure-llm; fi ;;
+  pi-sync) python3 -I "$PY" pi-sync ;;
+  help|-h|--help) sed -n '2,/^set -E/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+  *) die "unknown command $cmd (azure-llm help)" ;;
+esac

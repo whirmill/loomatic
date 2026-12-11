@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""One fingerprint retirement manifest for every bootstrap component.
+
+config/retired-paths.json maps a component name (claude, codex, pi, ...) to
+"~/"-relative targets that component formerly installed. A file lists the
+SHA-256 of each formerly managed revision; a directory maps every relative file
+to its SHA-256, or to the list of its formerly managed revisions' SHA-256. A
+directory whose file set changed over its revisions lists one such map per file
+set; any of them may match. Only an exact copy is retired (moved into the bootstrap backup);
+anything else stays where it is and is reported.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+MANIFEST = "config/retired-paths.json"
+
+
+def load(repo: Path) -> dict[str, dict[str, Any]]:
+    path = repo / MANIFEST
+    if not path.exists():
+        return {}
+    value = json.loads(path.read_text())
+    if not isinstance(value, dict) or not all(isinstance(entries, dict) for entries in value.values()):
+        raise ValueError("Retired path manifest must map component names to objects")
+    return value
+
+
+def target(home: Path, relative: str) -> Path:
+    parts = relative[2:].split("/")
+    if not relative.startswith("~/") or any(part in {"", ".", ".."} for part in parts):
+        raise ValueError(f"Invalid retired path: {relative}")
+    return home.joinpath(*parts)
+
+
+def linked(home: Path, path: Path) -> bool:
+    """A symlinked ancestor may point anywhere, even into the checkout."""
+    return any(parent.is_symlink() for parent in path.parents if parent.is_relative_to(home) and parent != home)
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def accepted(fingerprint: Any) -> set[str]:
+    """One SHA-256, or a list of the revisions it may match."""
+    return {fingerprint} if isinstance(fingerprint, str) else set(fingerprint)
+
+
+def matches(path: Path, fingerprint: Any) -> bool:
+    if path.is_symlink():
+        return False
+    if isinstance(fingerprint, list) and fingerprint and all(isinstance(item, dict) for item in fingerprint):
+        return any(matches(path, alternative) for alternative in fingerprint)  # one map per former file set
+    if isinstance(fingerprint, dict):
+        if not path.is_dir():
+            return False
+        files = {item.relative_to(path).as_posix(): item for item in path.rglob("*")
+                 if item.is_symlink() or not item.is_dir()}
+        return files.keys() == fingerprint.keys() and all(
+            not item.is_symlink() and item.is_file() and digest(item) in accepted(fingerprint[name])
+            for name, item in files.items())
+    return path.is_file() and digest(path) in accepted(fingerprint)
+
+
+def paths(repo: Path, home: Path, component: str) -> list[Path]:
+    """Targets sync may move into the backup; a rollback must restore them."""
+    return [path for path in (target(home, relative) for relative in load(repo).get(component, {}))
+            if not linked(home, path)]
+
+
+def split(repo: Path, home: Path, component: str) -> tuple[list[Path], list[Path]]:
+    """Split present targets into exact former copies and modified ones."""
+    exact: list[Path] = []
+    modified: list[Path] = []
+    for relative, fingerprint in load(repo).get(component, {}).items():
+        path = target(home, relative)
+        if not path.exists() and not path.is_symlink():
+            continue
+        (exact if not linked(home, path) and matches(path, fingerprint) else modified).append(path)
+    return exact, modified

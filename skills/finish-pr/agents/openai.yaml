@@ -1,0 +1,5 @@
+interface:
+  display_name: "Finish PR"
+  short_description: "Merge a verified PR or MR and clean up on request"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,16 @@
+{
+  "provider": "duckduckgo",
+  "webSearch": {
+    "allowedProviders": [
+      "duckduckgo"
+    ]
+  },
+  "workflow": "none",
+  "allowBrowserCookies": false,
+  "toolActivation": "dynamic",
+  "tools": {
+    "sourceCheck": {
+      "enabled": false
+    }
+  }
+}

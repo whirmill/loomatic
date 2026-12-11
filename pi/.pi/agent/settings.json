@@ -1,0 +1,60 @@
+{
+  "defaultProvider": "google-ai-ultra",
+  "defaultModel": "gemini-4-neon",
+  "defaultThinkingLevel": "high",
+  "showHardwareCursor": true,
+  "radiusIntroShown": true,
+  "theme": "claude-dark-teal",
+  "modelThinkingLevels": {
+    "google-ai-ultra/gemini-4-neon": "high",
+    "google-ai-ultra/gemini-4-hydrogen": "high",
+    "google-ai-ultra/gemini-4-carbon": "high",
+    "openai-codex/gpt-6-luna": "high",
+    "openrouter/deepseek/deepseek-v4.1-flash": "high",
+    "openrouter/openai/gpt-6.2-sol": "high",
+    "openrouter/anthropic/claude-opus-5.5": "high",
+    "openrouter/anthropic/claude-haiku-5.5": "high",
+    "openrouter/google/gemini-4-neon": "high",
+    "openrouter/google/gemini-3.8-flash": "high"
+  },
+  "enabledModels": [
+    "google-ai-ultra/gemini-4-neon",
+    "google-ai-ultra/gemini-4-hydrogen",
+    "google-ai-ultra/gemini-4-carbon",
+    "openai-codex/gpt-6-luna",
+    "anthropic/claude-fable-5-1",
+    "anthropic/claude-haiku-5-5",
+    "anthropic/claude-opus-5-5",
+    "anthropic/claude-sonnet-5-5",
+    "openrouter/deepseek/deepseek-v4.1-flash",
+    "openrouter/openai/gpt-6.2-sol",
+    "openrouter/anthropic/claude-opus-5.5",
+    "openrouter/anthropic/claude-haiku-5.5",
+    "openrouter/google/gemini-4-neon",
+    "openrouter/google/gemini-3.8-flash"
+  ],
+  "packages": [
+    "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
+    "./packages/engram-memory",
+    "./packages/loomatic-core",
+    "npm:pi-worktrunk@0.13.2",
+    "./packages/pi-render",
+    "npm:pi-web-access@0.48.0",
+    {
+      "source": "./packages/pi-colab",
+      "extensions": []
+    },
+    {
+      "source": "./packages/pi-vast",
+      "extensions": []
+    },
+    {
+      "source": "./packages/pi-azure",
+      "extensions": []
+    }
+  ],
+  "skills": [
+    "-~/.agents/skills/use-railway",
+    "-~/.pi/agent/skills/use-railway"
+  ]
+}

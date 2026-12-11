@@ -1,0 +1,52 @@
+# Lane routing table for `lane start <name> --role <role>` (mux/lib/mux_lane/routing.py).
+#
+# Copy to ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml (machine-local, never committed) and set the
+# harness, model and effort you want for each role. `lane start --role R` then passes them as
+# --kind, --model and --effort and prints the route it used.
+#
+# Rules:
+# - One route per role: `kind` (agy, claude, codex or pi), optional `model` and `effort`. Any other key
+#   (an alternative, a list) is refused.
+# - At most one fallback per role, [roles.<role>.fallback], with the same keys and checks. It is never the
+#   role's own route, never has a fallback of its own, and a pi fallback is <provider>/<model> with a
+#   subscription provider (PI_SUBSCRIPTIONS in mux/lib/mux_lane/routing.py); any other provider is refused.
+#   `lane start --role R` takes it only when the primary's login check says it is not logged in, or an
+#   unexpired quota marker names the primary (`lane quota --help`), or with --fallback; it always prints a
+#   `FALLBACK:` line with the reason and records it. --no-fallback forbids it. Nothing else is substituted:
+#   a missing CLI, a timeout, an invalid model or a failed fallback stops the start, and a running lane is
+#   never restarted on another route.
+# - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort.
+# - `effort` is never xhigh or max here (refused); an explicit --effort on the command line stays the
+#   user's own choice.
+# - Explicit --model and --effort on the command line win over the table and pin the primary (no automatic
+#   fallback); an explicit --kind must be the role's own.
+# - A pi route needs `model` (Pi's login check needs it). agy model IDs may carry the effort, so leave
+#   `effort` out there.
+# - Without a `model`, the harness starts with the default of its own settings.
+#
+# The values below are a neutral starting point: every role runs on its harness's own default model, except
+# the Pi routes, which need a model. Replace <provider>/<model> with the account and model you actually use.
+
+[roles.writer]   # implementation lanes
+kind = "claude"
+effort = "high"
+
+[roles.review]   # read-only reviews (prefer another vendor than the writer's)
+kind = "pi"
+model = "<provider>/<model>"   # set your Pi model: a pi route without one is refused
+effort = "high"
+
+# Optional: one declared fallback, taken only as the rules above say and always reported. For example
+# another harness on your own subscription (an agy model ID carries the effort):
+# [roles.review.fallback]
+# kind = "agy"
+# model = "<model>"
+
+[roles.ops]      # operations: gates, suite reruns, read-only checks, surveys
+kind = "codex"
+effort = "medium"
+
+[roles.harness-verify]   # runs that exercise the Pi harness itself
+kind = "pi"
+model = "<provider>/<model>"   # set your Pi model: a pi route without one is refused
+effort = "high"

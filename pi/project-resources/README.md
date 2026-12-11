@@ -1,0 +1,51 @@
+# Pi project resources
+
+Service-specific Pi skills used by only some projects. They are not synced into
+~/.pi/agent and not part of the child whitelist; install them per project.
+
+| Resource | Use |
+|---|---|
+| azure-devops-pipeline-triage | Azure DevOps pipeline and restore-job failures |
+| sentry-triage | Template: fill org/project/host before installing |
+
+## Railway (use-railway)
+
+The Railway CLI installs and auto-syncs `use-railway` into ~/.agents/skills
+(`railway skills`, manifest ~/.railway/skills.json). Managed Pi settings exclude
+it globally; enable it only in projects deployed on Railway, from the repository
+root:
+
+```sh
+if git ls-files --error-unmatch .pi/settings.json >/dev/null 2>&1; then
+  echo ".pi/settings.json is tracked: a local exclude cannot keep changes local"
+elif [ -e .pi/settings.json ]; then
+  echo "add ~/.agents/skills/use-railway to the existing skills array"
+else
+  mkdir -p .pi
+  printf '{\n  "skills": ["~/.agents/skills/use-railway"]\n}\n' > .pi/settings.json
+  exclude="$(git rev-parse --git-path info/exclude)"
+  grep -qxF "/.pi/settings.json" "$exclude" || echo "/.pi/settings.json" >> "$exclude"
+fi
+```
+
+`/trust` the project once. The exclude file is shared by linked worktrees, but
+each worktree needs its own .pi/settings.json. Do not run `railway setup agent`
+or `railway skills install`: they would also write ~/.pi/agent/skills.
+
+## Install into a project (local, not committed)
+
+From the project repository root, with `R` pointing at this directory:
+
+```sh
+R=/path/to/loomatic/pi/project-resources
+name=azure-devops-pipeline-triage
+mkdir -p .pi/skills && cp -R "$R/$name" .pi/skills/
+exclude="$(git rev-parse --git-path info/exclude)"
+grep -qxF ".pi/skills/$name/" "$exclude" || echo ".pi/skills/$name/" >> "$exclude"
+```
+
+Then trust the project once in Pi (`/trust`): project skills load only after
+project trust. `git status` should not list the copied skill. Update a copy by
+repeating the `cp`; remove it with `rm -r .pi/skills/<name>` and the matching
+exclude line. Project skills are visible to the root only: the child whitelist
+rejects them, so use them from the root or give a child the needed evidence.

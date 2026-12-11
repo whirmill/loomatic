@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""discord: drive one Discord bot through the REST API v10 (no gateway, no daemon).
+
+Managed by loomatic (discord component); local edits are overwritten on sync.
+Auth comes from DISCORD_BOT_TOKEN, or else from a literal export line of
+~/.config/zsh/secrets.zsh (read, never run); the token is never printed. Reads: guilds,
+channels (a tree: categories in order), layout (the same as JSON), threads, read, wait, members,
+roles, webhooks, attachments (downloads from the CDN into an empty directory, without the token).
+Writes: send, edit, react, pin, unpin, thread-create. A thread is a channel: every
+message command takes a thread id (or its #name when it is active). Admin: channel-* (channel-move
+moves and orders channels and categories), layout-apply (a whole layout, one confirmation),
+role-create/edit/delete/add/remove, timeout, kick, ban, unban,
+message-delete, invite, webhook-create, webhook-delete. Destructive commands need
+--yes; --dry-run sends no change. Webhook URLs (they embed a token) are hidden
+unless --show-url, and so are signed attachment URLs. #general also finds a single
+#💬general (leading emoji and symbols ignored) and says so on stderr.
+
+Exit codes: 0 ok, 1 Discord or network error, 2 usage or missing token,
+3 wait timed out, 4 confirmation (--yes) required.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True  # no __pycache__ in the repository or the installed copy
+# discord/lib (repository) or ~/.local/lib/discord (installed).
+LIB = next((lib for lib in (HERE.parent / "lib" / "discord", HERE.parent / "lib") if (lib / "discord_cli").is_dir()), None)
+if LIB is None:
+    sys.exit("discord: its discord_cli package is missing: sync the discord component (Loomatic bootstrap)")
+sys.path.insert(0, str(LIB))
+
+from discord_cli.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

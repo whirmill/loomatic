@@ -1,0 +1,338 @@
+#!/usr/bin/env bash
+# vast-llm — rent a Vast.ai GPU instance, serve a pinned GGUF with llama.cpp, expose it on localhost as pi's `vast` provider.
+#
+#   vast-llm profiles                                  list profiles (vast-llm/profiles.json)
+#   vast-llm offers [PROFILE] [N] [HOURS] [--by cost|time] [--min-net MBPS]
+#                                                      read-only: the N offers with the lowest estimated cost of
+#                                                      setup (download at the offer's speed, build) + HOURS (2) of use,
+#                                                      or (--by time) the soonest ready; MBPS overrides the profile's
+#                                                      bandwidth floor (0 = none)
+#   vast-llm bench [--prefill FILE...] [--json]        read-only: reasoning, decode, tool call and prefill timings on
+#                                                      the running instance's tunnel; JSON report saved in bench/
+#   vast-llm init-key                                  explicitly create a kit-only SSH key (no network)
+#   vast-llm up PROFILE OFFER_ID --hours H [--idle MIN] [--yes] [-- extra server flags]
+#                                                      PAID: rent OFFER_ID, arm the guard, build, download, serve, tunnel
+#   vast-llm prepare [-- extra llama-server flags]     resume the steps after the rental (idempotent; e.g. after a failure)
+#   vast-llm status                                    instance, price, deadline, setup/server state, tunnel
+#   vast-llm tunnel                                    (re)open the localhost tunnel (e.g. after laptop sleep)
+#   vast-llm extend H [--yes]                          PAID: move the deadline H hours later
+#   vast-llm idle MIN                                  destroy after MIN minutes without requests (0 = off; default 30)
+#   vast-llm down [--yes]                              destroy the instance (disk included) and read back that it is gone
+#   vast-llm logs [N] | ssh [CMD]                      tail the server log | run a command on the instance
+#   vast-llm pi-sync                                   add the `vast` provider to pi's models.json (existing values kept)
+#
+# One instance at a time; its ID lives in ~/.local/state/vast-llm/instance. The Vast API key stays in the vastai
+# CLI's own config (`vastai set api-key`, done by you): this script never reads or prints it. The guard on the
+# instance destroys exactly that instance at the deadline, or after the idle limit once the server has served;
+# `down` is still how you end a session.
+# Env: VAST_LLM_PORT (18081), VAST_LLM_RUNTIME (profile runtime override), VAST_LLM_PROFILES, VAST_LLM_POLL (10 s),
+#      VAST_LLM_{BOOT,SETUP,LOAD}_MIN (20, 120, 40), VAST_LLM_LOST_MIN (3: no SSH answer), VAST_LLM_STALL_MIN and
+#      VAST_LLM_STALL_MB (10, 3000: least download per window), VAST_LLM_WARMUP (1; 0 skips the request after boot), VAST_LLM_VASTAI / VAST_LLM_SSH / VAST_LLM_SCP (for tests).
+set -Eeuo pipefail
+on_error() { local rc=$?; say "failed: line $1 (exit $rc); an instance may still be billing: vast-llm status | vast-llm down"; return "$rc"; }
+trap 'on_error "$LINENO"' ERR
+
+DIR=$(cd "$(dirname "$0")" && pwd)
+KIT=vast-llm KIT_ENV=VAST_LLM RETRY_HINT="rent another offer"
+# shellcheck source-path=SCRIPTDIR source=lib/flow.sh
+. "$DIR/lib/flow.sh"
+STATE_DIR="$HOME/.local/state/vast-llm"
+STATE="$STATE_DIR/instance"
+OFFERS="$STATE_DIR/offers.json"   # machine and price of the offers last listed, per profile
+SSHDIR="$STATE_DIR/ssh"
+SSHCFG="$SSHDIR/config"
+KEY="$SSHDIR/id_ed25519"
+W=/workspace/vast-llm
+POLL=${VAST_LLM_POLL:-10}   # seconds between status polls
+PORT=${VAST_LLM_PORT:-18081}
+if ! [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || ! (( 10#$PORT >= 1 && 10#$PORT <= 65535 )); then
+  echo 'Invalid VAST_LLM_PORT' >&2; exit 1
+fi
+PROFILE='' SERVED='' SERVED_ALIASES='' IMAGE='' DISK_GB='' OFFER_QUERY='' CUDA_ARCH='' RUNTIME='' RUNTIME_KIND='' RUNTIME_URL='' RUNTIME_COMMIT=''
+VLLM_VERSION='' UV_VERSION='' VLLM_WHEELS='' VLLM_WHEEL_SHA256='' MODEL_REPO='' MODEL_REVISION='' MODEL_ENTRY='' MODEL_BYTES='' CTX='' CTX_PER_SLOT='' SLOTS=''
+SERVER_ARGS='' SERVER_ENV=''
+
+# Pinned CLI in an isolated uvx environment; VAST_LLM_VASTAI replaces it (tests use a fake).
+vastai() {
+  if [ -n "${VAST_LLM_VASTAI:-}" ]; then "$VAST_LLM_VASTAI" "$@"
+  else uvx -q --from 'vastai==1.8.3' vastai "$@"; fi
+}
+ssh_() { ${VAST_LLM_SSH:-ssh} -F "$SSHCFG" vast-llm "$@"; }
+kit_manifest() { python3 -I "$DIR/lib/vast_profiles.py" manifest "$PROFILE"; }
+REMOTE_FILES=("$DIR"/remote/*.sh "$DIR"/remote/*.py)
+scp_() { ${VAST_LLM_SCP:-scp} -q -F "$SSHCFG" "$@"; }
+profile_env() { local assignments; assignments=$(python3 -I "$DIR/lib/vast_profiles.py" env "$@") || return; eval "$assignments"; }
+runtime_label() {
+  if [ "$RUNTIME_KIND" != vllm ]; then echo "$RUNTIME (build sm_${CUDA_ARCH//;/,sm_})"
+  elif [ -n "$VLLM_WHEELS" ]; then echo "$RUNTIME (nightly wheel ${VLLM_WHEELS:0:12}, prebuilt)"
+  else echo "$RUNTIME (pip, prebuilt)"; fi
+}
+need_instance() { ID=$(state_get id); [ -n "$ID" ] || die 'no recorded instance (vast-llm up PROFILE OFFER_ID --hours H)'; }
+
+write_ssh_config() {  # write_ssh_config HOST PORT
+  mkdir -p "$SSHDIR"; chmod 700 "$SSHDIR"
+  cat > "$SSHCFG" <<EOF
+# Generated by vast-llm for instance $(state_get id); never included in ~/.ssh/config.
+Host vast-llm
+  HostName $1
+  Port $2
+  User root
+  IdentityFile "$KEY"
+  IdentitiesOnly yes
+  UserKnownHostsFile "$SSHDIR/known_hosts"
+  StrictHostKeyChecking accept-new
+  ControlMaster auto
+  ControlPath "$SSHDIR/cm-%C"
+  ControlPersist 15m
+  ServerAliveInterval 30
+  ServerAliveCountMax 3
+  ConnectTimeout 15
+  LogLevel ERROR
+EOF
+}
+
+
+wait_running() {
+  local limit=$(( ${VAST_LLM_BOOT_MIN:-20} * 60 )) start=$SECONDS st last=''
+  while :; do
+    st=$(vastai show instance "$ID" --raw 2>/dev/null | json 'print(d.get("actual_status") or "pending")' 2>/dev/null || echo unknown)
+    [ "$st" = "$last" ] || { say "instance $ID: $st"; last=$st; }
+    case "$st" in
+      running) return 0 ;;
+      exited|offline) die "instance $ID is $st: vast-llm down, then pick another offer" ;;
+    esac
+    (( SECONDS - start < limit )) || die "instance $ID not running after ${VAST_LLM_BOOT_MIN:-20} min (still billing?): vast-llm status | vast-llm down"
+    sleep "$POLL"
+  done
+}
+
+connect() {
+  local url host port
+  vastai attach ssh "$ID" "$(cat "$KEY.pub")" >/dev/null 2>&1 || say 'attach ssh: not confirmed by the API (will try to connect anyway)'
+  url=$(vastai ssh-url "$ID" 2>/dev/null | tail -n 1 || true)
+  [[ "$url" =~ ^ssh://root@([^:/]+):([0-9]+)$ ]] || die "unexpected ssh-url output for instance $ID"
+  host=${BASH_REMATCH[1]} port=${BASH_REMATCH[2]}
+  write_ssh_config "$host" "$port"
+  for _ in $(seq 1 30); do
+    ssh_ true 2>/dev/null && { say "ssh: root@$host:$port"; return 0; }
+    sleep "$POLL"
+  done
+  die "ssh to instance $ID failed for 5 min: vast-llm ssh to retry, vast-llm down to stop billing"
+}
+
+arm_guard() {
+  local out
+  # supervisorctl reports errors on stdout: keep the output for the message instead of discarding it.
+  out=$(trap - ERR; ssh_ "bash $W/arm-guard.sh $ID $(state_get deadline) $(state_get idle)" 2>&1) \
+    || die "guard: arming failed on the instance: ${out:0:400}"
+  if ssh_ "python3 -I $W/guard.py $ID --status" >/dev/null 2>&1; then
+    say "guard: armed, destroys instance $ID at $(at "$(state_get deadline)") ($(hm "$(remaining)") from now)$(idle_label)"
+  else
+    say "guard: WARNING the instance cannot reach the Vast API with its own key; nothing on the instance will"
+    say "guard: destroy it at the deadline. End the session yourself: vast-llm down (status shows the time left)"
+  fi
+}
+
+LOST_T=''
+lost_check() {  # lost_check PROBE: stop once the instance has not answered over SSH for VAST_LLM_LOST_MIN minutes
+  # The guard destroys the instance at the deadline: the first Texas swift-1m run kept polling a gone instance for 1 h.
+  if [ -n "$1" ]; then LOST_T=''; return 0; fi
+  [ -n "$LOST_T" ] || LOST_T=$SECONDS
+  (( SECONDS - LOST_T >= ${VAST_LLM_LOST_MIN:-3} * 60 )) || return 0
+  local st
+  st=$(vastai show instance "$ID" --raw 2>/dev/null | json 'print(d.get("actual_status") or "gone")' 2>/dev/null || echo gone)
+  die "instance $ID has not answered over SSH for ${VAST_LLM_LOST_MIN:-3} min (Vast status: $st; the guard destroys it at the deadline): vast-llm down"
+}
+
+prepare() {  # prepare EXTRA_ARGS (already shell-quoted)
+  local out
+  need_instance
+  [ -f "$KEY" ] || die 'missing kit SSH key: vast-llm init-key'
+  profile_env "$(state_get profile)"
+  [ -z "$(state_get arch)" ] || CUDA_ARCH=$(state_get arch)   # the rented GPU's arch, chosen by up
+  T0=$SECONDS
+  wait_running
+  connect
+  push "$1"
+  arm_guard
+  ssh_ "cd $W && setsid nohup bash setup.sh </dev/null >/dev/null 2>&1"
+  say "setup: $(runtime_label) and downloading $MODEL_REPO@${MODEL_REVISION:0:12} ($(gb "$MODEL_BYTES") GB) in parallel"
+  wait_setup
+  out=$(trap - ERR; ssh_ "bash $W/serve.sh" 2>&1) || die "serve: llama-server not started: ${out:0:400}"
+  say "boot: $SERVED, context $CTX ($SLOTS x $(( CTX / SLOTS )))"
+  wait_server
+  warm_up
+  tunnel_up
+  say "ready: vast/$SERVED in $(( (SECONDS - T0) / 60 )) min; guard in $(hm "$(remaining)")"
+  say "pi --provider vast --model $SERVED   (first time: vast-llm pi-sync)"
+  [ -z "$SERVED_ALIASES" ] || say "same server, own Pi windows: vast/${SERVED_ALIASES// / vast/}"
+}
+
+cmd=${1:-help}; shift || true
+case "$cmd" in
+  profiles) python3 -I "$DIR/lib/vast_profiles.py" list ;;
+  offers)
+    by=cost min_net='' positional=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --by) by=${2:-}; shift 2 || shift ;;
+        --min-net) min_net=${2:-}; shift 2 || shift ;;
+        *) positional+=("$1"); shift ;;
+      esac
+    done
+    set -- ${positional[@]+"${positional[@]}"}
+    usage='usage: vast-llm offers [PROFILE] [N] [HOURS] [--by cost|time] [--min-net MBPS]'
+    [ $# -le 3 ] && [[ "$by" =~ ^(cost|time)$ ]] && [[ -z "$min_net" || "$min_net" =~ ^[0-9]+$ ]] || die "$usage"
+    profile_env ${1:+"$1"}
+    use=${3:-2}
+    [[ "${2:-10}" =~ ^[0-9]+$ && "$use" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "$usage"
+    query=$(python3 -I "$DIR/lib/vast_profiles.py" search-query "$PROFILE" "$min_net") || die "$usage"
+    say "offers for $PROFILE: $query (price includes ${DISK_GB} GB disk)"
+    [ "$query" = "$OFFER_QUERY" ] || say "bandwidth floor raised for this listing (--min-net 0 lists every offer of the profile)"
+    if [ "$by" = time ]; then
+      say "ranked by READY (estimated minutes until the model answers: download at the offer's speed or build, then load); \$ +${use}h is setup + $use h of use + \$ DL"
+    else
+      say "ranked by estimated cost of setup + $use h of use + \$ DL; READY is the minutes until the model answers (--by time ranks by it)"
+    fi
+    say "\$ DL: what the host bills to download the model once (Vast prices inbound traffic per GB)"
+    mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
+    vastai search offers "$query" -o dph_total --limit 200 --storage "$DISK_GB" --raw \
+      | python3 -I "$DIR/lib/vast_profiles.py" offer-table "$PROFILE" "$use" "${2:-10}" "$OFFERS" "$by"
+    ;;
+  init-key)
+    [ ! -e "$KEY" ] || die "key already exists: $KEY"
+    mkdir -p "$SSHDIR"; chmod 700 "$STATE_DIR" "$SSHDIR"
+    ssh-keygen -q -t ed25519 -N '' -C vast-llm -f "$KEY"
+    say "kit SSH key created: $KEY.pub (attached per instance by vast-llm up)"
+    ;;
+  up)
+    [ $# -ge 2 ] || die 'usage: vast-llm up PROFILE OFFER_ID --hours H [--yes] [-- extra llama-server flags]'
+    profile=$1 offer=$2; shift 2
+    hours='' yes='' extra='' idle=30
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --hours) hours=${2:-}; shift 2 ;;
+        --idle) idle=${2:-}; shift 2 ;;
+        --yes) yes=1; shift ;;
+        --) shift; extra=$(quote_args "$@"); break ;;
+        *) die "unknown option $1" ;;
+      esac
+    done
+    [[ "$offer" =~ ^[0-9]+$ ]] || die 'OFFER_ID must be the numeric ID from vast-llm offers'
+    [[ "$idle" =~ ^[0-9]+$ ]] || die '--idle takes whole minutes (0 = off)'
+    if ! [[ "$hours" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v h="$hours" 'BEGIN { exit !(h > 0 && h <= 72) }'; then
+      die '--hours is required: a deadline between 0 and 72 hours'
+    fi
+    [ -z "$(state_get id)" ] || die "instance $(state_get id) is already recorded: vast-llm status | vast-llm down"
+    [ -f "$KEY" ] || die 'missing kit SSH key: vast-llm init-key'
+    profile_env "$profile"
+    # Vast's search ignores an `id=` filter (always empty): fetch the profile's offers, pick the ID here. An offer
+    # can drop out of a search for a moment, or come back under another ID of the same machine: retry, then take
+    # the same machine at no more than the price `vast-llm offers` showed (pick-offer).
+    for try in 1 2 3; do
+      row=$(vastai search offers "$OFFER_QUERY" -o dph_total --limit 200 --storage "$DISK_GB" --raw \
+        | python3 -I "$DIR/lib/vast_profiles.py" pick-offer "$PROFILE" "$offer" "$OFFERS") || die 'offer search failed'
+      [ "$row" = '[]' ] && [ "$try" -lt 3 ] || break
+      sleep "$POLL"
+    done
+    dph=$(json 'print(d[0]["dph_total"] if d else "")' <<<"$row")
+    net=$(json 'print(d[0].get("inet_down") or 0 if d else 0)' <<<"$row")
+    [ -n "$dph" ] || die "offer $offer is not rentable or does not match profile $PROFILE (vast-llm offers $PROFILE)"
+    offer=$(json 'print(d[0]["id"])' <<<"$row")
+    cores=$(json 'print(d[0].get("cpu_cores_effective") or 0)' <<<"$row")
+    # llama.cpp: build only the rented GPU's arch when the profile lists it (half the build for "86;89").
+    cap=$(json 'print((d[0].get("compute_cap") or 0) // 10)' <<<"$row") arch=''
+    [ "$RUNTIME_KIND" = vllm ] || [[ ";$CUDA_ARCH;" != *";$cap;"* ]] || arch=$cap
+    python3 -I "$DIR/lib/vast_profiles.py" offer-table <<<"$row"
+    cost=$(awk -v p="$dph" -v h="$hours" 'BEGIN { printf "%.2f", p * h }')
+    per_gb=$(json 'print(d[0].get("inet_down_cost") or 0)' <<<"$row")
+    dl=$(awk -v b="$MODEL_BYTES" -v c="$per_gb" 'BEGIN { printf "%.2f", b / 1e9 * c }')
+    say "rent offer $offer for $PROFILE: \$$dph/h incl. disk, up to ${hours} h = about \$$cost, plus about \$$dl to download the model ($(gb "$MODEL_BYTES") GB at \$$(awk -v c="$per_gb" 'BEGIN { printf "%.4f", c }')/GB)"
+    say "estimated setup before the model answers: ~$(python3 -I "$DIR/lib/vast_profiles.py" setup-minutes "$PROFILE" "$net" "$cores") min (download at ${net%.*} Mb/s, ${cores%.*} CPU cores)"
+    say "the guard destroys the instance (and its disk) at the deadline; vast-llm down ends it earlier"
+    [ -n "$yes" ] || confirm "Type the offer ID to rent it:" "$offer"
+    out=$(vastai create instance "$offer" --image "$IMAGE" --disk "$DISK_GB" --ssh --direct \
+      --label "vast-llm-$PROFILE" --cancel-unavail --raw \
+      --onstart-cmd "[ -f $W/supervisord.conf ] && supervisord -c $W/supervisord.conf") || die "create failed (nothing rented): $out"
+    ID=$(json 'print(d.get("new_contract") or "") if d.get("success") else print("")' <<<"$out")
+    [[ "$ID" =~ ^[0-9]+$ ]] || die 'create did not return an instance ID: check the console before retrying'
+    rm -f "$STATE"
+    state_set id "$ID"; state_set profile "$PROFILE"; state_set offer "$offer"; state_set dph "$dph"
+    state_set deadline $(( $(date +%s) + $(awk -v h="$hours" 'BEGIN { printf "%d", h * 3600 }') ))
+    state_set extra "$extra"
+    state_set idle "$idle"
+    state_set arch "$arch"
+    rm -f "$SSHDIR/known_hosts"   # a new instance has new host keys
+    say "rented: instance $ID"
+    prepare "$extra"
+    ;;
+  prepare)
+    [ "${1:-}" != -- ] || { shift; state_set extra "$(quote_args "$@")"; }
+    prepare "$(state_get extra)"
+    ;;
+  status)
+    need_instance
+    st=$(vastai show instance "$ID" --raw 2>/dev/null | json 'print(d.get("actual_status") or "?", d.get("dph_total") or "?")' 2>/dev/null || echo '? ?')
+    say "instance $ID ($(state_get profile)): ${st% *}, \$${st#* }/h; deadline in $(hm "$(remaining)")$(idle_label)"
+    if [ -f "$SSHCFG" ]; then
+      p=$(probe)
+      say "build: $(probe_get build "$p"); download: $(probe_get download "$p"); server: $(probe_get server "$p"); guard: $(probe_get guard "$p")"
+    fi
+    if curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$PORT/health"; then say "tunnel: up on 127.0.0.1:$PORT"
+    else say "tunnel: down (vast-llm tunnel)"; fi
+    ;;
+  tunnel) need_instance; tunnel_up ;;
+  idle)
+    need_instance
+    [[ "${1:-}" =~ ^[0-9]+$ ]] || die 'usage: vast-llm idle MINUTES   (0 = never destroy for idleness)'
+    out=$(trap - ERR; ssh_ "bash $W/arm-guard.sh $ID $(state_get deadline) $1" 2>&1) || die "idle: the guard on the instance was not updated: ${out:0:400}"
+    state_set idle "$1"
+    say "guard: destroys instance $ID at $(at "$(state_get deadline)")$(idle_label)"
+    ;;
+  extend)
+    need_instance
+    [[ "${1:-}" =~ ^[0-9]+([.][0-9]+)?$ ]] || die 'usage: vast-llm extend HOURS [--yes]'
+    new=$(( $(state_get deadline) + $(awk -v h="$1" 'BEGIN { printf "%d", h * 3600 }') ))
+    (( new - $(date +%s) <= 72 * 3600 )) || die 'the deadline stays within 72 h from now'
+    say "extend by $1 h at \$$(state_get dph)/h = about \$$(awk -v p="$(state_get dph)" -v h="$1" 'BEGIN { printf "%.2f", p * h }')"
+    [ "${2:-}" = --yes ] || confirm "Type the instance ID to extend it:" "$ID"
+    out=$(trap - ERR; ssh_ "bash $W/arm-guard.sh $ID $new" 2>&1) || die "extend: the guard on the instance was not updated: ${out:0:400}"
+    state_set deadline "$new"
+    say "deadline moved: $(at "$new") ($(hm "$(remaining)") from now)"
+    ;;
+  down)
+    need_instance
+    [ "${1:-}" = --yes ] || confirm "Type the instance ID to destroy it (weights and disk included):" "$ID"
+    tunnel_down
+    out=$(vastai destroy instance "$ID" -y --raw 2>&1) || true
+    for _ in $(seq 1 12); do
+      if ! vastai show instances --raw 2>/dev/null | json "import sys; sys.exit(0 if any(r.get('id') == $ID for r in d) else 1)"; then
+        rm -f "$STATE" "$SSHCFG" "$SSHDIR/known_hosts"
+        say "destroyed: instance $ID is gone from your instances (check Storage in the console for volumes)"
+        exit 0
+      fi
+      sleep "$POLL"
+    done
+    die "instance $ID still listed after destroy (response: ${out:0:200}): it may still bill, check the console"
+    ;;
+  bench)
+    need_instance
+    profile_env "$(state_get profile)"
+    # Read-only facts over the kit's SSH: VRAM and PCIe link per GPU, the container's CPU quota and RAM limit.
+    snap=$(mktemp) note=''
+    if [ ! -f "$SSHCFG" ]; then note='no kit SSH config for this instance (vast-llm prepare)'
+    elif ! (trap - ERR; ssh_ "$SNAPSHOT_CMD" >"$snap" 2>/dev/null); then note='the instance did not answer over the kit SSH'
+    fi
+    rc=0
+    python3 -I "$DIR/lib/vast_bench.py" --url "http://127.0.0.1:$PORT/v1" --model "$SERVED" --profile "$PROFILE" \
+      --runtime "$RUNTIME" --runtime-kind "$RUNTIME_KIND" --instance "$ID" --dph "$(state_get dph)" \
+      --out "$STATE_DIR/bench" --snapshot "$snap" --snapshot-note "$note" "$@" || rc=$?
+    rm -f "$snap"
+    exit "$rc"
+    ;;
+  logs) need_instance; ssh_ "tail -n ${1:-40} $W/logs/server.log" ;;
+  ssh) need_instance; if [ $# -gt 0 ]; then ssh_ "$@"; else ${VAST_LLM_SSH:-ssh} -F "$SSHCFG" vast-llm; fi ;;
+  pi-sync) python3 -I "$DIR/lib/vast_profiles.py" pi-sync ;;
+  help|-h|--help) sed -n '2,/^set -E/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+  *) die "unknown command $cmd (vast-llm help)" ;;
+esac

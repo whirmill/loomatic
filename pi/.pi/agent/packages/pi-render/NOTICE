@@ -1,0 +1,23 @@
+pi-render
+Part of the Loomatic project (https://github.com/whirmill/loomatic).
+
+Third-party software used at run time (installed from npm by the loomatic bootstrap from package-lock.json,
+not vendored in this repository):
+
+  Shiki (@shikijs/primitive, @shikijs/engine-javascript, @shikijs/langs, @shikijs/types) - MIT License,
+  Copyright (c) 2021 Pine Wu, Copyright (c) 2023 Anthony Fu. https://github.com/shikijs/shiki
+  @shikijs/vscode-textmate - MIT License, Copyright (c) Microsoft Corporation.
+  The TextMate grammars in @shikijs/langs come from their upstream projects, under their own licences
+  (collected at https://github.com/shikijs/textmate-grammars-themes).
+
+  oniguruma-to-es, oniguruma-parser, regex, regex-recursion, regex-utilities - MIT License,
+  Copyright (c) Steven Levithan.
+
+  @types/hast, @types/unist - MIT License, Copyright (c) Microsoft Corporation.
+
+Prior art. The design (compact per-tool rows, collapsed output with Pi's expand toggle, diff rows coloured
+from the Pi theme) was informed by reading these MIT-licensed Pi packages; no code was copied from them:
+
+  pi-pigment 0.4.2 - MIT License, Copyright (c) 2026 Xingwang Liao. https://github.com/kuoruan/pi-mono
+  @vanillagreen/pi-tool-renderer 2.0.16 - MIT (its package.json; the tarball ships no LICENSE file).
+  https://github.com/vanillagreencom/kendex

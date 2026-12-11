@@ -1,0 +1,590 @@
+#!/usr/bin/env python3
+"""herdr-lane coordination: result, put, allow, watch, send --no-wait/--new-result, start --wt-branch."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import unittest
+import unittest.mock
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
+
+import fake_rex_hygiene as hygiene
+from test_herdr_lane import (  # noqa: E402
+    GIT_ENV, LifecycleTestCase, ROOT, TOOL, git_repo, lane_events, lane_module, no_auto_prune,
+)
+
+
+FAKE_WT = """#!/bin/sh
+echo "wt $*" >> "$FAKE_LOG"
+branch=""; prev=""
+for a; do
+  case "$a" in -*) ;; *) case "$prev" in -C|--base|--format) ;; *) [ "$a" = switch ] || branch="$a" ;; esac ;; esac
+  prev="$a"
+done
+path="$FAKE_WT_DIR/wt-$(echo "$branch" | tr / -)"
+mkdir -p "$path"
+case " $* " in
+  *" --create "*) ;;
+  *) if git -C "$2" show-ref --verify --quiet "refs/remotes/origin/$branch"; then  # wt: a local tracking branch
+       git -C "$2" branch -q --track "$branch" "origin/$branch"
+       printf '{"action":"created","branch":"%s","path":"%s","created_branch":false,"from_remote":"origin/%s"}\\n' \
+         "$branch" "$path" "$branch"
+       exit 0
+     fi ;;
+esac
+printf '{"action":"created","branch":"%s","path":"%s","created_branch":true,"base_branch":"main"}\\n' "$branch" "$path"
+"""
+
+
+class CoordinationTests(unittest.TestCase):
+    """result, put, allow, watch, send --no-wait/--new-result, start --wt-branch, the budget hint.
+    The fake Herdr server and helpers of LifecycleTestCase (test_herdr_lane.py)."""
+    base_setup = LifecycleTestCase.setUp
+    tearDown = LifecycleTestCase.tearDown
+    run_tool = LifecycleTestCase.run_tool
+    calls_of = LifecycleTestCase.calls_of
+    panes = LifecycleTestCase.panes
+
+    def setUp(self) -> None:
+        self.base_setup()
+        self.xdg = self.base / "xdg" / "herdr-lane"
+
+    def started(self, name: str, *extra: str, **env: str) -> str:
+        result = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), *extra, **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return next(p["pane_id"] for p in self.panes() if p.get("label") == name)
+
+    def test_a_local_start_records_the_multiplexer_route_it_used(self) -> None:
+        """The start record names the Herdr this coordinator reached (absolute program, socket,
+        session), the only one the exec-time guard asks; none found: a null route, and a warning when the lane
+        has capabilities that then hold only in the text guard."""
+        herdr = shutil.which("herdr", path=self.env["PATH"])
+        self.started("lane-d", HERDR_SOCKET_PATH="")  # no socket variable: the default session
+        self.assertEqual(json.loads((self.xdg / "lane-d.lane").read_text())["multiplexer"],
+                         {"program": os.path.abspath(herdr), "server": "/fake/default.sock", "session": "default"})
+        socket = self.env["HERDR_SOCKET_PATH"]  # this fixture's own socket, outside the named sessions: no session
+        self.started("lane-s")
+        self.assertEqual(json.loads((self.xdg / "lane-s.lane").read_text())["multiplexer"],
+                         {"program": os.path.abspath(herdr), "server": socket})
+        self.started("lane-w", HERDR_SOCKET_PATH="/fake/work.sock")
+        record = json.loads((self.xdg / "lane-w.lane").read_text())
+        self.assertEqual(record["multiplexer"]["session"], "work")
+        self.assertNotIn("session", record)  # a top-level session is a remote route (closing.py)
+        result = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd), "--allow", "merge",
+                               FAKE_NO_SESSIONS="1", HERDR_SOCKET_PATH="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("warning: cannot find this machine's herdr for lane-n's record", result.stdout)
+        self.assertIsNone(json.loads((self.xdg / "lane-n.lane").read_text())["multiplexer"])
+        closed = self.run_tool("close", "lane-w")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)  # the route changes no close
+
+    def test_send_no_wait_submits_and_arms_nothing(self) -> None:
+        self.started("lane-n")
+        result = self.run_tool("send", "lane-n", "go", "--no-wait")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Herdr lane lane-n: sent (--no-wait). No wait is armed: herdr-lane wait lane-n, or herdr-lane "
+                      "watch.", result.stdout)
+        self.assertEqual(len(self.calls_of("agent prompt lane-n go")), 1)
+        self.assertEqual(self.calls_of("agent wait"), [])
+        self.assertFalse((self.xdg / "lane-n.pid").exists())
+        both = self.run_tool("send", "lane-n", "go", "--no-wait", "--foreground")
+        self.assertEqual(both.returncode, 2)
+
+    def test_send_new_result_allocates_names_and_records_the_file(self) -> None:
+        self.started("lane-r")
+        result = self.run_tool("send", "lane-r", "do task 2", "--no-wait", "--new-result")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads((self.xdg / "lane-r.lane").read_text())
+        path = Path(record["result_file"])
+        self.assertEqual(path.parent, self.xdg / "lane-r")
+        self.assertTrue(path.parent.is_dir())
+        self.assertRegex(path.name, r"^result-\d{8}-\d{6}\.md$")
+        prompt = self.calls.read_text()  # the prompt spans lines
+        self.assertIn(f"Write your whole result to {path}, in English; its last line is `RESULT: done`", prompt)
+        self.assertEqual(self.run_tool("send", "lane-r", "x", "--new-result", "--until-file", str(path)).returncode, 2)
+
+    def test_result_shows_the_file_from_the_lanes_machine_with_its_state(self) -> None:
+        self.started("lane-f")
+        file = self.cwd / "result.md"
+        missing = self.run_tool("result", "lane-f")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("no recorded result file", missing.stderr)
+        self.run_tool("send", "lane-f", "go", "--no-wait", "--until-file", str(file))
+        self.assertIn("missing (not written yet)", self.run_tool("result", "lane-f").stdout)
+        file.write_text("working on it\n")
+        self.assertIn("in progress: no final RESULT: line yet", self.run_tool("result", "lane-f").stdout)
+        file.write_text("line 1\nline 2\nchanged a.py\nRESULT: done\n")
+        done = self.run_tool("result", "lane-f", "--lines", "2")
+        self.assertIn("complete: ends with 'RESULT: done', written after the last send", done.stdout)
+        self.assertIn("[... 2 earlier lines; --lines N shows more]\nchanged a.py\nRESULT: done", done.stdout)
+        self.assertTrue((self.xdg / "lane-f.seen").exists())
+        again = self.run_tool("send", "lane-f", "task 2", "--no-wait")
+        self.assertIn("already ends with 'RESULT: done' from before this send", again.stdout)
+        self.assertIn("stale: ends with 'RESULT: done' from before the last send", self.run_tool("result", "lane-f").stdout)
+
+    def brief(self, lane: str, *extra: str, task: str = "## Objective\n\nFix {x}.\n\n### Acceptance\n\nTests pass.\n",
+              **env: str) -> subprocess.CompletedProcess[str]:
+        file = self.base / "task.md"
+        file.write_text(task)
+        return self.run_tool("brief", lane, "--task", str(file), *extra, **env)
+
+    def test_brief_wraps_the_task_in_the_lanes_fields_and_standing_rules(self) -> None:
+        self.started("lane-b", "--allow", "forge-ready")
+        result = self.brief("lane-b", "--writes", "src/", "--writes", "the demo database", "--branch", "fix/x",
+                            "--skill", "implementation", "--check", "make test", "--service", "solver: one at a time")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads((self.xdg / "lane-b.lane").read_text())
+        path = Path(record["brief"])
+        self.assertEqual(path.parent, self.xdg / "lane-b")
+        self.assertIn(f"brief: {path}\nresult: {record['brief_result']}\nprompt: You are a delegated root", result.stdout)
+        self.assertNotIn("result_file", record)  # the running task's file until the brief is sent
+        text = path.read_text()
+        for expected in ("- Coordinator: pane w1:p1", f"- Working directory: {self.cwd.resolve()}", "- Branch: fix/x",
+                         "- Ownership: writer", "- You may write: src/; the demo database",
+                         "- Forge and Git authority: commit locally only; no push, issue, PR or merge",
+                         "- Granted capabilities: forge-ready", "- Load these skills: implementation",
+                         "- Checks to run: make test", "solver: one at a time", "Fix {x}."):
+            self.assertIn(expected, text)
+        # The rules every lane gets, moved here from the skill, minus what the root contract
+        # already states for a delegated root.
+        rules = " ".join(text.split())
+        for marker in ("Write only what is listed above, your result file and checkpoints",
+                       "Paid runs, model or provider changes", "as `herdr-heavy <command>`",
+                       "never through your own user-question tool", "`herdr-lane checkpoint",
+                       "if you cannot go on without an answer", f"whole result to {record['brief_result']}",
+                       "what you rejected and why", "`RESULT: done` or `RESULT: BLOCKED <reason>`",
+                       "only in your last message is not delivered"):
+            self.assertIn(marker, rules)
+        for contract_rule in ("is in English", "Never revert", "No `SELECT *`", "do not delegate"):
+            self.assertNotIn(contract_rule, rules)
+
+    def test_brief_refuses_an_incomplete_assignment(self) -> None:
+        self.started("lane-i")
+        self.assertIn("no section headed Acceptance", self.brief("lane-i", "--read-only", task="# Objective\nx\n").stderr)
+        self.assertIn("pass --branch", self.brief("lane-i", "--writes", "src/").stderr)
+        self.assertEqual(self.brief("lane-i").returncode, 2)  # neither --writes nor --read-only
+        self.assertEqual(self.brief("lane-i", "--read-only", "--result", "rel.md").returncode, 2)
+        self.assertIn("no start record", self.brief("nolane", "--read-only").stderr)
+        self.assertIn("refused inside lane", self.brief("lane-i", "--read-only", LOOMATIC_LANE="lane-i").stderr)
+        reader = self.brief("lane-i", "--read-only")
+        self.assertEqual(reader.returncode, 0, reader.stderr)
+        text = Path(json.loads((self.xdg / "lane-i.lane").read_text())["brief"]).read_text()
+        self.assertIn("- Ownership: read-only: change nothing but your result file and checkpoints", text)
+        self.assertIn("- Forge and Git authority: none: no commit", text)
+
+    def test_send_brief_submits_the_kickoff_and_waits_on_its_result_file(self) -> None:
+        self.started("lane-k")
+        self.assertIn("no brief for lane-k", self.run_tool("send", "lane-k", "--brief", "--no-wait").stderr)
+        self.brief("lane-k", "--read-only", "--result", str(self.base / "r.md"))
+        sent = self.run_tool("send", "lane-k", "--brief", "--no-wait")
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        record = json.loads((self.xdg / "lane-k.lane").read_text())
+        self.assertEqual(record["result_file"], str(self.base / "r.md"))
+        [prompt] = self.calls_of("agent prompt lane-k")
+        self.assertIn(f"coordinator pane w1:p1. Read and follow {record['brief']}. Write your whole result to "
+                      f"{self.base / 'r.md'};", prompt)
+        self.assertEqual(self.run_tool("send", "lane-k", "x", "--brief").returncode, 2)
+        self.assertEqual(self.run_tool("send", "lane-k", "--brief", "--new-result").returncode, 2)
+
+    def test_help_is_a_short_index_with_each_commands_rules_in_its_own_help(self) -> None:
+        index = self.run_tool("--help").stdout
+        self.assertLess(len(index.encode()), 4096, "keep rules in COMMAND_HELP and TOPICS")
+        for command, marker in (("start", "Lane names are unique"), ("send", "--new-result` allocates"),
+                                ("wait", "The wait has two phases"), ("close", "refuses a lane that"),
+                                ("status", "[IDLE, NO RESULT]"), ("checkpoint", "exit 4"), ("brief", "standing rules")):
+            with self.subTest(command=command):
+                self.assertIn(marker, self.run_tool(command, "--help").stdout)
+                self.assertNotIn(marker, index)
+        everything = self.run_tool("help", "all").stdout
+        for topic, marker in (("machines", "herdr-lane there that speaks another"), ("async", "Never `&`"),
+                              ("until-file", "makes the result file"), ("checkpoints", "Checkpoints hand"),
+                              ("wakers", "codex queue"), ("state", "Every herdr call is bounded")):
+            with self.subTest(topic=topic):
+                self.assertIn(topic, index)
+                self.assertIn(marker, " ".join(self.run_tool("help", topic).stdout.split()))
+                self.assertIn(marker.split()[0], everything)
+        inside = self.run_tool("help", "wakers", LOOMATIC_LANE="lane-x")
+        self.assertEqual(inside.returncode, 0, "help reads no state: a lane may use it")
+
+    def test_herdr_lane_help_is_the_texts_unchanged_under_its_own_name(self) -> None:
+        """herdr-lane prints texts.py as written (`lane` renders them for itself); prog is argv[0]'s."""
+        texts = lane_module("texts")
+        index = self.run_tool("--help").stdout
+        self.assertTrue(index.startswith("usage: herdr-lane "), index[:200])
+        self.assertIn(texts.USAGE.split("\n\n")[0], index)
+        self.assertTrue(self.run_tool("wait", "--help").stdout.startswith("usage: herdr-lane wait "))
+        everything = self.run_tool("help", "all").stdout
+        self.assertIn(texts.USAGE.strip(), everything)
+        for name, text in texts.COMMAND_HELP.items():
+            with self.subTest(command=name):
+                self.assertIn(f"== herdr-lane {name}\n\n{text}", everything)
+        for name, text in texts.TOPICS.items():
+            with self.subTest(topic=name):
+                self.assertIn(text, everything)
+        self.assertIn("Herdr lane <lane>: CHECKPOINT <text> (still <state>); re-arm: herdr-lane wait <lane>",
+                      everything)
+
+    def test_a_launcher_without_its_package_names_the_remedy(self) -> None:
+        (self.base / "lone").mkdir()
+        lone = self.base / "lone/herdr-lane"
+        lone.write_bytes(TOOL.read_bytes())
+        result = subprocess.run([sys.executable, str(lone), "status"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("sync the mux component", result.stderr)  # the engine is the mux component's
+
+    def test_outcomes_say_what_the_coordinator_does_next(self) -> None:
+        lane = lane_module("results")
+        # The fact and the next commands; how to judge a result is the orchestration skill's.
+        done = lane.result_step("lane-a", "RESULT: done")
+        self.assertEqual(done, "Read it: herdr-lane result lane-a. Once accepted: herdr-lane close lane-a. "
+                               "Open lanes: herdr-lane status.")
+        self.assertNotIn("close lane-a", lane.result_step("lane-a", "RESULT: done", True))
+        blocked = lane.result_step("lane-a", "RESULT: BLOCKED which port?")
+        self.assertIn("Relay the answer: herdr-lane send lane-a", blocked)
+        self.assertNotIn("close", blocked)
+        for marker in ("never a blind Enter", "only within the assignment", "goes to the user with your question tool"):
+            self.assertIn(marker, lane_module("texts").DIALOG_RULE)
+        self.assertEqual(lane_module("texts").READ_RESULT.format(lane="lane-a"),
+                         "Read its result (herdr-lane result lane-a), else its pane (herdr-lane read lane-a).")
+
+    def test_put_copies_a_file_into_the_lane_directory(self) -> None:
+        self.started("lane-p")
+        brief = self.base / "brief.md"
+        brief.write_text("the brief\n")
+        result = self.run_tool("put", "lane-p", str(brief))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(self.xdg / "lane-p/brief.md"))
+        self.assertEqual((self.xdg / "lane-p/brief.md").read_text(), "the brief\n")
+        again = self.run_tool("put", "lane-p", str(brief), "--name", "brief-2.md")
+        self.assertTrue((self.xdg / "lane-p/brief-2.md").exists(), again.stderr)
+        self.assertEqual(self.run_tool("put", "lane-p", str(brief), "--name", "../x").returncode, 1)
+        self.assertEqual(self.run_tool("put", "nolane", str(brief)).returncode, 1)
+        inside = self.run_tool("put", "lane-p", str(brief), LOOMATIC_LANE="lane-p")
+        self.assertIn("refused inside lane", inside.stderr)
+
+    def test_allow_changes_a_running_lanes_capabilities_and_the_guard_follows(self) -> None:
+        pane = self.started("lane-a", "--allow", "merge")
+        result = self.run_tool("allow", "lane-a", "+forge-ready", "-merge")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("lane-a: capabilities merge -> forge-ready", result.stdout)
+        record = json.loads((self.xdg / "lane-a.lane").read_text())
+        self.assertEqual(record["allow"], ["forge-ready"])
+        self.assertEqual(record["allow_history"][-1]["from"], ["merge"])
+        self.assertIn("allow merge -> forge-ready", (self.xdg / "lane-a.log").read_text())
+        self.assertIn("allow: forge-ready (changed ", self.run_tool("status").stdout)
+        self.assertEqual(self.run_tool("allow", "lane-a", "+root").returncode, 1)
+        guard = ROOT / "mux/lib/lane_authority.py"
+        lane_env = {**self.env, "LOOMATIC_LANE": "lane-a", "LOOMATIC_LANE_ALLOW": "merge"}
+
+        def check(pane_id: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([sys.executable, str(guard), "check", "gh", "pr", "merge", "12"],
+                                  env={**lane_env, "HERDR_PANE_ID": pane_id}, capture_output=True, text=True,
+                                  cwd=self.cwd, timeout=30)
+        refused = check(pane)
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn("with lane allow lane-a +merge", refused.stdout)
+        self.assertNotIn("herdr-lane", refused.stdout)
+        # Another pane's ID finds no record by pane, so the lane's own record by name holds, never the start
+        # value; only a lane without any record here falls back to LOOMATIC_LANE_ALLOW.
+        self.assertEqual(check("w7:p7").returncode, 1)
+        self.assertEqual(subprocess.run([sys.executable, str(guard), "check", "gh", "pr", "merge", "12"],
+                                        env={**lane_env, "LOOMATIC_LANE": "lane-none", "HERDR_PANE_ID": "w7:p7"},
+                                        capture_output=True, text=True, cwd=self.cwd, timeout=30).returncode, 0)
+
+    def state_module(self):
+        """mux_lane.state reading this test's state directory (XDG_STATE_HOME stays set while it runs)."""
+        patch = unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.env["XDG_STATE_HOME"]})
+        patch.start()
+        self.addCleanup(patch.stop)
+        return lane_module("state")
+
+    def test_allow_waits_for_a_record_update_in_progress_and_keeps_it(self) -> None:
+        """`allow` while another update (here, brief's) holds the record runs after it, on its result."""
+        self.started("lane-x", "--allow", "merge")
+        state, record = self.state_module(), self.xdg / "lane-x.lane"
+        allowing: list[subprocess.Popen[str]] = []
+
+        def brief_update(data: dict) -> None:
+            allowing.append(subprocess.Popen([sys.executable, str(TOOL), "allow", "lane-x", "-merge"], env=self.env,
+                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+            with self.assertRaises(subprocess.TimeoutExpired):  # blocked on the lock, not writing past this update
+                allowing[0].wait(timeout=1.5)
+            self.assertEqual(json.loads(record.read_text())["allow"], ["merge"])
+            data.update(brief="/tmp/brief.md", brief_result="/tmp/result.md")
+        self.assertIsNotNone(state.update_record(record, brief_update))
+        out, err = allowing[0].communicate(timeout=30)
+        self.assertEqual(allowing[0].returncode, 0, err)
+        final = json.loads(record.read_text())
+        self.assertEqual(final["allow"], [])
+        self.assertEqual(final["brief"], "/tmp/brief.md")
+
+    def test_brief_rereads_the_record_under_the_lock_and_keeps_an_allow(self) -> None:
+        """An `allow` between brief's first read and its write is not overwritten."""
+        self.started("lane-y", "--allow", "merge")
+        state, record = self.state_module(), self.xdg / "lane-y.lane"
+        task = self.base / "task.md"
+        task.write_text("## Objective\n\nx\n\n## Acceptance\n\ny\n")
+        with state.records_locked():
+            briefing = subprocess.Popen([sys.executable, str(TOOL), "brief", "lane-y", "--task", str(task), "--read-only"],
+                                        env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.wait_until(lambda: any((self.xdg / "lane-y").glob("brief-*.md")))  # read the record, wrote the brief
+            with self.assertRaises(subprocess.TimeoutExpired):
+                briefing.wait(timeout=1)
+            # What `allow` commits while brief waits for the lock.
+            state.write_json(record, {**json.loads(record.read_text()), "allow": []})
+        out, err = briefing.communicate(timeout=30)
+        self.assertEqual(briefing.returncode, 0, err)
+        final = json.loads(record.read_text())
+        self.assertEqual(final["allow"], [])
+        self.assertTrue(final["brief"].endswith(".md"))
+        self.assertIn("- Granted capabilities: merge", Path(final["brief"]).read_text())  # its first read
+
+    def wait_until(self, condition, seconds: float = 15) -> None:
+        deadline = time.monotonic() + seconds
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, "condition not met in time")
+            time.sleep(0.05)
+
+    def test_watch_returns_at_the_first_event_of_any_lane_once(self) -> None:
+        self.started("lane-w")
+        self.started("lane-c", "--share-cwd")
+        self.started("lane-s", "--share-cwd")
+        file = self.base / "result-w.md"
+        self.run_tool("send", "lane-w", "go", "--no-wait", "--until-file", str(file))
+        self.run_tool("send", "lane-c", "go", "--no-wait")
+        env = {**self.env, "HERDR_LANE_WATCH_POLL_S": "0.2", "HERDR_LANE_IDLE_GRACE_S": "600"}
+        # lane-c is idle after its send with no result file: settled, reported once per send.
+        first = subprocess.run([sys.executable, str(TOOL), "watch", "lane-w", "lane-c", "lane-gone",
+                                "--timeout-min", "0.1"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("Herdr lane lane-c settled: idle, with no background job of its own (no result file to check",
+                      first.stdout)
+        self.assertIn("lane-gone: no start record here", first.stdout)
+        self.assertIn("Re-arm: herdr-lane watch lane-w --timeout-min 0.1", first.stdout)  # settled lane-c pruned
+        settled = lane_events(self.xdg, "lane-c")[-1]
+        self.assertEqual((settled["ev"], settled["via"], settled["state"]), ("settled", "watch", "idle"))
+        self.assertEqual(json.loads((self.xdg / "lane-c.sent").read_text())["reported"], ["settled"])
+        watcher = subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-w", "lane-c", "lane-s",
+                                    "--timeout-min", "0.3"], env=env, stdout=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + 10
+        while not (self.xdg / "lane-w.watch").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
+        self.assertTrue(rows["lane-w"]["wait_armed"])  # the watch counts as armed
+        time.sleep(0.5)
+        file.write_text("done\nRESULT: done\n")
+        out, _ = watcher.communicate(timeout=30)
+        self.assertEqual(watcher.returncode, 0)
+        self.assertIn(f"Herdr lane lane-w: {file} ends with 'RESULT: done' (lane idle). Read it: herdr-lane result "
+                      "lane-w.", out)
+        self.assertNotIn("lane-c settled", out)
+        self.assertFalse((self.xdg / "lane-w.watch").exists())
+        self.assertEqual(self.run_tool("ack", "lane-w").returncode, 0)  # the coordinator has it
+        # Delivered once: the next watch sees a checkpoint of lane-s (exit 4), not the result again.
+        with (self.xdg / "lane-s.checkpoints").open("a") as handle:
+            handle.write(json.dumps({"time": "now", "pane": "x", "text": "pick A or B"}) + "\n")
+        # lane-s had no send: the watch above set its baseline (no checkpoint then), so this one counts.
+        checkpoint = subprocess.run([sys.executable, str(TOOL), "watch", "lane-w", "lane-s", "--timeout-min", "0.05"],
+                                    env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(checkpoint.returncode, 4, checkpoint.stdout)
+        self.assertIn("CHECKPOINT pick A or B (still idle)", checkpoint.stdout)
+        with (self.xdg / "lane-s.checkpoints").open("a") as handle:
+            handle.write(json.dumps({"time": "now", "pane": "x", "text": "pick C"}) + "\n")
+        checkpoint = subprocess.run([sys.executable, str(TOOL), "watch", "lane-w", "lane-s", "--timeout-min", "0.05"],
+                                    env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(checkpoint.returncode, 4, checkpoint.stdout)
+        self.assertIn("Herdr lane lane-s: CHECKPOINT pick C (still idle).", checkpoint.stdout)
+        self.assertNotIn("RESULT: done", checkpoint.stdout)
+        # One result event for lane-w (later watches stayed silent on it), one event per checkpoint of lane-s.
+        results = [row for row in lane_events(self.xdg, "lane-w") if row["ev"] == "result"]
+        self.assertEqual([(row["via"], row["line"]) for row in results], [("watch", "RESULT: done")])
+        self.assertEqual(json.loads((self.xdg / "lane-w.sent").read_text())["delivered"]["event"], results[0]["seq"])
+        self.assertEqual([row["texts"] for row in lane_events(self.xdg, "lane-s") if row["ev"] == "checkpoint"],
+                         [["pick A or B"], ["pick C"]])
+        self.assertEqual(json.loads((self.xdg / "lane-s.sent").read_text())["checkpoints"]["log"], 2)
+
+    def test_watch_never_calls_a_lane_with_a_delivered_result_quiet(self) -> None:
+        """A result delivered before the watch (by `result`, a wait or a watch) is complete, so the
+        idle lane is done, not "idle ... without a RESULT: line"."""
+        self.started("lane-d")
+        file = self.base / "result-d.md"
+        self.run_tool("send", "lane-d", "go", "--no-wait", "--until-file", str(file))
+        file.write_text("RESULT: done\n")
+        self.assertIn("complete", self.run_tool("result", "lane-d").stdout)  # delivered: marked seen
+        quiet = subprocess.run([sys.executable, str(TOOL), "watch", "lane-d", "--timeout-min", "0.05"],
+                               env={**self.env, "HERDR_LANE_WATCH_POLL_S": "0.2", "HERDR_LANE_IDLE_GRACE_S": "0.3"},
+                               capture_output=True, text=True, timeout=30)
+        self.assertIn("no event from lane-d", quiet.stdout)
+        self.assertNotIn("without a RESULT: line", quiet.stdout)
+        read = next(row for row in lane_events(self.xdg, "lane-d") if row["ev"] == "read")
+        self.assertEqual((read["via"], read["line"]), ("result", "RESULT: done"))
+        record = json.loads((self.xdg / "lane-d.sent").read_text())
+        self.assertEqual((record["delivered"]["via"], record["delivered"]["event"]), ("result", read["seq"]))
+        self.assertEqual(lane_events(self.xdg, "lane-d")[-1]["reason"], "timeout")
+        self.run_tool("result", "lane-d")  # read again: the first delivery stays the one recorded
+        self.assertEqual(json.loads((self.xdg / "lane-d.sent").read_text())["delivered"]["event"], read["seq"])
+
+    def test_watch_reports_a_harness_error_once_per_send_like_a_wait(self) -> None:
+        """The watch judges with the wait's engine, so a lane that settled on a harness error is
+        "failed" (the watch had no such outcome), once per send."""
+        self.started("lane-f")
+        file = self.base / "result-f.md"
+        self.run_tool("send", "lane-f", "go", "--no-wait", "--until-file", str(file))
+        env = {**self.env, "HERDR_LANE_WATCH_POLL_S": "0.2", "HERDR_LANE_IDLE_GRACE_S": "600", "FAKE_SCREEN": "error"}
+        first = subprocess.run([sys.executable, str(TOOL), "watch", "lane-f", "--timeout-min", "0.05"], env=env,
+                               capture_output=True, text=True, timeout=30)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn(f"Herdr lane lane-f settled on a harness error before {file} ended with a RESULT: line: "
+                      "'■ stream error: unexpected status 401 Unauthorized'.", first.stdout)
+        self.assertEqual(json.loads((self.xdg / "lane-f.sent").read_text())["reported"], ["failed"])
+        again = subprocess.run([sys.executable, str(TOOL), "watch", "lane-f", "--timeout-min", "0.02"], env=env,
+                               capture_output=True, text=True, timeout=30)
+        self.assertIn("no event from lane-f", again.stdout)
+        # A wait on the lane knows it was reported too: a new send makes it news again.
+        self.run_tool("send", "lane-f", "retry", "--no-wait")
+        self.assertNotIn("reported", json.loads((self.xdg / "lane-f.sent").read_text()))
+
+    def test_status_shows_the_engines_situation(self) -> None:
+        self.started("lane-q")
+        file = self.base / "result-q.md"
+        self.run_tool("send", "lane-q", "go", "--no-wait", "--until-file", str(file))
+        rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
+        self.assertEqual(rows["lane-q"]["situation"], "quiet")  # a snapshot: idle counts as past the grace
+        self.assertIn("lane-q  ", self.run_tool("status").stdout)
+        self.assertIn("idle (quiet)  wait none", self.run_tool("status").stdout)
+        rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json", FAKE_SCREEN="error").stdout)}
+        self.assertEqual(rows["lane-q"]["situation"], "failed")
+        file.write_text("RESULT: done\n")
+        rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
+        self.assertEqual(rows["lane-q"]["situation"], "result")
+
+    def test_status_reads_the_process_listing_once_for_all_its_lanes(self) -> None:
+        # Each idle lane's own job comes from one `ps -A` listing per status run, not one per lane.
+        (self.bin_dir / "ps").write_text(
+            '#!/bin/sh\necho "ps $*" >> "$FAKE_LOG"\n'
+            "printf '%s\\n' '  100     1  1-02:00:00 -zsh' '  200   100  1-01:59:58 claude' "
+            "'  400   200    03:00:00 /bin/zsh' '  402   400    03:00:00 node'\n")
+        (self.bin_dir / "ps").chmod(0o755)
+        lanes = ("lane-p", "lane-q", "lane-s")
+        for lane in lanes:
+            self.started(lane)
+            self.assertEqual(self.run_tool("send", lane, "go", "--no-wait").returncode, 0)
+        self.calls.unlink()
+        result = self.run_tool("status", "--json", FAKE_SHELL_PID="100")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = {row["lane"]: row for row in json.loads(result.stdout)}
+        self.assertEqual({lane: rows[lane]["own_job"] for lane in lanes}, dict.fromkeys(lanes, "pid 400 (zsh, node)"))
+        ps = [line for line in self.calls.read_text().splitlines() if line.startswith("ps ")]
+        self.assertEqual(ps, ["ps -A -o pid=,ppid=,etime=,comm="])
+        self.assertEqual(len(self.calls_of("pane process-info")), len(lanes))
+        # The text view reads it once too.
+        self.calls.unlink()
+        self.assertIn("own job pid 400 (zsh, node)", self.run_tool("status", FAKE_SHELL_PID="100").stdout)
+        self.assertEqual([line for line in self.calls.read_text().splitlines() if line.startswith("ps ")],
+                         ["ps -A -o pid=,ppid=,etime=,comm="])
+
+    def test_start_wt_branch_creates_the_worktree_and_refuses_a_second_writer(self) -> None:
+        (self.bin_dir / "wt").write_text(FAKE_WT)
+        (self.bin_dir / "wt").chmod(0o755)
+        repo = git_repo(self.base / "repo", None)
+        env = {"FAKE_WT_DIR": str(self.base)}
+        first = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
+                              "--base", "origin/main", **env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        tree = self.base / "wt-feat-x"
+        self.assertIn(f"worktree: created feat/x at {tree} from main", first.stdout)
+        wt = [line for line in self.calls.read_text().splitlines() if line.startswith("wt ")]
+        self.assertEqual(wt, [f"wt -C {repo.resolve()} switch --create feat/x --base origin/main --no-cd --no-hooks "
+                              "--format json"])
+        self.assertEqual(json.loads((self.xdg / "lane-t.lane").read_text())["cwd"], str(tree))
+        self.assertTrue(any(f"--cwd {tree}" in line for line in self.calls_of("tab create")))
+        # Status shows the recorded branch (text and JSON), from the record alone.
+        rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json", **env).stdout)}
+        self.assertEqual(rows["lane-t"]["branch"], "feat/x")
+        self.assertIn("  branch: feat/x", self.run_tool("status", **env).stdout)
+        second = self.run_tool("start", "lane-t2", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
+                               **env)
+        self.assertEqual(second.returncode, 1)
+        self.assertIn(f"lane lane-t already works in {tree}: one writer per worktree", second.stderr)
+        self.assertFalse((self.xdg / "lane-t2.lane").exists())
+        shared = self.run_tool("start", "lane-t3", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
+                               "--share-cwd", **env)
+        self.assertEqual(shared.returncode, 0, shared.stderr)
+        rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json", **env).stdout)}
+        self.assertEqual(rows["lane-t3"]["branch"], "feat/x")
+        bad = self.run_tool("start", "lane-t4", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "-x", **env)
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_start_wt_branch_tracks_a_branch_only_origin_has(self) -> None:
+        """A --wt-branch missing locally but on origin (after a fetch) is tracked, never made from main."""
+        (self.bin_dir / "wt").write_text(FAKE_WT)
+        (self.bin_dir / "wt").chmod(0o755)
+        who = {**GIT_ENV, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        upstream = git_repo(self.base / "upstream", None)
+        subprocess.run(["git", "-C", str(upstream), "commit", "-q", "--allow-empty", "-m", "init"], check=True, env=who)
+        repo = self.base / "repo"
+        subprocess.run(["git", "clone", "-q", str(upstream), str(repo)], check=True, env=GIT_ENV)
+        for branch in ("feat/r", "feat/s"):  # pushed after the clone: only a fetch shows them
+            subprocess.run(["git", "-C", str(upstream), "branch", branch], check=True, env=GIT_ENV)
+        env = {"FAKE_WT_DIR": str(self.base), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+        def wt_calls() -> list[str]:
+            return [line for line in self.calls.read_text().splitlines() if line.startswith("wt ")]
+
+        refused = self.run_tool("start", "lane-r0", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/r",
+                                "--base", "origin/main", **env)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("--wt-branch feat/r exists on origin (origin/feat/r) and --base origin/main names another base: "
+                      "two candidate bases", refused.stderr)
+        self.assertEqual(wt_calls(), [])
+        self.assertFalse((self.xdg / "lane-r0.lane").exists())
+
+        first = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/r", **env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        tree = self.base / "wt-feat-r"
+        self.assertIn(f"worktree: created feat/r at {tree} from origin/feat/r, tracking origin/feat/r", first.stdout)
+        self.assertEqual(wt_calls(), [f"wt -C {repo.resolve()} switch feat/r --no-cd --no-hooks --format json"])
+
+        same = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/s",
+                             "--base", "origin/feat/s", **env)  # the same candidate: tracked as well
+        self.assertEqual(same.returncode, 0, same.stderr)
+        self.assertIn("from origin/feat/s, tracking origin/feat/s", same.stdout)
+        self.assertEqual(wt_calls()[-1], f"wt -C {repo.resolve()} switch feat/s --no-cd --no-hooks --format json")
+
+        fresh = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/new",
+                              **env)  # on no remote: a new branch from the default branch, as before
+        self.assertEqual(fresh.returncode, 0, fresh.stderr)
+        self.assertIn(f"worktree: created feat/new at {self.base / 'wt-feat-new'} from main, no upstream", fresh.stdout)
+        self.assertEqual(wt_calls()[-1], f"wt -C {repo.resolve()} switch --create feat/new --no-cd --no-hooks "
+                                         "--format json")
+
+    def test_a_start_over_the_lane_budget_names_the_idle_lanes(self) -> None:
+        self.started("lane-1", FAKE_BUDGET="5")
+        refused = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUDGET="1")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("Idle or done lanes there: lane-1 (idle", refused.stderr)
+        self.assertIn("herdr-lane close <name>", refused.stderr)
+
+
+NO_AUTO_PRUNE = no_auto_prune()
+
+
+def setUpModule() -> None:
+    NO_AUTO_PRUNE.start()
+    hygiene.install()
+
+
+def tearDownModule() -> None:
+    NO_AUTO_PRUNE.stop()
+    hygiene.finish()
+
+
+if __name__ == "__main__":
+    unittest.main()

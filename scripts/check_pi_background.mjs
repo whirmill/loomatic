@@ -1,0 +1,286 @@
+#!/usr/bin/env node
+// Runtime check of loomatic-core's background.ts (the repository's source) on the pinned Pi 1.9.1's real bash tool
+// and key parser: the override keeps Pi's bash
+// (same prompt metadata, results, errors, timeout and abort), Ctrl+B moves a running call to the background
+// (the turn goes on with the output so far, the command keeps running past the model's timeout and the turn's
+// abort, its outcome arrives as a steer with exit code, last lines, log and RESULT line), the key passes through
+// when no call runs, the widget follows running jobs (these and this pane's mux-job jobs), /jobs shows output,
+// focuses a mux-job job's own pane (its Rex block, its Herdr tab) and stops jobs, and a session's end stops its jobs silently.
+// Temporary state directories only; the Pi SDK comes from the pinned runtime (PI_SDK_DIR or `pi` on PATH), so it runs
+// with check_all.py's Pi runtime checks; scripts/test_pi_background.mjs is the hermetic test on a stub SDK.
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { resolvePiSdk } from "./pi_sdk.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const pkg = path.join(root, "pi/.pi/agent/packages/loomatic-core");
+const sdk = resolvePiSdk();
+const sdkParent = pathToFileURL(path.join(sdk, "package.json")).href;
+// The package imports Pi's modules by name, as Pi's loader provides them; resolve them from the pinned SDK.
+registerHooks({
+	resolve(specifier, context, nextResolve) {
+		if (specifier.startsWith("@earendil-works/")) {
+			if (specifier === "@earendil-works/pi-coding-agent") return { url: pathToFileURL(path.join(sdk, "dist/index.js")).href, shortCircuit: true };
+			return nextResolve(specifier, { ...context, parentURL: sdkParent });
+		}
+		return nextResolve(specifier, context);
+	},
+});
+const { createBashToolDefinition } = await import("@earendil-works/pi-coding-agent");
+const { createBackground, tailLines, muxJobs, duration, stateDir, WIDGET, MESSAGE_TYPE } = await import(`${pkg}/background.ts`);
+
+const base = mkdtempSync(path.join(tmpdir(), "pi-bg-test-"));
+const home = path.join(base, "home");
+const state = path.join(base, "state");
+const cwd = path.join(base, "work");
+mkdirSync(cwd, { recursive: true });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(check, what, ms = 5000) {
+	const end = Date.now() + ms;
+	while (!check()) {
+		if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+		await sleep(20);
+	}
+}
+
+function setup(env = {}) {
+	const tools = new Map();
+	const commands = new Map();
+	const handlers = new Map();
+	const sent = [];
+	const execs = [];
+	const widgets = [];
+	const notes = [];
+	let input;
+	const selects = [];
+	const pi = {
+		on(name, fn) { handlers.set(name, [...(handlers.get(name) ?? []), fn]); },
+		registerTool(tool) { tools.set(tool.name, tool); },
+		registerCommand(name, options) { commands.set(name, options); },
+		registerShortcut() { throw new Error("background.ts must not register a shortcut"); },
+		sendMessage(message, options) { sent.push({ message, options }); },
+		getSettings() { return {}; },
+		async exec(command, args) { execs.push([path.basename(command), ...args]); return { code: 0, stdout: "", stderr: "" }; },
+		events: { on() {}, emit() {} },
+	};
+	const ctx = {
+		cwd,
+		hasUI: true,
+		mode: "tui",
+		isIdle: () => false,
+		model: undefined,
+		thinkingLevel: undefined,
+		sessionManager: { getSessionId: () => "s1", getSessionFile: () => undefined },
+		ui: {
+			onTerminalInput(handler) { input = handler; return () => { input = undefined; }; },
+			setWidget(key, content) { assert.equal(key, WIDGET); widgets.push(content); },
+			notify(message, type) { notes.push({ message, type }); },
+			async select(title, options) { selects.push({ title, options }); return selects.answer?.shift(); },
+		},
+	};
+	createBackground({ env: { XDG_STATE_HOME: state, ...env }, home, pollMs: 0 })(pi);
+	const fire = async (name, event = {}) => { for (const fn of handlers.get(name) ?? []) await fn(event, ctx); };
+	const bash = tools.get("bash");
+	const run = (command, timeout, signal, onUpdate) => bash.execute("t1", { command, ...(timeout === undefined ? {} : { timeout }) }, signal, onUpdate, ctx);
+	return { pi, ctx, tools, commands, handlers, sent, execs, widgets, notes, selects, fire, run, key: (data) => input?.(data), hasInput: () => !!input };
+}
+
+try {
+	// ---- helpers ---------------------------------------------------------------------------------------------
+	assert.deepEqual(tailLines("a\nb\x1b[31mred\x1b[0m\nprogress 10%\rprogress 100%\n\n"), ["a", "bred", "progress 100%"]);
+	assert.deepEqual(tailLines(Array.from({ length: 30 }, (_, i) => `l${i}`).join("\n")).length, 20);
+	assert.equal(duration(4_400), "4s");
+	assert.equal(duration(125_000), "2m 5s");
+	assert.equal(duration(3_725_000), "1h 2m");
+	assert.equal(stateDir({}, "/h"), "/h/.local/state/pi-bg");
+
+	// ---- the override is Pi's bash: same name, prompt metadata and schema; one command; no shortcut -------------
+	{
+		const t = setup();
+		assert.deepEqual([...t.tools.keys()], ["bash"]);
+		assert.deepEqual([...t.commands.keys()], ["jobs"]);
+		const builtin = createBashToolDefinition(cwd);
+		const bash = t.tools.get("bash");
+		for (const key of ["name", "label", "description", "promptSnippet", "promptGuidelines", "parameters", "outputSchema"]) {
+			assert.deepEqual(bash[key], builtin[key], key);
+		}
+		assert.equal(typeof bash.renderCall, "function");
+		// Foreground calls behave like Pi's bash.
+		await t.fire("session_start");
+		assert.ok(t.hasInput());
+		let result = await t.run("echo hi");
+		assert.equal(result.content[0].text, "hi\n");
+		assert.equal(result.structuredContent.exit_code, 0);
+		result = await t.run("echo out; exit 3");
+		assert.equal(result.isError, true);
+		assert.match(result.content[0].text, /out\n+Command exited with code 3/);
+		await assert.rejects(t.run("echo slow; sleep 5", 0.3), /slow\n+Command timed out after 0.3 seconds/);
+		await assert.rejects(t.run("echo x", -1), /Invalid timeout/);
+		const controller = new AbortController();
+		const aborted = t.run("sleep 5", undefined, controller.signal);
+		await sleep(100);
+		controller.abort();
+		await assert.rejects(aborted, /Command aborted/);
+		// Ctrl+B with no bash call running reaches the editor (cursor left).
+		assert.equal(t.key("\x02"), undefined);
+		assert.deepEqual(t.sent, []);
+		assert.ok(t.widgets.every((content) => content === undefined));
+		await t.fire("session_shutdown");
+		assert.equal(t.hasInput(), false);
+	}
+
+	// ---- Ctrl+B: detach, keep running past timeout and abort, deliver the outcome ------------------------------
+	{
+		const t = setup();
+		await t.fire("session_start");
+		const controller = new AbortController();
+		let updates = 0;
+		let afterDetach = 0;
+		let detached = false;
+		const call = t.run("echo start; sleep 0.8; echo end; exit 4", 0.4, controller.signal, () => { updates++; if (detached) afterDetach++; });
+		await until(() => updates > 1, "first output");
+		assert.equal(t.key("x"), undefined, "other keys pass through");
+		assert.deepEqual(t.key("\x02"), { consume: true });
+		detached = true;
+		const result = await call;
+		assert.equal(result.isError, undefined);
+		const text = result.content[0].text;
+		assert.match(text, /moved this command to the background \(Ctrl\+B\) as job bg-1/);
+		assert.match(text, /Output so far:\nstart/);
+		const log = text.match(/Log: (\S+)/)[1];
+		assert.deepEqual({ ...result.structuredContent, wall_time_seconds: 0 },
+			{ output: "start", truncated: false, exit_code: -1, wall_time_seconds: 0, background_job: "bg-1", log_path: log });
+		assert.ok(log.startsWith(path.join(state, "pi-bg") + path.sep));
+		assert.equal(statSync(log).mode & 0o777, 0o600);
+		assert.equal(statSync(path.dirname(log)).mode & 0o777, 0o700);
+		assert.match(t.widgets.at(-1)[0], /bg-1 echo/);
+		assert.match(t.widgets.at(-1)[0], /\/jobs$/);
+		// Ctrl+B again with nothing in the foreground passes through.
+		assert.equal(t.key("\x02"), undefined);
+		// The turn's abort (Esc) and the model's 0.4 s timeout no longer reach it.
+		controller.abort();
+		await until(() => t.sent.length === 1, "the outcome", 5000);
+		const { message, options } = t.sent[0];
+		assert.equal(message.customType, MESSAGE_TYPE);
+		assert.deepEqual(options, { triggerTurn: true, deliverAs: "steer" });
+		assert.equal(typeof message.details.wake, "string");
+		assert.match(message.content, /^Background job bg-1 \(echo\) ended: exit 4 after \ds\./);
+		assert.match(message.content, /\nLast lines:\nstart\nend\nRESULT: BLOCKED exit 4$/);
+		assert.match(message.content, new RegExp(`Log: ${log.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+		assert.equal(afterDetach, 0, "no tool updates after the call returned");
+		assert.equal(t.widgets.at(-1), undefined, "the widget goes away with the last job");
+		await until(() => existsSync(log.replace(/\.log$/, ".result")), "the result file");
+		assert.equal(readFileSync(log, "utf8"), "start\nend\n");
+		assert.equal(readFileSync(log.replace(/\.log$/, ".result"), "utf8"), `${message.content}\n`);
+		// /jobs tail shows the finished job's last lines.
+		await t.commands.get("jobs").handler("tail bg-1", t.ctx);
+		assert.match(t.notes.at(-1).message, /^bg-1 · failed \(exit 4\) · \ds · echo\nstart\nend$/);
+
+		// A successful job, through the Kitty-protocol form of Ctrl+B.
+		const ok = t.run("echo one; sleep 0.3; echo two");
+		await sleep(150);
+		assert.deepEqual(t.key("\x1b[98;5u"), { consume: true });
+		assert.match((await ok).content[0].text, /job bg-2/);
+		await until(() => t.sent.length === 2, "the second outcome");
+		assert.match(t.sent[1].message.content, /ended: exit 0 after/);
+		assert.match(t.sent[1].message.content, /RESULT: done$/);
+
+		// /jobs stop: the user's stop reaches the model with the next prompt and wakes nobody.
+		const long = t.run("sleep 30");
+		await sleep(150);
+		t.key("\x02");
+		await long;
+		// Pick the job, then the action; Esc at the action menu does nothing.
+		t.selects.answer = ["bg-3 · running · 0s · sleep"];
+		await t.commands.get("jobs").handler("", t.ctx);
+		const [pick, menu] = t.selects.slice(-2);
+		assert.equal(pick.title, "Background jobs");
+		assert.equal(pick.options[0], "bg-3 · running · 0s · sleep");
+		assert.match(pick.options[1], /^bg-2 · done \(exit 0\) · \ds · echo$/);
+		assert.match(pick.options[2], /^bg-1 · failed \(exit 4\) · \ds · echo$/);
+		assert.deepEqual(menu.options, ["Show output", "Stop"]);
+		assert.equal(t.sent.length, 2);
+		t.selects.answer = ["Stop"];
+		await t.commands.get("jobs").handler("bg-3", t.ctx);
+		assert.deepEqual(t.selects.at(-1).options, ["Show output", "Stop"]);
+		await until(() => t.sent.length === 3, "the stop notice");
+		assert.deepEqual(t.sent[2].options, { deliverAs: "nextTurn" });
+		assert.match(t.sent[2].message.content, /^Background job bg-3 \(sleep\) was stopped by the user after/);
+		assert.match(t.sent[2].message.content, /RESULT: BLOCKED stopped$/);
+		await t.commands.get("jobs").handler("focus bg-1", t.ctx);
+		assert.match(t.notes.at(-1).message, /bg-1 has no pane of its own: it runs inside Pi/);
+
+		// The end of the session stops its jobs silently.
+		const orphan = t.run("sleep 30");
+		await sleep(100);
+		t.key("\x02");
+		await orphan;
+		await t.fire("session_shutdown");
+		await sleep(300);
+		assert.equal(t.sent.length, 3);
+		assert.equal(t.widgets.at(-1), undefined);
+	}
+
+	// ---- mux-job jobs: the widget and /jobs (focus, stop, tail) -----------------------------------------------
+	{
+		const jobsDir = path.join(state, "mux-job", "rex");
+		mkdirSync(jobsDir, { recursive: true });
+		const record = (name, fields) => writeFileSync(path.join(jobsDir, `${name}.json`), JSON.stringify({ name, summary: "pnpm test", created_at: Date.now() / 1000, ...fields }));
+		const mine = { owner_lane: null, owner_pane: "block:me", runner_pid: process.pid, state: "running" };
+		writeFileSync(path.join(jobsDir, "tests.log"), "compiling\n\x1b[32mok\x1b[0m 12 tests\n");
+		record("tests", { ...mine, block_id: "block:job-tests", log: path.join(jobsDir, "tests.log") });
+		record("other-pane", { ...mine, owner_pane: "block:other" });
+		record("lane-job", { ...mine, owner_lane: "some-lane" });
+		record("finished", { ...mine, state: "done" });
+		record("dead", { ...mine, runner_pid: 999_999_999 });
+		record("stale-start", { owner_lane: null, owner_pane: "block:me", state: "starting", created_at: Date.now() / 1000 - 600 });
+		record("plain", { ...mine, owner_pane: null });
+		// Another multiplexer's root job: never in a Rex pane's list (it has no Herdr pane ID to compare).
+		mkdirSync(path.join(state, "mux-job", "herdr"), { recursive: true });
+		writeFileSync(path.join(state, "mux-job", "herdr", "herdr-root.json"), JSON.stringify({ ...mine, name: "herdr-root", summary: "make", owner_pane: "w1:p2", tab_id: "w1:t4", created_at: Date.now() / 1000 }));
+		const env = { XDG_STATE_HOME: state, REX_BLOCK: "block:me" };
+		assert.deepEqual(muxJobs(env, home).map((job) => job.name), ["tests"]);
+		assert.deepEqual(muxJobs({ XDG_STATE_HOME: state }, home).map((job) => job.name), ["plain"]);
+		assert.deepEqual(muxJobs({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, home).map((job) => job.name), ["herdr-root", "plain"]);
+		assert.deepEqual(muxJobs({ ...env, LOOMATIC_LANE: "some-lane" }, home).map((job) => job.name), ["lane-job"]);
+		const t = setup({ REX_BLOCK: "block:me" });
+		await t.fire("session_start");
+		assert.deepEqual(t.widgets.at(-1), ["⏵ tests pnpm test (mux-job) — /jobs"]);
+		t.selects.answer = ["Focus Rex pane"];
+		await t.commands.get("jobs").handler("tests", t.ctx);
+		assert.deepEqual(t.selects.at(-1).options, ["Show output", "Focus Rex pane", "Stop"]);
+		assert.deepEqual(t.execs.at(-1), ["rex", "focus", "block:job-tests"]);
+		await t.commands.get("jobs").handler("tail tests", t.ctx);
+		assert.equal(t.notes.at(-1).message, "tests · running (mux-job, rex) · pnpm test\ncompiling\nok 12 tests");
+		await t.commands.get("jobs").handler("stop tests", t.ctx);
+		assert.deepEqual(t.execs.at(-1), ["env", "MUX_BACKEND=rex", "mux-job", "stop", "tests"]);
+		await t.commands.get("jobs").handler("stop nope", t.ctx);
+		assert.match(t.notes.at(-1).message, /no job nope/);
+		await t.fire("session_shutdown");
+		// In a Herdr pane: its own root job, focused on its tab and stopped on Herdr.
+		const h = setup({ HERDR_PANE_ID: "w1:p2" });
+		await h.fire("session_start");
+		h.selects.answer = ["Focus Herdr tab"];
+		await h.commands.get("jobs").handler("herdr-root", h.ctx);
+		assert.deepEqual(h.selects.at(-1).options, ["Show output", "Focus Herdr tab", "Stop"]);
+		assert.deepEqual(h.execs.at(-1), ["herdr", "tab", "focus", "w1:t4"]);
+		await h.commands.get("jobs").handler("stop herdr-root", h.ctx);
+		assert.deepEqual(h.execs.at(-1), ["env", "MUX_BACKEND=herdr", "mux-job", "stop", "herdr-root"]);
+		await h.fire("session_shutdown");
+	}
+
+	// ---- package wiring --------------------------------------------------------------------------------------
+	{
+		const manifest = JSON.parse(readFileSync(path.join(pkg, "package.json"), "utf8"));
+		assert.ok(manifest.pi.extensions.includes("./background.ts"));
+		for (const file of ["background.ts", "wake.ts", "activity.ts"]) assert.ok(manifest.files.includes(file), file);
+	}
+} finally {
+	rmSync(base, { recursive: true, force: true });
+}
+
+console.log("pi background runtime check passed");

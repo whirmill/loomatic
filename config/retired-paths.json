@@ -1,0 +1,62 @@
+{
+  "codex": {
+    "~/.codex/experimental.config.toml": "b2dad9c526321fea6e7c1976bc92e02cf59dfd3b0e29e998a16f2c49738e925f",
+    "~/.codex/mcp-census.json": [
+      "d2abea6a3a80e12531b4441bbd83d76c39e22d57c1760212705b447c719a5334",
+      "810cad328de6a384c64617ee399db517ad9608d9b6759648019d55d14d0ce42f"
+    ],
+    "~/.codex/mcp-census.md": [
+      "bf30410af6682dfd60ee20fd4b2dfef7c4185f8e59e1e92aef5bda293de22c2b",
+      "72de8cf0084fe24b77616d7553c9dcb7c93ccc2e98e79cd450d2f5526e108d9a"
+    ]
+  },
+  "herdr": {
+    "~/.local/lib/herdr/lane_authority.py": "b6c5029de8b16ede5dcdc7405b189593cb5591d97cf8a699545a106823341550"
+  },
+  "mux": {
+    "~/.local/lib/mux/mux_rex/lane_guard.py": [
+      "12cf0be075009d39c6f1e3d2f83d547b010ae012ff2fe684b1b6e89dc3f83015",
+      "7b057333a5a03fea5de9ed0404bdea881de2e34c0f4bc901a38105722e3a9be0",
+      "df35a440912bff8d22f1a054c2020783ae2ed5e1140f3e4e75efd96547a02ec1"
+    ]
+  },
+  "pi": {
+    "~/.pi/agent/packages/herdr-lane-wait": {
+      "README.md": "dd1be471ba486ead4379f3d7e76fab20f7b3d53d21365454ad6e035d3ab786ec",
+      "activity.ts": "375d4aeee20ebb8a5f14961dbc4779550aa80f031bda951a497219900ef8252d",
+      "background.ts": "a5399ef240eb2d3425e7808e1aff9ac14cf06d6e48bc2ae6d7fae42df16607e2",
+      "blocked.ts": "d548f8e2de91fcf74d5505ea7fd0b81d8d3fa9f60d7d328b8ed5daa9c7e308f7",
+      "herdr-status.ts": "14595e38ab9e3fed05472be6ef32505c402610aba57ded7e6fd7a2e7801bc41b",
+      "index.ts": "4e2249e7d0f25a46a1e30763891565b3a828d701bb8a91bc9c71aa593574cea3",
+      "lane-authority.ts": "9f8cc02774ac6894c9389095c107b097ad62e512130c13c087afe440515edfa5",
+      "package.json": "a999885eee13c0f667fde44947b98c8c671f616b8ca1c34a18a03112be5bbd61",
+      "root-notify.ts": "d84e8986a7b474826983ba2daebca9ba3e5db9f04db3bc3a0414bd7cdca142db",
+      "sanitize-context.ts": "6b5fcd1946d0bf3a8e527a2d3af6ebcc5d33daf154a238f330b1caf27280a4e9",
+      "wake.ts": "ed2f64dc32a95f50cc0acea2b2a02ff501203440c53e9e54a0df7ef3579e833d"
+    },
+    "~/.pi/agent/packages/pi-rex-status": {
+      "README.md": "2f6b1d2e340e9fa8cc0570b21986ec3464b4aec297ff0da01af538e85749edab",
+      "index.ts": "bfd69ab3fcf16cc887a35111c123c12feab99913db9593f4372e9dc1a621a7fc",
+      "package.json": "210004c872c55ebcae302fdd0e81b9711d414706d9fddd14e78407f83e640fb8"
+    }
+  },
+  "ssh": {
+    "~/.ssh/config.macos": [
+      "c76ea01e4c270b369ae290c96e084fc0f3efa0e4c7aeee2ca74d09a4939e2cf3",
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ]
+  },
+  "zsh": {
+    "~/.tmux.conf": "a69a3a70d44bea9b3cf132083e818d1ada366cebf107327bcff2aadd8407d88c",
+    "~/Library/Application Support/com.mitchellh.ghostty/config": "5fdb620a46dd11d7af8379b40bbfcfc3b80ae36c90c0c61d1633484725e48933",
+    "~/.config/ghostty/config": "5fdb620a46dd11d7af8379b40bbfcfc3b80ae36c90c0c61d1633484725e48933",
+    "~/.local/state/dotfiles/ghostty.installed": [
+      "9fd164a1b54426f4c06f909681117ec32bd663bff567cd754e2266db2a9f8b73",
+      "f51ca712283c03532d55d785092b8879220ee030c39271b8b7e81984174ba988"
+    ],
+    "~/.local/state/loomatic/ghostty.installed": [
+      "9fd164a1b54426f4c06f909681117ec32bd663bff567cd754e2266db2a9f8b73",
+      "f51ca712283c03532d55d785092b8879220ee030c39271b8b7e81984174ba988"
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+# User profile for the root contracts (scripts/render_contracts.py).
+#
+# Copy to ~/.config/loomatic/profile.toml (machine-local, never committed) and keep only the values you
+# change: a missing file, table or key takes the default shown here. The bootstrap renders
+# ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.pi/agent/AGENTS.md and ~/.gemini/GEMINI.md from contracts/
+# with this profile; the committed copies in the repository are the render without one.
+# After editing it, re-render the installed contracts:
+#   python3 scripts/bootstrap.py install --yes --skip-dependency-install --components claude,codex,pi,antigravity
+# (list only the harnesses you installed) and check them:
+#   python3 scripts/render_contracts.py --installed
+# An unknown table or key, or an empty value, is refused before anything is written.
+
+[language]
+# The language roots answer you in.
+user = "English"
+# The language of coordinator-lane traffic (briefs, prompts, questions, result files). When it differs
+# from `user`, the contracts add "translate for the user" and allow `user` in lane output only as
+# quoted copy for its readers.
+lane = "English"
+
+[runtime]
+# The phrase each contract uses for its harness's account, model and effort, inserted as written
+# (a "\n" in a value is a line break in the contract). The defaults point to the harness's settings.
+claude = "model and effort from settings.json"
+pi = "the model and thinking level in settings.json"
+antigravity = "with the model in its settings.json"

@@ -1,0 +1,574 @@
+"""What the lane tooling shares, whatever the multiplexer: atomic state files, SSH to a saved machine, a remote's
+`host/owner/repo` key, the Rex notices of lane commands and mux-job waits (OSC 9 on the caller's terminal)
+and the exit-69 placeholder for an unimplemented combination (not_implemented).
+
+Imported by the lane engine (mux_lane), the lane authority guard's callers, the laneguard plugin, mux_heavy (which
+herdr-heavy and lane-heavy run), herdr_shared (which re-exports these names for herdr-service) and
+scripts/check_machines.py; standard library only. Installed as ~/.local/lib/mux/mux_shared.py (mux component).
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import select
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Mapping
+from pathlib import Path
+from typing import NoReturn
+
+
+def replace_file(path: Path, data: str | bytes, *, fsync: bool = True) -> None:
+    """Replace `path` with `data` atomically: a temporary file in the same directory, then `os.replace`.
+
+    A reader in another process (the lane authority guard, laneguard, forge-task, git-ff-default, herdr-lane
+    status, herdr-heavy status) sees the old content or the new, never part of one; a write that fails leaves
+    the old content and no temporary file. The temporary name starts with "." and ends with ".tmp", so no
+    record glob (*.lane, *.mirror, *.json) matches it, and herdr-lane's prune_state removes one a killed
+    writer left. Ephemeral runtime records (such as /tmp slot files in mux_heavy) pass `fsync=False` to
+    keep atomic replacement without paying for a disk flush.
+    """
+    fd, scratch = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data.encode() if isinstance(data, str) else data)
+            handle.flush()
+            if fsync:
+                os.fsync(handle.fileno())
+            os.fchmod(handle.fileno(), 0o644)  # as the records were before (mkstemp makes 0600)
+        os.replace(scratch, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(scratch)
+        raise
+
+
+def write_json(path: Path, data: object, *, fsync: bool = True) -> None:
+    """Write a JSON state record atomically (replace_file)."""
+    replace_file(path, json.dumps(data), fsync=fsync)
+
+
+def read_json(path: Path) -> dict | None:
+    """A JSON state record, or None when it is missing, unreadable or not a JSON object."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+# SSH multiplexing: a short call shares one master connection per machine, kept SSH_CONTROL_PERSIST_S
+# after its last session; a held stream gets a connection of its own.
+SSH_CONTROL_PERSIST_S = 60
+# A Unix socket address: 104 bytes with its NUL on macOS (108 on Linux). ssh binds "<ControlPath>.<16 random>"
+# first, then links it to the ControlPath; %C is 40 hex digits (a hash of the local host, host, port, user and
+# ProxyJump).
+SSH_SOCKET_MAX = 103
+SSH_CONTROL_SUFFIX = 1 + 40 + 1 + 16
+SSH_CONTROL_TMP = Path("/tmp")
+
+
+def ssh_control_dir() -> Path | None:
+    """The private directory of the lane tooling's SSH master sockets, or None (no multiplexing).
+
+    ${XDG_STATE_HOME:-~/.local/state}/mux-ssh when its socket paths fit a Unix socket address, else
+    /tmp/mux-ssh-<uid> (a long HOME). Either must be a real directory of this user, mode 0700 (it is made so
+    when missing); a path with characters ssh would expand or split (`%`, `$`, spaces) is skipped.
+    """
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    for directory in (state / "mux-ssh", SSH_CONTROL_TMP / f"mux-ssh-{os.getuid()}"):
+        text = str(directory)
+        if len(text) + SSH_CONTROL_SUFFIX > SSH_SOCKET_MAX or not re.fullmatch(r"/[A-Za-z0-9._/+-]+", text):
+            continue
+        try:
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            with contextlib.suppress(FileExistsError):
+                directory.mkdir(mode=0o700)
+            info = os.lstat(directory)
+        except OSError:
+            continue
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077:
+            return directory
+    return None
+
+
+def ssh_control_options(held: bool) -> list[str]:
+    """The ssh options of the multiplexing policy.
+
+    A short call: `ControlMaster=auto` on `<ssh_control_dir()>/%C` with `ControlPersist` SSH_CONTROL_PERSIST_S,
+    so a run of calls to one machine (a start, a status, the dashboard's refresh) pays one handshake; the
+    first call's ssh backgrounds the master, and past sshd's MaxSessions (10) a call falls back to a
+    connection of its own. A held stream (`held`: a remote `watch` or `lanes` that lasts the wait, a
+    herdr-service command) and a machine without a usable socket directory: `ControlMaster=no` with
+    `ControlPath=none`, a connection of its own even when ~/.ssh/config names a master. A held stream never
+    takes one of the master's sessions, and the master ending never cuts it.
+    """
+    directory = None if held else ssh_control_dir()
+    if directory is None:
+        return ["-o", "ControlMaster=no", "-o", "ControlPath=none"]
+    return ["-o", "ControlMaster=auto", "-o", f"ControlPath={directory}/%C",
+            "-o", f"ControlPersist={SSH_CONTROL_PERSIST_S}"]
+
+
+def ssh_argv(target: str, command: list[str], *, login: bool = True, held: bool = False) -> list[str]:
+    """ssh to a saved machine running `command` there in a login zsh, for the machine's own PATH
+    (~/.local/bin is not on a plain SSH command's PATH) and environment (~/.config/zsh/secrets.zsh).
+
+    `login=False` skips the login shell (about 0.17 s per call on a Linux machine): only for a command
+    whose first word is an absolute path and which needs neither that PATH nor secrets.zsh (herdr-lane's
+    direct Herdr CLI calls, with the herdr path the machine reported). BatchMode: never a password or
+    host-key prompt. ConnectTimeout 10 s; keepalives every 15 s, four missed ones (about a minute) end a
+    dead link. SSH's own failure is exit 255. Every caller uses these options; timeouts on the whole call
+    are the caller's. `held`: a stream that lasts as long as its wait, on a connection of its own;
+    otherwise the call shares the machine's master connection (ssh_control_options).
+    """
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
+            "-o", "ServerAliveCountMax=4", *ssh_control_options(held), target,
+            "zsh -lc " + shlex.quote(shlex.join(command)) if login else shlex.join(command)]
+
+
+def normalize_remote(url: str | None) -> str | None:
+    """`host/owner/repo`, lowercase, for a network remote; None for a local path or file URL.
+
+    The same as engram_memory.normalize_remote (pi/.pi/agent/packages/engram-memory/cli) and forge-task's
+    (skills/forge-pr-workflow/scripts/forge/core.py), mirrored there because those are installed on their
+    own; scripts/test_herdr_lane.py keeps them equal.
+    """
+    if not url or url.startswith(("file:", "/", ".")):
+        return None
+    match = re.fullmatch(r"(?:[a-z][a-z0-9+.-]*://)?(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?[:/](.+?)(?:\.git)?/*", url.strip(), re.I)
+    if not match:
+        return None
+    name = f"{match[1]}/{match[2]}".lower()
+    return name if re.fullmatch(r"[a-z0-9._-]+(/[a-z0-9._-]+)+", name) and ".." not in name else None
+
+
+def not_implemented(feature: str, target: str, issue: str | None = None, *,
+                    prog: str | None = None) -> NoReturn:
+    """The exit-69 placeholder: a second-class combination a CLI subcommand cannot serve yet.
+
+    Prints `not implemented yet on <target>: <feature>` and, when given, `issue: <issue>` on stderr (each line
+    prefixed with `prog: ` when given), says it is not a lane result, and exits 69 (EX_UNAVAILABLE, the one mux_dispatch
+    uses for a recorded parity gap). Hooks and extensions never call this: they no-op silently instead.
+    """
+    try:
+        from mux_dispatch.core import EX_UNAVAILABLE
+    except ImportError:  # a copy without the dispatcher beside it
+        EX_UNAVAILABLE = 69
+    lead = f"{prog}: " if prog else ""
+    print(f"{lead}not implemented yet on {target}: {feature}", file=sys.stderr)
+    if issue:
+        print(f"{lead}issue: {issue}", file=sys.stderr)
+    print(f"{lead}nothing was changed (not a lane result)", file=sys.stderr, flush=True)
+    raise SystemExit(EX_UNAVAILABLE)
+
+
+# Environment names ------------------------------------------------------------------------------------------
+
+# A lane setting is LANE_<X>, with HERDR_LANE_<X> as its permanent alias: the neutral name wins when both are set,
+# whichever launcher (lane, herdr-lane, mux-job, herdr-job) or backend runs. An empty value counts as unset.
+LANE_PREFIXES = ("LANE_", "HERDR_LANE_")
+# The bound of one multiplexer call: four names for one setting, the first set wins (neutral before alias, the
+# lane's own before the generic one).
+CALL_S_NAMES = ("LANE_CALL_S", "MUX_CALL_S", "HERDR_LANE_CALL_S", "HERDR_CALL_S")
+
+
+def lane_env_names(suffix: str) -> tuple[str, str]:
+    """(LANE_<suffix>, HERDR_LANE_<suffix>): the neutral name, then its alias."""
+    return (LANE_PREFIXES[0] + suffix, LANE_PREFIXES[1] + suffix)
+
+
+def first_env(names: tuple[str, ...], default: str | None = None, env: Mapping[str, str] | None = None) -> str | None:
+    """The value of the first of `names` set to a non-empty value in `env` (os.environ), else `default`."""
+    source = os.environ if env is None else env
+    for name in names:
+        value = source.get(name)
+        if value:
+            return value
+    return default
+
+
+def lane_env(suffix: str, default: str | None = None, env: Mapping[str, str] | None = None) -> str | None:
+    """LANE_<suffix>, else HERDR_LANE_<suffix>, else `default`."""
+    return first_env(lane_env_names(suffix), default, env)
+
+
+def lane_env_float(suffix: str, default: float) -> float:
+    """lane_env as a number (a value that is not one raises ValueError, as float() does)."""
+    return float(lane_env(suffix) or default)
+
+
+# ---------------------------------------------------------------- a service started from a lane
+
+UNNAMED_LANE = "(unnamed)"  # lane_authority.UNNAMED_LANE: a lane whose name is gone
+LANE_VAR = "LOOMATIC_LANE"  # every lane variable: LOOMATIC_LANE<suffix> ("", "_ALLOW", "_GENERATION", ...)
+LANE_HOOK_PREFIX = "hook.loomatic-lane-guard."  # the lane's pre-push hook keys (lane_authority.lane_exec_env)
+# What only lane start (and the lane's exec-time guard after it) sets in a lane's environment.
+LANE_MARKERS = tuple(LANE_VAR + suffix for suffix in ("_SHIMS", "_PYTHON", "_GENERATION", "_SERVICE"))
+# What a lane started before the rename to Loomatic carries instead: never read for a lane's name or anything
+# else, only counted as a mark of a lane whose name is gone (lane_caller), so such a lane is refused like one,
+# never served as a root (fail closed).
+FORMER_LANE_VAR = "DOTFILES_LANE"
+FORMER_LANE_HOOK_PREFIX = "hook.dotfiles-lane-guard."
+
+
+def lane_var(suffix: str = "", env: Mapping[str, str] | None = None) -> str:
+    """One lane variable, LOOMATIC_LANE<suffix>: its value, "" when unset."""
+    source = os.environ if env is None else env
+    return source.get(LANE_VAR + suffix) or ""
+
+
+def former_lane_env(env: Mapping[str, str] | None = None) -> bool:
+    """Whether a variable of a lane started before the rename is set (FORMER_LANE_VAR, FORMER_LANE_VAR_*)."""
+    source = os.environ if env is None else env
+    return any(value for key, value in source.items()
+               if key == FORMER_LANE_VAR or key.startswith(FORMER_LANE_VAR + "_"))
+
+
+def in_lane_env(env: Mapping[str, str] | None = None) -> bool:
+    """Whether the environment marks a lane by its variables: LOOMATIC_LANE names one, or a lane started before
+    the rename left its former variables (former_lane_env: a lane whose name is gone)."""
+    return bool(lane_var("", env)) or former_lane_env(env)
+
+
+def lane_marks(values: Mapping[str, str]) -> dict[str, str]:
+    """The lane variables to export: {"": name, "_ALLOW": caps, ...} -> {"LOOMATIC_LANE": name, ...}."""
+    return {LANE_VAR + suffix: value for suffix, value in values.items()}
+
+
+def lane_caller(env: Mapping[str, str] | None = None) -> str | None:
+    """The lane this process runs in, from its environment: LOOMATIC_LANE, else the lane whose record on this
+    machine names the caller's pane (HERDR_PANE_ID or REX_BLOCK, as mux_lane.api.caller_lane reads it), else ""
+    (a lane whose name is gone) when any other mark of a lane is there (LANE_MARKERS, a variable of a lane started
+    before the rename, a PATH entry holding lane-shim.sh, a key of the lane's pre-push hook, current or former, in
+    GIT_CONFIG_KEY_n); None outside a lane. Only lane start sets any of them."""
+    source = os.environ if env is None else env
+    named = lane_var("", source)
+    if named:
+        return named
+    named = lane_of_pane(source)
+    if named:
+        return named
+    if in_lane_env(source) or any(source.get(key) for key in LANE_MARKERS):
+        return ""
+    for entry in (source.get("PATH") or "").split(os.pathsep):
+        if entry and os.path.isfile(os.path.join(entry, "lane-shim.sh")):
+            return ""
+    if any(key.startswith("GIT_CONFIG_KEY_") and value.lower().startswith((LANE_HOOK_PREFIX, FORMER_LANE_HOOK_PREFIX))
+           for key, value in source.items()):
+        return ""
+    return None
+
+
+def lane_of_pane(env: Mapping[str, str]) -> str | None:
+    """The lane whose record here (a local lane's start record, or the mirror of one started elsewhere, in
+    ${XDG_STATE_HOME:-~/.local/state}/herdr-lane) names the pane in env (HERDR_PANE_ID, REX_BLOCK); None for none.
+    No multiplexer call: a pane ID that names a lane's pane only ever marks its caller as that lane."""
+    panes = {env.get("HERDR_PANE_ID"), env.get("REX_BLOCK")} - {None, ""}
+    if not panes:
+        return None
+    state = Path(env.get("XDG_STATE_HOME") or Path(env.get("HOME") or Path.home()) / ".local/state") / "herdr-lane"
+    try:
+        paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))
+    except OSError:
+        return None
+    for path in paths:
+        data = read_json(path)
+        if data is None or (path.suffix == ".lane" and data.get("machine")):
+            continue  # unreadable, or a remote lane's start record (its pane lives on another machine)
+        if data.get("pane_id") in panes:
+            return path.stem
+    return None
+
+
+def lane_authority():
+    """The lane authority guard beside this file (lane_authority.py: ~/.local/lib/mux or mux/lib), loaded by its
+    path (another lane_authority on sys.path, such as ~/.local/lib/herdr's former-path shim, never counts)."""
+    import importlib.util
+    path = Path(__file__).resolve().parent / "lane_authority.py"
+    loaded = sys.modules.get("_mux_lane_authority")
+    if loaded is not None and getattr(loaded, "__file__", None) == str(path):
+        return loaded
+    spec = importlib.util.spec_from_file_location("_mux_lane_authority", path)
+    if spec is None or spec.loader is None or not path.is_file():
+        raise RuntimeError(f"the lane authority guard is missing ({path}): sync the mux component")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["_mux_lane_authority"] = module  # its dataclasses resolve their module there
+    bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop("_mux_lane_authority", None)
+        raise
+    finally:
+        sys.dont_write_bytecode = bytecode
+    return module
+
+
+def service_guard_env(lane: Mapping[str, object], env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """What the command of a service started from `lane` (its record's `lane`) adds to its environment: the lane's
+    markers and exec-time guard (lane_authority.service_env). Raises RuntimeError when the guard cannot be set up."""
+    try:
+        module = lane_authority()
+        return module.service_env(dict(lane), dict(os.environ if env is None else env))
+    except RuntimeError:
+        raise
+    except Exception as error:  # noqa: BLE001 - an unreadable or older guard: no guard, so no service
+        raise RuntimeError(f"the lane's exec-time guard cannot be set up: {error}") from None
+
+
+def service_lane(given: Mapping[str, object] | None = None, env: Mapping[str, str] | None = None
+                 ) -> dict[str, str] | None:
+    """The lane a service starts for: the caller's own (lane_caller), else `given` (the lane a caller on another
+    machine forwarded with --lane-guard, or a restart's recorded one), else None; its name, or the lane's
+    unnamed marker (lane_authority.UNNAMED_LANE) for one whose name is gone. It holds no capability in the service
+    window: no allow list is recorded, and none the caller says (LOOMATIC_LANE_ALLOW, --lane-allow) is trusted. A
+    lane is checked at once: when its exec-time guard cannot be set up here this raises RuntimeError, and the
+    service refuses to start."""
+    source = os.environ if env is None else env
+    name = lane_caller(source)
+    if name is None and given is not None:
+        name = str(given.get("name") or "")
+    if name is None:
+        return None
+    lane = {"name": name or UNNAMED_LANE, "allow": ""}
+    service_guard_env(lane, source)
+    return lane
+
+
+def call_s_env(env: Mapping[str, str] | None = None) -> str | None:
+    """The raw call bound: LANE_CALL_S, else MUX_CALL_S, else HERDR_LANE_CALL_S, else HERDR_CALL_S, else None."""
+    return first_env(CALL_S_NAMES, None, env)
+
+
+# Notices on the caller's terminal (Rex: no notification call) -------------------------------------------
+
+# MUX_NOTICE_TTY: the terminal a notice goes to. Unset or empty: on a Rex terminal (rex_terminal_caller), the Rex
+# block's own terminal (block_terminal): the controlling terminal of the program Rex started in REX_BLOCK, as Rex
+# reports it, when that program is this process or an ancestor; when Rex cannot say, the outermost terminal of the
+# contiguous run of terminals up this process's chain (a harness's shell tool runs commands with no terminal or in a
+# pty of its own, agy and Codex's unified_exec; the harness itself runs in its Rex block's). Elsewhere none. "none":
+# no terminal notice (the hermetic checks set it). A detached wait sets it before it detaches (remember_terminal),
+# since its grandchild has no terminal ancestor left, with MUX_NOTICE_TTY_ANCHOR: "<pid> <start time>" of the Rex
+# block's program. A notice goes to a remembered terminal only while that process still runs there: once the block
+# closed, the same device path may be another terminal's.
+NOTICE_TTY = "MUX_NOTICE_TTY"
+NOTICE_ANCHOR = "MUX_NOTICE_TTY_ANCHOR"
+NOTICE_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+NOTICE_MAX = 400  # bytes of text (UTF-8), well under a terminal's input buffer
+NOTICE_WRITE_S = 1.0  # how long a write may wait for a busy terminal to take the rest of the sequence
+REX_PROCESS_S = 3.0  # how long Rex may take to say which program its block runs
+REX_APP_BIN = ("Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app"
+               "/Contents/MacOS/rex")
+ANCESTRY_MAX = 32
+NO_TERMINAL = {"", "?", "??", "-"}
+# Set inside a multiplexer or a terminal nested in a Rex block (or reached with REX_BLOCK inherited): its nearest
+# terminal is not the block's, so no terminal notice. SSH_ENV only where Rex did not vouch for the block's program.
+NESTED_ENV = ("TMUX", "STY", "ZELLIJ", "HERDR_PANE_ID")
+SSH_ENV = ("SSH_TTY", "SSH_CONNECTION")
+
+
+def osc9(text: str) -> str:
+    """An OSC 9 terminal notification: one line, control characters removed, at most NOTICE_MAX bytes of text."""
+    line = NOTICE_CONTROL.sub(" ", " ".join(text.split()))
+    if len(line.encode()) > NOTICE_MAX:
+        line = line.encode()[:NOTICE_MAX - 3].decode(errors="ignore") + "..."
+    return f"\x1b]9;{line}\x07"
+
+
+def rex_terminal_caller() -> bool:
+    """Whether the caller sits on a Rex terminal (REX_BLOCK), not in a multiplexer or another terminal program
+    nested in it (Herdr, tmux, screen, zellij, TERM_PROGRAM other than Rex's): only there is the Rex block's
+    terminal the caller's, and only Rex turns OSC 9 into a notification."""
+    env = os.environ
+    return (bool(env.get("REX_BLOCK")) and env.get("HERDR_ENV") != "1" and not any(env.get(k) for k in NESTED_ENV)
+            and env.get("TERM_PROGRAM", "rex") in {"", "rex"})
+
+
+def rex_block_program(block: str) -> int | None:
+    """The pid of the program Rex started in `block` (`rex block call process`: child.pid); None when Rex cannot
+    say (no rex, no server, an unknown block, a timeout)."""
+    found = shutil.which("rex")
+    bundled = Path.home() / REX_APP_BIN
+    if not found and bundled.is_file() and os.access(bundled, os.X_OK):
+        found = str(bundled)
+    if not found:
+        return None
+    try:
+        done = subprocess.run([found, "--autostart=false", "block", "call", "-b", block, "process"],
+                              capture_output=True, text=True, timeout=REX_PROCESS_S, check=False,
+                              stdin=subprocess.DEVNULL)
+        child = json.loads(done.stdout).get("child") if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return None
+    pid = child.get("pid") if isinstance(child, dict) else None
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 else None
+
+
+def ps_env() -> dict[str, str]:
+    return {**os.environ, "LC_ALL": "C"}
+
+
+def device(tty: str) -> str:
+    return tty if tty.startswith("/") else f"/dev/{tty}"
+
+
+def process_table() -> dict[int, tuple[int, str, str]]:
+    """pid -> (parent pid, terminal name as ps prints it, start time), from one `ps` call; empty when ps fails."""
+    try:
+        listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,tty=,lstart="], capture_output=True, text=True,
+                                 timeout=5, check=False, env=ps_env()).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    table = {}
+    for line in listing.splitlines():
+        fields = line.split(None, 3)
+        if len(fields) >= 3 and fields[0].isdigit() and fields[1].isdigit():
+            table[int(fields[0])] = (int(fields[1]), fields[2], " ".join(fields[3].split()) if len(fields) > 3 else "")
+    return table
+
+
+def ancestry(pid: int, table: dict[int, tuple[int, str, str]]) -> list[int]:
+    """pid, its parent, ... as far as the table knows them (at most ANCESTRY_MAX, a loop ends it)."""
+    chain: list[int] = []
+    while pid in table and pid not in chain and len(chain) < ANCESTRY_MAX:
+        chain.append(pid)
+        if table[pid][0] in {0, pid}:
+            break
+        pid = table[pid][0]
+    return chain
+
+
+def terminal_anchor(pid: int, table: dict[int, tuple[int, str, str]],
+                    root: int | None = None) -> tuple[str, int] | None:
+    """The Rex block's terminal for process `pid`, and its anchor (the process whose life binds a remembered
+    terminal to that block). With `root` (the block's program, as Rex says): its terminal when it is `pid` or an
+    ancestor, else None. Without: up the chain, past the first processes with no terminal (a shell tool's
+    commands), the outermost process of the contiguous run with one (a pty a harness gives its tools, then the
+    harness and the block's program on the block's terminal; above it, a server with none)."""
+    chain = ancestry(pid, table)
+    if root is not None:
+        return (device(table[root][1]), root) if root in chain and table[root][1] not in NO_TERMINAL else None
+    outer = None
+    for step in chain:
+        if table[step][1] not in NO_TERMINAL:
+            outer = step
+        elif outer is not None:
+            break
+    return (device(table[outer][1]), outer) if outer is not None else None
+
+
+def block_terminal(table: dict[int, tuple[int, str, str]]) -> tuple[str, int] | None:
+    """The caller's Rex block terminal and its anchor (terminal_anchor): Rex's word for the block's program when
+    it gives one; else, outside an SSH session, the outermost terminal of this process's chain."""
+    if not table:
+        return None
+    root = rex_block_program(os.environ["REX_BLOCK"])
+    if root is None and any(os.environ.get(k) for k in SSH_ENV):
+        return None
+    return terminal_anchor(os.getpid(), table, root)
+
+
+def ancestor_terminal(pid: int, table: dict[int, tuple[int, str, str]]) -> str | None:
+    """The device path of the Rex block terminal on the chain pid, its parent, ... (terminal_anchor)."""
+    found = terminal_anchor(pid, table)
+    return found[0] if found else None
+
+
+def notice_terminal() -> str | None:
+    """Where a notice goes: MUX_NOTICE_TTY, else on a Rex terminal the Rex block's terminal (block_terminal);
+    None for no terminal."""
+    chosen = os.environ.get(NOTICE_TTY, "")
+    if chosen:
+        return None if chosen == "none" else chosen
+    found = block_terminal(process_table()) if rex_terminal_caller() else None
+    return found[0] if found else None
+
+
+def remember_terminal() -> None:
+    """Before a wait detaches: keep the caller's terminal, and its anchor, for the notices the detached grandchild
+    sends. An explicit MUX_NOTICE_TTY stays as it is."""
+    if os.environ.get(NOTICE_TTY):
+        return
+    os.environ.pop(NOTICE_ANCHOR, None)
+    table = process_table() if rex_terminal_caller() else {}
+    found = block_terminal(table)
+    if not found or not table[found[1]][2]:
+        os.environ[NOTICE_TTY] = "none"
+        return
+    os.environ[NOTICE_TTY] = found[0]
+    os.environ[NOTICE_ANCHOR] = f"{found[1]} {table[found[1]][2]}"
+
+
+def anchor_holds(anchor: str, path: str) -> bool:
+    """Whether the anchor ("<pid> <start time>") still runs, the same process (start time), on terminal `path`."""
+    pid, _, started = anchor.partition(" ")
+    if not pid.isdigit() or not started:
+        return False
+    try:
+        found = subprocess.run(["ps", "-o", "tty=,lstart=", "-p", pid], capture_output=True, text=True, timeout=5,
+                               check=False, env=ps_env()).stdout.split(None, 1)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return (len(found) == 2 and found[0] not in NO_TERMINAL and device(found[0]) == path
+            and " ".join(found[1].split()) == " ".join(started.split()))
+
+
+def write_all(fd: int, data: bytes) -> bool:
+    """Write all of `data` to a non-blocking fd, waiting at most NOTICE_WRITE_S for room: a terminal that took only
+    part of an escape sequence would swallow what follows until it ends. A write that takes nothing ends it.
+    select(), not poll(): macOS poll() does not wait on terminal devices; a fd past select's limit naps instead."""
+    written = 0
+    deadline = time.monotonic() + NOTICE_WRITE_S
+    while written < len(data):
+        try:
+            took = os.write(fd, data[written:])
+        except (BlockingIOError, InterruptedError):
+            took = None
+        if took == 0:
+            return False
+        written += took or 0
+        left = deadline - time.monotonic()
+        if written < len(data):
+            if left <= 0:
+                return False
+            try:
+                select.select([], [fd], [], left)
+            except ValueError:  # fd >= FD_SETSIZE
+                time.sleep(min(left, 0.01))
+    return True
+
+
+def terminal_notice(text: str) -> bool:
+    """Show `text` as an OSC 9 notification on notice_terminal() (Rex turns it into a desktop notification for
+    the block): a write of the whole sequence to a terminal device this user owns, a remembered one only while
+    its anchor still runs on it. True when it was written."""
+    path = notice_terminal()
+    if not path or not path.startswith("/dev/"):
+        return False
+    anchor = os.environ.get(NOTICE_ANCHOR, "") if os.environ.get(NOTICE_TTY) else ""
+    try:
+        seen = os.lstat(path)
+        if not stat.S_ISCHR(seen.st_mode):
+            return False
+        fd = os.open(path, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        opened = os.fstat(fd)
+        if not os.isatty(fd) or opened.st_uid != os.getuid() or opened.st_rdev != seen.st_rdev:
+            return False
+        if anchor and not anchor_holds(anchor, path):
+            return False
+        return write_all(fd, osc9(text).encode())
+    except OSError:
+        return False
+    finally:
+        os.close(fd)

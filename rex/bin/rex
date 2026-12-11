@@ -1,0 +1,32 @@
+#!/bin/sh
+# Managed by the loomatic rex component as ~/.local/bin/rex (docs/rex.md).
+#
+# Runs the Rex CLI that matches the Rex server. Inside a Rex terminal that is
+# $REX_BIN_DIR/rex, which Rex sets. Anywhere else (another terminal, a Herdr
+# pane, an SSH or cron shell) it is, in order: the CLI in $REX_APP when set; the
+# copy the app installs the server from and keeps updated (RexServer/Versions/
+# Current under ~/Library/Application Support/com.superlogical.rex, the
+# directory $REX_BIN_DIR points to); then the CLI bundled in
+# ~/Applications/Rex.app or /Applications/Rex.app. Rex itself puts its CLI on
+# PATH only inside its own terminals.
+
+bundled="Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+
+run() {
+  candidate=$1
+  shift
+  # Never exec this shim again (a REX_BIN_DIR or REX_APP that leads back here).
+  # shellcheck disable=SC3013 # -ef is supported by every sh this runs under
+  if [ -x "$candidate" ] && ! [ "$candidate" -ef "$0" ]; then
+    exec "$candidate" "$@"
+  fi
+}
+
+if [ -n "${REX_BIN_DIR:-}" ]; then run "$REX_BIN_DIR/rex" "$@"; fi
+if [ -n "${REX_APP:-}" ]; then run "$REX_APP/$bundled" "$@"; fi
+run "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex" "$@"
+run "$HOME/Applications/Rex.app/$bundled" "$@"
+run "/Applications/Rex.app/$bundled" "$@"
+
+echo "rex: no Rex CLI found; install Rex.app (https://www.superlogical.com/rex/download) or set REX_APP to its path" >&2
+exit 127

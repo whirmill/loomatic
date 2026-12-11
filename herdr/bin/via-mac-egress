@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Run one command with its HTTPS traffic leaving from the coordinator's Mac (borrowed network egress).
+
+  via-mac-egress <command> [args...]
+  via-mac-egress --check
+
+The Mac's mux-service (Rex or Herdr) opens a reverse SOCKS forward on this machine's
+127.0.0.1:1080 (docs/orchestration.md, "Borrowed network egress"). This
+helper first checks that the forward answers a SOCKS5 greeting. When it does
+not, it exits 69 and says how the coordinator brings it back on its machine:
+`mux-service restart` if the service is listed there (including stopped or
+gone), else starting the forward again as it was set up there (the setup is
+machine-local and the user's; that docs section documents none). A lane asks
+the coordinator to do either. When the forward answers, the helper runs the command with
+HTTPS_PROXY, https_proxy, ALL_PROXY and all_proxy set to
+socks5h://127.0.0.1:<port> for that command only: never export these in a shell
+or profile, since every other host would then go through the Mac too, and the
+Mac's forward opens only the hosts on its allowlist.
+
+--check only checks the forward and says so (exit 0 up, 69 down).
+
+Environment: VIA_MAC_EGRESS_PORT (default 1080) and VIA_MAC_EGRESS_SERVICE,
+the forward's mux-service name on the Mac, used in messages (not guessed:
+without it they point at `mux-service list` there).
+
+The greeting proves only that the forward is up. Whether the Mac is on the
+expected network shows in the egress IP:
+`via-mac-egress curl -s https://ifconfig.me`.
+"""
+from __future__ import annotations
+
+import sys
+
+# On a Python older than 3.11 (macOS's /usr/bin/python3 is 3.9) run again on the one the Loomatic bootstrap
+# recorded, or stop with one line naming the fix. So this file must keep parsing there (no `match` statement).
+if sys.version_info < (3, 11):
+    import os
+    _RECORDED = os.path.expanduser("~/.local/lib/loomatic/python3")
+    _USABLE = os.path.isfile(_RECORDED) and os.access(_RECORDED, os.X_OK)
+    if _USABLE and "LOOMATIC_PYTHON_REEXEC" not in os.environ:
+        os.environ["LOOMATIC_PYTHON_REEXEC"] = "1"  # once: a 3.11+ clears it below, an old one (any pid) stops here
+        os.execv(_RECORDED, [_RECORDED, os.path.abspath(__file__), *sys.argv[1:]])
+    sys.exit(f"{os.path.basename(__file__)}: needs Python 3.11+, not {sys.version.split()[0]} ({sys.executable}), "
+             + (f"and the one recorded at {_RECORDED} is not 3.11+ either" if _USABLE
+                else f"and none is recorded at {_RECORDED}") + ": rerun the Loomatic bootstrap with Python 3.11+")
+else:  # a launcher this one execs (mux -> herdr-*) checks its own interpreter again
+    import os
+    os.environ.pop("LOOMATIC_PYTHON_REEXEC", None)
+
+import os
+import socket
+
+UNAVAILABLE = 69  # EX_UNAVAILABLE
+
+
+def port() -> int:
+    raw = os.environ.get("VIA_MAC_EGRESS_PORT") or "1080"
+    if not raw.isdigit() or not 0 < int(raw) < 65536:
+        raise SystemExit(f"via-mac-egress: VIA_MAC_EGRESS_PORT={raw!r} is not a port")
+    return int(raw)
+
+
+def service() -> str:
+    """The forwarding mux-service's name when VIA_MAC_EGRESS_SERVICE says it; never guessed from this host's name."""
+    return os.environ.get("VIA_MAC_EGRESS_SERVICE") or "<the service forwarding this port (mux-service list there)>"
+
+
+def forward_state(number: int) -> str:
+    """'up' when 127.0.0.1:<number> answers a SOCKS5 greeting (no authentication), else why not."""
+    try:
+        with socket.create_connection(("127.0.0.1", number), timeout=3) as conn:
+            conn.settimeout(3)
+            conn.sendall(bytes([5, 1, 0]))
+            answer = conn.recv(2)
+    except OSError as error:
+        return f"down ({error.strerror or error})"
+    return "up" if answer == bytes([5, 0]) else "not a SOCKS5 forward"
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if args else 2
+    number = port()
+    state = forward_state(number)
+    if state != "up":
+        print(f"via-mac-egress: the borrowed-egress forward on 127.0.0.1:{number} is {state}. Ask the coordinator "
+              f"to bring it back on its machine (the Mac): `mux-service restart {service()}` if `mux-service "
+              f"list` there still shows it (including stopped or gone), else start the forward again as it was "
+              f"set up on that machine (a reverse SOCKS forward kept by a mux-service there; its setup is "
+              f"machine-local, see docs/orchestration.md, \"Borrowed network egress\").", file=sys.stderr)
+        return UNAVAILABLE
+    if args == ["--check"]:
+        print(f"via-mac-egress: forward up on 127.0.0.1:{number} (mux-service {service()} on the Mac)")
+        return 0
+    proxy = f"socks5h://127.0.0.1:{number}"
+    env = {**os.environ, "HTTPS_PROXY": proxy, "https_proxy": proxy, "ALL_PROXY": proxy, "all_proxy": proxy}
+    try:
+        os.execvpe(args[0], args, env)
+    except OSError as error:
+        print(f"via-mac-egress: cannot run {args[0]}: {error.strerror or error}", file=sys.stderr)
+        return 127
+
+
+if __name__ == "__main__":
+    sys.exit(main())

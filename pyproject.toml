@@ -1,0 +1,50 @@
+# The repository's Python tooling: the test runner (pytest + pytest-xdist) and the lint rules (ruff). Not a package:
+# nothing is built or installed from here; the bootstrap and every script stay standard-library only.
+[project]
+name = "loomatic"
+version = "0"
+description = "Loomatic bootstrap and its validation gate"
+# The test suite's floor: the tests pin behaviour of newer releases (CI: 3.14). The bootstrap itself runs on 3.11+
+# (ruff's target-version below).
+requires-python = ">=3.14"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-xdist==3.8.0",
+    "ruff==0.17.7",
+]
+
+[tool.uv]
+package = false
+# The bootstrap's resolution cutoff (config/bootstrap.toml): every machine resolves the same wheels.
+exclude-newer = "2026-12-01T00:00:00Z"
+# ruff follows its own bootstrap cutoff ([dependencies.ruff]): the day after 0.17.7 reached PyPI.
+exclude-newer-package = { ruff = "2026-12-11T00:00:00Z" }
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["scripts"]
+# The unittest suites, the pytest-style tests and the subprocess shim (scripts/test_script_checks.py) that runs
+# the Node tests and the gate scripts; check_*.py gates stay plain scripts.
+python_files = ["test_*.py"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "-p", "no:legacypath"]
+xfail_strict = true
+
+[tool.ruff]
+# `uv run ruff check` (the dev group pins the bootstrap's ruff, config/bootstrap.toml [dependencies.ruff]). Lint only:
+# no formatter is enforced.
+target-version = "py311"  # the bootstrap's floor (docs/bootstrap.md)
+line-length = 120
+
+[tool.ruff.lint]
+# High-signal only: pyflakes, syntax errors and bugbear. Not B023 (closures over a loop variable: here they are
+# called within the iteration) nor B905 (zip() without strict=: style).
+select = ["F", "E9", "B"]
+ignore = ["B023", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+# Re-export modules: the names they import are their interface.
+"mux/lib/lane_authority.py" = ["F401"]
+"scripts/bootstrap.py" = ["F401"]

@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""`lane` on Rex (mux_lane's Rex backend, mux_rex/lane.py and lane_runner.py) against a fake rex CLI.
+
+The fake rex keeps sessions, windows and blocks in a JSON state file. Its `window new` really starts the
+window's command (the lane runner, which starts the fake agent once the start record is there), with the
+output in a file: `capture` prints it without the program status reports, `program_status` and the event
+stream read the reports (OSC 7501) from it, `process` reads the real process tree. A paste and the keys go
+to a file the fake agent reads. The fake agent reports like the real harnesses do and acts on each prompt:
+
+    work:SECONDS:FILE:LINE   working, then LINE appended to FILE, then done and idle
+    at:EPOCH:FILE:LINE       the same, finishing at the wall-clock time EPOCH
+    both:EPOCH:OTHER:FILE:LINE   LINE appended to FILE at EPOCH, then done and idle once OTHER exists (two lanes
+                             that finish together: neither settles before both results are written)
+    block:TEXT               blocked (kind=permission, the dialog text), until the next prompt
+    error:TEXT               working, then error with TEXT (Pi's provider error)
+    exit                     the harness exits (the runner clears its status and execs a shell)
+    anything else            working, then idle
+
+FAKE_AGENT_MODE selects its startup: `idle` (Claude: reports idle), `silent` (a harness that reports nothing at startup),
+`trust` (Claude's workspace-trust dialog first, reported as blocked "trust this folder" as Claude Code does),
+`agy-trust` (agy: its trust dialog unless --settings or settings.json in HOME trusts the cwd, saving the answer
+there as agy does; FAKE_AGY_IGNORE_SETTINGS ignores --settings), `agy-signin` (agy 1.5.25's start: blocked
+kind=auth "Sign in required" under its "Signing in..." spinner for FAKE_AGY_SIGNIN_S, then as agy-trust),
+`agy-signed-out` (the same report, then a sign-in screen and no new report), `codex-folder` (Codex 0.174's folder-trust dialog
+unless `-c projects={...}` or $CODEX_HOME/config.toml trusts the cwd or its main checkout, saving the answer for the
+main checkout as Codex does; FAKE_CODEX_IGNORE_OVERRIDE ignores -c), `codex-trust` (an older Codex trust dialog,
+never answered), `scrolled` (silent, with a Codex dialog heading
+long scrolled off the screen), `crash` (exits at once), `deaf` (reports idle, then never reads its input).
+
+The fake rex's event stream can hang without a line (FAKE_REX_EVENTS_HANG) or end after some seconds
+(FAKE_REX_EVENTS_DIE_AFTER). A fake herdr (pane list, agent get, pane close over a JSON state file) stands
+for the other multiplexer, for lanes driven across backends by their records.
+A lane on a Rex host (`lane start --machine box2`): the fake rex keeps a second state file for the host
+`box2` (`-S box2`, or any rex run there through the fake ssh), whose terminals run with the host's own
+XDG_STATE_HOME; `-S` anything else, or FAKE_REX_HOST_DOWN, is rex's exit 4. The fake ssh and zsh run
+`herdr-lane remote` here as the host (its state directory, FAKE_ON_PEER), as scripts/test_herdr_lane_machines.py
+does for a Herdr machine, and can be down (FAKE_SSH_DOWN, exit 255).
+The fakes are scripts/fake_mux_fixtures.py's. This file holds the base (LaneRexTestCase) and the start tests; the
+other test_lane_rex_*.py files hold the rest (dialogs, wait, status, close, remote, send, lock, notice,
+stream, runner). No live Rex, Herdr or agent is touched.
+"""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import unittest
+from collections.abc import Iterator
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_rex_hygiene as hygiene  # noqa: E402
+from gate_python import system_path  # noqa: E402
+from fake_mux_fixtures import FAKE_AGENT, FAKE_HERDR_JSON, FAKE_REX, FAKE_SHELL, write_fakes  # noqa: E402
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LANE = ROOT / "mux/bin/lane"
+HERDR_LANE = ROOT / "herdr/bin/herdr-lane"
+RUNNER = ROOT / "mux/lib/mux_rex/lane_runner.py"
+SESSION = "session:01-test"
+CALLER = "block:00-caller"
+HERDR_COORDINATOR = "w1:p1"
+
+
+class LaneRexTestCase(unittest.TestCase):
+    """The fakes and helpers; the tests are LaneRexTest below and the classes of test_lane_rex_*.py."""
+
+    def setUp(self) -> None:
+        self.tmp = hygiene.mkdtemp("lane rex ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(self.kill_spawned)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        write_fakes(self.bin, {"rex": FAKE_REX, "claude": FAKE_AGENT, "codex": FAKE_AGENT, "pi": FAKE_AGENT,
+                               "agy": FAKE_AGENT, "ksh": FAKE_SHELL})
+        # The start's load check reads herdr-heavy's report (in-process since mux_heavy): a fixed one keeps the
+        # tests off this machine's real load and slots, so a busy gate machine does not refuse their starts.
+        self.heavy = self.tmp / "heavy-status.py"
+        self.heavy.write_text("import json\nprint(json.dumps({'load': [0.1], 'cores': 8, 'lane_budget': 6, "
+                              "'slots': [], 'max': 2}))\n")
+        self.herdr_bin = self.tmp / "herdr-bin"  # on PATH only where a test runs Herdr beside Rex
+        write_fakes(self.herdr_bin, {"herdr": FAKE_HERDR_JSON})
+        self.herdr_state = self.tmp / "herdr-state.json"
+        self.herdr_log = self.tmp / "herdr-calls.jsonl"
+        self.state_home = self.tmp / "state"
+        self.lanes = self.state_home / "herdr-lane"
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.cwd = self.tmp / "project"
+        self.cwd.mkdir()
+        self.state = self.tmp / "rex-state.json"
+        self.log = self.tmp / "rex-calls.jsonl"
+        self.log.touch()
+        self.state.write_text(json.dumps({
+            "session": SESSION, "serial": 0, "windows": [], "pids": [], "dir": str(self.tmp), "log": str(self.log),
+            "blocks": {CALLER: {"window_id": "window:00", "session": SESSION, "label": "coordinator"}}}))
+
+    def kill_spawned(self) -> None:
+        """The windows' process groups, and the harnesses' own groups (the runner runs each in its own)."""
+        pids = list(json.loads(self.state.read_text()).get("pids", []))
+        harnesses = self.tmp / "harness.pids"
+        if harnesses.exists():
+            pids += [int(line) for line in harnesses.read_text().split()]
+        for pid in pids:
+            hygiene.kill(pid, group=True)
+        hygiene.kill_registered(hygiene.registry(), self.tmp)
+
+    def env(self, **extra: str) -> dict[str, str]:
+        env = {"PATH": system_path(self.bin), "HOME": str(self.home), "XDG_STATE_HOME": str(self.state_home),
+               "FAKE_REX_STATE": str(self.state), "REX_BLOCK": CALLER, "LANE_REX": str(self.bin / "rex"),
+               "SHELL": str(self.bin / "ksh"), "CLAUDE_CODE_SESSION_ID": "coordinator-session",
+               "HERDR_LANE_REX_QUIET_READY_S": "0.5", "HERDR_LANE_REX_PASTE_SETTLE_S": "0.05",
+               "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "HERDR_HEAVY_BIN": str(self.heavy), **hygiene.env()}
+        return {**env, **extra}
+
+    def lane(self, *args: str, tool: Path = LANE, timeout: float = 90, **env: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(tool), *args], env=self.env(**env), text=True,
+                              capture_output=True, timeout=timeout, check=False)
+
+    def wait_until(self, predicate, timeout: float = 10.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if predicate():
+                return True
+            time.sleep(0.02)
+        return predicate()
+
+    def rex_state(self) -> dict:
+        # Safe unlocked: the fake replaces its state file atomically.
+        return json.loads(self.state.read_text())
+
+    @contextlib.contextmanager
+    def edit_state(self, path: Path | None = None) -> Iterator[dict]:
+        """Change a fake rex state file (the local one by default) under the fake's lock and replace it
+        atomically, as the fake does: a lane's processes may be calling the fake at the same time."""
+        path = path or self.state
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            state = json.loads(path.read_text())
+            yield state
+            scratch = path.with_name(path.name + ".tmp")
+            scratch.write_text(json.dumps(state))
+            os.replace(scratch, path)
+
+    def with_herdr(self, coordinator_alive: bool = True, lanes: tuple[str, ...] = ()) -> dict[str, str]:
+        """A running Herdr beside Rex: its coordinator pane (when alive) and an idle agent per lane name;
+        the env that puts it on PATH."""
+        panes = [{"pane_id": HERDR_COORDINATOR, "label": "coordinator", "workspace_id": "w1", "tab_id": "w1:t1",
+                  "agent_session": {"value": "herdr-coordinator-session"}}] if coordinator_alive else []
+        agents = []
+        for number, name in enumerate(lanes, 2):
+            pane = f"w1:p{number}"
+            panes.append({"pane_id": pane, "label": name, "workspace_id": "w1", "tab_id": f"w1:t{number}"})
+            agents.append({"pane_id": pane, "name": name, "agent_status": "idle"})
+        self.herdr_state.write_text(json.dumps({"panes": panes, "agents": agents, "log": str(self.herdr_log)}))
+        return {"PATH": system_path(self.herdr_bin, self.bin), "FAKE_HERDR_STATE": str(self.herdr_state)}
+
+    def herdr_lane_record(self, name: str, pane: str, coordinator: str = HERDR_COORDINATOR) -> dict:
+        """A Herdr lane's start record (no backend: every record before Rex), as `herdr-lane start` writes it."""
+        self.lanes.mkdir(parents=True, exist_ok=True)
+        record = {"pane_id": pane, "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude", "cwd": str(self.cwd),
+                  "coordinator": coordinator, "coordinator_workspace": "w1", "allow": [], "started": time.time(),
+                  "generation": f"gen-{name}"}
+        (self.lanes / f"{name}.lane").write_text(json.dumps(record))
+        return record
+
+    def add_block(self, block: str, label: str = "other") -> None:
+        """Another live block of the session (another coordinator's)."""
+        with self.edit_state() as state:
+            state["blocks"][block] = {"window_id": "window:77", "session": SESSION, "label": label}
+
+    def calls(self) -> list[list[str]]:
+        return [[w for w in json.loads(line) if w != "--autostart=false"]
+                for line in self.log.read_text().splitlines()]
+
+    def record(self, name: str) -> dict:
+        return json.loads((self.lanes / f"{name}.lane").read_text())
+
+    def start(self, name: str, kind: str = "claude", mode: str = "idle", **env: str) -> dict:
+        done = self.lane("start", name, "--kind", kind, "--cwd", str(self.cwd), "--allow", "merge",
+                         FAKE_AGENT_MODE=mode, **env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence(name))
+        return self.record(name)
+
+    def start_evidence(self, name: str) -> str:
+        """What a failed start leaves behind (its block is closed by then): the newest block's whole screen,
+        with the harness's own output and the runner's exit line, and the lane log."""
+        serial = self.rex_state()["serial"]
+        screen = self.tmp / f"block:{serial:02d}.out"
+        log = self.lanes / f"{name}.log"
+        parts = [f"\n--- block:{serial:02d} screen ---\n" + (screen.read_text(errors="replace") if screen.exists()
+                                                               else "(none)")]
+        parts.append("\n--- lane log ---\n" + (log.read_text() if log.exists() else "(none)"))
+        return "".join(parts)
+
+    def agent_env(self, block: str) -> dict:
+        path = self.tmp / f"{block}.env"
+        deadline = time.monotonic() + 10
+        while not path.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return json.loads(path.read_text())
+
+    def screen(self, block: str) -> str:
+        return (self.tmp / f"{block}.out").read_text(errors="replace")
+
+
+LaneRexBase = LaneRexTestCase  # its former name, which test_lane_suspend.py imports
+
+
+class LaneRexTest(LaneRexTestCase):
+    """start on Rex: the record, the runner, the exec-time guard, readiness and refusals (dialogs, send/wait/watch, status and close: test_lane_rex_*.py)."""
+    def test_every_harness_kind_runs_with_the_exec_time_guard(self) -> None:
+        """The runner puts the lane's shims first on PATH and adds its pre-push hook to git's configuration
+        before it runs the harness, for every kind; a GIT_CONFIG_COUNT already there is kept."""
+        shims = str(ROOT / "mux/lib/mux_lane/shims")
+        for kind, mode in (("claude", "idle"), ("codex", "idle"), ("pi", "idle"), ("agy", "idle")):
+            with self.subTest(kind=kind):
+                done = self.lane("start", f"guard-{kind}", "--kind", kind, "--cwd", str(self.cwd), "--share-cwd",
+                                 FAKE_AGENT_MODE=mode)  # Pi without --model: its login is not checked
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                seen = self.agent_env(self.record(f"guard-{kind}")["pane_id"])
+                self.assertEqual((seen["LOOMATIC_LANE_SHIMS"], seen["former_lane_keys"]), (shims, []))
+                self.assertEqual(seen["PATH"].split(os.pathsep)[0], shims)
+                self.assertEqual(seen["PATH"].split(os.pathsep).count(shims), 1)
+                config = seen["git_config"]
+                pairs = {(config[f"GIT_CONFIG_KEY_{n}"], config[f"GIT_CONFIG_VALUE_{n}"].split(" ")[-1])
+                         for n in range(int(config["GIT_CONFIG_COUNT"]))}
+                self.assertEqual(pairs, {("hook.loomatic-lane-guard.event", "pre-push"),
+                                         ("hook.loomatic-lane-guard.command", "pre-push"),
+                                         ("hook.loomatic-lane-guard.enabled", "true")})
+
+    def test_start_records_a_rex_lane_and_holds_the_harness_until_its_record(self) -> None:
+        done = self.lane("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd), "--allow", "merge",
+                         FAKE_AGENT_MODE="idle")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("started lane-a", done.stdout)
+        self.assertNotIn("the lane guard is not running on Rex", done.stdout)  # guard off, no nag
+        self.assertIn("lane brief lane-a", done.stdout)
+        record = self.record("lane-a")
+        self.assertEqual(record["backend"], "rex")
+        self.assertEqual(record["workspace_id"], SESSION)
+        # The exec-time guard's route: the rex this coordinator ran and the endpoint its server answered on.
+        self.assertEqual(record["multiplexer"], {"program": str(self.bin / "rex"), "server": "unix:///fake/rex/server.sock"})
+        self.assertEqual(record["coordinator"], CALLER)
+        block = record["pane_id"]
+        self.assertTrue(block.startswith("block:"))
+        state = self.rex_state()
+        self.assertEqual(state["blocks"][block]["label"], "lane-a")
+        self.assertEqual([w["label"] for w in state["windows"]], ["lane-a"])
+        seen = self.agent_env(block)
+        self.assertEqual((seen["LOOMATIC_LANE"], seen["LOOMATIC_LANE_ALLOW"]), ("lane-a", "merge"))
+        self.assertEqual(seen["LOOMATIC_LANE_GENERATION"], record["generation"])
+        self.assertEqual(seen["former_lane_keys"], [])  # the former names are written no more
+        self.assertEqual(seen["ENABLE_CLAUDEAI_MCP_SERVERS"], "false")  # the lean Claude lane defaults
+        self.assertTrue(seen["record_before_start"], "the runner starts the harness only once the record exists")
+        self.assertEqual(seen["argv"], ["--permission-mode", "bypassPermissions", "--no-chrome"])
+        new = next(call for call in self.calls() if call[:2] == ["window", "new"])
+        self.assertIn("--focus=false", new)
+        self.assertIn("--interactive", new)
+        self.assertEqual(new[new.index("-s") + 1], SESSION)
+
+    def test_the_runner_starts_nothing_without_its_record(self) -> None:
+        marker = self.tmp / "ran"
+        done = subprocess.run([sys.executable, str(RUNNER), "lane-z", "--generation", "abc", "--", "touch",
+                               str(marker)], env=self.env(LANE_START_READY_S="0.3", REX_BLOCK="block:99"),
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("no start record of this lane", done.stderr)
+        self.assertFalse(marker.exists())
+        # Another generation of that name (a replaced lane) is not this one either.
+        self.lanes.mkdir(parents=True)
+        (self.lanes / "lane-z.lane").write_text(json.dumps({"generation": "other", "pane_id": "block:99"}))
+        done = subprocess.run([sys.executable, str(RUNNER), "lane-z", "--generation", "abc", "--", "touch",
+                               str(marker)], env=self.env(LANE_START_READY_S="0.3", REX_BLOCK="block:99"),
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 1)
+        self.assertFalse(marker.exists())
+        # This generation, recorded for another block: a runner in the wrong block starts nothing either.
+        (self.lanes / "lane-z.lane").write_text(json.dumps({"generation": "abc", "pane_id": "block:99"}))
+        done = subprocess.run([sys.executable, str(RUNNER), "lane-z", "--generation", "abc", "--", "touch",
+                               str(marker)], env=self.env(LANE_START_READY_S="0.3", REX_BLOCK="block:98"),
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_status_shows_the_recorded_branch_with_no_extra_rex_call(self) -> None:
+        # The branch a --wt-branch start recorded, read from the record, never asked of Rex.
+        self.start("lane-b")
+        before = len(self.calls())
+        [plain] = json.loads(self.lane("status", "--json").stdout)
+        plain_calls = self.calls()[before:]
+        self.assertIsNone(plain["branch"])
+        self.assertNotIn("  branch:", self.lane("status").stdout)
+        record = self.lanes / "lane-b.lane"
+        record.write_text(json.dumps({**self.record("lane-b"), "branch": "feat/b"}))
+        before = len(self.calls())
+        [row] = json.loads(self.lane("status", "--json").stdout)
+        self.assertEqual(row["branch"], "feat/b")
+        self.assertEqual(self.calls()[before:], plain_calls, "no new Rex call for the branch")
+        self.assertIn("  branch: feat/b", self.lane("status").stdout)
+
+    def test_a_harness_that_reports_nothing_is_ready_once_its_screen_is_still(self) -> None:
+        self.start("lane-s", kind="codex", mode="silent")
+        self.assertIn("Ask Codex", self.screen(self.record("lane-s")["pane_id"]))
+
+    def test_a_harness_that_exits_at_startup_fails_the_start_at_once(self) -> None:
+        began = time.monotonic()
+        done = self.lane("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd), FAKE_AGENT_MODE="crash",
+                         timeout=60)
+        self.assertLess(time.monotonic() - began, 30, "not the 105 s readiness timeout")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("its claude exited at startup", done.stderr, done.stdout)
+
+    def test_a_slow_login_shell_before_the_runner_is_no_startup_exit(self) -> None:
+        # Observed 2026-12-05: Rex's --interactive zsh read ~/.zshrc for over a second before it exec'd the
+        # runner, and that shell in front was taken for the runner's shell after its harness exited.
+        done = self.lane("start", "lane-z", "--kind", "claude", "--cwd", str(self.cwd), FAKE_REX_SHELL_STARTUP_S="2.5",
+                         timeout=90)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.record("lane-z")["kind"], "claude")
+        began = time.monotonic()
+        done = self.lane("start", "lane-c", "--kind", "claude", "--cwd", str(self.cwd), FAKE_AGENT_MODE="crash",
+                         FAKE_REX_SHELL_STARTUP_S="2.5", timeout=90)
+        self.assertLess(time.monotonic() - began, 40, "a crash after a slow shell still fails at once")
+        self.assertIn("its claude exited at startup", done.stderr, done.stdout)
+
+    def test_an_old_dialog_scrolled_off_the_screen_does_not_block(self) -> None:
+        # Only the screen counts for a startup dialog, not the scrollback above it.
+        self.start("lane-o", kind="codex", mode="scrolled")
+        rows = json.loads(self.lane("status", "--json").stdout)
+        self.assertNotEqual(rows[0]["state"], "blocked")
+
+    def test_a_failed_block_rename_closes_the_block_it_created(self) -> None:
+        # As on Herdr (test_herdr_lane_start): a window this start created is closed again when its rename fails.
+        wrapper = self.bin / "rex-renames-fail"
+        wrapper.write_text(f'#!/bin/sh\ncase "$*" in *"block rename"*) echo "rename refused" >&2; exit 1 ;; esac\n'
+                           f'exec "{self.bin / "rex"}" "$@"\n')
+        wrapper.chmod(0o755)
+        done = self.lane("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd), LANE_REX=str(wrapper))
+        self.assertNotEqual(done.returncode, 0)
+        created = [call for call in self.calls() if call[:2] == ["window", "new"]]
+        self.assertEqual(len(created), 1)
+        closes = [call for call in self.calls() if call[:2] == ["block", "close"]]
+        self.assertEqual(len(closes), 1, self.calls())
+        self.assertEqual(set(self.rex_state()["blocks"]), {CALLER})
+        self.assertFalse((self.lanes / "lane-n.lane").exists())
+
+    def test_a_failed_screen_read_is_unreadable(self) -> None:
+        # As on Herdr (test_herdr_lane_start): a failed capture is no screen, never searched for the model.
+        wrapper = self.bin / "rex-capture-fails"
+        wrapper.write_text('#!/bin/sh\ncase "$*" in *capture*) echo \'{"error":"no block high on Opus"}\'; exit 1 ;; '
+                           f'esac\nexec "{self.bin / "rex"}" "$@"\n')
+        wrapper.chmod(0o755)
+        done = self.lane("start", "lane-u", "--kind", "claude", "--cwd", str(self.cwd), LANE_REX=str(wrapper))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("model: screen not readable", done.stdout)
+
+    def test_a_role_and_a_wt_branch_start_on_rex(self) -> None:
+        # Shared code (routing, checkouts) covered on Herdr by test_herdr_lane_start and _coordination: the same
+        # route and worktree on Rex.
+        from test_herdr_lane_coordination import FAKE_WT
+        config = self.tmp / "config"
+        (config / "mux").mkdir(parents=True)
+        (config / "mux/routing.toml").write_text('[roles.writer]\nkind = "claude"\nmodel = "claude-opus-5-5"\n'
+                                                 'effort = "high"\n')
+        done = self.lane("start", "lane-w", "--role", "writer", "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle",
+                         XDG_CONFIG_HOME=str(config))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence("lane-w"))
+        self.assertIn("role writer: claude / claude-opus-5-5 / high", done.stdout)
+        record = self.record("lane-w")
+        self.assertEqual((record["kind"], record["model"], record["effort"], record["role"]),
+                         ("claude", "claude-opus-5-5", "high", "writer"))
+        self.assertEqual(self.agent_env(record["pane_id"])["argv"][-4:], ["--model", "claude-opus-5-5",
+                                                                          "--effort", "high"])
+        (self.bin / "wt").write_text(FAKE_WT)
+        (self.bin / "wt").chmod(0o755)
+        repo = self.tmp / "repo"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        wt = {"FAKE_WT_DIR": str(self.tmp), "FAKE_LOG": str(self.tmp / "wt.log")}
+        first = self.lane("start", "lane-t", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
+                          FAKE_AGENT_MODE="idle", **wt)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr + self.start_evidence("lane-t"))
+        tree = self.tmp / "wt-feat-x"
+        self.assertIn(f"worktree: created feat/x at {tree}", first.stdout)
+        self.assertEqual((self.record("lane-t")["cwd"], self.record("lane-t")["branch"]), (str(tree), "feat/x"))
+        second = self.lane("start", "lane-t2", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x", **wt)
+        self.assertNotEqual(second.returncode, 0)
+        self.assertIn(f"lane lane-t already works in {tree}: one writer per worktree", second.stderr)
+        self.assertFalse((self.lanes / "lane-t2.lane").exists())
+
+    def test_option_help_names_each_launchers_own_multiplexer(self) -> None:
+        # `lane` on Rex never describes --machine as a Herdr machine, nor a lane as a Herdr agent.
+        rex = " ".join(self.lane("start", "--help").stdout.split())
+        self.assertIn("--machine MACHINE a Rex host (rex hosts)", rex)
+        self.assertNotIn("Herdr machine", rex)
+        herdr = " ".join(self.lane("start", "--help", tool=HERDR_LANE).stdout.split())
+        self.assertIn("--machine MACHINE a saved Herdr machine (herdr machine list)", herdr)
+        for command in ("send", "wait"):
+            shown = " ".join(self.lane(command, "--help").stdout.split())
+            self.assertIn("lane lane name (or pane ID)", shown)
+            self.assertNotIn("Herdr agent", shown)
+        self.assertNotIn("default: Herdr's", " ".join(self.lane("read", "--help").stdout.split()))
+
+    def test_lane_guard_is_retired_and_names_how_to_stop_a_leftover(self) -> None:
+        # The Rex lane guard supervisor is removed (#141): `lane guard` says so and touches neither Rex nor a record.
+        for extra in ((), ("--status",)):
+            done = self.lane("guard", *extra)
+            self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+            self.assertIn("`lane guard` is retired", done.stderr)
+            self.assertIn("mux-service stop lane-guard", done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.state_home / "lane-guard").exists())
+
+    def test_start_refusals_on_rex(self) -> None:
+        done = self.lane("start", "lane-m", "--kind", "claude", "--cwd", str(self.cwd), "--machine", "far")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("no Rex host 'far' (rex hosts)", done.stderr)  # --machine names a Rex host (RemoteLaneRexTest)
+        missing = self.tmp / "missing"
+        done = self.lane("start", "lane-d", "--kind", "claude", "--cwd", str(missing))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(str(missing), done.stderr)
+        file = self.tmp / "a-file"
+        file.write_text("")
+        done = self.lane("start", "lane-f", "--kind", "claude", "--cwd", str(file))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("not a directory", done.stderr)
+        self.assertFalse(any(call[:2] == ["window", "new"] for call in self.calls()), "no window for a refused start")
+
+
+def setUpModule() -> None:
+    hygiene.install()
+
+
+def tearDownModule() -> None:
+    hygiene.finish()
+
+
+if __name__ == "__main__":
+    unittest.main()

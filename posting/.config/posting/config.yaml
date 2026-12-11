@@ -1,0 +1,9 @@
+# Managed by loomatic bootstrap (posting component, docs/posting.md): edit the repository copy.
+# Dracula, as in Herdr and Rex (Textual's built-in dracula; ctrl+p > "theme" previews others).
+theme: dracula
+# Variables come only from the --env files, never from the shell environment (Posting's default, kept explicit):
+# a secret exported in the shell cannot leak into a request by a matching $NAME.
+use_host_environment: false
+url_bar:
+  # The URL bar preview masks values of variables whose names look secret (token, key, password...).
+  hide_secrets_in_value_preview: true

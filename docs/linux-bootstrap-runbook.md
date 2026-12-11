@@ -1,0 +1,223 @@
+# Linux bootstrap runbook
+
+[`scripts/bootstrap.py`](../scripts/bootstrap.py) is the reproducible path for a
+fresh Linux machine. Linux is the secondary tier: Linux-only issues are fixed when
+they are observed, and CI runs the hermetic gate on Linux too (its failures do not
+fail the run yet). Run the workstation gate on the Linux machine itself after a
+change made there.
+
+## What the script does
+
+1. Installs the dependency set through apt, dnf, pacman or yay, then probes every
+   version again: Neovim `0.12+`, tree-sitter CLI `0.26.1+`, a C compiler, `make`,
+   archive and search tools, the shell and Git toolchain, language servers,
+   `herdr`, `gh`, `lazygit`, the `agent-shell` tools, `ruff` and the pinned `rex`
+   server binary ([Rex server](#rex-server-linux-only)).
+2. Installs `antigen` to `~/.antigen/antigen.zsh` and `nvm` to `~/.nvm` with the
+   official pinned `install.sh` and `PROFILE=/dev/null`, so repo-managed shell
+   files stay authoritative.
+3. Syncs the default components as real files: `zsh`, `nvim`, `git`, `ssh`, `herdr`, `mux`, the AI harnesses
+   (`codex`, `pi`, `claude`, `antigravity`) and their shared pieces (`orchestration`,
+   `engram-memory`, `worktrunk`); `rex` syncs no file on Linux and runs
+   `rex skill setup` once the `rex` binary is there. Old repo-backed directory symlinks inside managed targets are
+   expanded first; generated zsh caches such as `~/.zcompdump` are cleared.
+   The former Ghostty config and tmux profile are retired
+   ([Retired: Ghostty and the tmux profile](bootstrap.md#retired-ghostty-and-the-tmux-profile)).
+4. Seeds `~/.gitconfig.local` from an old unmanaged `~/.gitconfig` when needed,
+   and creates `~/.config/zsh/secrets.zsh`, `~/.gitconfig.local` and
+   `~/.ssh/config.local` from examples when missing.
+
+Fallbacks when packages are missing or too old:
+
+- Neovim older than `0.12`: the immutable official `v0.12.6` archive for x86_64 or
+  arm64, SHA-256 verified, linked from `~/.local/bin/nvim`. The distro package is
+  kept; an existing conflicting `~/.local/bin/nvim` must be moved manually.
+- herdr, Claude Code (glibc), Codex (musl `codex-package`), agy and Worktrunk are
+  not fallbacks: they always come from their pinned official x86_64/ARM64
+  artifacts, and Pi from its pinned npm package under `~/.local`, as on macOS
+  ([Pinned harnesses](#pinned-harnesses)). Other architectures and libcs are not
+  covered.
+- `gh`: its pinned, SHA-256-verified release installed to `~/.local/bin/gh`.
+- Global npm packages (language servers, Playwright CLI) with a system npm
+  whose global prefix is root-owned (`/usr` on Arch and Manjaro): installed with
+  `npm install -g --prefix ~/.local`, binaries in `~/.local/bin`. Pi always
+  installs there, whatever npm's prefix. Do not set
+  `prefix` in `~/.npmrc` instead: nvm refuses to run with it and offers
+  `nvm use --delete-prefix` at every interactive shell. Remove an earlier one
+  with `npm config delete prefix`.
+- Old npm copies of a harness under nvm (`~/.nvm/versions/node/*/bin/codex`)
+  shadow the managed one whenever that Node is active (nvm puts its `bin`
+  first): remove them with that Node's npm, for example
+  `~/.nvm/versions/node/<v>/bin/npm uninstall -g --prefix ~/.nvm/versions/node/<v> @openai/codex`.
+
+## Pinned harnesses
+
+The AI harnesses, herdr and Worktrunk are exact pins from their official x86_64/ARM64 artifacts
+(Pi: its npm package), the same as on macOS; distro or AUR packages stay installed and shadowed. Versions, the managed paths
+and the self-updater settings: [pinned harnesses](bootstrap.md#pinned-harnesses).
+
+## Rex server (Linux only)
+
+Linux pins `rex` 1.0.1, the same version as the macOS Rex.app pin, so the machine can be a
+Rex host for lanes (`lane start --machine HOST`, [mux](mux.md)): the official
+glibc tarball of that release, addressed by its commit (`release_commit`), SHA-256
+verified, unpacked under `~/.local/share/rex/1.0.1` and linked from
+`~/.local/bin/rex`. macOS has no installer for it: there `~/.local/bin/rex` is the
+`rex` component's shim (a darwin-only sync root), so the two never write the same
+path. The `rex` component is a Linux default too: it syncs no file there, and
+after the binary is installed runs `rex skill setup` for Claude Code, Codex and
+Pi, as on macOS ([Rex](rex.md)). The bootstrap never writes, enables or restarts the systemd units: set up the
+server once from the machine that runs Rex.app with `rex server install --label HOST ssh://USER@HOST`
+(no sudo; it writes `~/.config/systemd/user/rex.service` and `rex.socket`, whose
+`ExecStart` is `~/.local/bin/rex`, and turns lingering on). The copy it installs
+in `~/.local/bin` is replaced by the pinned link (and kept in the backup). A
+running server keeps its version until it restarts; `systemctl --user restart
+rex.service` ends its sessions, so it stays the user's call. The machine report
+warns when a macOS Rex.app, or a Linux host's running server, is not at the pin,
+and when a Rex host has no rex, a server that does not answer, or an API revision
+outside the range the reporting machine's rex speaks;
+`bootstrap.py pins` reads Rex's release index. Moving the pin: the version, the
+release commit and both SHA-256 from `https://blob.superlogical.com/api/releases/rex/stable`.
+
+## sshd ClientAlive on a Linux machine
+
+A Linux machine's SSH server typically uses `/etc/ssh/sshd_config`, which includes
+`/etc/ssh/sshd_config.d/*.conf`. To drop idle SSH sessions after the client
+stops responding, the owner can install this drop-in with sudo:
+
+```sh
+sudo tee /etc/ssh/sshd_config.d/50-clientalive.conf >/dev/null <<'EOF'
+ClientAliveInterval 60
+ClientAliveCountMax 3
+EOF
+sudo sshd -t
+sudo systemctl reload sshd
+sudo sshd -T | grep -i clientalive
+```
+
+The verification should show `clientaliveinterval 60` and
+`clientalivecountmax 3`. To roll back, remove the drop-in, validate and reload
+the same unit:
+
+```sh
+sudo rm /etc/ssh/sshd_config.d/50-clientalive.conf
+sudo sshd -t
+sudo systemctl reload sshd
+```
+
+The machine report checks saved Linux machines using files readable by the
+connecting user. It warns when no `ClientAliveInterval` directive is visible;
+when sshd configuration files cannot be read, it prints a note instead of
+assuming the setting is absent.
+
+## Kubernetes on Azure (opt-in)
+
+The `kubernetes-azure` component installs the AKS toolchain from its official linux-amd64/arm64
+artifacts at the same pins as macOS, with no pacman, AUR, apt or sudo; distro packages stay installed
+and shadowed. Pins, install and check commands:
+[Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
+
+## Fresh machine
+
+```sh
+cd ~/Sources/loomatic
+python3 ./scripts/bootstrap.py
+```
+
+On a headless host, skip GUI-oriented components:
+
+```sh
+LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 scripts/bootstrap.py install --yes
+```
+
+With the toolchain already installed, skip package-manager steps (including the
+`gh` fallback) with either form:
+
+```sh
+python3 scripts/bootstrap.py install --yes --skip-dependency-install
+SKIP_PACKAGE_INSTALL=1 python3 scripts/bootstrap.py install --yes
+```
+
+## Running lanes on this machine from another one
+
+To run delegated lanes on this machine from a coordinator elsewhere, save it on
+the coordinator's machine (a user step): as a Rex host with `rex server install
+--label <label> ssh://<user>@<host>` ([Rex server](#rex-server-linux-only)), as a
+Herdr machine with `herdr machine add <user>@<host> --label <label>` (it
+authenticates and prepares this machine's Herdr server), or both. Keep
+passwordless SSH from there, mask the suspend targets on a laptop
+(`sudo systemctl mask sleep.target suspend.target hibernate.target
+hybrid-sleep.target suspend-then-hibernate.target`) and set this machine's
+heavy-command slots (`LANE_HEAVY_MAX`, or `HERDR_HEAVY_MAX`) in
+`~/.config/zsh/secrets.zsh` if the default does not fit.
+See [Lanes on other machines](orchestration.md#lanes-on-other-machines).
+
+## Neovim only
+
+```sh
+python3 scripts/bootstrap.py deps install --dependencies nvim --yes
+python3 scripts/bootstrap.py install --yes --components nvim --dependencies none
+python3 scripts/bootstrap.py doctor --components nvim --dependencies nvim
+python3 scripts/setup_nvim.py
+```
+
+`setup_nvim.py` runs Lazy sync, missing Mason tools, Treesitter parsers, health
+and two startup smokes in a temporary HOME/XDG tree. Use `--xdg-root <dir>` to
+keep the evidence and `--live` only after the isolated run passes. See the [Treesitter notes](nvim-treesitter-bootstrap-notes.md).
+
+## Harnesses
+
+Logins stay user-owned (`claude auth login`, `codex login`, Pi's `/login` for
+its default provider plus any provider keys in `~/.config/zsh/secrets.zsh`,
+`agy` for Antigravity). Runbooks: [Pi](pi-harness.md),
+[Claude Code](claude-code.md), [Codex](codex.md), [Antigravity](antigravity.md). For commit signing, your shells
+use plain `ssh-keygen` unless `~/.gitconfig.local` opts into 1Password (the signer
+then finds `/opt/1Password/op-ssh-sign` on Linux); harness and GitHub keys are per
+machine (see [GitHub keys](github-keys.md#more-than-one-machine)).
+
+A headless Linux machine (SSH sessions, a Rex or Herdr server started over
+SSH) needs its own Antigravity sign-in, stored outside the desktop keyring:
+see [Linux: sign in for headless use](antigravity.md#linux-sign-in-for-headless-use).
+
+## After bootstrap
+
+1. Fill in `~/.config/zsh/secrets.zsh` (mode 0600), `~/.gitconfig.local` and
+   `~/.ssh/config.local`.
+2. Set up signing and GitHub keys: [GitHub keys](github-keys.md).
+3. Make `zsh` the login shell and open a new one:
+
+   ```sh
+   chsh -s "$(command -v zsh)"
+   exec zsh
+   ```
+
+   The first interactive shell downloads Antigen bundles and is slower.
+4. Run `agent-memory install` once for the Engram core.
+
+## Validation
+
+```sh
+python3 scripts/check_all.py
+uv run pytest scripts/test_bootstrap_symlink_safety.py   # a focused area
+python3 scripts/check_all.py --changed --runtime-only    # the installed-runtime checks a change calls for
+```
+
+`check_all.py` validates sources and dry-runs bootstrap with a temporary home; it
+installs nothing and uses no logins, MCP servers or inference. The runtime
+checks run offline against what this machine has installed
+([validation](bootstrap.md#validation)).
+
+## Backups
+
+Conflicting files move into one directory per run,
+`~/.local/state/loomatic/backups/<YYYYmmdd-HHMMSS>/`, laid out like the home;
+the 10 most recent runs are kept. Retention, and the older backup directories
+the machine report names for removal by hand, are described in
+[install behavior](bootstrap.md#install-behavior).
+
+## Bootstrap TODO
+
+- Optional `node-lts` dependency layered on `nvm`.
+- Optional `sdkman` support, separate from the base shell path.
+- Optional Rust toolchain through the official `rustup` flow.
+- Optional Elixir support (distro packages, `asdf` or an `sdkman`-adjacent flow).

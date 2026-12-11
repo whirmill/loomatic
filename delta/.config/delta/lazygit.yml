@@ -1,0 +1,16 @@
+# Managed by the opt-in delta component (docs/delta.md); bootstrap replaces this
+# file on every sync. lazygit reads it after your own config.yml: the managed
+# zsh env sets LG_CONFIG_FILE to "<lazygit's config.yml>,<this file>", and later
+# files win key by key (a list such as diffRenderers is replaced whole). Your
+# config.yml is never read or written by bootstrap. Needs lazygit 0.66 or newer
+# (git.diffRenderers).
+git:
+  diffRenderers:
+    # delta when it is on PATH (git config's [delta] section, with the theme
+    # feature matching the terminal); without it, git's own coloured diff
+    # passes through unchanged.
+    - name: delta
+      command: 'if command -v delta >/dev/null 2>&1; then exec delta --{{colorScheme}} --features=theme-{{colorScheme}} --paging=never; fi; exec cat'
+    # Press | to cycle to git's raw diff.
+    - type: rawGit
+      name: git

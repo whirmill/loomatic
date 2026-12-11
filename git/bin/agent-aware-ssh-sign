@@ -1,0 +1,143 @@
+#!/bin/bash
+# Git gpg.ssh.program: sign as the user, with the key of whoever is signing.
+#
+# Commands run by an agent harness (Codex, Claude Code, Pi, Antigravity) sign with that
+# harness's dedicated unattended key, ~/.ssh/id_ed25519_<harness>_github; the
+# user's own shells sign with the user's signer (below). The harness is the
+# nearest ancestor process, not an environment marker: markers such as
+# CODEX_THREAD_ID or CLAUDECODE are inherited and leak into unrelated processes.
+# The walk stops at terminal multiplexers, so a herdr or tmux server started
+# from inside a harness never hands its panes the harness key.
+#
+# Harness keys only sign commits and tags whose committer or tagger is the
+# configured user.name/user.email, ignoring `git -c` and GIT_CONFIG_* overrides.
+#
+# The user's signer, first match wins:
+#   1. OP_SSH_SIGN_PROGRAM, when set (a program path or name);
+#   2. agent-aware-ssh-sign.userProgram in the user's global Git config (~/.gitconfig
+#      and its includes, such as ~/.gitconfig.local; never a repository's config,
+#      `git -c` or GIT_CONFIG_*): "1password" runs 1Password's op-ssh-sign (PATH,
+#      then the macOS or Linux install; missing is an error), any other value is the
+#      program to run;
+#   3. otherwise plain ssh-keygen: a private key file, or a public key ssh-agent holds.
+
+set -eu
+
+is_sign_command=0
+previous=""
+for argument in "$@"; do
+  if [ "${previous}" = "-Y" ] && [ "${argument}" = "sign" ]; then
+    is_sign_command=1
+  fi
+  previous="${argument}"
+done
+
+# Verification and other operations need no private key.
+if [ "${is_sign_command}" -eq 0 ]; then
+  exec ssh-keygen "$@"
+fi
+
+signing_harness() {
+  local pid="${PPID}" depth=0 command name
+  while [ "${pid}" -gt 1 ] && [ "${depth}" -lt 64 ]; do
+    command="$(ps -o command= -p "${pid}" 2>/dev/null)" || return 0
+    name="$(ps -o comm= -p "${pid}" 2>/dev/null)" || return 0
+    name="${name##*/}"
+    case "${name}" in
+      herdr | tmux | tmux:* | screen | zellij | sshd | login) return 0 ;;
+      codex | codex-*) echo codex; return 0 ;;
+      claude) echo claude; return 0 ;;
+      pi) echo pi; return 0 ;;
+      agy | antigravity) echo antigravity; return 0 ;;
+    esac
+    case "${command}" in
+      */@anthropic-ai/claude-code/*) echo claude; return 0 ;;
+      */pi-coding-agent/*) echo pi; return 0 ;;
+    esac
+    pid="$(ps -o ppid= -p "${pid}" 2>/dev/null | tr -d ' ')" || return 0
+    depth=$((depth + 1))
+  done
+}
+
+user_signer() {
+  local configured candidate
+  if [ -n "${OP_SSH_SIGN_PROGRAM:-}" ]; then
+    echo "${OP_SSH_SIGN_PROGRAM}"
+    return 0
+  fi
+  # Only the user's own global configuration: a cloned repository, `git -c` or the
+  # environment must never choose the program that signs as the user.
+  configured="$(
+    unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_DIR
+    cd / && git config --global --includes --type=path --get agent-aware-ssh-sign.userProgram 2>/dev/null
+  )" || configured=""
+  case "${configured}" in
+    "") echo ssh-keygen ;;
+    1password | 1Password)
+      if command -v op-ssh-sign >/dev/null 2>&1; then
+        command -v op-ssh-sign
+        return 0
+      fi
+      for candidate in /Applications/1Password.app/Contents/MacOS/op-ssh-sign /opt/1Password/op-ssh-sign; do
+        if [ -x "${candidate}" ]; then
+          echo "${candidate}"
+          return 0
+        fi
+      done
+      echo "agent-aware-ssh-sign: userProgram = 1password, but op-ssh-sign is not installed" >&2
+      return 2
+      ;;
+    *) echo "${configured}" ;;
+  esac
+}
+
+harness="$(signing_harness)"
+if [ -z "${harness}" ]; then
+  signer="$(user_signer)" || exit 2
+  exec "${signer}" "$@"
+fi
+
+fail() {
+  echo "agent-aware-ssh-sign (${harness}): $*" >&2
+  exit 2
+}
+
+signing_key="${HOME}/.ssh/id_ed25519_${harness}_github"
+[ -f "${signing_key}" ] || fail "signing key not found: ${signing_key}"
+
+# Git appends the buffer to sign as the last argument.
+for payload in "$@"; do :; done
+identity_line="$(sed -n -E -e '/^$/q' -e 's/^(committer|tagger) (.* <[^>]*>).*/\2/p' "${payload}" 2>/dev/null | head -n 1)" || identity_line=""
+if [ -n "${identity_line}" ]; then
+  expected="$(
+    unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM
+    printf '%s <%s>' "$(git config user.name)" "$(git config user.email)"
+  )"
+  [ "${identity_line}" = "${expected}" ] ||
+    fail "refusing to sign as '${identity_line}': configured identity is '${expected}'"
+fi
+
+sign_args=()
+replaced_key=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -f)
+      [ "$#" -ge 2 ] || fail "signing command is missing the value for -f"
+      sign_args+=("-f" "${signing_key}")
+      replaced_key=1
+      shift 2
+      ;;
+    -U)
+      # Git adds -U when user.signingkey names an agent-held public key; the
+      # harness key is a private key file, so the flag must go.
+      shift
+      ;;
+    *)
+      sign_args+=("$1")
+      shift
+      ;;
+  esac
+done
+[ "${replaced_key}" -eq 1 ] || fail "signing command does not name a signing key"
+
+exec ssh-keygen "${sign_args[@]}"

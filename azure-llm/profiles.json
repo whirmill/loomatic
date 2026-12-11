@@ -1,0 +1,58 @@
+{
+  "region": "northeurope",
+  "image": "microsoft-dsvm:ubuntu-hpc:2404:24.04.2026110201",
+  "admin_user": "azureuser",
+  "download_mbps": 2000,
+  "default": "qwen4-heretic-fp8-1m-pro6000",
+  "vm_sizes": {
+    "Standard_NC24ads_A100_v4": {
+      "gpu": "A100 80GB",
+      "gpus": 1,
+      "vcpus": 24,
+      "memory_gb": 220,
+      "cuda_arch": "80",
+      "quota_family": "StandardNCADSA100v4Family"
+    },
+    "Standard_NC24lds_xl_RTXPRO6000BSE_v6": {
+      "gpu": "RTX PRO 6000 BSE 96GB",
+      "gpus": 1,
+      "vcpus": 24,
+      "memory_gb": 72,
+      "cuda_arch": "120",
+      "quota_family": "StandardNCdsRTXPRO6000BSEv6XLFamily"
+    },
+    "Standard_NC36ds_xl_RTXPRO6000BSE_v6": {
+      "gpu": "RTX PRO 6000 BSE 96GB",
+      "gpus": 1,
+      "vcpus": 36,
+      "memory_gb": 132,
+      "cuda_arch": "120",
+      "quota_family": "StandardNCdsRTXPRO6000BSEv6XLFamily"
+    },
+    "Standard_NC72lds_xl_RTXPRO6000BSE_v6": {
+      "gpu": "RTX PRO 6000 BSE 96GB",
+      "gpus": 1,
+      "vcpus": 72,
+      "memory_gb": 132,
+      "cuda_arch": "120",
+      "quota_family": "StandardNCdsRTXPRO6000BSEv6XLFamily"
+    }
+  },
+  "profiles": {
+    "qwen4-heretic-q8-1m-a100": {
+      "description": "1x A100 80 GB (NC24ads A100 v4, 220 GB RAM), llama.cpp: Qwen4 35B-A3B Heretic Q8_0, native 1M, 1 slot; the Vast profile qwen4-heretic-q8-1m-1x80gb. Not offered to every subscription in northeurope",
+      "vast_profile": "qwen4-heretic-q8-1m-1x80gb",
+      "vm_sizes": ["Standard_NC24ads_A100_v4"]
+    },
+    "qwen4-heretic-q8-1m-pro6000": {
+      "description": "1x RTX PRO 6000 96 GB (NC24lds_xl v6, 72 GB RAM), llama.cpp: Qwen4 35B-A3B Heretic Q8_0, native 1M, 1 slot; the Vast profile qwen4-heretic-q8-1m-1x80gb",
+      "vast_profile": "qwen4-heretic-q8-1m-1x80gb",
+      "vm_sizes": ["Standard_NC24lds_xl_RTXPRO6000BSE_v6", "Standard_NC36ds_xl_RTXPRO6000BSE_v6"]
+    },
+    "qwen4-heretic-fp8-1m-pro6000": {
+      "description": "1x RTX PRO 6000 96 GB (NC36ds_xl v6, 132 GB RAM for vLLM's ~70 GB host RSS), vLLM nightly: Qwen4 35B-A3B Heretic FP8, 1M, 8 seq., orchestrator + lane Pi names; the Vast profile qwen4-heretic-fp8-1m-1xpro6000",
+      "vast_profile": "qwen4-heretic-fp8-1m-1xpro6000",
+      "vm_sizes": ["Standard_NC36ds_xl_RTXPRO6000BSE_v6", "Standard_NC72lds_xl_RTXPRO6000BSE_v6"]
+    }
+  }
+}

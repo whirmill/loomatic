@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# safe-run — generic sandbox wrapper. Not Pi-specific.
+#
+#   safe-run [options] -- COMMAND [ARGS...]
+#
+# Defaults: read most of the filesystem, write only where allowed, no network,
+# a private TMPDIR, secret paths under $HOME masked.
+#
+# Writable: the --rw dirs (default $PWD), the run's private directory (exported
+# as TMPDIR, removed afterwards; HOME too with --temp-home), and /tmp:
+#   Linux  /tmp is a private, empty tmpfs.
+#   macOS  /tmp (/private/tmp) is the SHARED system /tmp, writable on purpose:
+#          Seatbelt cannot remap a path, so the choice is shared or not writable,
+#          and tools that hard-code /tmp, herdr-heavy's slot directory
+#          /tmp/herdr-heavy-<uid> included, must keep working.
+# Masked unless --trust-home (no read, no write), each one under $HOME that
+# exists at start, file or directory: .ssh .gnupg Library/Keychains .aws .netrc
+# .config/gh .config/glab-cli .config/zsh/secrets.zsh .kube .azure
+# .docker/config.json .pi/agent/auth.json .codex/auth.json
+# .claude/.credentials.json .claude.json
+#
+# SCOPE: this is a WRITE + NETWORK containment boundary, not a confidentiality
+# boundary. Everything not explicitly denied stays readable. Use it to stop a
+# command from mutating state or reaching the network — not to hide data.
+#
+# Options:
+#   --rw DIR         make DIR writable (repeatable; defaults to $PWD)
+#   --ro-home        keep the real HOME read-only (default)
+#   --temp-home      give the command a fresh writable HOME
+#   --trust-home     do NOT mask secret paths under $HOME
+#   --no-network     deny network (default)
+#   --network        allow network
+#   --dry-run        print the backend command instead of running it
+#
+# Backends: sandbox-exec (macOS/Seatbelt), bwrap (Linux/bubblewrap).
+set -euo pipefail
+
+RW_DIRS=(); NETWORK=0; TEMP_HOME=0; DRY=0; TRUST_HOME=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --rw)         RW_DIRS+=("$2"); shift 2;;
+    --ro-home)    shift;;
+    --temp-home)  TEMP_HOME=1; shift;;
+    --trust-home) TRUST_HOME=1; shift;;
+    --no-network) NETWORK=0; shift;;
+    --network)    NETWORK=1; shift;;
+    --dry-run)    DRY=1; shift;;
+    --)           shift; break;;
+    -h|--help)    sed -n '2,/^# Backends:/p' "$0"; exit 0;;
+    *)            break;;
+  esac
+done
+[ $# -gt 0 ] || { echo "safe-run: no command given" >&2; exit 2; }
+
+[ ${#RW_DIRS[@]} -gt 0 ] || RW_DIRS=("$PWD")
+
+# SBPL is assembled by string interpolation, so a path containing a double quote,
+# backslash or newline could close the string and inject rules — silently WIDENING the
+# sandbox that is supposed to restrict an untrusted command. Refuse such paths rather
+# than trusting them.
+sbpl_path_ok() {
+  # shellcheck disable=SC1003  # '\' is a literal backslash, not an escaped quote
+  case "$1" in
+    *'"'*|*'\'*) return 1 ;;
+  esac
+  case "$1" in
+    *$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  return 0
+}
+require_sbpl_path() {
+  sbpl_path_ok "$1" && return 0
+  echo "safe-run: refusing path unsafe for the sandbox profile: $1" >&2
+  exit 2
+}
+for d in "${RW_DIRS[@]}"; do require_sbpl_path "$d"; done
+
+TMPDIR_BASE="${TMPDIR:-/tmp}"
+TMPDIR_PRIV="$(mktemp -d "${TMPDIR_BASE%/}/saferun.XXXXXX")"
+TMPDIR_REAL="$(cd "$TMPDIR_PRIV" && pwd -P)"
+require_sbpl_path "$TMPDIR_PRIV"
+require_sbpl_path "$TMPDIR_REAL"
+
+# shellcheck disable=SC2329  # called from the EXIT trap
+cleanup() { rm -rf "$TMPDIR_PRIV"; }
+# Preserve the status: an EXIT trap that only cleans up can reset a failure to 0.
+trap 'rc=$?; cleanup; exit $rc' EXIT
+
+# The command's temporary files go to the private directory on both backends.
+ENV_PREFIX=(env "TMPDIR=$TMPDIR_PRIV")
+if [ "$TEMP_HOME" = 1 ]; then
+  mkdir -p "$TMPDIR_PRIV/home"
+  ENV_PREFIX+=("HOME=$TMPDIR_PRIV/home")
+fi
+
+# Canonical path. SBPL compares the filter literally but matches access against the
+# RESOLVED path, so a filter containing any symlink component matches nothing
+# (/tmp is a symlink to /private/tmp on macOS). Filters must be canonicalized.
+canon() {
+  [ -e "$1" ] || return 1
+  ( cd "$(dirname "$1")" 2>/dev/null && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")" )
+}
+
+# Write/network containment does not protect reads, so mask the worst secret
+# paths explicitly. --temp-home does NOT help: absolute paths stay readable.
+# LIMITATION: the deny is per PATH, not per inode. A pre-existing hardlink to a
+# denied file, sitting in a readable location, is still readable through the
+# sandbox. This raises the bar against casual access; it is not a confidentiality
+# boundary and will not stop an adversary who can place hardlinks.
+SECRET_DENIES=()
+if [ "$TRUST_HOME" = 0 ] && [ -n "${HOME:-}" ]; then
+  # Files and directories alike; the stores this repository manages or names included.
+  for rel in .ssh .gnupg Library/Keychains .aws .netrc .config/gh .config/glab-cli \
+             .config/zsh/secrets.zsh .kube .azure .docker/config.json .pi/agent/auth.json \
+             .codex/auth.json .claude/.credentials.json .claude.json; do
+    c="$(canon "$HOME/$rel" 2>/dev/null || true)"
+    if [ -n "$c" ]; then
+      require_sbpl_path "$c"
+      SECRET_DENIES+=("$c")
+    fi
+  done
+fi
+
+os="$(uname -s)"
+
+if [ "$os" = "Darwin" ]; then
+  # Seatbelt profile: deny by default, allow reads/exec, allow writes only in the
+  # listed dirs, the private dir and the shared /tmp (see the header). Network
+  # only when asked.
+  PROF="(version 1)(deny default)"
+  PROF+="(allow file-read*)(allow process-exec*)(allow process-fork)(allow sysctl-read)"
+  PROF+="(allow mach-lookup)(allow ipc-posix-shm*)(allow signal (target self))"
+  PROF+="(allow file-write-data (literal \"/dev/null\")(literal \"/dev/stdout\")(literal \"/dev/stderr\")(literal \"/dev/tty\"))"
+  PROF+="(allow file-write* (subpath \"/private/tmp\")(subpath \"/tmp\")(subpath \"$TMPDIR_PRIV\")(subpath \"$TMPDIR_REAL\")"
+  for d in "${RW_DIRS[@]}"; do
+    PROF+="(subpath \"$d\")"
+    r="$(cd "$d" 2>/dev/null && pwd -P || true)"
+    if [ -n "$r" ] && [ "$r" != "$d" ]; then
+      require_sbpl_path "$r"
+      PROF+="(subpath \"$r\")"
+    fi
+  done
+  PROF+=")"
+  # `deny` wins over the blanket allow above, provided the filter path is canonical.
+  for d in ${SECRET_DENIES[@]+"${SECRET_DENIES[@]}"}; do
+    PROF+="(deny file-read* (subpath \"$d\"))(deny file-write* (subpath \"$d\"))"
+  done
+  [ "$NETWORK" = 1 ] && PROF+="(allow network*)"
+  CMD=(sandbox-exec -p "$PROF" "${ENV_PREFIX[@]}" "$@")
+else
+  # bubblewrap: read-only root, writable listed dirs, private /tmp, optional net.
+  CMD=(bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp
+       --bind "$TMPDIR_PRIV" "$TMPDIR_PRIV"
+       --die-with-parent --new-session)
+  for d in "${RW_DIRS[@]}"; do CMD+=(--bind "$d" "$d"); done
+  # Mask secret paths. NOTE: unverified — no bwrap on the dev machine.
+  for d in ${SECRET_DENIES[@]+"${SECRET_DENIES[@]}"}; do
+    if [ -d "$d" ]; then CMD+=(--tmpfs "$d"); else CMD+=(--ro-bind /dev/null "$d"); fi
+  done
+  [ "$TEMP_HOME" = 1 ] && CMD+=(--bind "$TMPDIR_PRIV/home" "$TMPDIR_PRIV/home")
+  [ "$NETWORK" = 0 ] && CMD+=(--unshare-net)
+  CMD+=("${ENV_PREFIX[@]}" "$@")
+fi
+
+if [ "$DRY" = 1 ]; then printf '%q ' "${CMD[@]}"; printf '\n'; exit 0; fi
+
+# Run in the BACKGROUND and wait, so a signal delivered to THIS process is acted on
+# immediately. Bash defers trap handling while a foreground child runs, so a direct
+# SIGINT used to be swallowed while the command ran on to completion and the wrapper
+# exited 0.
+CHILD=0
+# shellcheck disable=SC2329  # called from the signal traps
+forward_signal() {
+  [ "$CHILD" != 0 ] && kill -TERM "$CHILD" 2>/dev/null
+  return 0
+}
+trap 'forward_signal; exit 130' INT
+trap 'forward_signal; exit 143' TERM
+trap 'forward_signal; exit 129' HUP
+
+set +e
+"${CMD[@]}" &
+CHILD=$!
+wait "$CHILD"
+rc=$?
+set -e
+exit "$rc"

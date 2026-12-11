@@ -1,0 +1,18 @@
+modern-python - third-party notice
+
+This skill (SKILL.md and references/) is an adaptation of the modern-python skill of
+trailofbits/skills by Trail of Bits (https://github.com/trailofbits/skills,
+plugins/modern-python/skills/modern-python at commit
+bb5c353abc393865238f5518a38b687c1f206e40), licensed under the Creative Commons
+Attribution-ShareAlike 4.0 International License
+(https://creativecommons.org/licenses/by-sa/4.0/).
+
+Changes: the dotfiles repository condensed and rewrote SKILL.md around the existing
+project's tooling, kept and edited the migration-checklist, pep723-scripts, pyproject,
+ruff-config, testing and uv-commands references, and dropped the dependabot, prek and
+security-setup references and the templates.
+
+This adaptation is licensed under the same Creative Commons Attribution-ShareAlike 4.0
+International License (https://creativecommons.org/licenses/by-sa/4.0/legalcode), not
+under the licence of the rest of the repository. The material is provided as is,
+without warranties.

@@ -1,0 +1,9 @@
+# Settings the Antigravity baseline (antigravity/.gemini/antigravity-cli/settings.json) once managed and no
+# longer does. Sync removes each from ~/.gemini/antigravity-cli/settings.json only while the installed value
+# is exactly a formerly managed one; a value the user changed, and every other key, stays. When you remove
+# a key from the baseline, list it here with every value it ever had there.
+#
+#   [[keys]]
+#   path = ["someSetting"]   # key path from the top of settings.json
+#   values = [false]         # every value the baseline gave it
+keys = []

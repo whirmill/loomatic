@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""Arrange the panes of one Herdr tab around its main pane, on demand.
+
+The main pane is the focused one (HERDR_ACTIVE_PANE_ID from a Herdr key
+command, else the calling pane) and never moves; the other panes keep their
+current order:
+
+  main-left  main full height on the left, the others in a column on its right,
+             wrapping into more columns when rows would get too short
+  main-top   main full width on top, the others side by side below it
+  grid       every pane in an even grid, main first
+  offload    main alone in its tab, every other pane in its own new tab named
+             after the pane's label (else its terminal title)
+  collect    bring every pane of other tabs of this workspace beside the main
+             pane (the reverse of offload), as main-left around it; without
+             tabs it asks which ones
+  gather     bring every pane of this tab back beside a destination pane in
+             another tab, as main-left around it; without a pane it asks
+             for one
+             (a tab or pane: its full ID, a unique ID suffix or a unique label,
+             as on Rex)
+  menu       pick one of the above (bound to a Herdr popup)
+  review [FILE], ops
+             open a preset's panes (the mux component's mux_layout_presets)
+             in a new tab; none takes the focus
+
+Herdr 0.9.5 cannot reorder panes inside a tab: a same-tab move is a no-op,
+layout.apply recreates panes and pane swap steals focus. The other panes
+therefore pass through a transient holding tab and come back as splits of the
+target tree, which keeps pane IDs, processes and the user's focus.
+"""
+from __future__ import annotations
+
+import sys
+
+# On a Python older than 3.11 (macOS's /usr/bin/python3 is 3.9) run again on the one the Loomatic bootstrap
+# recorded, or stop with one line naming the fix. So this file must keep parsing there (no `match` statement).
+if sys.version_info < (3, 11):
+    import os
+    _RECORDED = os.path.expanduser("~/.local/lib/loomatic/python3")
+    _USABLE = os.path.isfile(_RECORDED) and os.access(_RECORDED, os.X_OK)
+    if _USABLE and "LOOMATIC_PYTHON_REEXEC" not in os.environ:
+        os.environ["LOOMATIC_PYTHON_REEXEC"] = "1"  # once: a 3.11+ clears it below, an old one (any pid) stops here
+        os.execv(_RECORDED, [_RECORDED, os.path.abspath(__file__), *sys.argv[1:]])
+    sys.exit(f"{os.path.basename(__file__)}: needs Python 3.11+, not {sys.version.split()[0]} ({sys.executable}), "
+             + (f"and the one recorded at {_RECORDED} is not 3.11+ either" if _USABLE
+                else f"and none is recorded at {_RECORDED}") + ": rerun the Loomatic bootstrap with Python 3.11+")
+else:  # a launcher this one execs (mux -> herdr-*) checks its own interpreter again
+    import os
+    os.environ.pop("LOOMATIC_PYTHON_REEXEC", None)
+
+import json
+import os
+import socket
+from pathlib import Path
+from typing import Any
+
+HOLDING_LABEL = "herdr-layout"
+PICK_KEYS = "123456789abcdefghijklmnopqrstuvwxyz"
+PRESETS = ("review", "ops")  # mux_layout_presets.PRESETS, which defines them
+HERE = Path(__file__).resolve().parent
+# The planner and the presets are the mux component's: ~/.local/lib/mux (installed) or mux/lib (repository).
+MUX_LIB = next((lib for lib in (HERE.parent / "lib" / "mux", HERE.parent.parent / "mux" / "lib")
+                if (lib / "mux_layout_plan.py").is_file()), None)
+if MUX_LIB is None:
+    sys.exit("herdr-layout: its mux_layout_plan module is missing: sync the mux component (Loomatic bootstrap)")
+sys.dont_write_bytecode = True  # no __pycache__ in the repository or the installed copy
+if str(MUX_LIB) not in sys.path:
+    sys.path.insert(0, str(MUX_LIB))
+
+import mux_layout_plan  # noqa: E402
+from mux_layout_plan import (  # noqa: E402,F401  (MAIN_SHARE*, chain, shape: the planner, for the tests)
+    COMMANDS, FALLBACK_LABEL, LABEL_CHARS, MAIN_SHARE, MAIN_SHARE_GRID, TEMPLATES, Area, Node, Split, chain, leaves,
+    plan, ratios, shape,
+)
+
+
+def placements(node: Node) -> list[tuple[str, str, str]]:
+    """Moves (pane, direction, target) that grow the tree from its first leaf (mux_layout_plan.placements; Herdr
+    sets the ratios afterwards, by path)."""
+    return [(pane, direction, target) for pane, direction, target, _ in mux_layout_plan.placements(node)]
+
+
+def tree_from_export(node: dict[str, Any]) -> Node:
+    if node["type"] == "pane":
+        return node["pane_id"]
+    return Split(node["direction"], node["ratio"], tree_from_export(node["first"]),
+                 tree_from_export(node["second"]))
+
+
+class HerdrError(RuntimeError):
+    pass
+
+
+class Herdr:
+    def __init__(self, socket_path: str) -> None:
+        self.socket_path = socket_path
+
+    def call(self, method: str, **params: Any) -> dict[str, Any]:
+        request = {"id": "herdr-layout", "method": method, "params": params}
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(self.socket_path)
+            client.sendall((json.dumps(request) + "\n").encode())
+            buffer = b""
+            while not buffer.endswith(b"\n"):
+                chunk = client.recv(65536)
+                if not chunk:
+                    break
+                buffer += chunk
+        response = json.loads(buffer or b"{}")
+        if "error" in response:
+            error = response["error"]
+            raise HerdrError(f"{method}: {error.get('message', error.get('code', 'error'))}")
+        return response["result"]
+
+    def move(self, pane: str, destination: dict[str, Any]) -> dict[str, Any]:
+        result = self.call("pane.move", pane_id=pane, destination=destination, focus=False)
+        return result["move_result"]
+
+
+def realize(herdr: Herdr, tab: str, target: Node, current: Node) -> None:
+    """Make tab hold target; its first leaf must already be in the tab."""
+    if shape(current) != shape(target):
+        anchor = leaves(target)[0]
+        holding = None
+        for pane in leaves(current):
+            if pane == anchor:
+                continue
+            if holding is None:
+                moved = herdr.move(pane, {"type": "new_tab", "label": HOLDING_LABEL})
+                holding = moved["pane"]["tab_id"]
+            else:
+                herdr.move(pane, {"type": "tab", "tab_id": holding, "split": "right"})
+        # The holding tab closes by itself once its last pane leaves.
+        for pane, direction, beside_pane in placements(target):
+            herdr.move(pane, {"type": "tab", "tab_id": tab, "split": direction,
+                              "target_pane_id": beside_pane})
+    for path, ratio in ratios(target):
+        herdr.call("layout.set_split_ratio", tab_id=tab, path=path, ratio=ratio)
+
+
+def apply(herdr: Herdr, template: str, main: str) -> str:
+    snapshot = herdr.call("pane.layout", pane_id=main)["layout"]
+    tab = snapshot["tab_id"]
+    if snapshot["zoomed"]:
+        herdr.call("pane.zoom", pane_id=main, mode="off")
+    current = tree_from_export(herdr.call("layout.export", tab_id=tab)["layout"]["root"])
+    others = [pane for pane in leaves(current) if pane != main]
+    if template == "offload":
+        if not others:
+            return "nothing to offload"
+        names = {pane["pane_id"]: tab_label(pane)
+                 for pane in herdr.call("pane.list", workspace_id=snapshot["workspace_id"])["panes"]}
+        for pane in others:
+            herdr.move(pane, {"type": "new_tab", "label": names.get(pane, FALLBACK_LABEL)})
+        return f"moved {len(others)} pane(s) to their own tabs"
+    area = Area(snapshot["area"]["width"], snapshot["area"]["height"])
+    realize(herdr, tab, plan(template, main, others, area), current)
+    return f"{template}: {len(others) + 1} pane(s)"
+
+
+def load_presets() -> Any:
+    if not (MUX_LIB / "mux_layout_presets.py").is_file():
+        raise HerdrError("the layout presets are missing: sync the mux component (Loomatic bootstrap)")
+    import mux_layout_presets
+    return mux_layout_presets
+
+
+def start_pane(herdr: Herdr, pane: str, spec: Any) -> None:
+    """Name a new pane and type its preset line into its shell."""
+    herdr.call("pane.rename", pane_id=pane, label=spec.label)
+    herdr.call("pane.send_input", pane_id=pane, text=spec.line, keys=["Enter"])
+
+
+def open_column(herdr: Herdr, beside: str, column: Any, share: float) -> None:
+    """Split the column off beside's right (beside keeps share of the width), top to bottom, no focus."""
+    above = None
+    for index, spec in enumerate(column):
+        if above is None:
+            params = {"target_pane_id": beside, "direction": "right", "ratio": share}
+        else:
+            # Each split gives the pane above its share of what is left: equal heights.
+            params = {"target_pane_id": above, "direction": "down", "ratio": 1 / (len(column) - index + 1)}
+        created = herdr.call("pane.split", focus=False, cwd=spec.cwd, **params)["pane"]["pane_id"]
+        start_pane(herdr, created, spec)
+        above = created
+
+
+def open_preset(herdr: Herdr, preset: Any, main: str, share: float, report: str) -> str:
+    """Open the preset's panes without focus: beside main in its tab (a preset without a tab), else in a new tab.
+
+    Once open (a pane of its labels in main's tab, or a tab of its label) it opens nothing again.
+    """
+    snapshot = herdr.call("pane.layout", pane_id=main)["layout"]
+    workspace, tab = snapshot["workspace_id"], snapshot["tab_id"]
+    if preset.tab is None:
+        taken = sorted({pane.get("label") for pane in herdr.call("pane.list", workspace_id=workspace)["panes"]
+                        if pane["tab_id"] == tab} & preset.labels())
+        if taken:
+            return f"{preset.name} is already open in this tab ({', '.join(taken)})"
+        if snapshot["zoomed"]:
+            herdr.call("pane.zoom", pane_id=main, mode="off")  # else the new panes would open hidden
+        open_column(herdr, main, preset.column, share)
+        return report
+    if any(entry.get("label") == preset.tab for entry in herdr.call("tab.list", workspace_id=workspace)["tabs"]):
+        return f"{preset.name} is already open: tab {preset.tab} (close it to open it again)"
+    created = herdr.call("tab.create", workspace_id=workspace, label=preset.tab, cwd=preset.first.cwd, focus=False)
+    first = created["root_pane"]["pane_id"]
+    start_pane(herdr, first, preset.first)
+    open_column(herdr, first, preset.column, share)
+    return report
+
+
+def run_preset(herdr: Herdr, command: str, pane: str, targets: list[str]) -> str:
+    presets = load_presets()
+    try:
+        preset = presets.build(command, targets, cwd=os.getcwd(), env=os.environ, backend="herdr")
+    except presets.PresetError as error:
+        raise HerdrError(str(error)) from error
+    return open_preset(herdr, preset, pane, presets.FIRST_SHARE, presets.opened(preset))
+
+
+def tab_label(pane: dict[str, Any]) -> str:
+    """A pane's own label, else its terminal title, as the name of its tab."""
+    name = pane.get("label") or pane.get("terminal_title_stripped") or FALLBACK_LABEL
+    return name[:LABEL_CHARS]
+
+
+def tab_panes(herdr: Herdr, tab: str) -> list[str]:
+    return leaves(tree_from_export(herdr.call("layout.export", tab_id=tab)["layout"]["root"]))
+
+
+def bring(herdr: Herdr, main: str, incoming: list[str]) -> None:
+    """Move panes of other tabs after main's tab mates, main-left around main."""
+    snapshot = herdr.call("pane.layout", pane_id=main)["layout"]
+    tab = snapshot["tab_id"]
+    if snapshot["zoomed"]:
+        herdr.call("pane.zoom", pane_id=main, mode="off")
+    current = tree_from_export(herdr.call("layout.export", tab_id=tab)["layout"]["root"])
+    others = [pane for pane in leaves(current) if pane != main] + incoming
+    area = Area(snapshot["area"]["width"], snapshot["area"]["height"])
+    realize(herdr, tab, plan("main-left", main, others, area), current)
+
+
+def other_tabs(herdr: Herdr, main: str) -> list[dict[str, Any]]:
+    """Tabs of main's workspace other than its own, in tab order."""
+    info = herdr.call("pane.layout", pane_id=main)["layout"]
+    return [tab for tab in herdr.call("tab.list", workspace_id=info["workspace_id"])["tabs"]
+            if tab["tab_id"] != info["tab_id"]]
+
+
+def target(kind: str, value: str, candidates: dict[str, str]) -> str:
+    """mux_layout_plan.resolve: a full ID, a unique ID suffix or a unique label."""
+    try:
+        return mux_layout_plan.resolve(kind, value, candidates)
+    except mux_layout_plan.TargetError as error:
+        raise HerdrError(str(error)) from None
+
+
+def collect(herdr: Herdr, main: str, tabs: list[str]) -> str:
+    """Move every pane of the given tabs (ID, unique ID suffix or unique label) beside main, main-left."""
+    # A move into another workspace renumbers the pane, so stay in this one.
+    known = {str(tab["tab_id"]): str(tab.get("label") or "") for tab in other_tabs(herdr, main)}
+    tabs = list(dict.fromkeys(target("another tab of this workspace", tab, known) for tab in tabs))
+    incoming = [pane for tab in tabs for pane in tab_panes(herdr, tab)]
+    bring(herdr, main, incoming)
+    return f"collected {len(incoming)} pane(s) from {len(tabs)} tab(s) beside {main}"
+
+
+def gather(herdr: Herdr, source: str, destination: str) -> str:
+    """Move every pane of source's tab beside destination (ID, unique ID suffix or unique label), main-left."""
+    source_info = herdr.call("pane.layout", pane_id=source)["layout"]
+    source_tab = source_info["tab_id"]
+    panes = herdr.call("pane.list")["panes"]
+    if destination not in {pane["pane_id"] for pane in panes}:  # a full ID is checked below, with its reason
+        tabs = {tab["tab_id"] for tab in herdr.call("tab.list", workspace_id=source_info["workspace_id"])["tabs"]}
+        destination = target("a pane of another tab of this workspace", destination,
+                             {str(pane["pane_id"]): str(pane.get("label") or "") for pane in panes
+                              if pane["tab_id"] in tabs and pane["tab_id"] != source_tab})
+    target_info = herdr.call("pane.layout", pane_id=destination)["layout"]
+    if target_info["tab_id"] == source_tab:
+        raise HerdrError(f"gather: {destination} is already in this tab")
+    # A move into another workspace renumbers the pane, so stay in this one.
+    if target_info["workspace_id"] != source_info["workspace_id"]:
+        raise HerdrError(f"gather: {destination} is in another workspace")
+    incoming = tab_panes(herdr, source_tab)
+    bring(herdr, destination, incoming)
+    # The emptied source tab is gone, so follow the panes to their new tab.
+    herdr.call("pane.focus", pane_id=destination)
+    return f"gathered {len(incoming)} pane(s) beside {destination}"
+
+
+def destinations(herdr: Herdr, source: str) -> list[tuple[str, str]]:
+    """Panes outside source's tab in its workspace, with a readable name."""
+    info = herdr.call("pane.layout", pane_id=source)["layout"]
+    workspace, source_tab = info["workspace_id"], info["tab_id"]
+    tabs = {tab["tab_id"]: tab.get("label") or f"tab {tab['number']}"
+            for tab in herdr.call("tab.list", workspace_id=workspace)["tabs"]}
+    choices = []
+    for pane in herdr.call("pane.list", workspace_id=workspace)["panes"]:
+        if pane["tab_id"] == source_tab:
+            continue
+        name = pane.get("label") or pane.get("agent") or pane.get("terminal_title") or ""
+        choices.append((pane["pane_id"], f"{tabs.get(pane['tab_id'], pane['tab_id'])} · {name[:40]}"))
+    return choices
+
+
+def read_key() -> str:
+    import termios
+    import tty
+
+    descriptor = sys.stdin.fileno()
+    saved = termios.tcgetattr(descriptor)
+    try:
+        tty.setcbreak(descriptor)
+        return sys.stdin.read(1)
+    finally:
+        termios.tcsetattr(descriptor, termios.TCSADRAIN, saved)
+
+
+def pick(title: str, options: list[str]) -> int | None:
+    print(f"{title}\n")
+    for key, option in zip(PICK_KEYS, options):
+        print(f"  {key}  {option}")
+    print("\n  any other key cancels")
+    index = PICK_KEYS.find(read_key().lower())
+    return index if 0 <= index < min(len(options), len(PICK_KEYS)) else None
+
+
+def pick_many(title: str, options: list[str]) -> list[int] | None:
+    """Toggle options by key; Enter returns the chosen ones, any other key cancels."""
+    chosen: set[int] = set()
+    while True:
+        print(f"\033[H\033[2J{title}\n")
+        for index, (key, option) in enumerate(zip(PICK_KEYS, options)):
+            print(f"  {key}  [{'x' if index in chosen else ' '}] {option}")
+        print("\n  Enter applies, any other key cancels")
+        key = read_key().lower()
+        if key in ("\r", "\n"):
+            return sorted(chosen) or None
+        index = PICK_KEYS.find(key)
+        if not 0 <= index < min(len(options), len(PICK_KEYS)):
+            return None
+        chosen ^= {index}
+
+
+def run(herdr: Herdr, command: str, pane: str, targets: list[str]) -> str | None:
+    """Run one command; None when the user cancels a picker."""
+    if command in PRESETS:
+        return run_preset(herdr, command, pane, targets)
+    if command == "menu":
+        index = pick("Layout for the current tab (the focused pane is the main one)", list(COMMANDS))
+        if index is None:
+            return None
+        command = COMMANDS[index]
+    if command == "collect":
+        if not targets:
+            choices = other_tabs(herdr, pane)
+            if not choices:
+                return "no other tab in this workspace"
+            names = [f"{tab.get('label') or 'tab ' + str(tab['number'])} · {tab['pane_count']} pane(s)"
+                     f" · {tab['agent_status']}" for tab in choices]
+            indices = pick_many("Bring these tabs beside the main pane", names)
+            if indices is None:
+                return None
+            targets = [choices[index]["tab_id"] for index in indices]
+        return collect(herdr, pane, targets)
+    if command != "gather":
+        return apply(herdr, command, pane)
+    destination = targets[0] if targets else None
+    if destination is None:
+        choices = destinations(herdr, pane)
+        if not choices:
+            return "no pane in another tab of this workspace"
+        index = pick("Bring this tab's panes beside", [name for _, name in choices])
+        if index is None:
+            return None
+        destination = choices[index][0]
+    return gather(herdr, pane, destination)
+
+
+def main(argv: list[str]) -> int:
+    usage = (f"usage: herdr-layout {{{','.join(TEMPLATES)},menu}} | herdr-layout collect [TAB...]"
+             " | herdr-layout gather [PANE] | herdr-layout ops | herdr-layout review [FILE]")
+    if argv in (["-h"], ["--help"]):
+        print(f"{usage}\n\n{__doc__}")
+        return 0
+    limit = {"collect": len(argv), "gather": 2, "review": 2}.get(argv[0], 1) if argv else 0
+    if not argv or argv[0] not in (*COMMANDS, "menu", *PRESETS) or len(argv) > limit:
+        print(usage, file=sys.stderr)
+        return 2
+    socket_path = os.environ.get("HERDR_SOCKET_PATH")
+    pane = os.environ.get("HERDR_ACTIVE_PANE_ID") or os.environ.get("HERDR_PANE_ID")
+    if not socket_path or not pane:
+        print("herdr-layout: run it inside Herdr (no HERDR_SOCKET_PATH or pane)", file=sys.stderr)
+        return 2
+    targets = argv[1:]
+    interactive = argv[0] == "menu" or (argv[0] in ("collect", "gather") and not targets)
+    herdr = Herdr(socket_path)
+    try:
+        result = run(herdr, argv[0], pane, targets)
+        if result is not None:
+            print(result)
+    except (HerdrError, OSError) as error:
+        message = str(error)
+        print(f"herdr-layout: {message}", file=sys.stderr)
+        if interactive:
+            print("\npress any key to close")
+            read_key()
+        else:
+            # Key commands run detached, so surface the failure in Herdr.
+            try:
+                herdr.call("notification.show", title="herdr-layout failed", body=message)
+            except (HerdrError, OSError):
+                pass
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

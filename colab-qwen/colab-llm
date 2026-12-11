@@ -1,0 +1,368 @@
+#!/usr/bin/env bash
+# colab-llm — serve a model with vLLM on a Colab VM and expose it on localhost as pi's `colab` provider.
+#
+#   colab-llm start [GPU|PROFILE]                  VM only: allocate (T4/A100/G4), restore caches, install vLLM
+#   colab-llm load PROFILE [-- extra vllm flags]   on the running VM: download, serve, boot, tunnel (swaps models)
+#   colab-llm up PROFILE [-- extra vllm flags]     start (if no VM) + load
+#   colab-llm stop                               stop the VM, then close the tunnel (alias: down); cache save is separate
+#   colab-llm status                               served profile, tunnel, burn rate
+#   colab-llm profiles                           list personal profiles (~/.config/colab-qwen/profiles.json)
+#   colab-llm pi-sync                              regenerate pi's `colab` provider from profiles.json
+#   colab-llm tunnel                               (re)open the localhost tunnel (e.g. after laptop sleep)
+#   colab-llm save-cache                           save compile caches without stopping
+#   colab-llm pull PROFILE|HF_REPO...              pre-download on the live VM (serving untouched)
+#   colab-llm init-key                            explicitly create a kit-only SSH key (no network)
+#   colab-llm logs [N] | ssh [CMD] | vm            tail the vLLM log | run a command on the VM | print the VM's GPU
+#   colab-llm idle-watch MIN                       on this computer: stop the VM after MIN minutes without requests
+#                                                  (started by up/load with COLAB_LLM_IDLE_MIN, default 30; 0 = off)
+#
+# A profile = HF repo + GPU + context + vLLM flags + pi metadata. Its name is the served model id.
+# Env: COLAB_LLM_SESSION (llm), COLAB_LLM_PORT (18000), COLAB_LLM_WAIT_MIN (30), COLAB_LLM_IDLE_MIN (30), GPU_UTIL,
+#      COLAB_BIN. The idle watch runs on this computer: while it sleeps nothing is watched (and nothing is used).
+# vLLM binds 127.0.0.1 on the VM: the SSH tunnel is the only way in.
+# start/load/up/stop print "[colab-llm m:ss] phase: ..." lines (vm, install, download, boot, ready/failed):
+# the pi extension shows them live. All VM polling multiplexes on the one SSH master (never a 2nd connection).
+set -Eeuo pipefail
+# Any unexpected abort names its command, so the job log (and pi) always says why a job stopped.
+on_error() { local rc=$?; say "failed: line $1 (exit $rc); VM may still be billing: colab-llm stop"; return "$rc"; }
+trap 'on_error "$LINENO"' ERR
+
+DIR=$(cd "$(dirname "$0")" && pwd)
+export PATH="$HOME/.local/bin:$PATH"
+COLAB_BIN=${COLAB_BIN:-$(command -v colab || true)}
+export COLAB_BIN
+colab() { [ -n "$COLAB_BIN" ] || { echo 'Install google-colab-cli==0.7.5 first' >&2; return 1; }; command "$COLAB_BIN" "$@"; }
+S=${COLAB_LLM_SESSION:-llm}
+PORT=${COLAB_LLM_PORT:-18000}
+[[ "$S" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || { echo 'Invalid COLAB_LLM_SESSION' >&2; exit 1; }
+if ! [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || ! (( 10#$PORT >= 1 && 10#$PORT <= 65535 )); then
+  echo 'Invalid COLAB_LLM_PORT' >&2; exit 1
+fi
+PROFILE='' REPO='' GPU='' SERVED='' MAX_LEN='' VLLM_ARGS='' HF_INCLUDE='' HF_REVISION='' CHAT_TEMPLATE_REPO=''
+RUNTIME="$HOME/.local/state/colab-qwen"
+STATE="$RUNTIME/serving-$S"
+CACHE_DIR="$RUNTIME/cache"
+ssh_() { ssh -F "$DIR/ssh_config" "$S" "$@"; }
+scp_() { scp -q -F "$DIR/ssh_config" "$@"; }
+quiet() { grep --line-buffered -v "A new version\|colab update\|silence this" || true; }
+# Capture first: `colab sessions | grep -q` under pipefail SIGPIPEs colab (exit 141) when the match is not the
+# last line -> false "no session" -> a second VM + an overwritten local record (2026-10-19).
+has_session() { local out; out=$(colab sessions 2>&1) || true; grep -q "^\[$S\]" <<<"$out"; }
+has_local_record() { python3 -I -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(open(sys.argv[2])) else 1)' "$S" "$HOME/.config/colab-cli/sessions.json" 2>/dev/null; }
+say() { if [ -n "${T0:-}" ]; then printf '[colab-llm %d:%02d] %s\n' $(( (SECONDS - T0) / 60 )) $(( (SECONDS - T0) % 60 )) "$*"; else echo "[colab-llm] $*"; fi; }
+VLLM_VERSION=${VLLM_VERSION:-0.32.0}   # pinned: compile caches carried between VMs stay valid
+gb() { awk -v b="${1:-0}" 'BEGIN { printf "%.1f", b / 1e9 }'; }
+# Explicit opt-in for gated repos only: COLAB_LLM_USE_HF_TOKEN=1 reads $HF_TOKEN,
+# then Keychain item `hf-token`, then ~/.cache/huggingface/token (0600).
+# Public profiles never need personal HF credentials. Never print token or put it on a command line:
+# setup_vm feeds it to the VM over stdin, where it lives only in the download processes' environment.
+hf_token() {
+  [ "${COLAB_LLM_USE_HF_TOKEN:-0}" = 1 ] || return 0
+  [ -n "${HF_TOKEN:-}" ] && { printf '%s' "$HF_TOKEN"; return; }
+  security find-generic-password -s hf-token -w 2>/dev/null && return
+  [ -s "$HOME/.cache/huggingface/token" ] && tr -d '[:space:]' < "$HOME/.cache/huggingface/token"
+  return 0
+}
+setup_vm() {  # setup_vm [--no-wait] REPO  (uses HF_INCLUDE / HF_REVISION from the profile env when set)
+  hf_token | ssh_ "IFS= read -r t || true; [ -n \"\$t\" ] && export HF_TOKEN=\"\$t\"; unset t; HF_INCLUDE=$(printf %q "${HF_INCLUDE:-}") HF_REVISION=$(printf %q "${HF_REVISION:-}") VLLM_VERSION=$VLLM_VERSION bash /content/setup.sh $*"
+}
+state_get() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null; }
+profile_env() { local assignments; assignments=$(python3 -I "$DIR/lib/colab_profiles.py" env "$@") || return; eval "$assignments"; }
+
+IDLE_PID="$RUNTIME/idle-$S.pid"
+# Stop a running idle watch, unless it is this very process (the watch itself execs `stop`).
+idle_watch_stop() {
+  local pid; pid=$(cat "$IDLE_PID" 2>/dev/null) || return 0
+  [ "$pid" = "$$" ] || kill "$pid" 2>/dev/null || true
+  rm -f "$IDLE_PID"
+}
+idle_watch_start() {
+  local minutes=${COLAB_LLM_IDLE_MIN:-30}
+  [[ "$minutes" =~ ^[0-9]+$ ]] || { say "idle watch: COLAB_LLM_IDLE_MIN must be whole minutes; not started"; return 0; }
+  idle_watch_stop
+  [ "$minutes" -gt 0 ] || { say 'idle watch: off (COLAB_LLM_IDLE_MIN=0)'; return 0; }
+  # nohup: survives the Pi job's tmux session; `stop` (from anywhere) ends it.
+  nohup "$0" idle-watch "$minutes" >"$RUNTIME/idle-$S.log" 2>&1 </dev/null &
+  say "idle watch: stops the VM after $minutes min without requests (while this computer is awake)"
+}
+
+cancelled() { [ -n "${COLAB_QWEN_CANCEL_FILE:-}" ] && [ -e "$COLAB_QWEN_CANCEL_FILE" ]; }
+
+# The G4 pool can be empty for a while (503). Wait for capacity with gentle backoff (60s -> 180s)
+# instead of falling back to another GPU; COLAB_LLM_WAIT_MIN (default 30) bounds the wait.
+new_session() {
+  local gpu=$1 out start=$SECONDS wait=60 i=1 limit=$(( ${COLAB_LLM_WAIT_MIN:-30} * 60 ))
+  # `colab new -s NAME` silently overwrites an existing local record, orphaning a live (billed) VM.
+  has_local_record && { say "local record '$S' exists but no live session matched: check 'colab sessions' before retrying"; return 1; }
+  tunnel_down   # a stale ControlMaster would route every later ssh to the previous VM
+  while :; do
+    if cancelled; then say 'allocation cancelled'; return 1; fi
+    say "allocating $gpu (attempt $i)"
+    if out=$(colab new -s "$S" --gpu "$gpu" 2>&1); then
+      # Stop may have raced an in-flight allocation; do not leave its result billing.
+      if cancelled; then
+        colab stop -s "$S" 2>&1 | quiet || say 'cancel cleanup failed: verify Colab sessions immediately'
+        say 'allocation cancelled'; return 1
+      fi
+      echo "$out" | quiet; return 0
+    fi
+    case "$out" in
+      *"Service Unavailable"*|*" 503"*) ;;
+      *"Backend rejected"*|*" 400"*) say "$gpu not available on this account"; return 1 ;;
+      *) say "allocation failed: $(echo "$out" | grep -v "[│╭╰]" | quiet | tail -n 2 | tr '\n' ' ')"; return 1 ;;
+    esac
+    if (( SECONDS - start + wait > limit )); then
+      say "no $gpu capacity for $(( (SECONDS - start) / 60 )) min: giving up (raise COLAB_LLM_WAIT_MIN to wait longer)"
+      return 1
+    fi
+    say "no $gpu capacity (503), waited $(( (SECONDS - start) / 60 )) min; next try in ${wait}s"
+    sleep "$wait"; i=$((i + 1)); wait=$(( wait < 180 ? wait + 30 : 180 ))
+  done
+}
+
+# Colab allows ONE ssh connection per runtime (HTTP 429 on a second), so the tunnel IS the
+# ControlMaster: a persistent master carrying the -L forward; every other ssh_ call multiplexes on it.
+# Colab allows one SSH connection per runtime. After a network change (VPN on/off, sleep) it keeps the dead one
+# for minutes and answers HTTP 429 (seen 2026-10-19 after a VPN change). tunnel_down has closed ours, so any sshd
+# session left on the VM is that dead one: kill it over the kernel channel (colab exec), then reconnect.
+# vLLM is unaffected (nohup'd by serve.sh, reparented to init).
+kick_stale_ssh() {
+  printf '%s\n' 'import subprocess' 'subprocess.run(["pkill", "-f", "^sshd: root"])' > "$RUNTIME/kick.py"
+  colab exec -s "$S" -f "$RUNTIME/kick.py" --timeout 40 >/dev/null 2>&1 || true
+}
+
+tunnel_up() {
+  local i
+  for i in 1 2 3; do
+    tunnel_down
+    if ssh -F "$DIR/ssh_config" -M -o ControlPersist=yes -o ExitOnForwardFailure=yes \
+      -f -N -L "127.0.0.1:$PORT:127.0.0.1:8000" "$S"; then
+      say "tunnel: http://127.0.0.1:$PORT/v1 -> $S:8000"
+      return 0
+    fi
+    [ "$i" = 3 ] || { say "tunnel: closing the dead SSH session on the VM, then retrying ($i/3)"; kick_stale_ssh; sleep 3; }
+  done
+  say "tunnel: failed after 3 attempts"
+  return 1
+}
+
+tunnel_down() {
+  ssh -F "$DIR/ssh_config" -O exit "$S" 2>/dev/null || true
+}
+
+# Compile caches are per GPU type (arch-specific kernels); one tarball holds every model's entries.
+save_cache() {
+  local gpu; gpu=$(state_get gpu)
+  [ -n "$gpu" ] || { say "no serving state: skip cache save"; return 0; }
+  mkdir -p "$CACHE_DIR"
+  local size; size=$(ssh_ "bash /content/cache.sh pack /content/cache.tar.gz") || { say "cache pack failed"; return 0; }
+  scp_ "$S:/content/cache.tar.gz" "$CACHE_DIR/$gpu.tar.gz" && say "cache saved: $CACHE_DIR/$gpu.tar.gz ($size)"
+}
+
+restore_cache() {
+  local f="$CACHE_DIR/$1.tar.gz"
+  [ -f "$f" ] || { say "no cache for $1 yet (cold compile)"; return 0; }
+  scp_ "$f" "$S:/content/cache.tar.gz" && say "cache restored: $(ssh_ "bash /content/cache.sh unpack /content/cache.tar.gz")"
+}
+
+
+# Hardware of the live session as Colab reports it (T4 / A100 / G4), empty when there is none.
+vm_gpu() { local out; out=$(colab sessions 2>&1) || true; sed -n "s/^\[$S\].*Hardware: \([^ |]*\).*/\1/p" <<<"$out" | head -n 1; }
+state_set() {  # state_set KEY VALUE: rewrite one key of the serving-state file
+  { grep -v "^$1=" "$STATE" 2>/dev/null || true; printf '%s=%s\n' "$1" "$2"; } > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+
+# wait_setup [MODEL_NAME [TOTAL_BYTES]]: poll the VM until the vLLM install (and the model download, if named)
+# are done. Prints install progress when it changes and download progress every ~15 s.
+wait_setup() {
+  local name=${1:-} total=${2:-0} out inst dl bytes itail dtail last_i="" last_b=0 last_t=$SECONDS t=$SECONDS shown=""
+  while (( SECONDS - t < 1800 )); do
+    out=$(ssh_ "bash /content/probe.sh setup $VLLM_VERSION $name") || { say "failed: VM unreachable during setup"; return 1; }
+    inst=$(sed -n 's/^install=//p' <<<"$out"); dl=$(sed -n 's/^dl=//p' <<<"$out")
+    bytes=$(sed -n 's/^bytes=//p' <<<"$out"); bytes=${bytes:-0}
+    itail=$(sed -n 's/^I://p' <<<"$out"); dtail=$(sed -n 's/^D://p' <<<"$out")
+    case "$inst" in
+      failed) say "failed: vLLM install: $itail"; return 1 ;;
+      running) if [ "$itail" != "$last_i" ]; then say "install: ${itail:-starting}"; last_i=$itail; fi ;;
+      done) if [ "$shown" = "${shown/i/}" ]; then say "install: vLLM $VLLM_VERSION ready"; shown="${shown}i"; fi ;;
+    esac
+    case "$dl" in
+      failed) say "failed: download: $dtail"; return 1 ;;
+      running) if (( SECONDS - last_t >= 15 )); then
+          say "download: $(gb "$bytes") / $(gb "$total") GB ($(( (bytes - last_b) / 1000000 / (SECONDS - last_t) )) MB/s)"
+          last_b=$bytes; last_t=$SECONDS
+        fi ;;
+      done) if [ "$shown" = "${shown/d/}" ]; then say "download: $(gb "$bytes") GB on the VM"; shown="${shown}d"; fi ;;
+    esac
+    if [ "$inst" = 'done' ] && { [ "$dl" = 'done' ] || [ "$dl" = none ]; }; then return 0; fi
+    sleep 5
+  done
+  say "failed: setup still running after 30 min"; return 1
+}
+
+# wait_boot TAG: print vLLM startup milestones until /health answers; fail fast if vLLM exits.
+wait_boot() {
+  local tag=$1 seen=0 out t=$SECONDS health alive
+  while (( SECONDS - t < 1800 )); do
+    out=$(ssh_ "bash /content/probe.sh boot $tag $seen") || { say "failed: VM unreachable during boot"; return 1; }
+    health=$(sed -n 's/^health=//p' <<<"$out"); alive=$(sed -n 's/^alive=//p' <<<"$out")
+    seen=$(sed -n 's/^total=//p' <<<"$out"); seen=${seen:-0}
+    while IFS= read -r l; do if [ -n "$l" ]; then say "boot: $l"; fi; done < <(sed -n 's/^M://p' <<<"$out")
+    if [ "$health" = 200 ]; then return 0; fi
+    [ "$alive" = 1 ] || { say "failed: vLLM exited during boot; last log lines:"; ssh_ "tail -n 12 /content/logs/vllm-$tag.log" | sed 's/^/    /'; return 1; }
+    sleep 5
+  done
+  say "failed: no /health after 30 min of boot"; return 1
+}
+
+# vm_start GPU: allocate (or reuse) the VM, push the remote scripts, restore compile caches, install vLLM.
+# Strictly sequential: the model download starts only after the install (keeps the Colab load gentle).
+vm_start() {
+  if cancelled; then say 'job cancelled'; return 1; fi
+  local gpu=$1 cur fresh t=$SECONDS
+  cur=$(vm_gpu)
+  if [ -n "$cur" ]; then
+    [ "$cur" = "$gpu" ] || { say "failed: VM $S already runs $cur, not $gpu: colab-llm stop first"; return 1; }
+    say "vm: reusing $S ($cur)"; fresh=0
+  else
+    new_session "$gpu" || { say "failed: no $gpu VM"; return 1; }
+    rm -f "$STATE"; fresh=1
+  fi
+  state_set gpu "$gpu"
+  scp_ "$DIR"/remote/*.sh "$S:/content/"
+  [ "$fresh" = 1 ] && restore_cache "$gpu"
+  setup_vm --no-wait >/dev/null || true   # starts the vLLM install in the background unless install.done matches
+  wait_setup || return 1
+  say "vm: $gpu ready in $((SECONDS - t))s (no model loaded yet)"
+}
+
+# load_profile PROFILE EXTRA: on the running VM, download PROFILE's checkpoint, serve it, wait for boot, tunnel.
+load_profile() {
+  if cancelled; then say 'job cancelled'; return 1; fi
+  local profile=$1 extra=$2 cur name total t=$SECONDS t1
+  profile_env "$profile" || return   # PROFILE REPO GPU SERVED MAX_LEN VLLM_ARGS HF_INCLUDE ...
+  cur=$(vm_gpu)
+  [ -n "$cur" ] || { say "failed: no VM: colab-llm up $PROFILE (or colab-llm start $GPU, then load)"; return 1; }
+  [ "$cur" = "$GPU" ] || { say "failed: $PROFILE needs $GPU but the VM is $cur: colab-llm stop, then colab-llm up $PROFILE"; return 1; }
+  name=${REPO//\//--}
+  scp_ "$DIR"/remote/*.sh "$S:/content/"
+  state_set gpu "$GPU"; state_set profile "$PROFILE"; state_set repo "$REPO"; state_set max_len "$MAX_LEN"; state_set extra "$extra"
+  local includes=()
+  read -r -a includes <<<"${HF_INCLUDE:-}"
+  # Bash 3.2 treats an empty array as unset under nounset.
+  total=$(python3 -I "$DIR/lib/hfsize.py" "$REPO" ${includes[@]+"${includes[@]}"})
+  say "download: $REPO ($(gb "$total") GB)"
+  setup_vm --no-wait "$REPO" >/dev/null || true   # success is judged by wait_setup from the VM markers
+  wait_setup "$name" "$total" || return 1
+  if [ -n "$CHAT_TEMPLATE_REPO" ]; then   # e.g. a fine-tune whose own template dropped tool support
+    tdir=/content/templates/${CHAT_TEMPLATE_REPO//\//--}
+    ssh_ "hf download $CHAT_TEMPLATE_REPO chat_template.jinja --local-dir $tdir >/dev/null 2>&1"
+    extra="$extra --chat-template $tdir/chat_template.jinja"
+    say "download: chat template from $CHAT_TEMPLATE_REPO"
+  fi
+  if cancelled; then say 'job cancelled'; return 1; fi
+  t1=$SECONDS
+  say "boot: vLLM $PROFILE (context $MAX_LEN)"
+  ssh_ "GPU_UTIL=${GPU_UTIL:-0.90} bash /content/serve.sh $PROFILE /content/models/$name $SERVED $MAX_LEN $VLLM_ARGS $extra" >/dev/null
+  wait_boot "$PROFILE" || { say "failed: vLLM did not start (VM still up, billing): colab-llm logs 60 | colab-llm stop"; return 1; }
+  tunnel_up
+  say "ready: colab/$SERVED in $((SECONDS - t))s (setup $((t1 - t))s, boot $((SECONDS - t1))s)"
+  idle_watch_start
+}
+
+cmd=${1:-help}; shift || true
+case "$cmd" in
+  profiles) exec python3 -I "$DIR/lib/colab_profiles.py" list ;;
+  pi-sync) exec python3 -I "$DIR/lib/colab_profiles.py" pi-sync ;;
+  help|--help|-h) sed -n '2,21p' "$0"; exit 0 ;;
+esac
+# Bootstrap and Pi startup never create runtime or keys.
+umask 077
+mkdir -p "$RUNTIME/ssh"
+chmod 700 "$RUNTIME" "$RUNTIME/ssh"
+case "$cmd" in
+  start|up|load|tunnel|ssh|pull)
+    [ -f "$RUNTIME/ssh/id_ed25519" ] || { say 'Run colab-llm init-key before connecting or allocating a VM'; exit 1; } ;;
+esac
+case "$cmd" in
+  init-key)
+    [ -e "$RUNTIME/ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C colab-qwen -f "$RUNTIME/ssh/id_ed25519"
+    say 'SSH key ready (private, never synced)'
+    ;;
+  start)
+    T0=$SECONDS
+    gpu=${1:-}
+    if [ -z "$gpu" ]; then
+      profile_env || exit; gpu=$GPU
+    elif python3 -I "$DIR/lib/colab_profiles.py" env "$gpu" >/dev/null 2>&1; then
+      profile_env "$gpu" || exit; gpu=$GPU
+    fi
+    gpu=$(tr '[:lower:]' '[:upper:]' <<<"$gpu")
+    case "$gpu" in T4|A100|G4) ;; *) say 'Unsupported GPU'; exit 1 ;; esac
+    vm_start "$gpu"
+    ;;
+  load|up)
+    T0=$SECONDS
+    profile=""; [ $# -gt 0 ] && [ "$1" != "--" ] && { profile=$1; shift; }
+    [ "${1:-}" = "--" ] && shift
+    extra=$( (( $# )) && printf '%q ' "$@" || true)
+    if [ "$cmd" = up ]; then
+      if [ -n "$profile" ]; then profile_env "$profile" || exit; else profile_env || exit; fi
+      vm_start "$GPU"
+      profile=$PROFILE
+    fi
+    if [ -z "$profile" ]; then profile_env || exit; profile=$PROFILE; fi
+    load_profile "$profile" "$extra"
+    ;;
+  down|stop)
+    T0=$SECONDS
+    idle_watch_stop
+    # Cancel recorded allocation retries even when stopping outside Pi.
+    python3 -I "$DIR/lib/colab_profiles.py" cancel-job "$S" || say 'local cancellation incomplete; verify jobs and Colab sessions'
+    # Cache or SSH failure must not delay paid-resource shutdown.
+    colab stop -s "$S" 2>&1 | quiet
+    tunnel_down; rm -f "$STATE"
+    say 'stop requested; verify colab sessions and colab usage (or the Colab web UI)'
+    ;;
+  status)
+    say "session $S: $(has_session && echo up || echo down); profile: $(state_get profile || true) on $(state_get gpu || true)"
+    curl -s --max-time 10 "127.0.0.1:$PORT/v1/models" \
+      | python3 -I -c 'import json,sys; [print("[colab-llm] tunnel ok:", m["id"], "ctx", m.get("max_model_len")) for m in json.load(sys.stdin)["data"]]' \
+      2>/dev/null || say "tunnel: not reachable on $PORT"
+    colab usage 2>&1 | quiet
+    ;;
+  vm) vm_gpu ;;   # GPU of the running VM (empty when none): what the pi extension asks before a load
+  idle-watch)
+    # Counts quiet time only while the tunnel answers: with no metrics (asleep, network change) the clock pauses.
+    limit=$(awk -v m="${1:-0}" 'BEGIN { printf "%d", m * 60 }')
+    [ "$limit" -gt 0 ] || exit 0
+    echo $$ > "$IDLE_PID"
+    last='' quiet=0
+    while sleep "${COLAB_LLM_IDLE_POLL:-60}"; do
+      [ -f "$STATE" ] || { rm -f "$IDLE_PID"; exit 0; }   # stopped elsewhere: nothing to watch
+      metrics=$(curl -s --max-time 5 "http://127.0.0.1:$PORT/metrics") || continue
+      sample=$(awk '/^vllm:(prompt|generation)_tokens_total/ { c += $NF } /^vllm:num_requests_running/ { r += $NF }
+                    END { printf "%s %s", c + 0, r + 0 }' <<<"$metrics")
+      if [ "${sample#* }" != 0 ] || [ "${sample% *}" != "$last" ]; then quiet=0; else quiet=$((quiet + ${COLAB_LLM_IDLE_POLL:-60})); fi
+      last=${sample% *}
+      if awk -v q="$quiet" -v l="$limit" 'BEGIN { exit !(q >= l) }'; then
+        say "idle for $((quiet / 60)) min: stopping the VM"
+        exec "$0" stop
+      fi
+    done ;;
+  tunnel) tunnel_up ;;
+  save-cache) save_cache ;;
+  logs) ssh_ "tail -n ${1:-40} \$(ls -t /content/logs/vllm-*.log | head -1)" ;;
+  pull)  # pull PROFILE|HF_REPO...: background download on the live VM; serving is untouched
+    scp_ "$DIR"/remote/setup.sh "$S:/content/"
+    for x in "$@"; do
+      if python3 -I "$DIR/lib/colab_profiles.py" env "$x" >/dev/null 2>&1; then
+        profile_env "$x" || exit
+        setup_vm --no-wait "$REPO"
+      else
+        HF_INCLUDE="" HF_REVISION="" setup_vm --no-wait "$x"
+      fi
+    done ;;
+  ssh) ssh_ "$@" ;;
+  *) sed -n '2,21p' "$0"; exit 1 ;;
+esac

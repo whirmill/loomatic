@@ -1,0 +1,26 @@
+# Managed by the opt-in delta component (docs/delta.md); ~/.gitconfig includes it
+# before ~/.gitconfig.local, so a local core.pager or interactive.diffFilter wins.
+# Each command checks for delta on every run: without it git runs what it would
+# without this file. The pager is PAGER (else less), handed to /bin/sh -c as git
+# does (assignments, lists and compound commands work), and none when PAGER is
+# empty or cat.
+
+[core]
+  pager = "if command -v delta >/dev/null 2>&1; then exec delta --navigate; fi; p=${PAGER-less}; case $p in ''|cat) exec cat;; esac; exec /bin/sh -c -- \"$p\""
+
+[interactive]
+  diffFilter = "if command -v delta >/dev/null 2>&1; then exec delta --color-only; fi; exec cat"
+
+[delta]
+  # Dracula, like Herdr and Rex (dark terminals). On a
+  # light terminal, set features = theme-light here in ~/.gitconfig.local; a
+  # syntax-theme there wins over both. lazygit picks the feature matching the
+  # terminal itself.
+  features = theme-dark
+  line-numbers = true
+
+[delta "theme-dark"]
+  syntax-theme = Dracula
+
+[delta "theme-light"]
+  syntax-theme = GitHub

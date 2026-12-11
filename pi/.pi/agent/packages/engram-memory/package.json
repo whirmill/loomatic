@@ -1,0 +1,33 @@
+{
+  "name": "@whirmill/pi-engram-memory",
+  "version": "0.1.0",
+  "description": "Engram project and personal memory for Pi in every Git repository: CLI, skill, recall and compaction checkpoints",
+  "license": "UNLICENSED",
+  "keywords": [
+    "pi-package"
+  ],
+  "bin": {
+    "pi-memory": "./cli/engram_memory.py"
+  },
+  "files": [
+    "cli/engram_memory.py",
+    "cli/engram_app",
+    "extensions",
+    "skills",
+    "README.md"
+  ],
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/whirmill/loomatic.git",
+    "directory": "pi/.pi/agent/packages/engram-memory"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/engram.ts"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  }
+}

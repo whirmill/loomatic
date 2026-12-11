@@ -1,0 +1,99 @@
+# The hermetic gate (scripts/check_all.py around the pytest suite) and the lint on GitHub-hosted runners. It installs
+# only what the suite needs (the locked dev group of pyproject.toml) and runs no secret, no login and no model call.
+# It is the suite's gate on a pull request, which also needs check_all.py --changed --runtime-only on a workstation
+# (the installed-runtime checks); the full --changed --machine gate runs on main after each batch
+# (docs/bootstrap.md#validation).
+name: CI
+
+on:
+  # Draft pull requests run no CI (the jobs are skipped below); marking a PR ready for review starts it,
+  # and later pushes to a ready PR run it again. macOS runners are scarce: drafts must not queue for them.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * 1" # Mondays 04:23 UTC: catches drift in runner images and upstream tools
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: gate (${{ matrix.os }})
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    # Linux is the secondary tier: its failures are reported without failing the run for now.
+    continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # uv's managed CPython (python-build-standalone): the same Python and SQLite on both runners, as on the
+      # workstations; Ubuntu's own Python 3.12 and SQLite 3.45 differ in behaviour the tests pin down.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9" # config/bootstrap.toml [dependencies.uv]
+          enable-cache: false
+      - name: Install Python 3.14 as python3
+        run: |
+          uv python install 3.14 --default
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Node runs the .mjs tests (TypeScript type stripping needs Node >= 23.6); the version Pi is pinned to.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0" # config/bootstrap.toml [dependencies.pi-coding-agent] node_version
+
+      # A current Git (the lane guard's config-based hooks), zsh and tmux; gh is preinstalled on both images.
+      - name: Install tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # Launchpad's API answers 504 now and then: retry before failing.
+          for attempt in 1 2 3; do sudo add-apt-repository -y ppa:git-core/ppa && break
+            [ "$attempt" = 3 ] && exit 1; sleep 30; done
+          sudo apt-get update -q
+          sudo apt-get install -y -q git zsh tmux
+          # The runner image leaves some zsh function directories group-writable, so
+          # compinit refuses them ("insecure directories"); tighten what compaudit lists.
+          zsh -c 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod g-w,o-w
+      - name: Install tools (macOS)
+        if: runner.os == 'macOS'
+        # The vast-llm and colab scripts target Linux (bash 4+, nproc): Homebrew's bash
+        # and coreutils give the macOS runner what a workstation with Homebrew has.
+        run: |
+          brew install git tmux bash coreutils
+          # A workstation's Homebrew has coreutils' timeout unprefixed; the runner only gtimeout.
+          [ -e "$(brew --prefix)/bin/timeout" ] || ln -s "$(brew --prefix)/bin/gtimeout" "$(brew --prefix)/bin/timeout"
+          "$(brew --prefix)/bin/timeout" --version | head -n 1
+
+      - name: Tool versions
+        run: |
+          python3 --version
+          python3 -c 'import sqlite3; print("sqlite", sqlite3.sqlite_version)'
+          node --version
+          git --version
+          zsh --version
+          bash --version | head -n 1
+          tmux -V
+          gh --version | head -n 1
+
+      # pytest, pytest-xdist and ruff, exactly as uv.lock pins them, into .venv on the Python above.
+      - name: Install the dev group
+        run: uv sync --locked --python 3.14
+
+      - name: Lint
+        run: uv run --locked ruff check --output-format github
+
+      - name: Hermetic gate
+        run: uv run --locked python3 scripts/check_all.py

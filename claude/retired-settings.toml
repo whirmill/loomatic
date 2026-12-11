@@ -1,0 +1,13 @@
+# Settings the Claude Code baseline (claude/.claude/settings.json) once managed and no longer does.
+# Sync removes each from ~/.claude/settings.json only while the installed value is exactly a formerly
+# managed one; a value the user changed, and every other key and rule, stays. When you remove a key or
+# a permission rule from the baseline, list it here with every value it ever had there.
+#
+#   [[keys]]
+#   path = ["env", "SOME_VARIABLE"]   # key path from the top of settings.json
+#   values = ["1"]                    # every value the baseline gave it
+#
+# allow/deny: permissions.allow/permissions.deny rules the baseline once added.
+keys = []
+allow = []
+deny = []

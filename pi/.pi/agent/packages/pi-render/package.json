@@ -1,0 +1,31 @@
+{
+  "name": "@whirmill/pi-render",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Compact, Claude Code style Pi tool rows with Shiki syntax highlighting in the active Pi theme's colours, a ❯ prompt and a two-line footer; rendering only, no model context",
+  "keywords": [
+    "pi-package"
+  ],
+  "type": "module",
+  "files": [
+    "index.ts",
+    "src/chrome.ts",
+    "src/diff.ts",
+    "src/highlight.ts",
+    "src/renderers.ts",
+    "src/view.ts",
+    "README.md",
+    "NOTICE"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "dependencies": {
+    "@shikijs/engine-javascript": "4.6.0",
+    "@shikijs/langs": "4.6.0",
+    "@shikijs/primitive": "4.6.0"
+  }
+}

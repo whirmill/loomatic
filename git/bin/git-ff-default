@@ -1,0 +1,423 @@
+#!/usr/bin/env python3
+"""Fast-forward the default branch of each repository's primary checkout, only when safe.
+
+  git-ff-default [--timeout S] [--force] [PATH...]      (PATH defaults to the current directory)
+
+Each PATH maps to its repository's primary checkout (a linked worktree maps to the
+main one; repositories are deduplicated). There it fetches origin (no prompts)
+and fast-forwards only when the checkout has the default branch checked
+out (origin/HEAD, else the remote's HEAD) and `git merge --ff-only` succeeds:
+unrelated local changes are fine, a conflicting one makes git refuse. It never
+stashes, resets, forces, switches branches or updates a branch that is not
+checked out.
+
+It also leaves a primary checkout alone while something else uses it, before
+any network call:
+- a live herdr-lane or herdr-service record whose cwd is inside it (records
+  under ${XDG_STATE_HOME:-~/.local/state}; remote lanes are not counted);
+- a Herdr pane whose cwd is inside it (`herdr pane list` on this machine);
+- a Rex block whose working directory is inside it, when a Rex CLI resolves
+  (~/.local/bin/rex, else $REX_BIN_DIR/rex): `rex --autostart=false ls --json`
+  lists the sessions, `rex --autostart=false block ls -s SID --json
+  --short=false` the blocks of each (Rex 1.0.1 refuses -A with --json), and
+  `rex --autostart=false block call -b B pwd` reads each terminal block's last
+  reported directory. It never starts a Rex server. A
+  Rex that does not answer (no server, a timeout, unreadable output) holds
+  nothing it has not already shown: the line ends with `; note: Rex did not
+  answer (<why>), its blocks not counted`. The shim's exit 127 (no Rex
+  installed) is no Rex at all, without a note.
+The caller never counts: neither its cwd nor its own pane ($HERDR_PANE_ID) or
+block ($REX_BLOCK), nor a lane record of that pane, so herdr-lane start run
+from the primary checkout still fast-forwards it. Such a checkout prints
+`skipped (in use by <who>)`; --force, for an explicit caller who knows, skips
+this check. When Herdr does not answer, the records count as live.
+
+--timeout S is the whole run's time budget (default 45 s, or
+$GIT_FF_DEFAULT_TIMEOUT_S): every git call, and the Herdr and Rex listings, gets
+what is left of it, so this run ends before its callers' own bounds (herdr-lane
+start 60 s, forge-task finish 90 s per machine) and names the step that ran
+out. A repository reached after the budget is spent is skipped with that reason.
+
+One line per repository on stdout, `<path>: <outcome>`, for example
+  ~/Sources/o/r: main fast-forwarded 3 commits (origin/main)
+  ~/Sources/o/r: main up to date (origin/main)
+  ~/Sources/o/r: skipped (on branch feat/x, default main)
+  ~/Sources/o/r: skipped (in use by lane review-x, pane w1:p3 (svc-web); --force updates anyway)
+  ~/Sources/o/r: skipped (in use by rex block block:00000000-0000-7000-8000-000000000001 (api); --force updates anyway)
+Exit 0 whatever each repository's outcome (skips, fetch failures); 2 on usage errors.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+TIMEOUT_S = float(os.environ.get("GIT_FF_DEFAULT_TIMEOUT_S") or 45)
+LOCAL_S = 30.0  # a local git call never needs longer
+REX_S = 10.0  # one Rex CLI call, at most
+REX_UNREACHABLE = 4  # rex's exit status when the server could not be reached
+NO_REX = 127  # the managed ~/.local/bin/rex shim without a Rex CLI behind it
+TERMINAL = "com.superlogical.terminal"  # the creator_name of a Rex terminal block
+DEADLINE = [float("inf")]  # time.monotonic() at which the run's budget is spent (set in main)
+ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "LC_ALL": "C"}
+
+
+class Skip(Exception):
+    """This repository is left as it is, for the stated reason."""
+
+
+def left(cap: float = float("inf")) -> float:
+    """What is left of the run's budget, at most cap; Skip once it is spent."""
+    remaining = DEADLINE[0] - time.monotonic()
+    if remaining <= 0:
+        raise Skip("time budget spent (--timeout)")
+    return min(cap, remaining)
+
+
+def git(cwd: Path, *args: str, network: bool = False) -> subprocess.CompletedProcess[str]:
+    """git in its own session (no terminal to prompt on), killed with its children when the budget runs out."""
+    timeout = left() if network else left(LOCAL_S)
+    with subprocess.Popen(["git", "-C", str(cwd), *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, env=ENV, start_new_session=True) as call:
+        try:
+            stdout, stderr = call.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                os.killpg(call.pid, signal.SIGKILL)  # git fetch and its ssh too
+            call.communicate()
+            raise Skip(f"git {args[0]} timed out after {timeout:.0f} s"
+                       f"{' (the run budget, --timeout)' if network else ''}") from None
+    return subprocess.CompletedProcess(call.args, call.returncode, stdout, stderr)
+
+
+def first_line(result: subprocess.CompletedProcess[str]) -> str:
+    lines = [line.strip() for line in (result.stderr + "\n" + result.stdout).splitlines() if line.strip()]
+    lines = [line for line in lines if not line.startswith("hint:")] or lines
+    return (lines[0] if lines else f"exit {result.returncode}")[:200]
+
+
+def primary(path: Path) -> Path:
+    """The main working tree of the repository that holds path."""
+    if not path.exists():
+        raise Skip("no such path")
+    where = path if path.is_dir() else path.parent
+    result = git(where, "worktree", "list", "--porcelain")
+    if result.returncode != 0:
+        raise Skip("not a git repository")
+    head = result.stdout.split("\n\n", 1)[0].splitlines()
+    if not head or not head[0].startswith("worktree ") or "bare" in head[1:]:
+        raise Skip("bare repository, no checkout")
+    return Path(head[0][len("worktree "):])
+
+
+def inside(path: object, top: str) -> bool:
+    if not isinstance(path, str) or not path:
+        return False
+    real = os.path.realpath(os.path.expanduser(path))
+    return real == top or real.startswith(top.rstrip("/") + "/")
+
+
+def rex_cli() -> Path | None:
+    """The Rex CLI: the home's ~/.local/bin/rex shim, else $REX_BIN_DIR/rex; None when neither is executable."""
+    candidates = [Path.home() / ".local/bin/rex"]
+    if os.environ.get("REX_BIN_DIR"):
+        candidates.append(Path(os.environ["REX_BIN_DIR"]) / "rex")
+    return next((path for path in candidates if path.is_file() and os.access(path, os.X_OK)), None)
+
+
+class RexDown(Exception):
+    """Rex did not answer; the text says how."""
+
+
+def rex_json(tool: Path, *args: str) -> tuple[int, object]:
+    """(exit status, parsed stdout) of one `rex --autostart=false ...` call: never starts a server."""
+    try:
+        result = subprocess.run([str(tool), "--autostart=false", *args], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=left(REX_S))
+    except subprocess.TimeoutExpired:
+        raise RexDown(f"rex {args[0]} {args[1]} timed out") from None
+    except (OSError, Skip) as error:
+        raise RexDown(f"rex {args[0]} {args[1]}: {error}") from None
+    if result.returncode == REX_UNREACHABLE:
+        raise RexDown("the Rex server could not be reached")
+    if result.returncode != 0:
+        return result.returncode, None
+    try:
+        return 0, json.loads(result.stdout)
+    except ValueError:
+        return 0, None
+
+
+def rex_path(value: object) -> str | None:
+    """The local path in a terminal's pwd result, {"pwd": a file:// URL (OSC 7) or a plain path, "owner": ...}
+    in rex 1.0.1 (a bare string is accepted too); None when the terminal has not reported one ({})."""
+    if isinstance(value, dict):
+        value = next((value[key] for key in ("pwd", "cwd", "url", "path") if isinstance(value.get(key), str)), None)
+    if not isinstance(value, str) or not value:
+        return None
+    if value.startswith("file:"):
+        return unquote(urlsplit(value).path) or None  # the host part is not checked: holding is the safe side
+    return value if value.startswith(("/", "~")) else None
+
+
+def rex_blocks(tool: Path) -> tuple[list[tuple[str, str, str]], str | None]:
+    """(block id, label, working directory) of every live Rex terminal block, its directory "" while the
+    terminal has not reported one (a lane or service record naming it still holds its checkout), and why Rex
+    stopped answering (None when it did not): the blocks read before that still count. RexDown when the session
+    listing itself fails. Rex 1.0.1 lists blocks as JSON one session at a time (`block ls --json` refuses -A),
+    so this walks `rex ls --json`. A session or block that closes meanwhile (exit 3) is left out."""
+    status, listing = rex_json(tool, "ls", "--json")
+    if status == NO_REX:
+        return [], None
+    sessions = listing.get("sessions") if isinstance(listing, dict) else None
+    if status != 0 or not isinstance(sessions, list):
+        raise RexDown(f"rex ls {'exit ' + str(status) if status else 'output unreadable'}")
+    found: list[tuple[str, str, str]] = []
+    for session in sessions:
+        sid = session.get("session_id") if isinstance(session, dict) else None
+        if not isinstance(sid, str) or not sid:
+            continue
+        try:
+            status, blocks = rex_json(tool, "block", "ls", "-s", sid, "--json", "--short=false")
+        except RexDown as down:
+            return found, str(down)
+        if status == 3:
+            continue  # the session closed meanwhile
+        rows = blocks.get("blocks") if isinstance(blocks, dict) else blocks
+        if status != 0 or not isinstance(rows, list):
+            return found, f"rex block ls {'exit ' + str(status) if status else 'output unreadable'}"
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            block = row.get("block_id") or row.get("id")
+            if not isinstance(block, str) or not block:
+                continue
+            if row.get("creator_name") not in (None, TERMINAL):
+                continue  # only terminal blocks have a working directory
+            try:
+                status, pwd = rex_json(tool, "block", "call", "-b", block, "pwd")
+            except RexDown as down:
+                return found, str(down)
+            if status != 0:
+                continue  # closed meanwhile (exit 3), or no answer for this block
+            found.append((block, str(row.get("label") or ""), rex_path(pwd) or ""))
+    return found, None
+
+
+class Users:
+    """Who else uses a checkout: live lane records (Herdr's and Rex's), herdr-service and Rex mux-service
+    records, Herdr panes and Rex blocks, never the caller. A record is live while its pane or block is, or while
+    its backend does not answer. note is why Rex blocks were not counted, once the run asked Rex and it did not
+    answer."""
+
+    def __init__(self) -> None:
+        self._panes: list[dict] | None | bool = False  # False: not asked yet
+        self._blocks: list[tuple[str, str, str]] | None = None
+        self.note: str | None = None
+
+    def blocks(self) -> list[tuple[str, str, str]]:
+        """Rex's blocks with their directories, asked once a run; [] without Rex or when it did not answer."""
+        if self._blocks is None:
+            tool = rex_cli()
+            try:
+                self._blocks, down = rex_blocks(tool) if tool else ([], None)
+            except RexDown as error:
+                self._blocks, down = [], str(error)
+            if down:
+                self.note = f"Rex did not answer ({down}), its blocks not counted"
+        return self._blocks
+
+    def rex_holds(self, block: object, own_block: str) -> str | None:
+        """Whether a Rex lane or service record's block holds its checkout: None when it does not (the caller's
+        own block, or a block Rex answered without: a record its block outlived, or no Rex at all); "" for a live
+        block; a note when Rex did not answer about it (holding is the safe side)."""
+        bare = str(block or "").removeprefix("block:")
+        if own_block and bare == own_block:
+            return None
+        if bare and bare in {name.removeprefix("block:") for name, _, _ in self.blocks()}:
+            return ""
+        return " (Rex did not answer)" if self.note else None
+
+    def panes(self) -> list[dict] | None:
+        """Herdr's panes here; [] without Herdr or a running server; None when it did not answer."""
+        if self._panes is False:
+            self._panes = self._list_panes()
+        return self._panes
+
+    @staticmethod
+    def _list_panes() -> list[dict] | None:
+        tool = shutil.which("herdr")
+        if not tool:
+            return []
+        try:
+            result = subprocess.run([tool, "pane", "list"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                    timeout=left(10))
+            payload = json.loads(result.stdout or result.stderr or "{}")
+        except (OSError, subprocess.SubprocessError, ValueError, Skip):
+            return None
+        if (payload.get("error") or {}).get("code") == "server_not_running":
+            return []
+        if result.returncode != 0 or not isinstance(payload.get("result"), dict):
+            return None
+        return [row for row in payload["result"].get("panes") or [] if isinstance(row, dict)]
+
+    def of(self, top: str, own_pane: str | None) -> list[str]:
+        panes = self.panes()
+        live_ids = {row.get("pane_id") for row in panes or []}
+        labels = {row.get("label") for row in panes or []}
+        own_block = (os.environ.get("REX_BLOCK") or "").removeprefix("block:")
+        who, named = [], set()
+        # Mirrors of mux_lane.state.lane_records, herdr-service's and Rex mux-service's record_dir/read_record:
+        # this tool is installed on its own (git component); scripts/test_git_ff_default.py keeps them equal.
+        state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+        for kind, folder, pattern, label in (("lane", "herdr-lane", "*.lane", "{}"),
+                                             ("service", "herdr-service", "*.json", "svc-{}"),
+                                             ("service", "mux-service/rex", "*.json", "")):
+            for record in sorted((state / folder).glob(pattern)):
+                try:
+                    data = json.loads(record.read_text())
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(data, dict) or data.get("machine") and kind == "lane":
+                    continue  # a remote lane's cwd is a path on its own machine
+                stopped = data.get("stopped_at")
+                if kind == "service" and type(stopped) in (int, float) and stopped > 0:
+                    continue  # only a saved launch spec; any actual pane is checked independently below
+                if not inside(data.get("cwd"), top):
+                    continue
+                if folder == "mux-service/rex" or (kind == "lane" and data.get("backend") == "rex"):
+                    block = data.get("block_id") if kind == "service" else data.get("pane_id")
+                    held = self.rex_holds(block, own_block)
+                    if held is not None:
+                        who.append(f"{kind} {record.stem}{held}")
+                        named.add(str(block or "").removeprefix("block:"))
+                    continue
+                pane = data.get("pane_id")
+                if own_pane and pane == own_pane:
+                    continue  # the caller itself
+                if panes is not None and pane not in live_ids and label.format(record.stem) not in labels:
+                    continue  # a record its pane outlived
+                who.append(f"{kind} {record.stem}" + ("" if panes is not None else " (Herdr did not answer)"))
+                named.add(pane)
+        for row in panes or []:
+            pane = row.get("pane_id")
+            if pane in named or (own_pane and pane == own_pane):
+                continue
+            if inside(row.get("cwd"), top) or inside(row.get("foreground_cwd"), top):
+                who.append(f"pane {pane}" + (f" ({row['label']})" if row.get("label") else ""))
+        for block, label, path in self.blocks():
+            if (own_block and block.removeprefix("block:") == own_block) or block.removeprefix("block:") in named:
+                continue  # the caller itself, or a block its record already named
+            if inside(path, top):
+                who.append(f"rex block {block}" + (f" ({label})" if label else ""))
+        return who
+
+
+def show(path: Path) -> str:
+    home = str(Path.home())
+    text = str(path)
+    return "~" + text[len(home):] if home not in ("", "/") and (text == home or text.startswith(home + "/")) else text
+
+
+def default_branch(top: Path) -> str | None:
+    """origin/HEAD's branch, else the remote's HEAD (network); None when neither is known."""
+    local = git(top, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    if local.returncode == 0 and local.stdout.strip().startswith("origin/"):
+        return local.stdout.strip()[len("origin/"):]
+    remote = git(top, "ls-remote", "--symref", "origin", "HEAD", network=True)
+    for line in remote.stdout.splitlines():
+        if line.startswith("ref: refs/heads/") and line.endswith("\tHEAD"):
+            return line[len("ref: refs/heads/"):-len("\tHEAD")]
+    return None
+
+
+def count(top: Path, spec: str) -> int:
+    result = git(top, "rev-list", "--count", spec)
+    return int(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip().isdigit() else 0
+
+
+def fast_forward(top: Path, in_use=None) -> str:
+    if git(top, "config", "--get", "remote.origin.url").returncode != 0:
+        raise Skip("no origin remote")
+    branch = git(top, "symbolic-ref", "-q", "--short", "HEAD")
+    if branch.returncode != 0:
+        raise Skip("detached HEAD")
+    current = branch.stdout.strip()
+    default = default_branch(top)
+    if default and current != default:  # no fetch: nothing here would be updated
+        raise Skip(f"on branch {current}, default {default}")
+    who = in_use() if in_use else []
+    if who:
+        listed = ", ".join(who[:4]) + (f" and {len(who) - 4} more" if len(who) > 4 else "")
+        raise Skip(f"in use by {listed}; --force updates anyway")
+    fetch = git(top, "fetch", "--quiet", "origin", network=True)
+    if fetch.returncode != 0:
+        raise Skip(f"fetch failed: {first_line(fetch)}")
+    default = default or default_branch(top)
+    if not default:
+        raise Skip("default branch unknown (no origin/HEAD, remote HEAD unreadable)")
+    if current != default:
+        raise Skip(f"on branch {current}, default {default}")
+    upstream = f"refs/remotes/origin/{default}"
+    if git(top, "rev-parse", "--verify", "--quiet", upstream).returncode != 0:
+        raise Skip(f"origin/{default} not fetched")
+    behind, ahead = count(top, f"HEAD..{upstream}"), count(top, f"{upstream}..HEAD")
+    if not behind:
+        extra = f", {ahead} local commit{'s' * (ahead != 1)} ahead" if ahead else ""
+        return f"{default} up to date (origin/{default}{extra})"
+    if ahead:
+        raise Skip(f"{default} has diverged from origin/{default}: {ahead} local, {behind} upstream")
+    merge = git(top, "merge", "--ff-only", "--quiet", upstream)
+    if merge.returncode != 0:
+        raise Skip(f"git refused the fast-forward: {first_line(merge)}")
+    return f"{default} fast-forwarded {behind} commit{'s' * (behind != 1)} (origin/{default})"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="git-ff-default", description=__doc__.split("\n\n", 1)[1],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--timeout", type=float, default=TIMEOUT_S, metavar="S",
+                        help="the whole run's time budget (default 45, or $GIT_FF_DEFAULT_TIMEOUT_S)")
+    parser.add_argument("--force", action="store_true",
+                        help="update even while a lane, service, another pane or a Rex block uses the checkout")
+    parser.add_argument("paths", nargs="*", metavar="PATH", type=Path)
+    args = parser.parse_args()
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    DEADLINE[0] = time.monotonic() + args.timeout
+    seen: set[Path] = set()
+    users = Users()
+    own_pane = os.environ.get("HERDR_PANE_ID") or None
+    for raw in args.paths or [Path.cwd()]:
+        path = raw.expanduser().absolute()
+        try:
+            top = primary(path)
+        except Skip as skip:
+            print(f"{show(path)}: skipped ({skip})", flush=True)
+            continue
+        if top in seen:
+            continue
+        seen.add(top)
+        asked: list[bool] = []  # whether this repository got as far as the in-use check
+        in_use = None if args.force else (
+            lambda top=top, asked=asked: asked.append(True) or users.of(os.path.realpath(top), own_pane))
+        try:
+            line = fast_forward(top, in_use)
+        except Skip as skip:
+            line = f"skipped ({skip})"
+        if asked and users.note:
+            line += f"; note: {users.note}"
+        print(f"{show(top)}: {line}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
