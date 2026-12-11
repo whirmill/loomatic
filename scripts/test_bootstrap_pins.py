@@ -43,9 +43,11 @@ EXPECTED_SOURCES = {
     "k9s": ("github", "derailed/k9s"),
     "stern": ("github", "stern/stern"),
     "argocd": ("github", "argoproj/argo-cd"),
+    "gitleaks": ("github", "gitleaks/gitleaks"),
+    "yamllint": ("pypi", "yamllint"),
 }
 # Pins the fixtures answer with their own version (current); the others have a scenario of their own.
-CURRENT = ("lsp-toml", "stylua", "lsp-terraform", "lsp-sql", "k9s", "stern", "argocd")
+CURRENT = ("lsp-toml", "stylua", "lsp-terraform", "lsp-sql", "k9s", "stern", "argocd", "gitleaks")
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -102,6 +104,7 @@ def fixtures(manifest: dict[str, object]) -> dict[str, object]:
         url["harlequin"]: {"info": {"version": "2.18.1"}},
         url["ruff"]: {"info": {"version": pin["ruff"]}},
         url["lsp-go"]: {"Version": "v0.99.0", "Time": "2026-12-04T19:54:01Z"},
+        url["yamllint"]: {"info": {"version": pin["yamllint"]}},
         **{url[name]: {"tag_name": pin[name]} for name in CURRENT},
     }
 
@@ -151,7 +154,7 @@ class BootstrapPinsTests(unittest.TestCase):
                     "helm": "ahead", "kubelogin": "unknown", "azure-cli": "behind", "az-log-analytics": "behind",
                     "pi-coding-agent": "current", "herdr": "unknown", "worktrunk": "unknown", "rex": "current",
                     "yazi": "current", "posting": "current",
-                    "lazydocker": "current", "harlequin": "behind", "ruff": "current", "lsp-go": "behind",
+                    "lazydocker": "current", "harlequin": "behind", "ruff": "current", "lsp-go": "behind", "yamllint": "current",
                     **{name: "current" for name in CURRENT}}
         ensure({name: report.status for name, report in reports.items()} == expected,
                f"statuses: {({name: report.status for name, report in reports.items()})}")
@@ -172,7 +175,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(reports["yazi"].cutoff is None, "no cutoff for the exact release pin")
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
-        ensure(f"uv --exclude-newer {azure}" in text and "5 of 25 pins behind upstream" in text, text)
+        ensure(f"uv --exclude-newer {azure}" in text and "5 of 27 pins behind upstream" in text, text)
         ensure("kubelogin: HTTP 403 (rate limited)" in text, text)
 
     def test_dependency_filter_and_unknown_names(self) -> None:
@@ -200,7 +203,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source", "cutoff"], output)
         ensure([line.split()[0] for line in lines[1:3]] == ["kubectl", "helm"], output)
         code, output = run_cli(["pins"], FakeHTTP({}))
-        ensure(code == 0 and "0 of 25 pins behind upstream" in output and "network error" in output, output)
+        ensure(code == 0 and "0 of 27 pins behind upstream" in output and "network error" in output, output)
 
 
 if __name__ == "__main__":

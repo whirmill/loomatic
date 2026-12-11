@@ -308,10 +308,6 @@ class DependenciesMixin:
         if method == "az-extension":
             self.install_az_extension(name, installer_config)
             return
-        if method == "python-user":
-            packages = installer_config.get("packages") or [installer_config["package"]]
-            self.install_python_user(packages, installer_config.get("commands", []))
-            return
         if method == "rust-analyzer":
             self.install_rust_analyzer()
             return
@@ -456,9 +452,6 @@ class DependenciesMixin:
                 cutoff = f" --exclude-newer {exclude_newer}" if exclude_newer else ""
                 extras = "".join(f" --with {extra}" for extra in installer_config.get("with", []))
                 return f"uv tool install --python {installer_config['python']}{cutoff}{extras} {installer_config['package']} (isolated)"
-            if method == "python-user":
-                packages = installer_config.get("packages") or [installer_config["package"]]
-                return "python3 -m pip install --user --break-system-packages " + " ".join(packages)
             if method == "az-extension":
                 return f"az extension add --source {installer_config['url']} (SHA-256 verified)"
             if method == "rust-analyzer":

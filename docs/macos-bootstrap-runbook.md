@@ -12,8 +12,8 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    former Ghostty config and tmux profile are retired
    ([Retired: Ghostty and the tmux profile](bootstrap.md#retired-ghostty-and-the-tmux-profile)).
 2. Installs missing dependencies through Homebrew, including Neovim `0.12+`,
-   tree-sitter CLI `0.26.1+`, `gh`, `btop`, language servers and the `agent-shell`
-   tools. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
+   tree-sitter CLI `0.26.1+`, `gh`, `btop`, `tree`, `pv`, language servers and the `agent-shell`
+   tools; `gitleaks` and `yamllint` are exact pins (a release archive and a uv tool), never Homebrew. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
    official artifacts, not Homebrew; global npm packages (Pi) go to `~/.local`
    with `--prefix` when npm's global prefix is Homebrew's, so they never write
    into brew-owned paths such as a `pi-coding-agent` formula's

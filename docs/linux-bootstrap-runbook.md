@@ -11,7 +11,8 @@ change made there.
 1. Installs the dependency set through apt, dnf, pacman or yay, then probes every
    version again: Neovim `0.12+`, tree-sitter CLI `0.26.1+`, a C compiler, `make`,
    archive and search tools, the shell and Git toolchain, language servers,
-   `herdr`, `gh`, `lazygit`, `btop`, the `agent-shell` tools, `ruff` and the pinned `rex`
+   `herdr`, `gh`, `lazygit`, `btop`, `tree`, `pv`, `gitleaks`, `yamllint`, the `agent-shell` tools, `ruff`
+   and the pinned `rex`
    server binary ([Rex server](#rex-server-linux-only)).
 2. Installs `antigen` to `~/.antigen/antigen.zsh` and `nvm` to `~/.nvm` with the
    official pinned `install.sh` and `PROFILE=/dev/null`, so repo-managed shell

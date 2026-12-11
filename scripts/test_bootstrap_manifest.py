@@ -62,7 +62,6 @@ EXACT_TOOL_PINS = {
     "lsp-compose": ["@microsoft/compose-language-service@1.0.0"],
     "lsp-yaml": ["yaml-language-server@2.0.0"],
     "lsp-tailwind": ["@tailwindcss/language-server@0.16.0"],
-    "yaml-tools": ["yamllint==1.38.0", "PyYAML==6.0.3"],
 }
 
 
@@ -317,7 +316,7 @@ class BootstrapManifestTests(unittest.TestCase):
             broken.append(bool(validate_manifest(invalid)))
         ensure(all(broken), f"invalid pins were accepted: {broken}")
 
-    def test_npm_and_python_user_tools_are_pinned_exactly(self) -> None:
+    def test_npm_tools_are_pinned_exactly(self) -> None:
         root = Path(__file__).resolve().parents[1]
         manifest = load_manifest(root / "config/bootstrap.toml")
         dependencies = manifest["dependencies"]
@@ -329,18 +328,14 @@ class BootstrapManifestTests(unittest.TestCase):
                     ensure(all(re.fullmatch(r"(@[a-z0-9._-]+/)?[a-z0-9._-]+@[0-9]+\.[0-9]+\.[0-9]+", package)
                                for package in packages), f"{where} installs an unpinned npm package: {packages}")
                     ensure(bool(installer.get("before")), f"{where} lacks npm's --before cutoff")
-                if installer.get("method") == "python-user":
-                    ensure(all(re.fullmatch(r"[A-Za-z0-9._-]+==[0-9]+(\.[0-9]+)+", package) for package in packages),
-                           f"{where} installs an unpinned Python package: {packages}")
+                # pip --user --break-system-packages left with yaml-tools: Python tools are uv tools now.
+                ensure(installer.get("method") != "python-user", f"{where} installs into the user's Python with pip")
         for name, packages in EXACT_TOOL_PINS.items():
             config = dependencies[name]
             default = config["installers"]["default"]
             ensure((default.get("packages") or [default.get("package")]) == packages, f"{name} pins {default}")
             # A pinned_version would make the probe replace any other version; these keep what is installed.
             ensure("pinned_version" not in config and not config.get("managed_only"), f"{name} must stay presence-probed")
-            if name == "yaml-tools":  # The Linux package managers keep the distribution's versions.
-                ensure({item["method"] for key, item in config["installers"].items() if key != "default"} == {"package-list"},
-                       "yaml-tools package-manager installers changed")
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=root, home=Path(raw), manifest=manifest, dry_run=False)
             app.resolved_dependency_command = lambda command: f"/opt/fixture/bin/{command}"

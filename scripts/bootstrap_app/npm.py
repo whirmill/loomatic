@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
-import site
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -235,32 +233,3 @@ class NpmMixin:
         body = (f'{shim_header("Pi")}export PI_SKIP_VERSION_CHECK=1\n'
                 f'exec {shlex_quote(str(node))} {shlex_quote(str(cli))} "$@"\n')
         atomic_write_bytes(target, body.encode(), mode=0o755)
-
-    def link_python_user_commands(self, commands: list[str]) -> None:
-        if not commands:
-            return
-        scripts_dir = Path(site.getuserbase()) / ("Scripts" if os.name == "nt" else "bin")
-        local_bin = self.home / ".local/bin"
-        self.ensure_directory(local_bin)
-        for command in commands:
-            source = scripts_dir / command
-            target = local_bin / command
-            if self.runner.dry_run:
-                self.runner.log(f"Would link {target} to {source}")
-                continue
-            if not source.exists():
-                self.runner.log(f"Python user command not found after install: {source}")
-                continue
-            if target.exists() or target.is_symlink():
-                try:
-                    if target.resolve() == source.resolve():
-                        continue
-                except OSError:
-                    pass
-                self.runner.log(f"Leaving existing command in place: {target}")
-                continue
-            target.symlink_to(source)
-
-    def install_python_user(self, packages: list[str], commands: list[str]) -> None:
-        self.runner.run([sys.executable, "-m", "pip", "install", "--user", "--break-system-packages", *packages])
-        self.link_python_user_commands(commands)

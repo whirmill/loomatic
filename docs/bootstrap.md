@@ -259,6 +259,22 @@ their `~/.local/bin/lnav` and `~/.local/bin/jless` links, each only when exact.
 lnav's own configuration and state (`~/.config/lnav`, `~/.lnav`) and a Homebrew
 or distro lnav or jless stay.
 
+### Retired: chafa and yaml-tools
+
+`chafa` (terminal image previews) is no longer a default dependency: nothing in Loomatic uses it (Yazi
+previews images with its own previewer). `yaml-tools` is gone too: it installed yamllint and PyYAML into the
+user's Python with `pip install --user --break-system-packages` (or the distribution's packages on Linux);
+the default `yamllint` is now a standalone pinned uv tool, and no Loomatic script imports PyYAML. Neither is
+ever uninstalled: an unmanaged `~/.local/bin/yamllint` (the pip script's link) moves to the bootstrap backup
+when the pinned yamllint installs, and the first install after this change, while the install record still
+names them, prints the removal command for each copy it finds, for example
+
+```sh
+brew uninstall chafa
+python3 -m pip uninstall --break-system-packages yamllint PyYAML   # keep PyYAML if your scripts import yaml
+sudo apt-get remove chafa yamllint python3-yaml                    # Linux (dnf, pacman and yay likewise)
+```
+
 ### Overlay: your machine-local files from a repository of your own
 
 The machine-local files Loomatic reads but never writes (the contract profile,
@@ -428,10 +444,11 @@ in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repos
 
 Default dependencies (`full` alias): the `base` toolchain (`git zsh curl
 neovim tree-sitter c-compiler make unzip tar ripgrep fd bat fzf jq timeout watch
-direnv chafa nvm gh lazygit btop herdr`), the default language servers (`lsp` alias,
-[Language servers](#language-servers)), `yaml-tools`, `playwright-cli`, the `agent-shell` tools (`uv yq shellcheck shfmt actionlint
-ast-grep glab`) and `ruff`; Linux adds `rex`, the pinned Rex server and CLI
-binary, so a Linux machine can be a Rex host.
+direnv nvm gh lazygit btop tree pv herdr`), the default language servers (`lsp` alias,
+[Language servers](#language-servers)), `gitleaks`, `yamllint`, `playwright-cli`, the `agent-shell` tools
+(`uv yq shellcheck shfmt actionlint ast-grep glab`) and `ruff`; Linux adds `rex`, the pinned Rex server and CLI
+binary, so a Linux machine can be a Rex host. Loomatic is a general development environment, so these serve
+every project on the machine, not only this repository; stack-specific tools are opt-in.
 Harness components also pull their own CLIs (`claude-code`, `codex-cli`,
 `pi-coding-agent`, `antigravity-cli`, `worktrunk`) and the agent toolbelt every root contract names:
 `agent-search` (`ripgrep fd jq fzf gh`) and `agent-shell`. The contracts send
@@ -468,6 +485,12 @@ manager. Notable install paths:
   linked from `~/.local/bin/ruff`; only that managed copy satisfies the pin
   (`bootstrap.py pins --dependencies ruff` reports a newer release). The
   bootstrap installs the CLI only and configures no project for it.
+- `gitleaks` 8.30.1 (secret scanning: `gitleaks git` over history, `gitleaks git --staged` or
+  `gitleaks dir` before a commit) is an exact, SHA-256-verified release pin under
+  `~/.local/share/gitleaks/8.30.1`; the bootstrap installs only the CLI and adds no hook or CI job.
+- `yamllint` 1.38.0 (the YAML linter the implementation skill's focused checks run) is an exact
+  uv tool like `ruff` (`--exclude-newer 2026-01-14T00:00:00Z`), linked from `~/.local/bin/yamllint`.
+- `tree` and `pv` come from the native package manager, installed only when missing.
 - The `nvim` alias guarantees Neovim `0.12+` and tree-sitter CLI `0.26.1+`; on
   Linux an older distro Neovim is shadowed by a checksum-verified `0.12.6` archive.
 - On Linux, as on macOS, Claude Code, Codex, agy, Worktrunk and `herdr` always
@@ -825,5 +848,3 @@ a failure); an interrupt stops them.
   `python3 scripts/setup_nvim.py` (isolated by default, `--live` after it passes);
   read the [Treesitter notes](nvim-treesitter-bootstrap-notes.md) before
   changing pins.
-- `chafa --format=kitty image.png` previews images on a terminal with the Kitty graphics protocol
-  (sixels or Unicode/ANSI blocks elsewhere).
