@@ -761,7 +761,9 @@ class Runner:
             self.say(f"exited with {core.exit_text(code)}; runs again in {delay:g} s (Ctrl-C stops it for good)")
             if not self.pause(delay):
                 if not self.hung_up:
-                    self.say("not run again (interrupted while it waited to respawn)")
+                    data = read_record(self.name)
+                    self.say("not run again (" + (f"stopped by {PROG} stop" if data and stopping(data) else
+                                                  "interrupted while it waited to respawn") + ")")
                 break
         return self.finish(code)
 

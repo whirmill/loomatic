@@ -1063,14 +1063,15 @@ def exited(name: str, code: int, respawn: bool, token: str, proto: int = 1) -> i
     try:
         sleep_until(now + delay)  # Ctrl-C here (a stop, or by hand) ends the loop
     except KeyboardInterrupt:
-        with contextlib.suppress(OSError):
-            print(f"herdr-service {name} ({token}): not run again (interrupted while it waited to respawn)", flush=True)
         with locked():
             data = read_record(name)
             if active_token(data, token):
                 data.pop("next_run_at", None)
                 data["health"] = "interrupted"
                 write_record(name, data)
+        with contextlib.suppress(OSError):
+            why = "interrupted while it waited to respawn" if active_token(data, token) else "stopped"
+            print(f"herdr-service {name} ({token}): not run again ({why})", flush=True)
         return 1
     with locked():
         data = read_record(name)

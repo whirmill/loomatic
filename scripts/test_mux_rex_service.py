@@ -584,7 +584,10 @@ class RexServiceTest(unittest.TestCase):
 
     def test_the_runner_prints_a_header_on_every_run_and_a_line_on_every_exit(self) -> None:
         # A silent command (caffeinate) leaves the window empty but for the runner's own lines, which carry its token.
-        done = self.start("quiet", "sh", "-c", "sleep 0.3; kill -TERM $$", respawn="0.1")
+        # Run 1 ends by a signal; run 2 lasts until the stop.
+        marker = self.tmp / "ran-once"
+        command = f"[ -e {shlex.quote(str(marker))} ] && exec sleep 600; touch {shlex.quote(str(marker))}; sleep 0.3; kill -TERM $$"
+        done = self.start("quiet", "sh", "-c", command, respawn="0.1")
         self.assertEqual(done.returncode, 0, done.stderr)
         token = self.record("quiet")["token"]
         self.wait_for(lambda: "(run 2) in " in self.output("block:01"), what="the second run's header")
@@ -594,7 +597,7 @@ class RexServiceTest(unittest.TestCase):
         self.assertTrue(all(line.startswith(prefix) for line in lines), lines)
         lines = [line.removeprefix(prefix) for line in lines]
         self.assertRegex(lines[0], rf"^started \d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d \(run 1\) in {re.escape(str(self.cwd.resolve()))}$")
-        self.assertEqual(lines[1], "command: sh -c 'sleep 0.3; kill -TERM $$'")
+        self.assertEqual(lines[1], f"command: {shlex.join(['sh', '-c', command])}")
         self.assertRegex(lines[2], r"^restart policy: respawns 0.1 s after each exit \(doubling up to [0-9.]+ s while it "
                                    r"exits within [0-9.]+ s\); a Ctrl-C by hand ends it$")
         self.assertEqual(lines[3], "stop: mux-service stop quiet")
