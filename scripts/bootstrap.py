@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from bootstrap_app import BootstrapApp
+from bootstrap_app.dependencies import PENDING_EXIT
 from bootstrap_app.overlay import MUX_BACKENDS, configured_mux_backend
 from bootstrap_app.core import (  # re-exported: tests and tools import them from bootstrap
     CUSTOM_KINDS,
@@ -309,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
             skip_dependency_install=False,
             deps_only=True,
         )
-        return 0
+        return PENDING_EXIT if app.pending_sudo else 0
 
     app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
     # The commit the --changed-since diff is taken against and the install record stores, resolved once now.
@@ -386,7 +387,8 @@ def main(argv: list[str] | None = None) -> int:
         only_dependencies=only_dependencies,
         advance_record=advance,
     )
-    return 0
+    # Package-manager steps left for an interactive run: synced otherwise, but not complete (forge-task: pending).
+    return PENDING_EXIT if app.pending_sudo else 0
 
 
 if __name__ == "__main__":

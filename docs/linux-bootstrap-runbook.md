@@ -150,6 +150,12 @@ python3 scripts/bootstrap.py install --yes --skip-dependency-install
 SKIP_PACKAGE_INSTALL=1 python3 scripts/bootstrap.py install --yes
 ```
 
+An unattended sync (the post-merge one `forge-task finish` runs over SSH) cannot
+type the sudo password: unless sudo is passwordless, it skips the apt, dnf, pacman
+and yay installs, syncs everything else and exits 75 with a `PENDING` line naming
+the packages; run `python3 scripts/bootstrap.py install --yes` in a terminal on this
+machine to install them ([Install behavior](bootstrap.md#install-behavior)).
+
 ## Running lanes on this machine from another one
 
 To run delegated lanes on this machine from a coordinator elsewhere, save it on

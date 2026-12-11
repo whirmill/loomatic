@@ -82,7 +82,8 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              and survives SSH disconnects, but not necessarily session-manager
              teardown. Explicitly detached descendants are outside its process
              group. Remote summaries show only status and the log path:
-             ~/.cache/forge-task/post-merge-<sha12>.log; never fatal;
+             ~/.cache/forge-task/post-merge-<sha12>.log; exit 75 reads as
+             pending (steps left for an interactive run), a warning; never fatal;
           8. `wt remove --no-delete-branch <branch>` when the worktree is clean
              (with --delete-branches: `wt remove <branch>`, which deletes only a
              merged branch, and delete the remote branch in one push leased on

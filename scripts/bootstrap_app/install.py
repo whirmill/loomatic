@@ -426,11 +426,16 @@ class InstallMixin:
             raise BootstrapError(str(error)) from error
         self.report_retired_elixir()
         self.report_retired_packages()
-        self.write_install_record(components=[] if deps_only else components, dependencies=installed,
-                                  advance=advance_record and not deps_only and not skip_dependency_install)
+        # A dependency left for an interactive run (pending_sudo) is not recorded as installed, and the commit stays
+        # where it was: the next --changed-since install (and check_machines) still sees what this run did not bring.
+        self.write_install_record(components=[] if deps_only else components,
+                                  dependencies=[name for name in installed if name not in self.pending_sudo],
+                                  advance=advance_record and not deps_only and not skip_dependency_install
+                                  and not self.pending_sudo)
         # Only a successful run prunes: a failed one keeps every backup it may need.
         prune_backups(self.home, keep=KEEP_RUNS, current=self.backup_dir, dry_run=self.runner.dry_run,
                       log=self.runner.log)
+        self.report_pending_sudo()  # last, so it is the line a post-merge summary shows
 
     def _apply_install(
         self,

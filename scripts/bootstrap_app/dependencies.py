@@ -5,13 +5,14 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import bootstrap_downloads  # called through the module: one patch point for tests
-from bootstrap_journal import BootstrapError, RunResult
+from bootstrap_journal import BootstrapError, RunResult, shlex_quote
 from bootstrap_sync import atomic_write_bytes
 
 from .core import parse_version, version_at_least
@@ -19,8 +20,69 @@ from .core import parse_version, version_at_least
 # os.uname().machine -> the architecture in herdr-core's release targets (linux-x86_64, linux-aarch64).
 HERDR_CORE_ARCHES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
 
+# An install that left package-manager steps for an interactive run (they need sudo, which an unattended run cannot
+# use) ends with this status once everything else is synced: EX_TEMPFAIL, which forge-task finish reports as a
+# pending post-merge, a warning, not a failure.
+PENDING_EXIT = 75
+# Package managers that call sudo themselves (an AUR helper asks for the password partway through).
+SELF_SUDO_INSTALLERS = frozenset({"yay", "paru"})
+
+
+def needs_sudo(command: list[str] | None) -> bool:
+    return bool(command) and Path(command[0]).name in {"sudo", *SELF_SUDO_INSTALLERS}
+
+
+def stdin_is_terminal() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty()
+
 
 class DependenciesMixin:
+    def sudo_usable(self) -> bool:
+        """Whether a package-manager step that needs sudo may run: in an interactive run (stdin is a terminal) sudo
+        prompts as always; otherwise only when sudo works without a password (`sudo -n true`, which never prompts).
+        Asked once per run; never passes or stores a password."""
+        if self._sudo_usable is None:
+            if stdin_is_terminal():
+                self._sudo_usable = True
+            elif shutil.which("sudo") is None:
+                self._sudo_usable = False
+            else:
+                result = self.runner.run(["sudo", "-n", "true"], capture_output=True, check=False, probe=True)
+                self._sudo_usable = result.returncode == 0
+        return self._sudo_usable
+
+    def defer_sudo_packages(self, name: str, installer_name: str, packages: list[str]) -> bool:
+        """Leave name's package-manager install for an interactive run when its refresh or install step needs sudo
+        and this run cannot use it (sudo_usable); one line now, and the end of the run names every package left and
+        the command to run (report_pending_sudo). A dry run runs nothing, so it defers nothing."""
+        steps = [self.platform.update_command(installer_name),
+                 self.platform.install_packages_command(installer_name, packages)]
+        if self.runner.dry_run or not any(needs_sudo(step) for step in steps) or self.sudo_usable():
+            return False
+        self.pending_sudo[name] = (installer_name, list(packages))
+        self.runner.log(f"Not installing {name} now: {' '.join(steps[-1])} needs sudo, which this unattended run "
+                        "cannot use (no terminal, and `sudo -n true` fails)")
+        return True
+
+    def report_pending_sudo(self) -> None:
+        """The one line naming every package left for an interactive run and the command that installs them."""
+        if not self.pending_sudo:
+            return
+        by_installer: dict[str, list[str]] = {}
+        waiting = []
+        for name, (installer_name, packages) in self.pending_sudo.items():
+            if installer_name:
+                by_installer.setdefault(installer_name, []).extend(packages)
+            else:
+                waiting.append(f"{name} (needs {', '.join(packages)})")
+        commands = "; ".join(" ".join(self.platform.install_packages_command(installer, list(dict.fromkeys(packages))))
+                             for installer, packages in by_installer.items())
+        home = "" if self.home == Path.home() else f" --home {shlex_quote(str(self.home))}"
+        rerun = f"cd {shlex_quote(str(self.repo_root))} && python3 scripts/bootstrap.py install --yes{home}"
+        also = f"; and after them {', '.join(waiting)}" if waiting else ""
+        self.runner.log(f"PENDING (needs sudo in an interactive run): {commands}{also}. Everything else is synced; "
+                        f"the install record does not count them as installed. Run in a terminal: {rerun}")
+
     def install_gh_local(self, installer_config: dict[str, Any]) -> None:
         version = str(installer_config["version"])
         url = self.download_url_for_host(installer_config)
@@ -226,13 +288,12 @@ class DependenciesMixin:
         installer_config: dict[str, Any],
     ) -> None:
         method = installer_config.get("method")
-        if method == "package":
+        if method in ("package", "package-list"):
+            packages = [installer_config["package"]] if method == "package" else list(installer_config["packages"])
+            if self.defer_sudo_packages(name, installer_name, packages):
+                return
             self.platform.prepare_installer(installer_name, self.runner.run, self.runner.dry_run)
-            self.runner.run(self.platform.install_command(installer_name, installer_config["package"]))
-            return
-        if method == "package-list":
-            self.platform.prepare_installer(installer_name, self.runner.run, self.runner.dry_run)
-            self.runner.run(self.platform.install_packages_command(installer_name, installer_config["packages"]))
+            self.runner.run(self.platform.install_packages_command(installer_name, packages))
             return
         if method == "brew-cask":
             if self.platform.key != "darwin" or not shutil.which("brew"):
@@ -379,6 +440,11 @@ class DependenciesMixin:
             if requirement not in self.dependencies:
                 raise BootstrapError(f"Unknown prerequisite for {name}: {requirement}")
             self.install_dependency(requirement, installing)
+        waiting = [requirement for requirement in config.get("requires", []) if requirement in self.pending_sudo]
+        if waiting:
+            self.pending_sudo[name] = ("", waiting)
+            self.runner.log(f"Not installing {name} now: it needs {', '.join(waiting)}, left for an interactive run")
+            return
 
         if config.get("skip_with_package_flag") and os.environ.get("SKIP_PACKAGE_INSTALL") == "1":
             self.runner.log(f"Skipping {name} installation because SKIP_PACKAGE_INSTALL=1")
@@ -395,7 +461,7 @@ class DependenciesMixin:
             return
         self.run_dependency_installer(name, installer_name, installer_config)
         self.invalidate_dependency_probe(name)
-        if self.runner.dry_run:
+        if self.runner.dry_run or name in self.pending_sudo:
             return
         if self.is_dependency_present(name, config):
             self.log_pin_state(name, before=False)
@@ -407,7 +473,7 @@ class DependenciesMixin:
             self.runner.log(f"{name} still fails its version probe; using verified fallback {fallback_name}")
             self.run_dependency_installer(name, fallback_name, fallback_config)
             self.invalidate_dependency_probe(name)
-            if self.is_dependency_present(name, config):
+            if name in self.pending_sudo or self.is_dependency_present(name, config):
                 return
 
         pinned, minimum = config.get("pinned_version"), config.get("minimum_version")

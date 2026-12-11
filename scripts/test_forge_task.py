@@ -879,6 +879,17 @@ class ForgeTaskTests(unittest.TestCase):
         merged = self.state()["prs"]["9"]["mergeCommit"]["oid"]
         self.assertIn("broke", (base / f"home-m1/.cache/forge-task/post-merge-{merged[:12]}.log").read_text())
 
+    def test_a_pending_post_merge_is_a_warning(self) -> None:
+        self.machines(("m1", "Sources/o/r", True))
+        self.post_merge("echo 'PENDING (needs sudo in an interactive run): yay -S --noconfirm btop'; exit 75")
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pending = "post-merge pending (exit 75: steps left for an interactive run, see the log)"
+        self.assertIn(f"PostMerge here: {pending}: PENDING (needs sudo in an interactive run): yay -S --noconfirm btop; "
+                      "log ", result.stdout)
+        self.assertIn(f"; {pending}; log ~/.cache/forge-task/", result.stdout)
+        self.assertNotIn("post-merge failed", result.stdout)
+
     def test_remote_post_merge_selects_first_pinned_checkout_and_keeps_output_in_log(self) -> None:
         tool = load_tool("machines")
         folder = "Sources/o/checkout's name $(false)"
