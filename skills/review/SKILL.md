@@ -23,7 +23,11 @@ context does not imply independent errors.
 Requirements -> changed behavior -> counterexamples -> source/test evidence.
 Look for omitted preconditions, regressions, contract violations and scope creep.
 Separate demonstrated objections, hypotheses and preferences; do not invent
-criticism to appear independent. For security claims verify version, key and
+criticism to appear independent. Audit tests too: each acceptance criterion
+has one; expected values come from the spec, not the head's output; the
+kill-check record shows assertion failures on the base or a named mutation (not
+import or collection errors); no implementer commit weakened, skipped or
+deleted them, and none mixes tests with code. For security claims verify version, key and
 consumer; a weak primitive alone is not an exploit.
 
 ## Output

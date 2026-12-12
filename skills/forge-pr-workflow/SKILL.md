@@ -34,7 +34,14 @@ the owning remote's default branch, from any worktree (its `Config` line).
    --body-file F`; `--closes` only when the merge completes the issue (a
    stacked PR's issue closes by hand after checking the integration).
 4. Keep the PR text current (keep others' text); comment decisions, scope
-   changes, blockers and verification on the PR and issue.
+   changes, blockers and verification on the PR and issue. A behavioral change
+   keeps a `## Test authoring` section: `Mode: independent` (test author first)
+   or `post-impl` (net-new interfaces) with `Author:` (lane, harness/model),
+   `Vendor: <implementer> -> <author>` and `Kill-check:`; or one declared
+   `Exemption:` (docs-only, test-only, config-or-pin, pure-refactor,
+   emergency with a follow-up issue, lone-root with an independent review).
+   Where `.agents/forge.toml` has `[tests]`, `ready` and `finish` check it
+   against the PR's commits (`python3 $FT finish --help`, config).
 5. When complete and locally green, report readiness and stop. Only on
    explicit user request run `python3 $FT ready <pr>`: it marks the PR ready
    and moves its issues to the review status (costly CI may start).

@@ -28,14 +28,15 @@ launcher. The Rex lane guard is retired: do not start it.
   harness, account and model. No fallback but a role's declared subscription
   route (`FALLBACK:`, `lane quota --help`); an unavailable or logged-out target
   is a blocker.
-- `lane start <name> --role writer|review|ops|harness-verify --cwd <worktree>`
+- `lane start <name> --role writer|review|ops|harness-verify|test-author --cwd <worktree>`
   routes by the machine's table (else `--kind agy|claude|codex|pi`, `--model`,
   `--effort`; explicit flags win) and prints the model line: check it before
   prompting. Exit code 3 is a startup dialog: handle it as under Questions.
   Full access removes prompts, not limits.
 - The name is the lane's branch slug (a short task slug for a read-only lane,
   `-<kind>` only to avoid a collision). Each writer gets its own Worktrunk
-  worktree on `<type>/<slug>` (a Conventional Commit type), path from the
+  worktree on `<type>/<slug>` (a Conventional Commit type; a test author
+  shares it, below), path from the
   shared template (`start --wt-branch` makes it); worktrees still share refs,
   databases and ports. A read-only review gets its own `wt` worktree (a primary
   checkout moves with fresh main) at the pinned commit (`--wt-branch <branch>
@@ -84,6 +85,21 @@ correction is a plain `send`.
 While a lane owns a worktree or an external system or app (an app on a server,
 a database), you do not write to it either: send the change to that lane, or
 close the lane first.
+
+## Test authoring
+
+A behavioral change's tests come from a `--role test-author` lane of another
+vendor (`--implementer <lane>` or `--implementer-vendor`), never its
+implementer, even for your direct fix. Same worktree, one writer at a time,
+each started with `lane start --cwd <repo> --wt-branch <branch>`: the test
+author first (failing tests from the issue and public interfaces, never the
+implementer's diff or result; commits, closes), then the implementer. Net-new
+interfaces: a declared post-impl order (implementer first; the test author
+then kill-checks with a mutation). Kill-check: each test fails by assertion on
+the base or the mutation (not by import or collection error), passes on the
+head. The implementer never weakens, skips or deletes them; disputes come to
+you (a test bug mid-way: Loomatic's `docs/orchestration.md`). Exemptions and
+the PR record: forge-pr-workflow.
 
 ## Waiting
 

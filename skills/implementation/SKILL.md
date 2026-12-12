@@ -12,8 +12,14 @@ Write code that lands in the repository as is, following existing patterns.
 1. Explore before writing: entry points, existing tests, conventions of the module.
 2. Prefer the smallest complete change that satisfies the requirements; reuse what
    exists.
-3. Add or update hermetic tests when they verify changed behavior; do not impose
-   new tests on low-impact reversible edits.
+3. A behavioral change's tests come from a separate test-author lane of another
+   vendor (orchestration's "Test authoring"): as its implementer write none,
+   except declared mechanical re-pins or spec-change edits in test-only commits,
+   and never weaken, skip or delete its tests (disputes go to the coordinator).
+   As the test author, or a lone root that says so in the PR, write hermetic
+   tests from the spec and kill-check them: each fails by assertion (not an
+   import or collection error) on the base or a named mutation and passes on
+   the head. Low-impact reversible edits need no new tests.
 4. Validate with the repository's real commands (build, lint, tests, including new
    ones) and review the diff for scope and unsafe defaults. A plausible patch or
    two smoke runs are not enough.
