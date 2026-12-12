@@ -12,6 +12,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -267,6 +268,28 @@ def write_job(root: Path, name: str, lane: str | None, state: str, *, pid: int |
 
 
 class MachineLaneTests(unittest.TestCase):
+    _class_tmp: tempfile.TemporaryDirectory[str]
+    _git_empty: Path
+    _git_origin: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls._class_tmp = tempfile.TemporaryDirectory()
+        base = Path(cls._class_tmp.name).resolve()
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        cls._git_empty = base / "git-empty"
+        subprocess.run(["git", "init", "-q", str(cls._git_empty)], check=True, env=git_env)
+        cls._git_origin = base / "git-origin"
+        shutil.copytree(cls._git_empty, cls._git_origin)
+        subprocess.run(["git", "-C", str(cls._git_origin), "remote", "add", "origin",
+                        "git@github.com:example-user/example-repo.git"], check=True, env=git_env)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._class_tmp.cleanup()
+        super().tearDownClass()
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name).resolve()
@@ -393,11 +416,8 @@ class MachineLaneTests(unittest.TestCase):
         self.assertLess(fresh, next(n for n, line in enumerate(calls) if line.startswith("box2: herdr agent start")))
 
     def test_trust_reads_the_origin_there_and_answers_there(self) -> None:
-        git = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         for path in (self.worktree, self.base / "main"):
-            subprocess.run(["git", "init", "-q", str(path)], check=True, env=git)
-            subprocess.run(["git", "-C", str(path), "remote", "add", "origin", "git@github.com:example-user/example-repo.git"],
-                           check=True, env=git)
+            shutil.copytree(self._git_origin, path, dirs_exist_ok=True)
         (self.base / "home").mkdir()
         (self.base / "home/.claude.json").write_text(json.dumps({"projects": {
             str(self.base / "main"): {"hasTrustDialogAccepted": True}}}))
@@ -413,11 +433,8 @@ class MachineLaneTests(unittest.TestCase):
     def agy_lane_there(self, **env: str) -> tuple[subprocess.CompletedProcess, str, str]:
         """Start an agy lane fix-y on box2 under the trust rule, in a --wt-branch worktree the peer names by a linked
         path: (the start, that linked path, its resolved path)."""
-        git = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         for path in (self.worktree, self.base / "main"):
-            subprocess.run(["git", "init", "-q", str(path)], check=True, env=git)
-            subprocess.run(["git", "-C", str(path), "remote", "add", "origin", "git@github.com:example-user/example-repo.git"],
-                           check=True, env=git)
+            shutil.copytree(self._git_origin, path, dirs_exist_ok=True)
         (self.base / "home").mkdir()
         (self.base / "home/.claude.json").write_text(json.dumps({"projects": {
             str(self.base / "main"): {"hasTrustDialogAccepted": True}}}))
@@ -1835,7 +1852,7 @@ class MachineLaneTests(unittest.TestCase):
                       'printf \'{"action":"created","branch":"feat/y","path":"%s","base_branch":"main"}\\n\' '
                       '"$FAKE_DIR/tree"\n')
         wt.chmod(0o755)
-        subprocess.run(["git", "init", "-q", str(self.worktree)], check=True)
+        shutil.copytree(self._git_empty, self.worktree, dirs_exist_ok=True)
         result = self.run_tool("start", "fix-y", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
                                "--wt-branch", "feat/y")
         self.assertEqual(result.returncode, 0, result.stderr)
