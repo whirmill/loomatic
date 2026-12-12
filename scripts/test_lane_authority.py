@@ -1837,9 +1837,9 @@ class GuardTests(unittest.TestCase):
 
     def test_prefilter_matches_every_refusal_fixture_and_skips_safe_commands(self) -> None:
         from harness_config import LANE_GUARD, LANE_PREFILTER_CASE, lane_guard_command
-        self.assertEqual(LANE_PREFILTER_CASE, "*push*|*send-pack*|*merge*|*forge*task*|*kubectl*|*helm*")
+        self.assertEqual(LANE_PREFILTER_CASE, "*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*")
         pi_source = (ROOT / "pi/.pi/agent/packages/loomatic-core/lane-authority.ts").read_text()
-        self.assertIn("/push|send-pack|merge|forge[\\s\\S]*task|kubectl|helm/", pi_source)
+        self.assertIn("/push|send-pack|merge|accept|forge[\\s\\S]*task|kubectl|helm/", pi_source)
         self.assertNotIn("spawnSync", pi_source)
 
         installed = self.home / LANE_GUARD

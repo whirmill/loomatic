@@ -73,8 +73,8 @@ class AntigravityBootstrapTests(unittest.TestCase):
         self.assertEqual(pairs[0][1], Path("/temporary/home/.gemini/GEMINI.md"))
         skills = {target.relative_to("/temporary/home/.gemini/config/skills").parts[0] for _, target in pairs[1:]}
         # The shared method skills every harness gets (skills/selection.toml; discord only with its component), plus
-        # orchestration and memory.
-        self.assertEqual(skills, {*skill_selection.load(REPO).skills, "orchestration", "engram-memory"})
+        # memory (orchestration comes from ~/.agents/skills, which agy reads natively).
+        self.assertEqual(skills, {*skill_selection.load(REPO).skills, "engram-memory"})
         with_discord = antigravity_config.source_files(REPO, Path("/temporary/home"), {"discord"})
         self.assertIn(Path("/temporary/home/.gemini/config/skills/discord/SKILL.md"),
                       [target for _, target in with_discord])
@@ -154,8 +154,8 @@ class AntigravityBootstrapTests(unittest.TestCase):
             (home / ".gemini/oauth_creds.json").write_text("{}")  # never read or touched
             self.install(self.app(home))
             self.assertEqual((home / ".gemini/GEMINI.md").read_text(), render("antigravity"))
-            skill = home / ".gemini/config/skills/orchestration/SKILL.md"
-            self.assertEqual(skill.read_bytes(), (REPO / "mux/skills/orchestration/SKILL.md").read_bytes())
+            skill = home / ".gemini/config/skills/engram-memory/SKILL.md"
+            self.assertEqual(skill.read_bytes(), (REPO / antigravity_config.SKILL_SOURCE).read_bytes())
             self.assertEqual((home / ".gemini/config/skills/forge-pr-workflow/scripts/forge_task.py").stat().st_mode & 0o777, 0o755)
             merged = json.loads(settings.read_text())
             self.assertEqual(merged, {**BASELINE, "colorScheme": "dark", "permissions": {"deny": ["command(sudo)"]}})
@@ -404,7 +404,7 @@ class AntigravityBootstrapTests(unittest.TestCase):
             self.assertEqual(check_antigravity_runtime.hook_problems(home, installed), [])
             problems, selected, unmanaged = check_antigravity_runtime.skill_problems(REPO, home)
             self.assertEqual((problems, unmanaged), ([], []))
-            self.assertIn("orchestration", selected)
+            self.assertIn("engram-memory", selected)
             # Group order has no runtime effect and a sync keeps existing positions: never a problem.
             managed = antigravity_config.managed_hooks(home)
             reordered = {name: installed[name] for name in reversed(list(installed))}
