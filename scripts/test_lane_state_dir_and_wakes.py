@@ -233,7 +233,7 @@ def _check_reader_lane_authority(root: Path, folder: str) -> bool:
         "import os; got = recorded_allow('demo', dict(os.environ)); "
         "print(json.dumps(sorted(got) if got is not None else None))"
     )
-    proc = subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=30)
+    proc = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout) == ["merge"]
 
@@ -340,7 +340,7 @@ def _check_reader_mux_job_lane_live(root: Path, folder: str) -> bool:
         f"import sys, json; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
         "from mux_job.core import lane_live; print(json.dumps(lane_live('demo')))"
     )
-    proc = subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=30)
+    proc = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout) is True
 
@@ -355,7 +355,7 @@ def _check_reader_mux_notify(root: Path, folder: str) -> bool:
         f"import sys, json, os; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
         "import mux_notify; print(json.dumps(mux_notify.in_lane(dict(os.environ))))"
     )
-    proc = subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=30)
+    proc = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout) is True
 
@@ -378,7 +378,7 @@ def _check_reader_layout_presets(root: Path, folder: str) -> bool:
         f"import mux_layout_presets as p; preset = p.review({str(cwd)!r}, dict(os.environ), None); "
         "print(preset.column[0].line)"
     )
-    proc = subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=30)
+    proc = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     return str(lanes) in proc.stdout
 
@@ -394,7 +394,7 @@ def _check_reader_rex_lane_runner(root: Path, folder: str) -> bool:
         "from mux_rex.lane_runner import own_record; "
         "print(json.dumps(own_record('demo', 'gen1', 'block:9')))"
     )
-    proc = subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=30)
+    proc = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout) is True
 
@@ -562,7 +562,7 @@ def test_process_scan_and_laneguard_arm_lane_wait_watch_and_remote_lanes() -> No
         "]; "
         "print(json.dumps({cmd: waits_on(cmd, 'demo') for cmd in cases}))"
     )
-    proc = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=30)
+    proc = subprocess.run([sys.executable, "-I", "-B", "-c", code], capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     results = json.loads(proc.stdout)
     for cmd, matched in results.items():
