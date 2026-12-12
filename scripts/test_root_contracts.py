@@ -40,6 +40,7 @@ INVARIANTS = (
     "Login, account, credential and billing changes belong to the user",
     "close a terminal you do not own, the user's included", "Persistent services use `mux-service`", "`herdr-service` on Herdr", "Never kill shared sessions or processes by name",
     "nor stop or restart Herdr or Rex", "never a watch plus polling of the same thing",
+    "Wait on a `mux-job` or a lane (`lane send`/`wait`)",
     # forge authority, item by item
     "A delegated root carries only the forge authority its assignment grants", "push-only mirrors",
     "Ready promotion, merge", "mirror pushes the repository does not define", "approvals",
@@ -49,18 +50,19 @@ INVARIANTS = (
 )
 HARNESS = {
     "claude": ("denies Agent", "AskUserQuestion", "never `.claude/worktrees`", "API billing", "fast mode", "extra usage",
-               "xhigh/max", "automatic model/provider fallback", "Do not change your own permission mode."),
+               "xhigh/max", "automatic model/provider fallback", "Do not change your own permission mode.",
+               "as its own `run_in_background` command (`--foreground` is implied)"),
     "codex": ("multi_agent and multi_agent_v2 are off", "Codex Desktop worktrees", "API-billing fallback", "xhigh/max",
               "preserve explicit user model/account choices", "Plan mode is read-only", "native Goals only on request",
               "does not prove the effective effort",
-              "agent-memory checkpoint"),
+              "agent-memory checkpoint", "wakes the thread with `codex queue`", "`mux-job wait --foreground`"),
     "pi": ("No subagent packages", "ask_user_question", "Preserve explicit user model/provider choices",
            "automatic model/provider fallback", "`/wt`", "OpenRouter is an explicit alternative",
-           "Native Pi compaction stays on"),
+           "Native Pi compaction stays on", "with job_wait or lane_wait"),
     "antigravity": ("Google Cloud project, Pay As You Go, AI credits", "xhigh/max",
                     "automatic model/provider fallback", "invoke_subagent, define_subagent, /swarm",
                     "ask_question", "Do not change your own permission mode.", "agent-memory checkpoint",
-                    "project AGENTS.md"),
+                    "project AGENTS.md", "with `--foreground` in an async run_command"),
 }
 
 # A bilingual profile with every value set (synthetic values): the renders it gives are pinned byte for byte, so a
@@ -75,10 +77,10 @@ pi = "example-provider/example-model / medium"
 antigravity = "(Example Plan\\nExample Quota), Example Model (Medium)"
 """
 BILINGUAL_SHA256 = {
-    "claude": "8058f44365f83bff45aa2e6bf736b5223011341890ac89d48df0a570517fdf91",
-    "codex": "e753334de5cc7285e3075e7d0c41cfef2670f9e28215dad0785ee17cf50451c1",
-    "pi": "b8d170e7fc7a5d3d1674c00425c29a2d9e4ad85a2f8ada94f35e0dded83ef10a",
-    "antigravity": "4094b0fcdf277c146a565e5bfc2584ef99c6b88f83a2121b6eda74b0f11fa098",
+    "claude": "3c639c029cc2db11bb03e0eb2680b000ce990f0f78456702aa6955cf5732ac43",
+    "codex": "3f2492801e897baba4f7bc02c62ec812639dc68143e3ad2e0d4f12833eef11b7",
+    "pi": "ebedfa59e25680c314e6af947bb871a4815cf0e579a925f7bd8801e855d00387",
+    "antigravity": "a2efa736660f29c60eeef1f7d023bf3810ae1aeef1207c5899806f3889bc4a7c",
 }
 BILINGUAL_MARKERS = ("Answer the user in French", "Coordinator-lane traffic is English only",
                      "a lane's pane); translate for the user.", "quoted copy for French readers")

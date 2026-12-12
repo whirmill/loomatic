@@ -96,13 +96,13 @@ class RootOrchestrationTests(unittest.TestCase):
         self.assertLess(len(SKILL.read_bytes()), 10 * 1024, "the skill is loaded whole; keep procedures in lane (herdr-lane)")
         # Invariants only: procedures live in herdr-lane and its behavior tests.
         for marker in ("HERDR_ENV", "REX_BLOCK", "`lane start", "`lane close", "Worktrunk", "Your root contract sets the limits",
-                       "Full access removes prompts, not limits", "login belongs to the user",
+                       "Full access removes prompts, not limits",
                        "No fallback", "never send a blind Enter",
                        "never has to go to a delegated pane", "reads the full result/question",
                        "not proof of success", "background writers stopped", "a tab, a shared workspace",
                        "this procedure wins", "forge included",
-                       "`lane send", "`lane wait`", "`--foreground`", "`lane_wait` tool",
-                       "shared app-server", "Never end a turn with a working lane and no armed wait",
+                       "`lane send", "`lane wait`", "`lane_wait` tool",
+                       "Never end a turn with a working lane and no armed wait",
                        "on your own pane", "re-armed or reported, never dropped",
                        # result files, background jobs, lane lifecycle, shared systems, secrets
                        "`RESULT: done` or `RESULT: BLOCKED <reason>`", "--until-file <result file>", "needs no re-arm",
@@ -126,8 +126,8 @@ class RootOrchestrationTests(unittest.TestCase):
                        # no promotion in place; a user-invoked new root adopts the lanes
                        "A lane never becomes the coordinator", "Only on the user's request", "`lane close --take-over`",
                        "Promoting a lane to coordinator",
-                       # mux-job: long one-shot jobs, waited on per harness without ending the turn
-                       "`mux-job run <name> --", "`job_wait`", "`mux-job wait <name>`", "Never `cmd &`"):
+                       # how each harness waits is its root contract's (test_root_contracts.py checks it there)
+                       "Wait as your root contract's Processes paragraph says"):
             self.assertIn(marker, text)
         # Stated once, in the root contract (test_root_contracts.py checks it there): English with lanes,
         # the profile's language with the user, declined is not approval.
