@@ -517,6 +517,92 @@ class ColabTests(unittest.TestCase):
         self.assertNotIn("enabledModels", settings)  # Pi offers every model without a scope
         self.assertEqual(settings["theme"], "local")
 
+    def test_tunnel_ssh_master_does_not_inherit_launcher_stdio(self) -> None:
+        """fable-b #3: the persistent ssh -f master must not inherit the launcher's stdout/stderr."""
+        self.install()
+        key = self.home / ".local/state/colab-llm/ssh/id_ed25519"
+        key.parent.mkdir(parents=True)
+        key.write_text("not-a-key-test-fixture")
+        self.fake("ssh", '''case "$*" in
+          *"-f"*"-L"*) echo "channel 3: open failed: connect failed" >&2 ;;
+        esac
+        exit 0''')
+        result = self.run_cli("tunnel")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("channel 3: open failed: connect failed", result.stdout + result.stderr)
+
+    def test_logs_rejects_non_numeric_line_count_without_calling_ssh(self) -> None:
+        """carbon-b F14: colab-llm logs must validate its line count instead of interpolating shell metacharacters."""
+        self.install()
+        ssh_log = self.root / "ssh.log"
+        self.fake("ssh", f'printf "%s\\n" "$*" >> {str(ssh_log)!r}; exit 0')
+        for bad in ("40; touch /tmp/pwn", "$(id)", "abc", "-5", "10 20"):
+            with self.subTest(bad=bad):
+                res = self.run_cli("logs", bad)
+                self.assertNotEqual(res.returncode, 0, f"accepted invalid line count {bad!r}")
+                self.assertFalse(ssh_log.exists(), f"ssh called for invalid line count {bad!r}")
+        ok = self.run_cli("logs", "25")
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("tail -n 25", ssh_log.read_text())
+
+    def test_pull_rejects_invalid_repo_arguments_without_calling_ssh(self) -> None:
+        """carbon-b F14: colab-llm pull must validate/quote non-profile repo arguments before remote setup.sh."""
+        self.install()
+        key = self.home / ".local/state/colab-llm/ssh/id_ed25519"
+        key.parent.mkdir(parents=True)
+        key.write_text("not-a-key-test-fixture")
+        ssh_log = self.root / "ssh.log"
+        self.fake("scp", "exit 0")
+        self.fake("ssh", f'printf "%s\\n" "$*" >> {str(ssh_log)!r}; exit 0')
+        for bad in ("org/model; touch /tmp/pwn", "org/model$(id)", "org/model`id`", "org/model with spaces", "--flag"):
+            with self.subTest(bad=bad):
+                res = self.run_cli("pull", bad)
+                self.assertNotEqual(res.returncode, 0, f"accepted invalid repo {bad!r}")
+                self.assertFalse(ssh_log.exists(), f"ssh called for invalid repo {bad!r}")
+        ok = self.run_cli("pull", "org/model")
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("org/model", ssh_log.read_text())
+
+    def test_serve_and_setup_do_not_inject_unquoted_env_into_remote_shell(self) -> None:
+        """carbon-b F14: GPU_UTIL (serve.sh) and VLLM_VERSION (setup.sh) must not execute shell metacharacters."""
+        self.install()
+        installed = self.home / ".local/share/colab-llm"
+        (installed / "lib/hfsize.py").write_text("print(0)\n")
+        key = self.home / ".local/state/colab-llm/ssh/id_ed25519"
+        key.parent.mkdir(parents=True)
+        key.write_text("not-a-key-test-fixture")
+        fake_colab = self.fake("colab", 'if [ "$1" = sessions ]; then echo "[llm] endpoint | Hardware: T4 | Shape: STANDARD"; fi')
+        self.fake("scp", "exit 0")
+        for var, prefix, needle, stub in (
+            ("GPU_UTIL", "0.90", "/content/serve.sh", "bash /content/serve.sh"),
+            ("VLLM_VERSION", "0.32.0", "/content/setup.sh", "bash /content/setup.sh"),
+        ):
+            with self.subTest(var=var):
+                probe_dir = self.root / f"probe-{var}"
+                probe_dir.mkdir()
+                marker = probe_dir / "injected"
+                value = f"{prefix}; touch {shlex.quote(str(marker))} #"
+                ssh_cmds = self.root / f"ssh-cmds-{var}.log"
+                self.fake("ssh", f'''cmd="${{@: -1}}"
+                printf '%s\\n' "$cmd" >> {str(ssh_cmds)!r}
+                case "$*" in
+                  *"probe.sh setup"*) printf 'install=done\\ndl=done\\nbytes=0\\n' ;;
+                  *"probe.sh boot"*) printf 'health=200\\nalive=1\\ntotal=0\\n' ;;
+                esac
+                exit 0''')
+                env = {"COLAB_BIN": str(fake_colab), "HF_TOKEN": "", "COLAB_LLM_USE_HF_TOKEN": "0",
+                       "COLAB_LLM_IDLE_MIN": "0", var: value}
+                with patch.dict(os.environ, env):
+                    res = self.run_cli("up", "test-t4")
+                if res.returncode == 0:
+                    matched = [line for line in ssh_cmds.read_text().splitlines() if needle in line]
+                    self.assertTrue(matched, f"no ssh command containing {needle}")
+                    for remote in matched:
+                        subprocess.run(["/bin/bash", "-c", remote.replace(stub, "true")],
+                                       cwd=probe_dir, capture_output=True, text=True, timeout=10)
+                    self.assertFalse(marker.exists(),
+                                     f"{var} injected command into remote shell: {matched!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -379,6 +379,62 @@ class JobShellTests(unittest.TestCase):
                 self.assertEqual(log.read_text(), "")
                 self.assertFalse((case / "go").exists())
 
+    def test_a_late_writer_left_by_the_launcher_does_not_overwrite_the_exit_marker(self) -> None:
+        """fable-b #3: a background child (such as the SSH master) that writes to its inherited launcher stdio after
+        the launcher exits must append rather than overwrite the `[marker] exit <rc>` line in the job log."""
+        late_launcher = self.root / "late-writer-launcher"
+        late_launcher.write_text(
+            "#!/bin/sh\n"
+            'echo "ready: server up"\n'
+            "(\n"
+            '  i=0; while [ ! -e "$WRITE_LATE" ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done\n'
+            '  echo "channel 3: open failed: connect failed" >&2\n'
+            '  : >"$LATE_DONE"\n'
+            ") &\n"
+            'echo $! >"$HOLDER"\n'
+            "exit 0\n"
+        )
+        late_launcher.chmod(0o755)
+        self.assertTrue(self.bashes)
+        for bash in self.bashes:
+            with self.subTest(bash=bash):
+                case = self.root / f"late-writer{bash.replace('/', '_')}"
+                case.mkdir()
+                holder = case / "holder.pid"
+                write_late = case / "write-late"
+                late_done = case / "late-done"
+                snapshot = case / "env-snapshot"
+                snapshot.write_text(
+                    f"export HOLDER={holder}\n"
+                    f"export WRITE_LATE={write_late}\n"
+                    f"export LATE_DONE={late_done}\n"
+                )
+                log = case / "job.log"
+                log.write_text("")
+                try:
+                    result = subprocess.run(
+                        [bash, "-c", self.script, "azure-job", str(snapshot), str(log), "azure-llm",
+                         str(late_launcher), "up"],
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                        env={"PATH": system_path()}, cwd=case, timeout=20,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertRegex(log.read_text(), r"(?m)^\[azure-llm\] exit 0$")
+                    write_late.touch()
+                    deadline = time.monotonic() + 5
+                    while not late_done.exists() and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertTrue(late_done.exists(), "late background writer did not finish")
+                finally:
+                    with contextlib.suppress(FileNotFoundError, ValueError, ProcessLookupError):
+                        os.kill(int(holder.read_text()), signal.SIGKILL)
+                text = log.read_text()
+                self.assertIn("ready: server up", text)
+                self.assertIn("channel 3: open failed: connect failed", text)
+                self.assertNotIn("\x00", text)
+                self.assertRegex(text, r"(?m)^\[azure-llm\] exit 0$",
+                                 f"late writer overwrote the exit marker in job log:\n{text!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

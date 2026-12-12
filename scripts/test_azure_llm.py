@@ -726,13 +726,28 @@ class LauncherTests(KitTestCase):
         self.assertIn("azure-llm down", result.stderr)
         self.assertTrue(self.state()["id"].startswith("azure-llm-"))  # recorded: down removes the group
 
-    def test_missing_role_assignment_warns_that_only_the_backstop_remains(self) -> None:
-        result = self.up(FAKE_ROLE_RC="1", FAKE_GUARD_RC="1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.state()["identity"], "0")
-        self.assertIn("no role assignment for the VM's identity", result.stdout)
-        self.assertIn("guard: WARNING the VM's identity cannot read its resource group", result.stdout)
-        self.assertIn("auto-shutdown backstop only deallocates", result.stdout)
+    def test_up_fails_closed_when_guard_cannot_authenticate(self) -> None:
+        """fable-b #7 & carbon-b F10: an unguarded paid Azure VM must not exit 0 or report ready."""
+        cases = (
+            ("missing role assignment", {"FAKE_ROLE_RC": "1", "FAKE_GUARD_RC": "1"}),
+            ("identity status check fails", {"FAKE_GUARD_RC": "1"}),
+        )
+        for label, extra in cases:
+            with self.subTest(label):
+                for path in (self.home / ".local/state/azure-llm/session", self.fake / "deleted",
+                             self.fake / "az.log", self.fake / "ssh.log"):
+                    if path.exists():
+                        path.unlink()
+                self.respond("resources.json", [])
+                result = self.up(**extra)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("ready:", result.stdout)
+                self.assertNotIn("setup.sh", self.log("ssh.log"))
+                self.assertIn("guard", (result.stdout + result.stderr).lower())
+                deleted = bool(self.az_calls("group delete"))
+                if not deleted:
+                    self.assertTrue(self.state().get("id"),
+                                    "an unguarded VM must either be deleted or remain recorded for azure-llm down")
 
     def test_failed_guard_arming_stops(self) -> None:
         result = self.up(FAKE_ARM_FAIL="1")
@@ -901,6 +916,18 @@ class LauncherTests(KitTestCase):
         self.assertEqual(providers["zai"], {"apiKey": "keep-me"})
         self.assertEqual(providers["azure"]["apiKey"], "mine")
         self.assertEqual(providers["azure"]["baseUrl"], f"http://127.0.0.1:{self.port}/v1")
+
+    def test_logs_rejects_non_numeric_line_count_without_calling_ssh(self) -> None:
+        """carbon-b F14: azure-llm logs must validate its line count instead of interpolating shell metacharacters."""
+        self.record()
+        for bad in ("40; touch /tmp/pwn", "$(id)", "abc", "-5", "10 20"):
+            with self.subTest(bad=bad):
+                res = self.run_kit("logs", bad)
+                self.assertNotEqual(res.returncode, 0, f"accepted invalid line count {bad!r}")
+                self.assertEqual(self.log("ssh.log"), "", f"ssh called for invalid line count {bad!r}")
+        ok = self.run_kit("logs", "25")
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("tail -n 25 /workspace/vast-llm/logs/server.log", self.log("ssh.log"))
 
 
 class RemoteTests(unittest.TestCase):
@@ -1134,11 +1161,17 @@ FAKE_MUX_JOB = r"""#!/usr/bin/env bash
 dir=${FAKE_MUX_DIR:?}; mkdir -p "$dir"
 action=$1 name=$2; shift 2
 case "$action" in
-  run) while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done; shift
+  run) if [ -f "$dir/$name.state" ] && [ "$(cat "$dir/$name.state")" = running ]; then
+         echo "mux-job run: $name is still running" >&2
+         exit 1
+       fi
+       while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done; shift
        "$@" >"$dir/$name.out" 2>&1; echo done >"$dir/$name.state" ;;
   status) [ -f "$dir/$name.state" ] || { echo "mux-job status: no job named $name" >&2; exit 1; }
           printf '{"jobs": [{"name": "%s", "state": "%s"}]}\n' "$name" "$(cat "$dir/$name.state")" ;;
-  stop) [ -f "$dir/$name.state" ] || { echo "$name: no such job"; exit 1; }; echo stopped >"$dir/$name.state" ;;
+  stop) [ -f "$dir/$name.state" ] || { echo "$name: no such job"; exit 1; }
+        if [ -n "${FAKE_MUX_STOP_FAIL:-}" ]; then echo "$name: failed to stop" >&2; exit 1; fi
+        echo stopped >"$dir/$name.state" ;;
 esac
 """
 FAKE_LAUNCHER = r"""#!/usr/bin/env bash
@@ -1196,11 +1229,11 @@ class AzurePiExtensionTests(unittest.TestCase):
         self.driver = self.root / "drive-azure.mjs"
         self.driver.write_text(PI_AZURE_DRIVER)
 
-    def run_extension(self, command: str, *, rc: str = "0") -> dict:
+    def run_extension(self, command: str, *, rc: str = "0", **extra_env: str) -> dict:
         env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.fakes}:{os.environ['PATH']}",
                "AZURE_LLM_PROFILES": str(KIT / "profiles.json"), "AZURE_LLM_VAST_PROFILES": str(REPO / "vast-llm/profiles.json"),
                "AZURE_LLM_FAKE_RC": rc, "AZURE_LLM_FAKE_LOG": str(self.calls),
-               "FAKE_MUX_DIR": str(self.root / "mux")}
+               "FAKE_MUX_DIR": str(self.root / "mux"), **extra_env}
         result = subprocess.run(["node", str(self.driver), str(PI_AZURE_INDEX), command], env=env,
                                 text=True, capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
@@ -1229,6 +1262,26 @@ class AzurePiExtensionTests(unittest.TestCase):
         self.assertEqual([item["level"] for item in out["notices"]], ["info"])
         out = self.run_extension("down", rc="1")
         self.assertEqual([item["level"] for item in out["notices"]], ["warning"])
+
+    def test_down_keeps_running_job_record_and_still_runs_down_when_stop_fails(self) -> None:
+        """fable-b #8: /azure down must keep job.json while mux-job stop fails and still run azure-llm down --yes."""
+        state = self.home / ".local/state/azure-llm"
+        state.mkdir(parents=True, exist_ok=True)
+        job_path = state / "job.json"
+        job_path.write_text(json.dumps({
+            "run": "azure-llm-1-2",
+            "job": "azure-llm",
+            "backend": "rex",
+            "command": "up",
+            "args": ["up", "qwen4-heretic-fp8-1m-pro6000", "--hours", "2", "--yes"],
+        }))
+        mux_dir = self.root / "mux"
+        mux_dir.mkdir(parents=True, exist_ok=True)
+        (mux_dir / "azure-llm.state").write_text("running\n")
+        self.run_extension("down", FAKE_MUX_STOP_FAIL="1")
+        self.assertTrue(job_path.exists(), "running job record must not be deleted before mux-job stop succeeds")
+        self.assertTrue(self.calls.exists(), "azure-llm down --yes must still execute when mux-job run is busy")
+        self.assertIn("fake azure-llm down --yes", self.calls.read_text())
 
     def test_bad_up_is_refused_without_calling_the_launcher(self) -> None:
         for command in ("up nope 2", "up qwen4-heretic-fp8-1m-pro6000 30", "up qwen4-heretic-fp8-1m-pro6000 24",
