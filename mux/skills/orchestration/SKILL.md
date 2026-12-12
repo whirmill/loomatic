@@ -15,8 +15,8 @@ skill and `herdr --skill` cover anything else, but where their defaults differ
 ## Backends
 
 `lane`, `lane-heavy`, `mux-layout` and `mux-service` are the neutral commands;
-`herdr-heavy`, `herdr-layout` and `herdr-service` are their Herdr names (`lane`
-has none); settings are `LANE_<X>`. A new lane goes to
+`herdr-layout` and `herdr-service` are their Herdr names (`lane` and
+`lane-heavy` have none); settings are `LANE_<X>` and `LANE_HEAVY_<X>`. A new lane goes to
 `mux backend`'s choice (`MUX_BACKEND`, else a Herdr pane, else a Rex terminal,
 else `~/.config/mux/config.toml`, else none). After that, a lane's start
 record names its backend and every command on it goes there, from either

@@ -94,7 +94,7 @@ One policy, `~/.local/lib/mux/lane_authority.py` (mux component,
 `mux/lib/lane_authority.py`, its code in the `lane_auth` package beside it; the shim at the former
 `~/.local/lib/herdr/lane_authority.py` is retired by fingerprint), parses the shell text: env prefixes, `&&`/`;`/`|`
 chains, reserved words (`{ …; }`, `if …; then …; fi`), wrappers (`env` with `-S`, `exec`, `command`, `nice`, `sudo`, `timeout`/`gtimeout`,
-`time`, `stdbuf`, zsh's `noglob`, `nocorrect` and `-`, `busybox`, `herdr-heavy` or `lane-heavy`, `safe-run`, `uv run`,
+`time`, `stdbuf`, zsh's `noglob`, `nocorrect` and `-`, `busybox`, `lane-heavy`, `safe-run`, `uv run`,
 the command after `--` of `mux-job run` and of `mux-service`/`herdr-service start` (and its
 hidden `run`), with their `--cwd`; `sudo -D` and `uv --directory`, which run the command in
 that directory; `safe-run` up to its first other word, as `pi/bin/safe-run`

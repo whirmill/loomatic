@@ -9,7 +9,7 @@ Herdr. Rex and Herdr are peers: inside a session that session decides, outside o
 | Neutral | Herdr backend | Rex backend |
 |---|---|---|
 | `lane` | the lane engine (`mux_lane`) in-process | the lane engine in-process too: [lane on Rex](#lane-on-rex) |
-| `lane-heavy` | `mux_heavy` in-process (`herdr-heavy` wraps it) | `mux_heavy` in-process too: its slots are shared by Herdr and Rex lanes |
+| `lane-heavy` | `mux_heavy` in-process | `mux_heavy` in-process too: its slots are shared by Herdr and Rex lanes |
 | `mux-layout` | `herdr-layout` | `mux_rex.layout`: both thin adapters (`HerdrLayout`, `RexLayout`) over `mux_layout_plan`, the planner and the commands' lifecycle |
 | `mux-service` | `herdr-service` | `mux_rex.service`: both thin adapters over `mux_service.core`, which holds the lifecycle |
 | `mux-job` | `herdr-job` (`mux_herdr.job`) | `mux_rex.job`: both over `mux_job.core`, [mux-job](#mux-job) |
@@ -21,7 +21,7 @@ Herdr. Rex and Herdr are peers: inside a session that session decides, outside o
 A Rex module that is missing makes its command exit 69 on the Rex backend; all of
 them have landed. A tool with no Herdr backend would exit 69 on the Herdr backend and say why
 (none today: the [parity rule](#parity-between-rex-and-herdr)). The lane authority guard unwraps
-`lane-heavy` like `herdr-heavy`, and checks the command after `--` of `mux-job run` (and `herdr-job run`).
+`lane-heavy` like `nice`, and checks the command after `--` of `mux-job run` (and `herdr-job run`).
 
 ## Parity between Rex and Herdr
 
@@ -145,7 +145,6 @@ onto the Herdr ones:
 
 | Neutral | Herdr |
 |---|---|
-| `LANE_HEAVY_*` | `HERDR_HEAVY_*` |
 | `MUX_SERVICE_*` | `HERDR_SERVICE_*` |
 | `MUX_JOB_*` | `HERDR_JOB_*` |
 | `MUX_CALL_S` | `HERDR_CALL_S` |
@@ -1037,7 +1036,7 @@ Herdr lanes and coordinators and `--to herdr`) and `scripts/test_mux_handoff.py`
 | `mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities and each tool's seams) |
 | `mux/lib/lane_authority.py`, `mux/lib/lane_auth/` | `~/.local/lib/mux/lane_authority.py` (the lane authority guard the harness hooks call) and `~/.local/lib/mux/lane_auth/` (its package: lexer, rules, exec-time shims and `lane-env`) |
 | `mux/lib/lane_session.py` | `~/.local/lib/mux/lane_session.py` (the lane session hook: a lane's own Codex or agy session for `lane suspend`) |
-| `mux/lib/mux_heavy.py` | `~/.local/lib/mux/mux_heavy.py` (the `lane-heavy` slot limiter, shared by both backends; `herdr/bin/herdr-heavy` wraps it) |
+| `mux/lib/mux_heavy.py` | `~/.local/lib/mux/mux_heavy.py` (the `lane-heavy` slot limiter, shared by both backends) |
 | `mux/lib/mux_notify.py` | `~/.local/lib/mux/mux_notify.py` (the root notifier the harness hooks and `mux notify` call, [notify](notify.md)) |
 | `mux/lib/mux_layout_presets.py` | `~/.local/lib/mux/mux_layout_presets.py` (the `mux-layout` presets review and ops, for both backends: [Layout presets](#layout-presets)) |
 | `mux/skills/orchestration/SKILL.md` | `~/.agents/skills/orchestration/`, `~/.claude/skills/orchestration/` (the `orchestration` component, not this one: [orchestration](orchestration.md)) and `~/.gemini/config/skills/orchestration/` (the `antigravity` component) |

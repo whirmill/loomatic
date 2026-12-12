@@ -7,7 +7,7 @@ Lane worktrees are made with `wt switch --no-hooks`, so they start without
 dependencies; lane start never hydrates them. Run this explicitly, in the
 worktree, when a task needs its dependencies:
 
-  lane-heavy wt-hydrate      (herdr-heavy wt-hydrate on a Herdr-only machine)
+  lane-heavy wt-hydrate
 
 1. Copy: `wt step copy-ignored --require-include` from the primary worktree
    (or --from BRANCH) into this one. Nothing is copied without a
@@ -31,10 +31,9 @@ worktree, when a task needs its dependencies:
    reported); two JavaScript lockfiles are ambiguous and refused before any
    step runs. Package managers run with stdin closed.
 
-The whole run holds one heavy slot: outside one (HERDR_HEAVY_SLOT and
-LANE_HEAVY_SLOT unset) it re-runs itself as `lane-heavy -- wt-hydrate ...` (mux
-component), else `herdr-heavy -- ...` (herdr component), and without either it
-refuses, exit 69. --dry-run takes no slot: it prints the planned copy and install
+The whole run holds one heavy slot: outside one (LANE_HEAVY_SLOT unset) it
+re-runs itself as `lane-heavy -- wt-hydrate ...` (mux component), and without
+lane-heavy it refuses, exit 69. --dry-run takes no slot: it prints the planned copy and install
 commands and changes nothing.
 
 Exit: 0 done, 1 a step failed or was refused, 2 usage, 69 no heavy-slot limiter;
@@ -57,10 +56,8 @@ from typing import Any
 EX_FAIL = 1
 EX_USAGE = 2
 EX_UNAVAILABLE = 69
-# The heavy-slot limiters, preferred first: the neutral one (mux component, Rex and Herdr), then Herdr's own.
-LIMITERS = ("lane-heavy", "herdr-heavy")
-SLOT_ENV = "HERDR_HEAVY_SLOT"  # what a command in a slot gets from either limiter
-SLOT_ENVS = ("LANE_HEAVY_SLOT", SLOT_ENV)
+LIMITER = "lane-heavy"  # the heavy-slot limiter (mux component, Rex and Herdr)
+SLOT_ENV = "LANE_HEAVY_SLOT"  # what a command in a slot gets from it
 
 # gitignore-style excludes added to every copy: secrets, credentials and virtual environments.
 DENY = (
@@ -316,14 +313,14 @@ def main(argv: list[str] | None = None) -> int:
         args = parse(args_list)
     except SystemExit as exit_:
         return EX_USAGE if exit_.code else 0
-    if not args.dry_run and not any(os.environ.get(name) for name in SLOT_ENVS):
-        name, limiter = next(((name, path) for name in LIMITERS if (path := shutil.which(name))), (None, None))
+    if not args.dry_run and not os.environ.get(SLOT_ENV):
+        limiter = shutil.which(LIMITER)
         if limiter is None:
-            print(f"wt-hydrate: {' or '.join(LIMITERS)} not found (mux or herdr component); hydration runs only under "
-                  "the heavy-slot limiter", file=sys.stderr)
+            print(f"wt-hydrate: {LIMITER} not found (mux component); hydration runs only under the heavy-slot limiter",
+                  file=sys.stderr)
             return EX_UNAVAILABLE
         sys.stdout.flush()
-        os.execv(limiter, [name, "--", sys.executable, os.path.abspath(__file__), *args_list])
+        os.execv(limiter, [LIMITER, "--", sys.executable, os.path.abspath(__file__), *args_list])
     try:
         root = worktree_root()
         if not args.no_install:

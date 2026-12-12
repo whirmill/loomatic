@@ -46,7 +46,7 @@ ref, as last fetched), never against the running worktree:
   commands are installed: a note when it has none, since there is no built-in backend: outside a session,
   lane start, mux-job run, mux-service start and mux-layout stop there until one is chosen (issue #142);
 - the root notifier (mux notify, docs/notify.md): on or off and the server's host only, never the topic or token;
-- herdr-heavy slots and lane budget, this repository's and the personal store's last Engram sync, and each reverse SOCKS forward a
+- lane-heavy slots and lane budget, this repository's and the personal store's last Engram sync, and each reverse SOCKS forward a
   local herdr-service or Rex mux-service opens to it (a forward without `-o PermitRemoteOpen=...`, or with
   `any`, reaches any host this machine reaches and is a warning too).
 This machine's SSH order: each host ~/.ssh/config.local marks unattended (IdentityAgent none, such as github.com
@@ -271,8 +271,8 @@ if not claude and sys.platform == "darwin":
 logins = {"claude": claude, "codex": (home / ".codex/auth.json").is_file(), "pi": (home / ".pi/agent/auth.json").is_file(),
           "gh": (home / ".config/gh/hosts.yml").is_file(), "github-auth-key": (home / ".ssh/id_ed25519_herdr_auth").is_file()}
 try:
-    heavy_cli = home / ".local/bin/herdr-heavy"
-    heavy_report = json.loads(run([str(heavy_cli) if heavy_cli.is_file() else "herdr-heavy", "status", "--json"])[1] or "{}")
+    heavy_cli = home / ".local/bin/lane-heavy"
+    heavy_report = json.loads(run([str(heavy_cli) if heavy_cli.is_file() else "lane-heavy", "status", "--json"])[1] or "{}")
     heavy, budget = heavy_report.get("max"), heavy_report.get("lane_budget")
     budget_source = heavy_report.get("lane_budget_source")
 except Exception:
@@ -1178,7 +1178,7 @@ def report(machine: Machine, ref: Reference, everyone: list[Machine]) -> list[st
         api = f", API {rex['api']}" if rex.get("api") is not None else ""
         socks = f", Rex server {rex.get('server')}{api}{socks}"
     return [f"machine {name}: matches {ref.ref} ({ref.commit[:12]}): pins, Pi's Node, installed commit and files, "
-            f"{'managed Claude settings, ' if claude and not notes else ''}names; herdr-heavy {seen.get('heavy_max')} "
+            f"{'managed Claude settings, ' if claude and not notes else ''}names; lane-heavy {seen.get('heavy_max')} "
             f"slots, {lane_budget(seen)}, {notify_state(notify)}, memory sync {sync_text}{socks}"] + noted
 
 
@@ -1264,12 +1264,12 @@ def listing(items: list[str]) -> str:
 
 
 def lane_budget(seen: dict) -> str:
-    """The machine's lane budget, from its lane-heavy (LANE_HEAVY_LANE_BUDGET or the former HERDR_HEAVY_LANE_BUDGET,
-    else cores / 1.5)."""
+    """The machine's lane budget, from its lane-heavy (LANE_HEAVY_LANE_BUDGET, else
+    cores / 1.5)."""
     if seen.get("lane_budget") is None:
         return "lane budget unknown"
     source = seen.get("lane_budget_source")
-    override = f" ({source})" if source in ("LANE_HEAVY_LANE_BUDGET", "HERDR_HEAVY_LANE_BUDGET") else ""
+    override = f" ({source})" if source == "LANE_HEAVY_LANE_BUDGET" else ""
     return f"lane budget {seen['lane_budget']}{override}"
 
 

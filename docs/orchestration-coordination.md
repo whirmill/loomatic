@@ -130,10 +130,10 @@ Lanes cannot collide or act outside their role:
   `checkpoint`, `read`, `result`, `history`, `inventory`, `quota list` and
   `prune --dry-run` stay available. Friction against mistakes, not a security boundary.
 - **Load.** Before creating anything, `start` prints the target machine's
-  herdr-heavy line (here, or `lane remote heavy` there) and refuses when
+  lane-heavy line (here, or `lane remote heavy` there) and refuses when
   the 1-minute load is above the cores or the coordinator machine's live lanes
-  there reach herdr-heavy's lane budget, unless `--force`. The budget is
-  `int(cores / 1.5)` unless that machine sets `LANE_HEAVY_LANE_BUDGET` or `HERDR_HEAVY_LANE_BUDGET`; the load
+  there reach lane-heavy's lane budget, unless `--force`. The budget is
+  `int(cores / 1.5)` unless that machine sets `LANE_HEAVY_LANE_BUDGET`; the load
   line says `budget N from <that variable>` when the override applies.
 - **Bounded calls.** Every herdr call is bounded (its own `--timeout` plus
   `LANE_CALL_S`, default 60 s, then `herdr_unresponsive`), and so is every
@@ -447,7 +447,7 @@ changed before the subscription started), then acts on events only:
   0.9.5: a pane closed by `pane close` or by hand emits only `pane.closed`, a
   pane whose shell ends emits only `pane.exited` (and is gone), both with
   `data.pane_id`; laneguard hooks both for recorded service panes.
-- `herdr-heavy` keeps its 2 s flock check (local, cheap, outside Herdr) but
+- `lane-heavy` keeps its 2 s flock check (local, cheap, outside Herdr) but
   shows a queued command in the sidebar (`pane report-metadata`, title and a
   `working` state label), cleared when it gets a slot or gives up.
 

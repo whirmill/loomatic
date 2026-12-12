@@ -99,7 +99,7 @@ def remote_op(args: argparse.Namespace) -> dict:
             cwd = Path(args.cwd).expanduser()
             if not cwd.is_dir():
                 raise LaneError(f"{args.cwd} is not a directory on this machine")
-            # The version and the herdr-heavy report ride along: a start makes no `version` or `heavy`
+            # The version and the lane-heavy report ride along: a start makes no `version` or `heavy`
             # call of its own to this copy. herdr: the absolute path the coordinator's direct Herdr calls run
             # here without a login shell.
             herdr_path = shutil.which("herdr")
@@ -193,7 +193,7 @@ def version_fields() -> dict:
 
 
 def status_batch(specs: object) -> dict:
-    """One `status` round for this machine's lanes: herdr-heavy's report, then per lane what the per-lane ops
+    """One `status` round for this machine's lanes: lane-heavy's report, then per lane what the per-lane ops
     answer (`result`, `checkpoints`, `job`), each only when its spec asks for it.
 
     A spec: {"lane", "file"?, "marker"?, "checkpoints"?, "pane"?, "since"?}; one with no valid lane name is

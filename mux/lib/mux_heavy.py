@@ -1,38 +1,38 @@
 """Run a heavy local command only when one of a few machine-wide slots is free.
 
-  herdr-heavy [--wait-min N] [--] <command>...
-  herdr-heavy status [--json]
-  herdr-heavy doctor [PATH...]
+  lane-heavy [--wait-min N] [--] <command>...
+  lane-heavy status [--json]
+  lane-heavy doctor [PATH...]
 
 Lanes run heavy commands through it (pnpm/npm install, tsc or typecheck, lint,
 prisma generate, local builds) so that many parallel lanes do not saturate the
-machine. The command runs under `nice -n 10` (HERDR_HEAVY_NICE) once it holds a
+machine. The command runs under `nice -n 10` (LANE_HEAVY_NICE) once it holds a
 slot; its output, exit code and death by signal are its own, except that a
 command killed by a crash signal (ABRT, SEGV, BUS, ILL, FPE, TRAP, SYS, QUIT)
-makes herdr-heavy exit 128 + signal, as a shell reports it, instead of dying
+makes lane-heavy exit 128 + signal, as a shell reports it, instead of dying
 the same way: a Python that crashes itself is a crash report, and on macOS a
 "Python quit unexpectedly" dialog, for every out-of-memory typecheck. TERM and
-HUP sent to herdr-heavy are passed on to the command; Ctrl-C reaches it from
-the terminal directly. A command that calls herdr-heavy again runs at once in the
-slot it already holds (HERDR_HEAVY_SLOT). A command named `status` or
+HUP sent to lane-heavy are passed on to the command; Ctrl-C reaches it from
+the terminal directly. A command that calls lane-heavy again runs at once in the
+slot it already holds (LANE_HEAVY_SLOT). A command named `status` or
 `doctor` goes after `--`.
 
 Slots are shared by every session and project of this user: one lock file per
-slot in /tmp/herdr-heavy-<uid>, held with flock(2) by the herdr-heavy process.
+slot in /tmp/lane-heavy-<uid>, held with flock(2) by the lane-heavy process.
 The path ignores TMPDIR, which some harnesses rewrite for sandboxed commands;
-only HERDR_HEAVY_DIR overrides it (point every session at the same place).
-HERDR_HEAVY_DIR_REQUIRED=1 refuses the shared default: without HERDR_HEAVY_DIR,
+only LANE_HEAVY_DIR overrides it (point every session at the same place).
+LANE_HEAVY_DIR_REQUIRED=1 refuses the shared default: without LANE_HEAVY_DIR,
 commands and `status` fail (the hermetic gate sets it for its tests, so no test
 touches the real slots). A directory that is a symlink (the default only) or
 belongs to another user is refused, and when the directory cannot be used the
 command does not run. The kernel releases a lock when its holder dies, even by
 SIGKILL, so the slot of a dead owner is free again at once.
-HERDR_HEAVY_MAX sets the number of slots (default max(2, round(cores / 4))); set
+LANE_HEAVY_MAX sets the number of slots (default max(2, round(cores / 4))); set
 it in the shell environment so every lane sees the same value.
 
-Without a free slot it waits, polling every 2 s (HERDR_HEAVY_POLL_S), up to
---wait-min minutes (HERDR_HEAVY_WAIT_MIN, default 30; 0 tries once). When the
-wait expires the command does not run: herdr-heavy names the holders and exits
+Without a free slot it waits, polling every 2 s (LANE_HEAVY_POLL_S), up to
+--wait-min minutes (LANE_HEAVY_WAIT_MIN, default 30; 0 tries once). When the
+wait expires the command does not run: lane-heavy names the holders and exits
 75 (EX_TEMPFAIL). While it waits, the Herdr pane it runs in (HERDR_PANE_ID)
 shows "heavy: queued" in the sidebar (`herdr pane report-metadata`), and a Rex
 block (REX_BLOCK) shows it as an OSC 7501 child record (lane-heavy-<pid>) on
@@ -48,7 +48,7 @@ names lives; a record or a waiting marker left by a process killed before its
 cleanup (SIGKILL) is reported as stale (--json: "stale": true on the slot,
 "stale_waiting"). The next holder of that slot replaces the record, and the next
 command that waits removes dead markers.
-HERDR_HEAVY_LANE_BUDGET (a whole number, at least 1) overrides the lane budget on
+LANE_HEAVY_LANE_BUDGET (a whole number, at least 1) overrides the lane budget on
 this machine (set it in ~/.config/zsh/secrets.zsh: login shells, and so
 `lane start --machine` there, read it); empty or unset means the default,
 and an invalid value is ignored with a note. `status` says where the budget
@@ -56,9 +56,7 @@ comes from (--json: lane_budget_source, the variable it was read from, or "defau
 lane_budget_note for an ignored value). `lane start` refuses a machine
 whose lanes reach it.
 
-Every HERDR_HEAVY_<X> setting above is also read as LANE_HEAVY_<X>, which wins when both are set and non-empty
-(mux_dispatch's neutral names); a slot is accepted as LANE_HEAVY_SLOT too, and the command still gets
-HERDR_HEAVY_SLOT (worktrunk's hydrate script reads it).
+A command run in a slot gets LANE_HEAVY_SLOT (worktrunk's hydrate script reads it).
 
 `doctor` is a read-only check of the volume holding each PATH (default: the
 current directory; worktrees are siblings of the repository, on its volume): on
@@ -86,7 +84,7 @@ EX_USAGE, EX_TEMPFAIL = 2, 75
 CRASH_SIGNALS = frozenset(getattr(signal, name) for name in
                           ("SIGABRT", "SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGTRAP", "SIGSYS", "SIGQUIT")
                           if hasattr(signal, name))
-SANDBOX_HINT = ("; a sandboxed command may not reach it: set HERDR_HEAVY_DIR to a directory every session can "
+SANDBOX_HINT = ("; a sandboxed command may not reach it: set LANE_HEAVY_DIR to a directory every session can "
                 "write, the same for all")
 SYSTEM_VOLUMES = ("/", "/System/Volumes/Data")
 
@@ -95,32 +93,30 @@ class HeavyError(Exception):
     pass
 
 
-ENV_PREFIXES = ("LANE_HEAVY_", "HERDR_HEAVY_")  # the neutral name first, as mux_dispatch.ENV_PREFIXES
-LANE_BUDGET_SOURCES = tuple(prefix + "LANE_BUDGET" for prefix in ENV_PREFIXES)  # lane_budget_info's overrides
-SLOT_ENV = "HERDR_HEAVY_SLOT"  # what a command run in a slot gets (worktrunk's hydrate script reads it)
+ENV_PREFIX = "LANE_HEAVY_"  # every setting's one name: LANE_HEAVY_<X>
+LANE_BUDGET_SOURCE = ENV_PREFIX + "LANE_BUDGET"  # lane_budget_info's override
+SLOT_ENV = "LANE_HEAVY_SLOT"  # what a command run in a slot gets (worktrunk's hydrate script reads it)
 
 
 def heavy_env(suffix: str) -> tuple[str, str] | None:
-    """(name, value) of the first of LANE_HEAVY_<suffix>, HERDR_HEAVY_<suffix> set to a non-blank value."""
-    for prefix in ENV_PREFIXES:
-        value = os.environ.get(prefix + suffix, "").strip()
-        if value:
-            return prefix + suffix, value
-    return None
+    """(name, value) of LANE_HEAVY_<suffix> when set to a non-blank value."""
+    name = ENV_PREFIX + suffix
+    value = os.environ.get(name, "").strip()
+    return (name, value) if value else None
 
 
 def state_dir() -> tuple[Path, str]:
     """The slot directory and where it comes from; TMPDIR deliberately plays no part.
 
-    HERDR_HEAVY_DIR_REQUIRED refuses the shared default (the hermetic gate sets it for its tests)."""
+    LANE_HEAVY_DIR_REQUIRED refuses the shared default (the hermetic gate sets it for its tests)."""
     explicit = heavy_env("DIR")
     if explicit:
         return Path(explicit[1]).expanduser(), explicit[0]
-    default = Path("/tmp") / f"herdr-heavy-{os.getuid()}"
+    default = Path("/tmp") / f"lane-heavy-{os.getuid()}"
     required = heavy_env("DIR_REQUIRED")
     if required:
-        raise HeavyError(f"{required[0]} is set and HERDR_HEAVY_DIR (or LANE_HEAVY_DIR) is not: refusing the shared "
-                         f"default {default} (a test must point HERDR_HEAVY_DIR at a temporary directory)")
+        raise HeavyError(f"{required[0]} is set and LANE_HEAVY_DIR is not: refusing the shared "
+                         f"default {default} (a test must point LANE_HEAVY_DIR at a temporary directory)")
     return default, "default"
 
 
@@ -134,7 +130,7 @@ def slot_dir(*, create: bool) -> Path:
         link = os.lstat(directory)
         if stat.S_ISLNK(link.st_mode) and source == "default":
             raise HeavyError(f"the slot directory {directory} is a symlink; refusing it (remove it, or set "
-                             "HERDR_HEAVY_DIR)")
+                             "LANE_HEAVY_DIR)")
         real = os.stat(directory)
     except FileNotFoundError:
         return directory  # status before any slot was taken
@@ -153,7 +149,7 @@ def cores() -> int:
 
 
 def env_number(suffix: str, default: float, *, minimum: float, integer: bool = False) -> float:
-    """The number in LANE_HEAVY_<suffix>, else HERDR_HEAVY_<suffix> (heavy_env), else default."""
+    """The number in LANE_HEAVY_<suffix> (heavy_env), else default."""
     found = heavy_env(suffix)
     if found is None:
         return default
@@ -172,9 +168,8 @@ def max_slots() -> int:
 
 
 def lane_budget_info() -> tuple[int, str, str | None]:
-    """(lane budget, its source, a note): LANE_HEAVY_LANE_BUDGET or HERDR_HEAVY_LANE_BUDGET (the source names which)
-    when set and valid, else
-    int(cores / 1.5); an invalid value falls back to the default with a note, never an error,
+    """(lane budget, its source, a note): LANE_HEAVY_LANE_BUDGET when set and valid, else int(cores / 1.5);
+    an invalid value falls back to the default with a note, never an error,
     so `status` (and `lane start`, which reads it) keeps working."""
     default = max(1, int(cores() / 1.5))
     try:
@@ -240,7 +235,7 @@ def elapsed(info: dict) -> int | None:
 
 
 def slots(directory: Path) -> list[dict]:
-    """Every slot up to the configured count plus any recorded above it (a different HERDR_HEAVY_MAX).
+    """Every slot up to the configured count plus any recorded above it (a different LANE_HEAVY_MAX).
 
     Observational: it reads the holders' records (slot-N.json, written by a holder once it has the lock and
     removed before it lets go) and never locks or removes anything, so `status` cannot make a command skip a
@@ -314,7 +309,7 @@ def run(argv: list[str]) -> int:
         elif option.startswith("--wait-min="):
             value = option.split("=", 1)[1]
         else:
-            raise HeavyError(f"unknown option {option}; usage: herdr-heavy [--wait-min N] [--] <command>...")
+            raise HeavyError(f"unknown option {option}; usage: lane-heavy [--wait-min N] [--] <command>...")
         try:
             wait_min = float(value)
         except ValueError:
@@ -322,12 +317,12 @@ def run(argv: list[str]) -> int:
         if wait_min < 0:
             raise HeavyError("--wait-min must be at least 0")
     if not argv:
-        raise HeavyError("no command; usage: herdr-heavy [--wait-min N] [--] <command>...")
+        raise HeavyError("no command; usage: lane-heavy [--wait-min N] [--] <command>...")
     if wait_min is None:
         wait_min = env_number("WAIT_MIN", 30, minimum=0)
     poll = env_number("POLL_S", 2, minimum=0.01)
     niceness = int(env_number("NICE", 10, minimum=0, integer=True))
-    held = next((os.environ[name] for name in ("LANE_HEAVY_SLOT", SLOT_ENV) if os.environ.get(name)), None)
+    held = os.environ.get(SLOT_ENV)
     if held:
         return execute(argv, None, held, 0, None)  # already inside a slot
     total = max_slots()
@@ -342,8 +337,8 @@ def run(argv: list[str]) -> int:
             write_json(marker, describe(argv), fsync=False)
         except OSError as error:
             raise HeavyError(f"cannot write in the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
-        print(f"herdr-heavy: no free slot ({total} busy); waiting up to {wait_min:g} min for one "
-              f"(herdr-heavy status shows who holds them)", file=sys.stderr, flush=True)
+        print(f"lane-heavy: no free slot ({total} busy); waiting up to {wait_min:g} min for one "
+              f"(lane-heavy status shows who holds them)", file=sys.stderr, flush=True)
         deadline = time.monotonic() + wait_min * 60
         show_queued(f"heavy: queued ({total} slots busy)")
         try:
@@ -357,9 +352,9 @@ def run(argv: list[str]) -> int:
         if held is None:
             busy = [row for row in slots(directory) if row["busy"]]
             holders = "".join(f"\n  slot {row['slot']}: {holder_line(row)}" for row in busy)
-            print(f"herdr-heavy: no free slot after {wait_min:g} min ({total} busy); the command did not run: "
-                  f"{shlex.join(argv)}{holders}\nRetry later, wait longer (--wait-min N, HERDR_HEAVY_WAIT_MIN) "
-                  f"or check who holds them: herdr-heavy status", file=sys.stderr)
+            print(f"lane-heavy: no free slot after {wait_min:g} min ({total} busy); the command did not run: "
+                  f"{shlex.join(argv)}{holders}\nRetry later, wait longer (--wait-min N, LANE_HEAVY_WAIT_MIN) "
+                  f"or check who holds them: lane-heavy status", file=sys.stderr)
             return EX_TEMPFAIL
     slot, fd = held
     info = directory / f"slot-{slot}.json"
@@ -421,7 +416,7 @@ def show_queued(title: str | None) -> None:
               else ["--clear-title", "--clear-state-labels"])
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         subprocess.run([os.environ.get("HERDR_BIN_PATH") or "herdr", "pane", "report-metadata", pane,
-                        "--source", "herdr-heavy", *change], capture_output=True, timeout=5)
+                        "--source", "lane-heavy", *change], capture_output=True, timeout=5)
 
 
 def execute(argv: list[str], fd: int | None, slot: str, niceness: int, info: Path | None) -> int:
@@ -447,10 +442,10 @@ def execute(argv: list[str], fd: int | None, slot: str, niceness: int, info: Pat
     try:
         child = subprocess.Popen(argv, env={**os.environ, SLOT_ENV: slot})
     except FileNotFoundError:
-        print(f"herdr-heavy: {argv[0]}: command not found", file=sys.stderr)
+        print(f"lane-heavy: {argv[0]}: command not found", file=sys.stderr)
         return 127
     except OSError as error:
-        print(f"herdr-heavy: {argv[0]}: {error.strerror}", file=sys.stderr)
+        print(f"lane-heavy: {argv[0]}: {error.strerror}", file=sys.stderr)
         return 126
     for signum in pending:  # arrived while it was starting
         forward(signum, None)
@@ -461,7 +456,7 @@ def execute(argv: list[str], fd: int | None, slot: str, niceness: int, info: Pat
         with contextlib.suppress(OSError):
             info.unlink()  # while still holding the lock, so a new holder's record is never removed
         os.close(fd)
-    if -code in CRASH_SIGNALS:  # the command's crash is reported; herdr-heavy does not crash too
+    if -code in CRASH_SIGNALS:  # the command's crash is reported; lane-heavy does not crash too
         return 128 - code
     signal.signal(-code, signal.SIG_DFL)
     os.kill(os.getpid(), -code)
@@ -496,7 +491,7 @@ def spotlight(path: Path) -> dict | None:
 
 def doctor(paths: list[str]) -> int:
     if sys.platform != "darwin":
-        print("herdr-heavy doctor: not macOS; no Spotlight to check")
+        print("lane-heavy doctor: not macOS; no Spotlight to check")
         return 0
     warned = 0
     seen = set()
@@ -517,7 +512,7 @@ def doctor(paths: list[str]) -> int:
                   f"  Every new worktree is indexed in full (mds, mdworker, fseventsd: about 2-2.5 cores with\n"
                   f"  14 lanes). Turning indexing off here disables Spotlight for the whole Mac, so instead add\n"
                   f"  the source folder in System Settings > Spotlight > Search Privacy, or keep worktrees on a\n"
-                  f"  dedicated volume. herdr-heavy changes nothing.")
+                  f"  dedicated volume. lane-heavy changes nothing.")
         else:
             warned = 1
             print(f"warning: Spotlight indexes {volume}, the volume holding {raw}.\n"
@@ -525,7 +520,7 @@ def doctor(paths: list[str]) -> int:
                   f"  14 lanes). To turn indexing off and drop the existing index, run yourself:\n"
                   f"    sudo mdutil -i off {shlex.quote(volume)}\n"
                   f"    sudo mdutil -X {shlex.quote(volume)}\n"
-                  f"  Undo: sudo mdutil -i on {shlex.quote(volume)} (it reindexes). herdr-heavy never runs these.")
+                  f"  Undo: sudo mdutil -i on {shlex.quote(volume)} (it reindexes). lane-heavy never runs these.")
     return warned
 
 
@@ -571,7 +566,7 @@ def status(as_json: bool) -> int:
         print(f"stale: {len(stale_queue)} waiting marker(s) of exited processes (the next command that waits "
               f"removes them)")
     over = "  over the core count: open no new lane" if load[0] > report["cores"] else ""
-    origin = f"from {budget_source}" if budget_source in LANE_BUDGET_SOURCES else "cores / 1.5"
+    origin = f"from {budget_source}" if budget_source == LANE_BUDGET_SOURCE else "cores / 1.5"
     print(f"load: {load[0]:.1f} {load[1]:.1f} {load[2]:.1f} (1/5/15 min) on {report['cores']} cores; "
           f"setup budget about {report['lane_budget']} lanes ({origin}){over}")
     if budget_note:
@@ -594,5 +589,5 @@ def main(argv: list[str] | None = None) -> int:
             return doctor(args[1:])
         return run(args)
     except HeavyError as error:
-        print(f"herdr-heavy: {error}", file=sys.stderr)
+        print(f"lane-heavy: {error}", file=sys.stderr)
         return EX_USAGE

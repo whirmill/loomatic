@@ -340,7 +340,7 @@ Without `--network` the command has no network. It may write only to the
 `TMPDIR` (and `HOME` with `--temp-home`) and removed afterwards, and `/tmp`:
 on Linux (bwrap) a private, empty tmpfs; on macOS (Seatbelt) the shared system
 `/tmp`, kept writable on purpose because Seatbelt cannot remap a path and
-`lane-heavy`'s (and `herdr-heavy`'s) slot directory `/tmp/herdr-heavy-<uid>` and tools that hard-code
+`lane-heavy`'s slot directory `/tmp/lane-heavy-<uid>` and tools that hard-code
 `/tmp` need it. Unless `--trust-home`, it masks (no read, no write) each of
 these that exists: `~/.ssh`, `~/.gnupg`, `~/Library/Keychains`, `~/.aws`,
 `~/.netrc`, `~/.config/gh`, `~/.config/glab-cli`, `~/.config/zsh/secrets.zsh`,

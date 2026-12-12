@@ -49,7 +49,7 @@ START_READY_S = 15
 # flushing), and `watch_spec` forwards `delivered`/`result_unsettled` for `remote lanes`/`poll`.
 # 4: `lane start --resume` and `lane suspend`/`lane resume`: mirror records carry the start's
 # model, effort and resumed session, which `lane resume` rebuilds a lane from.
-# 5: fewer SSH round trips: `preflight` also answers the `version` fields, herdr-heavy's report and
+# 5: fewer SSH round trips: `preflight` also answers the `version` fields, lane-heavy's report and
 # the machine's herdr path (a start makes no `version` or `heavy` call), and `status-batch` answers a `status`
 # round (heavy, then each lane's result, checkpoints and job) in one call.
 # 6: `lane remote` (the lane engine's one name), `--backend rex|herdr` for the launcher's backend there (a lane's

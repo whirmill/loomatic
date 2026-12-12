@@ -14,6 +14,7 @@
     "~/.local/lib/herdr/lane_authority.py": "b6c5029de8b16ede5dcdc7405b189593cb5591d97cf8a699545a106823341550"
   },
   "mux": {
+    "~/.local/bin/herdr-heavy": "9439c7adba7187711a8af57db154d5d3dd986ca0d629353bcc5493f4aeccd8a4",
     "~/.local/bin/herdr-lane": [
       "8925034d89df3875c800070b346128e2cff44dd72e8199d81d4fa4eb1b1526e1",
       "6de15ad7a1e82326d93a1244a086c3a67975724c4fdae9620571a87379106a59"

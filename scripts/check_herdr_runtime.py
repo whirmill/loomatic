@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Installed-runtime check for the Herdr helpers (the lane engine's Herdr backend, herdr-service, herdr-job, herdr-heavy, the autoname and laneguard plugins, herdr-layout).
+"""Installed-runtime check for the Herdr helpers (the lane engine's Herdr backend, herdr-service, herdr-job, the autoname and laneguard plugins, herdr-layout).
 
 Run it after every Herdr bump: the helpers call only the CLI commands, flags and
 JSON fields listed here (git-ff-default reads pane list's cwds too), herdr-layout

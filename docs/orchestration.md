@@ -288,9 +288,8 @@ Three things do it: `pnpm install` in every new worktree, parallel
 A small slot limiter and Spotlight off on that volume bring the load back
 under the core count within minutes.
 
-`lane-heavy` (mux component, `~/.local/bin`; `herdr-heavy` in the herdr
-component is the same tool, both run `mux_heavy` in-process) is that limiter,
-made durable, with the same slots on Rex and Herdr:
+`lane-heavy` (mux component, `~/.local/bin`, running `mux_heavy` in-process)
+is that limiter, made durable, with the same slots on Rex and Herdr:
 
 ```sh
 lane-heavy pnpm install
@@ -300,22 +299,20 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
 ```
 
 - Slots are machine-wide for the user: one lock file per slot in
-  `/tmp/herdr-heavy-<uid>`, shared by every session, project and harness. The
+  `/tmp/lane-heavy-<uid>`, shared by every session, project and harness. The
   path ignores `TMPDIR` on purpose: Codex and Claude Code in sandbox mode
   rewrite it for sandboxed commands, and such a session would otherwise use
   slots of its own and not see the others. Only an explicit
-  `HERDR_HEAVY_DIR` overrides it, and then it must be the same for every
+  `LANE_HEAVY_DIR` overrides it, and then it must be the same for every
   session. A default directory that is a symlink, or any slot directory owned
   by another user, is refused; when the directory cannot be used (a sandbox
   that does not reach `/tmp`, for example) the command does not run and the
-  message points at `HERDR_HEAVY_DIR`. `status` prints the directory in use and
-  where it comes from. `HERDR_HEAVY_MAX` sets the count (default
+  message points at `LANE_HEAVY_DIR`. `status` prints the directory in use and
+  where it comes from. `LANE_HEAVY_MAX` sets the count (default
   `max(2, round(cores / 4))`, 3 on 11 cores); export it in the shell so every
   lane sees the same value.
-- Every `HERDR_HEAVY_<X>` setting here is also read as its neutral
-  `LANE_HEAVY_<X>` name, which wins when both are set and non-empty (`status`
-  names the one it used); a command in a slot still gets `HERDR_HEAVY_SLOT`, and
-  `LANE_HEAVY_SLOT` is accepted as the slot already held.
+- Every setting has one name, `LANE_HEAVY_<X>`; a command in a slot gets
+  `LANE_HEAVY_SLOT`, which a nested `lane-heavy` reads as the slot already held.
 - A slot is a `flock(2)` held by the `lane-heavy` process, so the kernel frees
   the slot of a dead owner at once, even after SIGKILL: no stale lock to
   reclaim, unlike the `mkdir` locks of the throwaway script. The command itself
@@ -325,24 +322,24 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   process named in its record lives; a record or waiting marker left by a
   SIGKILLed process is shown as stale. The slot's next holder replaces the
   record, and the next command that waits removes dead markers.
-  `HERDR_HEAVY_DIR_REQUIRED=1` refuses the shared default directory;
+  `LANE_HEAVY_DIR_REQUIRED=1` refuses the shared default directory;
   the pytest suite (`scripts/conftest.py`, through `check_all.hermetic_env`) sets it, without the caller's
-  `HERDR_HEAVY_DIR`, for every test, so a test that forgets a temporary `HERDR_HEAVY_DIR` fails
+  `LANE_HEAVY_DIR`, for every test, so a test that forgets a temporary `LANE_HEAVY_DIR` fails
   instead of touching the real slots.
-- The command runs under `nice -n 10` (`HERDR_HEAVY_NICE`); its output, exit
+- The command runs under `nice -n 10` (`LANE_HEAVY_NICE`); its output, exit
   code and death by signal are its own, except a crash signal (ABRT, SEGV,
   BUS, ILL, FPE, TRAP, SYS, QUIT): then `lane-heavy` exits 128 + signal
   instead of crashing itself, which on macOS would add a "Python quit
   unexpectedly" dialog to every out-of-memory typecheck. TERM and HUP are forwarded to it;
   Ctrl-C reaches it from the terminal. A command that calls `lane-heavy` again
-  runs at once in its own slot (`HERDR_HEAVY_SLOT`), so nesting cannot
+  runs at once in its own slot (`LANE_HEAVY_SLOT`), so nesting cannot
   deadlock.
-- Without a free slot it waits up to `--wait-min` minutes (`HERDR_HEAVY_WAIT_MIN`,
+- Without a free slot it waits up to `--wait-min` minutes (`LANE_HEAVY_WAIT_MIN`,
   default 30; 0 tries once), then names the holders and exits 75 without
   running the command.
 - `status` lists each busy slot (PID, its Herdr pane or Rex block, cwd, command, time held), the
   waiters, the load average against the core count and the setup lane budget:
-  `int(cores / 1.5)`, or `HERDR_HEAVY_LANE_BUDGET` (a whole number, at least 1)
+  `int(cores / 1.5)`, or `LANE_HEAVY_LANE_BUDGET` (a whole number, at least 1)
   when the machine sets it; `status` says which (`--json`:
   `lane_budget_source`), and an invalid value is ignored with a note
   (`lane_budget_note`) rather than failing `status` or `lane start`.
@@ -351,7 +348,7 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
 
 Rules for lanes (skill and every assignment): heavy local commands, that is
 pnpm/npm install, tsc or typecheck, lint, prisma generate and local builds when
-the assignment allows them, run through `lane-heavy` (or `herdr-heavy`), and lanes prefer focused
+the assignment allows them, run through `lane-heavy`, and lanes prefer focused
 checks (one package, the changed files) and leave full suites to CI. The
 coordinator reads `lane-heavy status` before opening lanes and, while lanes
 install and typecheck, keeps to about cores/1.5 lanes (7 on 11 cores), opening
@@ -365,7 +362,7 @@ Spotlight indexes every file of every new worktree (`node_modules`, build
 output, `.git` objects). With many lanes creating worktrees it can take a couple of
 cores, and the index of a source volume grows to gigabytes. Worktrees
 are siblings of the repository (Worktrunk template), so they live on its
-volume. `lane-heavy doctor` (`herdr-heavy doctor`) reads `mdutil -s` for that volume (`status`
+volume. `lane-heavy doctor` reads `mdutil -s` for that volume (`status`
 no longer does) and warns when indexing is on. It never changes it; system settings
 belong to the user. On a dedicated volume:
 
@@ -458,10 +455,9 @@ wt-hydrate --from main --no-install
   JavaScript lockfiles are refused before any step, other lockfiles (bun,
   poetry, Cargo...) are named and skipped. Package managers run with stdin
   closed.
-- One heavy slot for the whole run: outside a slot (`HERDR_HEAVY_SLOT` and
-  `LANE_HEAVY_SLOT` unset) it re-runs itself as `lane-heavy -- wt-hydrate ...`
-  (else `herdr-heavy`, on a machine with only the herdr component), and without
-  either it refuses (exit 69), so a bare `wt-hydrate` is limited too. Writing
+- One heavy slot for the whole run: outside a slot (`LANE_HEAVY_SLOT` unset)
+  it re-runs itself as `lane-heavy -- wt-hydrate ...`, and without `lane-heavy`
+  (mux component) it refuses (exit 69), so a bare `wt-hydrate` is limited too. Writing
   `lane-heavy wt-hydrate` keeps it visible (and takes `--wait-min`).
 - Exit 0 done, 1 a step failed or was refused, 2 usage, 69 no limiter, 75 the
   slot wait expired.

@@ -5,7 +5,7 @@ them (the end of this file): their capabilities (Capability, CAPABILITIES, requi
 table) and each tool's seams (SEAMS, seam_env).
 
 Imported by the lane engine (mux_lane), the lane authority guard's callers, the laneguard plugin, mux_heavy (which
-herdr-heavy and lane-heavy run), herdr_shared (which re-exports these names for herdr-service),
+lane-heavy runs), herdr_shared (which re-exports these names for herdr-service),
 scripts/check_machines.py and scripts/check_all.py; standard library only. Installed as ~/.local/lib/mux/mux_shared.py (mux component).
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ def replace_file(path: Path, data: str | bytes, *, fsync: bool = True) -> None:
     """Replace `path` with `data` atomically: a temporary file in the same directory, then `os.replace`.
 
     A reader in another process (the lane authority guard, laneguard, forge-task, git-ff-default, lane
-    status, herdr-heavy status) sees the old content or the new, never part of one; a write that fails leaves
+    status, lane-heavy status) sees the old content or the new, never part of one; a write that fails leaves
     the old content and no temporary file. The temporary name starts with "." and ends with ".tmp", so no
     record glob (*.lane, *.mirror, *.json) matches it, and the lane engine's prune_state removes one a killed
     writer left. Ephemeral runtime records (such as /tmp slot files in mux_heavy) pass `fsync=False` to

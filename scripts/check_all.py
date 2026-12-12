@@ -124,11 +124,11 @@ def hermetic_env(env: dict[str, str]) -> dict[str, str]:
     for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
         env.pop(key, None)
 
-    # lane-heavy maps LANE_HEAVY_* onto HERDR_HEAVY_*: a caller's LANE_HEAVY_DIR or empty LANE_HEAVY_DIR_REQUIRED
-    # would otherwise bypass the guard. The caller's multiplexer pane and the harness homes go too (as on the
-    # --machine suites, REMOTE_SUITE): a test must not reach the caller's Rex or Herdr session or real config.
-    dropped = ("HERDR_HEAVY_DIR", "LANE_HEAVY_DIR", "LANE_HEAVY_DIR_REQUIRED", *CALLER_VARIABLES)
-    return {key: value for key, value in env.items() if key not in dropped} | {"HERDR_HEAVY_DIR_REQUIRED": "1"}
+    # No test touches the real heavy slots: a caller's LANE_HEAVY_DIR goes and LANE_HEAVY_DIR_REQUIRED=1 refuses the
+    # shared default. The caller's multiplexer pane and the harness homes go too (as on the --machine suites,
+    # REMOTE_SUITE): a test must not reach the caller's Rex or Herdr session or real config.
+    dropped = ("LANE_HEAVY_DIR", "LANE_HEAVY_DIR_REQUIRED", *CALLER_VARIABLES)
+    return {key: value for key, value in env.items() if key not in dropped} | {"LANE_HEAVY_DIR_REQUIRED": "1"}
 
 
 FAILED = "[check_all] FAILED "
