@@ -1,8 +1,8 @@
 # Global AGENTS
 
-Model and effort defaults live in config.toml; preserve explicit user
-model/account choices. Never use xhigh/max effort or a model/provider/API-billing
-fallback without an explicit user decision.
+Defaults: config.toml; preserve explicit user model/account choices.
+Never use xhigh/max effort or a model/provider/API-billing fallback without an
+explicit user decision.
 
 ## Root-only orchestration
 

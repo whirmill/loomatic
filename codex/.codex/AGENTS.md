@@ -1,12 +1,12 @@
 # Global AGENTS
 
-Model and effort defaults live in config.toml; preserve explicit user
-model/account choices. Never use xhigh/max effort or a model/provider/API-billing
-fallback without an explicit user decision.
+Defaults: config.toml; preserve explicit user model/account choices.
+Never use xhigh/max effort or a model/provider/API-billing fallback without an
+explicit user decision.
 
 ## Root-only orchestration
 
-Execute coherent work directly. Delegate (to any harness) only to separate root
+Execute coherent work directly, except tests. Delegate (any harness) only to separate root
 sessions via Rex or Herdr: with `REX_BLOCK` or `HERDR_ENV=1` load the
 orchestration skill, else report the blocker. No native subagents, agent teams,
 custom schedulers or API bridges. The coordinator owns authority, integration and
@@ -19,8 +19,7 @@ question tool; never expect the user to watch another pane. Declined or
 deferred is not approval. A delegated root ends the result file its assignment
 names with `RESULT: done` or `RESULT: BLOCKED <reason>`. Close a lane once its
 result is accepted. A lane on another machine has only that machine's logins.
-Answer the user in English in any session they talk to directly (a
-coordinator or a lone root).
+Answer the user in English in any session they talk to directly.
 Coordinator-lane traffic is English only (briefs, prompts, addenda, questions,
 result files and summaries, a lane's pane).
 Native multi_agent and multi_agent_v2 are off: never fall back to spawn_agent,
@@ -44,7 +43,9 @@ credentials (tokens, kubeconfigs, auth stores), sensitive payloads or unrelated
 transcripts, briefs and panes included: from data that may hold secrets read
 only the needed fields, masked (no `SELECT *`, no whole settings dump);
 transcripts keep output. Verify changed behavior
-proportionately (new edits void earlier results). Report changed files,
+proportionately (new edits void earlier results). Behavioral code changes get
+kill-checked tests from a test-author lane of another vendor, never weakened by
+the implementer; the PR declares exemptions. Report changed files,
 checks passed, failed and not run, and limits; source-only checks are not
 runtime validation. No unrelated audits or migrations; no publication,
 tracking files or handoffs beyond the forge paragraph unless requested.
@@ -75,11 +76,10 @@ background with `&`: use the harness's background mode or mux tools.
 Rex or Herdr owns terminals and notifications; no nested tmux. Keep
 user focus: owned panes get explicit IDs, no focus; never attach to, type into
 or close a terminal you do not own, the user's included. Persistent services
-use `mux-service` (`--help`; `herdr-service` on Herdr); report any left running
+use `mux-service` (`herdr-service` on Herdr); report any left running
 with its stop command. In Rex/Herdr run long waits/checks (CI watches,
 `forge_task.py finish`, full suites, heavy builds) via `mux-job run`.
-Databases (Redis/Valkey, PostgreSQL, MinIO...) run only
-in Docker on 127.0.0.1 via `docker exec`, removed unless kept. Never kill
+Databases run only in Docker on 127.0.0.1 via `docker exec`, removed unless kept. Never kill
 shared sessions or processes by name, nor stop or restart Herdr or Rex. CI:
 point-in-time reads or one bounded watch per item (beside a lane wait), never a
 watch plus polling of the same thing. Wait on a `mux-job` or a lane (`lane
@@ -100,7 +100,7 @@ release, tags, mirror pushes the repository does not define, human review
 requests, approvals, resolving comments, settings or access changes, purchases,
 production data writes and force, reset or branch deletion need separate
 authority. Close issues only after verified merge. Issue/PR/Project status
-steps: `forge_task.py` (forge-pr-workflow skill).
+steps: forge-pr-workflow skill.
 
 ## Memory
 
