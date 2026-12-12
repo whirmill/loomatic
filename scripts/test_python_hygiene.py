@@ -845,7 +845,8 @@ class UpgradeTests(Base):
             "Notification": [notify_hooks(home)["Notification"]["hooks"][0]["command"]],
             "SessionStart": ["local-hook", engram], "PostCompact": [engram]})
         self.assertEqual(commands(codex), {
-            "PreToolUse": ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
+            "PreToolUse": ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"],
+                           foreground_advice_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
             "SessionStart": [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"],
                              engram_config.hook_command(home, "codex")]})
         for path in (settings, codex):
@@ -951,7 +952,8 @@ class UpgradeTests(Base):
             "Notification": [notify["Notification"]["hooks"][0]["command"]],
             "SessionStart": [engram, "local-hook"], "PostCompact": [engram_config.hook_command(home, "claude")]})
         self.assertEqual(commands(codex), {
-            "PreToolUse": ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
+            "PreToolUse": ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"],
+                           foreground_advice_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
             "SessionStart": [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"],
                              engram_config.hook_command(home, "codex")]})
         for path in (settings, codex):
@@ -1012,7 +1014,8 @@ class UpgradeTests(Base):
                          [notify["Notification"]["hooks"][0]["command"]])
         codex_hooks = json.loads(codex.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in codex_hooks["PreToolUse"] for hook in group["hooks"]],
-                         ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
+                         ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"],
+                          foreground_advice_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
         self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {})
 
 
@@ -1089,7 +1092,8 @@ class UpgradeTests(Base):
                          [notify["Notification"]["hooks"][0]["command"]])
         codex_hooks = json.loads(codex.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in codex_hooks["PreToolUse"] for hook in group["hooks"]],
-                         ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
+                         ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"],
+                          foreground_advice_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
         self.assertEqual([hook["command"] for group in codex_hooks["SessionStart"] for hook in group["hooks"]],
                          [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"]])
         for path in (settings, codex):

@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Warn-only advice for a long or remote shell command run in the foreground (issue #66).
+"""Warn-only advice for a long or remote shell command run in the foreground (issues #66, #75).
 
-A Claude Code PreToolUse hook on Bash (scripts/harness_config.py foreground_advice_hooks) pipes the payload to
-`foreground_advice.py claude`. When the command runs, at a command-word position, something whose duration is
-unpredictable (Docker, another machine, an install, a test suite, a network fetch without a timeout), it prints
-Claude Code's additionalContext telling the session to use `mux-job` (or `run_in_background`) instead. It never
-prints a decision: the command always runs. Anything it cannot read, and any error, prints nothing (fail open).
+A Claude Code or Codex PreToolUse hook on Bash (scripts/harness_config.py foreground_advice_hooks) pipes the payload
+to `foreground_advice.py claude` or `codex`; Pi's loomatic-core foreground-advice.ts pipes `{"command": ...}` to
+`foreground_advice.py pi` while the command runs. When the command runs, at a command-word position, something whose
+duration is unpredictable (Docker, another machine, an install, a test suite, a network fetch without a timeout), it
+prints advice naming that harness's way to background it (ADVICE_BY_HARNESS: mux-job, then run_in_background for
+Claude Code, codex queue for Codex, the job_wait tool for Pi). It never prints a decision: the command always runs.
+Anything it cannot read, and any error, prints nothing (fail open). Antigravity needs none: its run_command
+backgrounds every command within WaitMsBeforeAsync (at most 10 s).
 
     foreground_advice.py claude          the PreToolUse payload on stdin; one JSON line or nothing
-    foreground_advice.py check WORDS...  the words joined into one command; the advice line or nothing
+    foreground_advice.py codex           the same for Codex (no run_in_background field); one JSON line or nothing
+    foreground_advice.py pi              {"command": ...} on stdin; the plain advice line or nothing
+    foreground_advice.py check WORDS...  the words joined into one command; Claude Code's advice line or nothing
 
 Categories: docker (docker, docker-compose, podman), remote (ssh, scp, rsync, mosh, rex -S/--server), install
 (brew/npm/pnpm/yarn/uv/pip installs, bootstrap.py install), tests (pytest beyond one test file or with -n,
-check_all.py), network (curl/wget without a timeout, git clone). Not advised: run_in_background, a command run
-by mux-job, mux-service, herdr-service, lane or lane-heavy, words in argument or quoted positions.
+check_all.py), network (curl/wget without a timeout, git clone). Not advised: Claude Code's run_in_background, a
+command run by mux-job, mux-service, herdr-service, lane or lane-heavy, words in argument or quoted positions, and
+heredoc bodies (data: the command owning the heredoc and the commands after its terminator line are read).
 
 The shell reading is a best effort (no aliases, functions or scripts) and runs on any Python 3.9+, the
 interpreter of the hook command being the recorded one or, failing that, the python3 on PATH.
@@ -25,9 +31,18 @@ import os
 import re
 import sys
 
-ADVICE = ("Foreground {category} command: its duration is unpredictable and a hang blocks the session. "
-          "Run it as a mux-job (`mux-job run NAME -- COMMAND`, then `mux-job wait NAME --foreground` as a "
-          "run_in_background command) or with run_in_background, unless it is a quick bounded read.")
+OPENING = "Foreground {category} command: its duration is unpredictable and a hang blocks the session. "
+# The mechanism sentence per harness; keep in step with mux/lib/lane_auth/base.py BACKGROUND_GUIDANCE (not imported:
+# this script stays standalone on Python 3.9).
+ADVICE_BY_HARNESS = {
+    "claude": OPENING + ("Run it as a mux-job (`mux-job run NAME -- COMMAND`, then `mux-job wait NAME --foreground` as "
+                         "a run_in_background command) or with run_in_background, unless it is a quick bounded read."),
+    "codex": OPENING + ("Run it as a mux-job (`mux-job run NAME -- COMMAND`, then `mux-job wait NAME`, which detaches "
+                        "and wakes this thread through codex queue; in an embedded session or a lane, `mux-job wait "
+                        "NAME --foreground` polled with long write_stdin waits), unless it is a quick bounded read."),
+    "pi": OPENING + ("Run it as a mux-job (`mux-job run NAME -- COMMAND`), then call the job_wait tool "
+                     "(`{{\"jobs\": [\"NAME\"]}}`) and keep working, unless it is a quick bounded read."),
+}
 
 ORCHESTRATED = {"mux-job", "mux-service", "herdr-service", "lane", "lane-heavy"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
@@ -98,11 +113,53 @@ def _double_quoted_end(text: str, start: int) -> int:
     raise Unreadable
 
 
+def _heredoc_delimiter(text: str, start: int) -> tuple[str, int]:
+    """The delimiter word of a heredoc whose `<<` or `<<-` ends just before `start`, quotes removed, and the index
+    after it."""
+    i = start
+    while i < len(text) and text[i] in " \t":
+        i += 1
+    delimiter: list[str] = []
+    while i < len(text) and text[i] not in " \t\r\n;&|<>()":
+        char = text[i]
+        if char == "\\":
+            delimiter.append(text[i + 1:i + 2])
+            i += 2
+        elif char in "'\"":
+            end = text.find(char, i + 1)
+            if end < 0:
+                raise Unreadable
+            delimiter.append(text[i + 1:end])
+            i = end + 1
+        else:
+            delimiter.append(char)
+            i += 1
+    if not delimiter:
+        raise Unreadable
+    return "".join(delimiter), i
+
+
+def _skip_heredoc_bodies(text: str, start: int, heredocs: list[tuple[str, bool]]) -> int:
+    """The index after the terminator lines of `heredocs` (delimiter, strip leading tabs), whose bodies start at
+    `start`, one after the other; a missing terminator ends the body at the end of the text, as in the shell."""
+    i = start
+    for delimiter, strip_tabs in heredocs:
+        while i < len(text):
+            end = text.find("\n", i)
+            line = text[i:] if end < 0 else text[i:end]
+            i = len(text) if end < 0 else end + 1
+            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                break
+    return i
+
+
 def tokenize(text: str, nested: list[str]) -> list[tuple[str, str]]:
-    """Shell tokens as ("op", operator) or ("word", unquoted text); command substitutions go to `nested`."""
+    """Shell tokens as ("op", operator) or ("word", unquoted text); command substitutions go to `nested`. A heredoc's
+    body is data: skipped from the newline after its redirection through its terminator line."""
     tokens: list[tuple[str, str]] = []
     word: list[str] = []
     in_word = False
+    heredocs: list[tuple[str, bool]] = []
     i = 0
 
     def flush() -> None:
@@ -183,6 +240,12 @@ def tokenize(text: str, nested: list[str]) -> list[tuple[str, str]]:
             in_word = True
             i = end + 1
             continue
+        if text.startswith("<<", i) and not text.startswith("<<<", i):
+            flush()
+            strip_tabs = text.startswith("<<-", i)
+            delimiter, i = _heredoc_delimiter(text, i + (3 if strip_tabs else 2))
+            heredocs.append((delimiter, strip_tabs))
+            continue
         if char in "<>":
             flush()
             i += 1
@@ -198,6 +261,9 @@ def tokenize(text: str, nested: list[str]) -> list[tuple[str, str]]:
             flush()
             tokens.append(("op", operator))
             i += len(operator)
+            if operator == "\n" and heredocs:
+                i = _skip_heredoc_bodies(text, i, heredocs)
+                heredocs = []
             continue
         word.append(char)
         in_word = True
@@ -393,39 +459,56 @@ def classify(words: list[str]) -> str | None:
     return None
 
 
-def advise(command: str) -> str | None:
-    """The advice line for a shell command, or None."""
+def advise(command: str, harness: str = "claude") -> str | None:
+    """The advice line for a shell command in `harness`'s words, or None."""
     if not command.strip():
         return None
     for words in simple_commands(command):
         category = classify(words)
         if category:
-            return ADVICE.format(category=category)
+            return ADVICE_BY_HARNESS[harness].format(category=category)
     return None
 
 
-def claude(stdin: str) -> str | None:
+def pre_tool_use(stdin: str, harness: str) -> str | None:
+    """Claude Code's or Codex's PreToolUse answer: one additionalContext JSON line, never a decision. Only Claude Code
+    has run_in_background (a backgrounded command needs no advice); Codex's payload has no such field."""
     payload = json.loads(stdin)
     if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
         return None
     tool_input = payload.get("tool_input")
-    if not isinstance(tool_input, dict) or tool_input.get("run_in_background") is True:
+    if not isinstance(tool_input, dict):
+        return None
+    if harness == "claude" and tool_input.get("run_in_background") is True:
         return None
     command = tool_input.get("command")
     if not isinstance(command, str):
         return None
-    advice = advise(command)
+    advice = advise(command, harness)
     if advice is None:
         return None
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": advice}})
+
+
+def pi(stdin: str) -> str | None:
+    """Pi's answer to `{"command": ...}`: the plain advice line, which foreground-advice.ts appends to the result."""
+    payload = json.loads(stdin)
+    if not isinstance(payload, dict):
+        return None
+    command = payload.get("command")
+    if not isinstance(command, str):
+        return None
+    return advise(command, "pi")
 
 
 def main(argv: list[str]) -> int:
     try:
         if argv[:1] == ["check"]:
             line = advise(" ".join(argv[1:]))
-        elif argv == ["claude"]:
-            line = claude(sys.stdin.read())
+        elif argv in (["claude"], ["codex"]):
+            line = pre_tool_use(sys.stdin.read(), argv[0])
+        elif argv == ["pi"]:
+            line = pi(sys.stdin.read())
         else:
             line = None
         if line:

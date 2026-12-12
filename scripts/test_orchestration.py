@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from bootstrap import BootstrapApp
-from harness_config import lane_guard_command, lane_session_command
+from harness_config import foreground_advice_hooks, lane_guard_command, lane_session_command
 from render_codex_config import MANAGED_MARKER, render_codex_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,7 +55,8 @@ class RootOrchestrationTests(unittest.TestCase):
                                                     "command": lane_guard_command(home, "codex")}]}
             session = {"hooks": [{"type": "command", "timeout": 10, "command": lane_session_command(home, "codex")}]}
             self.assertEqual(json.loads((home / ".codex/hooks.json").read_text()),
-                             {"hooks": {"PreToolUse": [mine, lane], "SessionStart": [session]}, "keep": 1})
+                             {"hooks": {"PreToolUse": [mine, lane, foreground_advice_hooks(home, "codex")["PreToolUse"]],
+                                        "SessionStart": [session]}, "keep": 1})
             self.assertFalse((home / ".pi/agent/skills/orchestration").exists())
             self.assertFalse((home / ".codex/skills/orchestration").exists())
 
@@ -116,7 +117,8 @@ class RootOrchestrationTests(unittest.TestCase):
             for _ in range(2):
                 self.install(app, ["orchestration"])
                 groups = json.loads(hooks.read_text())["hooks"]["PreToolUse"]
-                self.assertEqual(groups, [other, {**previous, "hooks": [{**previous["hooks"][0], "onFailure": "block"}]}])
+                self.assertEqual(groups, [other, {**previous, "hooks": [{**previous["hooks"][0], "onFailure": "block"}]},
+                                          foreground_advice_hooks(home, "codex")["PreToolUse"]])
             self.assertEqual(json.loads(hooks.read_text())["keep"], 1)
 
     def test_codex_gets_the_lane_session_hook_once_beside_other_session_start_hooks(self) -> None:

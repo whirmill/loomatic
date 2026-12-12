@@ -132,7 +132,9 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   `rex -S`), an install (brew, npm, pnpm, yarn, `uv sync`/`uv tool install`, pip, `bootstrap.py install`), a test
   suite (pytest beyond one test file or with `-n`, `check_all.py`) or a network fetch without a timeout (`curl`,
   `wget`, `git clone`), it adds context telling the session to run it as a `mux-job` or with `run_in_background`.
-  Commands run by `mux-job`, `mux-service`, `herdr-service`, `lane` or `lane-heavy` are not advised. It never
+  Commands run by `mux-job`, `mux-service`, `herdr-service`, `lane` or `lane-heavy` are not advised, nor a
+  heredoc's body (data; the command owning it and those after its terminator line are). Codex and Pi get the same
+  classifier with their own mechanism ([Codex](codex.md), [Pi](pi-harness.md)). It never
   refuses: no decision is printed, and an error, an unreadable payload or a missing script print nothing. A
   shell `case` on those words skips `python3` for every other command.
 - Root notifier groups (`hooks.PreToolUse` on `AskUserQuestion`, `hooks.Notification` on

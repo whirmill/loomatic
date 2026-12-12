@@ -315,6 +315,18 @@ coordinator is let through in each case. The root notifier
 (`root-notify.ts`) runs on the same recorded interpreter, and sends nothing
 without it.
 
+In every session the package's `foreground-advice.ts` (issue #75) advises,
+never blocks: a `bash` call whose command holds one of the candidate words of
+the Claude Code and Codex hooks starts the mux component's classifier
+(`~/.local/lib/mux/foreground_advice.py pi`, on the recorded interpreter, else
+`python3`) asynchronously, while the command runs. When the command starts
+Docker, another machine, an install, a test suite or a network fetch without a
+timeout, the call's `tool_result` gets one appended text block telling the
+model to run it with `mux-job run` and the `job_wait` tool; the original blocks
+and `details` are kept. A missing script, a crash, a non-zero exit or a
+classifier past 5 s append nothing; a blocked or aborted call (no
+`tool_result`) drops its entry on `tool_execution_end`.
+
 Use task-owned Rex or Herdr panes with explicit IDs and --no-focus; no nested
 tmux. Shared project service sessions remain shared, not task-owned.
 Record owned process/pane/window IDs, verify release and report scoped stop
