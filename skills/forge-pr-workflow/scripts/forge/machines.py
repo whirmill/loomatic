@@ -113,6 +113,9 @@ POST_MERGE_TRANSPORT_S = 30  # includes the bounded checkout probes on the targe
 # Ship the watchdog itself: the target's installed forge-task may still be the old version.
 # The channel-side launcher just waits for one status. The watchdog has no channel fds and runs
 # in a separate session, so a disconnect can't interrupt the deadline or bootstrap's rollback.
+# The interpreter a Loomatic bootstrap records for its hooks (harness_config.HOOK_PYTHON), as a shell word.
+RECORDED_PYTHON = '"$HOME/.local/lib/loomatic/python3"'
+
 REMOTE_POST_MERGE_LAUNCHER = """
 import subprocess, sys
 result = subprocess.run([sys.executable, "-I", "-c", *sys.argv[1:]], start_new_session=True,
@@ -278,7 +281,10 @@ def machine_post_merge(target: str, paths: list[str], merged: str, post_merge: t
         return "post-merge skipped (invalid merge commit, timeout or grace)"
     log = POST_MERGE_LOG.format(sha=merged[:12])
     payload = json.dumps([merged, paths, command, timeout, grace])
-    script = shlex.join(["exec", "python3", "-I", "-c", REMOTE_POST_MERGE_LAUNCHER, REMOTE_POST_MERGE, payload])
+    # The Python the target's bootstrap recorded (3.11+, as its hooks and launchers run on) before python3 on its
+    # PATH, which on a Mac is often the system 3.9.
+    script = (f'py={RECORDED_PYTHON}; [ -x "$py" ] || py=python3; exec "$py" '
+              + shlex.join(["-I", "-c", REMOTE_POST_MERGE_LAUNCHER, REMOTE_POST_MERGE, payload]))
     try:
         result = ssh(target, script, timeout + 2 * grace + POST_MERGE_TRANSPORT_S)
     except (Stop, UnicodeError):
