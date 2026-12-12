@@ -2,8 +2,10 @@
 """The machine report (check_machines.py) names every drift with its remedy and never fails; fake herdr, ssh and tools, temporary homes."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -1323,6 +1325,306 @@ esac
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("not over SSH (BatchMode)", lines[0])
         self.assertNotIn("zsh is not installed", lines[0])
+
+
+class PinnedSelectionMachineReportTests(unittest.TestCase):
+    """Issue #53: check_machines judges a machine with a pinned selection against that selection only."""
+
+    PIN_MANIFEST = {
+        "defaults": {"components": {"default": ["herdr", "zsh", "git", "codex", "claude", "pi"]}},
+        "components": {
+            **{name: {"kind": "sync"} for name in ("herdr", "zsh", "git", "codex", "claude", "pi", "antigravity")},
+            "nvim": {"kind": "sync", "installed_marker": "~/.local/state/loomatic/nvim.installed",
+                     "former_default": True},
+        },
+        "dependencies": MANIFEST["dependencies"],
+    }
+    PIN_FILES = {
+        ".local/bin/herdr-lane": b"#!/bin/sh\n# lane\n",
+        ".zshrc": b"# zshrc\n",
+        ".gitconfig": b"[user]\n\tname = t\n",
+        ".codex/AGENTS.md": b"# codex\n",
+        ".claude/CLAUDE.md": b"# claude\n",
+        ".config/nvim/init.lua": b"-- nvim\n",
+    }
+    PIN_COMPONENT = {
+        ".local/bin/herdr-lane": "herdr",
+        ".zshrc": "zsh",
+        ".gitconfig": "git",
+        ".codex/AGENTS.md": "codex",
+        ".claude/CLAUDE.md": "claude",
+        ".config/nvim/init.lua": "nvim",
+    }
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="pin-report-")
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        bin_dir = self.base / "bin"
+        executable(bin_dir / "herdr", FAKE_HERDR)
+        executable(bin_dir / "ssh", FAKE_SSH)
+        # Shadow macOS /usr/bin/security so Keychain never leaks a host Claude login into fake homes.
+        executable(bin_dir / "security", "#!/bin/sh\nexit 44\n")
+        self.commit = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.ref = check.Reference(
+            "origin/main",
+            self.commit,
+            json.loads(json.dumps(self.PIN_MANIFEST)),
+            [expected(path, data, self.PIN_COMPONENT[path]) for path, data in self.PIN_FILES.items()],
+            ["ALPHA_TOKEN", "BETA_URI"],
+            ["TOGGLE"],
+            "github.com/o/r",
+            claude=claude_config.managed_projection(CLAUDE_BASELINE),
+        )
+        self.old = {
+            key: os.environ.get(key)
+            for key in ("PATH", "HOME", "FAKE_DIR", "FAKE_SSH_DOWN", "XDG_STATE_HOME",
+                        "PI_ENGRAM_HOME", "MACHINE_REPORT_SSHD_CONFIG_ROOT",
+                        "MACHINE_REPORT_TEST_PLATFORM", "MUX_BACKEND", "REX_BLOCK",
+                        "HERDR_ENV", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR")
+        }
+        self.addCleanup(self._restore_env)
+        for name in ("PI_ENGRAM_HOME", "REX_BLOCK", "HERDR_ENV", "XDG_CONFIG_HOME", "FAKE_SSH_DOWN"):
+            os.environ.pop(name, None)
+        os.environ["MUX_BACKEND"] = "herdr"
+        os.environ["CLAUDE_CONFIG_DIR"] = ""
+
+        pinned = {
+            pin.get("command", name)
+            for host in (check.Host("darwin", "arm64"), check.Host("linux", "x64"))
+            for name, pin in self.ref.pins_for(host).items()
+        }
+        system = self.base / "system-bin"
+        system.mkdir()
+        for directory in (Path("/usr/bin"), Path("/bin")):
+            for entry in directory.iterdir() if directory.is_dir() else ():
+                if entry.name not in pinned and not entry.name.startswith("python") \
+                        and not os.path.lexists(system / entry.name):
+                    (system / entry.name).symlink_to(entry)
+
+        self.local_home = self._make_full_home("local")
+        self.box_home = self.base / "home-box"
+        self.box_home.mkdir()
+        sshd = self.base / "sshd-box"
+        (sshd / "sshd_config.d").mkdir(parents=True)
+        (sshd / "sshd_config").write_text("Include sshd_config.d/*.conf\n")
+        (sshd / "sshd_config.d/50-clientalive.conf").write_text("ClientAliveInterval 60\n")
+        os.environ.update(
+            PATH=os.pathsep.join([str(bin_dir), str(python_dir()), str(system)]),
+            FAKE_DIR=str(self.base),
+            HOME=str(self.local_home),
+            XDG_STATE_HOME=str(self.base / "state"),
+            MACHINE_REPORT_SSHD_CONFIG_ROOT=str(sshd),
+        )
+        (self.base / "machines.json").write_text(json.dumps(
+            [{"id": "a", "label": "faraway", "target": "me@box", "enabled": True}],
+        ))
+        (self.base / "status.json").write_text(json.dumps([{"id": "a", "status": "reachable", "error": None}]))
+
+    def _restore_env(self) -> None:
+        for key, value in self.old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def _make_full_home(self, name: str) -> Path:
+        home = self.base / ("home-local" if name == "local" else f"home-{name}")
+        node = home / f".nvm/versions/node/v{NODE_PIN}/bin/node"
+        executable(node, f'#!/bin/sh\n[ "$1" = --version ] && echo v{NODE_PIN} || echo 1.8.0\n')
+        executable(home / ".local/bin/pi",
+                   f'#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexec {node} /x/cli.js "$@"\n')
+        executable(home / ".local/bin/herdr", "#!/bin/sh\necho herdr 0.9.5\n")
+        executable(home / ".local/bin/herdr-heavy", '#!/bin/sh\necho \'{"max": 4, "lane_budget": 9}\'\n')
+        for path, data in self.PIN_FILES.items():
+            if self.PIN_COMPONENT[path] == "nvim":
+                continue
+            (home / path).parent.mkdir(parents=True, exist_ok=True)
+            (home / path).write_bytes(data)
+        settings = home / ".claude/settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text("{}")
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}):
+            write = next(item for item in claude_config.plan(ROOT, home) if item.path == settings)
+        settings.write_bytes(write.content)
+        state = home / ".local/state/loomatic"
+        state.mkdir(parents=True)
+        (state / "installed.json").write_text(
+            json.dumps({"format": 1, "commit": self.commit, "components": [], "dependencies": []}),
+        )
+        (home / ".config/zsh").mkdir(parents=True)
+        (home / ".config/zsh/secrets.zsh").write_text('export ALPHA_TOKEN="x"\nexport BETA_URI="x"\n')
+        for harness in check.SIGNING:
+            (home / f".ssh/id_ed25519_{harness}_github.pub").parent.mkdir(parents=True, exist_ok=True)
+            (home / f".ssh/id_ed25519_{harness}_github.pub").write_text("ssh-ed25519 AAAA\n")
+        (home / ".ssh/id_ed25519_herdr_auth").write_text("key\n")
+        (home / ".config/git").mkdir(parents=True)
+        (home / ".config/git/allowed_signers").write_text("me ssh-ed25519 AAAA\n")
+        for login in (".claude/.credentials.json", ".codex/auth.json", ".pi/agent/auth.json", ".config/gh/hosts.yml"):
+            (home / login).parent.mkdir(parents=True, exist_ok=True)
+            (home / login).write_text("{}\n")
+        return home
+
+    def _seed_minimal_box(
+        self,
+        components: list[str],
+        *,
+        logins: tuple[str, ...] = (),
+        signing: tuple[str, ...] = (),
+    ) -> None:
+        """Populate `box_home` with only the requested component files, logins and signing keys."""
+        if self.box_home.exists():
+            shutil.rmtree(self.box_home)
+        self.box_home.mkdir()
+        executable(self.box_home / ".local/bin/herdr-heavy", '#!/bin/sh\necho \'{"max": 2, "lane_budget": 4}\'\n')
+        (self.box_home / ".config/zsh").mkdir(parents=True)
+        (self.box_home / ".config/zsh/secrets.zsh").write_text('export ALPHA_TOKEN="x"\nexport BETA_URI="x"\n')
+        (self.box_home / ".ssh").mkdir(parents=True)
+        (self.box_home / ".ssh/id_ed25519_herdr_auth").write_text("key\n")
+        (self.box_home / ".config/git").mkdir(parents=True)
+        (self.box_home / ".config/git/allowed_signers").write_text("me ssh-ed25519 AAAA\n")
+        (self.box_home / ".config/gh").mkdir(parents=True)
+        (self.box_home / ".config/gh/hosts.yml").write_text("{}\n")
+        for path, data in self.PIN_FILES.items():
+            if self.PIN_COMPONENT[path] in components:
+                (self.box_home / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.box_home / path).write_bytes(data)
+        login_paths = {
+            "claude": ".claude/.credentials.json",
+            "codex": ".codex/auth.json",
+            "pi": ".pi/agent/auth.json",
+        }
+        for harness in logins:
+            target = self.box_home / login_paths[harness]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("{}\n")
+        for harness in signing:
+            target = self.box_home / f".ssh/id_ed25519_{harness}_github.pub"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("ssh-ed25519 AAAA\n")
+
+    def _run_bootstrap(self, *extra_args: str) -> None:
+        """Invoke bootstrap.main against `box_home` so bootstrap itself writes installed.json."""
+        import bootstrap
+        import bootstrap_app.install as bootstrap_install
+
+        clean_env = {key: value for key, value in os.environ.items() if not key.startswith("LOOMATIC_")}
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with (
+            patch.dict(os.environ, clean_env, clear=True),
+            patch.object(bootstrap, "load_manifest", return_value=self.ref.manifest),
+            patch.object(bootstrap.BootstrapApp, "doctor", return_value={"issues": []}),
+            patch.object(bootstrap.BootstrapApp, "install_dependency", return_value=None),
+            patch.object(bootstrap.BootstrapApp, "sync_component", return_value=None),
+            patch.object(bootstrap.BootstrapApp, "install_pi_extensions", return_value=None),
+            patch.object(bootstrap.BootstrapApp, "install_antigen", return_value=None),
+            patch.object(bootstrap.BootstrapApp, "clear_zsh_runtime_artifacts", return_value=None),
+            patch.object(bootstrap.BootstrapApp, "ensure_local_templates", return_value=None),
+            patch.object(bootstrap.BootstrapApp, "print_next_steps", return_value=None),
+            patch.object(bootstrap.BootstrapApp, "record_hook_python", return_value=None),
+            patch.object(bootstrap.BootstrapApp, "apply_overlay", return_value=None),
+            patch.object(bootstrap_install, "render_codex_config", return_value=None),
+            contextlib.redirect_stdout(stdout_buf),
+            contextlib.redirect_stderr(stderr_buf),
+        ):
+            try:
+                code = bootstrap.main(["install", "--yes", "--home", str(self.box_home), *extra_args])
+            except SystemExit as exit_exc:
+                code = exit_exc.code if isinstance(exit_exc.code, int) else 1
+            except bootstrap.BootstrapError as error:
+                stderr_buf.write(f"bootstrap error: {error}\n")
+                code = 1
+        self.assertEqual(code, 0, f"bootstrap {extra_args} exited {code}: {stderr_buf.getvalue()}{stdout_buf.getvalue()}")
+
+    def faraway_lines(self) -> list[str]:
+        return [line for line in check.machine_lines(self.ref) if line.split(":")[0].endswith(" faraway")]
+
+    def test_pinned_machine_without_harnesses_has_no_unselected_warnings(self) -> None:
+        self._seed_minimal_box(["zsh", "git", "nvim"])
+        self._run_bootstrap("--components", "zsh,git,nvim", "--pin-selection")
+
+        lines = self.faraway_lines()
+        text = "\n".join(lines)
+        self.assertTrue(
+            lines and lines[0].startswith("machine faraway: matches origin/main"),
+            f"expected pinned machine to match origin/main with no warnings, got:\n{text}",
+        )
+        self.assertFalse(any(line.startswith("WARNING") for line in lines), text)
+        for forbidden in ("herdr-lane", "AGENTS.md", "CLAUDE.md", "settings.json",
+                          "login", "signing key", "pinned tools differ"):
+            self.assertNotIn(forbidden, text)
+
+    def test_pinned_machine_still_warns_on_drift_in_pinned_components(self) -> None:
+        self._seed_minimal_box(["zsh", "git", "nvim"])
+        self._run_bootstrap("--components", "zsh,git,nvim", "--pin-selection")
+
+        (self.box_home / ".zshrc").write_text("# drifted\n")
+        text = "\n".join(self.faraway_lines())
+        self.assertIn("WARNING machine faraway:", text)
+        self.assertIn("files differ: ~/.zshrc", text)
+        self.assertNotIn("herdr-lane", text)
+        self.assertNotIn("signing key", text)
+
+        (self.box_home / ".zshrc").write_bytes(self.PIN_FILES[".zshrc"])
+        (self.box_home / ".config/nvim/init.lua").unlink()
+        text = "\n".join(self.faraway_lines())
+        self.assertIn("files missing: ~/.config/nvim/init.lua", text)
+
+        (self.box_home / ".config/nvim/init.lua").write_bytes(self.PIN_FILES[".config/nvim/init.lua"])
+        record_path = self.box_home / ".local/state/loomatic/installed.json"
+        record = json.loads(record_path.read_text())
+        record["commit"] = "0" * 40
+        record_path.write_text(json.dumps(record))
+        text = "\n".join(self.faraway_lines())
+        self.assertIn(f"installed commit at {'0' * 12}, unknown here", text)
+        self.assertIn("install --yes --changed-since installed", text)
+
+    def test_pinned_machine_with_one_harness_checks_only_that_harness(self) -> None:
+        self._seed_minimal_box(["zsh", "codex"], logins=("codex",), signing=("codex",))
+        self._run_bootstrap("--components", "zsh,codex", "--pin-selection")
+
+        lines = self.faraway_lines()
+        text = "\n".join(lines)
+        self.assertTrue(
+            lines and lines[0].startswith("machine faraway: matches origin/main"),
+            f"expected zsh+codex pinned machine to match origin/main, got:\n{text}",
+        )
+        self.assertFalse(any(line.startswith("WARNING") for line in lines), text)
+
+        # Missing pinned harness's key and login MUST warn; unselected harnesses still stay silent.
+        (self.box_home / ".ssh/id_ed25519_codex_github.pub").unlink()
+        (self.box_home / ".codex/auth.json").unlink()
+        text = "\n".join(self.faraway_lines())
+        self.assertIn("missing codex signing key", text)
+        self.assertIn("codex login", text)
+        for unselected in ("claude", "pi", "antigravity", "herdr-lane", "settings.json"):
+            self.assertNotIn(unselected, text)
+
+        # Drift in the pinned harness's file warns.
+        (self.box_home / ".ssh/id_ed25519_codex_github.pub").write_text("ssh-ed25519 AAAA\n")
+        (self.box_home / ".codex/auth.json").write_text("{}\n")
+        (self.box_home / ".codex/AGENTS.md").write_text("# drifted\n")
+        self.assertIn("files differ: ~/.codex/AGENTS.md", "\n".join(self.faraway_lines()))
+
+    def test_unpinning_restores_full_default_checks_in_machine_report(self) -> None:
+        self._seed_minimal_box(["zsh", "git"])
+        self._run_bootstrap("--components", "zsh,git", "--pin-selection")
+        self.assertTrue(
+            self.faraway_lines()[0].startswith("machine faraway: matches origin/main"),
+            self.faraway_lines(),
+        )
+
+        self._run_bootstrap("--unpin-selection")
+        text = "\n".join(self.faraway_lines())
+        self.assertIn("WARNING machine faraway:", text)
+        self.assertIn("~/.local/bin/herdr-lane", text)
+        self.assertIn("codex signing key", text)
+        self.assertIn("claude login", text)
+        self.assertIn("codex login", text)
+        self.assertIn("pi login", text)
 
 
 if __name__ == "__main__":
