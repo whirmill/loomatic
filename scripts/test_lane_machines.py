@@ -1052,7 +1052,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertTrue((self.state / "lane/fix-x.lane").exists())
         self.assertTrue(self.alive(pid))
         self.assertTrue((peer / "mux-job/herdr/lint.json").exists())
-        closed = self.run_tool("close", "fix-x", "--stop-jobs", HERDR_JOB_STOP_S="2")
+        closed = self.run_tool("close", "fix-x", "--stop-jobs", MUX_JOB_STOP_S="2")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertIn("fix-x: pane w1:p2 on box2 closed and released; stopped 1 running mux-job (build); "
                       "mux-jobs: removed 1 done (ok); moved ", closed.stdout)

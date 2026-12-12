@@ -162,7 +162,7 @@ class ServiceTests(unittest.TestCase):
         self.state.write_text(json.dumps({"panes": {}, "created": []}))
         self.env = {**os.environ, "PATH": f"{base / 'bin'}:{os.environ['PATH']}", "FAKE_STATE": str(self.state),
                     "FAKE_LOG": str(self.log), "FAKE_SERVICE_TOOL": str(TOOL), "XDG_STATE_HOME": str(base / "xdg"),
-                    "HERDR_SERVICE_MACHINE": "", "SHELL": str(base / "bin/login-shell"),
+                    "MUX_SERVICE_MACHINE": "", "SHELL": str(base / "bin/login-shell"),
                     # No event bus: these tests cover the fallback waits (test_herdr_events covers events).
                     "HERDR_SOCKET_PATH": str(base / "no-herdr.sock")}
 
@@ -431,7 +431,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_a_service_that_ignores_ctrl_c_is_reported_not_killed(self) -> None:
         self.run_tool("start", "stubborn", "--cwd", "/tmp", "--", "./daemon")
-        result = self.run_tool("stop", "stubborn", FAKE_STUBBORN="1", HERDR_SERVICE_STOP_S="1")
+        result = self.run_tool("stop", "stubborn", FAKE_STUBBORN="1", MUX_SERVICE_STOP_S="1")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("still running in w1:p1 after Ctrl-C", result.stdout)
         self.assertNotIn("pane close w1:p1", self.calls())
@@ -453,7 +453,7 @@ esac
         lane = {"LOOMATIC_LANE": "lane-x", "LOOMATIC_LANE_ALLOW": "merge"}
         started = self.run_tool("start", "web", "--machine", "box2", "--cwd", "/srv", "--", "npm", "run", "dev", **lane)
         # Its name only: the caller's LOOMATIC_LANE_ALLOW is never forwarded (security review of PR #68, finding 1).
-        self.assertEqual(started.stdout.strip(), "remote ran: zsh -lc 'env HERDR_SERVICE_MACHINE=box2 herdr-service "
+        self.assertEqual(started.stdout.strip(), "remote ran: zsh -lc 'env MUX_SERVICE_MACHINE=box2 herdr-service "
                          "start web --cwd /srv --lane-guard=lane-x -- npm run dev'", started.stderr)
         restarted = self.run_tool("restart", "web", "--machine", "box2", **lane)
         self.assertIn("herdr-service restart web --lane-guard=lane-x'", restarted.stdout)
@@ -464,7 +464,7 @@ esac
         self.assertIn("--cwd /srv '\"'\"'--lane-guard=(unnamed)'\"'\"' -- npm run dev'", unnamed.stdout)
         self.assertNotIn("--lane-allow", unnamed.stdout)
         listed = self.run_tool("list", "--machine", "box2", **lane)
-        self.assertEqual(listed.stdout.strip(), "remote ran: zsh -lc 'env HERDR_SERVICE_MACHINE=box2 herdr-service list'")
+        self.assertEqual(listed.stdout.strip(), "remote ran: zsh -lc 'env MUX_SERVICE_MACHINE=box2 herdr-service list'")
         coordinator = self.run_tool("start", "web", "--machine", "box2", "--cwd", "/srv", "--", "npm", "run", "dev")
         self.assertNotIn("--lane-guard", coordinator.stdout)
 
@@ -558,7 +558,7 @@ echo "remote ran: $last"
                                 "--", "npm", "run", "dev")
         self.assertEqual(started.returncode, 0, started.stderr)
         # Without --workspace, do NOT inject a local project workspace: let remote herdr-service default to "services".
-        self.assertEqual(started.stdout.strip(), "remote ran: zsh -lc 'env HERDR_SERVICE_MACHINE=box2 herdr-service start web --cwd '\"'\"'~/src/app'\"'\"' "
+        self.assertEqual(started.stdout.strip(), "remote ran: zsh -lc 'env MUX_SERVICE_MACHINE=box2 herdr-service start web --cwd '\"'\"'~/src/app'\"'\"' "
                          "--ready '\"'\"'Listening on'\"'\"' -- npm run dev'")
         self.assertNotIn("--workspace", started.stdout)
         self.assertEqual([c for c in self.calls() if c.startswith("herdr ") and not c.startswith("herdr machine list")], [])
@@ -566,17 +566,17 @@ echo "remote ran: $last"
         pinned = self.run_tool("start", "api", "--machine", "box2", "--cwd", "~/src/app", "--workspace", "w5",
                                "--", "npm", "run", "dev")
         self.assertEqual(pinned.returncode, 0, pinned.stderr)
-        self.assertEqual(pinned.stdout.strip(), "remote ran: zsh -lc 'env HERDR_SERVICE_MACHINE=box2 herdr-service start api --cwd '\"'\"'~/src/app'\"'\"' "
+        self.assertEqual(pinned.stdout.strip(), "remote ran: zsh -lc 'env MUX_SERVICE_MACHINE=box2 herdr-service start api --cwd '\"'\"'~/src/app'\"'\"' "
                          "--workspace w5 -- npm run dev'")
         # The user's command may last (a --ready wait): a held stream, on an SSH connection of its own.
         self.assertTrue(any(line.startswith("ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 "
                                             "-o ServerAliveCountMax=4 -o ControlMaster=no -o ControlPath=none me@box ")
                             for line in self.calls()))
         listed = self.run_tool("list", "--machine", "box2")
-        self.assertEqual(listed.stdout.strip(), "remote ran: zsh -lc 'env HERDR_SERVICE_MACHINE=box2 herdr-service list'")
+        self.assertEqual(listed.stdout.strip(), "remote ran: zsh -lc 'env MUX_SERVICE_MACHINE=box2 herdr-service list'")
         restarted = self.run_tool("restart", "web", "--machine", "box2")
         self.assertEqual(restarted.stdout.strip(),
-                         "remote ran: zsh -lc 'env HERDR_SERVICE_MACHINE=box2 herdr-service restart web'")
+                         "remote ran: zsh -lc 'env MUX_SERVICE_MACHINE=box2 herdr-service restart web'")
         # --machine by any prefix argparse accepts is never forwarded (security review of PR #68, finding 5): the
         # remote gets no --machine of its own, so no second hop; with two, neither goes.
         for args in (("start", "web", "--cwd", "/tmp", "--m", "box2", "--", "echo", "hi"),
@@ -584,11 +584,11 @@ echo "remote ran: $last"
                      ("start", "web", "--cwd", "/tmp", "--m", "box3", "--machine", "box2", "--", "echo", "hi")):
             with self.subTest(args=args):
                 forwarded = self.run_tool(*args)
-                self.assertEqual(forwarded.stdout.strip(), "remote ran: zsh -lc 'env HERDR_SERVICE_MACHINE=box2 "
+                self.assertEqual(forwarded.stdout.strip(), "remote ran: zsh -lc 'env MUX_SERVICE_MACHINE=box2 "
                                  "herdr-service start web --cwd /tmp -- echo hi'", forwarded.stderr)
         abbreviated = self.run_tool("restart", "web", "--m", "box2")
         self.assertEqual(abbreviated.stdout.strip(),
-                         "remote ran: zsh -lc 'env HERDR_SERVICE_MACHINE=box2 herdr-service restart web'")
+                         "remote ran: zsh -lc 'env MUX_SERVICE_MACHINE=box2 herdr-service restart web'")
         self.assertEqual(self.run_tool("stop", "web", "--machine", "box2", FAKE_SSH_DOWN="1").returncode, 255)
         unknown = self.run_tool("list", "--machine", "nowhere")
         self.assertEqual(unknown.returncode, 1)
@@ -642,7 +642,7 @@ echo "remote ran: $last"
                                       "(( _herdr_service_rc == 0 )) || break; done"), line)
         runs = Path(self.tmp.name) / "runs"
         shell = subprocess.Popen([ZSH, "-f", "-c", line], env={**self.env, "RUNS": str(runs),
-                                 "HERDR_SERVICE_BACKOFF_MAX_S": "0.4"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                 "MUX_SERVICE_BACKOFF_MAX_S": "0.4"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             self.wait_for(lambda: runs.exists() and len(runs.read_text().splitlines()) >= 6)
             record = self.record("tunnel")
@@ -1002,7 +1002,7 @@ echo "remote ran: $last"
         [down] = self.notifications()
         self.assertIn("Last output: connect failed: Connection refused It keeps", down)  # not the debug lines
         runner = subprocess.Popen([sys.executable, str(TOOL), "run", "tunnel", "--token", token, "--", "sleep", "30"],
-                                  env={**self.env, "HERDR_SERVICE_POLL_S": "0.1"}, stdout=subprocess.PIPE,
+                                  env={**self.env, "MUX_SERVICE_POLL_S": "0.1"}, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
             header = [runner.stdout.readline().strip() for _ in range(4)]  # the header comes before the marker

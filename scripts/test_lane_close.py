@@ -326,7 +326,7 @@ class LaneJobsTests(unittest.TestCase):
     def setUp(self) -> None:
         self.base_setup()
         self.xdg = self.base / "xdg"
-        self.env["HERDR_JOB_STOP_S"] = "2"
+        self.env["MUX_JOB_STOP_S"] = "2"
         self.pids: list[int] = []
         self.addCleanup(self.kill_sleepers)
 

@@ -272,10 +272,10 @@ class HerdrJobTest(unittest.TestCase):
 
     def env(self, **extra: str) -> dict[str, str]:
         base = {"PATH": system_path(self.bin), "HOME": str(self.tmp / "home"),
-                "XDG_STATE_HOME": str(self.state_home), "HERDR_JOB_HERDR": str(self.herdr),
+                "XDG_STATE_HOME": str(self.state_home), "MUX_JOB_HERDR": str(self.herdr),
                 "FAKE_HERDR_STATE": str(self.state), "FAKE_HERDR_CALLER": CALLER, "SHELL": str(self.shell),
                 "HERDR_ENV": "1", "HERDR_PANE_ID": CALLER, "HERDR_SOCKET_PATH": str(self.tmp / "none.sock"),
-                "HERDR_JOB_POLL_S": "0.05", "HERDR_JOB_STOP_S": "0.5", "HERDR_JOB_CLOSE_DELAY_S": "0"}
+                "MUX_JOB_POLL_S": "0.05", "MUX_JOB_STOP_S": "0.5", "MUX_JOB_CLOSE_DELAY_S": "0"}
         base.update(extra)
         return {key: value for key, value in base.items() if value != ""}
 
@@ -486,7 +486,7 @@ class HerdrJobTest(unittest.TestCase):
         for label, extra in (("native", {}), ("stat-poll", {"MUX_JOB_WAIT_STAT_POLL": "1"})):
             with self.subTest(label):
                 waiter = subprocess.Popen([sys.executable, "-B", str(JOB), "wait", "ev", "--foreground"],
-                                          env=self.env(HERDR_JOB_POLL_S="30", **extra), text=True,
+                                          env=self.env(MUX_JOB_POLL_S="30", **extra), text=True,
                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 self.addCleanup(waiter.kill)
                 time.sleep(1.0)  # the wait is watching (its backstop is 5 s, its poll 30 s)
@@ -596,7 +596,7 @@ class HerdrJobTest(unittest.TestCase):
         grandchild = int(marker.read_text())
         self.assertEqual(os.getpgid(grandchild), pgid)
         time.sleep(0.3)  # the grandchild has set its SIGTERM handler
-        done = self.cli("stop", "stubborn", HERDR_JOB_STOP_S="0.3")
+        done = self.cli("stop", "stubborn", MUX_JOB_STOP_S="0.3")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.wait_for(lambda: not alive(grandchild), timeout=5, what="SIGKILL to reach the grandchild")
         self.assertEqual(self.record("stubborn")["state"], "stopped")
@@ -728,7 +728,7 @@ class HerdrJobTest(unittest.TestCase):
         for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             with self.subTest(signal=signum.name):
                 waiter = subprocess.Popen([sys.executable, "-B", str(JOB), "wait", "long", "--foreground"],
-                                          env=self.env(HERDR_JOB_POLL_S="30"), text=True,
+                                          env=self.env(MUX_JOB_POLL_S="30"), text=True,
                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 self.addCleanup(waiter.kill)
                 time.sleep(0.5)
@@ -872,7 +872,7 @@ class HerdrJobTest(unittest.TestCase):
 
         thread = threading.Thread(target=runner_names_the_group, daemon=True)
         thread.start()
-        done = self.cli("stop", "race", HERDR_JOB_STOP_S="0.3")
+        done = self.cli("stop", "race", MUX_JOB_STOP_S="0.3")
         thread.join(5)
         self.assertTrue(named.is_set())
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -881,7 +881,7 @@ class HerdrJobTest(unittest.TestCase):
 
     def test_log_lines_and_cap(self) -> None:
         script = "i=0; while [ $i -lt 400 ]; do echo \"line $i $(printf '%040d' 0)\"; i=$((i+1)); done"
-        self.run_job("big", "sh", "-c", script, HERDR_JOB_LOG_MAX_BYTES="8192")
+        self.run_job("big", "sh", "-c", script, MUX_JOB_LOG_MAX_BYTES="8192")
         self.wait("big")
         log, older = self.files("big", ".log"), self.files("big", ".log.1")
         self.assertTrue(older.exists())
