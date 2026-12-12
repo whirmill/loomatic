@@ -83,8 +83,9 @@ if typeset -f zsh_env_reapply_paths >/dev/null 2>&1; then
   zsh_env_reapply_paths
 fi
 
-# Per-project Node and corepack shim (env.zsh), after zsh-nvm's chpwd hook;
-# shells without a TTY already hooked it from env.zsh.
+# nvm's default Node, then the per-project Node and corepack shim (env.zsh),
+# after zsh-nvm (loaded with NVM_NO_USE, so it put no Node on PATH) and its
+# chpwd hook; shells without a TTY already hooked it from env.zsh.
 if (( ZSH_HAS_TTY )) && typeset -f zsh_project_node_hook >/dev/null 2>&1; then
   zsh_project_node_hook
 fi

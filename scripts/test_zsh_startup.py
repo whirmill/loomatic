@@ -69,15 +69,16 @@ def fixture(home: Path) -> dict[str, str]:
     return env
 
 
-def run_zsh(args: list[str], env: dict[str, str], *, tty: bool = False) -> str:
+def run_zsh(args: list[str], env: dict[str, str], *, tty: bool = False, cwd: Path | None = None) -> str:
     zsh = shutil.which("zsh")
     assert zsh, "zsh is required"
     if not tty:
-        result = subprocess.run([zsh, *args], env=env, text=True, capture_output=True, check=True, timeout=20)
+        result = subprocess.run([zsh, *args], env=env, cwd=cwd, text=True, capture_output=True, check=True, timeout=20)
         return result.stdout
     master, slave = pty.openpty()
     try:
-        process = subprocess.Popen([zsh, *args], env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+        process = subprocess.Popen([zsh, *args], env=env, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
+                                   start_new_session=True)
         os.close(slave)
         slave = -1
         chunks: list[bytes] = []
@@ -160,6 +161,200 @@ def node_fixture(home: Path) -> dict[str, str]:
 def corepack_calls(home: Path) -> list[str]:
     calls = home / "corepack-calls"
     return calls.read_text().splitlines() if calls.exists() else []
+
+
+FAKE_NVM_LOGGED = """print -r -- "source:${1:-eager}" >> "${NVM_TEST_LOG}"
+
+nvm_find_nvmrc() {
+  emulate -L zsh
+  local dir="$PWD"
+  while :; do
+    if [[ -f "$dir/.nvmrc" ]]; then
+      print -r -- "$dir/.nvmrc"
+      return 0
+    fi
+    [[ "$dir" == "/" ]] && return 1
+    dir="${dir:h}"
+  done
+}
+
+_fake_nvm_resolve() {
+  emulate -L zsh
+  local nvm_dir="${NVM_DIR%/}" spec="${1:-}"
+  if [[ "$spec" == default && -r "$nvm_dir/alias/default" ]]; then
+    IFS= read -r spec < "$nvm_dir/alias/default"
+  fi
+  spec="${spec%%#*}"
+  spec="${spec%$'\\r'}"
+  spec="${spec#"${spec%%[![:space:]]*}"}"
+  spec="${spec%"${spec##*[![:space:]]}"}"
+  spec="${spec#v}"
+  if [[ -n "$spec" && -x "$nvm_dir/versions/node/v${spec}/bin/node" ]]; then
+    print -r -- "v${spec}"
+    return 0
+  fi
+  local -a matches
+  local dir
+  matches=("$nvm_dir"/versions/node/v${spec}.*(N-/On))
+  for dir in "${matches[@]}"; do
+    if [[ -x "$dir/bin/node" ]]; then
+      print -r -- "${dir:t}"
+      return 0
+    fi
+  done
+  print -r -- "N/A"
+  return 1
+}
+
+nvm() {
+  emulate -L zsh
+  print -r -- "nvm $*" >> "${NVM_TEST_LOG}"
+  local nvm_dir="${NVM_DIR%/}" cmd="${1:-}"
+  case "$cmd" in
+    version)
+      if (( $# < 2 )); then
+        if [[ -n "${NVM_BIN:-}" && "${NVM_BIN}" == "${nvm_dir}/versions/node/"*/bin ]]; then
+          print -r -- "${${NVM_BIN:h}:t}"
+        else
+          print -r -- "system"
+        fi
+        return 0
+      fi
+      _fake_nvm_resolve "$2"
+      return 0
+      ;;
+    use)
+      local spec="${2:-}" rc ver bin entry
+      if [[ -z "$spec" ]]; then
+        rc="$(nvm_find_nvmrc)" || return 1
+        IFS= read -r spec < "$rc"
+      fi
+      ver="$(_fake_nvm_resolve "$spec")" || return 1
+      bin="${nvm_dir}/versions/node/${ver}/bin"
+      # Mirror nvm.sh's nvm_change_path: replace in place when an nvm bin precedes system bins, else prepend.
+      local -a new_path
+      local replaced=0 seen_sys=0
+      for entry in "${path[@]}"; do
+        if [[ "$entry" == (/bin|/usr/bin|/usr/local/bin) ]]; then  # gate-python: mirrors nvm_change_path check, not a PATH
+          seen_sys=1
+        fi
+        if (( ! replaced && ! seen_sys )) && [[ "$entry" == "${nvm_dir}/versions/node/"*/bin ]]; then
+          new_path+=("$bin")
+          replaced=1
+        else
+          new_path+=("$entry")
+        fi
+      done
+      if (( replaced )); then
+        path=("${new_path[@]}")
+      else
+        path=("$bin" "${path[@]}")
+      fi
+      export PATH NVM_BIN="$bin" NVM_INC="${bin:h}/include/node"
+      rehash
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+if [[ "${1:-}" != "--no-use" ]]; then
+  nvm use default
+fi
+"""
+
+ANTIGEN_ZSH_NVM_STUB = """antigen() {
+  if [[ $1 == apply ]]; then
+    path=(${path:#$HOME/.local/bin})
+    export PATH="$HOME/plugin/bin:$PATH"
+    print -r -- "zsh-nvm-env:NVM_NO_USE=${NVM_NO_USE-unset}:NVM_AUTO_USE=${NVM_AUTO_USE-unset}:NVM_LAZY_LOAD=${NVM_LAZY_LOAD-unset}" >> "${NVM_TEST_LOG}"
+    local nvm_dir="${NVM_DIR%/}"
+    if [[ -f "$nvm_dir/nvm.sh" ]]; then
+      if [[ "${NVM_NO_USE:-}" == true ]]; then
+        source "$nvm_dir/nvm.sh" --no-use
+      else
+        () { source "$nvm_dir/nvm.sh"; }
+      fi
+      if [[ "${NVM_AUTO_USE:-}" == true ]]; then
+        _zsh_nvm_auto_use() {
+          typeset -f nvm_find_nvmrc >/dev/null 2>&1 || return 0
+          local cur rc target
+          cur="$(nvm version)"
+          rc="$(nvm_find_nvmrc)"
+          if [[ -n "$rc" ]]; then
+            target="$(nvm version "$(cat "$rc")")"
+            if [[ "$target" != "N/A" && "$target" != "$cur" ]]; then
+              nvm use "$target"
+              export NVM_AUTO_USE_ACTIVE=true
+            fi
+          elif [[ "$cur" != "$(nvm version default)" && "${NVM_AUTO_USE_ACTIVE:-}" == true ]]; then
+            nvm use default
+          fi
+        }
+        typeset -ga chpwd_functions
+        (( ${chpwd_functions[(Ie)_zsh_nvm_auto_use]} )) || chpwd_functions+=(_zsh_nvm_auto_use)
+        _zsh_nvm_auto_use
+      fi
+    fi
+  fi
+}
+"""
+
+
+def install_fake_node(nvm_dir: Path, version: str, *, executable: bool = True) -> Path:
+    bin_dir = nvm_dir / "versions/node" / version / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    node = bin_dir / "node"
+    node.write_text(f"#!/bin/sh\necho {version}\n", encoding="utf-8")
+    node.chmod(0o755 if executable else 0o644)
+    return bin_dir
+
+
+def write_nvm_alias(nvm_dir: Path, name: str, content: str) -> None:
+    target = nvm_dir / "alias" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content.encode("utf-8"))
+
+
+def nvm_tty_fixture(
+    home: Path,
+    versions: tuple[str, ...],
+    aliases: dict[str, str] | None = None,
+    *,
+    nvm_dir: Path | None = None,
+    trailing_slash: bool = False,
+) -> tuple[dict[str, str], Path]:
+    """Isolated HOME with a fake zsh-nvm Antigen stub, logging fake nvm.sh, fake node binaries and aliases."""
+    env = fixture(home)
+    for name in tuple(env):
+        if name.startswith(("NVM_", "ZSH_NVM_", "ZSH_PROJECT_NODE_", "REX_", "DIRENV_", "SDKMAN_")):
+            env.pop(name)
+    root = nvm_dir or (home / ".nvm")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "nvm.sh").write_text(FAKE_NVM_LOGGED, encoding="utf-8")
+    for version in versions:
+        install_fake_node(root, version)
+    for alias_name, content in (aliases or {}).items():
+        write_nvm_alias(root, alias_name, content)
+    system = home / "system/bin"
+    system.mkdir(parents=True, exist_ok=True)
+    sys_node = system / "node"
+    sys_node.write_text("#!/bin/sh\necho system-node\n", encoding="utf-8")
+    sys_node.chmod(0o755)
+    (home / ".antigen/antigen.zsh").write_text(ANTIGEN_ZSH_NVM_STUB, encoding="utf-8")
+    env["PATH"] = system_path(system)
+    env["NVM_DIR"] = f"{root}/" if trailing_slash else str(root)
+    env["NVM_TEST_LOG"] = str(home / "nvm-calls.log")
+    return env, root
+
+
+def nvm_log_lines(home: Path) -> list[str]:
+    log = home / "nvm-calls.log"
+    lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    log.unlink(missing_ok=True)
+    return lines
 
 
 def run_tty_session(env: dict[str, str], cwd: Path, lines: list[str]) -> str:
@@ -653,6 +848,455 @@ class ZshStartupTests(unittest.TestCase):
                 ours = run_zsh([mode, "print -rl -- $path"], env).splitlines()
                 system = run_zsh([mode, "print -rl -- $path"], {**env, "ZDOTDIR": str(bare)}).splitlines()
                 assert ours.count(str(local_bin)) == system.count(str(local_bin)), (mode, ours, system)
+
+    def test_nvm_fast_tty_startup_skips_nvm_use_and_version(self) -> None:
+        """Default TTY startup in $HOME and in a .nvmrc project invokes neither `nvm use` nor `nvm version`."""
+        with tempfile.TemporaryDirectory(prefix="zsh-nvm-fast-") as raw:
+            home = Path(raw).resolve()
+            env, nvm_dir = nvm_tty_fixture(home, ("v24.1.0", "v22.3.0"), {"default": "v24.1.0\n"})
+            proj = home / "proj"
+            proj.mkdir()
+            (proj / ".nvmrc").write_text("22\n", encoding="utf-8")
+
+            probe = (
+                'print -r -- "NODE|${commands[node]:-none}|$(node -v)|${NVM_BIN-unset}|${NVM_INC-unset}"\n'
+                'print -r -- "ENV|${NVM_NO_USE-unset}|${NVM_AUTO_USE-unset}|${NVM_LAZY_LOAD-unset}"'
+            )
+
+            # Relative startup-cost check in $HOME: zero `nvm use` and zero `nvm version` subshells.
+            output = run_zsh(["-lic", probe], env, tty=True, cwd=home)
+            log = nvm_log_lines(home)
+            assert "zsh-nvm-env:NVM_NO_USE=true:NVM_AUTO_USE=false:NVM_LAZY_LOAD=unset" in log, log
+            assert "source:--no-use" in log and "source:eager" not in log, log
+            assert not any(line.startswith("nvm use") for line in log), log
+            assert not any(line.startswith("nvm version") for line in log), log
+            v24 = nvm_dir / "versions/node/v24.1.0"
+            node_lines = [line for line in output.replace("\r", "").splitlines() if line.startswith("NODE|")]
+            assert node_lines == [f"NODE|{v24}/bin/node|v24.1.0|{v24}/bin|{v24}/include/node"], (node_lines, output)
+
+            # Starting a TTY shell directly inside a resolvable .nvmrc project also avoids `nvm use` and `nvm version`.
+            output = run_zsh(["-lic", probe], env, tty=True, cwd=proj)
+            log = nvm_log_lines(home)
+            assert "source:--no-use" in log and "source:eager" not in log, log
+            assert not any(line.startswith("nvm use") for line in log), log
+            assert not any(line.startswith("nvm version") for line in log), log
+            v22 = nvm_dir / "versions/node/v22.3.0"
+            node_lines = [line for line in output.replace("\r", "").splitlines() if line.startswith("NODE|")]
+            assert node_lines == [f"NODE|{v22}/bin/node|v22.3.0|{v22}/bin|{v22}/include/node"], (node_lines, output)
+
+    def test_nvm_alias_chain_and_custom_nvm_dir(self) -> None:
+        """Indirect alias chains (`default -> lts/* -> lts/krypton -> v24.24.0`) work with custom NVM_DIR and trailing /."""
+        for trailing_slash in (False, True):
+            with self.subTest(trailing_slash=trailing_slash), tempfile.TemporaryDirectory(prefix="zsh-nvm-alias-") as raw:
+                home = Path(raw).resolve()
+                custom_nvm = home / "custom-nvm"
+                env, nvm_dir = nvm_tty_fixture(
+                    home,
+                    ("v22.3.0", "v24.24.0"),
+                    {
+                        "default": "lts/*\n",
+                        "lts/*": "lts/krypton\n",
+                        "lts/krypton": "v24.24.0\n",
+                    },
+                    nvm_dir=custom_nvm,
+                    trailing_slash=trailing_slash,
+                )
+                probe = (
+                    'print -r -- "NODE|${commands[node]:-none}|$(node -v)|${NVM_BIN-unset}|${NVM_INC-unset}"\n'
+                    'for p in "${path[@]}"; do print -r -- "P|$p"; done'
+                )
+                output = run_zsh(["-lic", probe], env, tty=True, cwd=home)
+                log = nvm_log_lines(home)
+                assert not any(line.startswith("nvm ") for line in log), log
+
+                expected_bin = f"{nvm_dir}/versions/node/v24.24.0/bin"
+                expected_inc = f"{nvm_dir}/versions/node/v24.24.0/include/node"
+                lines = output.replace("\r", "").splitlines()
+                node_lines = [line for line in lines if line.startswith("NODE|")]
+                path_entries = [line.split("|", 1)[1] for line in lines if line.startswith("P|")]
+
+                assert node_lines == [f"NODE|{expected_bin}/node|v24.24.0|{expected_bin}|{expected_inc}"], (node_lines, output)
+                assert path_entries and path_entries[0] == expected_bin, path_entries
+                nvm_entries = [entry for entry in path_entries if "/versions/node/" in entry]
+                assert nvm_entries == [expected_bin], path_entries
+                assert "//" not in expected_bin and not any("//" in entry for entry in nvm_entries), path_entries
+
+    def test_nvm_partial_version_boundary_and_semver_sort(self) -> None:
+        """Partial prefixes respect dot boundaries and numeric semver order; `node`/`stable` pick highest installed."""
+        with tempfile.TemporaryDirectory(prefix="zsh-nvm-semver-") as raw:
+            home = Path(raw).resolve()
+            versions = ("v2.1.0", "v24.9.0", "v24.24.0", "v24.2.9", "v24.2.10")
+            env, nvm_dir = nvm_tty_fixture(home, versions, {"default": "24\n"})
+            # Non-executable decoy higher than v24.24.0 must be skipped (-x "$dir/bin/node").
+            install_fake_node(nvm_dir, "v24.99.0", executable=False)
+
+            cases = (
+                ("p-2", "2", "v2.1.0"),
+                ("p-24", "24", "v24.24.0"),
+                ("p-24-2", "24.2", "v24.2.10"),
+                ("p-exact", "v24.2.9", "v24.2.9"),
+                ("p-node", "node", "v24.24.0"),
+                ("p-stable", "stable", "v24.24.0"),
+            )
+            cmds = ['print -r -- "SPEC|default|${commands[node]:-none}|$(node -v)|${NVM_BIN-unset}"']
+            for dirname, spec, _expected in cases:
+                project = home / dirname
+                project.mkdir()
+                (project / ".nvmrc").write_text(f"{spec}\n", encoding="utf-8")
+                cmds.append(
+                    f'cd "{project}"; '
+                    f'print -r -- "SPEC|{spec}|${{commands[node]:-none}}|$(node -v)|${{NVM_BIN-unset}}"'
+                )
+
+            output = run_zsh(["-lic", "\n".join(cmds)], env, tty=True, cwd=home)
+            log = nvm_log_lines(home)
+            assert not any(line.startswith("nvm ") for line in log), log
+
+            spec_lines = {
+                parts[1]: parts[2:]
+                for line in output.replace("\r", "").splitlines()
+                if line.startswith("SPEC|")
+                for parts in [line.split("|")]
+            }
+            v24_24 = f"{nvm_dir}/versions/node/v24.24.0/bin"
+            assert spec_lines.get("default") == [f"{v24_24}/node", "v24.24.0", v24_24], spec_lines
+            for _dirname, spec, expected in cases:
+                expected_bin = f"{nvm_dir}/versions/node/{expected}/bin"
+                assert spec_lines.get(spec) == [f"{expected_bin}/node", expected, expected_bin], (spec, spec_lines)
+
+            # Exact 3-group spec (`24.2.1`) must not prefix-match `v24.2.10`.
+            miss = home / "p-exact-miss"
+            miss.mkdir()
+            (miss / ".nvmrc").write_text("24.2.1\n", encoding="utf-8")
+            write_nvm_alias(nvm_dir, "default", "2\n")
+            output = run_zsh(["-lic", f'cd "{miss}"; print -r -- "MISS|${{commands[node]:-none}}|$(node -v)"'], env, tty=True, cwd=home)
+            miss_lines = [line for line in output.replace("\r", "").splitlines() if line.startswith("MISS|")]
+            v2_1 = f"{nvm_dir}/versions/node/v2.1.0/bin"
+            assert miss_lines == [f"MISS|{v2_1}/node|v2.1.0"], (miss_lines, output)
+
+    def test_nvm_resolver_defensive_cases(self) -> None:
+        """Cycles, missing targets, comments/CRLF/no-EOF-newline, `system`, path escapes and uppercase LTS fail closed or parse cleanly."""
+        probe = (
+            'print -r -- "NODE|${commands[node]:-none}|${NVM_BIN-unset}|${NVM_INC-unset}"\n'
+            'for p in "${path[@]}"; do print -r -- "P|$p"; done'
+        )
+
+        # 1. Alias cycle, missing target, `default = system`, path escapes, and uppercase LTS (macOS APFS parity).
+        no_nvm_cases = (
+            ("cycle", {"default": "a\n", "a": "b\n", "b": "a\n"}),
+            ("missing-target", {"default": "lts/*\n", "lts/*": "lts/lithium\n", "lts/lithium": "v26.15.0\n"}),
+            ("system", {"default": "system\n"}),
+            ("escape-dotdot", {"default": "../escape\n"}),
+            ("uppercase-lts", {"default": "lts/Krypton\n", "lts/krypton": "v24.24.0\n"}),
+        )
+        for label, aliases in no_nvm_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory(prefix=f"zsh-nvm-{label}-") as raw:
+                home = Path(raw).resolve()
+                env, nvm_dir = nvm_tty_fixture(home, ("v24.24.0",), aliases)
+                (nvm_dir / "escape").write_text("v24.24.0\n", encoding="utf-8")
+                output = run_zsh(["-lic", probe], env, tty=True, cwd=home)
+                log = nvm_log_lines(home)
+                assert not any(line.startswith("nvm ") for line in log), (label, log)
+                lines = output.replace("\r", "").splitlines()
+                node_line = next(line for line in lines if line.startswith("NODE|"))
+                _, node_cmd, nvm_bin, nvm_inc = node_line.split("|")
+                path_entries = [line.split("|", 1)[1] for line in lines if line.startswith("P|")]
+                assert f"{nvm_dir}/" not in node_cmd and node_cmd != "none", (label, node_line)
+                assert nvm_bin == "unset" and nvm_inc == "unset", (label, node_line)
+                assert not any(f"{nvm_dir}/versions/node/" in entry for entry in path_entries), (label, path_entries)
+
+        # Absolute path escape (`default` -> `/abs/path/to/escape`).
+        with self.subTest(case="escape-abs"), tempfile.TemporaryDirectory(prefix="zsh-nvm-abs-") as raw:
+            home = Path(raw).resolve()
+            env, nvm_dir = nvm_tty_fixture(home, ("v24.24.0",))
+            escape_file = nvm_dir / "escape"
+            escape_file.write_text("v24.24.0\n", encoding="utf-8")
+            write_nvm_alias(nvm_dir, "default", f"{escape_file}\n")
+            output = run_zsh(["-lic", probe], env, tty=True, cwd=home)
+            log = nvm_log_lines(home)
+            assert not any(line.startswith("nvm ") for line in log), log
+            lines = output.replace("\r", "").splitlines()
+            node_line = next(line for line in lines if line.startswith("NODE|"))
+            _, node_cmd, nvm_bin, nvm_inc = node_line.split("|")
+            assert f"{nvm_dir}/" not in node_cmd and nvm_bin == "unset" and nvm_inc == "unset", node_line
+
+        # 2. `#` comments, `\r\n` line endings, and missing trailing newline in alias files and `.nvmrc`.
+        with self.subTest(case="comments-crlf-no-newline"), tempfile.TemporaryDirectory(prefix="zsh-nvm-fmt-") as raw:
+            home = Path(raw).resolve()
+            env, nvm_dir = nvm_tty_fixture(
+                home,
+                ("v24.24.0", "v22.3.0"),
+                {
+                    "default": "# default alias\r\n   \r\nlts/krypton  # follow lts",
+                    "lts/krypton": "# LTS krypton\r\nv24.24.0 # pinned",
+                },
+            )
+            proj = home / "comment-nvmrc"
+            proj.mkdir()
+            (proj / ".nvmrc").write_bytes(b"# Node 22 LTS\r\n  \r\n22 # project pin")
+
+            cmd = (
+                'print -r -- "START|${commands[node]:-none}|$(node -v)|${NVM_BIN-unset}"\n'
+                f'cd "{proj}"\n'
+                'print -r -- "PROJ|${commands[node]:-none}|$(node -v)|${NVM_BIN-unset}"'
+            )
+            output = run_zsh(["-lic", cmd], env, tty=True, cwd=home)
+            log = nvm_log_lines(home)
+            assert not any(line.startswith("nvm ") for line in log), log
+            lines = output.replace("\r", "").splitlines()
+            v24 = f"{nvm_dir}/versions/node/v24.24.0/bin"
+            v22 = f"{nvm_dir}/versions/node/v22.3.0/bin"
+            assert f"START|{v24}/node|v24.24.0|{v24}" in lines, lines
+            assert f"PROJ|{v22}/node|v22.3.0|{v22}" in lines, lines
+
+            # Non-TTY `-lc` also parses commented `.nvmrc` cleanly without invoking nvm.
+            output_lc = run_zsh(["-lc", f'cd "{proj}"; print -r -- "PROJ|${{commands[node]:-none}}|$(node -v)"'], env, cwd=home)
+            log_lc = nvm_log_lines(home)
+            assert not any(line.startswith("nvm ") for line in log_lc), log_lc
+            assert f"PROJ|{v22}/node|v22.3.0" in output_lc.splitlines(), output_lc
+
+    def test_nvm_project_enter_leave_revert_and_preservation(self) -> None:
+        """Entering/leaving a `.nvmrc` project reverts cleanly across TTY/non-TTY without clobbering manual or inherited nvm Node."""
+        state_fn = (
+            'report() {\n'
+            '  local tag="$1" n=0 p\n'
+            '  for p in "${path[@]}"; do [[ "$p" == "${NVM_DIR%/}/versions/node/"*/bin ]] && (( n++ )); done\n'
+            '  print -r -- "ST|$tag|${commands[node]:-none}|${NVM_BIN-unset}|${NVM_INC-unset}|'
+            '${ZSH_PROJECT_NODE_KEY-unset}|${ZSH_PROJECT_NODE_BIN-unset}|$n"\n'
+            '}\n'
+        )
+
+        def parse_states(output: str) -> dict[str, list[str]]:
+            return {
+                parts[1]: parts[2:]
+                for line in output.replace("\r", "").splitlines()
+                if line.startswith("ST|")
+                for parts in [line.split("|")]
+            }
+
+        # 1. TTY enter + leave restores default, plus fresh `alias/default` read on revert.
+        with self.subTest(case="tty-enter-leave-and-fresh-default"), tempfile.TemporaryDirectory(prefix="zsh-nvm-rev-") as raw:
+            home = Path(raw).resolve()
+            env, nvm_dir = nvm_tty_fixture(home, ("v24.1.0", "v22.3.0", "v20.1.0"), {"default": "v24.1.0\n"})
+            proj = home / "proj"
+            proj.mkdir()
+            (proj / ".nvmrc").write_text("# project node\n22\n", encoding="utf-8")
+            v24, v22, v20 = (nvm_dir / "versions/node" / v for v in ("v24.1.0", "v22.3.0", "v20.1.0"))
+
+            cmd = (
+                state_fn
+                + "report start\n"
+                + f'cd "{proj}"; report proj1\n'
+                + 'cd "$HOME"; report leave1\n'
+                + f'cd "{proj}"; report proj2\n'
+                + 'print -r -- v20.1.0 > "$NVM_DIR/alias/default"\n'
+                + 'cd "$HOME"; report leave2\n'
+            )
+            output = run_zsh(["-lic", cmd], env, tty=True, cwd=home)
+            log = nvm_log_lines(home)
+            assert not any(line.startswith("nvm ") for line in log), log
+            st = parse_states(output)
+            assert st["start"] == [f"{v24}/bin/node", f"{v24}/bin", f"{v24}/include/node", "unset", "unset", "1"], st
+            assert st["proj1"][:3] == [f"{v22}/bin/node", f"{v22}/bin", f"{v22}/include/node"], st
+            assert st["proj1"][4:] == [f"{v22}/bin", "1"], st
+            assert st["leave1"] == [f"{v24}/bin/node", f"{v24}/bin", f"{v24}/include/node", "unset", "unset", "1"], st
+            assert st["leave2"] == [f"{v20}/bin/node", f"{v20}/bin", f"{v20}/include/node", "unset", "unset", "1"], st
+
+        # 2. TTY leave when `default` is `system`, absent, or points to an uninstalled version strips nvm bin and unsets NVM_BIN/NVM_INC.
+        for label, aliases in (
+            ("default-system", {"default": "system\n"}),
+            ("default-absent", {}),
+            ("default-missing", {"default": "v26.15.0\n"}),
+        ):
+            with self.subTest(case=f"tty-leave-{label}"), tempfile.TemporaryDirectory(prefix=f"zsh-nvm-{label}-") as raw:
+                home = Path(raw).resolve()
+                env, nvm_dir = nvm_tty_fixture(home, ("v22.3.0",), aliases)
+                proj = home / "proj"
+                proj.mkdir()
+                (proj / ".nvmrc").write_text("22\n", encoding="utf-8")
+                v22 = nvm_dir / "versions/node/v22.3.0"
+                cmd = state_fn + f'cd "{proj}"; report in_proj; cd "$HOME"; report left\n'
+                output = run_zsh(["-lic", cmd], env, tty=True, cwd=home)
+                st = parse_states(output)
+                assert st["in_proj"][:3] == [f"{v22}/bin/node", f"{v22}/bin", f"{v22}/include/node"], st
+                assert f"{nvm_dir}/" not in st["left"][0] and st["left"][0] != "none", st
+                assert st["left"][1:] == ["unset", "unset", "unset", "unset", "0"], st
+
+        # 3. TTY manual `nvm use 20` inside project then `cd ~` preserves v20 and clears ZSH_PROJECT_NODE_*.
+        with self.subTest(case="tty-manual-nvm-use-preserved"), tempfile.TemporaryDirectory(prefix="zsh-nvm-man-") as raw:
+            home = Path(raw).resolve()
+            env, nvm_dir = nvm_tty_fixture(home, ("v24.1.0", "v22.3.0", "v20.1.0"), {"default": "v24.1.0\n"})
+            proj = home / "proj"
+            proj.mkdir()
+            (proj / ".nvmrc").write_text("22\n", encoding="utf-8")
+            v20 = nvm_dir / "versions/node/v20.1.0"
+            cmd = state_fn + f'cd "{proj}"; nvm use 20; report after_use; cd "$HOME"; report after_leave\n'
+            output = run_zsh(["-lic", cmd], env, tty=True, cwd=home)
+            log = nvm_log_lines(home)
+            assert "source:--no-use" in log and "nvm use 20" in log, log
+            assert "nvm use default" not in log and not any(line.startswith("nvm version") for line in log), log
+            st = parse_states(output)
+            assert st["after_use"][:3] == [f"{v20}/bin/node", f"{v20}/bin", f"{v20}/include/node"], st
+            assert st["after_leave"] == [f"{v20}/bin/node", f"{v20}/bin", f"{v20}/include/node", "unset", "unset", "1"], st
+
+        # 4. TTY subshell (`zsh -ic`) with inherited nvm Node (v20 on PATH, no ZSH_PROJECT_NODE_BIN) preserves v20.
+        with self.subTest(case="tty-inherited-nvm-preserved"), tempfile.TemporaryDirectory(prefix="zsh-nvm-inh-") as raw:
+            home = Path(raw).resolve()
+            env, nvm_dir = nvm_tty_fixture(home, ("v24.1.0", "v20.1.0"), {"default": "v24.1.0\n"})
+            v20 = nvm_dir / "versions/node/v20.1.0"
+            env["PATH"] = system_path(v20 / "bin", home / "system/bin")
+            env["NVM_BIN"] = str(v20 / "bin")
+            env["NVM_INC"] = str(v20 / "include/node")
+            output = run_zsh(["-ic", state_fn + "report inherited\n"], env, tty=True, cwd=home)
+            log = nvm_log_lines(home)
+            assert not any(line.startswith("nvm ") for line in log), log
+            st = parse_states(output)
+            assert st["inherited"] == [f"{v20}/bin/node", f"{v20}/bin", f"{v20}/include/node", "unset", "unset", "1"], st
+
+        # 5. Non-TTY (`zsh -lc`): no nvm default at startup; `cd proj` picks v22; `cd ~` strips back to non-nvm Node.
+        with self.subTest(case="non-tty-enter-leave"), tempfile.TemporaryDirectory(prefix="zsh-nvm-nontty-") as raw:
+            home = Path(raw).resolve()
+            env, nvm_dir = nvm_tty_fixture(home, ("v24.1.0", "v22.3.0"), {"default": "v24.1.0\n"})
+            proj = home / "proj"
+            proj.mkdir()
+            (proj / ".nvmrc").write_text("22\n", encoding="utf-8")
+            v22 = nvm_dir / "versions/node/v22.3.0"
+            cmd = state_fn + f'report start; cd "{proj}"; report in_proj; cd "$HOME"; report left\n'
+            output = run_zsh(["-lc", cmd], env, cwd=home)
+            log = nvm_log_lines(home)
+            assert not any(line.startswith("nvm ") for line in log), log
+            st = parse_states(output)
+            assert f"{nvm_dir}/" not in st["start"][0] and st["start"][1:] == ["unset", "unset", "unset", "unset", "0"], st
+            assert st["in_proj"][:3] == [f"{v22}/bin/node", f"{v22}/bin", f"{v22}/include/node"], st
+            assert f"{nvm_dir}/" not in st["left"][0] and st["left"][0] != "none", st
+            assert st["left"][1:] == ["unset", "unset", "unset", "unset", "0"], st
+
+    def test_nvm_cd_preserves_lane_shims_and_rex_bin_dir(self) -> None:
+        """Entering or leaving a `.nvmrc` project keeps LOOMATIC_LANE_SHIMS at path[1] and REX_BIN_DIR ahead of nvm."""
+        with tempfile.TemporaryDirectory(prefix="zsh-nvm-shims-") as raw:
+            home = Path(raw).resolve()
+            env, nvm_dir = nvm_tty_fixture(home, ("v24.1.0", "v22.3.0"), {"default": "v24.1.0\n"})
+            shims = home / "lane-shims"
+            shims.mkdir()
+            (shims / "lane-shim.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            rex_bin = home / "rex-bin"
+            rex_bin.mkdir()
+            proj = home / "proj"
+            proj.mkdir()
+            (proj / ".nvmrc").write_text("22\n", encoding="utf-8")
+
+            env["LOOMATIC_LANE_SHIMS"] = str(shims)
+            env["REX_BIN_DIR"] = str(rex_bin)
+            env["PATH"] = system_path(shims, rex_bin, home / "system/bin")
+            v24 = f"{nvm_dir}/versions/node/v24.1.0/bin"
+            v22 = f"{nvm_dir}/versions/node/v22.3.0/bin"
+
+            cmd = (
+                'print -r -- "P0|${path[1]}|${path[2]}|${commands[node]:-none}"\n'
+                f'cd "{proj}"\n'
+                'print -r -- "P1|${path[1]}|${path[2]}|${commands[node]:-none}"\n'
+                'cd "$HOME"\n'
+                'print -r -- "P2|${path[1]}|${path[2]}|${commands[node]:-none}"\n'
+            )
+
+            # TTY shell: shims first, REX_BIN_DIR second at startup, on cd in, and on cd out.
+            out_tty = run_zsh(["-lic", cmd], env, tty=True, cwd=home)
+            tty_rows = {
+                parts[0]: parts[1:]
+                for line in out_tty.replace("\r", "").splitlines()
+                if line.startswith(("P0|", "P1|", "P2|"))
+                for parts in [line.split("|")]
+            }
+            assert tty_rows["P0"] == [str(shims), str(rex_bin), f"{v24}/node"], tty_rows
+            assert tty_rows["P1"] == [str(shims), str(rex_bin), f"{v22}/node"], tty_rows
+            assert tty_rows["P2"] == [str(shims), str(rex_bin), f"{v24}/node"], tty_rows
+
+            # Non-TTY shell (`zsh -lc`): shims stay at path[1] and REX_BIN_DIR at path[2] across cd in and out.
+            out_lc = run_zsh(["-lc", cmd], env, cwd=home)
+            lc_rows = {
+                parts[0]: parts[1:]
+                for line in out_lc.splitlines()
+                if line.startswith(("P0|", "P1|", "P2|"))
+                for parts in [line.split("|")]
+            }
+            assert lc_rows["P0"][0] == str(shims), lc_rows
+            assert lc_rows["P1"] == [str(shims), str(rex_bin), f"{v22}/node"], lc_rows
+            assert lc_rows["P2"][:2] == [str(shims), str(rex_bin)], lc_rows
+            assert f"{nvm_dir}/" not in lc_rows["P2"][2], lc_rows
+
+    def test_nvm_on_demand_and_env_opt_in(self) -> None:
+        """On-demand `nvm use` replaces default bin in place; NVM_NO_USE=false / NVM_AUTO_USE=true opt-ins reach zsh-nvm."""
+        # 1. On-demand `nvm use 22` after fast startup replaces default bin in place with no duplicates.
+        for trailing_slash in (False, True):
+            with self.subTest(case="on-demand", trailing_slash=trailing_slash), tempfile.TemporaryDirectory(prefix="zsh-nvm-od-") as raw:
+                home = Path(raw).resolve()
+                env, nvm_dir = nvm_tty_fixture(
+                    home, ("v24.1.0", "v22.3.0"), {"default": "v24.1.0\n"}, trailing_slash=trailing_slash
+                )
+                cmd = (
+                    'print -r -- "BEFORE|${commands[node]:-none}|${NVM_BIN-unset}"\n'
+                    'nvm use 22\n'
+                    'print -r -- "AFTER|${commands[node]:-none}|${NVM_BIN-unset}"\n'
+                    'for p in "${path[@]}"; do print -r -- "P|$p"; done'
+                )
+                output = run_zsh(["-lic", cmd], env, tty=True, cwd=home)
+                log = nvm_log_lines(home)
+                assert "source:--no-use" in log and "nvm use 22" in log, log
+                assert "nvm use default" not in log, log
+                lines = output.replace("\r", "").splitlines()
+                v24 = f"{nvm_dir}/versions/node/v24.1.0/bin"
+                v22 = f"{nvm_dir}/versions/node/v22.3.0/bin"
+                assert f"BEFORE|{v24}/node|{v24}" in lines, lines
+                assert f"AFTER|{v22}/node|{v22}" in lines, lines
+                nvm_entries = [line.split("|", 1)[1] for line in lines if line.startswith("P|") and "/versions/node/" in line]
+                assert nvm_entries == [v22], nvm_entries
+
+        # 2. Opt-in `NVM_NO_USE=false` (keeping default `NVM_AUTO_USE=false`).
+        with self.subTest(case="opt-in-no-use-false"), tempfile.TemporaryDirectory(prefix="zsh-nvm-opt1-") as raw:
+            home = Path(raw).resolve()
+            env, nvm_dir = nvm_tty_fixture(home, ("v24.1.0",), {"default": "v24.1.0\n"})
+            cmd = (
+                'print -r -- "NODE|${commands[node]:-none}|${NVM_BIN-unset}"\n'
+                'for p in "${path[@]}"; do print -r -- "P|$p"; done'
+            )
+            output = run_zsh(["-lic", cmd], {**env, "NVM_NO_USE": "false"}, tty=True, cwd=home)
+            log = nvm_log_lines(home)
+            assert "zsh-nvm-env:NVM_NO_USE=false:NVM_AUTO_USE=false:NVM_LAZY_LOAD=unset" in log, log
+            assert "source:eager" in log and "nvm use default" in log, log
+            lines = output.replace("\r", "").splitlines()
+            v24 = f"{nvm_dir}/versions/node/v24.1.0/bin"
+            assert f"NODE|{v24}/node|{v24}" in lines, lines
+            nvm_entries = [line.split("|", 1)[1] for line in lines if line.startswith("P|") and "/versions/node/" in line]
+            assert nvm_entries == [v24], nvm_entries
+
+        # 3. Opt-in `NVM_AUTO_USE=true` (keeping default `NVM_NO_USE=true`, and NVM_LAZY_LOAD not defaulted true).
+        with self.subTest(case="opt-in-auto-use-true"), tempfile.TemporaryDirectory(prefix="zsh-nvm-opt2-") as raw:
+            home = Path(raw).resolve()
+            env, nvm_dir = nvm_tty_fixture(home, ("v24.1.0", "v22.3.0"), {"default": "v24.1.0\n"})
+            proj = home / "proj"
+            proj.mkdir()
+            (proj / ".nvmrc").write_text("22\n", encoding="utf-8")
+            output = run_zsh(
+                ["-lic", f'cd "{proj}"; print -r -- "NODE|${{commands[node]:-none}}|${{NVM_AUTO_USE_ACTIVE-unset}}"'],
+                {**env, "NVM_AUTO_USE": "true"},
+                tty=True,
+                cwd=home,
+            )
+            log = nvm_log_lines(home)
+            assert "zsh-nvm-env:NVM_NO_USE=true:NVM_AUTO_USE=true:NVM_LAZY_LOAD=unset" in log, log
+            assert "source:--no-use" in log, log
+            assert any(line.startswith("nvm use ") for line in log), log
+            v22 = f"{nvm_dir}/versions/node/v22.3.0/bin"
+            assert f"NODE|{v22}/node|true" in output.replace("\r", "").splitlines(), output
+
+        # 4. Opt-in both `NVM_NO_USE=false` and `NVM_AUTO_USE=true`.
+        with self.subTest(case="opt-in-both"), tempfile.TemporaryDirectory(prefix="zsh-nvm-opt3-") as raw:
+            home = Path(raw).resolve()
+            env, _nvm_dir = nvm_tty_fixture(home, ("v24.1.0",), {"default": "v24.1.0\n"})
+            run_zsh(["-lic", "true"], {**env, "NVM_NO_USE": "false", "NVM_AUTO_USE": "true"}, tty=True, cwd=home)
+            log = nvm_log_lines(home)
+            assert "zsh-nvm-env:NVM_NO_USE=false:NVM_AUTO_USE=true:NVM_LAZY_LOAD=unset" in log, log
+            assert "source:eager" in log and "nvm use default" in log, log
 
 
 if __name__ == "__main__":

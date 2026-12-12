@@ -1049,10 +1049,35 @@ a failure); an interrupt stops them.
 - Per-project Node, in every zsh but a plain `zsh -c` (which reads only
   `.zshenv`; `ssh host cmd` is one, so use `ssh host 'zsh -lc …'` or `ssh -t`):
   the nearest `.nvmrc`, else `package.json` `engines.node` (simple forms such as
-  `24.x` or `^24.1.0`), picks an installed nvm Node on start and on every `cd`
-  (zsh-nvm handles `.nvmrc` in TTY shells); the project's `packageManager`
-  (pnpm or yarn) gets its corepack shim in that Node. Nothing is auto-installed,
-  and system or Homebrew Nodes are never written to.
+  `24.x` or `^24.1.0`), picks an installed nvm Node on start and on every `cd`;
+  the project's `packageManager` (pnpm or yarn) gets its corepack shim in that
+  Node. System or Homebrew Nodes are never written to. A `.nvmrc` version nvm
+  does not have (neither the zsh resolver nor `nvm version` finds it) is
+  installed with `nvm install` (nvm.sh sourced on demand, its messages shown)
+  and then selected, in the user's interactive TTY shells only: never in
+  non-TTY, agent (`CLAUDECODE`, `CODEX_THREAD_ID`, `ANTIGRAVITY_*`) or lane
+  (`LOOMATIC_LANE`, `LOOMATIC_LANE_SHIMS`) shells, nor for `engines.node`.
+  `LOOMATIC_NVM_AUTO_INSTALL=0` turns it off. A failed or offline install
+  leaves `PATH` unchanged and is not retried for that spec in that shell (a new
+  shell tries again). Versions and aliases resolve in zsh (`zsh_nvm_resolve_bin`:
+  alias chains such as `default -> lts/* -> lts/krypton`, `lts/-N`,
+  `node`/`stable`, full and partial versions, `.nvmrc` comments), so neither
+  startup nor `cd` runs `nvm use`; a spec it cannot resolve falls back to
+  nvm.sh's `nvm version`. Leaving a project takes its Node off `PATH` unless
+  `nvm use` picked another since: TTY shells go back to nvm's default (read
+  afresh; none when it is `system` or not installed), other shells to no nvm
+  Node, as they started. Lane guard shims and Rex's CLI stay in front.
+- zsh-nvm (interactive TTY shells) loads with `NVM_NO_USE=true` and
+  `NVM_AUTO_USE=false`, set in `env.zsh` only when unset: its `nvm use default`
+  and `.nvmrc` auto-use cost about 1-2 s per shell. TTY shells put nvm's default
+  Node on `PATH` themselves, unless an nvm Node is already active (inherited
+  from the parent shell or chosen with `nvm use`); `nvm` itself works as before.
+  `NVM_NO_USE=false` or `NVM_AUTO_USE=true`, exported before the shell starts
+  or from `~/.config/zsh/secrets.zsh`, restore zsh-nvm's own behaviour; with
+  `NVM_AUTO_USE=true` zsh-nvm's auto-use handles `.nvmrc` (and its `nvm
+  install`) instead of the zsh path. `NVM_LAZY_LOAD` stays unset: it would hide `node` from `PATH` and
+  silently disable auto-use. Unlike `nvm use`, the zsh path does not change
+  `MANPATH` or `NVM_SYMLINK_CURRENT`'s `current` link.
 - Fresh default branch, in interactive TTY shells: starting in, or `cd`-ing
   into, a repository's primary checkout (not a linked worktree) on its default
   branch runs `git-ff-default` there in the background (fetch, then
