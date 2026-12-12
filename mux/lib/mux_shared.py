@@ -695,7 +695,7 @@ SEAMS: dict[str, dict[str, Seam]] = {
         "rex": Seam("rex", ("MUX_SERVICE_REX",), ("REX_BLOCK",), ("mux-service", "rex")),
     },
     "mux-layout": {
-        "herdr": Seam("", (), ("HERDR_SOCKET_PATH", "HERDR_ACTIVE_PANE_ID", "HERDR_PANE_ID")),
+        "herdr": Seam("", (), ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_ACTIVE_PANE_ID", "HERDR_PANE_ID")),
         "rex": Seam("rex", (), ("REX_BLOCK",)),
     },
 }
