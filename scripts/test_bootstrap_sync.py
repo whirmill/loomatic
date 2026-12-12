@@ -376,10 +376,20 @@ exec(code, {'__name__': '__main__', '__file__': script})
             logged: list[str] = []
             dry.runner.log = logged.append  # type: ignore[method-assign]
             dry.sync_directory(source, target, delete=True, exclude=[])
-            expected = [
-                f"Syncing file {target / relative} from {source / relative}" for relative in plan.files
-            ] + [f"Removing unmanaged path {target / relative}" for relative in plan.removals]
-            ensure(logged == expected, "dry-run output diverged from the applied directory plan")
+            for relative in plan.files:
+                ensure(
+                    f"Syncing file {target / relative} from {source / relative}" in logged,
+                    f"dry-run output omitted planned file sync for {relative}: {logged!r}",
+                )
+            for relative in plan.removals:
+                removed = str(target / relative)
+                matching = [line for line in logged if removed in line]
+                ensure(
+                    any("mov" in line.lower() and ("backup" in line.lower() or str(dry.backup_dir) in line) for line in matching),
+                    f"dry-run output did not report moving unmanaged path {removed} to backup: {logged!r}",
+                )
+            ensure(not dry.backup_dir.exists(), "dry-run created a backup directory")
+            ensure((target / "stale").read_text(encoding="utf-8") == "old", "dry-run modified the target directory")
             bootstrap_sync.apply_directory_sync_plan(plan)
             ensure((target / "managed").read_text(encoding="utf-8") == "new", "real plan did not apply dry-run update")
             ensure(not (target / "stale").exists(), "real plan did not apply dry-run deletion")

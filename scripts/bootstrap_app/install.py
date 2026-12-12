@@ -25,6 +25,7 @@ import retired_paths
 import skill_selection
 
 from .core import CUSTOM_KINDS, dedupe, sync_order
+from .local import ANTIGEN_CACHE
 from .overlay import MUX_BACKEND_LINUX, MUX_BACKEND_MEANING, configured_mux_backend
 
 # One install per home at a time: post-merge syncs (local, and over SSH that can outlive their
@@ -228,14 +229,19 @@ class InstallMixin:
 
     def configuration_rollback_paths(self, components: list[str]) -> list[Path]:
         """Return exactly the home paths this run may restore on failure."""
+        def created_by_writing(path: Path) -> Path:
+            """The topmost directory writing path creates, or path itself when its parent exists."""
+            missing = [parent for parent in reversed(path.parents)
+                       if parent.is_relative_to(self.home) and parent != self.home and not os.path.lexists(parent)]
+            return missing[0] if missing else path
+
+        # The run's backup directory, or the backup root a first backup creates: a rollback leaves no empty
+        # ~/.local/state/loomatic/backups behind.
+        paths: list[Path] = [created_by_writing(self.backup_dir)]
         # The hooks' interpreter link (HOOK_PYTHON), recorded before the components that run on it
         # (record_hook_python), or its topmost missing ancestor: a rollback also removes the directories recording
         # it created. The directory of the former link, which record_hook_python may remove, is restored too.
-        paths: list[Path] = [self.backup_dir]
-        link = self.home / HOOK_PYTHON
-        created = [parent for parent in reversed(link.parents)
-                   if parent.is_relative_to(self.home) and parent != self.home and not os.path.lexists(parent)]
-        paths.append(created[0] if created else link)
+        paths.append(created_by_writing(self.home / HOOK_PYTHON))
         former = (self.home / FORMER_HOOK_PYTHON).parent
         if former.is_dir() and not former.is_symlink():
             paths.append(former)
@@ -263,16 +269,15 @@ class InstallMixin:
         selected = set(components)
         if "zsh" in selected:
             paths.extend((self.home / ".config/zsh/secrets.zsh", self.home / ".zshenv.zwc",
-                          self.home / ".zprofile.zwc", self.home / ".zshrc.zwc"))
+                          self.home / ".zprofile.zwc", self.home / ".zshrc.zwc",
+                          *(self.home / relative for relative in ANTIGEN_CACHE)))
             paths.extend(self.home.glob(".zcompdump*"))
         if "git" in selected:
             paths.append(self.home / ".gitconfig.local")
         # The overlay's targets, or the topmost directory writing one creates (a new ~/.ssh goes on rollback too).
-        for target in self.overlay_target_paths():
-            missing = [parent for parent in reversed(target.parents)
-                       if parent.is_relative_to(self.home) and parent != self.home and not os.path.lexists(parent)]
-            paths.append(missing[0] if missing else target)
-        return paths
+        paths.extend(created_by_writing(target) for target in self.overlay_target_paths())
+        # Once each, in order: the backup root and the link can share their topmost missing ancestor.
+        return list(dict.fromkeys(paths))
 
     def build_selection_items(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
