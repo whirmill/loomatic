@@ -359,7 +359,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command == "ack":
             from .api import refuse_in_lane
             from .results import ack_results
-            refuse_in_lane("ack", env_only=True)  # no multiplexer call: a lane's pane exports LOOMATIC_LANE
+            # The lane's pane too, not its variables alone: `env -u LOOMATIC_LANE lane ack` from a lane's pane is
+            # still that lane's (caller_lane; system review carbon-b F13).
+            refuse_in_lane("ack")
             bad = [lane for lane in args.lanes if not LANE_NAME.fullmatch(lane)]
             if bad:
                 parser.error(f"ack takes lane names, not {', '.join(bad)}")

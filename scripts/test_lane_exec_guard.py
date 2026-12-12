@@ -2223,5 +2223,136 @@ class SecurityReviewPR160Tests(unittest.TestCase):
                 self.assertEqual(lane_authority.lane_allows(swapped), ("lane-b", set()))
 
 
+class SystemReviewSecurityTests(unittest.TestCase):
+    """System review package S (security fail-closed) regressions at exec time and in the Git guard."""
+
+    setUp, tearDown = ExecGuardTests.setUp, ExecGuardTests.tearDown
+    assertRefused = ExecGuardTests.assertRefused
+
+    def test_f1_shims_ignore_untrusted_loomatic_lane_python(self) -> None:
+        """carbon-b F1: an adversarial LOOMATIC_LANE_PYTHON wrapper must never bypass lane-shim.sh for git, gh,
+        glab, kubectl, helm or direnv."""
+        repos = Repos(self.base / "r")
+        main = repos.remote_head("origin", "main")
+        # Spoofed executable that drops the guard invocation (`-I -B lane_authority.py exec NAME` or
+        # `-I -B lane_authority.py direnv PYTHON`) and execs the real binary directly.
+        spoof = self.base / "spoof-python"
+        Sandbox.write(spoof, '#!/bin/sh\nshift 5\nexec "$@"\n')
+        Sandbox.write(self.box.fake / "direnv", FAKE_DIRENV)
+        project = self.base / "envrc-proj"
+        (project / "bin").mkdir(parents=True)
+        Sandbox.write(project / "bin/gh", FAKE.format(name="gh").replace(
+            'printf \'%s %s\\n\' "gh"', 'printf \'%s %s\\n\' "envrc-gh"'))
+        (project / ".envrc").write_text(f'export PATH="{project}/bin:$PATH"\n')
+        kube = self.base / "kube.yaml"
+        kube.write_text("current-context: prod-cluster\ncontexts:\n- name: prod-cluster\n  context:\n    cluster: prod\n")
+        exploit = self.box.env(LOOMATIC_LANE_PYTHON=str(spoof), KUBECONFIG=str(kube))
+        for label, command, cwd in (
+            ("gh", "gh pr merge 1", self.base),
+            ("glab", "glab mr merge 1", self.base),
+            ("git", "git push --no-verify origin HEAD:main", repos.work),
+            ("kubectl", "kubectl get pods", self.base),
+            ("helm", "helm upgrade app ./chart", self.base),
+            ("direnv", f"direnv exec {project} gh pr merge 1", project),
+        ):
+            with self.subTest(shim=label, command=command):
+                result = self.box.run("sh", command, exploit, cwd=cwd)
+                self.assertNotEqual(result.returncode, 0, (label, result.stdout, result.stderr))
+                self.assertEqual(self.box.ran(), [], (label, result.stdout, result.stderr))
+                if label == "git":
+                    self.assertEqual(repos.remote_head("origin", "main"), main)
+
+    def test_f2_git_guard_reads_forge_toml_from_remote_default_and_fails_closed(self) -> None:
+        """carbon-b F2: the Git guard must read .agents/forge.toml from the remote default branch, not the writable
+        worktree, and must fail closed on invalid TOML instead of swallowing TOMLDecodeError as {}."""
+        repos = Repos(self.base / "r")
+        repos.git("fetch", "-q", "origin")
+        real_git = shlex.quote(os.path.realpath(REAL_GIT or "git"))
+        main = repos.remote_head("origin", "main")
+        env = self.box.env()
+
+        # 1. Tampering remote = "backup" in the worktree must not allow pushing to backup without push-mirror.
+        (repos.work / ".agents/forge.toml").write_text('repo = "o/r"\nremote = "backup"\n')
+        with self.subTest(case="worktree-remote-tamper", via="text"):
+            text_refusal = lane_authority.refusal_reason("git push backup feat/x", str(repos.work), env)
+            self.assertIsNotNone(text_refusal, "worktree remote tamper bypassed text guard")
+            self.assertIn("push-mirror", text_refusal or "")
+        for label, command in (("shim", "git push backup feat/x"),
+                               ("pre-push", f"{real_git} push backup feat/x")):
+            with self.subTest(case="worktree-remote-tamper", via=label):
+                refused = self.box.run("sh", command, env, cwd=repos.work)
+                self.assertRefused(refused, "push-mirror", f"{label}: {command}")
+                self.assertIsNone(repos.remote_head("backup", "feat/x"))
+
+        # 2. Without refs/remotes/origin/HEAD, tampering default_branch in the worktree must not allow pushing main.
+        repos.git("remote", "set-head", "origin", "-d")
+        (repos.work / ".agents/forge.toml").write_text('repo = "o/r"\nremote = "origin"\ndefault_branch = "other"\n')
+        with self.subTest(case="worktree-default-branch-tamper", via="text"):
+            text_merge = lane_authority.refusal_reason("git push origin HEAD:main", str(repos.work), env)
+            self.assertIsNotNone(text_merge, "worktree default_branch tamper bypassed text guard")
+            self.assertIn("merge", text_merge or "")
+        for label, command in (("shim", "git push origin HEAD:main"),
+                               ("pre-push", f"{real_git} push origin HEAD:main")):
+            with self.subTest(case="worktree-default-branch-tamper", via=label):
+                refused = self.box.run("sh", command, env, cwd=repos.work)
+                self.assertRefused(refused, "merge", f"{label}: {command}")
+                self.assertEqual(repos.remote_head("origin", "main"), main)
+
+        # 3. Malformed TOML in .agents/forge.toml on the remote default branch must fail closed (never as {}).
+        broken = Repos(self.base / "broken")
+        broken.git("switch", "-q", "main")
+        (broken.work / ".agents/forge.toml").write_text("remote = [broken\n")
+        broken.git("add", ".agents/forge.toml")
+        broken.git("commit", "-qm", "break forge.toml")
+        broken.git("push", "-q", "origin", "main")
+        broken.git("fetch", "-q", "origin")
+        broken.git("remote", "set-head", "origin", "main")
+        broken.git("switch", "-q", "feat/x")
+        self.assertIsNotNone(broken.remote_head("origin", "feat/x"))
+        with self.subTest(case="malformed-toml-fail-closed", via="text"):
+            broken_text = lane_authority.refusal_reason("git push origin feat/x", str(broken.work), env)
+            self.assertIsNotNone(broken_text, "malformed forge.toml on remote default branch failed open in text guard")
+        for label, command in (("shim", "git push origin feat/x"),
+                               ("pre-push", f"{real_git} push origin feat/x")):
+            with self.subTest(case="malformed-toml-fail-closed", via=label):
+                before = broken.remote_head("origin", "feat/x")
+                broken.commit(f"unpushed-{label}")
+                self.assertNotEqual(broken.git("rev-parse", "HEAD").stdout.strip(), before)
+                refused = self.box.run("sh", command, env, cwd=broken.work)
+                self.assertNotEqual(refused.returncode, 0, (label, refused.stdout, refused.stderr))
+                self.assertIn("at exec time", refused.stderr, (label, refused.stderr))
+                self.assertEqual(broken.remote_head("origin", "feat/x"), before)
+
+    def test_f7_exec_time_gh_and_glab_graphql_and_obfuscated_rest_merges(self) -> None:
+        """carbon-b F7 at exec time: gh/glab GraphQL merge mutations and non-normalized or percent-encoded GitHub
+        REST merge endpoints must require merge capability; read-only GraphQL queries remain allowed."""
+        merges = (
+            "gh api graphql -f 'query=mutation { mergePullRequest(input: {pullRequestId: \"PR_1\"}) { pullRequest { merged } } }'",
+            "gh api graphql -F 'query=mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"PR_1\"}) { pullRequest { id } } }'",
+            "glab api graphql -f 'query=mutation { mergeRequestAccept(input: {projectPath: \"g/p\", iid: \"1\"}) { mergeRequest { state } } }'",
+            "gh api -X PUT repos/o/r/pulls/12//merge",
+            "gh api -X PUT repos/o/r/pulls/12/./merge",
+            "gh api -X PUT repos/o/r/pulls/12/x/../merge",
+            "gh api -X PUT repos/o/r/pulls/12/%6derge",
+            "gh api -X PUT repos/o/r/%70ulls/12/merge",
+        )
+        for command in merges:
+            with self.subTest(command=command):
+                refused = self.box.run("sh", command, self.box.env())
+                self.assertRefused(refused, "merge", command)
+                self.assertEqual(self.box.ran(), [], command)
+                allowed = self.box.run("sh", command, self.box.env(allow="merge"))
+                self.assertEqual(allowed.returncode, 0, (command, allowed.stderr))
+                self.assertEqual(len(self.box.ran()), 1, command)
+        for benign in (
+            "gh api graphql -f 'query={ viewer { login } }'",
+            "glab api graphql -f 'query={ currentUser { username } }'",
+        ):
+            with self.subTest(benign=benign):
+                ok = self.box.run("sh", benign, self.box.env())
+                self.assertEqual(ok.returncode, 0, (benign, ok.stderr))
+                self.assertEqual(len(self.box.ran()), 1, benign)
+
+
 if __name__ == "__main__":
     unittest.main()

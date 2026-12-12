@@ -309,5 +309,14 @@
   "colab-llm": {
     "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843",
     "~/.local/state/loomatic/colab-qwen.installed": "1f1cec7064a3045061d560f74b3b710dc49fa256598580b184e0865f948b0396"
+  },
+  "antigravity": {
+    "~/.gemini/config/skills/orchestration": {
+      "SKILL.md": [
+        "17d1d2d06511927886fa878555eecca47ce73e67276e1cf9db4dec54b6add2ab",
+        "6dbb942491ee6dc504db8ec27913961e855657771fa73d2081d4cb6483c359bf",
+        "a0b90d1563c22ee9f402fc520cb49a62dce2fa8c5b9d567851d6ddf7d56d3264"
+      ]
+    }
   }
 }

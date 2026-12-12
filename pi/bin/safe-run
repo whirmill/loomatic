@@ -14,10 +14,14 @@
 #          and tools that hard-code /tmp, herdr-heavy's slot directory
 #          /tmp/herdr-heavy-<uid> included, must keep working.
 # Masked unless --trust-home (no read, no write), each one under $HOME that
-# exists at start, file or directory: .ssh .gnupg Library/Keychains .aws .netrc
+# exists at start, file or directory, and the real path a symlink there points
+# to: .ssh .gnupg Library/Keychains .aws .netrc
 # .config/gh .config/glab-cli .config/zsh/secrets.zsh .kube .azure
 # .docker/config.json .pi/agent/auth.json .codex/auth.json
-# .claude/.credentials.json .claude.json
+# .claude/.credentials.json .claude.json .gemini/oauth_creds.json
+# .gemini/google_accounts.json .config/vastai .vast_api_key .config/colab-cli
+# .cache/huggingface/token .cache/huggingface/stored_tokens
+# .local/state/herdr-lane/.suspend
 #
 # SCOPE: this is a WRITE + NETWORK containment boundary, not a confidentiality
 # boundary. Everything not explicitly denied stays readable. Use it to stop a
@@ -101,6 +105,21 @@ canon() {
   ( cd "$(dirname "$1")" 2>/dev/null && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")" )
 }
 
+# The real path of an existing $1, its own symlink resolved too (canon resolves
+# only its parents): Seatbelt checks the path the kernel resolved, so a symlinked
+# ~/.ssh or ~/.netrc is denied only through its target (system review carbon-b F9).
+resolved() {
+  [ -e "$1" ] || return 1
+  if [ -d "$1" ]; then ( cd "$1" 2>/dev/null && pwd -P ); return; fi
+  local p="$1" t n=0
+  while [ -L "$p" ]; do
+    n=$((n + 1)); [ "$n" -le 40 ] || return 1
+    t="$(readlink "$p")" || return 1
+    case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac
+  done
+  canon "$p"
+}
+
 # Write/network containment does not protect reads, so mask the worst secret
 # paths explicitly. --temp-home does NOT help: absolute paths stay readable.
 # LIMITATION: the deny is per PATH, not per inode. A pre-existing hardlink to a
@@ -108,16 +127,26 @@ canon() {
 # sandbox. This raises the bar against casual access; it is not a confidentiality
 # boundary and will not stop an adversary who can place hardlinks.
 SECRET_DENIES=()
+add_deny() {
+  local e
+  require_sbpl_path "$1"
+  for e in ${SECRET_DENIES[@]+"${SECRET_DENIES[@]}"}; do [ "$e" = "$1" ] && return 0; done
+  SECRET_DENIES+=("$1")
+}
 if [ "$TRUST_HOME" = 0 ] && [ -n "${HOME:-}" ]; then
-  # Files and directories alike; the stores this repository manages or names included.
+  # Files and directories alike; the stores this repository manages or names included (Antigravity's Google
+  # sign-in, the Vast, Colab and Hugging Face tokens, and lane suspend's snapshots). Each one as named under $HOME
+  # and, when it is a symlink, its real target as well.
   for rel in .ssh .gnupg Library/Keychains .aws .netrc .config/gh .config/glab-cli \
              .config/zsh/secrets.zsh .kube .azure .docker/config.json .pi/agent/auth.json \
-             .codex/auth.json .claude/.credentials.json .claude.json; do
+             .codex/auth.json .claude/.credentials.json .claude.json .gemini/oauth_creds.json \
+             .gemini/google_accounts.json .config/vastai .vast_api_key .config/colab-cli \
+             .cache/huggingface/token .cache/huggingface/stored_tokens .local/state/herdr-lane/.suspend; do
     c="$(canon "$HOME/$rel" 2>/dev/null || true)"
-    if [ -n "$c" ]; then
-      require_sbpl_path "$c"
-      SECRET_DENIES+=("$c")
-    fi
+    [ -n "$c" ] || continue
+    add_deny "$c"
+    r="$(resolved "$HOME/$rel" 2>/dev/null || true)"
+    [ -z "$r" ] || add_deny "$r"
   done
 fi
 

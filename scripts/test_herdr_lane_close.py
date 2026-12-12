@@ -216,6 +216,23 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("--close-on-done: lane-b: pane w1:p2 closed and released", closed.stdout)
         self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
 
+    def test_f13_ack_is_refused_inside_a_lane_pane_even_with_loomatic_lane_unset(self) -> None:
+        """carbon-b F13: `env -u LOOMATIC_LANE lane ack <name>` from inside a lane's pane must consult
+        caller_lane() and refuse instead of acknowledging another lane's delivered result."""
+        self.assertEqual(self.run_tool("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd)).returncode, 0)
+        self.assertEqual(self.run_tool("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd)).returncode, 0)
+        lane_x_pane = self.record("lane-x")["pane_id"]
+        blocked = self.result_file("RESULT: BLOCKED which database?\n")
+        kept = self.run_tool("wait", "lane-b", "--until-file", str(blocked))
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        # Run `ack lane-b` from inside lane-x's own pane with LOOMATIC_LANE and LOOMATIC_LANE_SHIMS unset.
+        refused = self.run_tool("ack", "lane-b", HERDR_PANE_ID=lane_x_pane, CLAUDE_CODE_SESSION_ID="")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+        self.assertIn("refused inside lane lane-x", refused.stderr)
+        # The coordinator's unacked result on lane-b must remain unacknowledged.
+        events = lane_events(self.base / "xdg/herdr-lane", "lane-b")
+        self.assertFalse(any(ev.get("ev") == "ack" for ev in events), events)
+
     def test_close_on_done_delivers_outcome_but_does_not_close_a_replacement_during_wait(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
         path = self.cwd / "result.md"

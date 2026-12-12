@@ -21,7 +21,13 @@ GH_COMMANDS = frozenset((
 GH_VALUED_SHORT = set("RXHfFqtp")  # gh's valued one-letter flags, before and after its command words
 GH_VALUED_LONG = {"--repo", "--hostname", "--header", "--field", "--raw-field", "--jq", "--template", "--input",
                   "--cache", "--method", "--preview"}
-GH_MERGE_ENDPOINT = re.compile(r"(^|/)pulls/\d+/merge(/|\?|#|$)", re.IGNORECASE)
+# GraphQL mutations that merge (system review carbon-b F7): GitHub's merge, auto-merge, merge queue and branch merge,
+# GitLab's merge request accept. A GraphQL name is written as is (no escape), so its word in a field is the mutation.
+GRAPHQL_MERGES = re.compile(r"(?<![A-Za-z0-9_])(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|"
+                            r"mergeBranch|mergeRequestAccept)(?![A-Za-z0-9_])")
+# The field flags of `gh api` and `glab api` (-f/--raw-field, -F/--field) and the request body flag (--input).
+API_FIELD_SHORT = {"-f", "-F"}
+API_FIELD_LONG = {"--raw-field", "--field"}
 # glab (1.131-1.132): `mr merge` (alias `accept`), and `glab api` PUT on .../merge_requests/<iid>/merge
 # (glab_api_merge). Cobra finds a subcommand past flags; a flag other than these booleans takes the next word as its
 # value (cobra's stripFlags).
@@ -114,6 +120,92 @@ def glab_api_merge(args: list[str]) -> bool:
     return any(glab_merge_endpoint(endpoint, placeholders) for endpoint in endpoints)
 
 
+def merge_segments(path: str, collection: str, wild: re.Pattern[str] | None = None) -> bool:
+    """Whether a percent-decoded API path names <collection>/<id>/merge, read both as written (empty segments
+    dropped: `//`) and normalised (`.` and `..` resolved), case-insensitively; a segment matching `wild` (a
+    placeholder) matches any name."""
+    for segments in ([part for part in path.split("/") if part],
+                     [part for part in posixpath.normpath("/" + path).split("/") if part]):
+        wilds = [bool(wild and wild.search(part)) for part in segments]
+        for at in range(len(segments) - 2):
+            if ((wilds[at] or segments[at].lower() == collection)
+                    and (wilds[at + 2] or segments[at + 2].lower() == "merge")):
+                return True
+    return False
+
+
+def gh_merge_endpoint(endpoint: str) -> bool:
+    """Whether a gh api endpoint (a URL or a path) may name a pull request's merge endpoint, .../pulls/<n>/merge:
+    its path (no query or fragment), percent-decoded, as written and normalised (merge_segments), as the server
+    reads it (system review carbon-b F7: `pulls/12//merge`, `pulls/12/./merge`, `pulls/12/%6derge`)."""
+    path = re.split(r"[?#]", endpoint, maxsplit=1)[0]
+    return merge_segments(urllib.parse.unquote(path), "pulls")
+
+
+def api_fields(args: list[str], short_valued: set[str], long_valued: set[str]) -> tuple[list[str], bool]:
+    """The field values of a `gh api` or `glab api` argv (-f/-F/--raw-field/--field, `-fK=V`, `-f K=V`,
+    `--field=K=V`, `--field K=V`, a short field flag last in a cluster such as `-iF`) and whether it sends a request
+    body from a file or stdin (--input). short_valued and long_valued: the tool's valued flags (their values are
+    skipped, never read as flags). Up to `--`."""
+    fields: list[str] = []
+    has_input = False
+    index = 0
+    while index < len(args):
+        word = args[index]
+        index += 1
+        if word == "--":
+            break
+        if word.startswith("--"):
+            name, equals, value = word.partition("=")
+            if name in long_valued and not equals:
+                value, index = (args[index], index + 1) if index < len(args) else ("", index)
+            if name in API_FIELD_LONG:
+                fields.append(value)
+            has_input = has_input or name == "--input"
+        elif word.startswith("-") and len(word) > 1:
+            for offset, letter in enumerate(word[1:], start=1):
+                if f"-{letter}" not in short_valued:
+                    continue
+                value = word[offset + 1:]
+                if not value:
+                    value, index = (args[index], index + 1) if index < len(args) else ("", index)
+                elif value.startswith("="):
+                    value = value[1:]
+                if f"-{letter}" in API_FIELD_SHORT:
+                    fields.append(value)
+                break
+    return fields, has_input
+
+
+def graphql_merge(endpoints: list[str], fields: list[str], has_input: bool) -> bool:
+    """Whether a `gh api` or `glab api` call may run a GraphQL merge mutation (GRAPHQL_MERGES): a field naming one,
+    whatever the endpoint; or, on a graphql endpoint, a query the guard cannot read (a field from a file or stdin,
+    `query=@FILE`, or a body from --input): fail closed (system review carbon-b F7)."""
+    if any(GRAPHQL_MERGES.search(field) for field in fields):
+        return True
+    graphql = any(posixpath.basename(re.split(r"[?#]", endpoint, maxsplit=1)[0].rstrip("/")).lower() == "graphql"
+                  for endpoint in endpoints)
+    return graphql and (has_input or any(field.partition("=")[2].startswith("@") for field in fields))
+
+
+def gh_api_merge(args: list[str], positionals: list[str]) -> bool:
+    """Whether a `gh api` argv (positionals: its words as gh_words reads them) may merge a pull request: a PUT on a
+    merge endpoint (gh_merge_endpoint, any word: a flag the guard misreads cannot hide one) or a GraphQL merge
+    (graphql_merge)."""
+    if (gh_method(args) or "").upper() == "PUT" and any(gh_merge_endpoint(word) for word in args[1:]):
+        return True
+    fields, has_input = api_fields(args, {f"-{letter}" for letter in GH_VALUED_SHORT}, GH_VALUED_LONG)
+    return graphql_merge(positionals[1:2], fields, has_input)
+
+
+def glab_api_graphql_merge(args: list[str]) -> bool:
+    """Whether a `glab api` argv may run a GraphQL merge (graphql_merge), its fields read with glab api's flag
+    table (GLAB_API_VALUED)."""
+    fields, has_input = api_fields(args, {flag for flag in GLAB_API_VALUED if not flag.startswith("--")},
+                                   {flag for flag in GLAB_API_VALUED if flag.startswith("--")})
+    return graphql_merge(glab_words(args)[1:2], fields, has_input)
+
+
 def glab_merge_endpoint(endpoint: str, placeholders: dict[str, str]) -> bool:
     """Whether a glab api endpoint may name .../merge_requests/<iid>/merge: its path (no query or fragment), the
     given placeholders filled in (:name, the longest name first), percent-decoded, read both as written (empty
@@ -122,15 +214,7 @@ def glab_merge_endpoint(endpoint: str, placeholders: dict[str, str]) -> bool:
     path = re.split(r"[?#]", endpoint, maxsplit=1)[0]
     for name in sorted(placeholders, key=len, reverse=True):
         path = re.sub(rf":{re.escape(name)}(?![A-Za-z0-9_])", lambda _: placeholders[name], path)
-    path = urllib.parse.unquote(path)
-    for segments in ([part for part in path.split("/") if part],
-                     [part for part in posixpath.normpath("/" + path).split("/") if part]):
-        wild = [bool(GLAB_PLACEHOLDER.search(part)) for part in segments]
-        for at in range(len(segments) - 2):
-            if ((wild[at] or segments[at].lower() == "merge_requests")
-                    and (wild[at + 2] or segments[at + 2].lower() == "merge")):
-                return True
-    return False
+    return merge_segments(urllib.parse.unquote(path), "merge_requests", GLAB_PLACEHOLDER)
 
 
 def parse_glab_aliases(text: str) -> dict[str, str]:

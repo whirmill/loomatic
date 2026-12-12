@@ -698,6 +698,7 @@ class Runner:
         self.interrupts: list[float] = []
         self.hung_up = False
         self.child: subprocess.Popen[bytes] | None = None
+        self.lane: Any = None  # the record's lane once a run read it: the shell after the command keeps its guard
 
     def say(self, text: str) -> None:
         with _OUT:
@@ -783,6 +784,7 @@ class Runner:
             threading.Thread(target=watch_up, args=(self.name, self.token, self.block, dict(data), marker, done),
                              daemon=True).start()
         if data.get("lane") is not None:  # started from a lane: the command runs with its exec-time guard
+            self.lane = data["lane"]
             try:
                 os.environ.update(mux_shared.service_guard_env(data["lane"]))  # the shell after it keeps it too
             except RuntimeError as error:
@@ -892,6 +894,19 @@ class Runner:
                     current.pop("runner_started", None)
                     write_record(self.name, current)
             return code
+        return self.guarded_shell(code, data.get("lane") if data and data.get("lane") is not None else self.lane)
+
+    def guarded_shell(self, code: int, lane: Any) -> int:
+        """The window's login shell once the command is over; for a service started from a lane, with the lane's
+        exec-time guard (service_guard_env: LOOMATIC_LANE, no capability, the shims first on PATH, the pre-push
+        hook), as herdr-service's guarded_shell. A guard that cannot be set up opens no shell: 126 (fail closed,
+        system review carbon-b F6)."""
+        if lane is not None:
+            try:
+                os.environ.update(mux_shared.service_guard_env(lane))  # the shell exec'd below inherits it
+            except RuntimeError as error:
+                self.say(f"no shell here: it ran for a lane, but {error}")
+                return 126
         shell = os.environ.get("SHELL") or "/bin/zsh"
         sys.stdout.flush()
         try:

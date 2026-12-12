@@ -2,7 +2,8 @@
 """Antigravity CLI (`agy`) root harness: exact source whitelist, settings leaves and hook groups.
 
 The root contract goes to ~/.gemini/GEMINI.md and the shared skills to
-~/.gemini/config/skills, both as real files. settings.json gets only the
+~/.gemini/config/skills, both as real files (orchestration comes from ~/.agents/skills,
+which agy also reads). settings.json gets only the
 baseline's top-level leaves and loses the keys antigravity/retired-settings.toml
 lists, while they hold a formerly managed value; hooks.json gets five named groups this component
 owns, named loomatic-* (Engram recall at SessionStart, a PreToolUse hook denying native
@@ -35,9 +36,10 @@ from harness_config import RetiredKeys, Write, drop_retired_keys, json_write, la
 
 CONTRACT = ("antigravity/.gemini/GEMINI.md", ".gemini/GEMINI.md")
 SKILLS_TARGET = ".gemini/config/skills"
-# Skills whose canonical source lives with their own component.
+# Skills whose canonical source lives with their own component. Not orchestration: agy reads ~/.agents/skills natively
+# (1.5.28), where the orchestration component installs it, so a copy here was a second skill of the same name
+# (system review carbon-a #3; the former copy is retired by fingerprint, config/retired-paths.json).
 EXTRA_SKILLS = (
-    ("mux/skills/orchestration/SKILL.md", "orchestration"),
     (SKILL_SOURCE, "engram-memory"),
 )
 SETTINGS_SOURCE = "antigravity/.gemini/antigravity-cli/settings.json"

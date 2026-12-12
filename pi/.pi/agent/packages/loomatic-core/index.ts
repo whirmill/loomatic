@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { inLane } from "./lane-authority.ts";
 import { createWaker } from "./wake.ts";
 
 // Every running wait is announced on this event, {active, lane, label}: lane_wait's (lane = the lane name) and
@@ -98,8 +99,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// A delegated lane is never a coordinator: lane start exports LOOMATIC_LANE before Pi runs, so a lane registers
-	// no lane_wait. job_wait and the sibling bridges still load.
-	if (process.env.LOOMATIC_LANE) return;
+	// no lane_wait, nor does an unnamed or pre-rename one (inLane). job_wait and the sibling bridges still load.
+	if (inLane(process.env)) return;
 	pi.registerTool(defineTool({
 		name: "lane_wait",
 		label: "Lane wait",

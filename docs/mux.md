@@ -457,6 +457,11 @@ mux-job prune [--dry-run]
   new generation and its earlier jobs stay its own. A lane re-runs its own names, and the coordinator
   (outside any lane) the names it owns; a record without an owner lane (the coordinator's, or one
   written before owners were recorded) is never guarded.
+- A job with an owner lane runs, on Rex and Herdr alike, with that lane's markers and exec-time guard
+  (`LOOMATIC_LANE`, no capability, `LOOMATIC_LANE_SERVICE`, the shims first on PATH, the pre-push hook), as a
+  service started from a lane does, whatever the fresh window or tab gave it; so a script the job runs meets
+  the lane's refusals, forge-task's lane check included, and the `--keep-open` shell after it keeps them.
+  When that guard cannot be set up the runner runs nothing and opens no shell (exit 126, fail closed).
 - A lane's jobs follow the lane (`mux_lane/lane_jobs.py`), on the machine the lane runs on:
   - `lane close` refuses while the lane owns a running job, naming each (name, duration, summary);
     `--stop-jobs` stops them first (`mux-job stop`, then the close). Once the lane's pane is closed and

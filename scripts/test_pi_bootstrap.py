@@ -1403,5 +1403,102 @@ class SafeRunTests(unittest.TestCase):
             self.skipTest("already inside a sandbox that forbids nesting")
         self.assertEqual(result.stdout.split(), ["tmp-ok", "masked"], result.stderr)
 
+    def test_seatbelt_masks_symlinked_secret_dirs_and_files(self) -> None:
+        """carbon-b F9: Seatbelt evaluates denies against kernel-resolved real paths, so symlinked secret dirs and
+        files under $HOME must have their resolved targets denied in the Seatbelt profile."""
+        vault = self.root / "vault"
+        real_ssh = vault / "real-ssh"
+        real_ssh.mkdir(parents=True)
+        (real_ssh / "id_ed25519").write_text("SECRET-SSH-KEY\n")
+        real_netrc = vault / "real-netrc"
+        real_netrc.write_text("machine example.invalid login u password SECRET\n")
+        shutil.rmtree(self.home / ".ssh")
+        (self.home / ".ssh").symlink_to(real_ssh, target_is_directory=True)
+        (self.home / ".netrc").unlink()
+        (self.home / ".netrc").symlink_to(real_netrc)
+
+        argv = self.dry_run(system="Darwin")
+        self.assertEqual(argv[:2], ["sandbox-exec", "-p"])
+        profile = argv[2]
+        for label, resolved in (("symlinked .ssh dir", real_ssh), ("symlinked .netrc file", real_netrc)):
+            with self.subTest(target=label):
+                escaped = re.escape(str(resolved))
+                self.assertRegex(profile, rf'\(deny file-read\* \((?:subpath|literal) "{escaped}"\)\)')
+                self.assertRegex(profile, rf'\(deny file-write\* \((?:subpath|literal) "{escaped}"\)\)')
+
+    def test_masks_antigravity_vast_colab_hf_and_suspend_stores(self) -> None:
+        """carbon-b F9: safe-run must mask Antigravity, Vast, Colab, HuggingFace and lane-suspend credential stores
+        on both Darwin (Seatbelt) and Linux (bwrap), whether at directory or credential-file granularity."""
+        extra_files = (
+            ".gemini/oauth_creds.json",
+            ".gemini/google_accounts.json",
+            ".config/vastai/vast_api_key",
+            ".config/colab-cli/token.json",
+            ".cache/huggingface/token",
+            ".local/state/herdr-lane/.suspend/snapshot.json",
+        )
+        for rel in extra_files:
+            path = self.home / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("secret-fixture\n")
+
+        darwin_profile = self.dry_run(system="Darwin")[2]
+        linux_argv = self.dry_run(system="Linux")
+        linux_tmpfs = {linux_argv[i + 1] for i in range(len(linux_argv) - 1) if linux_argv[i] == "--tmpfs"}
+        linux_devnull = {linux_argv[i + 2] for i in range(len(linux_argv) - 2)
+                         if linux_argv[i] == "--ro-bind" and linux_argv[i + 1] == "/dev/null"}
+        for rel in extra_files:
+            target = self.home / rel
+            # Either the secret file itself or a parent directory under $HOME must be masked.
+            ancestors: list[Path] = []
+            cur = target
+            while cur != self.home:
+                ancestors.append(cur)
+                cur = cur.parent
+            with self.subTest(backend="Darwin", secret=rel):
+                read_denied = any(
+                    re.search(rf'\(deny file-read\* \((?:subpath|literal) "{re.escape(str(p))}"\)\)', darwin_profile)
+                    for p in ancestors
+                )
+                write_denied = any(
+                    re.search(rf'\(deny file-write\* \((?:subpath|literal) "{re.escape(str(p))}"\)\)', darwin_profile)
+                    for p in ancestors
+                )
+                self.assertTrue(read_denied and write_denied, f"Seatbelt profile did not mask {rel}")
+            with self.subTest(backend="Linux", secret=rel):
+                file_masked = str(target) in linux_devnull
+                dir_masked = any(str(p) in linux_tmpfs for p in ancestors[1:])
+                self.assertTrue(file_masked or dir_masked, f"bwrap args did not mask {rel}")
+
+    @unittest.skipUnless(shutil.which("sandbox-exec"), "macOS Seatbelt only")
+    def test_seatbelt_run_cannot_read_symlinked_secret_stores(self) -> None:
+        """carbon-b F9 (live macOS Seatbelt): symlinked ~/.ssh and ~/.netrc must be unreadable inside safe-run."""
+        vault = self.root / "live-vault"
+        real_ssh = vault / "real-ssh"
+        real_ssh.mkdir(parents=True)
+        (real_ssh / "id_ed25519").write_text("SECRET-SSH-KEY\n")
+        real_netrc = vault / "real-netrc"
+        real_netrc.write_text("SECRET-NETRC\n")
+        shutil.rmtree(self.home / ".ssh")
+        (self.home / ".ssh").symlink_to(real_ssh, target_is_directory=True)
+        (self.home / ".netrc").unlink()
+        (self.home / ".netrc").symlink_to(real_netrc)
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home), "TMPDIR": str(self.root / "tmp")}
+        script = (
+            'cat "$HOME/.ssh/id_ed25519" 2>/dev/null || echo ssh-link-masked; '
+            'cat "$HOME/.netrc" 2>/dev/null || echo netrc-link-masked; '
+            f'cat {shlex.quote(str(real_ssh / "id_ed25519"))} 2>/dev/null || echo ssh-target-masked; '
+            f'cat {shlex.quote(str(real_netrc))} 2>/dev/null || echo netrc-target-masked'
+        )
+        result = subprocess.run(["bash", str(SAFE_RUN), "--", "sh", "-c", script], env=env, capture_output=True,
+                                text=True, cwd=self.root)
+        if "sandbox_apply" in result.stderr:
+            self.skipTest("already inside a sandbox that forbids nesting")
+        self.assertEqual(
+            result.stdout.split(),
+            ["ssh-link-masked", "netrc-link-masked", "ssh-target-masked", "netrc-target-masked"],
+            result.stderr,
+        )
+
 if __name__ == "__main__":
     unittest.main()

@@ -452,9 +452,54 @@ def dispatch(job: dict) -> None:
         log_error(f"cannot start the sender: {type(error).__name__}")
 
 
-def in_lane() -> bool:
-    """Whether this process runs in a delegated lane: LOOMATIC_LANE is non-empty."""
-    return bool(os.environ.get("LOOMATIC_LANE"))
+# What only lane start (and the lane's exec-time guard, service or job after it) sets: a lane's variables, current
+# (LOOMATIC_LANE*) or of a lane started before the rename (DOTFILES_LANE*), and its pre-push hook's keys. Keep in step
+# with mux_shared.lane_caller: this file also runs alone (the hooks' copy in ~/.local/lib/mux), so it imports nothing.
+LANE_MARKERS = ("LOOMATIC_LANE", "LOOMATIC_LANE_SHIMS", "LOOMATIC_LANE_PYTHON", "LOOMATIC_LANE_GENERATION",
+                "LOOMATIC_LANE_SERVICE")
+FORMER_LANE_VAR = "DOTFILES_LANE"
+LANE_HOOK_KEYS = ("hook.loomatic-lane-guard.", "hook.dotfiles-lane-guard.")
+
+
+def lane_pane(env: dict[str, str]) -> bool:
+    """Whether a lane's record on this machine (a local lane's start record or the mirror of one started elsewhere,
+    in ${XDG_STATE_HOME:-~/.local/state}/herdr-lane) names the caller's pane (HERDR_PANE_ID, REX_BLOCK)."""
+    panes = {env.get("HERDR_PANE_ID"), env.get("REX_BLOCK")} - {None, ""}
+    if not panes:
+        return False
+    state = Path(env.get("XDG_STATE_HOME") or Path(env.get("HOME") or Path.home()) / ".local/state") / "herdr-lane"
+    try:
+        paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))
+    except OSError:
+        return False
+    for path in paths:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or (path.suffix == ".lane" and data.get("machine")):
+            continue  # unreadable, or a remote lane's start record (its pane lives on another machine)
+        if data.get("pane_id") in panes:
+            return True
+    return False
+
+
+def in_lane(env: dict[str, str] | None = None) -> bool:
+    """Whether this process runs in a delegated lane, as mux_shared.lane_caller counts one: a lane variable
+    (LOOMATIC_LANE and the variables lane start sets beside it, or a lane's from before the rename), a PATH entry
+    holding the lane's shims, a key of its pre-push hook, or a lane record here naming the caller's pane (a lane
+    whose LOOMATIC_LANE was unset: system review carbon-b F13)."""
+    source = dict(os.environ if env is None else env)
+    if any(source.get(key) for key in LANE_MARKERS) or any(
+            value for key, value in source.items() if key == FORMER_LANE_VAR or key.startswith(FORMER_LANE_VAR + "_")):
+        return True
+    if any(entry and os.path.isfile(os.path.join(entry, "lane-shim.sh"))
+           for entry in (source.get("PATH") or "").split(os.pathsep)):
+        return True
+    if any(key.startswith("GIT_CONFIG_KEY_") and value.lower().startswith(LANE_HOOK_KEYS)
+           for key, value in source.items()):
+        return True
+    return lane_pane(source)
 
 
 def hook(harness: str, raw: str) -> int:
@@ -519,7 +564,7 @@ def command(argv: list[str]) -> int:
     sub.add_parser("test", help="send one test message now and wait for the server's answer")
     args = parser.parse_args(argv)
     if args.action != "status" and in_lane():
-        print(f"{PROG}: refused inside a lane (LOOMATIC_LANE): notifications are the root sessions'; "
+        print(f"{PROG}: refused inside a lane: notifications are the root sessions'; "
               "ask the coordinator", file=sys.stderr)
         return 1
     try:

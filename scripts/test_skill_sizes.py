@@ -32,13 +32,13 @@ SKILLS = ("skills/*/SKILL.md", "mux/skills/*/SKILL.md", ".agents/skills/*/SKILL.
 # description before raising a budget.
 DESCRIPTION_BUDGETS = {"claude": 3015, "codex": 3015, "pi": 3015, "antigravity": 3015}
 # Native skill roots each harness reads in every session; ~/.agents/skills is
-# discovered natively by Pi and Codex. Repository-scoped skills (.agents/skills in
-# a checkout) load only inside that repository and are left out.
+# discovered natively by Pi, Codex and Antigravity (agy 1.5.28). Repository-scoped
+# skills (.agents/skills in a checkout) load only inside that repository and are left out.
 SKILL_ROOTS = {
     "claude": (".claude/skills",),
     "codex": (".codex/skills", ".agents/skills"),
     "pi": (".pi/agent/skills", ".pi/agent/packages", ".agents/skills"),
-    "antigravity": (".gemini/config/skills",),
+    "antigravity": (".gemini/config/skills", ".agents/skills"),
 }
 DESCRIPTION = re.compile(r"^description:[ \t]*(.*)$", re.MULTILINE)
 
@@ -147,6 +147,20 @@ class SkillSizeTests(unittest.TestCase):
             skill.write_text("---\nname: x\ndescription: >\n  folded\n---\nbody\n")
             with self.assertRaises(ValueError):
                 description(skill)
+
+    def test_no_harness_installs_duplicate_skill_names_across_its_native_roots(self) -> None:
+        """carbon-a #3: agy natively scans ~/.agents/skills, so antigravity's native roots must include
+        .agents/skills and no harness may install the same skill name into two native roots (e.g. a redundant
+        .gemini/config/skills/orchestration/SKILL.md shadowing .agents/skills/orchestration/SKILL.md)."""
+        self.assertIn(".agents/skills", SKILL_ROOTS["antigravity"])
+        skills = installed_skills(ROOT, Path("/nonexistent-home"), set(skill_selection.load(ROOT).optional))
+        for harness, targets in skills.items():
+            with self.subTest(harness=harness):
+                seen: dict[str, list[Path]] = {}
+                for target in targets:
+                    seen.setdefault(target.parent.name, []).append(target)
+                duplicates = {name: paths for name, paths in seen.items() if len(paths) > 1}
+                self.assertEqual(duplicates, {}, f"{harness} installs duplicate skill names across native roots")
 
 
 def report() -> None:

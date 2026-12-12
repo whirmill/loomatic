@@ -12,8 +12,10 @@ Service-specific Pi skills used by only some projects. They are not synced into
 
 The Railway CLI installs and auto-syncs `use-railway` into ~/.agents/skills
 (`railway skills`, manifest ~/.railway/skills.json). Managed Pi settings exclude
-it globally; enable it only in projects deployed on Railway, from the repository
-root:
+it globally (Codex's rendered config disables it too); Antigravity (agy) has no
+setting that filters a global skill, so it loads it in every session while it is
+there ([Antigravity](../../docs/antigravity.md#managed-surface)). Enable it in Pi
+only in projects deployed on Railway, from the repository root:
 
 ```sh
 if git ls-files --error-unmatch .pi/settings.json >/dev/null 2>&1; then

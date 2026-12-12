@@ -4,7 +4,7 @@
  * When the question tool (ask_user_question, @juicesharp/rpiv-ask-user-question) is called, this bridge hands its
  * arguments to the mux component's ~/.local/lib/mux/mux_notify.py (`hook pi`), the notifier the Claude Code,
  * Codex and Antigravity hooks share: it keeps the questions and options only, and a detached sender posts them
- * to the machine-local ntfy server. Nothing happens in a delegated lane (LOOMATIC_LANE set), without the
+ * to the machine-local ntfy server. Nothing happens in a delegated lane (inLane), without the
  * notifier installed, or until `mux notify on` writes `enabled = true` to notify.toml (checked here before any
  * spawn). The spawn is detached and unawaited: the question opens at once, and a notifier failure never reaches
  * the session (the notifier logs it once in its own state directory). The notifier runs on the Python the Loomatic
@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { defaultPython, usablePython } from "./lane-authority.ts";
+import { defaultPython, inLane, usablePython } from "./lane-authority.ts";
 
 export const QUESTION_TOOL = "ask_user_question";
 const NOTIFIER_REL = ".local/lib/mux/mux_notify.py";
@@ -41,9 +41,9 @@ export function configPath(env: NodeJS.ProcessEnv): string {
 	return join(env.XDG_CONFIG_HOME || join(home(env), ".config"), "mux", "notify.toml");
 }
 
-/** Whether this session may notify now: a root (no LOOMATIC_LANE), the notifier installed, switched on. */
+/** Whether this session may notify now: a root (no lane: inLane), the notifier installed, switched on. */
 export function shouldNotify(env: NodeJS.ProcessEnv, notifier = notifierPath(env)): boolean {
-	if (env.LOOMATIC_LANE) return false;
+	if (inLane(env)) return false;
 	if (!existsSync(notifier)) return false;
 	try {
 		return ENABLED.test(readFileSync(configPath(env), "utf8"));

@@ -755,6 +755,92 @@ try {
   assert.equal(await laneRefusal("sleep 1 &", repo, { guard: installedGuard, env: outsideEnv }), undefined);
   unlinkSync(recordedPython);
 
+  // 6. System review regressions: fable-b #13 (`accept` prefilter) and carbon-b F13 (unnamed/pre-rename lanes).
+  symlinkSync(realPython, recordedPython);
+  // fable-b #13: `glab mr accept` must match the keyword prefilter and be refused by the guard inside a lane.
+  assert.equal(matchesPrefilter("glab mr accept 1", true), true, "fable-b #13: prefilter must match `accept`");
+  assert.equal(matchesPrefilter("glab mr accept 1", false), false, "coordinator prefilter skips `accept` without `&`");
+  const acceptRefusal = await laneRefusal("glab mr accept 1", repo, { guard: installedGuard, env: laneEnv });
+  assert.match(acceptRefusal ?? "", /the merge capability/, "fable-b #13: glab mr accept must be refused in a lane");
+
+  // carbon-b F13: LOOMATIC_LANE_SHIMS and pre-rename DOTFILES_LANE* must count as a lane in lane-authority.ts
+  // (fail closed on missing guard, and refuse gated commands through the real guard) and hide lane_wait in index.ts.
+  const unnamedLaneEnvs = [
+    ["LOOMATIC_LANE_SHIMS", { ...outsideEnv, LOOMATIC_LANE_SHIMS: "/tmp/fake-shims" }],
+    ["DOTFILES_LANE", { ...outsideEnv, DOTFILES_LANE: "lane-old" }],
+    ["DOTFILES_LANE_SHIMS", { ...outsideEnv, DOTFILES_LANE_SHIMS: "/tmp/fake-shims" }],
+  ];
+  const absentGuard = path.join(base, "absent-guard.py");
+  for (const [label, envCase] of unnamedLaneEnvs) {
+    assert.equal(inLane(envCase), true, `carbon-b F13: inLane must be true for ${label}`);
+    assert.equal(
+      await laneRefusal("gh pr merge 1", repo, { guard: absentGuard, env: envCase }),
+      mod.guardProblem(absentGuard, mod.GUARD_ABSENT),
+      `carbon-b F13: missing guard must fail closed for ${label}`,
+    );
+    const refusedUnnamed = await laneRefusal("gh pr merge 1", repo, { guard: installedGuard, env: envCase });
+    assert.match(refusedUnnamed ?? "", /the merge capability/, `carbon-b F13: gh pr merge must be refused for ${label}`);
+  }
+  // index.ts: coordinator-only `lane_wait` must not register when LOOMATIC_LANE_SHIMS or DOTFILES_LANE* is set.
+  const { registerHooks } = await import("node:module");
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "@earendil-works/pi-ai" || specifier === "@earendil-works/pi-coding-agent") {
+        return { url: `stub://${specifier}`, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url === "stub://@earendil-works/pi-ai") {
+        return {
+          format: "module",
+          shortCircuit: true,
+          source: "export const Type = { Object: () => ({}), Array: () => ({}), String: () => ({}), Number: () => ({}), Optional: (x) => x };",
+        };
+      }
+      if (url === "stub://@earendil-works/pi-coding-agent") {
+        return { format: "module", shortCircuit: true, source: "export const defineTool = (t) => t;" };
+      }
+      return nextLoad(url, context);
+    },
+  });
+  const { default: registerCore } = await import(`${root}/pi/.pi/agent/packages/loomatic-core/index.ts`);
+  const registeredTools = (envPatch) => {
+    const saved = {};
+    const keys = ["LOOMATIC_LANE", "LOOMATIC_LANE_SHIMS", "DOTFILES_LANE", "DOTFILES_LANE_SHIMS"];
+    for (const k of keys) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+    Object.assign(process.env, envPatch);
+    const tools = [];
+    try {
+      registerCore({
+        registerTool: (tool) => tools.push(tool.name),
+        on: () => {},
+        events: { emit: () => {} },
+        sendMessage: () => {},
+      });
+    } finally {
+      for (const k of keys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+    return tools;
+  };
+  assert.ok(registeredTools({}).includes("lane_wait"), "coordinator registers lane_wait");
+  for (const [label, patch] of [
+    ["LOOMATIC_LANE_SHIMS", { LOOMATIC_LANE_SHIMS: "/tmp/fake-shims" }],
+    ["DOTFILES_LANE", { DOTFILES_LANE: "lane-old" }],
+    ["DOTFILES_LANE_SHIMS", { DOTFILES_LANE_SHIMS: "/tmp/fake-shims" }],
+  ]) {
+    const tools = registeredTools(patch);
+    assert.ok(!tools.includes("lane_wait"), `carbon-b F13: index.ts must not register lane_wait with ${label}`);
+    assert.ok(tools.includes("job_wait"), `job_wait stays available with ${label}`);
+  }
+  unlinkSync(recordedPython);
+
   console.log("PASS test_pi_lane_authority.mjs");
 } finally {
   if (prevHome === undefined) delete process.env.HOME;

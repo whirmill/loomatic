@@ -6,12 +6,11 @@
  * pane. The policy lives in the mux component's ~/.local/lib/mux/lane_authority.py, shared
  * with the Claude Code, Codex and Antigravity hooks: before spawning python3 asynchronously,
  * this bridge applies the two-tier prefilter (keywords
- * `*push*|*merge*|*forge*task*|*kubectl*|*helm*` plus the backgrounding `&` candidate regex
+ * `*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*` plus the backgrounding `&` candidate regex
  * skipping `&&`, `2>&1`, `>&`, `<&`, `&>`, `|&`, `;&`) so safe bash calls return at once
  * without blocking Pi's event loop, and blocks refused calls with the guard's reason
  * (background `&`, gh pr merge, forge-task ready/finish, git push to a non-owning remote
- * or default branch, kubectl/helm on a production context). Outside a lane (a coordinator, LOOMATIC_LANE
- * unset) only the backgrounding `&` candidate regex applies and the guard checks that rule alone (no capability
+ * or default branch, kubectl/helm on a production context). Outside a lane (a coordinator: inLane false) only the backgrounding `&` candidate regex applies and the guard checks that rule alone (no capability
  * checks). The guard runs on the Python the Loomatic bootstrap recorded (~/.local/lib/loomatic/python3), never a
  * python3 on PATH that may be too old.
  * Fail closed inside a lane (principle 6): a command the prefilter sends to the guard is refused, with one line
@@ -72,8 +71,8 @@ export function usablePython(python: string): boolean {
 }
 
 /** Keyword prefilter: keep in step with scripts/harness_config.py and mux/lib/lane_authority.py
- * (`push` also holds `http-push`; `send-pack` pushes without a pre-push hook). */
-export const LANE_PREFILTER = /push|send-pack|merge|forge[\s\S]*task|kubectl|helm/;
+ * (`push` also holds `http-push`; `send-pack` pushes without a pre-push hook; `accept` is glab's `mr accept`). */
+export const LANE_PREFILTER = /push|send-pack|merge|accept|forge[\s\S]*task|kubectl|helm/;
 /** Background `&` candidate prefilter: skips `&&`, `2>&1`, `>&`, `<&`, `&>`, `|&`, `;&` without spawning python3. */
 export const BG_AMPERSAND_PREFILTER = /(^|[^&><|;])&([^&>]|$)/;
 
@@ -90,9 +89,14 @@ export interface LaneRefusalOptions {
 	timeoutMs?: number;
 }
 
-/** Inside a delegated lane: LOOMATIC_LANE set. */
+/** Inside a delegated lane, as the guard (lane_auth/lanes.py in_lane) counts one: LOOMATIC_LANE set, the lane's
+ * shims named (LOOMATIC_LANE_SHIMS: an unnamed lane, or one whose LOOMATIC_LANE was unset), or a variable of a lane
+ * started before the rename (DOTFILES_LANE, DOTFILES_LANE_*). Such a lane holds no capability and fails closed; it
+ * is never a coordinator (system review carbon-b F13). */
 export function inLane(env: NodeJS.ProcessEnv): boolean {
-	return Boolean(env.LOOMATIC_LANE);
+	if (env.LOOMATIC_LANE || env.LOOMATIC_LANE_SHIMS) return true;
+	return Object.entries(env).some(([key, value]) =>
+		Boolean(value) && (key === "DOTFILES_LANE" || key.startsWith("DOTFILES_LANE_")));
 }
 
 /** The guard's `pi` reply exactly as lane_auth/cli.py prints it: an object holding `block` (a boolean) and `reason`

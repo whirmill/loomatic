@@ -36,8 +36,9 @@ if [ -z "$_lane_real" ]; then
   echo "$_lane_name: command not found (the lane shim found no real $_lane_name on PATH)" >&2
   exit 127
 fi
-# The one Python the guard runs on, chosen once: the lane's (LOOMATIC_LANE_PYTHON: the lane engine's own), else
-# the one the Loomatic bootstrap recorded, never a python3 on PATH that may be too old. The git fast path below takes
+# The one Python the guard runs on, chosen once: the lane's (LOOMATIC_LANE_PYTHON, honored below only when it is
+# the recorded interpreter itself), else the one the Loomatic bootstrap recorded, never a python3 on PATH that may be
+# too old. The git fast path below takes
 # the lane hook's command only with this same interpreter, as the guard takes it only with its own
 # (lane_hook_commands): a hook on another interpreter is never the guard (security review of PR #160, B1).
 _lane_python=${LOOMATIC_LANE_PYTHON:-$HOME/.local/lib/loomatic/python3}
@@ -132,6 +133,13 @@ fi
 # sitecustomize or usercustomize runs first.
 if [ ! -f "$_lane_python" ] || [ ! -x "$_lane_python" ]; then
   printf '%s\n' "$_lane_name: lane guard: no Python 3.11+ at $_lane_python: rerun the Loomatic bootstrap with Python 3.11+" >&2
+  exit 2
+fi
+# LOOMATIC_LANE_PYTHON counts only when it is the very interpreter the bootstrap recorded (the same file, through
+# any link): the lane's environment is the lane's to change, so a wrapper named there would run the real program
+# without the guard (system review carbon-b F1). Anything else refuses (exit 2), never falls back to running it.
+if [ -n "${LOOMATIC_LANE_PYTHON-}" ] && ! [ "$_lane_python" -ef "$HOME/.local/lib/loomatic/python3" ]; then
+  printf '%s\n' "$_lane_name: lane guard: LOOMATIC_LANE_PYTHON ($_lane_python) is not the interpreter the Loomatic bootstrap recorded at $HOME/.local/lib/loomatic/python3, so the guard does not run on it (fail closed): start the lane again" >&2
   exit 2
 fi
 # direnv: `exec` runs the guard's direnv-child in the environment the .envrc built, which puts this directory

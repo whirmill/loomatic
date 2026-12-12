@@ -47,7 +47,11 @@ AGY_PASS = '{"decision":"ask"}'
 # a backgrounding `&` candidate (filtering out `&&`, `2>&1`, `>&`, `<&`, `&>`, `|&`, `;&`
 # with `grep -qE`). Accepted gaps are documented in mux/lib/lane_authority.py. `git send-pack` pushes without a
 # pre-push hook: named on its own (`*push*` already holds `http-push`; a pattern for it would never match).
-LANE_PREFILTER_CASE = "*push*|*send-pack*|*merge*|*forge*task*|*kubectl*|*helm*"
+# `accept`: glab's `mr accept`, a merge the guard refuses (system review fable-b #13).
+LANE_PREFILTER_CASE = "*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*"
+# The keywords as every sync before `accept` wrote them, frozen: never edit (before_accept, the frozen
+# pre_fail_closed_guard_command).
+FORMER_LANE_PREFILTER_CASE = "*push*|*send-pack*|*merge*|*forge*task*|*kubectl*|*helm*"
 LANE_BG_PREFILTER_ERE = r"(^|[^&><|;])&([^&>]|$)"
 # The one lane marker every managed hook command tests (shell): non-empty inside a lane (LOOMATIC_LANE).
 LANE_SET = "${LOOMATIC_LANE:-}"
@@ -95,8 +99,8 @@ def legacy_hook_python_missing(home: Path) -> str:
 
 def dual_lane_command(command: str) -> str:
     """`command` (a managed hook command) as a sync during the lane's rename wrote it: its lane marker on either
-    name (DUAL_LANE_SET, which DUAL_LANE_SCOPE holds too)."""
-    return command.replace(LANE_SET, DUAL_LANE_SET)
+    name (DUAL_LANE_SET, which DUAL_LANE_SCOPE holds too), its keywords before `accept` (before_accept)."""
+    return before_accept(command).replace(LANE_SET, DUAL_LANE_SET)
 
 
 def former_lane_command(command: str) -> str:
@@ -115,23 +119,30 @@ def legacy_hook_command(home: Path, command: str) -> str:
             .replace(str(home / HOOK_PYTHON), str(home / FORMER_HOOK_PYTHON)))
 
 
+def before_accept(command: str) -> str:
+    """`command` (a managed hook command) as a sync before the keyword prefilter knew `accept` (system review
+    fable-b #13) wrote it: its tier-1 keywords FORMER_LANE_PREFILTER_CASE's. Every earlier form holds these."""
+    return command.replace(_lane_keywords(LANE_PREFILTER_CASE), _lane_keywords(FORMER_LANE_PREFILTER_CASE))
+
+
 def earlier_forms(home: Path) -> tuple[Callable[[str], str], ...]:
-    """How each earlier sync wrote a managed hook command of this home, newest first: during the lane's rename
+    """How each earlier sync wrote a managed hook command of this home: during the lane's rename
     (dual_lane_command), then, from that form, before the lane guard failed closed (before_fail_closed), before the
-    lane's rename (former_lane_command: HOOK_PYTHON, DOTFILES_LANE alone) and before HOOK_PYTHON moved
-    (legacy_hook_command)."""
+    lane's rename (former_lane_command: HOOK_PYTHON, DOTFILES_LANE alone), after the rename but before the prefilter
+    knew `accept` (before_accept: the newest of them, listed here so the others keep their places) and before
+    HOOK_PYTHON moved (legacy_hook_command, the oldest, last). Sync drops every one, whatever the order."""
     before = before_fail_closed(home)
 
     def dual_before(command: str) -> str:
         return dual_lane_command(before(command))
     return (dual_lane_command, dual_before, lambda command: former_lane_command(dual_before(command)),
-            lambda command: legacy_hook_command(home, dual_before(command)))
+            before_accept, lambda command: legacy_hook_command(home, dual_before(command)))
 
 
 def legacy_hooks(home: Path, managed: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     """`managed` (event -> matcher group) as each earlier sync wrote it (earlier_forms): event -> those groups,
-    newest first, each once and never the current group; an event whose commands never changed (Engram's, which
-    test no lane marker, before the rename) has only the forms that differ. Sync drops the groups running one
+    in earlier_forms order, each once and never the current group; an event whose commands never changed
+    (Engram's, which test no lane marker, before the rename) has only the forms that differ. Sync drops the groups running one
     (drop_legacy_hooks), so an upgrade from any of them leaves one managed group per event."""
     legacy: dict[str, list[dict[str, Any]]] = {}
     for event, group in managed.items():
@@ -415,7 +426,7 @@ def pre_fail_closed_guard_command(home: Path, harness: str) -> str:
     missing = f"[ -n \"{LANE_SET}\" ] || exit 0; {hook_python_refusal(home)}"
     run = f"{hook_python_check(home, missing)}; printf '%s' \"$p\" | '{python}' '{target}' {harness}"
     return (f"[ -f '{target}' ] || exit 0; "
-            f"{LANE_SCOPE} {_lane_keywords(LANE_PREFILTER_CASE)}|L:*\\\\u0026*) {run};; "
+            f"{LANE_SCOPE} {_lane_keywords(FORMER_LANE_PREFILTER_CASE)}|L:*\\\\u0026*) {run};; "
             f"*\\&*) printf '%s\\n' \"$p\" | grep -qE '{LANE_BG_PREFILTER_ERE}' || exit 0; {run};; esac")
 
 

@@ -10,9 +10,10 @@ ${XDG_STATE_HOME:-~/.local/state}/herdr-lane; the ones whose pane_id is HERDR_PA
 REX_BLOCK, else the lane's own by name), as lane start wrote it or `lane allow
 <lane> +CAP|-CAP` changed it; LOOMATIC_LANE_ALLOW only without such a record:
 
-  merge            gh pr merge, glab mr merge, gh api PUT .../pulls/N/merge, and git push
-                   to the owning remote's default branch (<owning>/HEAD, else
-                   forge.toml `default_branch`, else main)
+  merge            gh pr merge, glab mr merge, gh api PUT .../pulls/N/merge, a GraphQL merge
+                   through gh api or glab api, and git push to the owning remote's
+                   default branch (<owning>/HEAD, else forge.toml `default_branch`,
+                   else main; forge.toml as origin's default branch holds it)
   forge-ready      forge-task ready (forge_task.py ready)
   forge-finish     forge-task finish (forge_task.py finish)
   push-mirror      git push to a remote other than the owning one (.agents/forge.toml
@@ -151,7 +152,7 @@ Two-tier prefilter (keywords and the backgrounding `&`): the Claude Code, Codex,
 Antigravity (`scripts/harness_config.py`) and Pi (`lane-authority.ts`) hooks apply a
 two-tier prefilter before spawning `python3` for this guard:
   1. Inside a lane only, a literal keyword fast path
-     (`*push*|*send-pack*|*merge*|*forge*task*|*kubectl*|*helm*`, plus JSON-escaped
+     (`*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*`, plus JSON-escaped
      `*\\\\u0026*` in the Claude Code and Codex hooks) spawns `python3` directly.
   2. In a lane and a coordinator alike, when the payload contains `&` (`*\\&*`, or `\\u0026` in
      Antigravity's Go `encoding/json` payloads, decoded with `sed` along with `\\u003c`/`\\u003e`
@@ -260,14 +261,15 @@ try:
         _flow, _flow_blank, _flow_contexts, _quoted, _scalar, read_kubeconfigs,
     )
     from lane_auth.forges import (  # noqa: E402
-        GH_COMMANDS, GH_MERGE_ENDPOINT, GH_VALUED_LONG, GH_VALUED_SHORT, GLAB_API_BOOLEAN, GLAB_API_VALUED,
-        GLAB_BOOLEAN_FLAGS, GLAB_COMMANDS, GLAB_PLACEHOLDER, gh_method, gh_words, glab_api_merge, glab_merge_endpoint,
-        glab_words, parse_gh_aliases, parse_glab_aliases,
+        GH_COMMANDS, GH_VALUED_LONG, GH_VALUED_SHORT, GLAB_API_BOOLEAN, GLAB_API_VALUED, GLAB_BOOLEAN_FLAGS,
+        GLAB_COMMANDS, GLAB_PLACEHOLDER, GRAPHQL_MERGES, api_fields, gh_api_merge, gh_merge_endpoint, gh_method,
+        gh_words, glab_api_graphql_merge, glab_api_merge, glab_merge_endpoint, glab_words, graphql_merge,
+        parse_gh_aliases, parse_glab_aliases,
     )
     from lane_auth.lanes import (  # noqa: E402
         FORMER_LANE_VAR, LANE_VAR, MUX_ENV_PREFIXES, MUX_ROUTE_KEY, MUX_TIMEOUT, REX_APP_BIN, UNNAMED_LANE,
-        env_allow, exec_lane, former_lane, in_lane, lane_allows, lane_name, lane_python, lane_records, pane_argv,
-        pane_root, process_ancestors, recorded_allow,
+        env_allow, exec_lane, former_lane, in_lane, lane_allows, lane_name, lane_python, lane_records,
+        lane_start_env, pane_argv, pane_root, process_ancestors, recorded_allow,
     )
     from lane_auth.exec_env import (  # noqa: E402
         GUARD_FILE, GUARD_FLAGS, exec_guard_problem, git_config_count, git_config_key, lane_exec_env, lane_exec_setup,
