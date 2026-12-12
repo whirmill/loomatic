@@ -336,10 +336,10 @@ class LazyImportTests(unittest.TestCase):
 
 
 class NeutralEnvNameTests(unittest.TestCase):
-    """Every lane setting is LANE_<X>; the call bound is one setting under three names. The Herdr engine side
+    """Every lane setting is LANE_<X>; the call bound is one setting under two names. The Herdr engine side
     (scripts/test_lane_rex.py has Rex's)."""
 
-    CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S", "HERDR_CALL_S")
+    CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S")
 
     def only(self, values: dict[str, str], *names: str):
         """os.environ without `names` (and the call-bound names), plus `values`, until the test ends."""
@@ -363,20 +363,18 @@ class NeutralEnvNameTests(unittest.TestCase):
                     os.environ.pop(f"LANE_{suffix}", None)
                     self.assertEqual(getattr(lane_module("config", **env), attribute), float(value))
 
-    def test_the_call_bound_is_one_setting_under_three_names(self) -> None:
+    def test_the_call_bound_is_one_setting_under_two_names(self) -> None:
         for name in self.CALL_NAMES:
             with self.subTest(alone=name), unittest.mock.patch.dict(os.environ):
                 for other in self.CALL_NAMES:
                     os.environ.pop(other, None)
-                self.assertEqual(lane_module("config", **{name: "3"}).HERDR_CALL_S, 3.0)
-        # The first set wins: LANE_CALL_S, MUX_CALL_S, then HERDR_CALL_S.
-        for env, value in (({"LANE_CALL_S": "1", "MUX_CALL_S": "2", "HERDR_CALL_S": "4"}, 1),
-                           ({"MUX_CALL_S": "2", "HERDR_CALL_S": "4"}, 2),
-                           ({"HERDR_CALL_S": "4"}, 4), ({}, 60)):
+                self.assertEqual(lane_module("config", **{name: "3"}).CALL_S, 3.0)
+        # The first set wins: LANE_CALL_S, then MUX_CALL_S.
+        for env, value in (({"LANE_CALL_S": "1", "MUX_CALL_S": "2"}, 1), ({"MUX_CALL_S": "2"}, 2), ({}, 60)):
             with self.subTest(env=env), unittest.mock.patch.dict(os.environ):
                 for other in self.CALL_NAMES:
                     os.environ.pop(other, None)
-                self.assertEqual(lane_module("config", **env).HERDR_CALL_S, float(value))
+                self.assertEqual(lane_module("config", **env).CALL_S, float(value))
 
     def test_runtime_readers_take_the_neutral_name_first(self) -> None:
         processes, autoprune, state, ledger = (lane_module("processes"), lane_module("autoprune"),
@@ -410,8 +408,7 @@ class NeutralEnvNameTests(unittest.TestCase):
         (slow / "herdr").write_text("#!/bin/sh\nexec sleep 20\n")
         (slow / "herdr").chmod(0o755)
         self.only({"PATH": f"{slow}{os.pathsep}{os.environ['PATH']}"})
-        for env in ({"LANE_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5"},
-                    {"HERDR_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5", "HERDR_CALL_S": "60"}):
+        for env in ({"LANE_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5"}, {"LANE_CALL_S": "0.5", "MUX_CALL_S": "60"}):
             with self.subTest(env=env):
                 api = lane_module("api", **env)
                 started = time.monotonic()

@@ -376,9 +376,9 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(began.returncode, 0, began.stderr)
         self.assertIn("started api: tab", began.stdout)
 
-    def test_the_neutral_knob_wins_over_its_herdr_alias(self) -> None:
-        """Issue #141: herdr-service called directly reads MUX_SERVICE_* first, then HERDR_SERVICE_*, as on Rex."""
-        self.env.update({"MUX_SERVICE_STOP_S": "3", "HERDR_SERVICE_STOP_S": "7", "HERDR_SERVICE_FAST_S": "9"})
+    def test_herdr_service_reads_the_neutral_knobs(self) -> None:
+        """Issue #141, #74: herdr-service called directly reads MUX_SERVICE_*, its one name, as on Rex."""
+        self.env.update({"MUX_SERVICE_STOP_S": "3", "MUX_SERVICE_FAST_S": "9"})
         service = self.load_service()
         self.assertEqual((service.CORE.knob("STOP_S"), service.CORE.knob("FAST_S")), (3.0, 9.0))
 
@@ -1219,7 +1219,7 @@ echo "remote ran: $last"
 
     def test_mux_service_runs_herdr_service_on_the_herdr_backend(self) -> None:
         """Issue #141 (parity with test_mux_rex_service's launcher test): mux-service with MUX_BACKEND=herdr execs
-        herdr-service, mapping MUX_SERVICE_* onto HERDR_SERVICE_*."""
+        herdr-service with the environment unchanged (#74: no name mapping)."""
         bin_dir = Path(self.tmp.name) / "bin"
         (bin_dir / "herdr-service").symlink_to(TOOL)
         launcher = TOOL.resolve().parents[2] / "mux/bin/mux-service"

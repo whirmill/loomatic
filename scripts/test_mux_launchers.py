@@ -24,7 +24,7 @@ FAKE_HERDR = """#!/bin/sh
 # Prints its name, arguments and the Herdr env it received, reads stdin, exits with FAKE_STATUS.
 echo "tool=$(basename "$0")"
 for a in "$@"; do echo "arg=$a"; done
-env | grep -E '^HERDR_(LANE|HEAVY|SERVICE|JOB|CALL)_' | sort | sed 's/^/env=/'
+env | grep -E '^(HERDR|MUX)_(LANE|HEAVY|SERVICE|JOB|CALL)_' | sort | sed 's/^/env=/'
 if [ -n "${FAKE_STDIN:-}" ]; then echo "stdin=$(cat)"; fi
 exit "${FAKE_STATUS:-0}"
 """
@@ -275,18 +275,15 @@ class MuxLaunchersTest(unittest.TestCase):
         done = self.run_tool("mux-service", "send", stdin="brief text", FAKE_STDIN="1", MUX_BACKEND="herdr")
         self.assertIn("stdin=brief text", done.stdout.splitlines())
 
-    def test_neutral_env_names_map_onto_herdr(self) -> None:
+    def test_neutral_env_names_reach_herdr_unchanged(self) -> None:
         done = self.run_tool("mux-service", "status", MUX_SERVICE_MACHINE="box2",
                              MUX_CALL_S="4", LANE_="ignored", MUX_JOB_STOP_S="2",
                              MUX_BACKEND="herdr")
         self.assertEqual(done.returncode, 0, done.stderr)
         env = sorted(line for line in done.stdout.splitlines() if line.startswith("env="))
-        self.assertEqual(env, ["env=HERDR_CALL_S=4", "env=HERDR_JOB_STOP_S=2",
-                               "env=HERDR_SERVICE_MACHINE=box2"])
+        self.assertEqual(env, ["env=MUX_CALL_S=4", "env=MUX_JOB_STOP_S=2",
+                               "env=MUX_SERVICE_MACHINE=box2"])
         self.assertEqual(done.stderr, "")
-        done = self.run_tool("mux-service", "status", MUX_JOB_STOP_S="3", HERDR_JOB_STOP_S="2", MUX_BACKEND="herdr")
-        self.assertIn("env=HERDR_JOB_STOP_S=3", done.stdout.splitlines())
-        self.assertEqual(done.stderr, "mux-service: MUX_JOB_STOP_S=3 overrides HERDR_JOB_STOP_S=2\n")
 
     def test_herdr_tool_next_to_the_launcher_wins_over_path(self) -> None:
         installed = self.tmp / "installed"
@@ -339,7 +336,7 @@ class MuxLaunchersTest(unittest.TestCase):
             done = self.run_tool("mux-job", "status", "--json", MUX_JOB_POLL_S="0.5", **env)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(done.stdout.splitlines(), ["tool=herdr-job", "arg=status", "arg=--json",
-                                                        "env=HERDR_JOB_POLL_S=0.5"], env)
+                                                        "env=MUX_JOB_POLL_S=0.5"], env)
         done = self.run_tool("mux-job", "--help", MUX_BACKEND="rex")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("usage: mux-job", done.stdout)

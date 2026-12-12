@@ -935,9 +935,9 @@ class HerdrJobTest(unittest.TestCase):
         self.wait_for(lambda: len(self.notices()) >= 2, what="both end notifications")
         self.assertEqual(sorted(title for title, _, _ in self.notices()), ["Job loud done", "Job quiet done"])
 
-    def test_the_neutral_knob_wins_over_its_herdr_alias(self) -> None:
-        with mock.patch.dict(os.environ, {"MUX_JOB_STOP_S": "3", "HERDR_JOB_STOP_S": "7", "HERDR_JOB_POLL_S": "9",
-                                          "MUX_JOB_HERDR": "/neutral/herdr", "HERDR_JOB_HERDR": "/alias/herdr"}):
+    def test_herdr_job_reads_the_neutral_knobs(self) -> None:
+        with mock.patch.dict(os.environ, {"MUX_JOB_STOP_S": "3", "MUX_JOB_POLL_S": "9",
+                                          "MUX_JOB_HERDR": "/neutral/herdr"}):
             backend = job.Herdr()
             self.assertEqual((backend.knob("STOP_S"), backend.knob("POLL_S")), (3.0, 9.0))
             self.assertEqual(job.herdr_bin(), "/neutral/herdr")
@@ -1000,7 +1000,7 @@ class HerdrJobTest(unittest.TestCase):
 
         expired("old")
         self.assertEqual(self.cli("prune", "--dry-run").stdout.split(";")[0], "old: failed, ended 9.0 d ago (expired)")
-        for env in ({"HERDR_JOB_AUTO_PRUNE": "0"}, {"MUX_JOB_AUTO_PRUNE": "0"}):
+        for env in ({"MUX_JOB_AUTO_PRUNE": "0"},):
             with self.subTest(env=env):
                 self.cli("clean", "nope", **env)  # a named clean (a bare one would take the failed job itself)
                 self.assertEqual(self.names(), ["old"])
@@ -1014,9 +1014,9 @@ class HerdrJobTest(unittest.TestCase):
         direct = self.cli("run", "tool", "--", "true", program=TOOL)
         self.assertEqual(direct.returncode, 0, direct.stderr)
         self.assertIn("RESULT: done", self.cli("wait", "tool", "--foreground", program=TOOL).stdout)
-        # mux-job in a Herdr pane execs herdr-job (found on PATH), mapping MUX_JOB_* onto HERDR_JOB_*.
+        # mux-job in a Herdr pane execs herdr-job (found on PATH), with the environment unchanged.
         in_lane = self.cli("run", "lint", "--", "true", program=LAUNCHER, LOOMATIC_LANE="lane-x",
-                           LOOMATIC_LANE_ALLOW="", MUX_BACKEND="", HERDR_JOB_POLL_S="", MUX_JOB_POLL_S="0.05")
+                           LOOMATIC_LANE_ALLOW="", MUX_BACKEND="", MUX_JOB_POLL_S="0.05")
         self.assertEqual(in_lane.returncode, 0, in_lane.stderr)
         self.assertIn("in tab job-lint", in_lane.stdout)
         self.assertIn("RESULT: done", self.cli("wait", "lint", "--foreground", program=LAUNCHER,
