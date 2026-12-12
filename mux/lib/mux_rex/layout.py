@@ -224,24 +224,79 @@ def realize(rex: Rex, target: Node, current: Node | None) -> None:
         raise
 
 
-def apply(rex: Rex, template: str, main: str) -> str:
-    windows = rex.view()
-    window = find_window(windows, main)
-    others = [block for block in leaves(window.root) if block != main]
-    if template == "offload":
-        if not others:
-            return "nothing to offload"
-        unzoom(rex, window)
+class RexLayout:
+    """The Rex adapter of mux_layout_plan's commands (LayoutBackend): a tab is a Window of one session view, and
+    the calls after a view act on that view (one `session.view` per command, as before the core held them)."""
+
+    scope = "session"
+
+    def __init__(self, rex: Rex) -> None:
+        self.rex = rex
+        self.windows: list[Window] = []
+        self.tabs: dict[str, Window] = {}
+        self.home: Window | None = None
+
+    def fail(self, message: str) -> Exception:
+        return LayoutError(message)
+
+    def tab_of(self, main: str) -> Window:
+        self.windows = self.rex.view()
+        return find_window(self.windows, main)
+
+    def tab_leaves(self, tab: Window) -> list[str]:
+        return leaves(tab.root)
+
+    def area(self, tab: Window, main: str) -> Area:
+        return area_of(self.rex, tab, main)
+
+    def arrange(self, tab: Window, main: str, target: Node) -> None:
+        unzoom(self.rex, tab)
+        realize(self.rex, target, tab.root)
+        if tab.focused in [block for block in leaves(tab.root) if block != main]:
+            # Detaching the focused pane moved focus to another one: give it back.
+            self.rex.call("session.focus_block", block_id=tab.focused)
+
+    def offload(self, tab: Window, others: list[str]) -> None:
+        unzoom(self.rex, tab)
         for block in others:
-            offload(rex, block, tab_label(rex, window.blocks.get(block, {}), block))
-        return f"moved {len(others)} pane(s) to their own tabs"
-    area = area_of(rex, window, main)
-    unzoom(rex, window)
-    realize(rex, plan(template, main, others, area), window.root)
-    if window.focused in others:
-        # Detaching the focused pane moved focus to another one: give it back.
-        rex.call("session.focus_block", block_id=window.focused)
-    return f"{template}: {len(others) + 1} pane(s)"
+            offload(self.rex, block, tab_label(self.rex, tab.blocks.get(block, {}), block))
+
+    def other_tabs(self, main: str) -> dict[str, str]:
+        self.windows = self.rex.view()
+        self.tabs = {window.window_id: window for window in other_windows(self.windows, main)}
+        return {wid: window.label for wid, window in self.tabs.items()}
+
+    def tab_panes(self, tab_id: str) -> list[str]:
+        return leaves(self.tabs[tab_id].root)
+
+    def bring(self, main: str, incoming: list[str]) -> None:
+        bring(self.rex, self.windows, main, incoming)
+
+    def gather_destination(self, source: str, target: str) -> str:
+        self.windows = self.rex.view()
+        home = self.home = find_window(self.windows, source)
+        try:
+            mate = resolve("", target, {block: home.blocks.get(block, {}).get("label", "")
+                                        for block in leaves(home.root)})
+        except LayoutError:
+            mate = None
+        if mate is not None:
+            raise LayoutError(f"gather: {mate} is already in this tab")
+        labels = {block: window.blocks.get(block, {}).get("label", "")
+                  for window in other_windows(self.windows, source) for block in leaves(window.root)}
+        return resolve("a pane of another tab of this session", target, labels)
+
+    def source_panes(self, source: str) -> list[str]:
+        assert self.home is not None  # gather_destination read it
+        return leaves(self.home.root)
+
+    def focus(self, pane: str) -> None:
+        self.rex.call("session.focus_block", block_id=pane)
+
+
+def apply(rex: Rex, template: str, main: str) -> str:
+    """A template around main, or offload (mux_layout_plan.apply)."""
+    return mux_layout_plan.apply(RexLayout(rex), template, main)
 
 
 def offload(rex: Rex, block: str, label: str) -> None:
@@ -308,34 +363,14 @@ def bring(rex: Rex, windows: list[Window], main: str, incoming: list[str]) -> No
 
 
 def collect(rex: Rex, main: str, targets: list[str]) -> str:
-    """Move every pane of the named tabs beside main, main-left."""
-    windows = rex.view()
-    tabs = {window.window_id: window for window in other_windows(windows, main)}
-    labels = {wid: window.label for wid, window in tabs.items()}
-    chosen = list(dict.fromkeys(resolve("another tab of this session", target, labels) for target in targets))
-    incoming = [block for wid in chosen for block in leaves(tabs[wid].root)]
-    bring(rex, windows, main, incoming)
-    return f"collected {len(incoming)} pane(s) from {len(chosen)} tab(s) beside {main}"
+    """Move every pane of the named tabs beside main, main-left (mux_layout_plan.collect)."""
+    return mux_layout_plan.collect(RexLayout(rex), main, targets)
 
 
 def gather(rex: Rex, source: str, target: str) -> str:
-    """Move every pane of source's tab beside the destination pane, main-left, and focus it."""
-    windows = rex.view()
-    home = find_window(windows, source)
-    try:
-        mate = resolve("", target, {block: home.blocks.get(block, {}).get("label", "") for block in leaves(home.root)})
-    except LayoutError:
-        mate = None
-    if mate is not None:
-        raise LayoutError(f"gather: {mate} is already in this tab")
-    labels = {block: window.blocks.get(block, {}).get("label", "")
-              for window in other_windows(windows, source) for block in leaves(window.root)}
-    destination = resolve("a pane of another tab of this session", target, labels)
-    incoming = leaves(home.root)
-    bring(rex, windows, destination, incoming)
-    # The emptied source tab is gone, so follow the panes to their new tab: focus the destination.
-    rex.call("session.focus_block", block_id=destination)
-    return f"gathered {len(incoming)} pane(s) beside {destination}"
+    """Move every pane of source's tab beside the destination pane, main-left, and focus it
+    (mux_layout_plan.gather)."""
+    return mux_layout_plan.gather(RexLayout(rex), source, target)
 
 
 def menu_items() -> list[dict[str, str]]:
@@ -397,11 +432,7 @@ def open_preset(rex: Rex, preset: Preset, main: str) -> str:
 
 
 def run(rex: Rex, command: str, main: str, targets: list[str]) -> str:
-    if command == "collect":
-        return collect(rex, main, targets)
-    if command == "gather":
-        return gather(rex, main, targets[0])
-    return apply(rex, command, main)
+    return mux_layout_plan.run(RexLayout(rex), command, main, targets)
 
 
 def parse(argv: list[str]) -> tuple[str, list[str], bool]:
