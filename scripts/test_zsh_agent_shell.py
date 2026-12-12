@@ -44,6 +44,10 @@ SCRUB_ENV = (
     "ZSH_PROJECT_NODE_BIN",
     "NVM_BIN",
     "NVM_INC",
+    "NVM_NO_USE",
+    "NVM_AUTO_USE",
+    "NVM_LAZY_LOAD",
+    "NVM_AUTO_USE_ACTIVE",
     "XDG_CACHE_HOME",
     "FPATH",
 )
@@ -53,6 +57,9 @@ ENV_ZSH_FUNCTIONS_REQUIRED = (
     "append_path",
     "prepend_fpath",
     "find_up_file",
+    "zsh_nvm_resolve_bin",
+    "zsh_nvm_apply_bin",
+    "zsh_nvm_default_node",
     "zsh_project_node_select",
     "zsh_project_node",
     "zsh_project_node_hook",
@@ -448,9 +455,27 @@ class ZshAgentShellTests(unittest.TestCase):
             self.assertEqual(lines[1], f"n2:{home}/.nvm/versions/node/v22.3.0/bin/node")
             self.assertEqual(lines[2:].count(str(space_dir)), 1, lines[2:])
 
-            # Caller keeps bash-compat options after chpwd runs zsh_project_node (emulate -L zsh is local).
+            # Caller keeps bash-compat options after chpwd enters AND leaves a project (emulate -L zsh is local),
+            # and leaving strips the project nvm Node in both plain and marked non-TTY shells.
             after_cd = run_zsh(["-lc", f'cd "$HOME/nvmrc-project"; {PROBE}'], marked)
             self.assert_bash_compat(after_cd, "marked after cd into project")
+
+            leave_cmd = (
+                'cd "$HOME/nvmrc-project"; print -r -- "in:${commands[node]:-none}"; '
+                'cd "$HOME"; print -r -- "out:${commands[node]:-none}:${NVM_BIN-unset}:${ZSH_PROJECT_NODE_BIN-unset}"'
+            )
+            leave_plain = run_zsh(["-lc", leave_cmd], env)
+            leave_agent = run_zsh(["-lc", leave_cmd], marked)
+            self.assertEqual(leave_plain.returncode, 0, leave_plain.stderr)
+            self.assertEqual(leave_agent.returncode, 0, leave_agent.stderr)
+            self.assertEqual(leave_agent.stdout, leave_plain.stdout)
+            leave_lines = leave_agent.stdout.splitlines()
+            self.assertEqual(leave_lines[0], f"in:{home}/.nvm/versions/node/v24.1.0/bin/node")
+            self.assertNotIn("/.nvm/", leave_lines[1], leave_lines)
+            self.assertTrue(leave_lines[1].endswith(":unset:unset"), leave_lines)
+
+            after_leave = run_zsh(["-lc", f'cd "$HOME/nvmrc-project"; cd "$HOME"; {PROBE}'], marked)
+            self.assert_bash_compat(after_leave, "marked after cd out of project")
 
     def test_env_zsh_functions_have_emulate_l_zsh_and_zprofile_drops_orbstack(self) -> None:
         text = (ROOT / "zsh/.config/zsh/env.zsh").read_text(encoding="utf-8")
@@ -470,6 +495,10 @@ class ZshAgentShellTests(unittest.TestCase):
             with self.subTest(function=name):
                 self.assertIn(name, found, f"function {name} not found in env.zsh")
                 self.assertEqual(found[name], "emulate -L zsh", f"{name} must start with emulate -L zsh")
+        for name, first_body in sorted(found.items()):
+            if name.startswith(("zsh_", "_zsh_")):
+                with self.subTest(zsh_function=name):
+                    self.assertEqual(first_body, "emulate -L zsh", f"{name} must start with emulate -L zsh")
 
         zprofile = (ROOT / "zsh/.zprofile").read_text(encoding="utf-8")
         self.assertNotIn("orbstack", zprofile.lower())
