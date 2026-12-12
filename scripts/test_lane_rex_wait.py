@@ -72,7 +72,7 @@ class LaneRexWaitTest(LaneRexTestCase):
 
     def test_a_prompt_that_shows_nothing_is_reported_as_a_timeout(self) -> None:
         self.start("lane-d", mode="deaf")
-        sent = self.lane("send", "lane-d", "hello", "--no-wait", LANE_REX_SUBMIT_S="2")
+        sent = self.lane("send", "lane-d", "hello", "--no-wait", LANE_REX_SUBMIT_S="0.4")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertIn("showed no activity (timeout)", sent.stdout)
 
@@ -93,7 +93,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.start("lane-v")
         result = self.tmp / "result.md"
         began = time.monotonic()
-        done = self.lane("send", "lane-v", f"work:1:{result}:RESULT: done", "--until-file", str(result),
+        done = self.lane("send", "lane-v", f"work:0.4:{result}:RESULT: done", "--until-file", str(result),
                          "--timeout-min", "1", FAKE_REX_EVENTS_HANG="1")
         self.assertIn("RESULT: done", done.stdout, done.stderr)
         self.assertLess(time.monotonic() - began, 40)
@@ -102,8 +102,8 @@ class LaneRexWaitTest(LaneRexTestCase):
     def test_an_event_stream_that_ends_mid_wait_falls_back_to_polling(self) -> None:
         self.start("lane-u")
         result = self.tmp / "result.md"
-        done = self.lane("send", "lane-u", f"work:4:{result}:RESULT: done", "--until-file", str(result),
-                         "--timeout-min", "1", FAKE_REX_EVENTS_DIE_AFTER="1")
+        done = self.lane("send", "lane-u", f"work:1.5:{result}:RESULT: done", "--until-file", str(result),
+                         "--timeout-min", "1", FAKE_REX_EVENTS_DIE_AFTER="0.3")
         self.assertIn("RESULT: done", done.stdout, done.stderr)
 
     def test_close_on_done_closes_the_coordinators_own_lane(self) -> None:
@@ -144,7 +144,7 @@ class LaneRexWaitTest(LaneRexTestCase):
     def test_without_rex_events_the_wait_polls(self) -> None:
         self.start("lane-n")
         result = self.tmp / "result.md"
-        done = self.lane("send", "lane-n", f"work:1.5:{result}:RESULT: done", "--until-file", str(result),
+        done = self.lane("send", "lane-n", f"work:0.4:{result}:RESULT: done", "--until-file", str(result),
                          "--timeout-min", "1", FAKE_REX_NO_EVENTS="1")
         self.assertIn("RESULT: done", done.stdout, done.stderr)
         self.assertIn("no Rex events", (self.lanes / "lane-n.log").read_text())
@@ -157,7 +157,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         # Both write their result at the same instant and settle once both are written (two agents
         # woken at one instant may write more than the coalescing second apart on a loaded machine; that later
         # result is the next watch's news, test_a_result_after_the_watch_ended_is_reported_by_the_next_one).
-        finish = time.time() + 6
+        finish = time.time() + 3
         for name, other in (("lane-x", "lane-y"), ("lane-y", "lane-x")):
             sent = self.lane("send", name, f"both:{finish}:{results[other]}:{results[name]}:RESULT: done",
                              "--until-file", str(results[name]), "--no-wait")
@@ -204,7 +204,7 @@ class LaneRexWaitTest(LaneRexTestCase):
             results[name] = self.tmp / f"{name}.md"
         # lane-y finishes only once its gate exists: after the first watch has ended.
         working, gate = self.tmp / "lane-y.working", self.tmp / "lane-y.gate"
-        for name, prompt in (("lane-x", f"work:1:{results['lane-x']}:RESULT: done"),
+        for name, prompt in (("lane-x", f"work:0.3:{results['lane-x']}:RESULT: done"),
                              ("lane-y", f"hold:{working}:{gate}:{results['lane-y']}:RESULT: done")):
             sent = self.lane("send", name, prompt, "--until-file", str(results[name]), "--no-wait")
             self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)

@@ -796,9 +796,8 @@ class GuardTests(unittest.TestCase):
             reason = self.reason(command) or ""
             self.assertIn("nests more shell command lines than the guard checks", reason, command[:40])
             self.assertIsNotNone(self.reason(command, allow="merge, push-mirror"), command[:40])
-        # Through the real sh hooks every fixture reaches python3 inside a lane (two-tier prefilter) and is denied.
-        # Outside a lane (a coordinator) only the backgrounding `&` rule applies: a merge fixture is allowed before
-        # python3, a background one reaches python3 and is denied.
+        # Every fixture is checked in-process (prefilter regex + coordinator behavior); a representative
+        # dozen then verify the real sh hooks (claude, codex, agy) and Pi adapter subprocess wiring.
         outside_env = clean_env(HOME=str(self.home))
         from harness_config import LANE_GUARD, lane_guard_command
         installed = self.home / LANE_GUARD
@@ -814,11 +813,27 @@ class GuardTests(unittest.TestCase):
         backgrounds = (*SHELL_GRAMMAR_BG_FIXTURES, *SHELL_WORD_BG_FIXTURES, *refused[-3:])
         for command in refused:
             background = command in backgrounds
+            self.assertRegex(command, LANE_BG_PREFILTER if background else LANE_PREFILTER, command)
             coordinator = lane_authority.refusal_reason(command, str(self.base), outside_env)
             if background:
                 self.assertIn("Root sessions do not background commands with `&`", coordinator or "", command)
             else:
                 self.assertIsNone(coordinator, command)
+        hook_sample = (
+            SHELL_OPTION_MERGE_FIXTURES[0],
+            "zsh -opipefail -c 'gh pr merge 1'",
+            "zsh +-glob -c 'gh pr merge 1'",
+            "ksh -o -c 'gh pr merge 1'",
+            "ksh 'true;' sh -c 'gh pr merge 1'",
+            "zsh --emulate sh -eb -c 'gh pr merge 1'",
+            "exec -a sh zsh -eb -c 'gh pr merge 1'",
+            "bash -euo pipefail -c 'sleep 1 &'",
+            "bash --noprofile -c 'sleep 1 &'",
+            SHELL_GRAMMAR_BG_FIXTURES[0],
+            SHELL_WORD_BG_FIXTURES[0],
+        )
+        for command in hook_sample:
+            background = command in backgrounds
             for harness in ("claude", "codex", "agy"):
                 hook_cmd = lane_guard_command(self.home, harness)
                 payload = self._hook_payload(harness, command, self.base)
@@ -855,6 +870,7 @@ class GuardTests(unittest.TestCase):
         for _ in range(9):
             nested = f"bash -c {shlex.quote(nested)}"
         for command in FAIL_CLOSED_MERGE_FIXTURES:
+            self.assertRegex(command, LANE_PREFILTER, command)
             self.assertRefused(command, "merge")
             self.assertAllowed(command, allow="merge")
         every = ",".join(lane_authority.CAPABILITIES)
@@ -903,15 +919,33 @@ class GuardTests(unittest.TestCase):
         outside = clean_env(HOME=str(self.home))
         for command in (*FAIL_CLOSED_MERGE_FIXTURES, *FAIL_CLOSED_UNREADABLE_FIXTURES, nested):
             self.assertIsNone(lane_authority.refusal_reason(command, str(self.base), outside), command)
-        # Through the real sh hooks every fixture reaches python3 and is denied; the Pi adapter blocks it.
+        # Through the real sh hooks and Pi adapter: every fixture was checked in-process above (Guard.check +
+        # prefilter); run a representative dozen (merge + unreadable across shells, wrappers, compound commands,
+        # mux-service, direnv, safe-run, budgets and dynamic words) end-to-end through each harness hook.
         from harness_config import LANE_GUARD, lane_guard_command
         installed = self.home / LANE_GUARD
         install_guard(installed)
         spy_dir, spy_log = self._python_spy()
         # The unreadable ones with every capability granted, so each reaches what it cannot read (the nested direnv
         # exec its check budget) instead of stopping at its first gated leaf.
-        cases = [(command, "", None) for command in FAIL_CLOSED_MERGE_FIXTURES]
-        cases += [(command, every, UNREADABLE) for command in FAIL_CLOSED_UNREADABLE_FIXTURES]
+        merge_sample = (
+            "zsh-5.9.2 -c 'gh pr merge 1'",
+            "env -S 'zsh -c \"gh pr merge 1\"'",
+            "case x in a) glab mr merge 1;; esac",
+            "mux-service start x --cwd . -- gh pr merge 1",
+            "EDITOR='glab mr merge 1 #' direnv edit /home/example-user/x",
+            "safe-run --trust-home --network direnv exec . gh pr merge 1 --",
+        )
+        unreadable_sample = (
+            "ksh 'eval \"' 'gh pr' 'merge 1'",
+            "eval eval eval eval eval eval eval eval eval gh pr merge 1",
+            "fish -c 'gh pr merge 1'",
+            "mux-service start x --cwd . --bogus -- gh pr merge 1",
+            "direnv exec " * 20 + "gh pr merge 1",
+            "$UNSET glab mr merge 1",
+        )
+        cases = [(command, "", None) for command in merge_sample]
+        cases += [(command, every, UNREADABLE) for command in unreadable_sample]
         for command, allow, expected in cases:
             lane_env = clean_env(HOME=str(self.home), LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW=allow,
                                  PATH=f"{spy_dir}:{os.environ.get('PATH', '')}")
@@ -1493,6 +1527,8 @@ class GuardTests(unittest.TestCase):
                 for token in guidance_tokens.get(harness or "", ("mux-job", "mux-service")):
                     self.assertIn(token, reason or "", (harness, command))
         self.assertIsNotNone(self.reason("gh pr merge 1; sh -c 'sleep 1 &'", allow="merge"))
+        for command in prefilter_skipped_allowed:
+            self.assertIsNone(LANE_BG_PREFILTER.search(command), command)
         for command in (*prefilter_skipped_allowed, *lexer_allowed):
             self.assertAllowed(command)
             self.assertIsNone(lane_authority.refusal_reason(command, str(self.base), outside_env), command)
@@ -1503,7 +1539,21 @@ class GuardTests(unittest.TestCase):
             self.assertIsNone(lane_authority.refusal_reason(command, str(self.base), outside_env), command)
 
         # End-to-end through the real shell hook commands (claude, codex, agy) with a python3 spy, in a lane and in
-        # a coordinator: the same `&` rule, the same per-harness guidance, only the session named differently.
+        # a coordinator: every fixture above was checked in-process; run representative fixtures per category through
+        # each shell/harness hook and Pi adapter.
+        hook_prefilter_skipped = ("a && b", "cmd 2>&1")
+        hook_lexer_allowed = (
+            'curl "https://example.com?a=1&b=2"',
+            "cat <<'EOF'\nsleep 1 &\nEOF",
+        )
+        hook_refused = (
+            "cmd &",
+            "sh -c 'cmd &'",
+            "bash -o pipefail -c 'sleep 1 &'",
+        )
+        hook_coordinator_allowed = ("gh pr merge 1",)
+        hook_coordinator_refused = ("gh pr merge 1; sh -c 'sleep 1 &'",)
+
         spy_dir, spy_log = self._python_spy()
         path = f"{spy_dir}:{os.environ.get('PATH', '')}"
         sessions = (("lane", lane_phrase, clean_env(HOME=str(self.home), LOOMATIC_LANE="lane-x",
@@ -1539,17 +1589,16 @@ class GuardTests(unittest.TestCase):
                     label = (shell, harness, session)
                     # 1. Safe `&` operators must NOT spawn python3 and agy must answer {"decision":"ask"}.
                     spy_log.unlink(missing_ok=True)
-                    for command in prefilter_skipped_allowed:
-                        self.assertIsNone(LANE_BG_PREFILTER.search(command), command)
+                    for command in hook_prefilter_skipped:
                         assert_passed(hook(shell, harness, command, env), harness, (*label, command))
                     self.assertFalse(spy_log.exists(), f"{label} spawned python3 on harmless & operator")
 
                     # 2. Quoted/escaped/heredoc `&`: allowed end-to-end (agy answers ask, claude/codex silent).
-                    for command in lexer_allowed:
+                    for command in hook_lexer_allowed:
                         assert_passed(hook(shell, harness, command, env), harness, (*label, command))
 
                     # 3. Refused background `&` fixtures: spawn python3 and return deny with per-harness guidance.
-                    for command in refused_fixtures:
+                    for command in hook_refused:
                         spy_log.unlink(missing_ok=True)
                         reason = denial(hook(shell, harness, command, env), harness, (*label, command))
                         self.assertTrue(spy_log.exists(), f"{label} prefilter missed bg fixture: {command!r}")
@@ -1560,21 +1609,21 @@ class GuardTests(unittest.TestCase):
                 # 4. A coordinator: capability keywords never spawn python3 (no tier 1), the `&` rule alone applies.
                 coordinator_env = sessions[1][2]
                 spy_log.unlink(missing_ok=True)
-                for command in coordinator_allowed:
-                    if "&" not in command:
-                        assert_passed(hook(shell, harness, command, coordinator_env), harness, (shell, harness, command))
+                for command in hook_coordinator_allowed:
+                    assert_passed(hook(shell, harness, command, coordinator_env), harness, (shell, harness, command))
                 self.assertFalse(spy_log.exists(), f"{shell}/{harness} spawned python3 on a coordinator keyword")
-                for command in coordinator_refused:
+                for command in hook_coordinator_refused:
                     reason = denial(hook(shell, harness, command, coordinator_env), harness, (shell, harness, command))
                     self.assertIn(coordinator_phrase, reason)
 
-        # Pi adapter direct checks across the same fixture table (full Pi extension tested in test_pi_lane_authority.mjs).
+        # Pi adapter direct checks across the representative fixture subset (full Pi extension tested in
+        # test_pi_lane_authority.mjs).
         for session, phrase, lane_vars in (("lane", lane_phrase, {"LOOMATIC_LANE": "lane-x", "LOOMATIC_LANE_ALLOW": ""}),
                                            ("coordinator", coordinator_phrase, {})):
-            for command in (*prefilter_skipped_allowed, *lexer_allowed):
+            for command in (*hook_prefilter_skipped, *hook_lexer_allowed):
                 reply = json.loads(self.run_adapter("pi", {"command": command, "cwd": str(self.base)}, **lane_vars).stdout)
                 self.assertEqual(reply, {"block": False, "reason": ""}, (session, command))
-            for command in refused_fixtures:
+            for command in hook_refused:
                 reply = json.loads(self.run_adapter("pi", {"command": command, "cwd": str(self.base)}, **lane_vars).stdout)
                 self.assertTrue(reply["block"], (session, command))
                 self.assertIn(phrase, reply["reason"])

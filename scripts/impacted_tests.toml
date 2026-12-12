@@ -1,0 +1,111 @@
+# The path -> tests map of `check_all.py --impacted [REF]` (the pull request gate's selection, docs/orchestration.md).
+#
+# A changed path selects, besides the always-on fast core:
+# - itself, when it is a scripts/test_*.py file;
+# - the tests that import it, directly or through other modules, when it is a Python module of a [modules] root;
+# - the tests of every [paths] prefix it starts with, plus the tests whose source names its top-level directory
+#   ("mux/...") or, under scripts/, its file name ("bootstrap.py").
+# It is covered when a [paths] prefix matches it or, under scripts/, when some test imports or names it. FAIL CLOSED:
+# a path that nothing covers, or one under a `full` prefix (the gate's own infrastructure and the manifest every
+# area reads), runs the full suite, and so does a diff that cannot be read. This file is infrastructure too: a change
+# to it runs the full suite. The full suite runs on main after every merge (ci.yml main-gate), so a selection this
+# map misses is caught there; when it is, add the prefix or the tests here.
+
+# Infrastructure: the test runner, its configuration and lock, the workflows, the gate, its Python resolver and the
+# shared fixtures, the manifest (config/bootstrap.toml) and the documented profiles every area reads.
+full = [
+    "pyproject.toml",
+    "uv.lock",
+    ".github/",
+    "scripts/conftest.py",
+    "scripts/check_all.py",
+    "scripts/gate_python.py",
+    "scripts/impacted_tests.toml",
+    "config/",
+]
+
+# Always selected: the contract render and budgets, the skill sizes and frontmatter, the manifest, and the shim that
+# runs the Node tests, the source-only check_*.py gates and the bootstrap dry run.
+fast_core = [
+    "scripts/test_root_contracts.py",
+    "scripts/test_skill_sizes.py",
+    "scripts/test_skill_frontmatter.py",
+    "scripts/test_bootstrap_manifest.py",
+    "scripts/test_script_checks.py",
+]
+
+[modules]
+# The directories the tests and scripts put on sys.path: a module there is named by its file (or its top-level
+# package directory) and selects the tests that import it.
+roots = [
+    "scripts",
+    "mux/lib",
+    "herdr/lib",
+    "skills/forge-pr-workflow/scripts",
+    "colab-llm/lib",
+    "vast-llm/lib",
+    "azure-llm/lib",
+    "discord/lib",
+]
+
+[paths]
+# prefix -> test files (globs from the repository root). An empty list: covered by the fast core and the references.
+"antigravity/" = ["scripts/test_antigravity_*.py", "scripts/test_lane_authority.py",
+                  "scripts/test_lane_guard_fail_closed.py", "scripts/test_skill_selection.py"]
+"azure-llm/" = ["scripts/test_azure_llm.py", "scripts/test_vast_llm.py", "scripts/test_pi_gpu_common.py",
+                "scripts/test_pi_core_migration.py"]
+"claude/" = ["scripts/test_claude_bootstrap.py", "scripts/test_lane_authority.py", "scripts/test_lane_exec_guard.py",
+             "scripts/test_lane_guard_fail_closed.py", "scripts/test_zsh_agent_shell.py",
+             "scripts/test_skill_selection.py"]
+"codex/" = ["scripts/test_codex_*.py", "scripts/test_lane_authority.py", "scripts/test_lane_guard_fail_closed.py",
+            "scripts/test_gitignore_runtime.py", "scripts/test_skill_selection.py"]
+"colab-llm/" = ["scripts/test_colab_llm.py", "scripts/test_vast_llm.py", "scripts/test_pi_gpu_common.py",
+                "scripts/test_pi_core_migration.py"]
+"contracts/" = ["scripts/test_*_bootstrap.py", "scripts/test_bootstrap_*.py", "scripts/test_codex_*.py",
+                "scripts/test_skill_*.py", "scripts/test_orchestration.py", "scripts/test_machine_report.py",
+                "scripts/test_pi_*.py"]
+"discord/" = ["scripts/test_discord_*.py", "scripts/test_skill_selection.py"]
+"docs/" = []
+"engram/" = ["scripts/test_engram_*.py", "scripts/test_pi_engram_memory.py", "scripts/test_claude_bootstrap.py"]
+"git/" = ["scripts/test_git_*.py", "scripts/test_agent_signing.py", "scripts/test_config_precedence.py",
+          "scripts/test_gitignore_runtime.py"]
+"harlequin/" = ["scripts/test_lazydocker_harlequin_bootstrap.py"]
+"herdr/" = ["scripts/test_herdr_*.py", "scripts/test_lane_*.py", "scripts/test_mux_*.py",
+            "scripts/test_via_mac_egress.py", "scripts/test_check_herdr_runtime.py", "scripts/test_machine_list.py",
+            "scripts/test_bootstrap_mux_backend.py"]
+"llm-catalog/" = ["scripts/test_vast_*.py", "scripts/test_colab_llm.py", "scripts/test_azure_llm.py",
+                  "scripts/test_pi_gpu_common.py", "scripts/test_pi_core_migration.py"]
+"mux/" = ["scripts/test_mux_*.py", "scripts/test_lane_*.py", "scripts/test_herdr_*.py", "scripts/test_rex_*.py",
+          "scripts/test_orchestration.py", "scripts/test_check_*_runtime.py", "scripts/test_machine_list.py",
+          "scripts/test_bootstrap_mux_backend.py", "scripts/test_pi_gpu_common.py", "scripts/test_wt_hydrate.py",
+          "scripts/test_git_ff_default.py", "scripts/test_fake_rex_hygiene.py"]
+"nvim/" = ["scripts/test_nvim_bootstrap.py", "scripts/test_language_servers_bootstrap.py"]
+"pi/" = ["scripts/test_pi_*.py", "scripts/test_lane_authority.py", "scripts/test_lane_guard_fail_closed.py",
+         "scripts/test_engram_*.py", "scripts/test_skill_selection.py"]
+"posting/" = ["scripts/test_posting_bootstrap.py"]
+"rex/" = ["scripts/test_rex_*.py", "scripts/test_lane_rex*.py", "scripts/test_mux_rex_*.py",
+          "scripts/test_check_rex_runtime.py", "scripts/test_bootstrap_mux_backend.py", "scripts/test_machine_list.py"]
+"skills/" = ["scripts/test_skill_*.py", "scripts/test_*_bootstrap.py", "scripts/test_codex_*.py",
+             "scripts/test_focused_checks.py", "scripts/test_browser_tooling.py", "scripts/test_pi_*.py",
+             "scripts/test_orchestration.py"]
+"skills/forge-pr-workflow/" = ["scripts/test_forge_task*.py", "scripts/test_machine_list.py",
+                               "scripts/test_machine_report.py", "scripts/test_check_all.py",
+                               "scripts/test_lane_test_author.py"]
+"ssh/" = ["scripts/test_ssh_bootstrap.py", "scripts/test_config_precedence.py", "scripts/test_agent_signing.py"]
+"vast-llm/" = ["scripts/test_vast_*.py", "scripts/test_azure_llm.py", "scripts/test_colab_llm.py",
+               "scripts/test_pi_gpu_common.py", "scripts/test_pi_core_migration.py"]
+"worktrunk/" = ["scripts/test_worktrunk_bootstrap.py", "scripts/test_wt_hydrate.py"]
+"zsh/" = ["scripts/test_zsh_*.py", "scripts/test_toolkit_bootstrap.py"]
+# scripts/: a test file, a module some test imports or names, and these.
+"scripts/check_" = ["scripts/test_script_checks.py"]
+"scripts/script_checks.py" = ["scripts/test_script_checks.py"]
+"scripts/test_" = []
+# The repository's own files outside a component.
+".agents/" = ["scripts/test_forge_task*.py"]
+".gitignore" = ["scripts/test_gitignore_runtime.py", "scripts/test_script_checks.py"]
+"AGENTS.md" = ["scripts/test_codex_*.py"]
+"CONTRIBUTING.md" = []
+"LICENSE" = []
+"README.md" = []
+"SECURITY.md" = []
+"THIRD_PARTY_NOTICES.md" = []

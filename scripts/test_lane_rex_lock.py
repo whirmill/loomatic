@@ -108,7 +108,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             self.release_holder(holder)
 
     def test_rex_thirty_second_lock_holder_send_wait_watch_exit_under_12s_and_flusher_writes_once_in_order(self) -> None:
-        # 1) `wait` under a 30 s lock holder (default 10 s flush timeout -> <= 12 s)
+        # 1) `wait` under a held lock (bounded flush timeout -> exits promptly and spawns detached flusher)
         self.start("lane-rw")
         result_w = self.tmp / "rex-wait.md"
         sent_time = time.time() - 5.0
@@ -118,7 +118,8 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         started = time.monotonic()
         proc = subprocess.Popen([sys.executable, str(LANE), "wait", "lane-rw", "--foreground",
                                  "--until-file", str(result_w)],
-                                env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                env=self.env(HERDR_LANE_FLUSH_TIMEOUT_S="0.5"),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         out = proc.stdout.read()
         err = proc.stderr.read()
         proc.wait(timeout=15)
@@ -144,7 +145,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         self.start("lane-rs")
         result_s = self.tmp / "rex-send.md"
         proc_s = subprocess.Popen(
-            [sys.executable, str(LANE), "send", "lane-rs", f"work:0.8:{result_s}:RESULT: done",
+            [sys.executable, str(LANE), "send", "lane-rs", f"work:0.3:{result_s}:RESULT: done",
              "--foreground", "--until-file", str(result_s), "--timeout-min", "1"],
             env=self.env(HERDR_LANE_FLUSH_TIMEOUT_S="0.5"),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,

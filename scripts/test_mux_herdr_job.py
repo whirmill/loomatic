@@ -275,7 +275,7 @@ class HerdrJobTest(unittest.TestCase):
                 "XDG_STATE_HOME": str(self.state_home), "HERDR_JOB_HERDR": str(self.herdr),
                 "FAKE_HERDR_STATE": str(self.state), "FAKE_HERDR_CALLER": CALLER, "SHELL": str(self.shell),
                 "HERDR_ENV": "1", "HERDR_PANE_ID": CALLER, "HERDR_SOCKET_PATH": str(self.tmp / "none.sock"),
-                "HERDR_JOB_POLL_S": "0.05", "HERDR_JOB_STOP_S": "3", "HERDR_JOB_CLOSE_DELAY_S": "0"}
+                "HERDR_JOB_POLL_S": "0.05", "HERDR_JOB_STOP_S": "0.5", "HERDR_JOB_CLOSE_DELAY_S": "0"}
         base.update(extra)
         return {key: value for key, value in base.items() if value != ""}
 
@@ -596,7 +596,7 @@ class HerdrJobTest(unittest.TestCase):
         grandchild = int(marker.read_text())
         self.assertEqual(os.getpgid(grandchild), pgid)
         time.sleep(0.3)  # the grandchild has set its SIGTERM handler
-        done = self.cli("stop", "stubborn", HERDR_JOB_STOP_S="1")
+        done = self.cli("stop", "stubborn", HERDR_JOB_STOP_S="0.3")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.wait_for(lambda: not alive(grandchild), timeout=5, what="SIGKILL to reach the grandchild")
         self.assertEqual(self.record("stubborn")["state"], "stopped")
@@ -872,7 +872,7 @@ class HerdrJobTest(unittest.TestCase):
 
         thread = threading.Thread(target=runner_names_the_group, daemon=True)
         thread.start()
-        done = self.cli("stop", "race", HERDR_JOB_STOP_S="1")
+        done = self.cli("stop", "race", HERDR_JOB_STOP_S="0.3")
         thread.join(5)
         self.assertTrue(named.is_set())
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

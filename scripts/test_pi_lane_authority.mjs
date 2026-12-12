@@ -535,12 +535,43 @@ try {
   process.env.LOOMATIC_LANE_ALLOW = "push-mirror";
   assert.equal(await callTool("bash", { command: "git push backup main" }), undefined, "granted capability passes");
 
-  // ---- 3b. background `&` fixture table via Pi extension ----------------------------------------------
+  // ---- 3b. Representative fixture matrix via Pi extension subprocess ---------------------------------------
+  // Every fixture array above was verified in-process against matchesPrefilter() and its regexes in section 1
+  // (and Guard.check() verifies the full grammar in test_lane_authority.py); run a representative subset end-to-end
+  // through the Pi extension -> lane_authority.py subprocess in lane and coordinator modes.
+  const piAllowedSample = [
+    "a && b",
+    "cmd 2>&1",
+    'curl "https://example.com?a=1&b=2"',
+    "cat <<'EOF'\nsleep 1 &\nEOF",
+    "zsh -orcs push.zsh",
+    "command -pv bash -c 'gh pr merge 1'",
+    "uv run --locked pytest -k merge",
+  ];
+  const piBgSample = [
+    "cmd &",
+    "bash -o pipefail -c 'sleep 1 &'",
+    "zsh -euopipefail -c 'sleep 1 &'",
+    "zsh --emulate sh -e -b -c 'sleep 1 &'",
+  ];
+  const piMergeSample = [
+    "bash -o pipefail -c 'gh pr merge 1'",
+    "zsh -opipefail -c 'gh pr merge 1'",
+    "ksh 'true;' sh -c 'gh pr merge 1'",
+    "zsh-5.9.2 -c 'gh pr merge 1'",
+    "mux-service start x --cwd . -- gh pr merge 1",
+    "EDITOR='glab mr merge 1 #' direnv edit /home/example-user/x",
+  ];
+  const piUnreadableSample = [
+    "fish -c 'gh pr merge 1'",
+    "$UNSET glab mr merge 1",
+    "mux-service start x --cwd . --bogus -- gh pr merge 1",
+  ];
 
-  for (const cmd of [...bgPrefilterSkipped, ...bgLexerAllowed]) {
+  for (const cmd of piAllowedSample) {
     assert.equal(await callTool("bash", { command: cmd }), undefined, `expected allowed in Pi lane: ${cmd}`);
   }
-  for (const cmd of bgRefusedFixtures) {
+  for (const cmd of piBgSample) {
     const blocked = await callTool("bash", { command: cmd });
     assert.equal(blocked?.block, true, `expected refused in Pi lane: ${cmd}`);
     assert.match(blocked.reason, /cannot background commands with `&`/);
@@ -548,50 +579,24 @@ try {
     assert.match(blocked.reason, /mux-service/);
     assert.match(blocked.reason, /job_wait/);
   }
-  for (const cmd of shellOptionMergeFixtures) {
-    const blocked = await callTool("bash", { command: cmd });
-    assert.equal(blocked?.block, true, `expected refused in Pi lane: ${cmd}`);
-    assert.match(blocked.reason, /the merge capability/);
-  }
-  for (const cmd of [...shellGrammarMergeFixtures, ...shellWordMergeFixtures, ...shellWordFalseRefusals]) {
-    const blocked = await callTool("bash", { command: cmd });
-    assert.equal(blocked?.block, true, `expected refused in Pi lane: ${cmd}`);
-    assert.match(blocked.reason, /the merge capability/);
-  }
-  for (const cmd of [...shellGrammarBgFixtures, ...shellWordBgFixtures]) {
-    const blocked = await callTool("bash", { command: cmd });
-    assert.equal(blocked?.block, true, `expected refused in Pi lane: ${cmd}`);
-    assert.match(blocked.reason, /cannot background commands with `&`/);
-  }
-  for (const cmd of shellGrammarAllowed) {
-    assert.equal(await callTool("bash", { command: cmd }), undefined, `expected allowed in Pi lane: ${cmd}`);
-  }
-  for (const cmd of failClosedMergeFixtures) {
+  for (const cmd of piMergeSample) {
     const blocked = await callTool("bash", { command: cmd });
     assert.equal(blocked?.block, true, `expected refused in Pi lane: ${cmd}`);
     assert.match(blocked.reason, /the merge capability/);
   }
   process.env.LOOMATIC_LANE_ALLOW = "merge,forge-ready,forge-finish,push-mirror,push-force,kube-production";
-  for (const cmd of failClosedUnreadableFixtures) {
+  for (const cmd of piUnreadableSample) {
     const blocked = await callTool("bash", { command: cmd });
     assert.equal(blocked?.block, true, `expected refused in Pi lane whatever it holds: ${cmd}`);
     assert.match(blocked.reason, unreadable);
   }
   process.env.LOOMATIC_LANE_ALLOW = "";
-  for (const cmd of failClosedAllowed) {
-    assert.equal(await callTool("bash", { command: cmd }), undefined, `expected allowed in Pi lane: ${cmd}`);
-  }
   // Outside a lane (a coordinator): no capability and no unreadable-text refusal, only the backgrounding `&` rule.
   delete process.env.LOOMATIC_LANE;
-  for (const cmd of [...failClosedMergeFixtures, ...failClosedUnreadableFixtures, ...failClosedAllowed]) {
+  for (const cmd of [...piMergeSample, ...piUnreadableSample, ...piAllowedSample]) {
     assert.equal(await callTool("bash", { command: cmd }), undefined, `outside a lane, allowed: ${cmd}`);
   }
-  for (const cmd of [...shellOptionMergeFixtures, ...shellGrammarMergeFixtures, ...shellWordMergeFixtures,
-    ...shellWordFalseRefusals, ...shellGrammarAllowed, ...bgPrefilterSkipped, ...bgLexerAllowed]) {
-    assert.equal(await callTool("bash", { command: cmd }), undefined, `outside a lane, allowed: ${cmd}`);
-  }
-  for (const cmd of [...bgRefusedFixtures, ...shellGrammarBgFixtures, ...shellWordBgFixtures,
-    "gh pr merge 1; sh -c 'sleep 1 &'"]) {
+  for (const cmd of [...piBgSample.slice(0, 2), "gh pr merge 1; sh -c 'sleep 1 &'"]) {
     const blocked = await callTool("bash", { command: cmd });
     assert.equal(blocked?.block, true, `expected refused in a Pi coordinator: ${cmd}`);
     assert.match(blocked.reason, /Root sessions do not background commands with `&`/);

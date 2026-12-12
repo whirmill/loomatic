@@ -2,8 +2,8 @@
 
 [`scripts/bootstrap.py`](../scripts/bootstrap.py) is the reproducible path for a
 fresh Linux machine. Linux is the secondary tier: Linux-only issues are fixed when
-they are observed, and CI runs the hermetic gate on Linux too (its failures do not
-fail the run yet). Run the workstation gate on the Linux machine itself after a
+they are observed. CI's pull request and main gates run on Linux (`pr-gate`,
+`main-gate`), and the nightly `full-gate` on macOS and Linux. Run the workstation gate on the Linux machine itself after a
 change made there.
 
 ## What the script does

@@ -534,7 +534,7 @@ class RexJobTest(unittest.TestCase):
                 "XDG_STATE_HOME": str(self.state_home), "MUX_JOB_REX": str(self.rex),
                 "FAKE_REX_STATE": str(self.state), "FAKE_REX_REQUIRE_AUTOSTART": "1",
                 "SHELL": str(self.shell), "REX_BLOCK": CALLER,
-                "MUX_JOB_POLL_S": "0.05", "MUX_JOB_STOP_S": "3", "MUX_JOB_CLOSE_DELAY_S": "0",
+                "MUX_JOB_POLL_S": "0.05", "MUX_JOB_STOP_S": "0.5", "MUX_JOB_CLOSE_DELAY_S": "0",
                 "FAKE_CODEX_OUT": str(self.tmp / "codex.out"), **hygiene.env()}
         base.update(extra)
         return {key: value for key, value in base.items() if value != ""}
@@ -936,7 +936,7 @@ class RexJobTest(unittest.TestCase):
         grandchild = int(marker.read_text())
         self.assertEqual(os.getpgid(grandchild), pgid)
         time.sleep(0.3)  # the grandchild has set its SIGTERM handler
-        done = self.cli("stop", "stubborn", MUX_JOB_STOP_S="1")
+        done = self.cli("stop", "stubborn", MUX_JOB_STOP_S="0.3")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.wait_for(lambda: not alive(grandchild), timeout=5, what="SIGKILL to reach the grandchild")
         self.assertEqual(self.record("stubborn")["state"], "stopped")
@@ -990,7 +990,7 @@ class RexJobTest(unittest.TestCase):
 
         thread = threading.Thread(target=runner_names_the_group, daemon=True)
         thread.start()
-        done = self.cli("stop", "race", MUX_JOB_STOP_S="1")
+        done = self.cli("stop", "race", MUX_JOB_STOP_S="0.3")
         thread.join(5)
         self.assertTrue(named.is_set())
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

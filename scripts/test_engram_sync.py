@@ -136,18 +136,40 @@ def git(*args: str, cwd: Path) -> str:
 
 
 class SyncTests(unittest.TestCase):
+    _class_tmp: tempfile.TemporaryDirectory[str]
+    _template: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls._class_tmp = tempfile.TemporaryDirectory()
+        tpl = Path(cls._class_tmp.name).resolve()
+        cls._template = tpl
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(tpl / "memory.git")], check=True, env=git_env)
+        for name in ("mac", "linux"):
+            checkout = tpl / name / "app"
+            checkout.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q"], cwd=checkout, check=True, env=git_env)
+            subprocess.run(["git", "remote", "add", "origin",
+                            ORIGIN if name == "mac" else "https://github.com/acme/app"],
+                           cwd=checkout, check=True, env=git_env)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._class_tmp.cleanup()
+        super().tearDownClass()
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
         self.remote = self.base / "memory.git"
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.remote)], check=True)
+        shutil.copytree(self._template / "memory.git", self.remote)
         self.machines = {}
         for name in ("mac", "linux"):
             checkout = self.base / name / "app"
-            checkout.mkdir(parents=True)
-            git("init", "-q", cwd=checkout)
-            git("remote", "add", "origin", ORIGIN if name == "mac" else "https://github.com/acme/app", cwd=checkout)
+            shutil.copytree(self._template / name / "app", checkout)
             self.machines[name] = {"root": self.base / name / "memory", "repo": checkout}
         self.gitconfig = self.base / "gitconfig"
         self.gitconfig.write_text("[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgsign = true\n")
@@ -1110,6 +1132,11 @@ class SyncTests(unittest.TestCase):
                                       "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
         env["PATH"] = os.pathsep.join(entry for entry in os.environ.get("PATH", "").split(os.pathsep)
                                       if entry and os.path.realpath(entry) != shims)
+        # Record sys.executable at $HOME/.local/lib/loomatic/python3 so lane-shim.sh's fail-closed check accepts it.
+        recorded = self.base / "home/.local/lib/loomatic/python3"
+        recorded.parent.mkdir(parents=True, exist_ok=True)
+        if not recorded.exists():
+            recorded.symlink_to(sys.executable)
         env.update(LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW="")
         env.update(guard.lane_exec_env(env, python=sys.executable))
         return env

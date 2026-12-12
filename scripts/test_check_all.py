@@ -249,7 +249,7 @@ def test_the_conftest_records_failed_tests_and_subtests_under_xdist(tmp_path: Pa
     cache = tmp_path / "cache"
     scripts = Path(check_all.__file__).resolve().parent
     result = subprocess.run([sys.executable, "-m", "pytest", "-p", "conftest", "-c", os.devnull, "--rootdir",
-                             str(tmp_path), "-o", f"cache_dir={cache}", "-n", "2", "-q", str(tmp_path)],
+                             str(tmp_path), "-o", f"cache_dir={cache}", "-n", "1", "-q", str(tmp_path)],
                             cwd=tmp_path, env=os.environ | {"PYTHONPATH": str(scripts)}, capture_output=True,
                             text=True, check=False)
     assert result.returncode == 1, result.stdout + result.stderr
@@ -406,3 +406,244 @@ def test_conftest_isolates_home_and_strips_caller_mux_and_harness_vars(tmp_path:
     )
     assert observed["leaked"] == {}, f"conftest leaked caller mux/harness vars: {observed['leaked']}"
     assert observed["uv_cache_dir"] == str(uv_cache)
+
+
+# ---- Package T (#43): pytest-xdist --dist=worksteal and check_all.py --impacted [REF] ----
+
+FAST_CORE_TESTS = frozenset({
+    "scripts/test_root_contracts.py",
+    "scripts/test_skill_sizes.py",
+    "scripts/test_skill_frontmatter.py",
+    "scripts/test_bootstrap_manifest.py",
+    "scripts/test_script_checks.py",
+})
+
+
+def _uses_worksteal(argv: list[str]) -> bool:
+    return "--dist=worksteal" in argv or any(
+        argv[i] == "--dist" and i + 1 < len(argv) and argv[i + 1] == "worksteal"
+        for i in range(len(argv))
+    )
+
+
+def _has_dist_flag(argv: list[str]) -> bool:
+    return any(arg == "--dist" or arg.startswith("--dist=") for arg in argv)
+
+
+def _run_main(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    try:
+        code = check_all.main(argv)
+    except SystemExit as raised:
+        code = raised.code if isinstance(raised.code, int) else 1
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def _pytest_test_files(argv: list[str]) -> list[str]:
+    """Normalize explicit `scripts/test_*.py` file targets passed to pytest."""
+    root = check_all.repo_root().resolve()
+    files: list[str] = []
+    for arg in argv:
+        if arg.startswith("-") or "=" in arg:
+            continue
+        p = Path(arg)
+        if p.is_absolute():
+            try:
+                rel = p.resolve().relative_to(root).as_posix()
+            except ValueError:
+                rel = arg
+        else:
+            rel = arg.removeprefix("./")
+        if rel.startswith("scripts/test_") and rel.endswith(".py"):
+            files.append(rel)
+    return files
+
+
+def _all_repo_test_files() -> set[str]:
+    root = check_all.repo_root().resolve()
+    return {p.relative_to(root).as_posix() for p in (root / "scripts").glob("test_*.py")}
+
+
+def _is_full_suite(targets: list[str]) -> bool:
+    return not targets or _all_repo_test_files() <= set(targets)
+
+
+def test_workers_use_worksteal_distribution_and_serial_runs_omit_it(fake_pytest: Path) -> None:
+    # Package T item 6: parallel pytest-xdist runs pass --dist=worksteal; -n 1 / serial retries omit it.
+    passed, _ = gate(fake_pytest, 0, 1, jobs="3")
+    assert passed
+    first = calls(fake_pytest)[0]
+    assert "-n" in first and first[first.index("-n") + 1] == "3"
+    assert _uses_worksteal(first), f"expected --dist=worksteal with -n 3, got: {first}"
+
+    (fake_pytest / "calls.log").unlink()
+    passed, _ = gate(fake_pytest, 0, 1, jobs="auto")
+    assert passed
+    auto_argv = calls(fake_pytest)[0]
+    assert _uses_worksteal(auto_argv), f"expected --dist=worksteal with -n auto, got: {auto_argv}"
+
+    (fake_pytest / "calls.log").unlink()
+    passed, _ = gate(fake_pytest, 0, 0, jobs="1")
+    assert passed
+    serial = calls(fake_pytest)[0]
+    assert "-n" not in serial and not _has_dist_flag(serial), f"unexpected xdist flags on --jobs 1: {serial}"
+
+    (fake_pytest / "calls.log").unlink()
+    passed, _ = gate(fake_pytest, 1, 0, jobs="3")
+    assert passed
+    run1, retry = calls(fake_pytest)
+    assert _uses_worksteal(run1), f"expected --dist=worksteal on initial worker run: {run1}"
+    assert "-n" not in retry and not _has_dist_flag(retry), f"unexpected xdist flags on serial retry: {retry}"
+
+
+def _parse_checked(argv: list[str], capsys: pytest.CaptureFixture[str]) -> check_all.argparse.Namespace:
+    args = None
+    code = 0
+    try:
+        args = check_all.parse(argv)
+    except SystemExit as raised:
+        code = raised.code if isinstance(raised.code, int) else 1
+    captured = capsys.readouterr()
+    assert code == 0 and args is not None, f"parse({argv!r}) exited {code}: {captured.err}"
+    return args
+
+
+def test_impacted_flag_parsing_defaults_and_refuses_runtime_only(capsys: pytest.CaptureFixture[str]) -> None:
+    # Package T item 5: --impacted [REF] defaults to origin/main, accepts an explicit REF, and clashes with --runtime-only.
+    default_args = _parse_checked(["--impacted"], capsys)
+    assert getattr(default_args, "impacted", None) == "origin/main"
+
+    explicit_args = _parse_checked(["--impacted", "main"], capsys)
+    assert getattr(explicit_args, "impacted", None) == "main"
+
+    with pytest.raises(SystemExit) as raised:
+        check_all.parse(["--changed", "--runtime-only", "--impacted"])
+    err = capsys.readouterr().err
+    assert raised.value.code == 2 and "--impacted" in err, err
+
+
+def test_impacted_selects_mapped_component_tests_and_fast_core_with_reasons(
+        fake_pytest: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    # Package T item 5: a mapped component change runs its tests + always-on fast core (not unrelated suites) and prints why.
+    (fake_pytest / "first.code").write_text("0")
+    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"discord/bin/discord"}, ""))
+
+    code, out, err = _run_main(["--impacted", "main", "--no-retry"], capsys)
+    assert code == 0, f"exit {code}\nstdout:\n{out}\nstderr:\n{err}"
+    logged = calls(fake_pytest)
+    assert len(logged) == 1, logged
+    targets = _pytest_test_files(logged[0])
+    assert targets, f"expected targeted test files for discord/bin/discord, got full suite: {logged[0]}"
+    assert "scripts/test_discord_cli.py" in targets, targets
+    assert FAST_CORE_TESTS <= set(targets), f"fast core missing from impacted targets: {FAST_CORE_TESTS - set(targets)}"
+    assert "scripts/test_vast_llm.py" not in targets and "scripts/test_azure_llm.py" not in targets, targets
+    assert "discord/bin/discord" in out and "test_discord_cli.py" in out, out
+
+
+def test_impacted_selects_direct_test_and_imported_script_modules(
+        fake_pytest: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    # Package T item 5: changed test files, scripts modules, and forge modules map to their tests + fast core.
+    (fake_pytest / "first.code").write_text("0")
+    cases = [
+        ({"scripts/test_discord_cli.py"}, {"scripts/test_discord_cli.py"}, "scripts/test_vast_llm.py"),
+        ({"scripts/skill_selection.py"}, {"scripts/test_skill_selection.py"}, "scripts/test_vast_llm.py"),
+        ({"skills/forge-pr-workflow/scripts/forge/testing.py"},
+         {"scripts/test_forge_task.py", "scripts/test_forge_task_tests.py"}, "scripts/test_vast_llm.py"),
+    ]
+    for changed, expected, excluded in cases:
+        (fake_pytest / "calls.log").unlink(missing_ok=True)
+        monkeypatch.setattr(check_all, "changed_paths", lambda root, ref, paths=changed: (set(paths), ""))
+        code, out, err = _run_main(["--impacted", "main", "--no-retry"], capsys)
+        assert code == 0, f"{changed}: exit {code}\nstdout:\n{out}\nstderr:\n{err}"
+        targets = _pytest_test_files(calls(fake_pytest)[0])
+        assert expected <= set(targets), (changed, expected - set(targets), targets)
+        assert FAST_CORE_TESTS <= set(targets), (changed, FAST_CORE_TESTS - set(targets))
+        assert excluded not in targets, (changed, excluded, targets)
+        for path in changed:
+            assert path in out, (path, out)
+
+
+def test_impacted_fails_closed_to_full_suite_on_unmapped_path(
+        fake_pytest: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    # Package T item 5: any changed path outside the path map fails closed to the full suite and prints why.
+    (fake_pytest / "first.code").write_text("0")
+    unmapped = "unmapped-area/new_tool.py"
+    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({unmapped}, ""))
+
+    code, out, err = _run_main(["--impacted", "main", "--no-retry"], capsys)
+    assert code == 0, f"exit {code}\nstdout:\n{out}\nstderr:\n{err}"
+    targets = _pytest_test_files(calls(fake_pytest)[0])
+    assert _is_full_suite(targets), f"expected fail-closed full suite for unmapped path, got subset: {targets}"
+    assert unmapped in out, out
+    assert "full" in out.lower(), out
+
+
+@pytest.mark.parametrize("infra_path", [
+    "pyproject.toml",
+    "uv.lock",
+    ".github/workflows/ci.yml",
+    "scripts/conftest.py",
+    "scripts/check_all.py",
+    "scripts/gate_python.py",
+])
+def test_impacted_fails_closed_to_full_suite_on_infrastructure_paths(
+        infra_path: str, fake_pytest: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    # Package T item 5: infrastructure changes always select the full suite and print the triggering path.
+    (fake_pytest / "first.code").write_text("0")
+    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({infra_path}, ""))
+
+    code, out, err = _run_main(["--impacted", "main", "--no-retry"], capsys)
+    assert code == 0, f"{infra_path}: exit {code}\nstdout:\n{out}\nstderr:\n{err}"
+    targets = _pytest_test_files(calls(fake_pytest)[0])
+    assert _is_full_suite(targets), f"expected full suite for {infra_path}, got subset: {targets}"
+    assert infra_path in out, out
+    assert "full" in out.lower(), out
+
+
+def test_impacted_handles_paths_with_spaces_from_nul_separated_diff(
+        tmp_path: Path, fake_pytest: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    # Package T item 5: NUL-separated git diff preserves paths with spaces through --impacted selection and fallback.
+    real_changed_paths = check_all.changed_paths
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("init\n")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "checkout", "-qb", "feat/spaces-impacted")
+
+    # 1) Mapped docs path with spaces: stays targeted (fast core, no unrelated GPU suites) and prints full path.
+    (repo / "docs").mkdir()
+    mapped_space = "docs/guide with spaces.md"
+    (repo / mapped_space).write_text("notes\n")
+    _git(repo, "add", mapped_space)
+    _git(repo, "commit", "-qm", "add doc with spaces")
+    mapped_paths, _ = real_changed_paths(repo, "main")
+    assert mapped_paths == {mapped_space}, mapped_paths
+
+    (fake_pytest / "first.code").write_text("0")
+    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: (set(mapped_paths), ""))
+    code, out, err = _run_main(["--impacted", "main", "--no-retry"], capsys)
+    assert code == 0, f"exit {code}\nstdout:\n{out}\nstderr:\n{err}"
+    targets = _pytest_test_files(calls(fake_pytest)[0])
+    assert FAST_CORE_TESTS <= set(targets), targets
+    assert "scripts/test_vast_llm.py" not in targets, targets
+    assert mapped_space in out, out
+
+    # 2) Unmapped path with spaces: fails closed to the full suite and prints the intact path.
+    unmapped_space = "weird dir/tool with spaces.py"
+    (repo / "weird dir").mkdir()
+    (repo / unmapped_space).write_text("# unmapped\n")
+    unmapped_paths, _ = real_changed_paths(repo, "main")
+    assert unmapped_space in unmapped_paths, unmapped_paths
+
+    (fake_pytest / "calls.log").unlink(missing_ok=True)
+    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: (set(unmapped_paths), ""))
+    code, out, err = _run_main(["--impacted", "main", "--no-retry"], capsys)
+    assert code == 0, f"exit {code}\nstdout:\n{out}\nstderr:\n{err}"
+    targets = _pytest_test_files(calls(fake_pytest)[0])
+    assert _is_full_suite(targets), f"expected full suite for {unmapped_space!r}, got subset: {targets}"
+    assert unmapped_space in out, out
+    assert "full" in out.lower(), out

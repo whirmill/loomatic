@@ -418,7 +418,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
             self.release_holder(holder)
 
     def test_thirty_second_lock_holder_send_wait_watch_exit_under_12s_and_flusher_writes_once_in_order(self) -> None:
-        # 1) `wait` with a 30 s lock holder started before the result (default 10 s flush bound -> <= 12 s)
+        # 1) `wait` with a held lock started before the result (bounded flush timeout -> exits promptly)
         result_w = self.base / "wait-result.md"
         sent_time = time.time() - 5.0
         (self.dir / "lane-w.lane").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude",
@@ -428,7 +428,8 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         result_w.write_text("RESULT: done\n")
         started = time.monotonic()
         proc = subprocess.Popen([sys.executable, str(TOOL), "wait", "lane-w", "--foreground",
-                                 "--until-file", str(result_w)], env=self.env,
+                                 "--until-file", str(result_w)],
+                                env={**self.env, "HERDR_LANE_FLUSH_TIMEOUT_S": "0.5"},
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         out = proc.stdout.read()  # must reach EOF promptly even while detached flusher lives
         err = proc.stderr.read()

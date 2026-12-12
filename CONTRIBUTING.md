@@ -36,13 +36,16 @@ uv run pytest scripts/<test_file>.py          # one focused test file (-k, ::Cla
 uv run ruff check                             # lint (pyproject.toml [tool.ruff])
 python3 scripts/check_all.py --changed        # on an installed workstation: adds the runtime checks your change needs
 python3 scripts/check_all.py --changed --runtime-only  # a pull request's local part: only those runtime checks
+python3 scripts/check_all.py --impacted      # only the tests the changes since origin/main select (CI's pr-gate)
 ```
 
 The gate never installs dependencies, logs in or calls a model. New tests are
 `scripts/test_*.py` (or `scripts/test_*.mjs` for a Pi package), hermetic (a
 temporary home, never your real one): pytest collects a `scripts/test_*.py` by itself (unittest or pytest style),
 and `scripts/test_script_checks.py` runs the `.mjs` tests.
-CI runs the same gate on macOS and Linux for every pull request once it is ready
-for review; a draft runs no CI ([validation](docs/bootstrap.md#validation)). Repository conventions (layout,
+CI gates every pull request once it is ready for review with `pr-gate` (Ubuntu: ruff and `check_all.py --impacted`,
+the tests the changed paths select, the full suite when a path is not covered by `scripts/impacted_tests.toml`);
+a draft runs no CI. The full suite runs on every push to main (`main-gate`, Ubuntu) and nightly on macOS and Linux
+(`full-gate`) ([validation](docs/bootstrap.md#validation)). Repository conventions (layout,
 commit messages, where changes go) are in [AGENTS.md](AGENTS.md) and
 [docs/repository-map.md](docs/repository-map.md).

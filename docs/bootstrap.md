@@ -857,10 +857,27 @@ line. Passing then, they are flaky: the gate passes and ends with one
 FAILED <tests>`.
 
 CI (`.github/workflows/ci.yml`) runs `uv sync --locked`, `uv run --locked ruff
-check` and `uv run --locked python3 scripts/check_all.py` on GitHub-hosted
-`macos-latest` and `ubuntu-latest` runners for ready pull requests (drafts run
-no CI), pushes to `main` and once a week (Mondays). Linux is the secondary tier: its job is
-`continue-on-error`, so its failures show without failing the run. The workflow
+check` and the gate in three tiers on GitHub-hosted runners:
+
+- `pr-gate` (`ubuntu-latest`, ready pull requests; drafts run no CI; the check
+  the main ruleset and `.agents/forge.toml` require):
+  `check_all.py --impacted origin/<base>`.
+- `main-gate` (`ubuntu-latest`, every push to `main`): the full suite.
+- `full-gate` (`macos-latest` and `ubuntu-latest`, nightly and on
+  `workflow_dispatch`): the full suite on both platforms.
+
+`--impacted [REF]` (default origin/main, uncommitted work included) runs only
+the test files the paths changed since REF select through the declared map
+`scripts/impacted_tests.toml` (component prefixes, the tests importing a changed
+module of a `[modules]` root or a module that imports it, the tests naming a
+changed path's directory or script), plus an always-on fast core. It fails
+closed: a path the map does not cover, an infrastructure path (its `full` list:
+`pyproject.toml`, `uv.lock`, `.github/`, `scripts/conftest.py`,
+`scripts/check_all.py`, `scripts/gate_python.py`, `config/`, the map itself) or
+a diff that cannot be read runs the full suite. It prints each changed path
+with its reason and the files it selected (`[check_all] IMPACTED ...`); it is
+refused with `--runtime-only`. With workers, pytest-xdist distributes with
+`--dist=worksteal`. The workflow
 has read-only repository permissions, runs no secrets and no
 `pull_request_target`, and pins every action by commit SHA. It installs only
 what the suite needs:
@@ -891,8 +908,8 @@ against origin/main, warnings only) is an ops tool, no longer part of the gate:
 run it after an install or a merge batch.
 
 `--changed [REF] --runtime-only` is a pull request's local gate: it runs only
-what CI cannot, the runtime checks the changes need; CI runs the pytest suite on
-macOS and Ubuntu and is its gate on the head commit. The last line is
+what CI cannot, the runtime checks the changes need; CI's `pr-gate` runs the
+impacted pytest selection and is its gate on the head commit. The last line is
 `[check_all] RUNTIME-ONLY passed (...)`, naming the runtime checks that passed
 and those skipped (never passing), or `[check_all] RUNTIME-ONLY FAILED at
 <check>`. It is refused without `--changed` and with `--jobs`,
