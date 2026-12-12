@@ -64,8 +64,8 @@ class ToolkitBootstrapTests(unittest.TestCase):
         for name, packages in PACKAGE_DEFAULTS.items():
             config = data["dependencies"][name]
             for platform, defaults in data["defaults"]["dependencies"].items():
-                ensure(name in defaults, f"{name} is not a default on {platform}")
-            for alias in ("base", "full"):
+                ensure(name not in defaults, f"{name} is a default on {platform}: it is opt-in (toolkit alias)")
+            for alias in ("base", "full", "toolkit"):
                 ensure(name in data["aliases"]["dependencies"][alias], f"{name} missing from the {alias} alias")
             installers = config["installers"]
             ensure({key: value.get("package") for key, value in installers.items()} == packages,
@@ -124,8 +124,9 @@ class ToolkitBootstrapTests(unittest.TestCase):
     def test_gitleaks_is_an_exact_default_release_pin(self) -> None:
         data = manifest()
         config = data["dependencies"]["gitleaks"]
-        for platform, defaults in data["defaults"]["dependencies"].items():
-            ensure("gitleaks" in defaults and "yamllint" in defaults, f"gitleaks or yamllint is not a default on {platform}")
+        aliases = data["aliases"]["dependencies"]
+        ensure("gitleaks" in aliases["toolkit"] and "yamllint" in aliases["agent-checks"],
+               "gitleaks is not in the toolkit alias or yamllint not in agent-checks")
         ensure(config["pinned_version"] == "8.30.1" and config["managed_only"] is True, "gitleaks pin")
         default = config["installers"]["default"]
         ensure(set(config["installers"]) == {"default"} and default["method"] == "archive-release", "gitleaks installer")
