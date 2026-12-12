@@ -551,7 +551,7 @@ def test_lane_env_neutral_works_and_herdr_lane_aliases_ignored() -> None:
             "'rex_legacy': mux_shared.lane_env('REX', env={'HERDR_LANE_REX': '/custom/rex'})"
             "}))"
         )
-        res = subprocess.run([sys.executable, "-I", "-c", probe], env=clean_env(home),
+        res = subprocess.run([sys.executable, "-I", "-B", "-c", probe], env=clean_env(home),
                              capture_output=True, text=True, timeout=30)
         assert res.returncode == 0, res.stderr
         values = json.loads(res.stdout)
