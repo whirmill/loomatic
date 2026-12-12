@@ -104,6 +104,39 @@ class PolicyAndGlobTests(unittest.TestCase):
             self.assertFalse(self.testing.matches(path, policy.test_paths), path)
             self.assertFalse(self.testing.matches(path, policy.doc_paths), path)
 
+    def test_repository_forge_toml_matches_docs_and_test_helpers(self) -> None:
+        # carbon-a #9: root/sub-directory docs and test-only helper modules are classified by [tests] patterns.
+        data = tomllib.loads((ROOT / ".agents/forge.toml").read_text())
+        policy = self.testing.parse_policy(data.get("tests"))
+        self.assertIsNotNone(policy)
+        extra_docs = [
+            "CONTRIBUTING.md", "SECURITY.md", "LICENSE",
+            "llm-catalog/README.md", "pi/project-resources/README.md",
+            "skills/api-probes/PROVENANCE.md",
+        ]
+        for path in extra_docs:
+            with self.subTest(doc_path=path):
+                self.assertTrue(self.testing.matches(path, policy.doc_paths), f"{path} should match doc_paths")
+        try:
+            self.testing.check_files(policy, "docs-only", extra_docs)
+        except self.core.Stop as error:
+            self.fail(f"docs-only check_files rejected valid docs: {error}")
+
+        test_helpers = [
+            "scripts/lane_markers.py", "scripts/lane_markers.mjs", "scripts/bytecode_snapshot.py",
+        ]
+        for path in test_helpers:
+            with self.subTest(test_path=path):
+                self.assertTrue(self.testing.matches(path, policy.test_paths), f"{path} should match test_paths")
+        try:
+            self.testing.check_files(policy, "test-only", test_helpers)
+        except self.core.Stop as error:
+            self.fail(f"test-only check_files rejected valid test helpers: {error}")
+
+        for prod in ("scripts/bootstrap.py", "mux/lib/mux_lane/routing.py"):
+            self.assertFalse(self.testing.matches(prod, policy.doc_paths), prod)
+            self.assertFalse(self.testing.matches(prod, policy.test_paths), prod)
+
     def test_make_repo_wires_tests_policy(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ft-repo-") as tmp:
             root = Path(tmp)
@@ -288,6 +321,19 @@ class RecordParserAndValidatorTests(unittest.TestCase):
             ("mode", "independent"),
         )
 
+    def test_backtick_wrapped_blanks_and_unicode_dashes_are_rejected(self) -> None:
+        # issue #32: backtick-wrapped whitespace and Unicode dashes (—, –) are placeholders, never filled values.
+        for raw in ("` `", "`   `", "`\t`", "—", "–", "——", "––", "`—`", "`–`"):
+            with self.subTest(raw=raw):
+                body = f"## Test authoring\nExemption: config-or-pin\nReason: {raw}\n"
+                fields = self.testing.record_fields(body)
+                with self.assertRaises(self.core.Stop, msg=f"expected Stop for Reason: {raw!r}"):
+                    self.testing.check_record(fields)
+        for direct in (" ", "   ", "\t", "—", "–", "——", "––"):
+            with self.subTest(direct=direct):
+                with self.assertRaises(self.core.Stop, msg=f"expected Stop for direct reason={direct!r}"):
+                    self.testing.check_record({"exemption": "config-or-pin", "reason": direct})
+
 
 class FileListAndGitCheckTests(unittest.TestCase):
     """check_files, mixed_commits and check_test_authoring on real temporary git repos (no GitHub calls)."""
@@ -468,6 +514,63 @@ class FileListAndGitCheckTests(unittest.TestCase):
             with self.assertRaises(self.core.Stop):
                 self.testing.check_test_authoring(repo, pr_mixed)
 
+    def test_mode_independent_and_post_impl_require_a_changed_test_file(self) -> None:
+        # fable-b #9 + carbon-b F3: Mode independent/post-impl must refuse a PR with zero changed test_paths files.
+        origin, work, _ = self.init_repo_pair()
+        reader = self.base / "reader-notests"
+        self.git("clone", "-q", str(origin), str(reader), cwd=self.base)
+
+        self.git("checkout", "-qb", "feat/no-tests", cwd=work)
+        head_sha = self.commit_files(work, {"src/only_prod.py": "x = 1\n"}, "prod only")
+        self.git("push", "-q", "origin", "feat/no-tests", cwd=work)
+
+        repo = self.core.Repo(slug="o/r", remote="origin", top=reader, tests=self.policy)
+        for mode in ("independent", "post-impl"):
+            with self.subTest(mode=mode):
+                body = VALID_INDEPENDENT_BODY.replace("Mode: independent", f"Mode: {mode}")
+                pr = {
+                    "number": 50, "baseRefName": "main", "headRefName": "feat/no-tests",
+                    "headRefOid": head_sha, "body": body,
+                }
+                with self.in_dir(reader):
+                    with self.assertRaises(self.core.Stop, msg=f"Mode: {mode} without any test_paths file must stop"):
+                        self.testing.check_test_authoring(repo, pr)
+
+    def test_mixed_commits_catches_merge_commit_mixing_code_and_tests(self) -> None:
+        # fable-b #9 + carbon-b F3: a merge commit whose resolution edits both test_paths and other files is mixed.
+        origin, work, _ = self.init_repo_pair()
+        self.commit_files(work, {"src/a.py": "v0\n", "scripts/test_a.py": "t0\n"}, "seed prod and test")
+        self.git("push", "-q", "origin", "main", cwd=work)
+        base_sha = self.git("rev-parse", "HEAD", cwd=work)
+
+        self.git("checkout", "-qb", "side-prod", cwd=work)
+        self.commit_files(work, {"src/a.py": "side\n"}, "side prod")
+        self.git("checkout", "-q", "main", cwd=work)
+        self.git("checkout", "-qb", "feat/evil-merge", cwd=work)
+        self.commit_files(work, {"scripts/test_a.py": "feat test\n"}, "feat test")
+        # Merge side-prod, then amend/edit BOTH prod and test files in the merge commit itself.
+        self.git("merge", "-q", "--no-ff", "--no-commit", "side-prod", cwd=work)
+        (work / "src/a.py").write_text("merge resolution prod\n")
+        (work / "scripts/test_a.py").write_text("merge resolution test\n")
+        self.git("add", "src/a.py", "scripts/test_a.py", cwd=work)
+        self.git("commit", "-qm", "evil merge mixing prod and test", cwd=work)
+        merge_sha = self.git("rev-parse", "HEAD", cwd=work)
+        self.git("push", "-q", "origin", "feat/evil-merge", cwd=work)
+
+        with self.in_dir(work):
+            found = self.testing.mixed_commits(self.policy, base_sha, merge_sha)
+        self.assertEqual(len(found), 1, f"expected evil merge commit {merge_sha[:12]} in mixed_commits, got {found}")
+        self.assertTrue(found[0].startswith(merge_sha[:12]), found)
+
+        repo = self.core.Repo(slug="o/r", remote="origin", top=work, tests=self.policy)
+        pr = {
+            "number": 51, "baseRefName": "main", "headRefName": "feat/evil-merge",
+            "headRefOid": merge_sha, "body": VALID_INDEPENDENT_BODY,
+        }
+        with self.in_dir(work):
+            with self.assertRaises(self.core.Stop):
+                self.testing.check_test_authoring(repo, pr)
+
 
 class ForgeTaskReadyFinishIntegrationTests(unittest.TestCase):
     """forge_task.py ready and finish end-to-end with [tests] policy and fake gh/wt."""
@@ -621,6 +724,27 @@ class ForgeTaskReadyFinishIntegrationTests(unittest.TestCase):
         self.assertEqual(blocked.returncode, 1)
         self.assertIn("Test authoring", blocked.stderr)
         self.assertFalse(self.called("pr", "merge"))
+
+    def test_finish_config_from_head_cannot_drop_base_tests_policy(self) -> None:
+        # fable-b #9: when main declares [tests], a PR dropping [tests] under --config-from-head still enforces it.
+        (self.feat / ".agents/forge.toml").write_text(CONFIG)
+        self.git("add", ".agents/forge.toml", cwd=self.feat)
+        self.git("commit", "-qm", "drop tests policy on branch", cwd=self.feat)
+        self.git("push", "-q", "origin", "feat/x", cwd=self.feat)
+        new_head = self.git("rev-parse", "HEAD", cwd=self.feat)
+        self.set_pr(headRefOid=new_head, body="missing test authoring section")
+
+        blocked = self.run_tool("finish", "9", "--head", new_head, "--config-from-head")
+        self.assertEqual(blocked.returncode, 1, f"expected refusal, stdout={blocked.stdout!r} stderr={blocked.stderr!r}")
+        self.assertIn("Test authoring", blocked.stderr)
+        self.assertFalse(self.called("pr", "merge"))
+
+    def test_finish_help_has_no_stray_trailing_quote(self) -> None:
+        # issue #32: forge-task finish --help [tests] paragraph must not end with a stray quote.
+        result = self.run_tool("finish", "--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("diff check.", result.stdout)
+        self.assertNotIn('diff check."', result.stdout)
 
 
 if __name__ == "__main__":
