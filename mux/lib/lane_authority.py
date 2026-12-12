@@ -268,8 +268,8 @@ try:
     )
     from lane_auth.lanes import (  # noqa: E402
         FORMER_LANE_VAR, LANE_VAR, MUX_ENV_PREFIXES, MUX_ROUTE_KEY, MUX_TIMEOUT, REX_APP_BIN, UNNAMED_LANE,
-        env_allow, exec_lane, former_lane, in_lane, lane_allows, lane_name, lane_python, lane_records, pane_argv,
-        pane_root, process_ancestors, recorded_allow,
+        env_allow, exec_lane, former_lane, in_lane, lane_allows, lane_name, lane_python, lane_records,
+        lane_start_env, pane_argv, pane_root, process_ancestors, recorded_allow,
     )
     from lane_auth.exec_env import (  # noqa: E402
         GUARD_FILE, GUARD_FLAGS, exec_guard_problem, git_config_count, git_config_key, lane_exec_env, lane_exec_setup,

@@ -11,7 +11,7 @@ import sys
 
 from .base import PUSH_CAPABILITIES, Refusal, Uncheckable
 from .git_args import SHIMMED, SHIM_NAMES
-from .lanes import exec_lane, in_lane
+from .lanes import exec_lane, in_lane, lane_start_env
 from .exec_env import GUARD_FILE, GUARD_FLAGS, lane_exec_env, lane_exec_setup
 from .guard import Guard
 from .reasons import EXEC_LAYER, explain, guard_failure_reason, refusal_reason
@@ -167,7 +167,7 @@ def lane_env_main() -> int:
     LANE_ENV_FAILED on stderr, nothing on stdout, and exits 1: the pane's start line then refuses to start the
     harness (backend_herdr.lane_env_line)."""
     environ = dict(os.environ)
-    if not in_lane(environ):
+    if not lane_start_env(environ):
         return 0
     try:
         exports = lane_exec_setup(environ)

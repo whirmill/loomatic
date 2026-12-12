@@ -30,12 +30,19 @@ def former_lane(environ: dict[str, str]) -> bool:
                if key == FORMER_LANE_VAR or key.startswith(FORMER_LANE_VAR + "_"))
 
 
+def lane_start_env(environ: dict[str, str]) -> bool:
+    """Whether lane start's own variables mark a lane: LOOMATIC_LANE names one, or a lane started before the rename
+    left its former variables. What `lane-env` sets the exec-time guard up for (the shims' variable alone is its own
+    output, not a start)."""
+    return bool(lane_name(environ)) or former_lane(environ)
+
+
 def in_lane(environ: dict[str, str]) -> bool:
     """Whether the caller is in a lane: LOOMATIC_LANE names one, or the lane's shims are named (LOOMATIC_LANE_SHIMS,
     which only lane start and a lane's service or job set: its LOOMATIC_LANE unset), or a lane started before the
     rename left its former variables (an unnamed lane: no capability), as forge-task and caller_lane count one
     (system review carbon-b F13)."""
-    return bool(lane_name(environ)) or bool(environ.get(LANE_VAR + "_SHIMS")) or former_lane(environ)
+    return lane_start_env(environ) or bool(environ.get(LANE_VAR + "_SHIMS"))
 
 
 def lane_python(environ: dict[str, str]) -> list[str]:
