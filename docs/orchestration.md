@@ -147,10 +147,20 @@ Each part of the gate runs once, where it can:
 
 - A lane runs the focused tests of the area it changed (the brief names them;
   `uv run pytest scripts/test_<area>.py`), never the full suite (`check_all.py`
-  without `--runtime-only`, or `pytest` over every file): CI runs it on the pull
-  request.
-- CI (macOS and Ubuntu, `.github/workflows/ci.yml`) is the gate for the pytest
-  suite and the lint on each pull request's head commit.
+  without `--runtime-only`, or `pytest` over every file): CI runs it.
+- CI (`.github/workflows/ci.yml`) has three tiers. `pr-gate` (Ubuntu, the
+  required check) is the gate on each ready pull request's head commit: ruff
+  and `check_all.py --impacted origin/<base>`, the test files the changed paths
+  select through `scripts/impacted_tests.toml` plus an always-on fast core
+  (contract render and budgets, skill sizes and frontmatter, manifest, the
+  script-check shim). It fails closed: a path the map does not cover, or an
+  infrastructure path (`pyproject.toml`, `uv.lock`, `.github/`,
+  `scripts/conftest.py`, `scripts/check_all.py`, `scripts/gate_python.py`,
+  `config/`, the map itself), runs the full suite; it prints what it selected
+  and why. `main-gate` runs the full suite on Ubuntu on every push to main;
+  `full-gate` runs it on macOS and Ubuntu nightly and on demand
+  (`workflow_dispatch`). A test the selection missed fails on main: add its
+  path to the map.
 - The coordinator runs only the local part on each pull request, on its
   branch: `python3 scripts/check_all.py --changed --runtime-only` (under
   `lane-heavy`; from Rex the Herdr check uses the running Herdr server, or the
@@ -166,9 +176,9 @@ Each part of the gate runs once, where it can:
 
 The merge train:
 
-1. Per pull request: CI green on its head commit (pending, skipped or failed is
-   not passing; the Linux job is reported although it does not fail the run)
-   and `--changed --runtime-only` passed on its branch.
+1. Per pull request: CI's `pr-gate` green on its head commit (pending, skipped
+   or failed is not passing) and `--changed --runtime-only` passed on its
+   branch.
 2. Merge a batch of pull requests gated that way.
 3. On the default branch after each batch (or nightly), before the next batch:
    the full gate, `python3 scripts/check_all.py --changed --machine <label>`.

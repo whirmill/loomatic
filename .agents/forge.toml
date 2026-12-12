@@ -6,9 +6,10 @@ merge_method = "merge"
 # The merge commit's author email is this checkout's user.email (a per-repository identity), not the
 # GitHub account's primary email.
 merge_author = "git"
-# The check the main ruleset requires. A draft PR's run reports the gate as skipped (ci.yml skips drafts),
-# and with this list that leftover skipped check no longer stops forge-task finish.
-required_checks = ["gate (macos-latest)"]
+# The check the main ruleset requires (ci.yml's pull request tier). A draft PR's run reports it as skipped (ci.yml
+# skips drafts), and with this list that leftover skipped check, and the main-gate and full-gate jobs a pull request
+# never runs, no longer stop forge-task finish.
+required_checks = ["pr-gate"]
 
 # Project Status per step; the Loomatic Project has no release stage.
 [status]

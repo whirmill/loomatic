@@ -45,8 +45,8 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 - `python3 scripts/bootstrap.py install --yes [--skip-dependency-install]`: install or refresh into `$HOME`.
 - `python3 scripts/bootstrap.py install --yes --changed-since installed`: sync only what changed since the last
   full install.
-- `python3 scripts/check_all.py`: the local gate, pytest around (`--changed`, `--runtime-only`, `--machine`, `--jobs`,
-  `-- PYTEST-ARGS`); `uv run pytest scripts/test_<area>.py` for focused tests; `uv run ruff check` to lint.
+- `python3 scripts/check_all.py`: the local gate, pytest around (`--changed`, `--runtime-only`, `--impacted`, `--machine`,
+  `--jobs`, `-- PYTEST-ARGS`); `uv run pytest scripts/test_<area>.py` for focused tests; `uv run ruff check` to lint.
 - `python3 scripts/render_contracts.py [--write]`: check or regenerate the root contracts.
 
 Flags are in each command's `--help`; components, overlays and validation in `docs/bootstrap.md`.
@@ -61,8 +61,10 @@ with `node`) and the suites that need a process of their own. Keep them hermetic
 state; a PATH with system directories comes from `gate_python.system_path()`.
 
 The gate is split (`docs/orchestration.md`): a lane runs only the focused tests of its area. A pull request needs
-`python3 scripts/check_all.py --changed --runtime-only` on the workstation plus CI green on its head commit (CI
-runs the pytest suite and ruff on macOS and Linux); `check_all.py --changed --machine <label>` runs on main after merges.
+`python3 scripts/check_all.py --changed --runtime-only` on the workstation plus CI's `pr-gate` green on its head commit
+(Ubuntu: ruff and `check_all.py --impacted`, the tests its changed paths select through `scripts/impacted_tests.toml`,
+the full suite when one is not covered); CI's `main-gate` runs the full suite on every push to main and `full-gate` on
+macOS and Linux nightly; `check_all.py --changed --machine <label>` runs on main after merges.
 Pending, skipped or failed CI is never passing; report a failed Linux job too. Fix Linux issues when observed.
 
 ## Commits and pull requests

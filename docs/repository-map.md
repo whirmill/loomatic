@@ -38,7 +38,7 @@ rendered or left machine-local.
 | `docs/` | runbooks and focused notes (index in the README; `bootstrap.md` is the bootstrap reference) |
 | `.agents/forge.toml` | this repository's forge settings for `forge-task` (owning remote, required checks, the `[post_merge]` command) |
 | `pyproject.toml`, `uv.lock` | the Python test and lint environment (`uv run --locked pytest`, `uv run ruff check`) |
-| `.github/workflows/ci.yml` | CI: the hermetic gate on GitHub-hosted macOS and Linux runners (see [validation](bootstrap.md#validation)) |
+| `.github/workflows/ci.yml` | CI: the hermetic gate on GitHub-hosted runners, in three tiers (`pr-gate`, `main-gate`, `full-gate`; see [validation](bootstrap.md#validation)) |
 | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` | overview and docs index, contribution and vulnerability-reporting policy, MIT licence, third-party licences |
 | `AGENTS.md` | the repository guidelines agents read in this checkout |
 
@@ -106,7 +106,8 @@ List the shared skills Codex gets (skills/selection.toml) with `python3 scripts/
 ## Validation
 
 `python3 scripts/check_all.py` is the gate, run locally and in CI
-(`.github/workflows/ci.yml`, macOS and Linux runners): pytest over `scripts/`
+(`.github/workflows/ci.yml`; a pull request runs the `--impacted` selection of
+`scripts/impacted_tests.toml`): pytest over `scripts/`
 (`pyproject.toml`, `scripts/conftest.py`; pytest-xdist, `--jobs N|auto`) with
 the source validators, hermetic tests with temporary homes and a bootstrap
 dry-run; `uv run ruff check` lints. Focused

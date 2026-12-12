@@ -66,8 +66,8 @@ and where each rule is enforced are in [principles](docs/principles.md).
 | macOS (Apple Silicon) | primary | the author's workstation; every change is gated there |
 | Linux (glibc x64/ARM64; apt, dnf, pacman or yay) | secondary | bootstraps and runs the toolkit; Linux-only issues are fixed when observed |
 
-Windows is not supported. CI runs the hermetic gate on both macOS and Linux
-(Linux failures do not fail the run yet).
+Windows is not supported. CI runs the hermetic gate on Linux for every pull request and push to main, and on both
+macOS and Linux nightly.
 
 ## Quick start
 
@@ -167,9 +167,10 @@ python3 scripts/check_all.py --changed --runtime-only  # a pull request's local 
 ```
 
 The gate never installs dependencies, logs in or runs model inference. CI
-(`.github/workflows/ci.yml`) runs it on GitHub-hosted macOS and Linux runners
-for ready pull requests (drafts run no CI), pushes to `main` and once a week,
-and is the gate for the source checks. A pull request needs CI green on its head commit plus
+(`.github/workflows/ci.yml`) runs it on GitHub-hosted runners: `pr-gate` (Linux, ready pull requests; drafts
+run no CI) runs the tests the changed paths select (`check_all.py --impacted`), `main-gate` the full suite on
+every push to `main`, `full-gate` the full suite on macOS and Linux nightly. A pull request needs `pr-gate`
+green on its head commit plus
 `--changed --runtime-only` on the workstation (the runtime checks, which CI
 cannot run); the full `--changed --machine <label>`
 runs on the default branch after each batch of merges. Details:
