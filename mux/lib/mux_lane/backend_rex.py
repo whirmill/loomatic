@@ -54,9 +54,11 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import cast
 
 
 import mux_shared
+from mux_shared import Capability
 from mux_rex import client
 from mux_rex.client import NOT_FOUND, UNREACHABLE
 
@@ -412,9 +414,10 @@ class RexStream:
             raise
 
     def _read(self, ready: tuple[int, int] | None) -> None:
-        assert self.proc.stdout is not None
+        proc = cast(subprocess.Popen, self.proc)  # started before its reader thread
+        assert proc.stdout is not None
         with contextlib.suppress(OSError, ValueError):  # ValueError: closed by close() meanwhile
-            for line in self.proc.stdout:
+            for line in proc.stdout:
                 self.lines.put(line)
                 self._signal(ready)
         self.lines.put(None)
@@ -555,6 +558,7 @@ class RexBackend:
     label = "Rex"
     unresponsive = "rex_unresponsive"
     restores_identity = False  # the block ID is the identity: `send` needs no look before its own
+    capabilities = mux_shared.CAPABILITIES["rex"]  # docs/mux.md, Capability differences
 
     # identity ---------------------------------------------------------------------------------------
 
@@ -657,7 +661,7 @@ class RexBackend:
             if found is UNREAD:
                 found = self.status(block)
             if found:
-                state, note = mapped(found)
+                state, note = mapped(cast(dict, found))
                 if state:
                     return block, state, None, note
             if self.harness_gone(block):
@@ -977,7 +981,8 @@ class RexBackend:
                 signing = False
                 try:
                     found = self.status(pane)
-                    if found and sign_in_record(found, kind):
+                    # Why a harness is blocked (agy's sign-in, kind auth) is a Rex capability (docs/mux.md).
+                    if found and Capability.AGENT_BLOCKED_KIND in self.capabilities and sign_in_record(found, kind):
                         # agy's report before it signs in at startup: no dialog while its screen shows the sign-in.
                         # With the spinner gone the same report (read again: it may have just signed in) is a
                         # login blocker for the user; a newer report is judged as any other.

@@ -16,8 +16,10 @@ import time
 from collections.abc import Iterator
 from contextvars import ContextVar
 from pathlib import Path
+from typing import cast
 
 import herdr_shared
+import mux_shared
 
 from . import ctx
 from .backend import Event
@@ -299,8 +301,9 @@ class HerdrStream:
             # A move's event names the pane by its new ID (data.pane.pane_id) and the old one as
             # data.previous_pane_id; within a workspace the ID stays, across workspaces it changes
             # (herdr 0.9.5, live). Re-resolve the lanes it names.
-            return Event("changed", {pane, data.get("previous_pane_id")} - {None}, moved=name == "pane_moved")
-        return Event("state", {pane} - {None}, state=data.get("agent_status"))
+            return Event("changed", cast("set[str]", {pane, data.get("previous_pane_id")} - {None}),
+                         moved=name == "pane_moved")
+        return Event("state", cast("set[str]", {pane} - {None}), state=data.get("agent_status"))
 
 
 class HerdrBackend:
@@ -309,6 +312,7 @@ class HerdrBackend:
     unresponsive = "herdr_unresponsive"
     # A look gives a restarted harness its lane name back (restore_identity): `send` looks first.
     restores_identity = True
+    capabilities = mux_shared.CAPABILITIES["herdr"]  # docs/mux.md, Capability differences
 
     # identity ---------------------------------------------------------------------------------------
 

@@ -196,6 +196,11 @@ class Backend:
     runner_file: Path = Path()
     doc = ""
 
+    @property
+    def capabilities(self) -> frozenset[mux_shared.Capability]:
+        """This backend's capabilities (mux_shared.CAPABILITIES, docs/mux.md's table)."""
+        return mux_shared.backend_capabilities(self.name)
+
     def default_workspace(self) -> str:
         raise NotImplementedError
 

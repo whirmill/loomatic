@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Type-check the lane state machines with basedpyright.
+"""Type-check the lane state machines and the lane backend interface with basedpyright.
 
 The lane engine's closed sets of states are enums (mux/lib/mux_lane/kinds.py: Outcome, Submitted,
 Delivery), and the functions that branch on them are exhaustive `match` statements ending in
-`assert_never`. This gate runs basedpyright (standard mode, Python 3.11, reportMatchNotExhaustive as an
-error) over the modules that hold and branch on them (MODULES) and fails on any diagnostic.
+`assert_never`. Both lane backends (backend_herdr.HerdrBackend, backend_rex.RexBackend) implement one
+Protocol, mux_lane/backend.py's LaneBackend (their event streams its EventStream): backend.named() stores each
+in a dict typed with it, so a backend that drifts from the Protocol (a member missing, a signature or a return
+type changed) is a diagnostic there. This gate runs basedpyright (standard mode, Python 3.11,
+reportMatchNotExhaustive as an error) over the modules that hold and branch on the enums and over the backend
+interface, both backends and the calls through it (MODULES), and fails on any diagnostic.
 
 It proves its own reach on every run: a probe module beside them branches on each enum with one member
-left out, and the check fails unless basedpyright reports exactly those probes (one per enum) and nothing
-else. basedpyright comes from the lsp-python dependency (config/bootstrap.toml, npm), opt-in through the nvim
+left out, hands a class lacking LaneBackend's members out as one, and hands both real backends out as
+LaneBackend; the check fails unless basedpyright reports exactly the marked probes (one per enum, one for
+the partial backend) and nothing else. basedpyright comes from the lsp-python dependency (config/bootstrap.toml, npm), opt-in through the nvim
 component (CI installs the same pin); the gate names the pinned version and, as the bootstrap keeps an installed
 copy of any version, runs the one it finds, saying so when it differs from the pin. Without basedpyright on PATH
 it skips with one SKIP line (exit 0) on a workstation, and fails in CI (CI or GITHUB_ACTIONS set), where a skip
@@ -27,12 +32,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "mux/lib"
-# The modules that define the enums or branch on them exhaustively.
-MODULES = ("mux_lane/kinds.py", "mux_lane/engine.py", "mux_lane/waiting.py", "mux_lane/ledger.py")
+HERDR_LIB = ROOT / "herdr/lib"  # herdr_shared, which the Herdr backend imports
+# The modules that define the enums or branch on them exhaustively; the lane backend Protocol, both backends that
+# implement it and the engine's calls through it (api.py).
+MODULES = ("mux_lane/kinds.py", "mux_lane/engine.py", "mux_lane/waiting.py", "mux_lane/ledger.py",
+           "mux_lane/backend.py", "mux_lane/backend_herdr.py", "mux_lane/backend_rex.py", "mux_lane/api.py")
 PROBE = '''from __future__ import annotations
 
 from typing import assert_never
 
+from mux_lane.backend import LaneBackend
+from mux_lane.backend_herdr import HerdrBackend
+from mux_lane.backend_rex import RexBackend
 from mux_lane.kinds import Delivery, Outcome, Submitted
 
 
@@ -59,6 +70,22 @@ def delivery(state: Delivery) -> int:
             return 1
         case _:
             assert_never(state)  # probe: Delivery.ACKED is not handled
+
+
+class Partial:
+    name = "partial"
+    label = "Partial"
+
+    def own_pane(self) -> dict:
+        return {}
+
+
+def partial() -> LaneBackend:
+    return Partial()  # probe: Partial lacks LaneBackend's members
+
+
+def backends() -> tuple[LaneBackend, LaneBackend]:
+    return HerdrBackend(), RexBackend()  # both backends are LaneBackends: no diagnostic
 '''
 PROBE_NAME = "lane_types_probe.py"
 
@@ -74,7 +101,7 @@ def run(basedpyright: str, probe_dir: Path) -> list[dict]:
     """basedpyright's diagnostics over MODULES and the probe, from its JSON report."""
     files = [str(LIB / module) for module in MODULES] + [str(probe_dir / PROBE_NAME)]
     config = {"typeCheckingMode": "standard", "pythonVersion": "3.11", "reportMatchNotExhaustive": "error",
-              "extraPaths": [str(LIB)], "include": files}
+              "extraPaths": [str(LIB), str(HERDR_LIB)], "include": files}
     (probe_dir / "pyrightconfig.json").write_text(json.dumps(config))
     # English messages whatever the locale (basedpyright localizes them).
     env = {**os.environ, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
@@ -100,7 +127,8 @@ def main() -> int:
     basedpyright = shutil.which("basedpyright")
     pin = pinned()
     if basedpyright is None:
-        missing = "basedpyright is not on PATH, the lane state machines were not type-checked"
+        missing = ("basedpyright is not on PATH, the lane state machines and the lane backend interface were not "
+                   "type-checked")
         if in_ci():
             # CI is where every pull request is checked: a silent skip there would check none.
             print(f"[check_lane_types] FAILED: {missing}; CI installs basedpyright@{pin} "
@@ -130,14 +158,16 @@ def main() -> int:
     probe_lines = sorted(item.get("range", {}).get("start", {}).get("line", -1) + 1 for item in probes)
     expected = [number for number, line in enumerate(PROBE.splitlines(), 1) if "# probe:" in line]
     if probe_lines != expected or any(item.get("severity") != "error" for item in probes):
-        print(f"[check_lane_types] FAILED: the non-exhaustive probes must be errors on lines {expected}, got "
+        print(f"[check_lane_types] FAILED: the probes must be errors on lines {expected}, got "
               f"{[(item.get('rule'), item.get('range', {}).get('start', {}).get('line', -1) + 1) for item in probes]}: "
-              "the check no longer proves exhaustiveness", file=sys.stderr)
+              "the check no longer proves exhaustiveness and the backend interface", file=sys.stderr)
         return 1
     if real:
-        print(f"[check_lane_types] FAILED: {len(real)} diagnostic(s) in the lane state modules", file=sys.stderr)
+        print(f"[check_lane_types] FAILED: {len(real)} diagnostic(s) in the lane state and backend modules",
+              file=sys.stderr)
         return 1
-    print(f"[check_lane_types] OK: no diagnostics; the {len(expected)} non-exhaustive probes were caught")
+    print(f"[check_lane_types] OK: no diagnostics; the {len(expected)} probes (non-exhaustive matches, a partial "
+          "lane backend) were caught")
     return 0
 
 
