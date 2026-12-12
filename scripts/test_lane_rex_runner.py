@@ -109,8 +109,8 @@ class LaneRunnerGroupTest(unittest.TestCase):
 
 
 class NeutralEnvNamesRexTest(LaneRexTestCase):
-    """On Rex: backend_rex's settings and rex_bin read LANE_<X> first, then the permanent alias HERDR_LANE_<X>;
-    the call bound (LANE_CALL_S, MUX_CALL_S, HERDR_LANE_CALL_S, HERDR_CALL_S) reaches `lane`."""
+    """On Rex: backend_rex's settings and rex_bin read LANE_<X>; the call bound (LANE_CALL_S, MUX_CALL_S,
+    HERDR_CALL_S) reaches `lane`."""
 
     PROBE = ("import json, sys; sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True\n"
              "from mux_lane import backend_rex, config\n"
@@ -120,12 +120,12 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
              " 'REX': backend_rex.rex_bin(), 'REX_RUNNER': str(backend_rex.runner_path()),"
              " 'CALL_S': config.HERDR_CALL_S}))\n")
     NAMES = ("REX_HOST_TIMEOUT_S", "REX_PASTE_SETTLE_S", "REX_QUIET_READY_S", "REX_SUBMIT_S", "REX", "REX_RUNNER")
-    CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S", "HERDR_LANE_CALL_S", "HERDR_CALL_S")
+    CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S", "HERDR_CALL_S")
 
     def bare_env(self, **extra: str) -> dict[str, str]:
         """self.env() without any of the names under test, plus `extra`."""
         names = {*self.CALL_NAMES, *(f"{prefix}{suffix}" for suffix in self.NAMES
-                                      for prefix in ("LANE_", "HERDR_LANE_")), "MUX_SERVICE_REX"}
+                                      for prefix in ("LANE_",)), "MUX_SERVICE_REX"}
         return {**{key: value for key, value in self.env().items() if key not in names}, **extra}
 
     def probe(self, **env: str) -> dict:
@@ -137,31 +137,27 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
     def test_backend_rex_reads_the_neutral_name_first(self) -> None:
         for suffix in self.NAMES:
             number = suffix != "REX" and suffix != "REX_RUNNER"
-            neutral, alias = ("7", "8") if number else (str(self.tmp / "neutral"), str(self.tmp / "alias"))
-            for env, value in (({f"LANE_{suffix}": neutral}, neutral), ({f"HERDR_LANE_{suffix}": alias}, alias),
-                               ({f"LANE_{suffix}": neutral, f"HERDR_LANE_{suffix}": alias}, neutral)):
+            neutral = "7" if number else str(self.tmp / "neutral")
+            for env, value in (({f"LANE_{suffix}": neutral}, neutral),):
                 with self.subTest(suffix=suffix, env=env):
                     self.assertEqual(self.probe(**env)[suffix], float(value) if number else value)
-        # rex_bin: LANE_REX, then HERDR_LANE_REX, then MUX_SERVICE_REX.
+        # rex_bin: LANE_REX, then MUX_SERVICE_REX.
         self.assertEqual(self.probe(MUX_SERVICE_REX="/x/service-rex")["REX"], "/x/service-rex")
-        self.assertEqual(self.probe(HERDR_LANE_REX="/x/alias", MUX_SERVICE_REX="/x/service-rex")["REX"], "/x/alias")
 
     def test_the_call_bound_reaches_lane_under_each_name(self) -> None:
         for name in self.CALL_NAMES:
             with self.subTest(alone=name):
                 self.assertEqual(self.probe(**{name: "3"})["CALL_S"], 3.0)
-        self.assertEqual(self.probe(LANE_CALL_S="1", MUX_CALL_S="2", HERDR_LANE_CALL_S="3", HERDR_CALL_S="4")["CALL_S"],
-                         1.0)
-        self.assertEqual(self.probe(MUX_CALL_S="2", HERDR_LANE_CALL_S="3", HERDR_CALL_S="4")["CALL_S"], 2.0)
+        self.assertEqual(self.probe(LANE_CALL_S="1", MUX_CALL_S="2", HERDR_CALL_S="4")["CALL_S"], 1.0)
+        self.assertEqual(self.probe(MUX_CALL_S="2", HERDR_CALL_S="4")["CALL_S"], 2.0)
         # End to end through the launcher: a wedged rex is cut off at the bound (`lane whoami` asks Rex about the
-        # caller's block), whichever name sets it; the neutral one wins over an alias set much higher.
+        # caller's block), whichever name sets it; the first name wins over a later one set much higher.
         slow = self.tmp / "slow-bin"
         slow.mkdir()
         (slow / "rex").write_text("#!/bin/sh\nexec sleep 30\n")
         (slow / "rex").chmod(0o755)
-        for env in ({"LANE_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5"}, {"HERDR_LANE_CALL_S": "0.5"},
-                    {"HERDR_CALL_S": "0.5"}, {"LANE_CALL_S": "0.5", "HERDR_LANE_CALL_S": "60"},
-                    {"MUX_CALL_S": "0.5", "HERDR_CALL_S": "60"}):
+        for env in ({"LANE_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5"},
+                    {"HERDR_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5", "HERDR_CALL_S": "60"}):
             with self.subTest(env=env):
                 started = time.monotonic()
                 done = subprocess.run([sys.executable, "-B", str(LANE), "whoami"], capture_output=True, text=True,
@@ -172,8 +168,7 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
                 self.assertLess(time.monotonic() - started, 15)
 
     def test_the_runner_gets_the_start_wait_under_the_neutral_name(self) -> None:
-        for env, value in (({"HERDR_LANE_START_READY_S": "45"}, "45"),
-                           ({"LANE_START_READY_S": "40", "HERDR_LANE_START_READY_S": "45"}, "40")):
+        for env, value in (({"LANE_START_READY_S": "40"}, "40"),):
             with self.subTest(env=env):
                 name = f"lane-s{value}"
                 self.start(name, **env)

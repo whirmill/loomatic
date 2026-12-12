@@ -1012,10 +1012,6 @@ class MachineLaneTests(unittest.TestCase):
                             and "herdr-lane remote read --protocol 5 --lane fix-x --lines 20" in line for line in calls))
         # Read there by that machine's own Herdr.
         self.assertEqual(calls[-1], "box2: herdr agent read fix-x --source recent-unwrapped --lines 20")
-        # An older herdr-lane there: Herdr's own machine route.
-        old = self.run_tool("read", "fix-x", FAKE_OLD="1")
-        self.assertEqual((old.returncode, old.stdout), (0, "Opus 5.5 · Claude Max\n"), old.stderr)
-        self.assertEqual(self.lines()[-1], "box2: herdr agent read fix-x --source recent-unwrapped")
         down = self.run_tool("read", "fix-x", FAKE_SSH_DOWN="1")
         self.assertEqual(down.returncode, 1)
         self.assertIn("box2 (me@box) is not reachable over SSH", down.stderr)
@@ -1735,18 +1731,6 @@ class MachineLaneTests(unittest.TestCase):
         self.assertNotIn("--file", watch)
         self.assertIn("box2: herdr agent wait fix-x --timeout 30000", self.lines())  # no event bus in the fake
 
-    def test_an_older_herdr_lane_there_waits_without_checkpoints(self) -> None:
-        self.start()
-        out = self.run_tool("send", "fix-x", "go", "--foreground", "--timeout-min", "0.5", FAKE_OLD="1")
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("settled: idle. Checkpoints are off for this wait: herdr-lane on box2 predates them", out.stdout)
-        # Still watched there (so laneguard there sees an armed wait), without checkpoints.
-        watch = next(line for line in self.lines() if "remote watch" in line)
-        self.assertNotIn("checkpoints", watch)
-        down = self.run_tool("send", "fix-x", "go", "--foreground", FAKE_SSH_DOWN="1")
-        self.assertIn("is not reachable over SSH", down.stdout)
-        self.assertIn("nothing was sent", down.stdout)
-
     def test_a_herdr_mirror_is_never_released_as_a_rex_one(self) -> None:
         # The peer also keeps Rex mirrors (scripts/test_lane_rex.py): its version says so, and a Rex route never
         # matches a Herdr mirror of the same name and identity.
@@ -1829,22 +1813,6 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(granted.returncode, 0, granted.stderr)
         self.assertEqual(json.loads((self.peer / "fix-x.mirror").read_text())["allow"], ["merge"])
         self.assertEqual(self.record()["allow"], ["merge"])
-
-    def test_watch_polls_a_machine_whose_herdr_lane_predates_the_event_watch(self) -> None:
-        """An older herdr-lane there refuses `remote lanes`; the watch polls it as before."""
-        self.start()
-        sent = self.run_tool("send", "fix-x", "do it", "--no-wait", "--until-file", str(self.result))
-        self.assertEqual(sent.returncode, 0, sent.stderr)
-        watcher = subprocess.Popen([sys.executable, str(TOOL), "watch", "fix-x", "--foreground", "--timeout-min", "0.3"],
-                                   env={**self.env, "HERDR_LANE_WATCH_REMOTE_POLL_S": "0.3", "FAKE_OLD": "1",
-                                        "HERDR_LANE_IDLE_GRACE_S": "600"}, stdout=subprocess.PIPE, text=True)
-        time.sleep(1.5)
-        self.result.write_text("RESULT: done\n")
-        out, _ = watcher.communicate(timeout=60)
-        self.assertEqual(watcher.returncode, 0, out)
-        self.assertIn(f"Herdr lane fix-x: {self.result} on box2 ends with 'RESULT: done' (lane idle).", out)
-        self.assertIn("box2: polled every 0.3 s (its herdr-lane has no event-driven watch", out)
-        self.assertTrue(any("herdr-lane remote poll" in line for line in self.lines()))
 
     def test_start_wt_branch_makes_the_worktree_on_the_machine(self) -> None:
         wt = self.bin_dir / "wt"
@@ -1958,7 +1926,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertTrue((self.peer / "fix-x.seen").exists())
 
     def test_remote_watch_rearm_settled_after_result_told_while_working(self) -> None:
-        for mode_env in ({}, {"FAKE_OLD": "1"}):
+        for mode_env in ({},):
             with self.subTest(mode_env=mode_env):
                 (self.state / "herdr-lane/fix-x.lane").unlink(missing_ok=True)
                 (self.state / "herdr-lane/fix-x.sent").unlink(missing_ok=True)

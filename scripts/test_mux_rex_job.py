@@ -876,11 +876,9 @@ class RexJobTest(unittest.TestCase):
         refused = subprocess.run(["sh", "-c", command], env=self.env(), text=True, capture_output=True, timeout=30)
         self.assertIn("refused: this runs as `... &`", refused.stderr)
         self.assertNotIn("RESULT", refused.stdout)
-        # `LANE_ASYNC_OK=1 mux-job wait` skips the check on Rex (the launcher maps no names there), as does
-        # its alias HERDR_LANE_ASYNC_OK; the neutral name wins when both are set.
+        # `LANE_ASYNC_OK=1 mux-job wait` skips the check on Rex (the launcher maps no names there).
         launched = f"{shlex.quote(sys.executable)} -B {shlex.quote(str(LAUNCHER))} wait unit --foreground & wait"
-        for names, skipped in (({"LANE_ASYNC_OK": "1"}, True), ({"HERDR_LANE_ASYNC_OK": "1"}, True),
-                               ({"LANE_ASYNC_OK": "0", "HERDR_LANE_ASYNC_OK": "1"}, False)):
+        for names, skipped in (({"LANE_ASYNC_OK": "1"}, True), ({"LANE_ASYNC_OK": "0"}, False)):
             with self.subTest(names=names):
                 done = subprocess.run(["sh", "-c", launched], env=self.env(MUX_BACKEND="rex", **names), text=True,
                                       capture_output=True, timeout=30)
@@ -889,7 +887,7 @@ class RexJobTest(unittest.TestCase):
                     self.assertNotIn("refused", done.stderr)
                 else:
                     self.assertIn("refused: this runs as `... &`", done.stderr)
-                    self.assertIn("LANE_ASYNC_OK=1, alias HERDR_LANE_ASYNC_OK=1, skips this check", done.stderr)
+                    self.assertIn("LANE_ASYNC_OK=1 skips this check", done.stderr)
                     self.assertNotIn("RESULT", done.stdout)
         unknown = self.cli("wait", "nope", "--foreground")
         self.assertEqual(unknown.returncode, 1)

@@ -336,7 +336,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             "backend_rex.RexStream(['block:01'])\n"
         )
         res = subprocess.run([sys.executable, "-B", "-c", driver],
-                             env={**self.env(), "LANE_REX": str(bare_rex), "HERDR_LANE_REX": str(bare_rex)},
+                             env={**self.env(), "LANE_REX": str(bare_rex)},
                              capture_output=True, text=True, timeout=15)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertTrue(self.wait_until(lambda: pid_file.exists(), timeout=5.0), "bare rex events did not write pid")
