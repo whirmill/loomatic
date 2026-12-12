@@ -183,6 +183,17 @@ recall as an injected system message (`injectSteps`) and prints `{}` when memory
 is off or anything fails. Checkpoints are manual, as in Codex:
 `agent-memory checkpoint`.
 
+## Root sessions without permission prompts
+
+agy has no setting like Claude Code's `defaultMode: bypassPermissions`: `/config`'s Agent Mode offers `default`,
+`accept-edits`, `auto` (still prompts on irreversible actions) and `plan`, and only the
+`--dangerously-skip-permissions` flag skips every tool prompt (it still blocks agy's system command denylist).
+So the managed `~/.zshrc` defines an `agy` function in interactive shells that runs the real `agy` with that flag
+first, the same access lanes get (`mux/lib/mux_lane/config.py` `ACCESS`): `agy`, `agy --model X` and
+`agy models` are typed as before. It adds nothing when the flag is already given, inside a lane
+(`LOOMATIC_LANE` set: the lane passes its own flags) or with `LOOMATIC_AGY_PROMPTS=1`; `command agy`
+bypasses it; non-interactive shells and scripts are unaffected (issue #76).
+
 ## Steering and background jobs
 
 `queuedMessages: "send-immediately"` (managed) makes **Enter** while agy works
