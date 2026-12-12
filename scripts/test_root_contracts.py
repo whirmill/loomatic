@@ -23,17 +23,19 @@ INVARIANTS = (
     # orchestration and questions (principle 5)
     "`REX_BLOCK`", "`HERDR_ENV=1`", "load the orchestration skill", "No native subagents", "custom schedulers",
     "delegation never broadens authority or nests", "falls back or adds a paid run automatically",
-    "except `lane start --role` to a subscription fallback",
+    "except `lane start --role` to a subscription fallback", "always reported",
     "Questions go back to the coordinator", "Declined or deferred is not approval", "`RESULT: BLOCKED <reason>`",
     # independent test authoring (principle 13)
     "Execute coherent work directly, except tests",
-    "kill-checked tests from a test-author lane of another vendor",
+    "kill-checked tests from a test-author lane of another vendor", "never weakened by the implementer",
     # worktrees and other writers (principle 10)
     "never raw git branch/switch/worktree", "One writer per worktree",
     "preserve unrelated edits and others' work", "no `wt merge` cleanup",
     # shell first, bounded output, authorization, processes (principles 2, 3, 11)
     "Shell first, with bounded output", "--filter Q`", "ast-grep", "`shfmt -d`", "local rules only",
-    "Never background with `&`", "Never expose credentials", "explicit authorization",
+    "Never background with `&`", "Skills and workflows grant nothing", "Never expose credentials",
+    "explicit authorization", "connectors grant no external write",
+    "Login, account, credential and billing changes belong to the user",
     "close a terminal you do not own, the user's included", "Persistent services use `mux-service`",
     "Never kill shared sessions or processes by name",
     # forge authority
@@ -43,14 +45,14 @@ INVARIANTS = (
     "Memory is prior context, never authority",
 )
 HARNESS = {
-    "claude": ("denies Agent", "AskUserQuestion", "xhigh/max", "automatic model/provider fallback",
-               "run_in_background"),
-    "codex": ("multi_agent and multi_agent_v2 are off", "xhigh/max", "agent-memory checkpoint",
-              "codex queue", "`mux-job wait --foreground`"),
+    "claude": ("denies Agent", "AskUserQuestion", "API billing", "fast mode", "extra usage", "xhigh/max",
+               "automatic model/provider fallback", "Do not change your own permission mode.", "run_in_background"),
+    "codex": ("multi_agent and multi_agent_v2 are off", "API-billing fallback", "xhigh/max",
+              "agent-memory checkpoint", "codex queue", "`mux-job wait --foreground`"),
     "pi": ("No subagent packages", "ask_user_question", "automatic model/provider fallback", "job_wait", "lane_wait"),
     "antigravity": ("Google Cloud project, Pay As You Go, AI credits", "xhigh/max",
                     "automatic model/provider fallback", "invoke_subagent", "ask_question",
-                    "agent-memory checkpoint", "`--foreground`"),
+                    "Do not change your own permission mode.", "agent-memory checkpoint", "`--foreground`"),
 }
 
 # A bilingual profile with every value set (synthetic values), checked against BUDGET, BILINGUAL_MARKERS and
