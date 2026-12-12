@@ -30,7 +30,8 @@ from harness_config import HOOK_PYTHON
 
 REPO = Path(__file__).resolve().parents[1]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
-TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"]]
+TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"],
+            *MANIFEST["aliases"]["dependencies"]["agent-checks"]]
 BASELINE = claude_config.read_settings(REPO / "claude/.claude/settings.json")
 # The never-used Claude Code tools the baseline removes from every session's context, and the skills left
 # without their tool (RemoteTrigger backs /schedule, per the tools reference).

@@ -239,7 +239,7 @@ an empty `~/.local/share/glow`: remove them by hand if you like.
 
 Elixir is no longer a default dependency on any platform (`elixir` and
 `lsp-elixir` are gone), and Neovim has no ElixirLS server, Elixir parser or
-Elixir indent any more. The default `nvim` component retires the ElixirLS release
+Elixir indent any more. The `nvim` component retires the ElixirLS release
 Loomatic unpacked itself (`~/.local/share/elixir-ls/v0.31.1`, exact, with its
 `~/.local/bin/elixir-ls` link; installed where no Homebrew or `yay` copy was
 available). A package manager's Elixir, Erlang or ElixirLS, and an ElixirLS that
@@ -266,7 +266,7 @@ copy of its last managed `~/.config/gh-dash/config.yml`, the former
 own state and cache, and a Homebrew `gh-dash` or `gh` extension, stay.
 
 The opt-in `lnav-jless` component (lnav and jless) is gone: `mux-layout ops`
-follows the mux-job logs with `tail -F`, and `jq` (a default dependency) reads
+follows the mux-job logs with `tail -F`, and `jq` (in the harnesses' `agent-search` toolbelt) reads
 JSON. The default `mux` component retires the `lnav-jless.installed` marker and
 the pinned `~/.local/share/lnav/0.14.1` and `~/.local/share/jless/0.9.0` with
 their `~/.local/bin/lnav` and `~/.local/bin/jless` links, each only when exact.
@@ -291,7 +291,7 @@ sudo apt-get remove chafa yamllint python3-yaml                    # Linux (dnf,
 
 ### Retired: yazi
 
-The opt-in `yazi` component and its pinned `yazi` dependency (file manager) are gone. The default `nvim`
+The opt-in `yazi` component and its pinned `yazi` dependency (file manager) are gone. The `nvim`
 component retires what it installed (`config/retired-paths.json`), each only when exact: the last managed
 `~/.config/yazi/yazi.toml`, the `yazi.installed` marker (under `~/.local/state/loomatic/` or
 `~/.local/state/dotfiles/`) and the pinned release directory `~/.local/share/yazi/26.9.1` when it is exactly the
@@ -440,9 +440,7 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 |---|---|---|
 | `zsh` | `zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh` |
 | `rex` | `rex/` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
-| `nvim` | `nvim/` | `~/.config/nvim` |
 | `git` | `git/` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default` |
-| `ssh` | `ssh/` | `~/.ssh/config` |
 | `codex` | `codex/.codex/` | managed files in `~/.codex` |
 | `pi` | `pi/` | managed files in `~/.pi/agent`, `~/.config/rpiv-ask-user-question/config.json`, Pi helpers in `~/.local/bin` |
 | `claude` | `claude/` | managed files in `~/.claude` |
@@ -452,6 +450,16 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 | `orchestration` | `mux/skills/` | shared skill for Pi/Codex (`~/.agents/skills`) and Claude, the Codex lane hooks in `~/.codex/hooks.json` (Antigravity gets its copy from the `antigravity` component) |
 | `engram-memory` | `engram/`, Pi's `engram-memory` package | `agent-memory` CLI, hooks and skill for Codex and Claude |
 | `worktrunk` | `worktrunk/` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate` |
+
+Opt-in former defaults, kept where a home already has them: `install --yes` without `--components` also syncs a
+component marked `former_default` when its marker exists or the install record names it, with no overlay change, and
+`--changed-since installed` keeps it current like every installed opt-in; a fresh home gets it only from the
+overlay's `[selection]` or `--components`.
+
+| Component | Source | Installs to |
+|---|---|---|
+| `nvim` | `nvim/` | `~/.config/nvim`, and its dependencies: the Neovim toolchain (`neovim tree-sitter c-compiler make unzip tar curl ripgrep fd`), the default language servers (`lsp` alias), `stylua`, `ruff`, `lazygit` |
+| `ssh` | `ssh/` | `~/.ssh/config` |
 
 Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
 ([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits' Pi
@@ -493,18 +501,27 @@ local rules only).
 To have opt-in items on every machine of yours without typing them, list them
 in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
-Default dependencies: the `base` toolchain (`git zsh curl
-neovim tree-sitter c-compiler make unzip tar ripgrep fd bat fzf jq timeout watch
-direnv nvm gh lazygit btop tree pv herdr`), the default language servers (`lsp` alias,
-[Language servers](#language-servers)), `gitleaks`, `yamllint`, the `agent-shell` tools
-(`uv yq shellcheck shfmt actionlint ast-grep glab`) and `ruff`; Linux adds `rex`, the pinned Rex server and CLI
-binary, so a Linux machine can be a Rex host. The `full` alias is these plus `playwright-cli`, which otherwise
-comes with the opt-in `browser-debug` component. Loomatic is a general development environment, so these serve
-every project on the machine, not only this repository; stack-specific tools are opt-in
-([Opt-in tools](#opt-in-tools)).
+Default dependencies are minimal: `git zsh herdr`; Linux adds `rex`, the pinned Rex server and CLI binary, so a
+Linux machine can be a Rex host. Loomatic installs what its defaults and the agents need, and nothing for people
+alone; everything else is opt-in, through the overlay's
+[`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own) or `--dependencies`:
+- the `nvim` component brings the editor's toolchain, the default language servers (`lsp` alias,
+  [Language servers](#language-servers)), `stylua`, `ruff` and `lazygit`;
+- the `toolkit` alias is the people tools (`bat btop watch direnv tree pv gitleaks lazygit`);
+- the `full` alias is every former default (the `base` toolchain `git zsh curl neovim tree-sitter c-compiler make
+  unzip tar ripgrep fd bat fzf jq timeout watch direnv nvm gh lazygit btop tree pv herdr`, the `lsp` alias,
+  `gitleaks`, `yamllint`, the `agent-shell` tools and `ruff`) plus `playwright-cli`, which otherwise comes with the
+  opt-in `browser-debug` component;
+- stack-specific tools ([Opt-in tools](#opt-in-tools)).
+
+A home installed before the minimal defaults keeps what it has: the install record lists the former default
+components and dependencies, so `nvim` and `ssh` stay synced and `--changed-since installed` keeps the recorded
+dependencies current; nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
+`components = ["nvim", "ssh"]`, `dependencies = ["full"]` restores the former default set).
 Harness components also pull their own CLIs (`claude-code`, `codex-cli`,
 `pi-coding-agent`, `antigravity-cli`, `worktrunk`) and the agent toolbelt every root contract names:
-`agent-search` (`ripgrep fd jq fzf gh`) and `agent-shell`. The contracts send
+`agent-search` (`ripgrep fd jq fzf gh`) and `agent-shell`, plus `agent-checks` (`timeout yamllint`, the
+implementation skill's focused checks). The contracts send
 agents shell-first with bounded output (`rg -l/-c/-m`, `| head`), `fd | fzf
 --filter` for uncertain names, ast-grep for structural search and rewrites;
 fff (MCP search index) and RTK (output-rewriting hook) were evaluated and not
@@ -554,7 +571,7 @@ manager. Notable install paths:
 ### Language servers
 
 Neovim enables a server only while its executable is on `PATH` (Mason's `bin` counts), so each one below works as soon
-as it is installed and costs nothing where it is not. The defaults install on every machine (`lsp` alias); every npm one
+as it is installed and costs nothing where it is not. The defaults (`lsp` alias) come with the `nvim` component; every npm one
 requires `nvm`, is an exact package with npm's `--before` cutoff and keeps an installed copy of any version; taplo and
 StyLua are exact SHA-256-verified release pins under `~/.local/share/<tool>/<version>`, linked from `~/.local/bin`.
 
@@ -895,7 +912,7 @@ a failure); an interrupt stops them.
   rule covers every harness.
 - Antigen plugins and Powerlevel10k load only with a real TTY. The first
   interactive shell on a new machine downloads Antigen bundles and is slower.
-- direnv (a default dependency) is hooked into your interactive TTY shells
+- direnv (opt-in, `toolkit` alias) is hooked into your interactive TTY shells
   only: an `.envrc` you have `direnv allow`ed loads on `cd` into its directory
   (or a subdirectory) and unloads on leaving, so a per-client tool identity
   (for example a dedicated `AZURE_CONFIG_DIR` or `KUBECONFIG`) never changes the

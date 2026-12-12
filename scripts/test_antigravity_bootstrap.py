@@ -26,7 +26,8 @@ from gate_python import system_path
 
 REPO = Path(__file__).resolve().parents[1]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
-TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"]]
+TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"],
+            *MANIFEST["aliases"]["dependencies"]["agent-checks"]]
 BASELINE = json.loads((REPO / antigravity_config.SETTINGS_SOURCE).read_text())
 HERDR = {"herdr": {"PreInvocation": [{"command": "bash '/fixture/herdr-agent-state.sh' session", "timeout": 10,
                                       "type": "command"}]}}

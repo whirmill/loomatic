@@ -96,6 +96,7 @@ class ChangedSinceTests(unittest.TestCase):
     def test_paths_with_spaces_and_non_ascii_pick_their_component(self) -> None:
         # `git diff --name-only` split on whitespace lost a config path with a space (47c2ecf).
         spaced = "nvim/.config/nvim/after/ftplugin/with space.lua"
+        self.mark("nvim")  # opt-in: picked only where installed
         for path, component in ((spaced, "nvim"), ("mux/lib/mux_lane/données à part.py", "mux")):
             with self.subTest(path=path):
                 base = self.git("rev-parse", "HEAD")

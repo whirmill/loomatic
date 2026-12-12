@@ -344,6 +344,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         components = app.resolve_components(packages_raw)
         dependencies = app.resolve_dependencies(dependencies_raw)
+        if not split_selector(packages_raw or ""):
+            # A former default this home has stays selected (nvim, ssh), with no overlay change.
+            if kept := [name for name in app.kept_former_defaults() if name not in components]:
+                app.runner.log(f"Former defaults this home has: also syncing {', '.join(kept)}")
+                components = [*components, *kept]
         # The overlay's [selection] (and this machine's) adds to the platform defaults, unless a list is given.
         components, dependencies = app.add_overlay_selection(
             components, dependencies, components_given=bool(split_selector(packages_raw or "")),

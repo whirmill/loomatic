@@ -17,7 +17,7 @@ root CLI sessions through [Rex or Herdr orchestration](orchestration.md).
 ## Install, sync and verification
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages pi,mux,herdr,orchestration --dependencies pi-coding-agent,worktrunk,agent-search,agent-shell
+python3 scripts/bootstrap.py install --yes --packages pi,mux,herdr,orchestration --dependencies pi-coding-agent,worktrunk,agent-search,agent-shell,agent-checks
 python3 scripts/bootstrap.py install --yes --packages pi,orchestration --skip-dependency-install
 uv run pytest scripts/test_pi_bootstrap.py scripts/test_pi_package_manifests.py scripts/test_orchestration.py \
   scripts/test_pi_engram_memory.py scripts/test_pi_browser_helper.py
@@ -42,7 +42,7 @@ since Pi never updates itself here. Any other `pi`, even at 1.9.1, is replaced: 
 newer or unmanaged one is reported, and a different `~/.local/bin/pi` moves to the
 bootstrap backup. Nothing is written into a Homebrew or nvm prefix: a
 `pi-coding-agent` formula's `/opt/homebrew/bin/pi` stays installed, shadowed and
-listed by `bootstrap.py doctor`. Worktrunk 0.84.0, the agent toolbelt (agent-search, agent-shell) and pinned npm packages. Transitive
+listed by `bootstrap.py doctor`. Worktrunk 0.84.0, the agent toolbelt (agent-search, agent-shell, agent-checks) and pinned npm packages. Transitive
 npm resolution is not byte-identical across dates; do not pi update blindly.
 Configuration-only sync installs no package. Runtime rules live in
 ~/.pi/agent/AGENTS.md, rendered from `contracts/`; it absorbed the former

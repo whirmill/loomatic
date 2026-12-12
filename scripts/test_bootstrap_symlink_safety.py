@@ -83,7 +83,7 @@ def run(root_arg: Path) -> int:
     os.symlink(repo / "zsh/.config/zsh", fake_home / ".config/zsh")
 
     log(f"Running bootstrap against fake HOME rooted at {fake_home}")
-    run_bootstrap(fake_home)
+    run_bootstrap(fake_home, "default,nvim,ssh")  # nvim and ssh are opt-in
 
     for directory in [
         fake_home / ".codex",
@@ -193,7 +193,7 @@ trust_level = "trusted"
     os.symlink(repo / "nvim/.config/nvim/README.md", nested_home / ".config/nvim/README.md")
 
     log(f"Running bootstrap against nested-symlink HOME rooted at {nested_home}")
-    run_bootstrap(nested_home)
+    run_bootstrap(nested_home, "default,nvim")  # nvim is opt-in
 
     ensure((repo / "nvim/.config/nvim/lua/loomatic/health.lua").exists(), "Bootstrap removed tracked repo file in nested symlink scenario")
     ensure(not (nested_home / ".config/nvim/README.md").is_symlink(), "Nested repo-backed file symlink was not materialized before bootstrap")

@@ -94,12 +94,14 @@ def review(cwd: str, env: Mapping[str, str], result: str | None) -> Preset:
         lanes = state_home(env) / "herdr-lane"
         target = str(lanes) if lanes.is_dir() else None
     if not tool("lazygit", env):
-        git_note: str | None = "lazygit is not installed: it is a default component (Loomatic bootstrap)"
+        git_note: str | None = ("lazygit is not installed: it is opt-in (Loomatic bootstrap: --components nvim, or "
+                                "--dependencies toolkit)")
     elif not in_git_worktree(Path(cwd)):
         git_note = f"not a Git worktree: {cwd}: run mux-layout review from the worktree to review"
     else:
         git_note = None
-    nvim_note = None if tool("nvim", env) else "nvim is not installed: it is a default dependency (Loomatic bootstrap)"
+    nvim_note = None if tool("nvim", env) else ("nvim is not installed: no default dependency brings it, the nvim "
+                                                "component does (Loomatic bootstrap: --components nvim)")
     nvim_line = shlex.join(["nvim", "-R", target or "."])
     name = Path(result).stem if result is not None else ""
     tab = f"review:{name}"[:LABEL_CHARS] if name else "review"
@@ -110,7 +112,7 @@ def review(cwd: str, env: Mapping[str, str], result: str | None) -> Preset:
 def ops(cwd: str, env: Mapping[str, str], backend: str) -> Preset:
     """btop, `tail -F` on this backend's mux-job logs (a note while there are none), the services every 10 s."""
     btop_note = None if tool("btop", env) else (
-        "btop is not installed (a default Loomatic dependency): install it with "
+        "btop is not installed (opt-in, Loomatic's toolkit alias): install it with "
         "python3 scripts/bootstrap.py deps install --dependencies btop --yes, or brew install btop, apt install btop")
     jobs = state_home(env) / "mux-job" / backend
     # The shell in the pane expands the glob: every log there when the line runs.
@@ -118,7 +120,7 @@ def ops(cwd: str, env: Mapping[str, str], backend: str) -> Preset:
     logs_note = None if any(jobs.glob("*.log")) else f"no mux-job logs yet in {jobs}"
     services_note = None
     if not tool("watch", env):
-        services_note = "watch is not installed: it is a default component (Loomatic bootstrap)"
+        services_note = "watch is not installed: it is opt-in (Loomatic bootstrap: --dependencies toolkit)"
     elif not tool("mux-service", env):
         services_note = "mux-service is not on PATH: sync the mux component (Loomatic bootstrap)"
     services_line = f"watch -n {SERVICES_REFRESH_S} mux-service list"

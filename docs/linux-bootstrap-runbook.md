@@ -9,18 +9,20 @@ change made there.
 ## What the script does
 
 1. Installs the dependency set through apt, dnf, pacman or yay, then probes every
-   version again: Neovim `0.12+`, tree-sitter CLI `0.26.1+`, a C compiler, `make`,
-   archive and search tools, the shell and Git toolchain, language servers,
-   `herdr`, `gh`, `lazygit`, `btop`, `tree`, `pv`, `gitleaks`, `yamllint`, the `agent-shell` tools, `ruff`
-   and the pinned `rex`
-   server binary ([Rex server](#rex-server-linux-only)).
+   version again: the minimal defaults (`git`, `zsh`, `herdr` and the pinned `rex`
+   server binary, [Rex server](#rex-server-linux-only)) and what the harnesses bring (the
+   `agent-search`, `agent-shell` and `agent-checks` tools). The opt-in `nvim` component adds Neovim
+   `0.12+`, tree-sitter CLI `0.26.1+`, a C compiler, `make`, archive tools, language servers, `stylua`,
+   `ruff` and `lazygit`; the `toolkit` alias (`bat btop watch direnv tree pv gitleaks lazygit`) and
+   `full` (every former default) are opt-in too.
 2. Installs `antigen` to `~/.antigen/antigen.zsh` and `nvm` to `~/.nvm` with the
    official pinned `install.sh` and `PROFILE=/dev/null`, so repo-managed shell
    files stay authoritative.
-3. Syncs the default components as real files: `zsh`, `nvim`, `git`, `ssh`, `herdr`, `mux`, the AI harnesses
+3. Syncs the default components as real files: `zsh`, `git`, `herdr`, `mux`, the AI harnesses
    (`codex`, `pi`, `claude`, `antigravity`) and their shared pieces (`orchestration`,
    `engram-memory`, `worktrunk`); `rex` syncs no file on Linux and runs
-   `rex skill setup` once the `rex` binary is there. Old repo-backed directory symlinks inside managed targets are
+   `rex skill setup` once the `rex` binary is there; `nvim` and `ssh` are opt-in (kept where a home already
+   has them). Old repo-backed directory symlinks inside managed targets are
    expanded first; generated zsh caches such as `~/.zcompdump` are cleared.
    The former Ghostty config and tmux profile are retired
    ([Retired: Ghostty and the tmux profile](bootstrap.md#retired-ghostty-and-the-tmux-profile)).

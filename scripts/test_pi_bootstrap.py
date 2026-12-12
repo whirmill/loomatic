@@ -399,7 +399,7 @@ class PiBootstrapTests(unittest.TestCase):
             app.runner.run = lambda command, **kwargs: calls.append(command) or RunResult(command, 0)
             with patch("shutil.which", return_value="/fake/pi"), contextlib.redirect_stdout(io.StringIO()):
                 app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=False, deps_only=False)
-            self.assertEqual(dependencies, ["pi-coding-agent", "worktrunk", "ripgrep", "fd", "jq", "fzf", "gh", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"])
+            self.assertEqual(dependencies, ["pi-coding-agent", "worktrunk", "ripgrep", "fd", "jq", "fzf", "gh", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab", "timeout", "yamllint"])
             installs = [call for call in calls if "install" in call]
             self.assertEqual([call[-1] for call in installs], [item if isinstance(item, str) else item["source"] for item in BASELINE["packages"] if (item if isinstance(item, str) else item["source"]).startswith("npm:")])
             self.assertTrue(all(call[1] == f"PI_CODING_AGENT_DIR={home / '.pi/agent'}" for call in installs))
@@ -1220,7 +1220,6 @@ class PiBootstrapTests(unittest.TestCase):
         tools = MANIFEST["aliases"]["dependencies"]["agent-shell"]
         self.assertEqual(tools, ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"])
         for defaults in MANIFEST["defaults"]["dependencies"].values():
-            self.assertTrue(set(tools).issubset(defaults))
             self.assertNotIn("semgrep", defaults)
         self.assertFalse(any("semgrep" in names for names in MANIFEST["aliases"]["dependencies"].values()))
         with tempfile.TemporaryDirectory() as raw:

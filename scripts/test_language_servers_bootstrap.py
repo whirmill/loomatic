@@ -91,7 +91,7 @@ class LanguageServerBootstrapTests(unittest.TestCase):
         ensure(aliases["lsp"] == DEFAULT_SERVERS, f"lsp alias: {aliases['lsp']}")
         ensure(aliases["lsp-extra"] == OPT_IN_SERVERS, f"lsp-extra alias: {aliases['lsp-extra']}")
         for platform, defaults in data["defaults"]["dependencies"].items():
-            ensure(set(DEFAULT_SERVERS) <= set(defaults), f"a default language server is missing on {platform}")
+            ensure(not set(DEFAULT_SERVERS) & set(defaults), f"a language server is a default on {platform}")
             ensure(not set(OPT_IN_SERVERS) & set(defaults), f"an opt-in language server is a default on {platform}")
         ensure(set(DEFAULT_SERVERS) <= set(aliases["full"]), "full alias lacks a default language server")
         ensure("lsp-svg" not in data["dependencies"], "lsp-svg is now lsp-web (the whole vscode-langservers-extracted)")
