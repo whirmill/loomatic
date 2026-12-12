@@ -32,15 +32,35 @@ def needs_sudo(command: list[str] | None) -> bool:
     return bool(command) and Path(command[0]).name in {"sudo", *SELF_SUDO_INSTALLERS}
 
 
+def package_list(installer_config: dict[str, Any]) -> list[str] | None:
+    """The packages of a package-manager installer ("package", "package-list"), or None for any other method."""
+    method = installer_config.get("method")
+    if method == "package":
+        return [str(installer_config["package"])]
+    if method == "package-list":
+        return [str(package) for package in installer_config["packages"]]
+    return None
+
+
 def stdin_is_terminal() -> bool:
-    return sys.stdin is not None and sys.stdin.isatty()
+    """Whether sudo could ask for a password here: stdin is a terminal and this process has a controlling terminal
+    (/dev/tty opens), which is where sudo prompts. A terminal on stdin alone is not enough: a job started in its own
+    session with a pseudo-terminal as stdin has none, and there sudo fails at once instead of prompting."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    try:
+        fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
 
 
 class DependenciesMixin:
     def sudo_usable(self) -> bool:
-        """Whether a package-manager step that needs sudo may run: in an interactive run (stdin is a terminal) sudo
-        prompts as always; otherwise only when sudo works without a password (`sudo -n true`, which never prompts).
-        Asked once per run; never passes or stores a password."""
+        """Whether a package-manager step that needs sudo may run: in an interactive run (stdin and a controlling
+        terminal, stdin_is_terminal) sudo prompts as always; otherwise only when sudo works without a password
+        (`sudo -n true`, which never prompts). Asked once per run; never passes or stores a password."""
         if self._sudo_usable is None:
             if stdin_is_terminal():
                 self._sudo_usable = True
@@ -51,14 +71,23 @@ class DependenciesMixin:
                 self._sudo_usable = result.returncode == 0
         return self._sudo_usable
 
+    def sudo_blocks(self, installer_name: str, packages: list[str]) -> bool:
+        """Whether installer_name's refresh or install step needs sudo and this run cannot use it (sudo_usable). A
+        dry run runs nothing, so nothing blocks it; an installer this platform does not know is left to fail when run."""
+        try:
+            steps = [self.platform.update_command(installer_name),
+                     self.platform.install_packages_command(installer_name, packages)]
+        except ValueError:
+            return False
+        return not self.runner.dry_run and any(needs_sudo(step) for step in steps) and not self.sudo_usable()
+
     def defer_sudo_packages(self, name: str, installer_name: str, packages: list[str]) -> bool:
         """Leave name's package-manager install for an interactive run when its refresh or install step needs sudo
-        and this run cannot use it (sudo_usable); one line now, and the end of the run names every package left and
+        and this run cannot use it (sudo_blocks); one line now, and the end of the run names every package left and
         the command to run (report_pending_sudo). A dry run runs nothing, so it defers nothing."""
-        steps = [self.platform.update_command(installer_name),
-                 self.platform.install_packages_command(installer_name, packages)]
-        if self.runner.dry_run or not any(needs_sudo(step) for step in steps) or self.sudo_usable():
+        if not self.sudo_blocks(installer_name, packages):
             return False
+        steps = [self.platform.install_packages_command(installer_name, packages)]
         self.pending_sudo[name] = (installer_name, list(packages))
         self.runner.log(f"Not installing {name} now: {' '.join(steps[-1])} needs sudo, which this unattended run "
                         "cannot use (no terminal, and `sudo -n true` fails)")
@@ -459,21 +488,39 @@ class DependenciesMixin:
         installer_name, installer_config = preferred
         if self.cask_without_homebrew(name, installer_config):
             return
-        self.run_dependency_installer(name, installer_name, installer_config)
-        self.invalidate_dependency_probe(name)
-        if self.runner.dry_run or name in self.pending_sudo:
-            return
-        if self.is_dependency_present(name, config):
-            self.log_pin_state(name, before=False)
-            return
-
         fallback = self.fallback_dependency_installer(config)
-        if fallback and fallback[0] != installer_name:
+        if fallback and fallback[0] == installer_name:
+            fallback = None
+        packages = package_list(installer_config) if fallback else None
+        if (fallback and packages is not None and package_list(fallback[1]) is None
+                and self.sudo_blocks(installer_name, packages)):
+            # The package step needs sudo this unattended run cannot use, and the dependency has a verified user-local
+            # fallback that needs none (neovim's upstream archive, gh's release): install that instead of leaving it.
+            self.runner.log(f"Not using {installer_name} for {name}: it needs sudo, which this unattended run cannot "
+                            f"use; installing its verified user-local fallback {fallback[0]} instead")
+        else:
+            try:
+                self.run_dependency_installer(name, installer_name, installer_config)
+            except BootstrapError as error:
+                if not fallback or packages is None or self.runner.dry_run:
+                    raise
+                # A package manager that fails (no such package, a broken repository) leaves the verified fallback.
+                self.runner.log(f"{name}: {installer_name} failed ({error}); using verified fallback {fallback[0]}")
+            else:
+                self.invalidate_dependency_probe(name)
+                if self.runner.dry_run or name in self.pending_sudo:
+                    return
+                if self.is_dependency_present(name, config):
+                    self.log_pin_state(name, before=False)
+                    return
+                if fallback:
+                    self.runner.log(f"{name} still fails its version probe; using verified fallback {fallback[0]}")
+
+        if fallback:
             fallback_name, fallback_config = fallback
-            self.runner.log(f"{name} still fails its version probe; using verified fallback {fallback_name}")
             self.run_dependency_installer(name, fallback_name, fallback_config)
             self.invalidate_dependency_probe(name)
-            if name in self.pending_sudo or self.is_dependency_present(name, config):
+            if self.runner.dry_run or name in self.pending_sudo or self.is_dependency_present(name, config):
                 return
 
         pinned, minimum = config.get("pinned_version"), config.get("minimum_version")
