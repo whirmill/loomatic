@@ -145,7 +145,7 @@ class UnattendedSudoTests(unittest.TestCase):
         self.passwordless = True
         app = self.app()
         output = self.install(app, ["fake-btop", "fake-aptpkg"])
-        self.assertEqual(self.calls(), ["sudo -n true", "yay -Sy --noconfirm", "yay -S --noconfirm fake-btop",
+        self.assertEqual(self.calls(), ["sudo -n true", "yay -Syu --noconfirm", "yay -S --noconfirm fake-btop",
                                         "sudo apt-get update", "apt-get update", "sudo apt-get install -y fake-aptpkg",
                                         "apt-get install -y fake-aptpkg"])
         self.assertEqual(app.pending_sudo, {})
