@@ -14,7 +14,7 @@ forge-pr-workflow = ["SKILL.md", "scripts/forge_task.py",
                      "scripts/forge/issues.py", "scripts/forge/lanes.py", "scripts/forge/machine_list.py",
                      "scripts/forge/machines.py",
                      "scripts/forge/policy.py", "scripts/forge/project.py", "scripts/forge/pulls.py",
-                     "scripts/forge/texts.py"]
+                     "scripts/forge/testing.py", "scripts/forge/texts.py"]
 finish-pr = ["SKILL.md"]
 modern-python = ["SKILL.md", "references/uv-commands.md", "references/pyproject.md", "references/pep723-scripts.md",
                  "references/migration-checklist.md", "references/ruff-config.md", "references/testing.md", "NOTICE"]

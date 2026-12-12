@@ -32,6 +32,10 @@ A principle marked as a goal there is not fully true in the code yet: do not des
   the other backend is to exit 69 naming the gap (not yet in code), never a poor emulation.
 - One writer per worktree, Worktrunk only; no `&` backgrounding (use `mux-job`/`mux-service`); Engram is
   the one memory, native memories stay off.
+- Independent test authoring (goal, #28): a behavioral code change's tests come from a test-author lane of
+  another vendor (`lane start --role test-author`), kill-checked, never weakened by the implementer, who commits
+  only declared mechanical re-pins in test-only commits; exemptions are declared in the PR's
+  `## Test authoring` record, which `forge-task` checks where `.agents/forge.toml` has `[tests]` (on here).
 - Secrets and machine-local data never enter the repository, and secrets never enter an overlay; the committed
   contracts stay neutral (no personal language, model or account), and new defaults embed no personal host,
   account or key; the shipped model defaults are the author's and documented as such.

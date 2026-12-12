@@ -79,7 +79,7 @@ Antigravity (`agy`) `--dangerously-skip-permissions` in its Default agent mode, 
 Radius intro marked shown by the managed settings) and prints the model line from its screen to check. A start that stops
 on a dialog exits 3: read the dialog in full.
 
-`--role writer|review|ops|harness-verify` takes the kind, model and effort from that
+`--role writer|review|ops|harness-verify|test-author` takes the kind, model and effort from that
 role's route in the machine's routing table, ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml
 (the Loomatic checkout's config/routing.example.toml documents it), and prints the
 route it took, once. Explicit --model and --effort win and pin that route; an explicit
@@ -99,6 +99,19 @@ declared fallback as it is (no --kind, --model or --effort), --no-fallback never
 both need --role, exclude each other and are refused with --resume, which never switches
 harness. A failed fallback stops the start with both reasons. Nothing else is ever
 substituted, and a running lane is never restarted on another route.
+
+`--role test-author` is relative to the implementer's vendor (claude anthropic, codex
+openai, agy gemini-* google and claude-* anthropic, pi by provider: google-ai-ultra
+google, openai-codex and openai openai, anthropic anthropic). Its table entry is an
+ordered list, [[roles.test-author]] tables, each a route with at most one fallback;
+every candidate's vendor must be known. It needs --implementer <lane> (that lane's
+start record, else its last start event) or --implementer-vendor, takes the first
+candidate of another vendor and prints `VENDORS: role test-author: implementer <v>
+(<source>) -> test-author <v>`, kept in the start record and event. No candidate of
+another vendor, an unknown vendor or a missing implementer refuse the start, unless
+--same-vendor-approved (the owner's approval, to record in the PR) lets the first
+candidate run; a candidate's fallback of the implementer's vendor is dropped likewise.
+--kind and --model are refused with it; a failed candidate is never replaced by the next.
 
 Lane names are unique: `start` refuses a name that has a start record here (pick
 another, or release a finished lane with `close` first) or a live agent of that

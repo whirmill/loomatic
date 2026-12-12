@@ -23,3 +23,12 @@ merged = "Done"
 [post_merge]
 command = "python3 scripts/bootstrap.py install --yes --changed-since installed"
 timeout = 900
+
+# Independent test authoring (docs/principles.md, principle 13): forge-task ready and finish refuse a PR without a
+# valid "## Test authoring" record, an exemption its changed files contradict, or a commit mixing test paths
+# and other files (`forge-task finish --help`). Test files: the suites, their conftest, fixtures and fakes.
+[tests]
+policy = "required"
+test_paths = ["scripts/test_*", "scripts/conftest.py", "scripts/*_fixture.py", "scripts/*_fixtures.py",
+              "scripts/fake_*.py"]
+doc_paths = ["docs/**", "README.md", "AGENTS.md", "THIRD_PARTY_NOTICES.md"]

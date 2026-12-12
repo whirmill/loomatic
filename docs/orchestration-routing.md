@@ -16,8 +16,9 @@ name roles and never models.
   fallback only as a commented example): copy it there and set your routes.
 - **Shape:** one `[roles.<role>]` table per role, with `kind` (`agy`, `claude`, `codex` or `pi`) and optional
   `model` and `effort`, and at most one `[roles.<role>.fallback]` with the same keys
-  ([declared fallback](#declared-fallback-and-quota-markers)). The roles are `writer`, `review`, `ops` and
-  `harness-verify` (below).
+  ([declared fallback](#declared-fallback-and-quota-markers)). The roles are `writer`, `review`, `ops`,
+  `harness-verify` and `test-author` (below); `test-author` alone is an ordered list of candidates
+  ([test-author routing](#test-author-routing-relative-to-the-implementers-vendor)).
 - **Use:** `lane start <name> --role <role> --cwd <repo> --wt-branch <type>/<slug>` passes the route as
   `--kind`, `--model` and `--effort` and prints `role <role>: <kind> / <model> / <effort> (from <table>)`.
   Explicit `--model` and `--effort` win over the table and pin that route (no automatic fallback); an explicit
@@ -37,10 +38,11 @@ name roles and never models.
 
 | Role | What the lane does |
 |---|---|
-| `writer` | implementation: code, tests and docs in its own worktree, within the brief's write scope |
+| `writer` | implementation: code and docs in its own worktree, within the brief's write scope; a behavioral change's tests come from a `test-author` lane (only declared mechanical re-pins or spec-change edits, in test-only commits) |
 | `review` | a read-only review in its own pinned worktree (`--read-only`, `--wt-branch review/<slug> --base <sha>`; a branch someone else wrote: at the default branch, read with `git diff`/`show`) |
 | `ops` | operations and observation: gates, suite reruns, read-only checks, benchmarks, cleanup surveys, failure triage; it reports evidence and never decides |
 | `harness-verify` | runs that must exercise the Pi harness itself |
+| `test-author` | the tests of a behavioral change, kill-checked, in its implementer's worktree, one writer at a time; on another vendor than the implementer's ([test-author routing](#test-author-routing-relative-to-the-implementers-vendor)) |
 
 The coordinator is the root the user starts directly, not a lane: its harness and model are the user's
 session, and the root contract's first paragraph names them (rendered from the machine's
@@ -66,6 +68,11 @@ lane send <slug> --brief --timeout-min 30
 
 # Pi harness verification (the plan may name another model: an explicit --model wins)
 lane start <slug> --role harness-verify --cwd <repo> --wt-branch <type>/<slug>
+
+# Test author, before the implementer (or after it, post-impl), in the same worktree, one writer at a time
+lane start tests-<slug> --role test-author --implementer <slug> --cwd <repo> --wt-branch <type>/<slug>
+lane start tests-<slug> --role test-author --implementer-vendor anthropic --cwd <repo> --wt-branch <type>/<slug>
+lane brief tests-<slug> --task <tests-task.md> --writes "test files only" --skill implementation --check "<cmd>"
 ```
 
 Harness notes (`lane start --help`):
@@ -91,8 +98,9 @@ never changes shared state.
   read-only post-merge checks on every machine, benchmarks, cleanup *surveys* (candidates with evidence),
   gate-log triage (a "flake" verdict counts only after the coordinator confirms it), follow-up issue *drafts*
   in the result file (the coordinator files them).
-- **Bounded development only on request:** tests, fixtures and docs with acceptance criteria and a check
-  command in the brief.
+- **Bounded development only on request:** test infrastructure (fixtures, fakes, a flaky test's repair) and
+  docs with acceptance criteria and a check command in the brief; never the tests of a behavioral change,
+  which are a `test-author` lane's.
 - **No:** active operations (`$HOME` syncs, `bootstrap.py install`, service start/stop, removing worktrees or
   jobs, Docker, kube); watching lanes (the coordinator's `lane watch` does it); contracts, skills, hooks, the
   authority guard, trust/auth code, product logic, supply-chain pins; merge, ready, finish, force, any
@@ -109,6 +117,48 @@ never changes shared state.
   <commit-sha>`), reading the diff, tests, and acceptance criteria, never the writer's transcript. A branch
   someone else wrote is reviewed from a default-branch worktree and read with `git diff`/`show`, never
   checked out or run ([fresh main](orchestration.md)).
+
+## Test-author routing: relative to the implementer's vendor
+
+The tests of a behavioral code change come from a `test-author` lane of another model vendor than the
+implementer's ([principle 13](principles.md#13-independent-test-authoring), [procedure](orchestration.md#independent-test-authoring)).
+Which vendor that is depends on who implemented, so the role is an ordered list of candidates instead of one
+route:
+
+```toml
+[[roles.test-author]]          # first candidate
+kind = "agy"
+model = "gemini-<model>"
+[roles.test-author.fallback]   # this candidate's own declared fallback (optional, one)
+kind = "pi"
+model = "google-ai-ultra/<model>"
+
+[[roles.test-author]]          # second candidate
+kind = "claude"
+effort = "high"
+```
+
+- **Vendor of a route:** `claude` is anthropic and `codex` openai whatever the model; `agy` by its model ID
+  (`gemini-*` google, `claude-*` anthropic); `pi` by the provider of `<provider>/<model>` (`google-ai-ultra`
+  google, `openai-codex` and `openai` openai, `anthropic` anthropic). A candidate or a candidate's fallback of
+  no known vendor refuses the table (`routing.vendor()` in `mux/lib/mux_lane/routing.py`).
+- **The implementer's vendor:** `--implementer <lane>` reads that lane's start record (`kind`, `model`), else
+  its last `start` event (`lane history`; the event carries the model since this role exists), so a closed
+  implementer still counts; `--implementer-vendor anthropic|google|openai` names it without a lane (a
+  coordinator's own direct fix: the coordinator's vendor). Without either, `--role test-author` refuses.
+- **The pick:** the first candidate of another vendor. `start` prints the route line and then
+  `VENDORS: role test-author: implementer <v> (<source>) -> test-author <v>`, and keeps the pair in the start
+  record (`vendors`) and its start event.
+- **Same vendor fails closed:** when no candidate is of another vendor the start is refused, unless
+  `--same-vendor-approved` records the owner's approval (then the first candidate runs, and the `VENDORS:`
+  line says `SAME VENDOR`; record the approval in the PR's `Same-vendor-approval:` line). A chosen candidate's
+  fallback of the implementer's vendor is dropped the same way.
+- **No alternatives:** the list is a choice by vendor, not a set of routes to try. A candidate that fails
+  (login, quota) takes only its own declared fallback under the [fallback rules](#declared-fallback-and-quota-markers);
+  it is never replaced by the next candidate. `--kind` and `--model` are refused with this role (start without
+  `--role` for an explicit route, and record both vendors in the PR); `--effort` pins as for any role.
+- **Quota:** `lane quota mark test-author` is refused (several routes): mark the candidate's route key. A
+  failed test-author lane's recovery line repeats its `--implementer-vendor`.
 
 ## Accounts and quota
 

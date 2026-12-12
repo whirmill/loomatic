@@ -59,7 +59,8 @@ HOOK_SESSION = ("codex", "agy")
 INTERRUPT_SETTLE_S = float(mux_shared.lane_env("SUSPEND_INTERRUPT_S") or 30)
 # The start-record fields a lane is rebuilt from: never `env`, never a reported command.
 LANE_FIELDS = ("kind", "cwd", "model", "effort", "allow", "branch", "machine", "target", "backend", "pane_id",
-               "tab_id", "workspace_id", "coordinator", "coordinator_workspace", "generation", "role", "fallback")
+               "tab_id", "workspace_id", "coordinator", "coordinator_workspace", "generation", "role", "fallback",
+               "vendors")
 BY = "lane suspend"
 
 
@@ -731,7 +732,7 @@ def lane_args(entry: dict, dst: str, workspace: str | None, coordinator: tuple[s
         base=None, share_cwd=False, resume=entry["session"], for_coordinator=coordinator,
         recorded_branch=entry.get("branch"),
         # The route it ran on, kept as recorded: a resume never plans a route (no route_plan) nor switches harness.
-        role=entry.get("role"), fallback_from=entry.get("fallback"),
+        role=entry.get("role"), fallback_from=entry.get("fallback"), vendor_pair=entry.get("vendors"),
         restore=(lambda: restore_pending(entry, said if said is not None else [])) if entry.get("pending") else None)
 
 

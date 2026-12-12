@@ -168,12 +168,17 @@ def until_text(until: float, now: float | None = None) -> str:
     return f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(until))} (in {left // 60}h {left % 60:02d}m)"
 
 
-def declared_fallback(role: str) -> bool | None:
-    """Whether the routing table declares [roles.<role>.fallback]; None when it cannot be read here."""
+def declared_fallback(role: str, record: dict | None = None) -> bool | None:
+    """Whether the routing table declares [roles.<role>.fallback] (a candidate role: for the candidate the lane's
+    record ran on); None when it cannot be read here."""
     try:
         route = load_table(table_path()).get(role)
     except LaneError:
         return None
+    if isinstance(route, tuple):
+        record = record or {}
+        route = next((item for item in route if (item.kind, item.model) == (record.get("kind"), record.get("model"))),
+                     None)
     return route is not None and route.fallback is not None
 
 
@@ -188,9 +193,13 @@ def recovery(lane: str, record: dict) -> str:
         return f" {lane} was started without --role: no declared fallback applies to it. {manual}"
     if isinstance(record.get("fallback"), dict):
         return f" {lane} already ran on role {role}'s declared fallback: there is no second one. {manual}"
-    if declared_fallback(str(role)) is False:
+    if declared_fallback(str(role), record) is False:
         return f" Role {role} declares no [roles.{role}.fallback] in {table_path()}. {manual}"
     start = [tool, "start", lane, "--role", str(role), "--fallback", "--cwd", str(record.get("cwd") or "<cwd>")]
+    vendors = record.get("vendors")
+    if isinstance(vendors, dict) and vendors.get("implementer"):  # a candidate role: the same vendor decision
+        start += ["--implementer-vendor", str(vendors["implementer"])]
+        start += ["--same-vendor-approved"] if vendors.get("same_vendor_approved") else []
     if record.get("machine"):
         start += ["--machine", str(record["machine"])]
     if record.get("allow"):
@@ -240,6 +249,9 @@ def target_key(target: str) -> tuple[str, str | None]:
         route = load_table(path).get(target)
         if route is None:
             raise LaneError(f"{path} has no [roles.{target}]")
+        if isinstance(route, tuple):
+            raise LaneError(f"role {target} lists candidates in {path}, not one route: name the route key "
+                            "<kind>[/<model>] of the candidate instead")
         return route.kind, route.model
     kind, model = split_key(target)
     if kind == "pi" and not model:

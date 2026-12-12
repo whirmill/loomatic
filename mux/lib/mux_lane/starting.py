@@ -28,7 +28,7 @@ from .errors import LaneError, LoginFailed
 from .guard_route import ROUTE_KEY, guard_route
 from .remote import close_capabilities, machine, remote
 from .results import lane_result
-from .routing import take
+from .routing import Route, RoutePlan, take
 from .sessions import resume_argv
 from .state import (
     identity_fields, lane_claim, log, prune_state, recorded_result_file, records_locked, same_identity,
@@ -153,8 +153,9 @@ def login_check(args: argparse.Namespace) -> dict:
 def routed_check(args: argparse.Namespace) -> dict:
     """With --role (args.route_plan, routing.plan): take the primary, or its declared fallback when --fallback
     forces it, an unexpired quota marker names the primary or the primary's login check fails; print the route
-    taken once, every switch as a FALLBACK: line, and keep the switch in args.fallback_from for the records.
-    Then the login check of the route taken (login_check)."""
+    taken once, every switch as a FALLBACK: line, and keep the switch in args.fallback_from for the records; for a
+    candidate role also its VENDORS: line, kept in args.vendor_pair. Then the login check of the route taken
+    (login_check)."""
     plan = getattr(args, "route_plan", None)
     if plan is None:
         return login_check(args)
@@ -179,6 +180,7 @@ def routed_check(args: argparse.Namespace) -> dict:
             reason = f"login check failed: {' '.join(str(error).split())}"
         else:
             print(plan.line(primary), flush=True)
+            routed_vendors(args, plan, primary)
             return answer
     assert fallback is not None  # routing.plan: forced or auto only with a declared fallback
     take(args, fallback)
@@ -190,8 +192,17 @@ def routed_check(args: argparse.Namespace) -> dict:
     # Announced once the fallback's own login check passed: a failed one is the error above, with both reasons.
     print(f"FALLBACK: role {plan.role}: {primary.shown()} -> {fallback.shown()}: {reason}", flush=True)
     print(plan.line(fallback), flush=True)
+    routed_vendors(args, plan, fallback)
     args.fallback_from = {"primary": primary.fields(), "reason": " ".join(reason.split())[:300]}
     return answer
+
+
+def routed_vendors(args: argparse.Namespace, plan: RoutePlan, route: Route) -> None:
+    """A candidate role's vendor pair (routing.Vendors), printed once and kept in args.vendor_pair."""
+    if plan.vendors is None:
+        return
+    print(plan.vendors.line(plan.role, route), flush=True)
+    args.vendor_pair = plan.vendors.record(route)
 
 
 def model_line(name: str, model: str | None, settle_s: float = 0) -> str:
@@ -465,6 +476,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 **({"role": role} if (role := getattr(args, "role", None)) else {}),  # resolved already (routing.py)
                 # The role's primary it switched from and why (routed_check): shown by status, history, result.
                 **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),
+                # A candidate role's vendor pair (routing.Vendors.record): `--implementer <this lane>` reads `kind`
+                # and `model` above, a test-author lane's recovery its implementer vendor.
+                **({"vendors": vendors} if (vendors := getattr(args, "vendor_pair", None)) else {}),
                 **({"resume": resume} if resume else {}),
                 **({f"{args.kind}_untrusted": unsaved} if unsaved else {}),
                 **({"session": ctx.MACHINE["session"]} if ctx.MACHINE and mux.name == "herdr" else {}),
@@ -499,8 +513,10 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             if not (restore and restore()):
                 state_path(args.name, ".sent").unlink(missing_ok=True)
             ledger.append(args.name, "start", pane=pane, coordinator=coordinator, kind=args.kind, cwd=cwd,
-                          machine=ctx.MACHINE["label"] if ctx.MACHINE else None, by=coordinator,
+                          # the model: `--implementer <lane>` tells a closed lane's vendor from this event
+                          model=args.model, machine=ctx.MACHINE["label"] if ctx.MACHINE else None, by=coordinator,
                           role=getattr(args, "role", None), fallback=getattr(args, "fallback_from", None),
+                          vendors=getattr(args, "vendor_pair", None),
                           **({"resumed": True} if resume else {}), **identity_fields(data))
         log(state_path(args.name, ".log"), f"started tab={tab} pane={pane} kind={args.kind}"
                                            + (f" machine={ctx.MACHINE['label']}" if ctx.MACHINE else "")

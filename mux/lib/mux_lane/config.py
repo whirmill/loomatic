@@ -138,7 +138,12 @@ ASYNC_REFUSAL = ("refused: this runs as `... &` inside a compound shell command 
 # Full access, plus a lean Claude lane: never the Chrome integration. agy's full access is its
 # skip-permissions flag in its Default agent mode (AGY_SESSION), Claude's bypassPermissions equivalent.
 # `lane start --role`: the roles a routing table may route (routing.py).
-ROLES = ("writer", "review", "ops", "harness-verify")
+ROLES = ("writer", "review", "ops", "harness-verify", "test-author")
+# Roles whose table entry is an ordered list of candidate routes, picked by the implementer's vendor (the first
+# candidate of another vendor), never one route with alternatives tried on failure.
+CANDIDATE_ROLES = ("test-author",)
+# The model vendors a route is derived to (routing.vendor); a route of no known vendor is refused where one counts.
+VENDORS = ("anthropic", "google", "openai")
 ACCESS = {
     "agy": ["--dangerously-skip-permissions"],
     "claude": ["--permission-mode", "bypassPermissions", "--no-chrome"],

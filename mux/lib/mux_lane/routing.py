@@ -9,6 +9,13 @@ when the primary's login check fails or an unexpired quota marker names the prim
 PI_SUBSCRIPTIONS as its provider.
 Explicit --model and --effort win over the table and pin the primary (no automatic switch); an explicit
 --kind must be the role's own.
+
+A candidate role (CANDIDATE_ROLES: test-author) is an ordered list instead, [[roles.<role>]] tables, each a route
+with at most one fallback of its own. Its route is relative to the implementer's vendor (vendor()): `start` needs
+--implementer <lane> (that lane's start record, else its last start event) or --implementer-vendor, takes the first
+candidate of another vendor and prints the vendor pair. With no such candidate it refuses, unless
+--same-vendor-approved records the owner's approval; a chosen candidate's fallback of the implementer's vendor is
+dropped likewise. The list is no set of alternatives: a candidate that fails is never replaced by the next one.
 """
 from __future__ import annotations
 
@@ -18,7 +25,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import ACCESS, ROLES
+from .config import ACCESS, CANDIDATE_ROLES, LANE_NAME, ROLES, VENDORS
 from .errors import LaneError
 
 FIELDS = ("kind", "model", "effort")
@@ -28,6 +35,29 @@ REFUSED_EFFORTS = ("xhigh", "max")
 # API (OpenRouter, Anthropic, OpenAI, Google's Gemini API, Bedrock, ...) or one of models.json, is refused.
 PI_SUBSCRIPTIONS = ("google-ai-ultra", "openai-codex")
 EXAMPLE = "config/routing.example.toml"
+# A Pi route's vendor by its provider (the part before the first /); any other provider has no known vendor.
+PI_VENDORS = {"google-ai-ultra": "google", "openai-codex": "openai", "openai": "openai", "anthropic": "anthropic"}
+# An agy route's vendor by its model ID's prefix.
+AGY_VENDORS = (("gemini-", "google"), ("claude-", "anthropic"))
+CANDIDATE_FLAGS = ("--implementer", "--implementer-vendor", "--same-vendor-approved")
+
+
+def vendor(kind: str | None, model: str | None) -> str | None:
+    """The model vendor of a route (one of VENDORS), None when it cannot be told: claude is anthropic and codex
+    openai whatever the model; agy by its model ID (gemini-* google, claude-* anthropic); pi by the provider of
+    its <provider>/<model> (PI_VENDORS)."""
+    if kind == "claude":
+        return "anthropic"
+    if kind == "codex":
+        return "openai"
+    name = (model or "").strip().lower()
+    if kind == "agy":
+        return next((owner for prefix, owner in AGY_VENDORS if name.startswith(prefix) and len(name) > len(prefix)),
+                    None)
+    if kind == "pi":
+        provider, slash, rest = name.partition("/")
+        return PI_VENDORS.get(provider) if slash and rest else None
+    return None
 
 
 @dataclass(frozen=True)
@@ -48,6 +78,31 @@ class Route:
         return {key: value for key, value in (("kind", self.kind), ("model", self.model), ("effort", self.effort))
                 if value}
 
+    def vendor(self) -> str | None:
+        return vendor(self.kind, self.model)
+
+
+@dataclass(frozen=True)
+class Vendors:
+    """A candidate role's vendor decision: the implementer's vendor, where it came from, and whether the owner
+    approved a test author of that same vendor (--same-vendor-approved)."""
+    implementer: str
+    source: str
+    approved: bool = False
+
+    def record(self, route: Route) -> dict[str, object]:
+        """The start record's `vendors`: the pair the lane runs with."""
+        author = route.vendor()
+        return {"implementer": self.implementer, "author": author, "source": self.source,
+                **({"same_vendor_approved": True} if author == self.implementer else {})}
+
+    def line(self, role: str, route: Route) -> str:
+        """The vendor pair `start` prints once, for the route it took."""
+        author = route.vendor()
+        same = (" SAME VENDOR, owner-approved (--same-vendor-approved): record the approval in the PR"
+                if author == self.implementer else "")
+        return f"VENDORS: role {role}: implementer {self.implementer} ({self.source}) -> {role} {author}{same}"
+
 
 @dataclass(frozen=True)
 class RoutePlan:
@@ -60,6 +115,7 @@ class RoutePlan:
     path: Path
     mode: str  # "auto" (switch on a login failure or quota marker), "forced" (--fallback) or "off"
     off_reason: str | None = None  # why mode is off: --no-fallback, --resume, explicit flags, none declared
+    vendors: Vendors | None = None  # a candidate role's vendor decision (CANDIDATE_ROLES)
 
     def line(self, route: Route) -> str:
         """The route line `start` prints once, for the route it took."""
@@ -120,8 +176,38 @@ def checked_fallback(where: str, primary: Route, entry: object) -> Route:
     return route
 
 
-def load_table(path: Path) -> dict[str, Route]:
-    """Every route of the table, each checked: a bad entry anywhere refuses the table, so a typo cannot hide."""
+def checked_entry(where: str, role: str, entry: object) -> Route:
+    """One [roles.<role>] table: its route, with its fallback when declared."""
+    if not isinstance(entry, dict):
+        raise LaneError(f"{where} must be a table")
+    route = checked_route(where, role, entry, (*FIELDS, FALLBACK))
+    if FALLBACK in entry:
+        fallback = checked_fallback(f"{where[:-1]}.fallback]", route, entry[FALLBACK])
+        route = Route(role, route.kind, route.model, route.effort, fallback)
+    return route
+
+
+def checked_candidates(where: str, role: str, entry: object) -> tuple[Route, ...]:
+    """A candidate role's [[roles.<role>]] tables, in order: each a route of a known vendor, its fallback too."""
+    if not isinstance(entry, list) or not entry:
+        raise LaneError(f"{where} lists candidates in order: one or more [[roles.{role}]] tables, each a route "
+                        "(kind, model, effort) with at most one fallback of its own")
+    routes = []
+    for index, item in enumerate(entry, 1):
+        here = f"{where[:-1]} #{index}]"
+        route = checked_entry(here, role, item)
+        for checked, label in ((route, here), (route.fallback, f"{here[:-1]}.fallback]")):
+            if checked is not None and checked.vendor() is None:
+                raise LaneError(f"{label}: cannot tell the model vendor of {checked.shown()} (known: claude, codex, "
+                                f"agy gemini-*/claude-*, pi {'/'.join(PI_VENDORS)}/<model>); a {role} candidate "
+                                "needs one, since its pick depends on the implementer's vendor")
+        routes.append(route)
+    return tuple(routes)
+
+
+def load_table(path: Path) -> dict[str, Route | tuple[Route, ...]]:
+    """Every route of the table, each checked: a bad entry anywhere refuses the table, so a typo cannot hide.
+    A role maps to its Route; a candidate role (CANDIDATE_ROLES) to its candidates in order."""
     if not path.is_file():
         raise LaneError(f"--role needs a routing table and {path} does not exist: copy {EXAMPLE} from the Loomatic "
                         "repository there and set your routes, or pass --kind/--model/--effort")
@@ -140,14 +226,77 @@ def load_table(path: Path) -> dict[str, Route]:
         where = f"{path}: [roles.{role}]"
         if role not in ROLES:
             raise LaneError(f"{where}: unknown role (known: {', '.join(ROLES)})")
-        if not isinstance(entry, dict):
-            raise LaneError(f"{where} must be a table")
-        route = checked_route(where, role, entry, (*FIELDS, FALLBACK))
-        if FALLBACK in entry:
-            fallback = checked_fallback(f"{path}: [roles.{role}.fallback]", route, entry[FALLBACK])
-            route = Route(role, route.kind, route.model, route.effort, fallback)
-        routes[role] = route
+        routes[role] = (checked_candidates(where, role, entry) if role in CANDIDATE_ROLES
+                        else checked_entry(where, role, entry))
     return routes
+
+
+def implementer_route(lane: str) -> tuple[str, str | None]:
+    """The (kind, model) an implementer lane ran on: its start record here, else its last start event (a closed
+    lane's, until pruned). LaneError when neither names a kind."""
+    if not LANE_NAME.fullmatch(lane):
+        raise LaneError(f"--implementer {lane!r} is no lane name")
+    from .ledger import events
+    from .state import start_record
+    record = start_record(lane) or {}
+    if not record.get("kind"):
+        record = next((row for row in reversed(events(lane)) if row.get("ev") == "start"), {})
+    kind, model = record.get("kind"), record.get("model")
+    if not isinstance(kind, str) or not kind:
+        raise LaneError(f"--implementer {lane}: no start record or start event of that lane here names its "
+                        "harness; pass --implementer-vendor instead")
+    return kind, model if isinstance(model, str) and model else None
+
+
+def implementer_vendor(args: argparse.Namespace, role: str) -> Vendors:
+    """The implementer's vendor for a candidate role, from --implementer <lane> or --implementer-vendor."""
+    lane, named = getattr(args, "implementer", None), getattr(args, "implementer_vendor", None)
+    lane, named = (lane if isinstance(lane, str) else None), (named if isinstance(named, str) else None)
+    approved = getattr(args, "same_vendor_approved", False) is True
+    if lane and named:
+        raise LaneError("--implementer and --implementer-vendor exclude each other")
+    if named:
+        if named not in VENDORS:
+            raise LaneError(f"--implementer-vendor {named}: unknown vendor (known: {', '.join(VENDORS)})")
+        return Vendors(named, "--implementer-vendor", approved)
+    if not lane:
+        raise LaneError(f"--role {role} needs the implementer's vendor, to pick a {role} of another one: "
+                        f"--implementer <lane> (its start record) or --implementer-vendor {'|'.join(VENDORS)} (a "
+                        "coordinator's direct fix: its own vendor)")
+    kind, model = implementer_route(lane)
+    found = vendor(kind, model)
+    if found is None:
+        raise LaneError(f"--implementer {lane}: cannot tell the vendor of its route {kind}"
+                        f"{' / ' + model if model else ''}; pass --implementer-vendor instead")
+    return Vendors(found, f"lane {lane}: {kind}{' / ' + model if model else ''}", approved)
+
+
+def pick_candidate(args: argparse.Namespace, role: str, candidates: tuple[Route, ...], path: Path
+                   ) -> tuple[Route, Vendors, str | None]:
+    """The first candidate of another vendor than the implementer's, or with --same-vendor-approved and none of
+    another vendor the first one; its fallback dropped when it is the implementer's vendor without that approval.
+    (route, vendors, why its fallback was dropped)"""
+    if args.kind is not None or args.model is not None:
+        raise LaneError(f"--role {role} picks its candidate by vendor: drop --kind and --model (or start without "
+                        "--role, with explicit --kind/--model, and record both vendors in the PR yourself)")
+    vendors = implementer_vendor(args, role)
+    others = [route for route in candidates if route.vendor() != vendors.implementer]
+    if others:
+        route = others[0]
+    elif vendors.approved:
+        route = candidates[0]
+    else:
+        raise LaneError(f"every [[roles.{role}]] candidate in {path} is of the implementer's vendor "
+                        f"{vendors.implementer} ({vendors.source}): add a candidate of another vendor, or pass "
+                        "--same-vendor-approved once the owner approved a same-vendor test author (record it in "
+                        "the PR)")
+    dropped = None
+    fallback = route.fallback
+    if fallback is not None and fallback.vendor() == vendors.implementer and not vendors.approved:
+        dropped = (f"its fallback {fallback.shown()} is of the implementer's vendor {vendors.implementer} "
+                   "(--same-vendor-approved allows it)")
+        route = Route(route.role, route.kind, route.model, route.effort)
+    return route, vendors, dropped
 
 
 def plan(args: argparse.Namespace, path: Path | None = None) -> RoutePlan | None:
@@ -157,6 +306,10 @@ def plan(args: argparse.Namespace, path: Path | None = None) -> RoutePlan | None
     role = getattr(args, "role", None)
     forced, forbidden = bool(getattr(args, "fallback", False)), bool(getattr(args, "no_fallback", False))
     resume = getattr(args, "resume", None)
+    if role not in CANDIDATE_ROLES and (isinstance(getattr(args, "implementer", None), str)
+                                        or isinstance(getattr(args, "implementer_vendor", None), str)
+                                        or getattr(args, "same_vendor_approved", False) is True):
+        raise LaneError(f"{', '.join(CANDIDATE_FLAGS)} need --role {'|'.join(CANDIDATE_ROLES)}")
     if role is None:
         if forced or forbidden:
             raise LaneError("--fallback and --no-fallback need --role (the fallback is the role's, in its table)")
@@ -167,26 +320,33 @@ def plan(args: argparse.Namespace, path: Path | None = None) -> RoutePlan | None
         raise LaneError("--fallback and --no-fallback are refused with --resume: a resumed session keeps its own "
                         "harness (pass the --kind/--model it ran on)")
     path = path or table_path()
-    route = load_table(path).get(role)
-    if route is None:
+    entry = load_table(path).get(role)
+    if entry is None:
         raise LaneError(f"{path} has no [roles.{role}]: add it or pass --kind/--model/--effort (never another role's "
                         "route instead)")
+    vendors, dropped = None, None
+    if isinstance(entry, tuple):
+        route, vendors, dropped = pick_candidate(args, role, entry, path)
+    else:
+        route = entry
     if args.kind is not None and args.kind != route.kind:
         raise LaneError(f"--kind {args.kind} differs from role {role}'s kind {route.kind} in {path}: its model and "
                         "effort belong to that kind; drop --role and pass --kind/--model/--effort instead")
     explicit = tuple(name for name in ("model", "effort") if getattr(args, name) is not None)
     if forced:
         if route.fallback is None:
-            raise LaneError(f"--fallback: {path} declares no [roles.{role}.fallback]")
+            raise LaneError(f"--fallback: {path} declares no [roles.{role}.fallback]"
+                            + (f" for the candidate {route.shown()}" if vendors else "")
+                            + (f" usable here: {dropped}" if dropped else ""))
         if explicit or args.kind is not None:
             raise LaneError("--fallback takes the declared fallback route as it is: drop --kind, --model and --effort")
     primary = Route(role, route.kind, args.model if args.model is not None else route.model,
                     args.effort if args.effort is not None else route.effort)
-    off = ("none declared" if route.fallback is None else "--no-fallback" if forbidden
+    off = (dropped if dropped else "none declared" if route.fallback is None else "--no-fallback" if forbidden
            else "--resume keeps its harness" if resume is not None
            else f"explicit --{', --'.join(explicit)} pin the primary" if explicit else None)
     mode = "forced" if forced else "off" if off else "auto"
-    return RoutePlan(role, primary, route.fallback, explicit, path, mode, off)
+    return RoutePlan(role, primary, route.fallback, explicit, path, mode, off, vendors)
 
 
 def take(args: argparse.Namespace, route: Route) -> None:

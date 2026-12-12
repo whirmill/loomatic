@@ -179,6 +179,45 @@ CI (generic GitHub-hosted runners, no saved machines) runs the whole suite,
 `uv run --locked python3 scripts/check_all.py` (pytest-xdist, one worker per
 CPU).
 
+## Independent test authoring
+
+The tests of a behavioral code change are written by a `test-author` lane of another model vendor, never by
+the implementer ([principle 13](principles.md#13-independent-test-authoring)). This holds for a coordinator's
+own small direct fix too: it is the one deliberate exception to "execute coherent work directly".
+
+- **Routing.** `lane start tests-<slug> --role test-author --implementer <slug>` (or `--implementer-vendor
+  <vendor>` for a direct fix) picks the first candidate of another vendor and prints the pair `VENDORS:`
+  ([test-author routing](orchestration-routing.md#test-author-routing-relative-to-the-implementers-vendor)).
+  A same-vendor test author needs the owner's approval (`--same-vendor-approved`), recorded in the PR.
+- **One worktree, one writer at a time.** The test author and the implementer share the task worktree in turn,
+  each started with `lane start --cwd <repo> --wt-branch <branch>`: with `--wt-branch`, a lane still open in
+  that worktree refuses the start (a bare `--cwd` only warns, by design for read-only lanes). The default order
+  is test author first: failing tests from the spec, committed, lane closed; then the implementer.
+- **Black-box brief.** The test author gets the issue, its acceptance criteria, the public interfaces (CLI
+  `--help`, signatures, documented config) and the test conventions; never the implementer's diff, transcript
+  or result file. Its `--writes` names test files only.
+- **Net-new interfaces.** When no interface exists to test yet, declare `post-impl`: the implementer first,
+  then the test author, which may read the code and must kill-check with a targeted mutation (revert a hunk,
+  flip a condition; never committed). Alternatively test-first, with the coordinator running that mutation
+  check at the end.
+- **Kill-check.** Each new or changed test fails on the base (or the mutation) by assertion and passes on the
+  head; an import or collection error (pytest exit 2 or 4, not 1) does not count. The test author records the
+  commands and outcomes in its result; the PR's `Kill-check:` line carries them.
+- **The implementer** writes no tests: only declared mechanical re-pins (digests, verbatim markers) or edits a
+  spec change forces, in test-only commits. It never weakens, skips or deletes a test; a disagreement goes to the
+  coordinator, who decides.
+- **A test bug found mid-way:** the implementer commits its work and closes; the test author (a new lane on the
+  same route) fixes the test and closes; the implementer resumes (`lane start --resume`, or a new lane).
+- **Acceptance.** Lanes share one git identity, so who wrote a commit is the coordinator's check: the
+  implementer's commits touch no test paths beyond their declared re-pins, the test author's only test paths,
+  and the kill-check reruns once. Then the PR's `## Test authoring` record (forge-pr-workflow): a mode, author,
+  vendor pair and kill-check, or a declared exemption (docs-only, test-only, config-or-pin, pure-refactor,
+  emergency with a follow-up issue, lone-root with an independent review before ready).
+- **Enforcement.** A repository whose `.agents/forge.toml` has `[tests]` (`forge-task finish --help`) gets the
+  record and what git can prove checked at `ready` and before `finish` merges: the record's shape, an
+  exemption against the changed files, and no commit mixing test paths and other files. GitLab merge requests
+  have no forge-task: there the coordinator's checks are the gate.
+
 ## Steering a busy harness
 
 One rule in all four harnesses, at the versions below:

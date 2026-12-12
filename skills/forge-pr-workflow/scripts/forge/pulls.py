@@ -10,6 +10,7 @@ from typing import Any
 from .core import CONFIG, METHODS, Repo, Stop, gh_json, graphql, poll, run
 from .issues import closing_numbers, view_issue
 from .project import linked_project, set_status
+from .testing import check_test_authoring
 
 QUEUE_QUERY = """query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
 pullRequest(number:$number){mergeQueueEntry{state position}}}}"""
@@ -107,6 +108,9 @@ def ready(repo: Repo, args: argparse.Namespace) -> list[str]:
     if pr["state"] != "OPEN":
         raise Stop(f"PR #{args.pr} is {pr['state'].lower()}")
     lines = [f"PR       {pr['url']}"]
+    tests = check_test_authoring(repo, pr)  # [tests]: before anything changes
+    if tests:
+        lines.append(tests)
     if pr["isDraft"]:
         run("gh", "pr", "ready", str(args.pr), "-R", repo.slug)
         lines.append("Ready    marked ready for review")

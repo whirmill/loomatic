@@ -39,6 +39,7 @@ class Repo:
     source: str = "defaults"      # the Config line: where the policy was read
     warning: str | None = None
     merge_author: str | None = None  # "git": the merge commit's author email is this checkout's user.email
+    tests: Any = None  # testing.TestPolicy of [tests], checked at ready and before finish merges; None: off
 
 
 def strip_gh_hint(text: str) -> str:

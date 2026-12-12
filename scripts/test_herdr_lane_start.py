@@ -146,23 +146,46 @@ class LifecycleStartTests(LifecycleTestCase):
         example = ROOT / "config/routing.example.toml"
         routes = routing.load_table(example)
         self.assertEqual(set(routes), set(routing.ROLES))
-        self.assertTrue(all(route.effort not in routing.REFUSED_EFFORTS for route in routes.values()))
+        self.assertIsInstance(routes["test-author"], tuple)
+        flat = [route for value in routes.values() for route in (value if isinstance(value, tuple) else (value,))]
+        self.assertTrue(all(route.effort not in routing.REFUSED_EFFORTS for route in flat))
         # No account, plan or model of anyone's: the Pi routes carry the placeholder, the others no model.
-        self.assertEqual({role: route.model for role, route in routes.items()},
+        single = {role: route for role, route in routes.items() if not isinstance(route, tuple)}
+        self.assertEqual({role: route.model for role, route in single.items()},
                          {"writer": None, "review": "<provider>/<model>", "ops": None,
                           "harness-verify": "<provider>/<model>"})
-        self.assertTrue(all(route.fallback is None for route in routes.values()), "a fallback is only an example")
+        self.assertEqual([(c.kind, c.model, c.effort, c.fallback) for c in routes["test-author"]],
+                         [("codex", None, "high", None), ("claude", None, "high", None)])
+        self.assertTrue(all(route.fallback is None for route in flat), "a fallback is only an example")
         settings = "\n".join(line.split("#", 1)[0] for line in example.read_text().splitlines()).lower()
         for personal in ("opus", "gpt-", "gemini", "deepseek", "openrouter", "google-ai-ultra", "openai-codex",
                          "ultra"):
             self.assertNotIn(personal, settings)
-        # The commented fallback is a valid example once uncommented.
-        uncommented = example.read_text().replace("# [roles.review.fallback]", "[roles.review.fallback]")
-        uncommented = uncommented.replace('# kind = "agy"', 'kind = "agy"').replace('# model = "<model>"', 'model = "<model>"')
+        # The commented fallbacks (review and the third test-author candidate) are valid examples once uncommented.
+        raw = example.read_text()
+        review_block = '# [roles.review.fallback]\n# kind = "agy"\n# model = "<model>"'
+        self.assertIn(review_block, raw)
+        uncommented = raw.replace(review_block, '[roles.review.fallback]\nkind = "agy"\nmodel = "<model>"', 1)
+        ta_block = ('# [[roles.test-author]]\n# kind = "agy"\n# model = "gemini-<model>"\n'
+                    '# [roles.test-author.fallback]\n# kind = "pi"\n# model = "google-ai-ultra/<model>"')
+        self.assertIn(ta_block, uncommented)
+        uncommented = uncommented.replace(
+            ta_block,
+            '[[roles.test-author]]\nkind = "agy"\nmodel = "gemini-<model>"\n'
+            '[roles.test-author.fallback]\nkind = "pi"\nmodel = "google-ai-ultra/<model>"',
+            1,
+        )
         table = Path(self.tmp.name) / "routing.toml"
         table.write_text(uncommented)
-        fallback = routing.load_table(table)["review"].fallback
+        loaded = routing.load_table(table)
+        fallback = loaded["review"].fallback
         self.assertEqual((fallback.kind, fallback.model, fallback.effort), ("agy", "<model>", None))
+        self.assertEqual(len(loaded["test-author"]), 3)
+        third = loaded["test-author"][2]
+        self.assertEqual((third.kind, third.model, third.effort), ("agy", "gemini-<model>", None))
+        self.assertIsNotNone(third.fallback)
+        self.assertEqual((third.fallback.kind, third.fallback.model, third.fallback.effort),
+                         ("pi", "google-ai-ultra/<model>", None))
         self.assertEqual(routing.table_path({"HOME": "/h"}), Path("/h/.config/mux/routing.toml"))
         self.assertEqual(routing.table_path({"HOME": "/h", "XDG_CONFIG_HOME": "/x"}), Path("/x/mux/routing.toml"))
 
