@@ -38,6 +38,7 @@ for _entry in (MUX_LIB, HERDR_LIB, SCRIPTS):
         sys.path.insert(0, str(_entry))
 
 import check_lane_types  # noqa: E402
+import gate_python  # noqa: E402
 import mux_layout_plan  # noqa: E402
 from mux_dispatch import core as dispatch_core  # noqa: E402
 from mux_herdr import job as herdr_job  # noqa: E402
@@ -388,7 +389,8 @@ def test_seam_env_isolates_backend_and_sets_cli_vars(tool: str, backend: str, tm
     other = next(b for b in BACKEND_NAMES if b != backend)
     bin_dir = tmp_path / "fakes"
     cmd_dir = tmp_path / "commands"
-    base_env: dict[str, str] = {"PATH": "/usr/bin:/bin", "KEEP_ME": "yes"}
+    base_path = gate_python.system_path()
+    base_env: dict[str, str] = {"PATH": base_path, "KEEP_ME": "yes"}
     for var in seam(tool, other).pane_env:
         base_env[var] = "stale-other-pane"
 
@@ -397,6 +399,7 @@ def test_seam_env_isolates_backend_and_sets_cli_vars(tool: str, backend: str, tm
     assert built["KEEP_ME"] == "yes"
     path_parts = built["PATH"].split(os.pathsep)
     assert path_parts[:2] == [str(bin_dir), str(cmd_dir)]
+    assert path_parts[2:] == base_path.split(os.pathsep)
     for var in seam(tool, other).pane_env:
         assert var not in built, f"seam_env({tool!r}, {backend!r}) left other backend pane var {var!r}"
     spec = seam(tool, backend)
