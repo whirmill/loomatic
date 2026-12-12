@@ -16,10 +16,12 @@ Write code that lands in the repository as is, following existing patterns.
    vendor (orchestration's "Test authoring"): as its implementer write none,
    except declared mechanical re-pins or spec-change edits in test-only commits,
    and never weaken, skip or delete its tests (disputes go to the coordinator).
-   As the test author, or a lone root that says so in the PR, write hermetic
+   As the test author, or a lone root that says so in the PR (a root session
+   that cannot start a lane: no `REX_BLOCK`, no `HERDR_ENV=1`; never a
+   coordinator that could delegate), write hermetic
    tests from the spec and kill-check them: each fails by assertion (not an
    import or collection error) on the base or a named mutation and passes on
-   the head. Low-impact reversible edits need no new tests.
+   the head. Exemptions are closed and declared in the PR (forge-pr-workflow).
 4. Validate with the repository's real commands (build, lint, tests, including new
    ones) and review the diff for scope and unsafe defaults. A plausible patch or
    two smoke runs are not enough.
