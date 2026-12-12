@@ -1042,9 +1042,10 @@ The engine's closed sets of states are enums in `mux/lib/mux_lane/kinds.py`: `Ou
 acknowledged). The string ones are `StrEnum`, so the records, events and rows that carry them stay plain
 strings. A function that branches on one is an exhaustive `match` ending in `assert_never` (`waiting.outcome`,
 `waiting.submission_confirmed`, `ledger.unacked`), and `scripts/check_lane_types.py` (in the gate) runs
-basedpyright (the lsp-python dependency) over the modules holding them, failing on any diagnostic, and proves its
-reach with a probe that leaves one member of each enum out; without basedpyright on `PATH` it prints one
-`SKIP` line and passes (the gate never fails for a missing optional tool). The watch's message and summary (`watching.py`)
+basedpyright (the lsp-python dependency, opt-in with the nvim component; CI installs the same pin) over the modules
+holding them, failing on any diagnostic, and proves its reach with a probe that leaves one member of each enum out;
+without basedpyright on `PATH` it prints one `SKIP` line and passes on a workstation, and fails in CI (`CI` or
+`GITHUB_ACTIONS` set), where a skip would leave every pull request unchecked. The watch's message and summary (`watching.py`)
 still branch with `if` chains on the outcome.
 
 Formerly the engine was the herdr component's `~/.local/lib/herdr/herdr_lane` and the guard
