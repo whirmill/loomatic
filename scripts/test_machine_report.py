@@ -1398,7 +1398,7 @@ class PinnedSelectionMachineReportTests(unittest.TestCase):
         }
         system = self.base / "system-bin"
         system.mkdir()
-        for directory in (Path("/usr/bin"), Path("/bin")):
+        for directory in (Path("/usr/bin"), Path("/bin")):  # gate-python: copied without python, behind the gate's
             for entry in directory.iterdir() if directory.is_dir() else ():
                 if entry.name not in pinned and not entry.name.startswith("python") \
                         and not os.path.lexists(system / entry.name):
