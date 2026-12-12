@@ -967,6 +967,17 @@ a failure); an interrupt stops them.
   rule covers every harness.
 - Antigen plugins and Powerlevel10k load only with a real TTY. The first
   interactive shell on a new machine downloads Antigen bundles and is slower.
+- compinit audits its completion directories and asks about any that are
+  group- or other-writable. Under a umask of 002 (Debian-style user private
+  groups) Antigen creates `~/.antigen` and clones its bundles that way, so the
+  zsh component's sync, after installing Antigen or finding it present, removes
+  group and other write from every real directory under `~/.antigen`, under the
+  managed fpath entries in the home (`~/.docker/completions`) and from their
+  parent (`~/.docker`; compaudit checks it too). It never follows a symlink,
+  never touches anything outside the home or regular files' modes, never
+  creates an absent directory, and a dry run only reports it. Bundles Antigen
+  clones later (the first interactive shell, `antigen update`) get the umask's
+  mode until the next sync.
 - direnv (opt-in, `toolkit` alias) is hooked into your interactive TTY shells
   only: an `.envrc` you have `direnv allow`ed loads on `cd` into its directory
   (or a subdirectory) and unloads on leaving, so a per-client tool identity
