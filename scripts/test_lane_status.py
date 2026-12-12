@@ -14,7 +14,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
-from test_herdr_lane import LifecycleTestCase, TOOL, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, TOOL, no_auto_prune  # noqa: E402
 
 
 class LifecycleStatusTests(LifecycleTestCase):

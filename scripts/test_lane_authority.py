@@ -306,7 +306,7 @@ class GuardTests(unittest.TestCase):
             self.assertIsNone(lane_authority.refusal_reason(command, str(self.base), environ), command)
         self.assertIsNone(lane_authority.refusal_reason("gh pr merge 1", str(self.base), {**environ, "LOOMATIC_LANE": ""}))
 
-    def test_herdr_lane_allow_overrides_the_start_capabilities_for_the_lanes_own_pane(self) -> None:
+    def test_lane_allow_overrides_the_start_capabilities_for_the_lanes_own_pane(self) -> None:
         lanes = self.home / ".local/state/herdr-lane"
         lanes.mkdir(parents=True)
         record = {"pane_id": "w1:p4", "allow": ["merge"], "allow_changed": 1.0}

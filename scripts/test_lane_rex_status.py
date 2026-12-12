@@ -26,7 +26,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         # A Rex coordinator running herdr-lane (or a Herdr one running lane on Rex): its own pane, by the other
         # multiplexer's variable, so a watch replacement and the unacked results keep to its own lanes.
         from unittest import mock
-        from test_herdr_lane import lane_module
+        from test_lane_core import lane_module
         ledger = lane_module("ledger")
         ctx = sys.modules["mux_lane.ctx"]
         for default, env, expected in (
@@ -40,9 +40,9 @@ class LaneRexStatusTest(LaneRexTestCase):
                     mock.patch.object(ctx, "LAUNCHER_BACKEND", default):
                 self.assertEqual(ledger.coordinator_pane(), expected, (default, env))
 
-    def test_herdr_lane_from_a_rex_coordinator_lists_only_its_own_unacked_results(self) -> None:
+    def test_lane_from_a_rex_coordinator_lists_only_its_own_unacked_results(self) -> None:
         from unittest import mock
-        from test_herdr_lane import lane_module
+        from test_lane_core import lane_module
         acks = lane_module("acks")
         ctx = sys.modules["mux_lane.ctx"]
         records = [("mine", {"coordinator": CALLER}), ("theirs", {"coordinator": "block:99-other"})]
@@ -92,7 +92,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertIn("refused inside lane lane-r", nested.stderr)
         self.assertIn("lane checkpoint", nested.stderr)
 
-    def test_herdr_lane_drives_a_rex_lane_by_its_record(self) -> None:
+    def test_lane_drives_a_rex_lane_by_its_record(self) -> None:
         self.start("lane-h")
         done = self.lane("read", "lane-h", tool=HERDR_LANE, REX_BLOCK="", HERDR_ENV="1")
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -116,7 +116,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         rows = json.loads(self.lane("status", "--json").stdout)
         self.assertEqual(rows[0]["state"], "no agent")
 
-    def test_herdr_lane_status_judges_a_rex_lane_on_rex(self) -> None:
+    def test_lane_status_judges_a_rex_lane_on_rex(self) -> None:
         self.start("lane-h")
         # Herdr is down: the Rex lane is still asked on Rex, and its live Rex coordinator is no orphan.
         done = self.lane("status", "--all", "--json", tool=HERDR_LANE, REX_BLOCK="", HERDR_ENV="1")
@@ -219,7 +219,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         done = self.lane("close", "herdr-z", **herdr)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
-    def test_herdr_lane_close_respects_a_live_rex_coordinator(self) -> None:
+    def test_lane_close_respects_a_live_rex_coordinator(self) -> None:
         record = self.start("lane-h")
         herdr = self.with_herdr()
         refused = self.lane("close", "lane-h", tool=HERDR_LANE, REX_BLOCK="", HERDR_PANE_ID=HERDR_COORDINATOR,

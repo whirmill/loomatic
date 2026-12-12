@@ -3,7 +3,7 @@
 quota recovery and suspend/resume (issue #28).
 
 Hermetic only: temporary state and config directories, fake routing tables and the Herdr fake of
-test_herdr_lane.py; never starts a live harness or touches user state.
+test_lane_core.py; never starts a live harness or touches user state.
 """
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_herdr_lane import LifecycleTestCase, git_repo, lane_module, no_auto_prune  # noqa: E402
-from test_herdr_lane_coordination import FAKE_WT  # noqa: E402
-from test_herdr_lane_fallback import ALLOWANCE, FAKE_PI  # noqa: E402
+from test_lane_core import LifecycleTestCase, git_repo, lane_module, no_auto_prune  # noqa: E402
+from test_lane_coordination import FAKE_WT  # noqa: E402
+from test_lane_fallback import ALLOWANCE, FAKE_PI  # noqa: E402
 
 CANDIDATES = """[[roles.test-author]]
 kind = "pi"

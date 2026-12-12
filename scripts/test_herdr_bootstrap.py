@@ -150,7 +150,7 @@ class HerdrBootstrapTests(unittest.TestCase):
                     self.assertEqual(target.read_bytes(), edited)
                     self.assertIn(f"Preserving modified retired path {target}", output.getvalue())
 
-    def test_herdr_lane_runs_the_installed_mux_engine(self) -> None:
+    def test_lane_runs_the_installed_mux_engine(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             app = self.app(home)

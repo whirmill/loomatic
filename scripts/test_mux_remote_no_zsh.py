@@ -133,7 +133,7 @@ class RemoteMissingZshTests(unittest.TestCase):
             timeout=30,
         )
 
-    def test_herdr_lane_remote_missing_zsh_fails_clearly_without_fallback(self) -> None:
+    def test_lane_remote_missing_zsh_fails_clearly_without_fallback(self) -> None:
         done = self.run_cmd(
             [sys.executable, str(HERDR_LANE), "start", "fix-x", "--kind", "claude", "--cwd", str(self.cwd),
              "--machine", "umbrel"],
@@ -148,7 +148,7 @@ class RemoteMissingZshTests(unittest.TestCase):
         self.assertIn(NO_ZSH_FIX, combined)
         self.assertNotIn("is not reachable over SSH", combined)
 
-    def test_herdr_lane_remote_unreachable_and_missing_remote_cli_stay_distinct(self) -> None:
+    def test_lane_remote_unreachable_and_missing_remote_cli_stay_distinct(self) -> None:
         down = self.run_cmd(
             [sys.executable, str(HERDR_LANE), "start", "fix-x", "--kind", "claude", "--cwd", str(self.cwd),
              "--machine", "umbrel"],

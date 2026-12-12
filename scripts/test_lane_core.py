@@ -2,7 +2,7 @@
 """herdr-lane starts, sends to, waits for, lists and closes lanes; fake herdr, codex, claude and pi, no server.
 
 This file holds the polling-path send/wait tests (LaneTests) and the helpers and fixtures the other
-test_herdr_lane_*.py files import: start, trust, close, status, coordination, prune, ledger, watch, engine.
+test_lane_*.py files import: start, trust, close, status, coordination, prune, ledger, watch, engine.
 """
 from __future__ import annotations
 
@@ -616,7 +616,7 @@ class LaneTests(unittest.TestCase):
         self.assertFalse([pid for pid in waits if pid_alive(pid)], "the detached wait exits")
 
     def checkpoint(self, lane: str, text: str) -> None:
-        """What `herdr-lane checkpoint` appends (LifecycleStatusTests in test_herdr_lane_status.py cover the command itself)."""
+        """What `herdr-lane checkpoint` appends (LifecycleStatusTests in test_lane_status.py cover the command itself)."""
         path = self.state / f"herdr-lane/{lane}.checkpoints"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
@@ -939,7 +939,7 @@ def wait_for(path: Path, seconds: float = 15) -> bool:
 
 def no_auto_prune() -> Any:
     """No background auto-prune in the tests that do not ask for it (AutoPruneTests and one close test do), and the
-    suite process for the fakes' guards. Each test_herdr_lane*.py module starts its own in setUpModule and stops it
+    suite process for the fakes' guards. Each test_lane_*.py module starts its own in setUpModule and stops it
     in tearDownModule, never at import: a worker shares os.environ across modules."""
     return unittest.mock.patch.dict(os.environ, {"HERDR_LANE_AUTO_PRUNE": "0", **owner_env()})
 

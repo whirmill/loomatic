@@ -25,8 +25,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-import test_herdr_lane_machines as machines  # noqa: E402
-from test_herdr_lane import LifecycleTestCase, ROOT, lane_module, no_auto_prune  # noqa: E402
+import test_lane_machines as machines  # noqa: E402
+from test_lane_core import LifecycleTestCase, ROOT, lane_module, no_auto_prune  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
 REVIEW = """[roles.review]

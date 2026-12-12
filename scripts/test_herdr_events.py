@@ -147,7 +147,7 @@ class ModuleTests(Base):
     def test_a_waker_ends_a_wait_at_once_and_the_stream_still_delivers(self) -> None:
         # The Waker a watch's remote workers set (mux_lane.events): a held Herdr stream ends next() at once, as
         # RexStream does, instead of the watch falling back to a short tick.
-        from test_herdr_lane import lane_module
+        from test_lane_core import lane_module
         waker = lane_module("events").Waker()
         self.addCleanup(waker.close)
         self.server = FakeServer(self.sock)
@@ -163,7 +163,7 @@ class ModuleTests(Base):
             self.assertEqual(events.pane_of(sub.next(5)), "w1:p2")
 
     def test_a_held_herdr_stream_takes_the_watch_waker(self) -> None:
-        from test_herdr_lane import lane_module
+        from test_lane_core import lane_module
         following = lane_module("following")
         backend = sys.modules["mux_lane.backend_herdr"]
         self.server = FakeServer(self.sock)
@@ -186,7 +186,7 @@ class ModuleTests(Base):
 
     def test_check_events_without_the_module_is_events_unavailable(self) -> None:
         # Both backends raise EventsUnavailable (the follower's polling fallback), never RuntimeError.
-        from test_herdr_lane import lane_module
+        from test_lane_core import lane_module
         backend = lane_module("backend_herdr")
         with unittest.mock.patch.object(backend, "EVENTS", None), self.assertRaises(backend.EventsUnavailable):
             backend.HerdrBackend().check_events()

@@ -15,7 +15,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
-from test_herdr_lane import (  # noqa: E402
+from test_lane_core import (  # noqa: E402
     GIT_ENV, LifecycleTestCase, ROOT, TOOL, git_repo, lane_events, lane_module, no_auto_prune,
 )
 
@@ -44,7 +44,7 @@ printf '{"action":"created","branch":"%s","path":"%s","created_branch":true,"bas
 
 class CoordinationTests(unittest.TestCase):
     """result, put, allow, watch, send --no-wait/--new-result, start --wt-branch, the budget hint.
-    The fake Herdr server and helpers of LifecycleTestCase (test_herdr_lane.py)."""
+    The fake Herdr server and helpers of LifecycleTestCase (test_lane_core.py)."""
     base_setup = LifecycleTestCase.setUp
     tearDown = LifecycleTestCase.tearDown
     run_tool = LifecycleTestCase.run_tool
@@ -212,7 +212,7 @@ class CoordinationTests(unittest.TestCase):
         inside = self.run_tool("help", "wakers", LOOMATIC_LANE="lane-x")
         self.assertEqual(inside.returncode, 0, "help reads no state: a lane may use it")
 
-    def test_herdr_lane_help_is_the_texts_unchanged_under_its_own_name(self) -> None:
+    def test_lane_help_is_the_texts_unchanged_under_its_own_name(self) -> None:
         """herdr-lane prints texts.py as written (`lane` renders them for itself); prog is argv[0]'s."""
         texts = lane_module("texts")
         index = self.run_tool("--help").stdout

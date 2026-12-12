@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import temporary_directory  # noqa: E402
-from test_herdr_lane import GIT_ENV, ROOT, git_repo, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import GIT_ENV, ROOT, git_repo, lane_module, no_auto_prune  # noqa: E402
 
 
 class OriginBranchTests(unittest.TestCase):
