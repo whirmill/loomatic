@@ -971,6 +971,147 @@ class GuardTests(unittest.TestCase):
         self.assertAllowed(f"python3 {tool} ready 5", allow="forge-ready")
         self.assertAllowed(f"python3 {tool} finish 5 --head a", allow="forge-finish")
 
+    def test_forge_task_subcommand_help_allowed_without_capability(self) -> None:
+        """Issue #27: help on forge-task ready/finish prints usage and runs nothing, so a lane without the
+        capability may run it (with or without leading options, via forge_task.py or the forge-task launcher)."""
+        tool = "skills/forge-pr-workflow/scripts/forge_task.py"
+        help_commands = (
+            f"python3 {tool} ready --help",
+            f"python3 {tool} ready -h",
+            f"python3 {tool} finish --help",
+            f"python3 {tool} finish -h",
+            f"python3 {tool} -R owner/repo ready --help",
+            f"python3 {tool} -R owner/repo ready -h",
+            f"python3 {tool} -R owner/repo finish --help",
+            f"python3 {tool} -R owner/repo finish -h",
+            f"python3 {tool} -Rowner/repo finish --help",
+            f"python3 {tool} --repo owner/repo finish --help",
+            f"python3 {tool} --repo=owner/repo ready -h",
+            f"python3 -u {tool} -R owner/repo finish --help",
+            f"uv run --python 3.13 python {tool} ready --help",
+            f'FT={tool}; python3 "$FT" finish -h',
+            "forge-task ready --help",
+            "forge-task ready -h",
+            "forge-task finish --help",
+            "forge-task finish -h",
+            "forge-task -R owner/repo ready --help",
+            "forge-task -R owner/repo ready -h",
+            "forge-task -R owner/repo finish --help",
+            "forge-task -R owner/repo finish -h",
+            "forge-task -Rowner/repo finish --help",
+            "forge-task --repo owner/repo finish --help",
+            "forge-task --repo=owner/repo ready -h",
+            "/usr/local/bin/forge-task finish --help",
+            f"python3 {tool} finish --help && echo ok",
+        )
+        for command in help_commands:
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+        # Holding only the other capability also allows subcommand help.
+        for command, allow in (
+            (f"python3 {tool} ready --help", "forge-finish"),
+            ("forge-task finish -h", "forge-ready"),
+        ):
+            with self.subTest(command=command, allow=allow):
+                self.assertAllowed(command, allow=allow)
+        # Allowing help on one subcommand still reaches and refuses a later gated subcommand in the same line.
+        for command, capability in (
+            (f"python3 {tool} ready --help; forge-task finish 26 --head deadbeef", "forge-finish"),
+            ("forge-task finish --help && forge-task ready 26", "forge-ready"),
+        ):
+            with self.subTest(command=command):
+                self.assertRefused(command, capability)
+
+    def test_forge_task_subcommand_help_through_hook_adapters(self) -> None:
+        """Every harness adapter lets forge-task ready/finish help through inside a lane without the capability."""
+        tool = "skills/forge-pr-workflow/scripts/forge_task.py"
+        lane = {"LOOMATIC_LANE": "lane-x", "LOOMATIC_LANE_ALLOW": ""}
+        for command in (f"python3 {tool} ready --help", "forge-task finish -h"):
+            for harness in ("claude", "codex"):
+                with self.subTest(harness=harness, command=command):
+                    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.base),
+                               "tool_input": {"command": command}}
+                    result = self.run_adapter(harness, payload, **lane)
+                    self.assertEqual((result.returncode, result.stdout), (0, ""), (harness, command, result.stderr))
+            with self.subTest(harness="agy", command=command):
+                agy = {"toolCall": {"name": "run_command", "args": {"CommandLine": command, "Cwd": str(self.base)}},
+                       "workspacePaths": [str(self.base)]}
+                agy_result = self.run_adapter("agy", agy, **lane)
+                self.assertEqual(agy_result.returncode, 0, (command, agy_result.stderr))
+                self.assertEqual(json.loads(agy_result.stdout), {"decision": "ask"}, command)
+            with self.subTest(harness="pi", command=command):
+                pi_result = self.run_adapter("pi", {"command": command, "cwd": str(self.base)}, **lane)
+                self.assertEqual(pi_result.returncode, 0, (command, pi_result.stderr))
+                self.assertEqual(json.loads(pi_result.stdout), {"block": False, "reason": ""}, command)
+
+    def test_forge_task_non_help_and_post_separator_help_still_refused(self) -> None:
+        """Issue #27: non-help invocations, --help/-h only after `--`, option-value -h/--help, and chained
+        gated commands remain refused without the capability."""
+        tool = "skills/forge-pr-workflow/scripts/forge_task.py"
+        refused = (
+            (f"python3 {tool} ready 26", "forge-ready"),
+            ("forge-task ready 26", "forge-ready"),
+            (f"python3 {tool} -R owner/repo ready 26", "forge-ready"),
+            ("forge-task -R owner/repo ready 26", "forge-ready"),
+            (f"python3 {tool} finish 26 --head deadbeef", "forge-finish"),
+            ("forge-task finish 26 --head deadbeef", "forge-finish"),
+            (f"python3 {tool} finish 26 --head deadbeef --config-from-head", "forge-finish"),
+            ("forge-task finish 26 --head deadbeef --config-from-head", "forge-finish"),
+            (f"python3 {tool} -R owner/repo finish 26 --head deadbeef --config-from-head", "forge-finish"),
+            ("forge-task -R owner/repo finish 26 --head deadbeef --config-from-head", "forge-finish"),
+            # Help flag only after `--` separator does not count as help.
+            (f"python3 {tool} finish 26 -- --help", "forge-finish"),
+            (f"python3 {tool} finish 26 -- -h", "forge-finish"),
+            ("forge-task finish 26 -- --help", "forge-finish"),
+            ("forge-task finish 26 -- -h", "forge-finish"),
+            (f"python3 {tool} ready 26 -- --help", "forge-ready"),
+            (f"python3 {tool} ready 26 -- -h", "forge-ready"),
+            ("forge-task ready 26 -- --help", "forge-ready"),
+            ("forge-task ready 26 -- -h", "forge-ready"),
+            (f"python3 {tool} -R owner/repo finish 26 --head deadbeef -- --help", "forge-finish"),
+            ("forge-task -R owner/repo finish 26 --head deadbeef -- --help", "forge-finish"),
+            # Leading option values that happen to be -h / --help are not subcommand help.
+            ("forge-task -R -h finish 26 --head deadbeef", "forge-finish"),
+            ("forge-task --repo --help ready 26", "forge-ready"),
+            # An allowed help invocation does not mask a later gated command in the same line.
+            ("forge-task ready --help && forge-task ready 26", "forge-ready"),
+            (f"python3 {tool} finish --help && python3 {tool} finish 26 --head deadbeef", "forge-finish"),
+        )
+        for command, capability in refused:
+            with self.subTest(command=command):
+                self.assertRefused(command, capability)
+        # Cross-capability isolation stays intact.
+        self.assertRefused(f"python3 {tool} finish 26 --head deadbeef", "forge-finish", allow="forge-ready")
+        self.assertRefused("forge-task finish 26 -- --help", "forge-finish", allow="forge-ready")
+        self.assertRefused(f"python3 {tool} ready 26", "forge-ready", allow="forge-finish")
+        self.assertRefused("forge-task ready 26 -- --help", "forge-ready", allow="forge-finish")
+
+    def test_forge_task_with_capability_unaffected(self) -> None:
+        """A lane granted forge-ready or forge-finish keeps running both real commands and help."""
+        tool = "skills/forge-pr-workflow/scripts/forge_task.py"
+        for command in (
+            f"python3 {tool} ready 26",
+            "forge-task ready 26",
+            f"python3 {tool} -R owner/repo ready 26",
+            f"python3 {tool} ready --help",
+            "forge-task ready -h",
+            "forge-task ready 26 -- --help",
+        ):
+            with self.subTest(allow="forge-ready", command=command):
+                self.assertAllowed(command, allow="forge-ready")
+        for command in (
+            f"python3 {tool} finish 26 --head deadbeef",
+            "forge-task finish 26 --head deadbeef --config-from-head",
+            f"python3 {tool} -R owner/repo finish 26 --head deadbeef",
+            f"python3 {tool} finish --help",
+            "forge-task finish -h",
+            "forge-task finish 26 -- --help",
+        ):
+            with self.subTest(allow="forge-finish", command=command):
+                self.assertAllowed(command, allow="forge-finish")
+        self.assertAllowed("forge-task ready 26 && forge-task finish 26 --head deadbeef",
+                           allow="forge-ready,forge-finish")
+
     def test_git_push_to_a_non_owning_remote(self) -> None:
         repos = Repos(self.base / "r")
         work = repos.work
