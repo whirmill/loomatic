@@ -13,10 +13,9 @@ only. Verified against herdr 0.9.5 (API protocol 22):
 - `pane.output_matched` (pane_id, source, match) fires once, on the first match,
   existing output included.
 
-Installed as ~/.local/lib/herdr/herdr_events.py. A script imports it from
-<script dir>/../lib (repository: herdr/lib) or <script dir>/../lib/herdr
-(installed: ~/.local/bin -> ~/.local/lib/herdr) and falls back to its earlier
-behavior when the module or the socket is missing.
+Installed as ~/.local/lib/mux/herdr_events.py (mux component), in the mux
+library (repository: mux/lib) that its importers put on sys.path; they fall
+back to their earlier behavior when the module or the socket is missing.
 """
 from __future__ import annotations
 

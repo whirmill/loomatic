@@ -128,25 +128,24 @@ MACHINE = os.environ.get("HERDR_SERVICE_MACHINE") or None
 VIA = f" --machine {MACHINE}" if MACHINE else ""
 
 
-# herdr/lib (repository) or ~/.local/lib/herdr (installed).
-for lib in (Path(__file__).resolve().parent.parent / "lib" / "herdr", Path(__file__).resolve().parent.parent / "lib"):
-    if (lib / "herdr_events.py").is_file():
+# The Herdr library (herdr_shared, herdr_events) and the service core are the mux component's: ~/.local/lib/mux
+# (installed) or mux/lib (repository).
+HERE = Path(__file__).resolve().parent
+for lib in (HERE.parent / "lib" / "mux", HERE.parent.parent / "mux" / "lib"):
+    if (lib / "herdr_shared.py").is_file():
         sys.dont_write_bytecode = True  # no __pycache__ in the repository or the installed copy
         sys.path.insert(0, str(lib))
         break
 try:
-    import herdr_events as EVENTS
-except Exception:  # a missing or broken copy falls back to the pre-event waits
-    EVENTS = None
-try:
     import herdr_shared
-except ImportError as error:
-    sys.exit(f"herdr-service: {error}" if error.name == "mux_shared"
-             else "herdr-service: its herdr_shared module is missing: sync the herdr component (Loomatic bootstrap)")
-try:  # beside mux_shared, which herdr_shared put on sys.path
     from mux_service import core
 except ImportError:
-    sys.exit("herdr-service: its mux_service package is missing: sync the mux component (Loomatic bootstrap)")
+    sys.exit("herdr-service: its herdr_shared module or mux_service package is missing: sync the mux component "
+             "(Loomatic bootstrap)")
+try:
+    import herdr_events as EVENTS
+except Exception:  # a broken copy falls back to the pre-event waits
+    EVENTS = None
 from mux_service.core import DEFAULT_WORKSPACE as DEFAULT_WORKSPACE_LABEL  # noqa: E402
 from mux_service.core import ServiceError, clock  # noqa: E402
 
