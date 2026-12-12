@@ -144,7 +144,8 @@ class SkillSelectionTests(unittest.TestCase):
                 picked = app.components_changed_since(base)
             self.assertTrue({"browser-debug", "semgrep", *HARNESSES} <= set(picked), picked)
             # The run syncs them (dependencies of a picked component are reinstalled only when changed).
-            with patch.object(BootstrapApp, "install_dependency"):
+            # Hermetic: no Pi binary here or on CI, so its pinned-extension step is stubbed like the dependencies.
+            with patch.object(BootstrapApp, "install_dependency"), patch.object(BootstrapApp, "install_pi_extensions"):
                 app = self.install(home, [*HARNESSES, "browser-debug", "semgrep"], skip=False)
             for harness, directory in SKILL_DIRS.items():
                 for name in ("browser-debug", "semgrep"):
