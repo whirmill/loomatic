@@ -62,15 +62,35 @@ class FilesMixin:
             raise BootstrapError(
                 f"Refusing to back up {path} because it resolves inside {self.repo_root}. Bootstrap would mutate tracked dotfiles."
             )
+        self.copy_into_backup(path, "Backing up {path} to {destination}")
+
+    def copy_into_backup(self, path: Path, message: str) -> None:
+        """Copy path into this run's backup, laid out like the home, logging message.
+
+        Symlinks are copied as links, never followed; a dry run only logs.
+        """
         destination = unique_backup_destination(self.backup_dir / path_relative_to_home(path, self.home))
         self.ensure_directory(destination.parent)
-        self.runner.log(f"Backing up {path} to {destination}")
+        self.runner.log(message.format(path=path, destination=destination))
         if self.runner.dry_run:
             return
         if path.is_dir() and not path.is_symlink():
             shutil.copytree(path, destination, symlinks=True)
         else:
             shutil.copy2(path, destination, follow_symlinks=False)
+
+    def backup_directory_removals(self, target: Path, removals: tuple[Path, ...]) -> None:
+        """Copy the unmanaged paths a directory plan removes into this run's backup.
+
+        Only the topmost removed paths are copied (a removed directory carries its
+        contents).  The live root is left untouched: the root swap removes them, so a
+        failure before it loses nothing, and the journal restores the root on rollback.
+        """
+        removed = set(removals)
+        for relative in sorted(removals, key=lambda item: (len(item.parts), item.as_posix())):
+            if any(parent in removed for parent in relative.parents if parent != Path(".")):
+                continue
+            self.copy_into_backup(target / relative, "Moving unmanaged path {path} to the backup {destination}")
 
     def path_resolves_within_repo(self, path: Path) -> bool:
         if not path.exists() and not path.is_symlink():
@@ -245,7 +265,6 @@ class FilesMixin:
                 self.backup_directory_copy(collision)
         for relative in plan.files:
             self.runner.log(f"Syncing file {target / relative} from {source / relative}")
-        for relative in plan.removals:
-            self.runner.log(f"Removing unmanaged path {target / relative}")
+        self.backup_directory_removals(target, plan.removals)
         if not self.runner.dry_run:
             apply_directory_sync_plan(plan)
