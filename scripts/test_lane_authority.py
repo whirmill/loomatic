@@ -1988,6 +1988,32 @@ class GuardTests(unittest.TestCase):
             {"matcher": "run_command", "hooks": [{"type": "command", "command": lane_guard_command(self.home, "agy"),
                                                   "timeout": 15}]}]})
 
+    def test_f7_gh_and_glab_graphql_and_obfuscated_rest_merges(self) -> None:
+        """carbon-b F7: Guard.gh and Guard.glab must refuse GraphQL merge mutations and non-normalized or
+        percent-encoded GitHub REST merge endpoints unless the lane holds merge; read-only GraphQL stays allowed."""
+        merges = (
+            'gh api graphql -f query=\'mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { pullRequest { merged } } }\'',
+            'gh api graphql -F query=\'mutation { enablePullRequestAutoMerge(input: {pullRequestId: "PR_1"}) { pullRequest { id } } }\'',
+            'glab api graphql -f query=\'mutation { mergeRequestAccept(input: {projectPath: "g/p", iid: "1"}) { mergeRequest { state } } }\'',
+            "gh api -X PUT repos/o/r/pulls/12//merge",
+            "gh api -X PUT repos/o/r/pulls/12/./merge",
+            "gh api -X PUT repos/o/r/pulls/12/x/../merge",
+            "gh api -X PUT repos/o/r/pulls/12/%6derge",
+            "gh api -X PUT repos/o/r/%70ulls/12/merge",
+        )
+        for command in merges:
+            with self.subTest(command=command):
+                reason = self.reason(command)
+                self.assertIsNotNone(reason, command)
+                self.assertIn("lacks the merge capability", reason or "", command)
+                self.assertAllowed(command, allow="merge")
+        for benign in (
+            "gh api graphql -f query='{ viewer { login } }'",
+            "glab api graphql -f query='{ currentUser { username } }'",
+        ):
+            with self.subTest(benign=benign):
+                self.assertAllowed(benign)
+
 
 class HarnessLaneMarkerTests(unittest.TestCase):
     """Review of PR #160 (codex 2, gemini S2; PR-A2 folded in), after the rename: every installed harness hook (the

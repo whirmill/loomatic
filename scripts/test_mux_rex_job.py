@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -104,6 +105,13 @@ def run(state, argv):
         options, command = argv[2:split], argv[split + 1:]
         session, cwd = option(options, "-s"), option(options, "-c")
         env = dict(os.environ)
+        if state.get("fresh_shell"):
+            env = {k: v for k, v in env.items()
+                   if not k.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_"))}
+            env["PATH"] = os.pathsep.join(
+                entry for entry in env.get("PATH", "").split(os.pathsep)
+                if not entry.endswith("mux_lane/shims")
+            )
         rest = list(options)
         while "--env" in rest:
             at = rest.index("--env")
@@ -1348,6 +1356,67 @@ class RexJobTest(unittest.TestCase):
         self.assertEqual(herdr.returncode, 127)
         self.assertIn("mux-job: herdr-job not found: sync the herdr component", herdr.stderr)
         self.assertEqual(self.calls("whoami"), [["whoami", "--json"]])
+
+    def test_fable_b4_lane_job_runs_with_lane_exec_guard_in_fresh_shell(self) -> None:
+        """fable-b #4 (Rex): a job started from a lane must run with the lane's exec-time guard and lane markers
+        even when the job's Rex window starts as a fresh shell without caller lane variables."""
+        with self.edit_state() as state:
+            state["fresh_shell"] = True
+        shims = str(LIB / "mux_lane/shims")
+        probe = ("import json, os, sys; "
+                 "open(sys.argv[1], 'w').write(json.dumps({"
+                 "'path0': (os.environ.get('PATH') or '').split(os.pathsep)[0], "
+                 "'lane': os.environ.get('LOOMATIC_LANE'), "
+                 "'allow': os.environ.get('LOOMATIC_LANE_ALLOW'), "
+                 "'shims': os.environ.get('LOOMATIC_LANE_SHIMS'), "
+                 "'keys': [v for k, v in sorted(os.environ.items()) if k.startswith('GIT_CONFIG_KEY_')]"
+                 "}))")
+        lane_out = self.tmp / "lane-env.json"
+        self.run_job("guarded", sys.executable, "-c", probe, str(lane_out),
+                     LOOMATIC_LANE="lane-a", LOOMATIC_LANE_ALLOW="merge")
+        self.wait("guarded")
+        seen = json.loads(lane_out.read_text())
+        self.assertEqual(seen["path0"], shims, seen)
+        self.assertEqual(seen["lane"], "lane-a", seen)
+        self.assertEqual(seen["allow"], "", seen)
+        self.assertEqual(seen["shims"], shims, seen)
+        self.assertIn("hook.loomatic-lane-guard.event", seen["keys"], seen)
+
+        # A coordinator's job stays unguarded.
+        coord_out = self.tmp / "coord-env.json"
+        self.run_job("coord", sys.executable, "-c", probe, str(coord_out))
+        self.wait("coord")
+        coord_seen = json.loads(coord_out.read_text())
+        self.assertIsNone(coord_seen["lane"], coord_seen)
+        self.assertNotEqual(coord_seen["path0"], shims, coord_seen)
+
+    def test_fable_b4_lane_job_fails_closed_when_guard_setup_fails(self) -> None:
+        """fable-b #4: when setting up the lane guard raises RuntimeError, the job runner must fail closed:
+        never run the job's command and never exec an unguarded --keep-open shell."""
+        import mux_shared
+
+        sentinel = self.tmp / "should-not-run"
+        name, token = "broken-guard", "tok-broken"
+        backend = job.Rex()
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state_home)}):
+            backend.store.write_record(name, {
+                "name": name, "token": token, "backend": "rex", "state": "starting",
+                "cwd": str(self.tmp), "command": [sys.executable, "-c", f"open({str(sentinel)!r}, 'w').close()"],
+                "owner_lane": "lane-a", "keep_open": True,
+            })
+            runner = job_core.Runner(backend, name, token,
+                                     [sys.executable, "-c", f"open({str(sentinel)!r}, 'w').close()"])
+            with mock.patch.object(mux_shared, "service_guard_env",
+                                   side_effect=RuntimeError("missing lane shims")), \
+                 mock.patch.object(backend, "report"), \
+                 mock.patch.object(backend, "close_own"), \
+                 mock.patch.object(job_core.os, "execv",
+                                   side_effect=AssertionError("os.execv must not open an unguarded shell")), \
+                 mock.patch.object(job_core.os, "execve",
+                                   side_effect=AssertionError("os.execve must not open an unguarded shell")):
+                code = runner.run()
+        self.assertNotEqual(code, 0)
+        self.assertFalse(sentinel.exists(), "job command ran despite guard setup failure")
 
 
 def children(pid: int) -> list[int]:

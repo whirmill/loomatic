@@ -263,6 +263,28 @@ class HookCommandsFailClosedTest(unittest.TestCase):
             self.assertEqual([group["hooks"][0]["command"] for group in groups[:2]],
                              [dual(harness_config.notify_command(home, "claude")), dual(old_notify)], event)
 
+    def test_fable_b13_accept_keyword_prefilter_routes_glab_mr_accept(self) -> None:
+        """fable-b #13: the hooks' keyword prefilter must know `accept` so `glab mr accept` reaches the guard."""
+        command = "glab mr accept 1"
+        for harness in ("claude", "codex", "agy"):
+            with self.subTest(harness=harness, mode="missing-guard"):
+                self.assertDenied(harness, self.run_hook(harness, command, lane=True), GUARD_ABSENT,
+                                  f"{harness} {command} missing guard")
+        install_guard(self.guard)
+        for harness in ("claude", "codex", "agy"):
+            with self.subTest(harness=harness, mode="real-guard"):
+                result = self.run_hook(harness, command, lane=True)
+                self.assertEqual(result.returncode, 0, (harness, result.stderr))
+                self.assertTrue(result.stdout.strip(), f"{harness} prefilter skipped {command!r}")
+                body = json.loads(result.stdout)
+                if harness == "agy":
+                    self.assertEqual(body.get("decision"), "deny", (harness, body))
+                    self.assertIn("merge", body.get("reason", ""), (harness, body))
+                else:
+                    out = body["hookSpecificOutput"]
+                    self.assertEqual(out.get("permissionDecision"), "deny", (harness, body))
+                    self.assertIn("merge", out.get("permissionDecisionReason", ""), (harness, body))
+
 
 class NotifierInterpreterTest(unittest.TestCase):
     """The root notifier's hooks run mux_notify.py on the recorded interpreter, never the python3 on PATH."""

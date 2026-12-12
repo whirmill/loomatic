@@ -1471,6 +1471,60 @@ class RunnerFinishTest(unittest.TestCase):
             self.assertNotIn("runner_started", rec)
             self.assertFalse(self.service.runner_alive(rec))
 
+    def test_finish_refuses_unguarded_shell_when_lane_service_guard_fails(self) -> None:
+        """carbon-b F6: when service_guard_env fails for a lane-owned Rex service, Runner.finish must fail closed
+        (exit 126, never exec an unguarded interactive login shell), matching herdr-service."""
+        name, token = "lane-guard-fail", "tok-lane-fail"
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state_home)}):
+            self.service.write_record(name, {
+                "backend": "rex", "block_id": "block:12", "window_id": "window:12",
+                "session_id": SESSION, "cwd": str(self.tmp), "command": ["true"],
+                "token": token, "runner_pid": os.getpid(), "runner_started": "Mon Dec  7 02:00:10 2026",
+                "lane": {"name": "lane-x", "allow": ""},
+            })
+            runner = self.service.Runner(name, token, ["true"])
+            with mock.patch.object(self.service.mux_shared, "service_guard_env",
+                                   side_effect=RuntimeError("missing lane shims")), \
+                 mock.patch.object(self.service.os, "execv",
+                                   side_effect=AssertionError("os.execv must not open an unguarded shell")), \
+                 mock.patch.object(self.service.os, "execve",
+                                   side_effect=AssertionError("os.execve must not open an unguarded shell")):
+                code = runner.finish(126)
+            self.assertEqual(code, 126)
+
+    def test_finish_applies_lane_guard_env_before_execing_shell(self) -> None:
+        """carbon-b F6: a lane-owned Rex service's post-exit login shell must carry the lane's exec-time guard
+        even when the runner's outer environment lacks LOOMATIC_LANE."""
+        name, token = "lane-guard-ok", "tok-lane-ok"
+        shims = str(LIB / "mux_lane/shims")
+        clean = {k: v for k, v in os.environ.items()
+                 if not k.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_"))}
+        clean["XDG_STATE_HOME"] = str(self.state_home)
+        seen_env: list[dict[str, str]] = []
+
+        def fake_execv(_shell: str, _argv: list[str]) -> None:
+            seen_env.append(dict(os.environ))
+
+        def fake_execve(_shell: str, _argv: list[str], env: dict[str, str]) -> None:
+            seen_env.append(dict(env))
+
+        with mock.patch.dict(os.environ, clean, clear=True):
+            self.service.write_record(name, {
+                "backend": "rex", "block_id": "block:13", "window_id": "window:13",
+                "session_id": SESSION, "cwd": str(self.tmp), "command": ["true"],
+                "token": token, "runner_pid": os.getpid(), "runner_started": "Mon Dec  7 02:00:10 2026",
+                "lane": {"name": "lane-x", "allow": ""},
+            })
+            runner = self.service.Runner(name, token, ["true"])
+            with mock.patch.object(self.service.os, "execv", side_effect=fake_execv), \
+                 mock.patch.object(self.service.os, "execve", side_effect=fake_execve):
+                runner.finish(0)
+        self.assertEqual(len(seen_env), 1)
+        self.assertEqual(seen_env[0].get("LOOMATIC_LANE"), "lane-x")
+        self.assertEqual(seen_env[0].get("LOOMATIC_LANE_ALLOW"), "")
+        self.assertEqual(seen_env[0].get("LOOMATIC_LANE_SHIMS"), shims)
+        self.assertEqual((seen_env[0].get("PATH") or "").split(os.pathsep)[0], shims)
+
 
 def setUpModule() -> None:
     hygiene.install()

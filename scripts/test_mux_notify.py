@@ -173,6 +173,61 @@ class NotifyTest(unittest.TestCase):
         self.assertFalse(self.config_file().exists())
         self.assertEqual(self.ntfy.requests, [])
 
+    def test_f13_unnamed_pre_rename_and_env_stripped_lanes_are_refused(self) -> None:
+        """carbon-b F13: mux_notify.py must treat LOOMATIC_LANE_SHIMS, pre-rename DOTFILES_LANE* and an
+        env-stripped lane pane (matching a local .lane record) as a lane: refuse on/off/test and silence hooks."""
+        # 1. Unnamed (LOOMATIC_LANE_SHIMS) and pre-rename (DOTFILES_LANE*) env markers.
+        for label, marker in (
+            ("LOOMATIC_LANE_SHIMS", {"LOOMATIC_LANE_SHIMS": "/tmp/fake-shims"}),
+            ("DOTFILES_LANE", {"DOTFILES_LANE": "lane-old"}),
+            ("DOTFILES_LANE_SHIMS", {"DOTFILES_LANE_SHIMS": "/tmp/fake-shims"}),
+        ):
+            for action in (["on", "--server", self.ntfy.url, "--topic", "t"], ["off"], ["test"]):
+                with self.subTest(case=label, action=action):
+                    done = self.mux(*action, **marker)
+                    self.assertEqual(done.returncode, 1, (label, action, done.stdout, done.stderr))
+                    self.assertIn("refused inside a lane", done.stderr)
+        self.assertFalse(self.config_file().exists())
+
+        # 2. Switch on as root, then verify hooks stay silent under LOOMATIC_LANE_SHIMS and DOTFILES_LANE*.
+        self.switch_on()
+        cwd = str(self.tmp)
+        for label, marker in (
+            ("LOOMATIC_LANE_SHIMS", {"LOOMATIC_LANE_SHIMS": "/tmp/fake-shims"}),
+            ("DOTFILES_LANE", {"DOTFILES_LANE": "lane-old"}),
+            ("DOTFILES_LANE_SHIMS", {"DOTFILES_LANE_SHIMS": "/tmp/fake-shims"}),
+        ):
+            with self.subTest(hook="pi", case=label):
+                before = len(self.ntfy.requests)
+                done = subprocess.run([sys.executable, str(self.home / harness_config.NOTIFIER), "hook", "pi"],
+                                      input=json.dumps({"input": self.ASK, "cwd": cwd}), env=self.env(**marker),
+                                      text=True, capture_output=True, timeout=30, check=False)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(len(self.ntfy.requests), before, f"hook must stay silent for {label}")
+
+        # 3. `env -u LOOMATIC_LANE mux notify off|on|test` from inside a lane's pane (no lane env vars at all,
+        # only REX_BLOCK matching a local .lane record and a fake rex answering whoami).
+        lanes_dir = self.state / "herdr-lane"
+        lanes_dir.mkdir(parents=True, exist_ok=True)
+        (lanes_dir / "lane-x.lane").write_text(json.dumps({"pane_id": "block:lane-x", "backend": "rex", "allow": []}))
+        (self.bin / "rex").write_text(
+            "#!/bin/sh\n"
+            "for a; do case $a in whoami) "
+            "printf '%s\\n' '{\"block_id\":\"block:lane-x\",\"window_id\":\"w1\",\"session_id\":\"s1\",\"label\":\"lane-x\"}'; exit 0 ;; "
+            "esac; done\nexit 1\n"
+        )
+        (self.bin / "rex").chmod(0o755)
+        for action in (["off"], ["on", "--server", self.ntfy.url, "--topic", "hijack"], ["test"]):
+            with self.subTest(case="env-stripped-pane", action=action):
+                before = len(self.ntfy.requests)
+                done = self.mux(*action, REX_BLOCK="block:lane-x")
+                self.assertEqual(done.returncode, 1, (action, done.stdout, done.stderr))
+                self.assertIn("refused inside a lane", done.stderr)
+                self.assertEqual(len(self.ntfy.requests), before)
+        # notify.toml must remain enabled and pointing at the root's topic.
+        self.assertIn('topic = "loomatic-test"', self.config_file().read_text())
+        self.assertIn("enabled = true", self.config_file().read_text())
+
     # each harness's hook, as installed --------------------------------------------------------------
 
     def claude_hook(self, payload: dict, **extra: str) -> subprocess.CompletedProcess[str]:

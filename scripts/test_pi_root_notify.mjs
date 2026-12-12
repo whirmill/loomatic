@@ -63,8 +63,13 @@ try {
 	const realPython = execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
 	mkdirSync(path.join(home, ".local/lib/loomatic"), { recursive: true });
 	symlinkSync(realPython, path.join(home, ".local/lib/loomatic/python3"));
-	// A lane: never spawns, never sends.
-	for (const lane of [{ LOOMATIC_LANE: "lane-pi" }]) {
+	// A lane: never spawns, never sends (including unnamed LOOMATIC_LANE_SHIMS and pre-rename DOTFILES_LANE*).
+	for (const lane of [
+		{ LOOMATIC_LANE: "lane-pi" },
+		{ LOOMATIC_LANE_SHIMS: "/tmp/fake-shims" },
+		{ DOTFILES_LANE: "lane-old" },
+		{ DOTFILES_LANE_SHIMS: "/tmp/fake-shims" },
+	]) {
 		assert.equal(shouldNotify(env(lane)), false, JSON.stringify(lane));
 		assert.equal(notifyQuestion(ask, base, { env: env(lane) }), false, JSON.stringify(lane));
 	}
