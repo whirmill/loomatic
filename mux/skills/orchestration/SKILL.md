@@ -89,11 +89,12 @@ close the lane first.
 ## Test authoring
 
 A behavioral change's tests come from a `--role test-author` lane of another
-vendor (`--implementer <lane>` or `--implementer-vendor`), never its
-implementer, even for your direct fix. Same worktree, one writer at a time,
-each started with `lane start --cwd <repo> --wt-branch <branch>`: the test
-author first (failing tests from the issue and public interfaces, never the
-implementer's diff or result; commits, closes), then the implementer. Net-new
+vendor (`--implementer-role writer`; `--implementer <lane>` once it exists;
+`--implementer-vendor`), never its implementer, even for your direct fix.
+Same worktree, one writer at a time, each `lane start --cwd <repo>
+--wt-branch <branch>`: the test author first (failing tests from the issue
+and public interfaces, never the implementer's diff or result; commits,
+closes), then the implementer. Net-new
 interfaces: a declared post-impl order (implementer first; the test author
 then kill-checks with a mutation). Kill-check: each test fails by assertion on
 the base or the mutation (not by import or collection error), passes on the

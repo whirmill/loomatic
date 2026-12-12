@@ -185,10 +185,14 @@ The tests of a behavioral code change are written by a `test-author` lane of ano
 the implementer ([principle 13](principles.md#13-independent-test-authoring)). This holds for a coordinator's
 own small direct fix too: it is the one deliberate exception to "execute coherent work directly".
 
-- **Routing.** `lane start tests-<slug> --role test-author --implementer <slug>` (or `--implementer-vendor
-  <vendor>` for a direct fix) picks the first candidate of another vendor and prints the pair `VENDORS:`
+- **Routing.** Test first, before the implementer lane exists: `lane start tests-<slug> --role test-author
+  --implementer-role writer` takes the implementer's vendor from the routing table's `[roles.writer]`; post-impl,
+  once the implementer lane exists, `--implementer <slug>`; `--implementer-vendor <vendor>` for a direct fix. It
+  picks the first candidate of another vendor and prints the pair `VENDORS:`
   ([test-author routing](orchestration-routing.md#test-author-routing-relative-to-the-implementers-vendor)).
-  A same-vendor test author needs the owner's approval (`--same-vendor-approved`), recorded in the PR.
+  A same-vendor test author needs the owner's approval (`--same-vendor-approved`), recorded in the PR. The
+  implementer started later on that `--wt-branch` is refused when its route (a fallback included) is of the
+  recorded test author's vendor, unless `--same-vendor-approved` there too.
 - **One worktree, one writer at a time.** The test author and the implementer share the task worktree in turn,
   each started with `lane start --cwd <repo> --wt-branch <branch>`: with `--wt-branch`, a lane still open in
   that worktree refuses the start (a bare `--cwd` only warns, by design for read-only lanes). The default order
@@ -350,7 +354,7 @@ Spotlight indexes every file of every new worktree (`node_modules`, build
 output, `.git` objects). With many lanes creating worktrees it can take a couple of
 cores, and the index of a source volume grows to gigabytes. Worktrees
 are siblings of the repository (Worktrunk template), so they live on its
-volume. `herdr-heavy doctor` reads `mdutil -s` for that volume (`status`
+volume. `lane-heavy doctor` (`herdr-heavy doctor`) reads `mdutil -s` for that volume (`status`
 no longer does) and warns when indexing is on. It never changes it; system settings
 belong to the user. On a dedicated volume:
 
@@ -415,7 +419,7 @@ lane (or whoever works in the worktree) runs `wt-hydrate` (worktrunk component,
 `~/.local/bin`) there, explicitly:
 
 ```sh
-herdr-heavy wt-hydrate             # copy, then locked install, in one heavy slot
+lane-heavy wt-hydrate              # copy, then locked install, in one heavy slot
 wt-hydrate --dry-run               # the plan only: no slot, no change
 wt-hydrate --from main --no-install
 ```
@@ -443,10 +447,11 @@ wt-hydrate --from main --no-install
   JavaScript lockfiles are refused before any step, other lockfiles (bun,
   poetry, Cargo...) are named and skipped. Package managers run with stdin
   closed.
-- One heavy slot for the whole run: outside a slot (`HERDR_HEAVY_SLOT` unset) it
-  re-runs itself as `herdr-heavy -- wt-hydrate ...`, and without `herdr-heavy`
-  it refuses (exit 69), so a bare `wt-hydrate` is limited too. Writing
-  `herdr-heavy wt-hydrate` keeps it visible (and takes `--wait-min`).
+- One heavy slot for the whole run: outside a slot (`HERDR_HEAVY_SLOT` and
+  `LANE_HEAVY_SLOT` unset) it re-runs itself as `lane-heavy -- wt-hydrate ...`
+  (else `herdr-heavy`, on a machine with only the herdr component), and without
+  either it refuses (exit 69), so a bare `wt-hydrate` is limited too. Writing
+  `lane-heavy wt-hydrate` keeps it visible (and takes `--wait-min`).
 - Exit 0 done, 1 a step failed or was refused, 2 usage, 69 no limiter, 75 the
   slot wait expired.
 

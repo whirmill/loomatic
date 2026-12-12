@@ -70,7 +70,8 @@ lane send <slug> --brief --timeout-min 30
 lane start <slug> --role harness-verify --cwd <repo> --wt-branch <type>/<slug>
 
 # Test author, before the implementer (or after it, post-impl), in the same worktree, one writer at a time
-lane start tests-<slug> --role test-author --implementer <slug> --cwd <repo> --wt-branch <type>/<slug>
+lane start tests-<slug> --role test-author --implementer-role writer --cwd <repo> --wt-branch <type>/<slug>
+lane start tests-<slug> --role test-author --implementer <slug> --cwd <repo> --wt-branch <type>/<slug>  # post-impl
 lane start tests-<slug> --role test-author --implementer-vendor anthropic --cwd <repo> --wt-branch <type>/<slug>
 lane brief tests-<slug> --task <tests-task.md> --writes "test files only" --skill implementation --check "<cmd>"
 ```
@@ -138,14 +139,18 @@ kind = "claude"
 effort = "high"
 ```
 
-- **Vendor of a route:** `claude` is anthropic and `codex` openai whatever the model; `agy` by its model ID
-  (`gemini-*` google, `claude-*` anthropic); `pi` by the provider of `<provider>/<model>` (`google-ai-ultra`
+- **Vendor of a route:** `claude` is anthropic and `codex` openai whatever the model; `agy` by its model ID or
+  display name (`gemini-*` or `Gemini ...` google, `claude-*` or `Claude ...` anthropic; no model: unknown, as
+  agy hosts both); `pi` by the provider of `<provider>/<model>` (`google-ai-ultra`
   google, `openai-codex` and `openai` openai, `anthropic` anthropic). A candidate or a candidate's fallback of
   no known vendor refuses the table (`routing.vendor()` in `mux/lib/mux_lane/routing.py`).
-- **The implementer's vendor:** `--implementer <lane>` reads that lane's start record (`kind`, `model`), else
-  its last `start` event (`lane history`; the event carries the model since this role exists), so a closed
-  implementer still counts; `--implementer-vendor anthropic|google|openai` names it without a lane (a
-  coordinator's own direct fix: the coordinator's vendor). Without either, `--role test-author` refuses.
+- **The implementer's vendor:** test first, before the implementer lane exists, `--implementer-role <role>`
+  (usually `writer`) takes the vendor of that role's route in this table (its primary); a missing role, a
+  candidate role or a route of no known vendor refuses the start. Post-impl, `--implementer <lane>` reads that
+  lane's start record (`kind`, `model`), else its last `start` event (`lane history`; the event carries the
+  model since this role exists), so a closed implementer still counts; `--implementer-vendor
+  anthropic|google|openai` names it without a lane (a coordinator's own direct fix: the coordinator's vendor).
+  The three exclude each other; without one, `--role test-author` refuses.
 - **The pick:** the first candidate of another vendor. `start` prints the route line and then
   `VENDORS: role test-author: implementer <v> (<source>) -> test-author <v>`, and keeps the pair in the start
   record (`vendors`) and its start event.
@@ -157,8 +162,13 @@ effort = "high"
   (login, quota) takes only its own declared fallback under the [fallback rules](#declared-fallback-and-quota-markers);
   it is never replaced by the next candidate. `--kind` and `--model` are refused with this role (start without
   `--role` for an explicit route, and record both vendors in the PR); `--effort` pins as for any role.
+- **The implementer after it:** the start record and event keep the test author's `--wt-branch`. A later
+  `lane start ... --wt-branch <that branch>` of any other role (or none) is refused when the route it takes,
+  the declared fallback included, is of the recorded test author's vendor or of no known vendor, unless
+  `--same-vendor-approved` records the owner's approval (record it in the PR).
 - **Quota:** `lane quota mark test-author` is refused (several routes): mark the candidate's route key. A
-  failed test-author lane's recovery line repeats its `--implementer-vendor`.
+  failed test-author lane's recovery line repeats its `--implementer-vendor` and `--wt-branch`, and offers
+  no fallback that the pick dropped (of the implementer's vendor, without approval).
 
 ## Accounts and quota
 
