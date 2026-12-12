@@ -254,3 +254,155 @@ def test_the_conftest_records_failed_tests_and_subtests_under_xdist(tmp_path: Pa
                             text=True, check=False)
     assert result.returncode == 1, result.stdout + result.stderr
     assert check_all.failed_tests(cache) == ["test_sample.py::T::test_plain", "test_sample.py::T::test_sub"]
+
+
+def test_selected_uses_word_boundaries_for_manifest_diff() -> None:
+    # fable-b #14: substring matching must not select rex/herdr for unrelated words containing them.
+    assert check_all.selected(set(), "+package = 'rexml'\n+description = 'superherdr'\n") == []
+    assert check_all.selected(set(), "+[dependencies.rex]\n") == ["rex"]
+    assert check_all.selected(set(), "+version = 'worktrunk 1'\n") == ["worktrunk"]
+
+
+def test_selected_includes_harness_config_runtime_checks() -> None:
+    # carbon-b F12: scripts/harness_config.py is imported by harness installers and must trigger runtime checks.
+    selected = set(check_all.selected({"scripts/harness_config.py"}, ""))
+    assert {"claude", "antigravity", "worktrunk"} <= selected, selected
+
+
+def _git(cwd: Path, *args: str) -> str:
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_changed_paths_preserves_paths_with_spaces(tmp_path: Path) -> None:
+    # fable-b #14 + carbon-b F12: changed_paths must not split git paths on whitespace.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("init\n")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "checkout", "-qb", "feat/spaces")
+    (repo / "docs").mkdir()
+    (repo / "docs/with space.md").write_text("tracked\n")
+    _git(repo, "add", "docs/with space.md")
+    _git(repo, "commit", "-qm", "add file with space")
+    (repo / "docs/untracked space.md").write_text("untracked\n")
+
+    paths, _ = check_all.changed_paths(repo, "main")
+    assert paths == {"docs/with space.md", "docs/untracked space.md"}, paths
+
+
+def test_changed_paths_on_main_after_a_merge_selects_merge_changes(tmp_path: Path) -> None:
+    # carbon-b F12: on main right after a merge (HEAD == origin/main, clean tree), --changed still selects the merge.
+    origin = tmp_path / "origin.git"
+    repo = tmp_path / "repo"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    _git(tmp_path, "clone", "-q", str(origin), str(repo))
+    (repo / "README.md").write_text("init\n")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "push", "-q", "origin", "main")
+
+    _git(repo, "checkout", "-qb", "feat/rex")
+    (repo / "rex").mkdir()
+    (repo / "rex/init.lua").write_text("-- rex\n")
+    _git(repo, "add", "rex/init.lua")
+    _git(repo, "commit", "-qm", "touch rex")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "feat/rex", "-m", "merge feat/rex")
+    _git(repo, "push", "-q", "origin", "main")
+
+    paths, manifest_diff = check_all.changed_paths(repo, "origin/main")
+    assert "rex/init.lua" in paths, paths
+    assert "rex" in check_all.selected(paths, manifest_diff)
+
+
+def test_hermetic_env_strips_multiplexer_and_harness_variables() -> None:
+    # fable-b #10: local hermetic_env drops the same multiplexer and harness overrides as REMOTE_SUITE.
+    dirty = {
+        "PATH": "/bin",
+        "HERDR_ENV": "1",
+        "HERDR_SOCKET_PATH": "/tmp/herdr.sock",
+        "HERDR_PANE_ID": "w1:p1",
+        "REX_BLOCK": "block:01",
+        "REX_SESSION": "session:01",
+        "REX_SERVER": "box",
+        "REX_BIN_DIR": "/opt/rex",
+        "REX_APP": "/Applications/Rex.app",
+        "MUX_BACKEND": "rex",
+        "CODEX_HOME": "/real/codex",
+        "CLAUDE_CONFIG_DIR": "/real/claude",
+        "PI_CODING_AGENT_DIR": "/real/pi",
+        "PI_ENGRAM_HOME": "/real/engram",
+    }
+    cleaned = check_all.hermetic_env(check_all.source_environment(dirty))
+    leaked = {key: cleaned[key] for key in dirty if key != "PATH" and key in cleaned}
+    assert leaked == {}, f"hermetic_env leaked caller variables: {leaked}"
+
+
+def test_conftest_isolates_home_and_strips_caller_mux_and_harness_vars(tmp_path: Path) -> None:
+    # fable-b #10: the local pytest gate must not inherit the caller's real HOME or mux/harness variables.
+    caller_home = tmp_path / "real-home"
+    caller_home.mkdir()
+    uv_cache = tmp_path / "uv-cache"
+    uv_cache.mkdir()
+    out_file = tmp_path / "observed.json"
+    probe_vars = (
+        "HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER",
+        "REX_BIN_DIR", "REX_APP", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR",
+        "PI_ENGRAM_HOME",
+    )
+    (tmp_path / "test_probe.py").write_text(
+        "import json, os\n"
+        "from pathlib import Path\n"
+        f"PROBE = {probe_vars!r}\n"
+        "def test_env():\n"
+        "    data = {\n"
+        "        'home': os.environ.get('HOME'),\n"
+        "        'uv_cache_dir': os.environ.get('UV_CACHE_DIR'),\n"
+        "        'leaked': {k: os.environ[k] for k in PROBE if k in os.environ},\n"
+        "    }\n"
+        f"    Path({str(out_file)!r}).write_text(json.dumps(data))\n"
+    )
+    cache = tmp_path / "cache"
+    scripts = Path(check_all.__file__).resolve().parent
+    caller_env = {
+        **os.environ,
+        "PYTHONPATH": str(scripts),
+        "HOME": str(caller_home),
+        "UV_CACHE_DIR": str(uv_cache),
+        "HERDR_ENV": "1",
+        "HERDR_SOCKET_PATH": "/tmp/herdr.sock",
+        "HERDR_PANE_ID": "w1:p1",
+        "REX_BLOCK": "block:01",
+        "REX_SESSION": "session:01",
+        "REX_SERVER": "box",
+        "REX_BIN_DIR": "/opt/rex",
+        "REX_APP": "/Applications/Rex.app",
+        "MUX_BACKEND": "rex",
+        "CODEX_HOME": str(caller_home / ".codex"),
+        "CLAUDE_CONFIG_DIR": str(caller_home / ".claude"),
+        "PI_CODING_AGENT_DIR": str(caller_home / ".pi/agent"),
+        "PI_ENGRAM_HOME": str(caller_home / ".engram"),
+    }
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "conftest", "-c", os.devnull, "--rootdir", str(tmp_path),
+         "-o", f"cache_dir={cache}", "-q", str(tmp_path / "test_probe.py")],
+        cwd=tmp_path, env=caller_env, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    observed = json.loads(out_file.read_text())
+    assert observed["home"] and observed["home"] != str(caller_home), (
+        f"conftest inherited caller HOME {caller_home!s}"
+    )
+    assert observed["leaked"] == {}, f"conftest leaked caller mux/harness vars: {observed['leaked']}"
+    assert observed["uv_cache_dir"] == str(uv_cache)

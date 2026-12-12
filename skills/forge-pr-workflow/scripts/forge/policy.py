@@ -140,6 +140,10 @@ def head_config(repo: Repo, pr: dict[str, Any], head: str, slug: str | None) -> 
     if (new.slug, new.remote) != (repo.slug, repo.remote):
         raise Stop(f"--config-from-head: the PR head names {new.slug} via {new.remote}, not {repo.slug} via "
                    f"{repo.remote}; finish it with the default branch's policy")
+    if new.tests is None and repo.tests is not None:
+        # [tests] applies when either side declares it: a PR cannot finish itself out of the check
+        new.tests = repo.tests
+        new.source += f"; [tests] kept from {repo.base_ref} (the head has none)"
     return new
 
 

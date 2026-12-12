@@ -484,7 +484,9 @@ mux-job prune [--dry-run]
     the archive, status, the watch note, the Herdr generation), the remote close, an older peer and remote
     status in `scripts/test_herdr_lane_machines.py`, and suspend in `scripts/test_lane_suspend.py`.
 - The runner gives the command the terminal in its own process group (a Ctrl-C typed in the window
-  reaches it; its stdin stays the window's terminal) and its stdout and stderr, merged, on a
+  reaches it), `/dev/null` as stdin (a job runs unattended: a command that checks for a terminal on stdin,
+  such as the bootstrap's sudo deferral or a prompt, gets none and an end of input instead of waiting on a
+  window nobody watches) and its stdout and stderr, merged, on a
   pseudo-terminal of their own, so the command sees a terminal: it colors and line-buffers its output
   as in a shell (Python, most CLIs block-buffer a pipe, which left the window empty until the end). That
   terminal has the window's size (24x80 without one) and follows it when the window is resized (checked
@@ -507,13 +509,19 @@ mux-job prune [--dry-run]
   is `exit 143`, one whose window was closed by hand `exit 129`, a program not found `exit 127`; a
   stopped or hung-up job that caught the signal and exited 0 is `RESULT: BLOCKED stopped (exit 0)`
   or `gone (exit 0)`). Once the job's direct child exits, the runner drains the output for at most a
-  second more (a process it left behind may hold its terminal open); if one still does, its terminal
+  second more, however fast it still comes (a process it left behind may hold its terminal open and keep
+  writing, as `yes &` does); if one still does, its terminal
   closes and the job's process group gets SIGHUP, as in a closed terminal (with a pipe, such a process
   died of SIGPIPE on its next write). At the end the window closes by
   itself after the report, a failed job's too (the `error` report and, with `--notify`, its OSC 9
   first): `<name>.json`, the full log and `<name>.result` stay on disk (`mux-job log <name>`).
   `--keep-open` keeps the window whatever the exit: the runner execs your login shell for an
   interactive post-mortem, until `clean` closes it.
+- The record keeps the runner's PID with its start time (`runner_started`, `ps -o lstart=` in UTC): a
+  runner PID that is gone, or now another process (a reboot, a killed runner, the PID reused), makes the
+  job `gone`, so `stop` never signals its recorded process group, `run` may reuse the name and `prune`
+  expires it. A record from an older mux-job, without the start time, trusts the PID as before. `wait`
+  checks the PID only (it spawns no process, so no `ps`): on a reused PID it waits until its timeout.
 - Notices come from Rex: the runner reports with the program status protocol (OSC 7501,
   `app=mux-job`), and Rex's Program Activity shows and notifies them: `working` while it runs, `done`
   on exit 0, `error` on any other exit, `clear` on `stop`. With `--notify`, finish and failure also
@@ -1047,9 +1055,10 @@ The engine's closed sets of states are enums in `mux/lib/mux_lane/kinds.py`: `Ou
 acknowledged). The string ones are `StrEnum`, so the records, events and rows that carry them stay plain
 strings. A function that branches on one is an exhaustive `match` ending in `assert_never` (`waiting.outcome`,
 `waiting.submission_confirmed`, `ledger.unacked`), and `scripts/check_lane_types.py` (in the gate) runs
-basedpyright (the lsp-python dependency) over the modules holding them, failing on any diagnostic, and proves its
-reach with a probe that leaves one member of each enum out; without basedpyright on `PATH` it prints one
-`SKIP` line and passes (the gate never fails for a missing optional tool). The watch's message and summary (`watching.py`)
+basedpyright (the lsp-python dependency, opt-in with the nvim component; CI installs the same pin) over the modules
+holding them, failing on any diagnostic, and proves its reach with a probe that leaves one member of each enum out;
+without basedpyright on `PATH` it prints one `SKIP` line and passes on a workstation, and fails in CI (`CI` or
+`GITHUB_ACTIONS` set), where a skip would leave every pull request unchecked. The watch's message and summary (`watching.py`)
 still branch with `if` chains on the outcome.
 
 Formerly the engine was the herdr component's `~/.local/lib/herdr/herdr_lane` and the guard

@@ -495,7 +495,8 @@ assertion (an import or collection error does not count) and passes on the head.
 weakens, skips or deletes those tests; a dispute goes to the coordinator. Exemptions form a closed list and are
 declared in the pull request: docs-only, test-only, config-or-pin (contract or skill prose with mechanical
 digest re-pins included), pure refactor with its tests unchanged, emergency (with a follow-up issue) and lone
-root (same-session tests plus a cross-model or human review before ready).
+root (same-session tests plus a cross-model or human review before ready). A lone root is a root session that
+cannot start a lane (no `REX_BLOCK`, no `HERDR_ENV=1`), never a coordinator that could delegate.
 
 **Why.** An implementer's tests encode its own reading of the issue; a model reviewing or testing its own
 vendor's work shares its blind spots. Tests written from the specification by another vendor catch the

@@ -13,6 +13,7 @@ global; the job's runner is that backend module run as a file.
 from __future__ import annotations
 
 import argparse
+import calendar
 import contextlib
 import fcntl
 import json
@@ -313,6 +314,58 @@ def pid_alive(pid: Any) -> bool:
     return True
 
 
+LSTART_FORMAT = "%a %b %d %H:%M:%S %Y"  # `ps -o lstart=` in the C locale
+LSTART_TOLERANCE_S = 2  # `lstart` has whole seconds; a boot-time correction moves it a little
+_STARTED: dict[int, str] = {}
+
+
+def pid_started(pid: Any) -> str:
+    """When the live process `pid` started, as `ps -o lstart=` prints it in the C locale and UTC (the form a Rex
+    service record keeps), or "" when it is gone or ps cannot tell. Cached for this process's life: a PID's start
+    time changes only when the PID is reused."""
+    if not pid_alive(pid):
+        return ""
+    if pid not in _STARTED:
+        started = ""
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            done = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                                  timeout=5, check=False, env={**os.environ, "LC_ALL": "C", "TZ": "UTC"})
+            if done.returncode == 0:
+                started = done.stdout.strip()
+        _STARTED[pid] = started
+    return _STARTED[pid]
+
+
+def parse_lstart(value: Any) -> int | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return calendar.timegm(time.strptime(value.strip(), LSTART_FORMAT))
+    except ValueError:
+        return None
+
+
+def runner_alive(data: Record, *, identity: bool = True) -> bool:
+    """Whether the recorded runner still runs and is still the same process: a PID reused after a reboot or a
+    killed runner (another start time) is not this job's runner, so the job is gone and its recorded process
+    group is never signalled. A record without the runner's start time (one an older mux-job wrote) trusts the
+    PID, as before. identity=False checks the PID only, without the `ps` that reads its start time (wait spawns
+    no process)."""
+    runner = data.get("runner_pid")
+    if not pid_alive(runner):
+        return False
+    recorded = data.get("runner_started")
+    if not identity:
+        return True
+    if not isinstance(recorded, str) or not recorded.strip():
+        return True
+    now_ts = parse_lstart(pid_started(runner))
+    if now_ts is None:  # ps could not tell: trust the PID, as before
+        return True
+    recorded_ts = parse_lstart(recorded)
+    return recorded_ts is not None and abs(now_ts - recorded_ts) <= LSTART_TOLERANCE_S
+
+
 # Titles and messages: the program and at most one subcommand -------------------------------
 
 PROGRAM_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,31}")
@@ -460,15 +513,17 @@ class Store:
         return total
 
 
-def state_of(data: Record) -> str:
-    """The recorded state, or gone when the runner died without recording an end."""
+def state_of(data: Record, *, identity: bool = True) -> str:
+    """The recorded state, or gone when the runner died without recording an end (runner_alive; identity=False:
+    by its PID only)."""
     state = str(data.get("state") or "starting")
     if state in FINAL:
         return state
     runner = data.get("runner_pid")
-    if data.get("stopped_at") and not pid_alive(runner):
+    alive = runner_alive(data, identity=identity)  # a reused PID (another start time) is not this job's runner
+    if data.get("stopped_at") and not alive:
         return "stopped"
-    if runner and not pid_alive(runner):
+    if runner and not alive:
         return "gone"
     return state
 
@@ -720,7 +775,8 @@ class Runner:
         with self.store.locked():
             data = self.store.read_record(self.name)
             if data and data.get("token") == self.token and not data.get("stopping_at"):
-                data.update(runner_pid=os.getpid(), started_at=began, state="running", **ids)
+                data.update(runner_pid=os.getpid(), runner_started=pid_started(os.getpid()), started_at=began,
+                            state="running", **ids)
                 self.store.write_record(self.name, data)
         if not data or data.get("token") != self.token:
             self.say("no record of this run (a newer run replaced it, or it was cleaned); not running it")
@@ -771,8 +827,10 @@ class Runner:
 
     def execute(self, log: Log) -> int:
         """Run the job with its output on a pseudo-terminal (so it colors and line-buffers as in a terminal); copy
-        that output to the window unchanged and to the log as plain lines (LogText). Its stdin stays the window's
-        terminal and its process group its own, the terminal's foreground (Ctrl-C and typed input reach it)."""
+        that output to the window unchanged and to the log as plain lines (LogText). Its process group is its own, the
+        terminal's foreground (a Ctrl-C typed in the window reaches it); its stdin is /dev/null, not the window's
+        terminal: a job runs unattended in a window nobody watches, so a command that asks "am I interactive?"
+        (bootstrap's sudo deferral, a prompt) must get no and an end of input, never wait for typing there."""
         if self.hung_up:
             return 129
         try:
@@ -786,8 +844,8 @@ class Runner:
         if pty:
             set_size(writer, size or DEFAULT_SIZE)
         try:
-            self.child = subprocess.Popen(self.command, stdout=writer, stderr=writer, process_group=0,
-                                          env={**os.environ, **NO_PAGER})
+            self.child = subprocess.Popen(self.command, stdin=subprocess.DEVNULL, stdout=writer, stderr=writer,
+                                          process_group=0, env={**os.environ, **NO_PAGER})
         except OSError as error:
             os.close(reader)
             os.close(writer)
@@ -841,14 +899,16 @@ class Runner:
                     set_size(reader, size)
                 if child.poll() is None:
                     continue
+                # A process the job left behind may hold its terminal open (and keep writing): drain a moment, then
+                # stop reading, whether or not output still comes. The same second bounds the first drain below: a
+                # leftover that writes faster than this reads (`yes &`) would keep it readable forever.
+                exited_at = exited_at or time.monotonic()
                 if mine is not None:
-                    while select.select([reader], [], [], 0)[0] and (chunk := read()):
+                    while (time.monotonic() - exited_at <= 1.0 and select.select([reader], [], [], 0)[0]
+                           and (chunk := read())):
                         take(chunk)
                     os.close(mine)
                     mine = None
-                # A process the job left behind may hold its terminal open (and keep writing): drain a moment, then
-                # stop reading, whether or not output still comes.
-                exited_at = exited_at or time.monotonic()
                 if time.monotonic() - exited_at > 1.0:
                     held = True
                     break
@@ -1111,7 +1171,10 @@ class JobCore:
             if data is None:
                 found[name] = {"state": "gone", "missing": True}
                 continue
-            state = state_of(data)
+            # By the runner's PID only: a wait spawns no process (no `ps` for its start time), so a runner PID
+            # reused by another process keeps it waiting until its timeout, as before; status, stop, run and prune
+            # check the start time.
+            state = state_of(data, identity=False)
             if state in FINAL or self.window_gone(data):
                 found[name] = {**data, "state": state if state in FINAL else "gone"}
         return found

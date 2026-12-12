@@ -228,6 +228,23 @@ class SelectionMixin:
             self.runner.log(f"Install record: {target} kept at {(commit or 'no commit')[:12]} "
                             "(a partial or files-only install does not advance it)")
 
+    def changed_since_covers_record(self, ref: str) -> bool:
+        """Whether a --changed-since ref run brings the home to HEAD: ref is the commit the install record holds or
+        one of its ancestors, so the changes it diffs include every one since the last full install. Without a
+        recorded commit nothing says what the home had before ref, so it does not."""
+        recorded = self.read_install_record().get("commit")
+        if not isinstance(recorded, str) or not recorded:
+            return False
+        git = ["git", "-C", str(self.repo_root)]
+        found = subprocess.run([*git, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], capture_output=True,
+                               text=True)
+        commit = found.stdout.strip()
+        if found.returncode != 0 or not commit:
+            return False
+        if commit == recorded:
+            return True
+        return subprocess.run([*git, "merge-base", "--is-ancestor", commit, recorded], capture_output=True).returncode == 0
+
     def resolve_changed_since(self, ref: str) -> str:
         """REF itself, or for `installed` the commit the last full install recorded."""
         if ref != "installed":

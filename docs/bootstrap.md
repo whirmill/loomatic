@@ -96,7 +96,13 @@ One install runs per home at a time: a real run holds
 says it is waiting, waits up to 300 s (`LOOMATIC_INSTALL_LOCK_TIMEOUT`), then
 fails; `--dry-run`, `doctor` and `list` take no lock. SIGTERM or SIGHUP during an
 install rolls its configuration back, removes its journal and staging
-directories, and exits with 128 + the signal (143, 129).
+directories, and exits with 128 + the signal (143, 129). A run killed past that
+point (SIGKILL, a power loss) leaves its journal (`~/.bootstrap-config-journal-*`,
+whose `index.json` names each path and its copy): the next install, holding the
+lock, restores the home from it before it changes anything, removes it and says
+so (a journal without an index was cut short before anything changed and is only
+removed; a kit's Pi file outside the home is left as it is and named; a journal
+it cannot read or restore stops the run, kept, with its path).
 Presence and version probes read `/dev/null` and stop after 60 s
 (`LOOMATIC_PROBE_TIMEOUT`); a probe that times out is logged by command and
 counts as not present. The npm probes (`node --version`, `npm prefix -g`,
@@ -108,9 +114,15 @@ install naming it instead of writing a shim, and the plugin link is logged as
 Installers (`npm install`, `nvm install`) are not bounded.
 
 Linux package-manager steps that need sudo (`sudo apt-get|dnf|pacman ...`, and
-`yay`, which calls sudo itself) run in an unattended install (stdin not a terminal:
-the `forge-task finish` post-merge sync over SSH, a script) only when `sudo -n true`
-succeeds (passwordless sudo); the bootstrap never passes a password. Otherwise they
+`yay`, which calls sudo itself) run in an unattended install (nowhere for sudo to
+prompt: stdin not a terminal, or no controlling terminal, as in the `forge-task
+finish` post-merge sync over SSH, a `mux-job`, a script) only when `sudo -n true`
+succeeds (passwordless sudo); the bootstrap never passes a password. As root
+(a container) they run without sudo. pacman and yay refresh with a full upgrade
+(`-Syu`): Arch supports no partial upgrade. A dependency with a verified
+user-local Linux fallback (`neovim`'s upstream archive, `gh`'s release binary in
+`~/.local/bin`) installs that instead when its package step needs sudo the run
+cannot use, or when its package manager fails. Otherwise the steps
 are skipped, with the dependencies that require them, and the rest of the install
 completes; its last line, `PENDING (needs sudo in an interactive run): ...`, names
 the package commands and the command to run in a terminal (`cd <checkout> &&
@@ -120,6 +132,13 @@ the skipped dependencies and its commit does not advance, so the next
 `--changed-since installed` and `check_machines.py` still see them. An interactive
 install prompts for sudo as before; Homebrew needs no sudo (and runs with
 `HOMEBREW_NO_ASK=1`).
+
+The install record's commit moves to the run's HEAD only when the run brought every
+installed component there: an install without `--components` covers the defaults,
+and keeps the commit when the home has opt-in components it did not sync (it logs
+them), so the next `--changed-since installed` still syncs their changes; a
+`--changed-since REF` run advances it only when REF is the recorded commit or one
+of its ancestors (a newer REF skips the commits between them).
 
 State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup
 runs, install lock). The files that record what the bootstrap owns are the
@@ -851,6 +870,7 @@ what the suite needs:
 | CPython 3.14 (uv-managed, SQLite 3.5x) | the gate and the tests; Ubuntu's Python 3.12 and SQLite 3.45 behave differently where tests pin behaviour (argparse, mimetypes, pathlib, WAL checkpoints) | `astral-sh/setup-uv` (uv 0.13.9, the bootstrap pin), `uv python install 3.14 --default` |
 | pytest, pytest-xdist, ruff | the runner and the lint | `uv sync --locked` (the `dev` group of `pyproject.toml`, `uv.lock`) |
 | Node 24.24.0 | the `.mjs` tests (TypeScript type stripping) | `actions/setup-node`, the version Pi is pinned to |
+| basedpyright 1.39.9 | `check_lane_types.py`, which fails in CI without it (a workstation without it skips) | npm, the `lsp-python` pin and `--before` cutoff |
 | current Git | the lane guard's config-based `pre-push` hook (`test_lane_exec_guard.py`) | Ubuntu: `ppa:git-core/ppa`; macOS: Homebrew |
 | zsh | the shell startup tests | apt; macOS: system zsh |
 | gh | the lane shim tests run the real `gh` (never authenticated) | preinstalled on both runner images |
@@ -859,7 +879,11 @@ what the suite needs:
 installed-runtime checks the paths changed since REF call for (Pi, Claude Code,
 Worktrunk, Antigravity, Herdr, Rex; `RUNTIME` in `scripts/check_all.py` maps
 each to its paths, and a change anywhere under `mux/` calls for both the Herdr
-and the Rex check; a missing runtime is reported as skipped, never as passing). They need an installed workstation and do not run in CI; a
+and the Rex check; `scripts/harness_config.py` calls for every harness's; a
+`config/bootstrap.toml` change counts when its diff names the tool as a whole
+word; a missing runtime is reported as skipped, never as passing). On the
+default branch right after a merge or a pull (HEAD at REF) the changes are
+those of HEAD's last commit, a merge's whole branch, not none. They need an installed workstation and do not run in CI; a
 failed one is retried once too. Retirement tests that rebuild formerly installed
 files from pre-snapshot Git history skip in a clone without it, saying so. The
 machine report (`scripts/check_machines.py`: this machine and every saved one

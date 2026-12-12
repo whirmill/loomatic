@@ -22,8 +22,7 @@ result is accepted. A lane on another machine has only that machine's logins.
 Answer the user in English in any session they talk to directly.
 Coordinator-lane traffic is English only (briefs, prompts, addenda, questions,
 result files and summaries, a lane's pane).
-Native multi_agent and multi_agent_v2 are off: never fall back to spawn_agent,
-followup_task or forked delegation.
+multi_agent and multi_agent_v2 are off: no spawn_agent, followup_task or fork.
 
 Implementation starts on a Worktrunk task branch/worktree (named per
 orchestration), never raw git branch/switch/worktree; read `wt` help
@@ -50,8 +49,8 @@ checks passed, failed and not run, and limits; source-only checks are not
 runtime validation. No unrelated audits or migrations; no publication,
 tracking files or handoffs beyond the forge paragraph unless requested.
 Plan mode is read-only; native Goals only on request. review_model does not
-prove the effective effort: check the client. Claim no cost or latency savings
-without paired quality and retry evidence.
+prove the effective effort: check the client. Claim no cost/latency win without
+quality/retry evidence.
 
 ## Tools
 
@@ -84,8 +83,8 @@ shared sessions or processes by name, nor stop or restart Herdr or Rex. CI:
 point-in-time reads or one bounded watch per item (beside a lane wait), never a
 watch plus polling of the same thing. Wait on a `mux-job` or a lane (`lane
 send`/`wait`)
-as is: it detaches and wakes the thread with `codex queue` (embedded
-Codex: `mux-job wait --foreground`; its lane waits only notify).
+as is: it wakes the thread with `codex queue` (embedded: `mux-job
+wait --foreground`; lane waits only notify).
 
 ## Forge
 

@@ -228,8 +228,12 @@ arm_guard() {
     [ "$(state_get identity)" = 1 ] || break
     sleep "$POLL"
   done
-  say "guard: WARNING the VM's identity cannot read its resource group (role assignment missing or not yet active); nothing"
-  say "guard: on the VM will delete it. The auto-shutdown backstop only deallocates the VM (disk and IP still bill): azure-llm down"
+  # Fail closed: the auto-shutdown backstop only deallocates the VM (disk and IP still bill), so a session nothing on
+  # the VM can delete is deleted now rather than left to run unguarded.
+  say "guard: the VM's identity cannot read its resource group (role assignment missing or not yet active): nothing"
+  say "guard: on the VM would delete it; deleting the session now instead of running it unguarded"
+  delete_group
+  die "guard: not armed, so the session was deleted before setup; nothing of it is left (check your role on the subscription: Owner or User Access Administrator)"
 }
 
 prepare() {  # prepare EXTRA_ARGS (already shell-quoted)
@@ -396,7 +400,13 @@ case "$cmd" in
           --role Contributor --scope "$(group_id)" -o none >/dev/null 2>&1; then state_set identity 1; break; fi
       sleep "$POLL"
     done
-    [ "$(state_get identity)" = 1 ] || say "guard: WARNING no role assignment for the VM's identity (you need Owner or User Access Administrator on the group)"
+    if [ "$(state_get identity)" != 1 ]; then
+      # Without the role the guard cannot delete the group: fail closed before anything else bills.
+      say "guard: no role assignment for the VM's identity (you need Owner or User Access Administrator on the group): nothing"
+      say "guard: on the VM could delete the session; deleting it now instead of running it unguarded"
+      delete_group
+      die "guard: not armed, so the session was deleted before setup; nothing of it is left"
+    fi
     if az_ vm auto-shutdown -g "$ID" -n "$VM" --time "$backstop" -o none >/dev/null 2>&1; then
       say "backstop: Azure deallocates the VM at $backstop UTC (10 min after the deadline) if it still runs"
     else say 'backstop: WARNING the auto-shutdown schedule was not set'; fi
@@ -467,7 +477,9 @@ case "$cmd" in
     rm -f "$snap"
     exit "$rc"
     ;;
-  logs) need_instance; ssh_ "tail -n ${1:-40} $W/logs/server.log" ;;
+  logs)
+    [[ "${1:-40}" =~ ^[0-9]+$ ]] || die 'usage: azure-llm logs [LINES]   (a whole number)'
+    need_instance; ssh_ "tail -n ${1:-40} $W/logs/server.log" ;;
   ssh) need_instance; if [ $# -gt 0 ]; then ssh_ "$@"; else "${AZURE_LLM_SSH:-ssh}" -F "$SSHCFG" azure-llm; fi ;;
   pi-sync) python3 -I "$PY" pi-sync ;;
   help|-h|--help) sed -n '2,/^set -E/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;

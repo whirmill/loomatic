@@ -925,6 +925,90 @@ printf '%s\\n' 'private command output'; printf '%s\\n' 'private stderr' >&2'''
         self.assertEqual(line, "post-merge skipped (process observation via ps unavailable)")
         self.assertFalse((home / "post-merge-ran").exists())
 
+    def test_remote_post_merge_uses_recorded_python_when_path_python3_is_old(self) -> None:
+        # Regression (fable-b #12): when a target's login-shell `python3` is older than 3.11 (e.g. macOS
+        # /usr/bin/python3 3.9), the remote post-merge launcher must try ~/.local/lib/loomatic/python3 first.
+        tool = load_tool("machines")
+        base = self.machines(("m1", "Sources/o/r", True))
+        home = base / "home-m1"
+        recorded = home / ".local/lib/loomatic/python3"
+        recorded.parent.mkdir(parents=True, exist_ok=True)
+        recorded.symlink_to(sys.executable)
+
+        fake_old_py = base / "remote-bin/python3"
+        fake_old_py.write_text(
+            f"#!{sys.executable}\n"
+            "from collections import namedtuple\n"
+            "import sys\n"
+            "args = list(sys.argv[1:])\n"
+            "while args and args[0] in ('-I', '-B', '-S', '-u', '-E', '-s'):\n"
+            "    args.pop(0)\n"
+            "if len(args) >= 2 and args[0] == '-c':\n"
+            "    code, rest = args[1], args[2:]\n"
+            "    sys.argv = ['-c', *rest]\n"
+            "    sys.executable = __file__\n"
+            "    sys.version_info = namedtuple('version_info', 'major minor micro releaselevel serial')(3, 9, 6, 'final', 0)\n"
+            "    exec(compile(code, '<string>', 'exec'), {'__name__': '__main__'})\n"
+            "    sys.exit(0)\n"
+            "sys.stderr.write('fake system python 3.9\\n')\n"
+            "sys.exit(1)\n"
+        )
+        fake_old_py.chmod(0o755)
+        log = tool.POST_MERGE_LOG.format(sha=self.initial[:12])
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            line = tool.machine_post_merge("user@m1", [str(home / "Sources/o/r")], self.initial,
+                                           ('touch "$HOME/post-merge-ran"', 30))
+        self.assertEqual(line, f"post-merge ok; log {log}")
+        self.assertTrue((home / "post-merge-ran").is_file(), "remote post-merge command did not run")
+
+    def test_repo_post_merge_command_uses_recorded_python_when_path_python3_is_old(self) -> None:
+        # Regression (fable-b #12): .agents/forge.toml's [post_merge].command must prefer
+        # ~/.local/lib/loomatic/python3 over an older `python3` on PATH, and fall back to PATH `python3`
+        # when no recorded interpreter exists.
+        config = tomllib.loads((ROOT / ".agents/forge.toml").read_text())
+        command = config["post_merge"]["command"]
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            repo, home, fake_bin = root / "repo", root / "home", root / "bin"
+            (repo / "scripts").mkdir(parents=True)
+            fake_bin.mkdir()
+            marker = root / "ran.json"
+            (repo / "scripts/bootstrap.py").write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                f"Path({str(marker)!r}).write_text(json.dumps({{'exe': sys.executable, 'argv': sys.argv[1:]}}))\n"
+            )
+            recorded = home / ".local/lib/loomatic/python3"
+            recorded.parent.mkdir(parents=True, exist_ok=True)
+            recorded.symlink_to(sys.executable)
+            old_py = fake_bin / "python3"
+            old_py.write_text("#!/bin/sh\necho 'Python 3.9 lacks tomllib' >&2\nexit 1\n")
+            old_py.chmod(0o755)
+            env = {**os.environ, "HOME": str(home), "PATH": system_path(fake_bin)}
+            for shell_argv in (["sh", "-c", command], ["zsh", "-f", "-c", command]):
+                if shell_argv[0] == "zsh" and subprocess.run(["sh", "-c", "command -v zsh >/dev/null"]).returncode != 0:
+                    continue
+                with self.subTest(shell=shell_argv[0]):
+                    marker.unlink(missing_ok=True)
+                    done = subprocess.run(shell_argv, cwd=repo, env=env, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(
+                        done.returncode,
+                        0,
+                        f"[post_merge].command failed under {shell_argv[0]} with old PATH python3: "
+                        f"stdout={done.stdout!r} stderr={done.stderr!r}",
+                    )
+                    ran = json.loads(marker.read_text())
+                    self.assertEqual(Path(ran["exe"]).resolve(), Path(sys.executable).resolve())
+                    self.assertEqual(ran["argv"], ["install", "--yes", "--changed-since", "installed"])
+            # Fallback when no recorded interpreter exists: uses python3 on PATH.
+            recorded.unlink()
+            old_py.unlink()
+            old_py.symlink_to(sys.executable)
+            marker.unlink(missing_ok=True)
+            done = subprocess.run(["sh", "-c", command], cwd=repo, env=env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertTrue(marker.is_file())
+
     def test_remote_post_merge_gives_term_handler_time_to_roll_back(self) -> None:
         tool = load_tool("machines")
         home = self.machines(("m1", "Sources/o/r", True)) / "home-m1"

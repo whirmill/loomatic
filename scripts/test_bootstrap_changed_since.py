@@ -10,7 +10,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import bootstrap
+import bootstrap_app.install as bootstrap_install
 from bootstrap import CUSTOM_KINDS, INSTALLER_CORE, BootstrapApp, load_manifest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -396,6 +399,95 @@ class ChangedSinceTests(unittest.TestCase):
     def test_an_unknown_ref_fails_clearly(self) -> None:
         with self.assertRaisesRegex(Exception, "--changed-since nope"):
             self.picked("nope")
+
+    def run_cli_install_stubbed(self, *extra_args: str) -> tuple[int, list[str], str]:
+        home = self.root / "home"
+        synced: list[str] = []
+        clean_env = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("LOOMATIC_", "XDG_")) and key not in ("CODEX_HOME", "PI_CODING_AGENT_DIR")
+        }
+        clean_env["HOME"] = str(home)
+        output = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, clean_env, clear=True),
+            mock.patch.object(bootstrap, "__file__", str(self.repo / "scripts/bootstrap.py")),
+            mock.patch.object(BootstrapApp, "doctor", return_value={"issues": []}),
+            mock.patch.object(BootstrapApp, "install_dependency", return_value=None),
+            mock.patch.object(BootstrapApp, "sync_component", autospec=True,
+                              side_effect=lambda _self, name: synced.append(name)),
+            mock.patch.object(BootstrapApp, "install_pi_extensions", return_value=None),
+            mock.patch.object(BootstrapApp, "install_antigen", return_value=None),
+            mock.patch.object(BootstrapApp, "clear_zsh_runtime_artifacts", return_value=None),
+            mock.patch.object(BootstrapApp, "ensure_local_templates", return_value=None),
+            mock.patch.object(BootstrapApp, "print_next_steps", return_value=None),
+            mock.patch.object(BootstrapApp, "record_hook_python", return_value=None),
+            mock.patch.object(BootstrapApp, "apply_overlay", return_value=None),
+            mock.patch.object(bootstrap_install, "render_codex_config", return_value=None),
+            contextlib.redirect_stdout(output),
+        ):
+            code = bootstrap.main(["install", "--yes", "--home", str(home), *extra_args])
+        return code, synced, output.getvalue()
+
+    def test_full_install_does_not_lose_installed_opt_in_updates(self) -> None:
+        # Regression (fable-b #6, carbon-b F8): a plain `install --yes` on a home with an installed
+        # non-former_default opt-in component (vast-llm) must either sync that component too or keep
+        # installed.json["commit"] at base so later `--changed-since installed` runs still see its update.
+        self.assertFalse(MANIFEST["components"]["vast-llm"].get("former_default"))
+        self.write("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_text())
+        self.write("skills/selection.toml", (REPO / "skills/selection.toml").read_text())
+        base = self.commit("manifest")
+        home = self.root / "home"
+        record_path = home / ".local/state/loomatic/installed.json"
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        defaults = self.app().default_components()
+        record_path.write_text(json.dumps({
+            "format": 1, "commit": base, "components": [*defaults, "vast-llm"], "dependencies": [],
+        }))
+        self.mark("vast-llm")
+        self.write("vast-llm/bin/vast-llm", "#!/bin/sh\necho updated\n")
+        head = self.commit("update vast-llm")
+        self.assertIn("vast-llm", self.picked("installed"))
+
+        code, synced, output = self.run_cli_install_stubbed()
+        self.assertEqual(code, 0, output)
+        record = json.loads(record_path.read_text())
+        still_pending = record["commit"] == base and "vast-llm" in self.picked("installed")
+        self.assertTrue(
+            "vast-llm" in synced or still_pending,
+            f"full install --yes skipped vast-llm ({synced!r}) yet advanced installed.json commit "
+            f"from {base[:12]} to {record['commit'][:12]} (head {head[:12]}), losing its update to --changed-since installed",
+        )
+
+    def test_changed_since_newer_ref_does_not_advance_install_record(self) -> None:
+        # Regression (fable-b #6): `--changed-since <REF>` where REF is newer than the recorded commit
+        # syncs only REF..HEAD, so it must not advance installed.json["commit"] over unsynced commits.
+        self.write("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_text())
+        self.write("skills/selection.toml", (REPO / "skills/selection.toml").read_text())
+        c1 = self.commit("base manifest")
+        home = self.root / "home"
+        record_path = home / ".local/state/loomatic/installed.json"
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        record_path.write_text(json.dumps({
+            "format": 1, "commit": c1, "components": self.app().default_components(), "dependencies": [],
+        }))
+        self.write("herdr/bin/herdr-lane", "#!/bin/sh\necho missed\n")
+        c2 = self.commit("change herdr")
+        self.write("git/.gitconfig", "[user]\n\tname = t\n")
+        c3 = self.commit("change git")
+
+        code, synced, output = self.run_cli_install_stubbed("--changed-since", c2)
+        self.assertEqual(code, 0, output)
+        self.assertIn("git", synced)
+        self.assertNotIn("herdr", synced)
+        record = json.loads(record_path.read_text())
+        self.assertEqual(
+            record["commit"],
+            c1,
+            f"--changed-since {c2[:12]} (newer than recorded {c1[:12]}) advanced commit to {record['commit'][:12]} "
+            f"(HEAD {c3[:12]}), dropping herdr's unsynced change",
+        )
+        self.assertIn("herdr", self.picked("installed"))
 
 
 if __name__ == "__main__":

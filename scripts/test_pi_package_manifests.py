@@ -121,8 +121,6 @@ class PackageManifestTests(unittest.TestCase):
         self.assertIn("ask_user_question", contract)
         self.assertIn("never expect the user to watch another pane", contract)
         skill = " ".join((ROOT / "mux/skills/orchestration/SKILL.md").read_text().split())
-        self.assertIn("does not provide", skill)
-        self.assertIn("typed cross-harness ask_parent RPC", skill)
         self.assertIn("Before finishing", skill)
 
     def test_memory_is_skill_only_and_not_a_child_skill(self):

@@ -76,12 +76,17 @@ def build_parser() -> argparse.ArgumentParser:
     implementer.add_argument("--implementer", metavar="LANE",
                              help="with --role test-author: the implementer lane whose start record (else its last "
                                   "start event here) gives the vendor the test author must differ from")
+    implementer.add_argument("--implementer-role", metavar="ROLE",
+                             help="with --role test-author: the implementer's role, whose route in the routing "
+                                  "table gives the vendor (test-first: before the implementer lane exists)")
     implementer.add_argument("--implementer-vendor", choices=VENDORS,
                              help="with --role test-author: the implementer's vendor, without a lane record (a "
                                   "coordinator's direct fix: its own vendor)")
     begin.add_argument("--same-vendor-approved", action="store_true",
                        help="with --role test-author: the owner approved a test author of the implementer's vendor "
-                            "(record it in the PR); taken only when no candidate of another vendor exists")
+                            "(record it in the PR); taken only when no candidate of another vendor exists. With "
+                            "--wt-branch: the owner approved an implementer of the vendor of that branch's test "
+                            "author (refused otherwise)")
     switch = begin.add_mutually_exclusive_group()
     switch.add_argument("--fallback", action="store_true",
                         help="with --role: start on the role's declared fallback route")

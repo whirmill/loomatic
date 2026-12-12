@@ -55,6 +55,11 @@ jobs:
         with:
           node-version: "24.24.0" # config/bootstrap.toml [dependencies.pi-coding-agent] node_version
 
+      # basedpyright for scripts/check_lane_types.py, which fails in CI without it: the lsp-python pin and npm
+      # cutoff of config/bootstrap.toml.
+      - name: Install basedpyright
+        run: npm install --global basedpyright@1.39.9 --before 2026-06-28T00:00:00Z
+
       # A current Git (the lane guard's config-based hooks) and zsh; gh is preinstalled on both images.
       - name: Install tools (Linux)
         if: runner.os == 'Linux'

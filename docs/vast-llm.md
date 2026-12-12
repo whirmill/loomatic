@@ -508,11 +508,17 @@ jq -s 'map({model, thinking, passed: .summary.passed_runs, total: .summary.total
 vast-llm down        # confirm with the ID; closes the tunnel, destroys, checks again that the instance is gone
 ```
 
+Only a successful listing of your instances without the ID counts as gone: when the Vast API fails or answers
+something other than a list, `down` keeps the record and exits non-zero (it may still bill: run it again, or
+check the console).
+
 Then check in the Vast console: *Instances* with the **All** filter (it must not show, not even stopped)
 and *Storage* (no dedicated volume). The credit can still go down for charges already accrued.
 
-If the guard reports `WARNING` at start, the instance's internal key does not reach the API: nobody will
-destroy it at the deadline, and closing it with `down` is up to you. If destroy fails, the guard falls back
+If the instance's internal key does not reach the API at start, nothing would destroy it at the deadline: `up`
+fails closed, destroys the instance before setup and exits non-zero (never `ready`). A failed `create instance`
+lists your instances before claiming nothing was rented (a timeout can still rent): one instance with the
+profile's label is recorded for `vast-llm down`. If destroy fails, the guard falls back
 to stop and writes so in the log: **the disk stays billable** until you destroy the instance.
 
 ## 7. When something goes wrong

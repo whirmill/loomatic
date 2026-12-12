@@ -349,7 +349,7 @@ kind = "sync_worktrunk"
 group = "ai"
 label = "Worktrunk for all harnesses"
 description = "Shared Worktrunk config and hooks so Pi, Claude Code and Codex create, name and track worktrees the same way, and wt-hydrate for explicit worktree dependency hydration."
-consequences = ["Syncs ~/.config/worktrunk/config.toml as a whole file; command approvals stay in approvals.toml.", "Merges Claude Code hooks (native worktrees routed through wt, activity markers, a PermissionRequest approving only same-repository Worktrunk worktrees) and Codex activity-marker hooks, keeping unrelated hooks; installs no marketplace plugin.", "Installs ~/.local/bin/wt-hydrate, run only by hand: it copies .worktreeinclude selections (never secrets or virtual environments) and runs locked-only installs under one herdr-heavy slot; --dry-run only prints the plan."]
+consequences = ["Syncs ~/.config/worktrunk/config.toml as a whole file; command approvals stay in approvals.toml.", "Merges Claude Code hooks (native worktrees routed through wt, activity markers, a PermissionRequest approving only same-repository Worktrunk worktrees) and Codex activity-marker hooks, keeping unrelated hooks; installs no marketplace plugin.", "Installs ~/.local/bin/wt-hydrate, run only by hand: it copies .worktreeinclude selections (never secrets or virtual environments) and runs locked-only installs under one heavy slot (lane-heavy, else herdr-heavy); --dry-run only prints the plan."]
 targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", "~/.claude/settings.json", "~/.codex/hooks.json"]
 backup_targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", "~/.claude/settings.json", "~/.codex/hooks.json"]
 
@@ -1628,8 +1628,9 @@ sha256 = "2c0b2e0f045cd2019c945714267959289ee0200ffad0f3324b0bf5c0c1c156f6"
 group = "core"
 description = "GitHub CLI for repository automation and release workflows."
 detect_commands = ["gh"]
+fallback_installer = { linux = "default" }
 skip_with_package_flag = true
-consequences = ["Uses the native package manager when available.", "Falls back to a user-local gh binary under ~/.local/bin on Linux when packages fail.", "Keeps GitHub workflows available even when distro packaging is missing or broken."]
+consequences = ["Uses the native package manager when available.", "Falls back to a user-local gh binary under ~/.local/bin on Linux when packages fail or need sudo an unattended run cannot use.", "Keeps GitHub workflows available even when distro packaging is missing or broken."]
 
 [dependencies.gh.installers.brew]
 method = "package"

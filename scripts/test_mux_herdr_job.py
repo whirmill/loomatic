@@ -14,6 +14,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -682,6 +683,45 @@ class HerdrJobTest(unittest.TestCase):
         # Its terminal went away with the runner: the grandchild still writing to it hung up.
         pgid = self.record("chatty")["job_pgid"]
         self.wait_for(lambda: not group_alive(pgid), what="the grandchild's hangup")
+
+    def test_reused_runner_pid_is_gone_and_stop_never_signals_unrelated_group(self) -> None:
+        # Regression (fable-b #5): a stale Herdr job record whose runner_pid/job_pgid were reused by an
+        # unrelated process must report `gone` and never signal that unrelated group on `stop`.
+        self.run_job("stale", "sleep", "600")
+        old_pgid = self.wait_for(lambda: self.record("stale").get("job_pgid"), what="stale job pgid")
+        rec = self.record("stale")
+        old_runner = rec["runner_pid"]
+        for target_pid in (old_pgid, old_runner):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(target_pid, signal.SIGKILL)
+        self.wait_for(lambda: not alive(old_runner) and not group_alive(old_pgid), what="old job exit")
+
+        unrelated = subprocess.Popen(["sleep", "600"], start_new_session=True)
+
+        def cleanup_unrelated() -> None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(unrelated.pid, signal.SIGKILL)
+            with contextlib.suppress(OSError):
+                unrelated.wait(timeout=5)
+
+        self.addCleanup(cleanup_unrelated)
+        old_ts = time.time() - 10 * 86400
+        lstart_re = re.compile(r"^[A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9]\d \d\d:\d\d:\d\d \d{4}$")
+        for key, value in list(rec.items()):
+            if isinstance(value, str) and lstart_re.match(value.strip()):
+                rec[key] = "Thu Jan  1 00:00:00 1970"
+        rec.update(runner_pid=unrelated.pid, job_pgid=unrelated.pid, started_at=old_ts,
+                   created_at=old_ts, state="running")
+        self.files("stale", ".json").write_text(json.dumps(rec))
+
+        status = self.cli("status", "--json")
+        self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+        rows = {row["name"]: row for row in json.loads(status.stdout)["jobs"]}
+        self.assertEqual(rows["stale"]["state"], "gone", f"reused PID misreported as {rows['stale']['state']!r}")
+
+        stopped = self.cli("stop", "stale")
+        self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+        self.assertIsNone(unrelated.poll(), "herdr-job stop killed an unrelated process group via reused PID")
 
     def test_wait_foreground_closes_its_watcher_on_a_signal(self) -> None:
         self.run_job("long", "sleep", "600")

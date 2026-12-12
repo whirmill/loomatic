@@ -384,11 +384,21 @@ def main(argv: list[str] | None = None) -> int:
             app.runner.log(f"A selected component carries an optional skill: also syncing {', '.join(dependents)}")
             components = [*components, *dependents]
 
-    # The recorded commit moves when every installed component is brought to HEAD: a --changed-since
-    # run, or a selection covering the defaults (opt-in components installed earlier are re-synced only
-    # when named, so a defaults-only run on a home with opt-ins advances it too; their sources are
-    # picked again by the next --changed-since only if they change after it).
-    advance = bool(args.changed_since) or set(app.default_components()) <= set(components)
+    # The recorded commit moves only when every installed component is brought to HEAD: a --changed-since run
+    # whose REF is the recorded commit or older (a newer REF skips the commits between them), or a selection
+    # covering the defaults and every opt-in component this home has (a plain install syncs the defaults only, so
+    # on a home with opt-ins it keeps the commit: the next --changed-since installed still picks their changes).
+    if args.changed_since:
+        advance = app.changed_since_covers_record(base)
+        if not advance:
+            app.runner.log(f"--changed-since {args.changed_since} is not the recorded install commit or older: the "
+                           "install record keeps its commit, so --changed-since installed still syncs what came before")
+    else:
+        advance = set(app.default_components()) <= set(components)
+        if advance and (skipped := [name for name in app.installed_opt_in_components() if name not in components]):
+            advance = False
+            app.runner.log(f"Installed opt-in components this run does not sync: {', '.join(skipped)}; the install "
+                           "record keeps its commit, so --changed-since installed still syncs their changes")
     app.apply_install(
         components=components,
         dependencies=dependencies,

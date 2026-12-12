@@ -77,6 +77,7 @@ export function allowedEnv(source: NodeJS.ProcessEnv, names: string[], prefixes:
 // happens next), $2 the kit log, $3 the marker, then the launcher and its arguments. Nothing of the snapshot is
 // printed. The launcher runs in the foreground (signals and terminal as before) with its output in the kit log, so a
 // process it leaves behind (the SSH proxy) holds that file, never mux-job's PTY: the job still ends with the launcher.
+// The launcher appends (>>): a writer it leaves behind then also appends, never overwriting the exit marker.
 // The window shows the log live: a follower subshell copies the emptied log from a read descriptor (fd 3, offset
 // shared) every 0.2 s. When the launcher exits, the shell sends the follower TERM (its trap waits for a running `cat`,
 // so no chunk is cut), reaps it and copies the rest itself; the follower also quits once this shell is gone.
@@ -89,7 +90,7 @@ export const SCRIPT = [
 	'echo "[$marker] ${1##*/} ${2:-}: output below and in $log (Pi: /${0%-job} log)"',
 	': >"$log"; exec 3<"$log"',
 	'( trap \'exit 0\' TERM; while kill -0 "$$" 2>/dev/null; do cat <&3; sleep 0.2; done ) & follower=$!',
-	'"$@" 3<&- >"$log" 2>&1; rc=$?',
+	'"$@" 3<&- >>"$log" 2>&1; rc=$?',
 	'kill -TERM "$follower" 2>/dev/null; wait "$follower"; cat <&3; exec 3<&-',
 	'echo "[$marker] exit $rc" >>"$log"; echo "[$marker] exit $rc"',
 	'exit "$rc"',
@@ -235,16 +236,24 @@ export function gpuJob(spec: JobSpec) {
 			writeFileSync(spec.job, JSON.stringify({ run, job: spec.muxName, backend, command: args[0], args, served }), { mode: 0o600 });
 			follow(ctx, true);
 		}
-		/** Stops the recorded job (mux-job stop: its process group, then its window), if any, and forgets it. */
-		async function stop(ctx: any) {
+		/** Stops the recorded job (mux-job stop: its process group, then its window), if any, and forgets it. Returns
+		 * false when the stop failed and the job may still run: its record stays (and is followed again), so the next
+		 * down still finds it; the caller's down then runs the launcher itself. */
+		async function stop(ctx: any): Promise<boolean> {
 			const info = job();
 			clear(ctx);
 			if (info && (await active(info)) !== false) {
 				try { await mux("mux-job", ["stop", info.job], info.backend, 60_000); }
-				catch { /* the launcher's own state still drives down */ }
+				catch {
+					if ((await active(info)) !== false) {
+						follow(ctx);
+						return false;
+					}
+				}
 			}
 			if (info) rmSync(snapshotOf(info.run), { force: true });
 			rmSync(spec.job, { force: true });
+			return true;
 		}
 		// Reattach only a recorded local job; never call the provider implicitly.
 		pi.on("session_start", async (_event, ctx) => { if (existsSync(spec.job)) follow(ctx); });
