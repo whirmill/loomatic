@@ -103,6 +103,13 @@ replacement removed are left out. With any, a `hint` says to extend or retire th
 note is already saved) and reads the store's metadata only (issue #69): memory stays compact when it is
 written, not by a later cleanup.
 
+`save --supersede-ref REF --supersede-hash H` (repeatable, issue #83) lets the new note absorb notes of other
+topics: of its own scope, or project notes into a personal save. Every pair is checked before anything is
+written (an active non-checkpoint note of another topic, the hash of a fresh read, never also a
+`--replace-ref`); one bad pair refuses the save. The new note is saved first, then each absorbed note is
+hard-deleted like a replacement's old version, and the result lists them under `superseded`; a failed
+deletion keeps the new note and names what is left. This replaces the one-line OBSOLETE notes.
+
 Personal memory (store `personal`, project `pi-personal`) syncs through the same
 repository and the same run, in its own folder `personal/.engram/`, so it never
 mixes with a project's chunks. Engram core 3.4.0's

@@ -50,9 +50,10 @@ Keep memory compact at save time; never leave a cleanup for later:
 - One topic per subject. Before saving, `search` the subject and `read` the
   closest notes, even on a nearby topic: extend that note (`--replace-ref`)
   instead of adding a sibling. A new topic is for a genuinely new subject.
-- A note that supersedes others replaces them in the same step: the same topic
-  by `--replace-ref`; another topic by rewriting it as a one-line
-  `OBSOLETE: see <topic>` note of the same type.
+- A note that supersedes others removes them in the same save: its own topic
+  with `--replace-ref`/`--if-hash`, notes of other topics (or a project note
+  promoted to personal) with `--supersede-ref`/`--supersede-hash`, each from a
+  fresh read. Never leave an `OBSOLETE` note behind.
 - Update a note when its state changes (merged, reversed, fixed) rather than
   adding a progress note; keep the decision, the reason and the current state.
 - `save` lists the `related` notes of the same scope (same topic area or a
