@@ -54,7 +54,10 @@ and `kubernetes-azure` only install pinned dependencies; each is defined in
    `LOOMATIC_PACKAGES` / `LOOMATIC_DEPENDENCIES`. Harness components add their
    required CLIs (`pi-coding-agent`, `claude-code`, `codex-cli`,
    `antigravity-cli`, `worktrunk`) and the agent toolbelt (the `agent-search` and
-   `agent-shell` aliases) unless dependency installation is skipped.
+   `agent-shell` aliases, plus `agent-checks`) unless dependency installation is skipped.
+   The defaults are minimal (`nvim`, `ssh` and the people tools of the `toolkit`
+   alias are opt-in); an install without `--components` keeps a former default
+   (`former_default`) the home already has.
 3. `sync` components copy files as real files, backing up conflicts and expanding
    old repo-backed symlinks first.
 4. Harness components use dedicated logic that merges only managed settings and

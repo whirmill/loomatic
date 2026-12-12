@@ -69,9 +69,11 @@ whole shared skill (`[optional.<skill>]` in `skills/selection.toml`), installed 
 the component is (Semgrep: the `semgrep` component and skill; Playwright CLI: `browser-debug`; Posting:
 `api-probes`). No contract or always-installed skill mentions an optional tool or says "if installed".
 
-Every harness component installs the same toolbelt, in two groups defined in `config/bootstrap.toml`:
-`agent-search` (ripgrep, fd, jq, fzf, gh) and `agent-shell` (uv, yq, shellcheck, shfmt, actionlint, ast-grep,
-glab).
+Every harness component installs the same toolbelt, in three groups defined in `config/bootstrap.toml`:
+`agent-search` (ripgrep, fd, jq, fzf, gh), `agent-shell` (uv, yq, shellcheck, shfmt, actionlint, ast-grep,
+glab) and `agent-checks` (timeout, yamllint: the implementation skill's focused checks). The default
+dependencies stay minimal (git, zsh, herdr; rex on Linux): tools for people alone are opt-in (the `nvim`
+component, the `toolkit` and `full` aliases).
 
 **Why.** These tools work the same in every harness and need no server, index or account, and the agent's
 commands and their output stay visible in the transcript. Bounded output keeps the agent's context for the
@@ -86,7 +88,7 @@ work instead of for scrolling.
 - **sd, universal-ctags, tokei or scc, difftastic, delta and bat (for agents), repomix, jc, gron and
   dasel** were evaluated in the same review (an internal note, not public) and not adopted, with no separate
   reason recorded for each; the general rule of [principle 3](#3-nothing-extra-without-an-identified-gap)
-  applies. bat is still installed for people (it is in the base dependencies); the agents just do not rely
+  applies. bat is still available for people (opt-in, in the `toolkit` alias); the agents do not rely
   on it. delta was an optional component for people until it was retired (docs/bootstrap.md).
 
 **Enforced.**
@@ -97,11 +99,13 @@ work instead of for scrolling.
   (`scripts/test_skill_selection.py`); `scripts/test_skill_sizes.py` keeps every harness under its description
   budget with every optional skill installed.
 - `scripts/bootstrap_app/selection.py` (`component_dependencies`): the claude, codex, pi and antigravity
-  components pull both toolbelt groups; `scripts/test_claude_bootstrap.py`,
+  components pull the toolbelt groups; `scripts/test_claude_bootstrap.py`,
   `scripts/test_codex_cli_dependency.py`, `scripts/test_antigravity_bootstrap.py` and
   `scripts/test_pi_bootstrap.py` check it.
-- `scripts/check_agent_shell_tools.py`: an offline smoke of every toolbelt tool on fixtures, with version
-  floors from the manifest.
+- `scripts/check_agent_shell_tools.py`: an offline smoke of every `agent-search` and `agent-shell` tool on
+  fixtures, with version floors from the manifest.
+- `scripts/test_minimal_defaults_bootstrap.py`: the minimal defaults, `agent-checks`, the opt-in `nvim` and
+  `ssh` components (kept where a home has them) and the `toolkit` and `full` aliases.
 - `codex/.codex/rules/default.rules` (seeded when missing): Codex may run the read-mostly filters `rg`, `jq`
   and `fzf --filter`, and a few read commands of `git`, `gh` and `docker logs`, without asking; `fd` (`-x` runs
   commands), `yq` (`-i` edits files) and `ast-grep` (`-U` rewrites) keep the normal approval.
@@ -343,7 +347,7 @@ backend is preferred.
 drifting.
 
 **Rejected.** Emulating a missing native feature badly on the other backend; a built-in default backend;
-installing only one of the two: the default install brings both (Herdr as a base dependency everywhere; on
+installing only one of the two: the default install brings both (Herdr as a default dependency everywhere; on
 macOS the `rex` component installs Rex.app from its Homebrew cask, adopting an existing copy, with its
 configuration and CLI shim; on Linux the Rex server
 is a default dependency).

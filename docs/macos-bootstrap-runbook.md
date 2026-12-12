@@ -6,14 +6,19 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
 
 ## What the script does
 
-1. Selects the Darwin defaults: `zsh`, `rex`, `nvim`, `git`, `ssh`,
+1. Selects the Darwin defaults: `zsh`, `rex`, `git`,
    `herdr`, `mux`, the AI harnesses (`codex`, `pi`, `claude`, `antigravity`) and their shared pieces
    (`orchestration`, `engram-memory`, `worktrunk`). Rex is the terminal; the
    former Ghostty config and tmux profile are retired
    ([Retired: Ghostty and the tmux profile](bootstrap.md#retired-ghostty-and-the-tmux-profile)).
-2. Installs missing dependencies through Homebrew, including Neovim `0.12+`,
-   tree-sitter CLI `0.26.1+`, `gh`, `btop`, `tree`, `pv`, language servers and the `agent-shell`
-   tools; `gitleaks` and `yamllint` are exact pins (a release archive and a uv tool), never Homebrew. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
+   `nvim` and `ssh` are opt-in (a home that already has them keeps them); the overlay's
+   [`[selection]`](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own) or
+   `--components` adds them.
+2. Installs missing dependencies through Homebrew: the minimal defaults (`git`, `zsh`, `herdr`) and what the
+   harnesses bring (the `agent-search`, `agent-shell` and `agent-checks` tools; `yamllint` is an exact uv tool
+   pin, never Homebrew). The `nvim` component adds Neovim `0.12+`, tree-sitter CLI `0.26.1+`, the language
+   servers, `stylua`, `ruff` and `lazygit`; the `toolkit` alias (`bat btop watch direnv tree pv gitleaks
+   lazygit`; `gitleaks` is an exact release pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
    official artifacts, not Homebrew; global npm packages (Pi) go to `~/.local`
    with `--prefix` when npm's global prefix is Homebrew's, so they never write
    into brew-owned paths such as a `pi-coding-agent` formula's
