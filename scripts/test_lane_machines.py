@@ -23,7 +23,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from test_herdr_lane import LANE_ENV_CHECK, lane_module  # noqa: E402
+from test_lane_core import LANE_ENV_CHECK, lane_module  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "herdr/bin/herdr-lane"

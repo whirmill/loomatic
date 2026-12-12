@@ -15,7 +15,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_herdr_lane_close import detached_sleep, write_job  # noqa: E402
+from test_lane_close import detached_sleep, write_job  # noqa: E402
 from test_lane_rex import CALLER, HERDR_LANE, LaneRexTestCase  # noqa: E402
 
 
@@ -84,10 +84,10 @@ class LaneRexCloseTest(LaneRexTestCase):
         self.assertTrue((self.lanes / "lane-l.lane").exists())
 
     def test_close_refuses_while_the_lane_owns_a_running_job_and_stop_jobs_stops_it(self) -> None:
-        # lane_jobs is shared (test_herdr_lane_close's LaneJobsTests on Herdr): the same on a Rex lane's jobs.
+        # lane_jobs is shared (test_lane_close's LaneJobsTests on Herdr): the same on a Rex lane's jobs.
         import os
         import signal
-        from test_herdr_lane_close import detached_sleep, write_job
+        from test_lane_close import detached_sleep, write_job
         self.start("lane-j")
         pid = detached_sleep()
         self.addCleanup(lambda: os.killpg(pid, signal.SIGKILL) if _alive(pid) else None)
@@ -114,7 +114,7 @@ class LaneRexCloseTest(LaneRexTestCase):
 
     def test_rex_paths_name_lane_and_rex_never_herdr(self) -> None:
         """On Rex every hint names `lane`, every message says "Rex lane" or "Rex watch", and the
-        program name is argv[0]'s (Herdr's own wording is test_herdr_lane.py's)."""
+        program name is argv[0]'s (Herdr's own wording is test_lane_core.py's)."""
         herdr_words = re.compile(r"(?<![\w/.-])herdr-lane(?![\w/-])|Herdr lane|Herdr watch|Lane watch")
         outputs: list[tuple[tuple[str, ...], str]] = []
 
@@ -160,7 +160,7 @@ class LaneRexCloseTest(LaneRexTestCase):
 
 
 class LaneRexJobsTest(LaneRexTestCase):
-    """A Rex lane's mux-jobs, as test_herdr_lane_close.py's LaneJobsTests checks a Herdr lane's: close refuses while
+    """A Rex lane's mux-jobs, as test_lane_close.py's LaneJobsTests checks a Herdr lane's: close refuses while
     one runs, --stop-jobs stops it on its backend, the finished ones are removed (done) or moved whole into the
     lane's directory before the release."""
 

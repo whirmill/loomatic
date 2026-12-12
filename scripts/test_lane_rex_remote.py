@@ -14,7 +14,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_herdr_lane_close import detached_sleep, write_job  # noqa: E402
+from test_lane_close import detached_sleep, write_job  # noqa: E402
 from test_lane_rex import HERDR_LANE, LANE, LaneRexTestCase, ROOT, RUNNER, SESSION  # noqa: E402
 
 
@@ -317,7 +317,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
         return json.loads(path.read_text())
 
     def test_close_handles_the_lanes_jobs_on_the_host(self) -> None:
-        # As test_herdr_lane_machines.py checks a lane on a Herdr machine: its Rex mux-jobs there refuse the close,
+        # As test_lane_machines.py checks a lane on a Herdr machine: its Rex mux-jobs there refuse the close,
         # --stop-jobs stops them there, the finished ones are removed or moved into its directory there.
         done = self.remote_start("lane-j")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

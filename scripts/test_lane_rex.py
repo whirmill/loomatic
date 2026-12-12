@@ -33,7 +33,7 @@ for the other multiplexer, for lanes driven across backends by their records.
 A lane on a Rex host (`lane start --machine box2`): the fake rex keeps a second state file for the host
 `box2` (`-S box2`, or any rex run there through the fake ssh), whose terminals run with the host's own
 XDG_STATE_HOME; `-S` anything else, or FAKE_REX_HOST_DOWN, is rex's exit 4. The fake ssh and zsh run
-`herdr-lane remote` here as the host (its state directory, FAKE_ON_PEER), as scripts/test_herdr_lane_machines.py
+`herdr-lane remote` here as the host (its state directory, FAKE_ON_PEER), as scripts/test_lane_machines.py
 does for a Herdr machine, and can be down (FAKE_SSH_DOWN, exit 255).
 The fakes are scripts/fake_mux_fixtures.py's. This file holds the base (LaneRexTestCase) and the start tests; the
 other test_lane_rex_*.py files hold the rest (dialogs, wait, status, close, remote, send, lock, notice,
@@ -338,7 +338,7 @@ class LaneRexTest(LaneRexTestCase):
         self.assertNotEqual(rows[0]["state"], "blocked")
 
     def test_a_failed_block_rename_closes_the_block_it_created(self) -> None:
-        # As on Herdr (test_herdr_lane_start): a window this start created is closed again when its rename fails.
+        # As on Herdr (test_lane_start): a window this start created is closed again when its rename fails.
         wrapper = self.bin / "rex-renames-fail"
         wrapper.write_text(f'#!/bin/sh\ncase "$*" in *"block rename"*) echo "rename refused" >&2; exit 1 ;; esac\n'
                            f'exec "{self.bin / "rex"}" "$@"\n')
@@ -353,7 +353,7 @@ class LaneRexTest(LaneRexTestCase):
         self.assertFalse((self.lanes / "lane-n.lane").exists())
 
     def test_a_failed_screen_read_is_unreadable(self) -> None:
-        # As on Herdr (test_herdr_lane_start): a failed capture is no screen, never searched for the model.
+        # As on Herdr (test_lane_start): a failed capture is no screen, never searched for the model.
         wrapper = self.bin / "rex-capture-fails"
         wrapper.write_text('#!/bin/sh\ncase "$*" in *capture*) echo \'{"error":"no block high on Opus"}\'; exit 1 ;; '
                            f'esac\nexec "{self.bin / "rex"}" "$@"\n')
@@ -363,9 +363,9 @@ class LaneRexTest(LaneRexTestCase):
         self.assertIn("model: screen not readable", done.stdout)
 
     def test_a_role_and_a_wt_branch_start_on_rex(self) -> None:
-        # Shared code (routing, checkouts) covered on Herdr by test_herdr_lane_start and _coordination: the same
+        # Shared code (routing, checkouts) covered on Herdr by test_lane_start and _coordination: the same
         # route and worktree on Rex.
-        from test_herdr_lane_coordination import FAKE_WT
+        from test_lane_coordination import FAKE_WT
         config = self.tmp / "config"
         (config / "mux").mkdir(parents=True)
         (config / "mux/routing.toml").write_text('[roles.writer]\nkind = "claude"\nmodel = "claude-opus-5-5"\n'

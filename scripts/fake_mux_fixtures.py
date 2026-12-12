@@ -1,4 +1,4 @@
-"""Fakes shared by the lane and events suites (test_herdr_lane*.py, test_lane_rex*.py, test_herdr_events.py) and
+"""Fakes shared by the lane and events suites (test_lane_*.py, test_lane_rex*.py, test_herdr_events.py) and
 their process hygiene, on scripts/fake_rex_hygiene.py.
 
 - The fakes. FAKE_REX: a rex CLI over a JSON state file whose `window new` really runs the window's command

@@ -18,7 +18,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 from engram_fixture import Memory
 from gate_python import system_path
 import fake_rex_hygiene as hygiene
-from test_herdr_lane import (  # noqa: E402
+from test_lane_core import (  # noqa: E402
     GIT_ENV, LANE_ENV_LINE, LifecycleTestCase, ROOT, TOOL, git_repo, lane_module, no_auto_prune,
 )
 
@@ -112,7 +112,7 @@ class LifecycleStartTests(LifecycleTestCase):
 
     def test_role_refusals_create_nothing(self) -> None:
         # Unknown role, no table, no entry, xhigh/max, a fallback that is no table, a list, another kind: refused, no
-        # substitute (the fallback table's own rules: test_herdr_lane_fallback.py).
+        # substitute (the fallback table's own rules: test_lane_fallback.py).
         writer = '[roles.writer]\nkind = "claude"\nmodel = "claude-opus-5-5"\n'
         cases = (
             (self.ROUTES, ["--role", "reviewer"], "invalid choice: 'reviewer'"),

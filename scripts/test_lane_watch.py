@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import temporary_directory  # noqa: E402
-from test_herdr_lane import ROOT, TOOL, lane_events, lane_module, no_auto_prune, path_without_ff  # noqa: E402
+from test_lane_core import ROOT, TOOL, lane_events, lane_module, no_auto_prune, path_without_ff  # noqa: E402
 
 
 class WatchDeliveryCorrectnessTests(unittest.TestCase):
