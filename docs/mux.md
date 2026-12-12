@@ -1058,9 +1058,10 @@ directory missing `git`), is refused before anything starts (never a `python3` o
 Tests:
 `scripts/test_mux_launchers.py`, `scripts/test_mux_handoff.py`, `scripts/test_mux_rex_layout.py`, `scripts/test_mux_rex_service.py`, `scripts/test_mux_rex_job.py`,
 `scripts/test_mux_herdr_job.py`,
-`scripts/test_lane_rex*.py`, `scripts/test_mux_notify.py`. The lane engine imports `herdr_shared` and
-`herdr_events` from the herdr component (`~/.local/lib/herdr`), and `herdr-lane` (herdr component) runs this
-component's engine, so both components are installed together (every profile has both).
+`scripts/test_lane_rex*.py`, `scripts/test_mux_notify.py`, `scripts/test_mux_herdr_library.py`. The Herdr library the
+lane engine imports (`herdr_shared`, `herdr_events`) is this component's (`mux/lib`, in `~/.local/lib/mux`), so
+`import mux_lane.api` works without the herdr component; `herdr-lane` (herdr component) runs this component's
+engine, so the herdr component needs this one (every profile has both).
 
 The engine's closed sets of states are enums in `mux/lib/mux_lane/kinds.py`: `Outcome` (the verdict
 `engine.judge` gives one observation of a lane), `Submitted` (what a send's submission showed) and `Delivery`
@@ -1074,8 +1075,9 @@ without basedpyright on `PATH` it prints one `SKIP` line and passes on a worksta
 `GITHUB_ACTIONS` set), where a skip would leave every pull request unchecked. The watch's message and summary (`watching.py`)
 still branch with `if` chains on the outcome.
 
-Formerly the engine was the herdr component's `~/.local/lib/herdr/herdr_lane` and the guard
-`~/.local/lib/herdr/lane_authority.py`. A leftover copy of the former package shadows nothing (no code
+Formerly the engine was the herdr component's `~/.local/lib/herdr/herdr_lane`, the guard
+`~/.local/lib/herdr/lane_authority.py` and the Herdr library `~/.local/lib/herdr/herdr_shared.py` and
+`herdr_events.py` (retired by fingerprint by this component, with no fallback import from there). A leftover copy of the former package shadows nothing (no code
 imports `herdr_lane`) and can be deleted by hand. The shim that later stood at the old guard path is retired by
 fingerprint (`config/retired-paths.json`): sync moves an exact copy into the bootstrap backup and reports an edited
 one, which stays. The remote protocol and mirror

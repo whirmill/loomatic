@@ -380,7 +380,7 @@ class FewerCallsWatchRexTest(unittest.TestCase):
     LANES = {"lane-a": "block:01-a", "lane-b": "block:02-b", "lane-c": "block:03-c"}
 
     def setUp(self) -> None:
-        for lib in (ROOT / "mux/lib", ROOT / "herdr/lib"):
+        for lib in (ROOT / "mux/lib",):
             if str(lib) not in sys.path:
                 sys.path.insert(0, str(lib))
         sys.dont_write_bytecode = True

@@ -477,7 +477,7 @@ class HeavyTests(unittest.TestCase):
     def test_heavy_report_runs_in_process_unless_herdr_heavy_bin_is_set(self) -> None:
         # 2.8: mux_lane.api.heavy_report() runs mux_heavy.status_report() in-process with 0 subprocesses,
         # and falls back to subprocess only when HERDR_HEAVY_BIN is explicitly set.
-        for lib in (str(ROOT / "mux/lib"), str(ROOT / "herdr/lib")):
+        for lib in (str(ROOT / "mux/lib"),):
             if lib not in sys.path:
                 sys.path.insert(0, lib)
         from mux_lane import api as lane_api
@@ -516,7 +516,7 @@ class HeavyTests(unittest.TestCase):
     def test_a_slot_record_with_an_out_of_range_pid_is_not_busy(self) -> None:
         # os.kill raises OverflowError on a pid beyond the C int range: alive() says not alive, so status, the
         # in-process heavy_report() and both CLIs still report; any other in-process failure degrades to None.
-        for lib in (str(ROOT / "mux/lib"), str(ROOT / "herdr/lib")):
+        for lib in (str(ROOT / "mux/lib"),):
             if lib not in sys.path:
                 sys.path.insert(0, lib)
         import mux_heavy

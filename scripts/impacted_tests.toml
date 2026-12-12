@@ -40,7 +40,6 @@ fast_core = [
 roots = [
     "scripts",
     "mux/lib",
-    "herdr/lib",
     "skills/forge-pr-workflow/scripts",
     "colab-llm/lib",
     "vast-llm/lib",

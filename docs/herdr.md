@@ -113,9 +113,12 @@ adds no scheduler, implicit paid calls or automatic permission handling.
 
 `herdr-lane` (`herdr/bin`) is a launcher over the lane engine, which is the mux
 component's (`mux/lib/mux_lane`, installed in `~/.local/lib/mux`,
-with the lane authority guard `mux/lib/lane_authority.py`); `herdr/lib` keeps the
-Herdr-specific helpers (`herdr_shared`, `herdr_events`) the engine imports. The
-former guard shim `~/.local/lib/herdr/lane_authority.py` is retired by fingerprint
+with the lane authority guard `mux/lib/lane_authority.py`). The Herdr library the
+engine, `herdr-service` and `herdr-job` import (`herdr_shared`, `herdr_events`) is
+the mux component's too (`mux/lib`, installed in `~/.local/lib/mux`). The former
+copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
+`herdr_events.py`) and the former guard shim
+`~/.local/lib/herdr/lane_authority.py` are retired by fingerprint
 (`config/retired-paths.json`): sync moves an exact copy into the bootstrap backup and
 reports an edited one, which stays.
 
