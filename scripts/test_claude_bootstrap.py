@@ -184,7 +184,8 @@ class ClaudeBootstrapTests(unittest.TestCase):
             notify = claude_config.notify_hooks(home)
             self.assertEqual(first, {**claude_config.merge_settings(custom, BASELINE),
                                      "hooks": {"Stop": custom["hooks"]["Stop"],
-                                               "PreToolUse": [lane_hook, notify["PreToolUse"]],
+                                               "PreToolUse": [lane_hook, notify["PreToolUse"],
+                                                              claude_config.foreground_advice_hooks(home)["PreToolUse"]],
                                                "Notification": [notify["Notification"]]}})
             # Local hooks stay; the managed groups are the lane authority guard on Bash and the root notifier's two.
             self.assertEqual(notify["PreToolUse"]["matcher"], "^AskUserQuestion$")

@@ -2028,6 +2028,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(json.loads(claude_path.read_text())["hooks"]["PreToolUse"], [
             local_claude, claude_guard,
             claude_config.notify_hooks(self.home)["PreToolUse"],  # the root notifier's own group
+            claude_config.foreground_advice_hooks(self.home)["PreToolUse"],  # the foreground advice group (#66)
         ])
         self.assertEqual(claude_config.settings_drift(self.home, spec)["hooks"], {})
         self.assertEqual(json.loads(codex_path.read_text())["hooks"]["PreToolUse"], [local_codex, codex_guard])
