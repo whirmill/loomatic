@@ -2308,15 +2308,20 @@ class SystemReviewSecurityTests(unittest.TestCase):
         broken.git("fetch", "-q", "origin")
         broken.git("remote", "set-head", "origin", "main")
         broken.git("switch", "-q", "feat/x")
+        self.assertIsNotNone(broken.remote_head("origin", "feat/x"))
         with self.subTest(case="malformed-toml-fail-closed", via="text"):
             broken_text = lane_authority.refusal_reason("git push origin feat/x", str(broken.work), env)
             self.assertIsNotNone(broken_text, "malformed forge.toml on remote default branch failed open in text guard")
         for label, command in (("shim", "git push origin feat/x"),
                                ("pre-push", f"{real_git} push origin feat/x")):
             with self.subTest(case="malformed-toml-fail-closed", via=label):
+                before = broken.remote_head("origin", "feat/x")
+                broken.commit(f"unpushed-{label}")
+                self.assertNotEqual(broken.git("rev-parse", "HEAD").stdout.strip(), before)
                 refused = self.box.run("sh", command, env, cwd=broken.work)
                 self.assertNotEqual(refused.returncode, 0, (label, refused.stdout, refused.stderr))
-                self.assertIsNone(broken.remote_head("origin", "feat/x"))
+                self.assertIn("at exec time", refused.stderr, (label, refused.stderr))
+                self.assertEqual(broken.remote_head("origin", "feat/x"), before)
 
     def test_f7_exec_time_gh_and_glab_graphql_and_obfuscated_rest_merges(self) -> None:
         """carbon-b F7 at exec time: gh/glab GraphQL merge mutations and non-normalized or percent-encoded GitHub
