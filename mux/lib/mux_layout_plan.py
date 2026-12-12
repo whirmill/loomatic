@@ -1,19 +1,24 @@
-"""mux-layout's tree planner, the same on Rex and Herdr: the target split tree of a template and the moves that
-grow it (docs/mux.md, mux-layout).
+"""mux-layout's shared core, the same on Rex and Herdr: the tree planner and the commands' lifecycle (docs/mux.md,
+mux-layout).
 
 A tab's layout is a binary tree: a leaf is a pane ID (a Herdr pane, a Rex block), a Split divides its area
 `direction` "right" (side by side) or "down" (stacked), its first child taking `ratio` of it. plan() builds the
 target tree of main-left, main-top or grid around the main pane; placements() lists the moves that grow it from
-its first leaf. The backends (herdr/bin/herdr-layout, mux_rex/layout.py) read the current tree from their
-multiplexer and carry the moves out. Pure and standard library only; installed as ~/.local/lib/mux/mux_layout_plan.py
+its first leaf.
+
+The commands (run: apply for a template or offload, collect, gather) are here too, over a LayoutBackend: what each
+does, in which order, and what it answers. The backends (herdr/bin/herdr-layout's HerdrLayout, mux_rex/layout.py's
+RexLayout) are thin adapters: they read a tab's tree from their multiplexer, carry the moves out and say how a
+target is resolved there; their own command lines (pickers on Herdr, --choices on Rex) and the presets stay theirs.
+Pure and standard library only (no multiplexer call of its own); installed as ~/.local/lib/mux/mux_layout_plan.py
 (mux component), which herdr-layout puts on sys.path.
 """
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from collections.abc import Mapping
-from typing import Any, Union
+from collections.abc import Mapping, Sequence
+from typing import Any, Protocol, Union
 
 MIN_ROWS = 20  # shortest useful agent pane in a stacked column
 MIN_COLS = 80  # narrowest useful agent pane in a row
@@ -77,7 +82,7 @@ def shape(node: Node | None) -> Any:
     return (node.direction, shape(node.first), shape(node.second))
 
 
-def chain(panes: list[Node], direction: str) -> Node:
+def chain(panes: Sequence[Node], direction: str) -> Node:
     """Equal-sized panes one after another along direction."""
     if len(panes) == 1:
         return panes[0]
@@ -136,3 +141,111 @@ def ratios(node: Node, path: tuple[bool, ...] = ()) -> list[tuple[list[bool], fl
         return []
     return [(list(path), node.ratio), *ratios(node.first, (*path, False)),
             *ratios(node.second, (*path, True))]
+
+
+# The commands' lifecycle, over a backend -----------------------------------------------------------------------
+
+class LayoutBackend(Protocol):
+    """What the layout commands ask of a multiplexer, about the tab of a main pane. `tab` is the backend's own
+    handle of one tab as tab_of() read it (a Rex window of one session view, a Herdr layout snapshot): the calls
+    that take it act on that reading, never on a newer one."""
+
+    scope: str  # "session" (Rex) | "workspace" (Herdr): where collect and gather find the other tabs
+
+    def fail(self, message: str) -> Exception:
+        """The backend's error for a command that cannot be done (raised by the caller)."""
+        ...
+
+    def tab_of(self, main: str) -> Any:
+        """Main's tab now (Herdr unzooms it as it reads it)."""
+        ...
+
+    def tab_leaves(self, tab: Any) -> list[str]:
+        """The panes of `tab`, in layout order."""
+        ...
+
+    def area(self, tab: Any, main: str) -> Area:
+        """The tab's size in cells (a huge one when unknown: no wrapping)."""
+        ...
+
+    def arrange(self, tab: Any, main: str, target: Node) -> None:
+        """Make `tab` hold `target` (main, its first leaf, stays where it is), the focus kept."""
+        ...
+
+    def offload(self, tab: Any, others: list[str]) -> None:
+        """Move each of `others` into a new background tab of its own, named after the pane."""
+        ...
+
+    def other_tabs(self, main: str) -> dict[str, str]:
+        """The other tabs of main's session or workspace: ID -> label, in tab order."""
+        ...
+
+    def tab_panes(self, tab_id: str) -> list[str]:
+        """The panes of one of other_tabs()."""
+        ...
+
+    def bring(self, main: str, incoming: list[str]) -> None:
+        """Move `incoming` (panes of other tabs) after main's tab mates, main-left around main."""
+        ...
+
+    def gather_destination(self, source: str, target: str) -> str:
+        """The pane `target` names in another tab of source's session or workspace (fail() otherwise)."""
+        ...
+
+    def source_panes(self, source: str) -> list[str]:
+        """The panes of source's tab, as gather_destination read it."""
+        ...
+
+    def focus(self, pane: str) -> None:
+        ...
+
+
+def pick(backend: LayoutBackend, kind: str, value: str, candidates: Mapping[str, str]) -> str:
+    """resolve(), its TargetError as the backend's error."""
+    try:
+        return resolve(kind, value, candidates)
+    except TargetError as error:
+        raise backend.fail(str(error)) from None
+
+
+def apply(backend: LayoutBackend, template: str, main: str) -> str:
+    """A template (main-left, main-top, grid) around main, or offload: every other pane to a tab of its own."""
+    tab = backend.tab_of(main)
+    others = [pane for pane in backend.tab_leaves(tab) if pane != main]
+    if template == "offload":
+        if not others:
+            return "nothing to offload"
+        backend.offload(tab, others)
+        return f"moved {len(others)} pane(s) to their own tabs"
+    area = backend.area(tab, main)
+    backend.arrange(tab, main, plan(template, main, others, area))
+    return f"{template}: {len(others) + 1} pane(s)"
+
+
+def collect(backend: LayoutBackend, main: str, targets: list[str]) -> str:
+    """Every pane of the named tabs (full ID, unique ID suffix or unique label) beside main, main-left."""
+    tabs = backend.other_tabs(main)
+    chosen = list(dict.fromkeys(pick(backend, f"another tab of this {backend.scope}", target, tabs)
+                                for target in targets))
+    incoming = [pane for tab in chosen for pane in backend.tab_panes(tab)]
+    backend.bring(main, incoming)
+    return f"collected {len(incoming)} pane(s) from {len(chosen)} tab(s) beside {main}"
+
+
+def gather(backend: LayoutBackend, source: str, target: str) -> str:
+    """Every pane of source's tab beside the destination pane `target` names, main-left, and the focus on it (the
+    emptied source tab is gone: the focus follows the panes)."""
+    destination = backend.gather_destination(source, target)
+    incoming = backend.source_panes(source)
+    backend.bring(destination, incoming)
+    backend.focus(destination)
+    return f"gathered {len(incoming)} pane(s) beside {destination}"
+
+
+def run(backend: LayoutBackend, command: str, main: str, targets: list[str]) -> str:
+    """One layout command with its targets named (a picker, where a backend has one, chose them before)."""
+    if command == "collect":
+        return collect(backend, main, targets)
+    if command == "gather":
+        return gather(backend, main, targets[0])
+    return apply(backend, command, main)

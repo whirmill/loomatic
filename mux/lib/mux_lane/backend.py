@@ -9,6 +9,13 @@ backend chosen, `lane` has none (there is no built-in one): such a call exits 2 
 
 `ctx.BACKEND` holds the backend of the record the process works on (`state.set_machine` sets it
 with the machine route); None means the launcher's (`ctx.LAUNCHER_BACKEND`).
+
+LaneBackend is the one interface both backends implement (HerdrBackend in backend_herdr.py, RexBackend in
+backend_rex.py), and EventStream the one their `subscribe` returns: named() is typed with it, so
+scripts/check_lane_types.py (basedpyright) fails when either backend drifts from it. A backend's `capabilities`
+are mux_shared.CAPABILITIES[name] (docs/mux.md, Capability differences). Everything the engine asks of a lane's
+multiplexer goes through these members; a backend's own extras (Rex's block_of, rex_host, host_session) are
+reached only where the engine has already branched on that backend.
 """
 from __future__ import annotations
 
@@ -18,15 +25,20 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Protocol, Self
+
+import mux_shared
+from mux_shared import Capability
 
 from . import ctx
 from .errors import LaneError
 
-NAMES = ("herdr", "rex")
+if TYPE_CHECKING:
+    from .events import Waker
+
+NAMES = mux_shared.BACKEND_NAMES
 # Each backend's `label`, readable without importing the backend's module (`lane --help` names it).
-LABELS = {"herdr": "Herdr", "rex": "Rex"}
-_INSTANCES: dict[str, Any] = {}
+LABELS = mux_shared.BACKEND_LABELS
 
 
 def no_choice() -> str:
@@ -55,6 +67,84 @@ class Event:
     closed: bool = False
     updated_at: datetime | None = None
     destroyed: str | None = None
+
+
+class EventStream(Protocol):
+    """A backend's stream of normalized events about lane panes (HerdrStream, RexStream), a context manager.
+
+    next() waits up to `timeout` seconds for one Event (None: none came, or a Waker set by wake_on ended the wait).
+    A stream may also have `follow(panes) -> bool` (Rex: follow other panes on the same stream) and a `waker`
+    attribute once wake_on took effect; the follower (following.Held) reads both with getattr."""
+
+    def __enter__(self) -> Self: ...
+
+    def __exit__(self, *_: object) -> None: ...
+
+    def next(self, timeout: float) -> Event | None: ...
+
+    def wake_on(self, waker: Waker) -> None: ...
+
+
+class LaneBackend(Protocol):
+    """What the lane engine asks of a lane's multiplexer (docs/mux.md, lane on Rex; the Herdr backend is the
+    reference). Pane IDs are Herdr pane IDs or Rex block IDs (`block:<id>`); every LaneError a member raises is
+    the multiplexer's refusal, with its code at the end of the message where it has one."""
+
+    name: str  # "herdr" | "rex": the key of NAMES, LABELS and mux_shared.CAPABILITIES
+    label: str  # "Herdr" | "Rex", in messages
+    unresponsive: str  # the error code of a call the multiplexer did not answer in time
+    restores_identity: bool  # a look gives a restarted harness its lane name back (`send` looks first)
+    capabilities: frozenset[Capability]  # mux_shared.CAPABILITIES[name]
+
+    # identity
+    def own_pane(self) -> dict: ...
+
+    def own_pane_env(self) -> str | None: ...
+
+    def panes(self, local: bool = False) -> list[dict]: ...
+
+    # agents
+    def look(self, lane: str, *, restore: bool = True,
+             record: dict | None = None) -> tuple[str | None, str | None, str | None, str | None]: ...
+
+    def restore_identity(self, lane: str, record: dict | None = None) -> bool: ...
+
+    def agent_name(self, pane: str, local: bool = False) -> str | None: ...
+
+    def named_agent(self, name: str) -> str | None: ...
+
+    def wait_state(self, target: str, until: tuple[str, ...] | None,
+                   timeout_ms: int) -> tuple[str | None, str | None]: ...
+
+    def submit(self, lane: str, text: str) -> tuple[str | None, str, str | None]: ...
+
+    def screen_lines(self, name: str) -> list[str] | None: ...
+
+    def screen_text(self, lane: str, lines: int | None) -> tuple[str | None, str | None]: ...
+
+    def send_keys(self, target: str, *keys: str) -> None: ...
+
+    def shell_pid(self, pane: str) -> int: ...
+
+    # lifecycle
+    def open_lane(self, name: str, workspace: str, cwd: str, created: dict | None, *, moved_cwd: bool,
+                  env: dict[str, str], argv: list[str], generation: str) -> dict: ...
+
+    def start_agent(self, name: str, kind: str, pane: str, env: dict[str, str], argv: list[str]) -> None: ...
+
+    def close_pane(self, pane: str) -> None: ...
+
+    def notify(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None: ...
+
+    # events
+    def events_unavailable(self) -> str | None: ...
+
+    def check_events(self) -> None: ...
+
+    def subscribe(self, panes: list[str]) -> EventStream: ...
+
+
+_INSTANCES: dict[str, LaneBackend] = {}
 
 
 def record_backend(record: dict | None) -> str | None:
@@ -119,7 +209,7 @@ def chosen_name() -> str | None:
     return ctx.BACKEND or ctx.LAUNCHER_BACKEND
 
 
-def named(name: str):
+def named(name: str) -> LaneBackend:
     """The backend called `name` (one instance per process)."""
     if name not in _INSTANCES:
         if name == "rex":
@@ -140,7 +230,7 @@ def launcher_label() -> str:
     return LABELS["rex" if ctx.LAUNCHER_BACKEND == "rex" else "herdr"]
 
 
-def current():
+def current() -> LaneBackend:
     """The backend of the record being worked on, else the launcher's (current_name)."""
     return named(current_name())
 

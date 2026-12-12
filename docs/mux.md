@@ -9,8 +9,8 @@ one the machine's [backend choice](#backend-choice). The `herdr-*` commands keep
 |---|---|---|
 | `lane` | `herdr-lane` | `mux_rex.lane`: [lane on Rex](#lane-on-rex) |
 | `lane-heavy` | `mux_heavy` in-process (`herdr-heavy` wraps it) | `mux_heavy` in-process too: its slots are shared by Herdr and Rex lanes |
-| `mux-layout` | `herdr-layout` | `mux_rex.layout`: both over the planner `mux_layout_plan` |
-| `mux-service` | `herdr-service` | `mux_rex.service`: both over `mux_service.core` |
+| `mux-layout` | `herdr-layout` | `mux_rex.layout`: both thin adapters (`HerdrLayout`, `RexLayout`) over `mux_layout_plan`, the planner and the commands' lifecycle |
+| `mux-service` | `herdr-service` | `mux_rex.service`: both thin adapters over `mux_service.core`, which holds the lifecycle |
 | `mux-job` | `herdr-job` (`mux_herdr.job`) | `mux_rex.job`: both over `mux_job.core`, [mux-job](#mux-job) |
 | `mux backend [--json]` | which backend, and why (its source) | |
 | `mux backend set rex\|herdr` | this machine's choice, in `~/.config/mux/config.toml` | |
@@ -30,9 +30,17 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
   close, prune, suspend and resume, remote machines), `mux-job`, `mux-service`, `mux-layout`, `lane-heavy`, the
   lane authority guard, notifications and `mux handoff` behave the same on both backends. A change to one of
   them lands on both in the same change, kept honest by a shared core (`mux_lane`, `mux_job.core`,
-  `mux_service.core`, `mux_layout_plan`) and by tests that run against both fakes.
+  `mux_service.core`, `mux_layout_plan`), one typed lane backend interface (`mux_lane/backend.py`'s
+  `LaneBackend` Protocol, which both lane backends implement and `scripts/check_lane_types.py` enforces) and by
+  tests that run against both fakes. The seams those tests use to run one scenario on either backend are
+  `mux_shared.SEAMS` and `mux_shared.seam_env` (each tool's multiplexer CLI variables, pane variables and record
+  directory per backend) and `mux_dispatch.core.TOOLS` (what runs the tool on each).
 - **Backend-native extras are declared capabilities**, listed below with the reason. They are never emulated
   badly on the other backend; a command that needs one exits 69 on the backend without it and names the gap.
+  The code reads the same table: `mux_shared.Capability` (one member per row, its `flag` the Flag column),
+  `mux_shared.CAPABILITIES` (which backend has each: the Rex and Herdr cells below begin with yes or no to match)
+  and `mux_shared.require_capability`, the exit-69 refusal. Today `mux-service closed` (the hook a pane's state
+  change runs, Herdr's laneguard plugin) needs `pane-state-hook`: on Rex it exits 69 naming the gap.
 - **No backend is preferred.** Rex-first or Herdr-first wording, ordering or defaults are bugs. There is no
   built-in default backend ([#142](https://github.com/whirmill/loomatic/issues/142); see
   [Backend choice](#backend-choice)).
@@ -45,15 +53,15 @@ Known gaps against this rule (found by the audit of 2026-12-11, both directions)
 Differences that come from the multiplexers themselves; closing them needs the multiplexer's vendor, or an
 emulation that costs more than it gives.
 
-| Capability | Rex | Herdr | Why, and what would close it |
-|---|---|---|---|
-| Status of any program in the sidebar (jobs, services, waits as child records) | yes: OSC 7501 Program Activity, root and child records, also in the iOS app | agents only; approximated with tab labels, pane metadata (`$activity`, `$waits`) and notifications | Herdr shows lifecycle only for known agents: [upstream request](#herdr-upstream-request-program-status-for-non-agent-panes) |
-| A hook on a pane's state change (laneguard: a lane blocked or settled with no wait armed, a coordinator idle with unwatched lanes, a coordinator or service pane gone) | none: Rex runs no server hook on a block's state; the armed `lane wait`/`watch` cover lanes, `mux-service list` shows a service closed by hand (its runner records it) | the `laneguard` plugin, on pane events | a Rex server hook; the `lane guard` supervisor that emulated it (and its timer checks: `LANE_STALL_S`, the root notifier's fallback, the notice spool) is retired and removed (#141) |
-| Timer-based checks: stalled lane (`LANE_STALL_S`), fallback notice for an unhooked prompt | none (they lived in the retired Rex supervisor) | none: the plugin runs on pane events, with no timer | `lane wait`/`watch` and `lane read` still see a stalled lane; the harness hooks notify the user directly |
-| Local interface on Linux | none: Rex on Linux is a server, driven from the macOS or iOS app or the CLI | full terminal UI | product scope of Rex |
-| Apps | native macOS app and iOS app | terminal UI (the Herdr desktop and mobile apps belong to herdr-core, a separate program) | product scope |
-| `mux handoff` resume data | Rex to Herdr keeps the session's command and environment | Herdr to Rex rebuilds the resume command without the original flags and environment | Herdr does not expose them |
-| agy's sign-in at `lane start` | its status report says it is blocked on sign-in (kind `auth`): the start waits out agy's "Signing in..." and exits 3 with `login_required` when it stays signed out | agent status has no blocked kind: a signed-out agy ends the start as any startup dialog (exit 3, read it in full); whether `herdr agent start` waits out "Signing in..." is not verified on Herdr 0.9.5 | Herdr reporting why an agent is blocked; a screen-text emulation was rejected |
+| Capability | Flag | Rex | Herdr | Why, and what would close it |
+|---|---|---|---|---|
+| Status of any program in the sidebar (jobs, services, waits as child records) | `program-status` | yes: OSC 7501 Program Activity, root and child records, also in the iOS app | no: agents only; approximated with tab labels, pane metadata (`$activity`, `$waits`) and notifications | Herdr shows lifecycle only for known agents: [upstream request](#herdr-upstream-request-program-status-for-non-agent-panes) |
+| A hook on a pane's state change (laneguard: a lane blocked or settled with no wait armed, a coordinator idle with unwatched lanes, a coordinator or service pane gone) | `pane-state-hook` | no: Rex runs no server hook on a block's state; the armed `lane wait`/`watch` cover lanes, `mux-service list` shows a service closed by hand (its runner records it); `mux-service closed` exits 69 | yes: the `laneguard` plugin, on pane events | a Rex server hook; the `lane guard` supervisor that emulated it (and its timer checks: `LANE_STALL_S`, the root notifier's fallback, the notice spool) is retired and removed (#141) |
+| Timer-based checks: stalled lane (`LANE_STALL_S`), fallback notice for an unhooked prompt | `timer-checks` | no (they lived in the retired Rex supervisor) | no: the plugin runs on pane events, with no timer | `lane wait`/`watch` and `lane read` still see a stalled lane; the harness hooks notify the user directly |
+| Local interface on Linux | `linux-local-ui` | no: Rex on Linux is a server, driven from the macOS or iOS app or the CLI | yes: full terminal UI | product scope of Rex |
+| Apps | `native-apps` | yes: native macOS app and iOS app | no: terminal UI (the Herdr desktop and mobile apps belong to herdr-core, a separate program) | product scope |
+| `mux handoff` resume data | `handoff-resume-data` | yes: Rex to Herdr keeps the session's command and environment | no: Herdr to Rex rebuilds the resume command without the original flags and environment | Herdr does not expose them |
+| agy's sign-in at `lane start` | `agent-blocked-kind` | yes: its status report says it is blocked on sign-in (kind `auth`): the start waits out agy's "Signing in..." and exits 3 with `login_required` when it stays signed out | no: agent status has no blocked kind: a signed-out agy ends the start as any startup dialog (exit 3, read it in full); whether `herdr agent start` waits out "Signing in..." is not verified on Herdr 0.9.5 | Herdr reporting why an agent is blocked; a screen-text emulation was rejected |
 
 ### Same result, different mechanism
 
@@ -418,8 +426,9 @@ Not on Rex, by design:
   (any OSC 7501 / OSC 9 write is best-effort only and may not reach the user once the block closes),
   and `list` flags the service as `gone (closed by hand at ...)`; Rex has no server hook to tell it
   later (capability table).
-- The hidden `exited`, `closed` and `shell` commands of `herdr-service` (its shell hook, laneguard entry
-  and a lane service's post-exit shell) have no counterpart: the runner does their jobs.
+- The hidden `exited` and `shell` commands of `herdr-service` (its shell hook and a lane service's post-exit
+  shell) have no counterpart: the runner does their jobs. `mux-service closed` exists on both and exits 69 on
+  Rex, naming the missing pane-close hook (capability table).
 
 ## mux-job
 
@@ -652,7 +661,7 @@ bus on a Unix socket).
 
 `lane` on Rex (`mux_rex.lane`) is `herdr-lane` with Rex as its process backend: the same commands,
 options, records, briefs, waits, ledger and release (one package, the lane engine `mux_lane`, with a backend
-seam in `mux_lane/backend.py`). A Rex session is the workspace, a window the tab, a block the pane.
+seam in `mux_lane/backend.py`: the `LaneBackend` Protocol that `backend_herdr.py` and `backend_rex.py` implement). A Rex session is the workspace, a window the tab, a block the pane.
 What it prints names itself and Rex: the program name is argv[0]'s (`lane`; `herdr-lane` when
 `lane` runs on Herdr, which execs it unchanged), every hint says `lane <command>`, a lane's messages
 begin "Rex lane <lane>" (`mux_label()`, the lane's backend) and a watch's "Rex watch". Help, the
@@ -1024,11 +1033,11 @@ Herdr lanes and coordinators and `--to herdr`) and `scripts/test_mux_handoff.py`
 | `mux/lib/mux_dispatch/` | `~/.local/lib/mux/mux_dispatch/` |
 | `mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends, the lane runner, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, and the PID identity helpers) |
 | `mux/lib/mux_job/` | `~/.local/lib/mux/mux_job/` (mux-job's backend-neutral core) |
-| `mux/lib/mux_service/` | `~/.local/lib/mux/mux_service/` (mux-service's backend-neutral core: records and locks, knobs, exits and respawn backoff, the CLI parser and `list`; `herdr/bin/herdr-service`, herdr component, imports it) |
-| `mux/lib/mux_layout_plan.py` | `~/.local/lib/mux/mux_layout_plan.py` (mux-layout's tree planner for both backends; `herdr/bin/herdr-layout`, herdr component, imports it) |
+| `mux/lib/mux_service/` | `~/.local/lib/mux/mux_service/` (mux-service's backend-neutral core: the lifecycle of start, restart, stop, `--machine` and the hidden hooks, records and locks, knobs, exits and respawn backoff, the CLI parser and `list`; `herdr/bin/herdr-service`, herdr component, imports it) |
+| `mux/lib/mux_layout_plan.py` | `~/.local/lib/mux/mux_layout_plan.py` (mux-layout's tree planner and the lifecycle of its commands, apply, offload, collect and gather, for both backends; `herdr/bin/herdr-layout`, herdr component, imports it) |
 | `mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend; `herdr/bin/herdr-job`, herdr component, runs it) |
 | `mux/lib/mux_lane/` | `~/.local/lib/mux/mux_lane/` (the lane engine `lane` and `herdr-lane` run, with its Herdr and Rex backends) |
-| `mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal) |
+| `mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities and each tool's seams) |
 | `mux/lib/lane_authority.py`, `mux/lib/lane_auth/` | `~/.local/lib/mux/lane_authority.py` (the lane authority guard the harness hooks call) and `~/.local/lib/mux/lane_auth/` (its package: lexer, rules, exec-time shims and `lane-env`) |
 | `mux/lib/lane_session.py` | `~/.local/lib/mux/lane_session.py` (the lane session hook: a lane's own Codex or agy session for `lane suspend`) |
 | `mux/lib/mux_heavy.py` | `~/.local/lib/mux/mux_heavy.py` (the `lane-heavy` slot limiter, shared by both backends; `herdr/bin/herdr-heavy` wraps it) |

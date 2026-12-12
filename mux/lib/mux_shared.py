@@ -1,6 +1,8 @@
 """What the lane tooling shares, whatever the multiplexer: atomic state files, SSH to a saved machine, a remote's
-`host/owner/repo` key, the Rex notices of lane commands and mux-job waits (OSC 9 on the caller's terminal)
-and the exit-69 placeholder for an unimplemented combination (not_implemented).
+`host/owner/repo` key, the Rex notices of lane commands and mux-job waits (OSC 9 on the caller's terminal),
+the exit-69 placeholder for an unimplemented combination (not_implemented), and the two backends as the code knows
+them (the end of this file): their capabilities (Capability, CAPABILITIES, require_capability: docs/mux.md's
+table) and each tool's seams (SEAMS, seam_env).
 
 Imported by the lane engine (mux_lane), the lane authority guard's callers, the laneguard plugin, mux_heavy (which
 herdr-heavy and lane-heavy run), herdr_shared (which re-exports these names for herdr-service) and
@@ -9,6 +11,7 @@ scripts/check_machines.py; standard library only. Installed as ~/.local/lib/mux/
 from __future__ import annotations
 
 import contextlib
+import enum
 import json
 import os
 import re
@@ -21,6 +24,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
@@ -572,3 +576,155 @@ def terminal_notice(text: str) -> bool:
         return False
     finally:
         os.close(fd)
+
+
+# Backends: the two multiplexers as the code knows them ---------------------------------------------------------
+#
+# docs/mux.md, Parity between Rex and Herdr. Three things, for every mux tool (lane, mux-job, mux-service,
+# mux-layout, the dispatcher and the handoff):
+#
+# - BACKEND_NAMES: the backends, in no preferred order (alphabetical; neither is a default, issue #142).
+# - Capabilities: the backend-native extras of docs/mux.md's "Capability differences" table, one Capability per
+#   row (its `row` is the start of the row's first cell, its `flag` the table's Flag column), and which backend has
+#   each (CAPABILITIES; the table's Rex and Herdr cells begin with "yes" or "no" to match). Code that needs one asks
+#   has_capability(), or require_capability(), which exits 69 (EX_UNAVAILABLE) naming the gap on a backend without
+#   it: never an emulation.
+# - Seams: per tool and backend, the variables that point it at its multiplexer CLI (`cli_env`, the first set wins,
+#   else `cli` on PATH), the variables that say which pane or block it runs in (`pane_env`) and where it keeps its
+#   records (`records`, under ${XDG_STATE_HOME:-~/.local/state}; mux_dispatch.core.RECORD_DIRS holds the same, as
+#   the dispatcher imports nothing beside it). What runs it on each backend is mux_dispatch.core.TOOLS. seam_env()
+#   builds the environment that runs a tool through its launcher (mux/bin/<tool>) on one backend against the CLIs
+#   in a directory (a fake rex or herdr): one scenario, parameterised over BACKEND_NAMES, drives either backend's
+#   fake.
+
+BACKEND_NAMES = ("herdr", "rex")
+BACKEND_LABELS = {"herdr": "Herdr", "rex": "Rex"}
+EX_UNAVAILABLE = 69  # mux_dispatch.core.EX_UNAVAILABLE: a recorded gap, never a lane result
+# Selects the backend of a mux tool before anything else (mux_dispatch.core.select_backend).
+SELECT_ENV = "MUX_BACKEND"
+
+
+class Capability(enum.Enum):
+    """One row of docs/mux.md's capability table: `row` starts its first cell, `gap` says what is missing and what
+    would close it, for require()'s refusal."""
+
+    PROGRAM_STATUS = ("program-status", "Status of any program in the sidebar",
+                      "status of any program (jobs, services, waits) in the sidebar; Herdr shows lifecycle only for "
+                      "known agents (an upstream request)")
+    PANE_STATE_HOOK = ("pane-state-hook", "A hook on a pane's state change",
+                       "a hook on a pane's state change (Herdr's laneguard plugin); Rex runs no server hook on a "
+                       "block's state")
+    TIMER_CHECKS = ("timer-checks", "Timer-based checks",
+                    "timer-based checks (a stalled lane, a fallback notice); neither backend runs them")
+    LINUX_LOCAL_UI = ("linux-local-ui", "Local interface on Linux",
+                      "a local interface on Linux; Rex on Linux is a server, driven from its apps or the CLI")
+    NATIVE_APPS = ("native-apps", "Apps",
+                   "native macOS and iOS apps; Herdr's own is its terminal UI")
+    HANDOFF_RESUME_DATA = ("handoff-resume-data", "`mux handoff` resume data",
+                           "a session's command and environment as handoff resume data; Herdr does not expose them")
+    AGENT_BLOCKED_KIND = ("agent-blocked-kind", "agy's sign-in at `lane start`",
+                          "why an agent is blocked (agy's sign-in, kind auth); Herdr's agent status has no blocked kind")
+
+    def __init__(self, flag: str, row: str, gap: str) -> None:
+        self.flag = flag
+        self.row = row
+        self.gap = gap
+
+
+CAPABILITIES: dict[str, frozenset[Capability]] = {
+    "herdr": frozenset({Capability.PANE_STATE_HOOK, Capability.LINUX_LOCAL_UI}),
+    "rex": frozenset({Capability.PROGRAM_STATUS, Capability.NATIVE_APPS, Capability.HANDOFF_RESUME_DATA,
+                      Capability.AGENT_BLOCKED_KIND}),
+}
+
+
+def backend_capabilities(backend: str) -> frozenset[Capability]:
+    """The capabilities of `backend`; KeyError for a name that is no backend."""
+    return CAPABILITIES[backend]
+
+
+def has_capability(backend: str, capability: Capability) -> bool:
+    return capability in CAPABILITIES[backend]
+
+
+def capability_gap(backend: str, capability: Capability, command: str) -> str:
+    """The refusal of `command` on a backend without `capability`."""
+    return (f"{command} needs {capability.gap}: the {BACKEND_LABELS[backend]} backend lacks capability {capability.flag} "
+            "(docs/mux.md, Capability differences); it is not emulated")
+
+
+def require_capability(backend: str, capability: Capability, command: str, *, prog: str | None = None) -> None:
+    """Return when `backend` has `capability`; else print the gap and exit 69 (nothing changed, not a lane result)."""
+    if not has_capability(backend, capability):
+        refuse_capability(backend, capability, command, prog=prog)
+
+
+def refuse_capability(backend: str, capability: Capability, command: str, *, prog: str | None = None) -> NoReturn:
+    lead = f"{prog}: " if prog else ""
+    print(f"{lead}{capability_gap(backend, capability, command)}", file=sys.stderr)
+    print(f"{lead}nothing was changed (not a lane result)", file=sys.stderr, flush=True)
+    raise SystemExit(EX_UNAVAILABLE)
+
+
+# Seams ------------------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Seam:
+    """How one tool finds its multiplexer on one backend."""
+
+    cli: str  # the multiplexer CLI it calls ("" for none: a socket)
+    cli_env: tuple[str, ...] = ()  # variables naming that CLI, the first set wins; else `cli` on PATH
+    pane_env: tuple[str, ...] = ()  # variables naming the caller's pane or block (or the multiplexer's socket)
+    records: tuple[str, ...] = ()  # the record directory under XDG_STATE_HOME; () for none of its own
+
+
+# The `lane` records live in the lane state directory whatever the backend (each start record names its backend),
+# and the lane engine's backends are mux_lane/backend_herdr.py and backend_rex.py (the LaneBackend Protocol).
+# mux-layout on Herdr talks to Herdr's socket (HERDR_SOCKET_PATH), not to a CLI.
+SEAMS: dict[str, dict[str, Seam]] = {
+    "lane": {
+        "herdr": Seam("herdr", (), ("HERDR_PANE_ID", "HERDR_ENV")),
+        "rex": Seam("rex", ("LANE_REX", "HERDR_LANE_REX", "MUX_SERVICE_REX"), ("REX_BLOCK",)),
+    },
+    "mux-job": {
+        "herdr": Seam("herdr", ("MUX_JOB_HERDR", "HERDR_JOB_HERDR"), ("HERDR_PANE_ID", "HERDR_ENV"), ("mux-job", "herdr")),
+        "rex": Seam("rex", ("MUX_JOB_REX",), ("REX_BLOCK",), ("mux-job", "rex")),
+    },
+    "mux-service": {
+        "herdr": Seam("herdr", (), ("HERDR_PANE_ID", "HERDR_ENV"), ("herdr-service",)),
+        "rex": Seam("rex", ("MUX_SERVICE_REX",), ("REX_BLOCK",), ("mux-service", "rex")),
+    },
+    "mux-layout": {
+        "herdr": Seam("", (), ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_ACTIVE_PANE_ID", "HERDR_PANE_ID")),
+        "rex": Seam("rex", (), ("REX_BLOCK",)),
+    },
+}
+
+
+def seam(tool: str, backend: str) -> Seam:
+    """The seam of `tool` on `backend`; KeyError for an unknown one."""
+    return SEAMS[tool][backend]
+
+
+def seam_env(tool: str, backend: str, bin_dir: str | os.PathLike[str], env: Mapping[str, str] | None = None, *,
+             commands_dir: str | os.PathLike[str] | None = None) -> dict[str, str]:
+    """The environment that runs `tool` through its launcher on `backend` against the multiplexer CLI in `bin_dir` (a
+    fake rex or herdr, named as the seam's `cli`): `env` (default os.environ) with MUX_BACKEND set, `bin_dir` first
+    on PATH (then `commands_dir`: where the launcher finds a Herdr command, herdr-service, herdr-layout, herdr-job,
+    when it is not beside the launcher, such as the repository's herdr/bin) and every `cli_env` variable naming
+    `bin_dir/<cli>`. The other backend's pane variables are removed, so nothing but MUX_BACKEND picks the backend;
+    the caller sets this backend's own (`pane_env`) when the scenario runs in a pane."""
+    base = dict(os.environ if env is None else env)
+    spec = seam(tool, backend)
+    for other in BACKEND_NAMES:
+        if other != backend:
+            for name in seam(tool, other).pane_env:
+                base.pop(name, None)
+    base[SELECT_ENV] = backend
+    directory = os.fspath(bin_dir)
+    extra = [os.fspath(commands_dir)] if commands_dir is not None else []
+    base["PATH"] = os.pathsep.join([directory, *extra, *([base["PATH"]] if base.get("PATH") else [])])
+    if spec.cli:
+        for name in spec.cli_env:
+            base[name] = os.path.join(directory, spec.cli)
+    return base

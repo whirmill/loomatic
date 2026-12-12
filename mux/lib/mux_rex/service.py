@@ -141,6 +141,24 @@ class Rex(core.Backend):
             return f"stop: kill {data.get('runner_pid')} (its runner), then {PROG} stop {name}{VIA}"
         return None
 
+    # The lifecycle (core.ServiceCore.main): each step names this module's function at call time.
+
+    def machine(self, label: str) -> tuple[str, list[str]]:
+        host = rex_host(label)
+        return host["target"], ["MUX_BACKEND=rex", f"MUX_SERVICE_MACHINE={host['label']}"]
+
+    def start(self, args: argparse.Namespace) -> int:
+        return start(args)
+
+    def relaunch(self, name: str, data: Record, workspace: str | None, given: dict | None) -> int:
+        return relaunch(name, data, workspace, given)
+
+    def stop_one(self, name: str) -> int:
+        return stop_one(name)
+
+    def run(self, args: argparse.Namespace) -> int:
+        return Runner(args.name, args.token, args.command).run()
+
 
 # Set by `--machine` on the caller's side, so hints printed on the host name it.
 MACHINE = os.environ.get("MUX_SERVICE_MACHINE") or None
@@ -349,15 +367,8 @@ def launch(args: argparse.Namespace) -> int:
     """Start the service (under its operation lock: `start`, or `restart` after its stop)."""
     name = args.name
     lane = start_lane(args)
-    if args.ready:
-        try:
-            re.compile(args.ready)
-        except re.error as error:
-            raise ServiceError(f"--ready {args.ready!r} is not a valid regex: {error}") from None
-    cwd = Path(args.cwd).expanduser().resolve()
-    if not cwd.is_dir():
-        # Rex starts a window whose directory does not exist in your home directory, without an error.
-        raise ServiceError(f"--cwd {cwd} is not a directory")
+    # Rex starts a window whose directory does not exist in your home directory, without an error: checked first.
+    cwd = CORE.check_launch(args.ready, args.cwd)
     explicit = None if args.workspace == DEFAULT_SESSION_LABEL else args.workspace  # "services": the unpinned default
     token = secrets.token_hex(4)
     label = f"svc-{name}"
@@ -521,15 +532,8 @@ def mark_stopped(name: str, data: Record) -> None:
 
 
 def stop(names: list[str]) -> int:
-    failed = 0
-    for name in names:
-        try:
-            with operation(name):
-                failed |= stop_one(name)
-        except ServiceError as error:
-            print(error)
-            failed = 1
-    return failed
+    """Stop each service (core.ServiceCore.stop, which runs stop_one under each name's operation lock)."""
+    return CORE.stop(names)
 
 
 def stop_one(name: str) -> int:
@@ -595,20 +599,22 @@ def stop_one(name: str) -> int:
 
 
 def restart(name: str, workspace: str | None, given: dict[str, str] | None = None) -> int:
-    with operation(name):
-        data = read_record(name)
-        if data is None:
-            raise ServiceError(f"{name} was not started by {PROG}; start it with {PROG} start")
-        found = CORE.restart_target(name, workspace, data.get("session_id"), bool(data.get("workspace_override")))
-        target = found[0] if found else None
-        if (block_window(data.get("block_id")) or runner_alive(data)) and stop_one(name):
-            raise ServiceError(f"{name} did not stop, so it was not restarted")
-        # The caller's lane (start_lane), else the one a caller elsewhere forwarded, else the recorded one: a
-        # service a lane started keeps its guard when restarted.
-        args = argparse.Namespace(name=name, cwd=data["cwd"], ready=data.get("ready"),
-                                  timeout_s=data.get("timeout_s") or 60, respawn=data.get("respawn"),
-                                  workspace=target, command=data["command"], lane=given or data.get("lane"))
-        return launch(args)
+    """Restart a recorded service (core.ServiceCore.restart, which runs relaunch under its operation lock)."""
+    return CORE.restart(name, workspace, given)
+
+
+def relaunch(name: str, data: Record, workspace: str | None, given: dict | None) -> int:
+    """Restart the recorded service `data` (under its operation lock): stopped when it runs, launched again."""
+    found = CORE.restart_target(name, workspace, data.get("session_id"), bool(data.get("workspace_override")))
+    target = found[0] if found else None
+    if (block_window(data.get("block_id")) or runner_alive(data)) and stop_one(name):
+        raise ServiceError(f"{name} did not stop, so it was not restarted")
+    # The caller's lane (start_lane), else the one a caller elsewhere forwarded, else the recorded one: a
+    # service a lane started keeps its guard when restarted.
+    args = argparse.Namespace(name=name, cwd=data["cwd"], ready=data.get("ready"),
+                              timeout_s=data.get("timeout_s") or 60, respawn=data.get("respawn"),
+                              workspace=target, command=data["command"], lane=given or data.get("lane"))
+    return launch(args)
 
 
 def list_services() -> int:
@@ -936,40 +942,14 @@ def rex_host(label: str) -> dict[str, str]:
 
 
 def on_machine(label: str, argv: list[str]) -> int:
-    """Run this mux-service command on a Rex host's mux-service over SSH (see the module help)."""
-    host = rex_host(label)
-    remote = ["env", "MUX_BACKEND=rex", f"MUX_SERVICE_MACHINE={host['label']}", PROG,
-              *core.remote_args(argv, mux_shared.lane_caller())]
-    # No timeout: the remote command is the user's (a start's --ready wait, a stop's grace period), on an SSH
-    # connection of its own.
-    try:
-        return subprocess.run(mux_shared.ssh_argv(host["target"], remote, held=True)).returncode
-    except OSError as error:
-        raise ServiceError(f"ssh to {label} failed: {error}") from None
+    """Run this mux-service command on a Rex host's mux-service over SSH (core.ServiceCore.on_machine, see the
+    module help)."""
+    return CORE.on_machine(label, argv)
 
 
 def main(argv: list[str]) -> int:
-    top, args, _ = CORE.parse(argv)
-    CORE.check_names(top, getattr(args, "names", None) or ([args.name] if getattr(args, "name", None) else []))
-    if args.action in ("start", "run") and not args.command:
-        top.error("give the command after --")
-    if args.action == "start":
-        CORE.check_respawn(top, args)
-    try:
-        if getattr(args, "machine", None):
-            return on_machine(args.machine, argv)
-        if args.action == "start":
-            return start(args)
-        if args.action == "restart":
-            return restart(args.name, args.workspace, core.given_lane(args))
-        if args.action == "stop":
-            return stop(args.names)
-        if args.action == "run":
-            return Runner(args.name, args.token, args.command).run()
-        return list_services()
-    except ServiceError as error:
-        print(f"{PROG} {args.action}: {error}", file=sys.stderr)
-        return 1
+    """The command line (core.ServiceCore.main: the lifecycle; this module's Rex adapter does each step)."""
+    return CORE.main(argv)
 
 
 if __name__ == "__main__":

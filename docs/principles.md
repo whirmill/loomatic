@@ -364,13 +364,18 @@ is a default dependency).
   that create something (`lane start`, `mux-job run`, `mux-service start`, `mux-layout`) exit 2 naming
   `mux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
   backend, and the machine report notes the missing choice;
-- the capabilities are declared in that table only, not in code: exit 69 today marks a recorded parity gap
-  that is not implemented yet (`not_implemented` in `mux/lib/mux_shared.py`);
+- the capabilities are declared in that table and in code (`mux_shared.CAPABILITIES`, matching the table's Flag,
+  Rex and Herdr columns); `mux_shared.require_capability` is the exit-69 refusal of a command that needs one, used
+  so far by `mux-service closed` (pane-state-hook, absent on Rex); exit 69 from `not_implemented` in
+  `mux/lib/mux_shared.py` still marks a recorded parity gap that is not implemented yet;
 - known gaps between the backends are tracked as bugs in issue #141.
 
-**Enforced today.** The shared core above, and mirrored test suites that drive the same commands end to end
-against a fake Rex and a fake Herdr (for example `scripts/test_mux_rex_job.py` and its mirror
-`scripts/test_mux_herdr_job.py`).
+**Enforced today.** The shared core above (the service and layout lifecycles included: `mux_service.core`,
+`mux_layout_plan`, with thin backend adapters), the lane backend Protocol (`LaneBackend` in
+`mux/lib/mux_lane/backend.py`, checked by `scripts/check_lane_types.py`), and mirrored test suites that drive the
+same commands end to end against a fake Rex and a fake Herdr (for example `scripts/test_mux_rex_job.py` and its
+mirror `scripts/test_mux_herdr_job.py`). One parameterised conformance suite per tool over both fakes, on the
+seams of `mux_shared.SEAMS`, is issue #1's last step.
 
 ## 9. Machine-local and secret data stays on the machine
 

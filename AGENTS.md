@@ -29,7 +29,8 @@ A principle marked as a goal there is not fully true in the code yet: do not des
   moving a running lane.
 - Rex and Herdr are peers (goal, #141; no built-in default backend, #142): core orchestration
   changes land on both; a native extra goes in `docs/mux.md`'s capability table, and a command needing it on
-  the other backend is to exit 69 naming the gap (not yet in code), never a poor emulation.
+  the other backend exits 69 naming the gap (in code for `mux-service closed`; the capability flags are in
+  `mux_shared.py`), never a poor emulation.
 - One writer per worktree, Worktrunk only; no `&` backgrounding (use `mux-job`/`mux-service`); Engram is
   the one memory, native memories stay off.
 - Independent test authoring (goal, #28): a behavioral code change's tests come from a test-author lane of

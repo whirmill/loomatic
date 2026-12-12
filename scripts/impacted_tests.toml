@@ -66,6 +66,7 @@ roots = [
                 "scripts/test_pi_*.py"]
 "discord/" = ["scripts/test_discord_*.py", "scripts/test_skill_selection.py"]
 "docs/" = []
+"docs/mux.md" = ["scripts/test_mux_conformance_contracts.py"]
 "engram/" = ["scripts/test_engram_*.py", "scripts/test_pi_engram_memory.py", "scripts/test_claude_bootstrap.py"]
 "git/" = ["scripts/test_git_*.py", "scripts/test_agent_signing.py", "scripts/test_config_precedence.py",
           "scripts/test_gitignore_runtime.py"]
@@ -83,7 +84,7 @@ roots = [
 "pi/" = ["scripts/test_pi_*.py", "scripts/test_lane_authority.py", "scripts/test_lane_guard_fail_closed.py",
          "scripts/test_engram_*.py", "scripts/test_skill_selection.py"]
 "posting/" = ["scripts/test_posting_bootstrap.py"]
-"rex/" = ["scripts/test_rex_*.py", "scripts/test_lane_rex*.py", "scripts/test_mux_rex_*.py",
+"rex/" = ["scripts/test_rex_*.py", "scripts/test_lane_rex*.py", "scripts/test_mux_rex_*.py", "scripts/test_mux_conformance_*.py",
           "scripts/test_check_rex_runtime.py", "scripts/test_bootstrap_mux_backend.py", "scripts/test_machine_list.py"]
 "skills/" = ["scripts/test_skill_*.py", "scripts/test_*_bootstrap.py", "scripts/test_codex_*.py",
              "scripts/test_focused_checks.py", "scripts/test_browser_tooling.py", "scripts/test_pi_*.py",

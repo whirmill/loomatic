@@ -139,24 +139,83 @@ def realize(herdr: Herdr, tab: str, target: Node, current: Node) -> None:
         herdr.call("layout.set_split_ratio", tab_id=tab, path=path, ratio=ratio)
 
 
-def apply(herdr: Herdr, template: str, main: str) -> str:
-    snapshot = herdr.call("pane.layout", pane_id=main)["layout"]
-    tab = snapshot["tab_id"]
-    if snapshot["zoomed"]:
-        herdr.call("pane.zoom", pane_id=main, mode="off")
-    current = tree_from_export(herdr.call("layout.export", tab_id=tab)["layout"]["root"])
-    others = [pane for pane in leaves(current) if pane != main]
-    if template == "offload":
-        if not others:
-            return "nothing to offload"
+class HerdrLayout:
+    """The Herdr adapter of mux_layout_plan's commands (LayoutBackend): a tab is main's `pane.layout` snapshot and
+    its exported tree, read once per command step as before the core held them."""
+
+    scope = "workspace"
+
+    def __init__(self, herdr: Herdr) -> None:
+        self.herdr = herdr
+        self.source_tab: str | None = None
+
+    def fail(self, message: str) -> Exception:
+        return HerdrError(message)
+
+    def tab_of(self, main: str) -> dict[str, Any]:
+        """Main's snapshot (unzoomed) and its tab's tree: {"snapshot", "tab", "current"}."""
+        snapshot = self.herdr.call("pane.layout", pane_id=main)["layout"]
+        tab = snapshot["tab_id"]
+        if snapshot["zoomed"]:
+            self.herdr.call("pane.zoom", pane_id=main, mode="off")
+        current = tree_from_export(self.herdr.call("layout.export", tab_id=tab)["layout"]["root"])
+        return {"snapshot": snapshot, "tab": tab, "current": current}
+
+    def tab_leaves(self, tab: dict[str, Any]) -> list[str]:
+        return leaves(tab["current"])
+
+    def area(self, tab: dict[str, Any], main: str) -> Area:
+        return Area(tab["snapshot"]["area"]["width"], tab["snapshot"]["area"]["height"])
+
+    def arrange(self, tab: dict[str, Any], main: str, target: Node) -> None:
+        realize(self.herdr, tab["tab"], target, tab["current"])
+
+    def offload(self, tab: dict[str, Any], others: list[str]) -> None:
         names = {pane["pane_id"]: tab_label(pane)
-                 for pane in herdr.call("pane.list", workspace_id=snapshot["workspace_id"])["panes"]}
+                 for pane in self.herdr.call("pane.list", workspace_id=tab["snapshot"]["workspace_id"])["panes"]}
         for pane in others:
-            herdr.move(pane, {"type": "new_tab", "label": names.get(pane, FALLBACK_LABEL)})
-        return f"moved {len(others)} pane(s) to their own tabs"
-    area = Area(snapshot["area"]["width"], snapshot["area"]["height"])
-    realize(herdr, tab, plan(template, main, others, area), current)
-    return f"{template}: {len(others) + 1} pane(s)"
+            self.herdr.move(pane, {"type": "new_tab", "label": names.get(pane, FALLBACK_LABEL)})
+
+    def other_tabs(self, main: str) -> dict[str, str]:
+        # A move into another workspace renumbers the pane, so stay in this one.
+        return {str(tab["tab_id"]): str(tab.get("label") or "") for tab in other_tabs(self.herdr, main)}
+
+    def tab_panes(self, tab_id: str) -> list[str]:
+        return tab_panes(self.herdr, tab_id)
+
+    def bring(self, main: str, incoming: list[str]) -> None:
+        bring(self.herdr, main, incoming)
+
+    def gather_destination(self, source: str, target: str) -> str:
+        source_info = self.herdr.call("pane.layout", pane_id=source)["layout"]
+        source_tab = self.source_tab = source_info["tab_id"]
+        destination = target
+        panes = self.herdr.call("pane.list")["panes"]
+        if destination not in {pane["pane_id"] for pane in panes}:  # a full ID is checked below, with its reason
+            listed = self.herdr.call("tab.list", workspace_id=source_info["workspace_id"])["tabs"]
+            tabs = {tab["tab_id"] for tab in listed}
+            destination = mux_layout_plan.pick(self, "a pane of another tab of this workspace", destination,
+                                               {str(pane["pane_id"]): str(pane.get("label") or "") for pane in panes
+                                                if pane["tab_id"] in tabs and pane["tab_id"] != source_tab})
+        target_info = self.herdr.call("pane.layout", pane_id=destination)["layout"]
+        if target_info["tab_id"] == source_tab:
+            raise HerdrError(f"gather: {destination} is already in this tab")
+        # A move into another workspace renumbers the pane, so stay in this one.
+        if target_info["workspace_id"] != source_info["workspace_id"]:
+            raise HerdrError(f"gather: {destination} is in another workspace")
+        return destination
+
+    def source_panes(self, source: str) -> list[str]:
+        assert self.source_tab is not None  # gather_destination read it
+        return tab_panes(self.herdr, self.source_tab)
+
+    def focus(self, pane: str) -> None:
+        self.herdr.call("pane.focus", pane_id=pane)
+
+
+def apply(herdr: Herdr, template: str, main: str) -> str:
+    """A template around main, or offload (mux_layout_plan.apply)."""
+    return mux_layout_plan.apply(HerdrLayout(herdr), template, main)
 
 
 def load_presets() -> Any:
@@ -249,45 +308,16 @@ def other_tabs(herdr: Herdr, main: str) -> list[dict[str, Any]]:
             if tab["tab_id"] != info["tab_id"]]
 
 
-def target(kind: str, value: str, candidates: dict[str, str]) -> str:
-    """mux_layout_plan.resolve: a full ID, a unique ID suffix or a unique label."""
-    try:
-        return mux_layout_plan.resolve(kind, value, candidates)
-    except mux_layout_plan.TargetError as error:
-        raise HerdrError(str(error)) from None
-
-
 def collect(herdr: Herdr, main: str, tabs: list[str]) -> str:
-    """Move every pane of the given tabs (ID, unique ID suffix or unique label) beside main, main-left."""
-    # A move into another workspace renumbers the pane, so stay in this one.
-    known = {str(tab["tab_id"]): str(tab.get("label") or "") for tab in other_tabs(herdr, main)}
-    tabs = list(dict.fromkeys(target("another tab of this workspace", tab, known) for tab in tabs))
-    incoming = [pane for tab in tabs for pane in tab_panes(herdr, tab)]
-    bring(herdr, main, incoming)
-    return f"collected {len(incoming)} pane(s) from {len(tabs)} tab(s) beside {main}"
+    """Move every pane of the given tabs (ID, unique ID suffix or unique label) beside main, main-left
+    (mux_layout_plan.collect)."""
+    return mux_layout_plan.collect(HerdrLayout(herdr), main, tabs)
 
 
 def gather(herdr: Herdr, source: str, destination: str) -> str:
-    """Move every pane of source's tab beside destination (ID, unique ID suffix or unique label), main-left."""
-    source_info = herdr.call("pane.layout", pane_id=source)["layout"]
-    source_tab = source_info["tab_id"]
-    panes = herdr.call("pane.list")["panes"]
-    if destination not in {pane["pane_id"] for pane in panes}:  # a full ID is checked below, with its reason
-        tabs = {tab["tab_id"] for tab in herdr.call("tab.list", workspace_id=source_info["workspace_id"])["tabs"]}
-        destination = target("a pane of another tab of this workspace", destination,
-                             {str(pane["pane_id"]): str(pane.get("label") or "") for pane in panes
-                              if pane["tab_id"] in tabs and pane["tab_id"] != source_tab})
-    target_info = herdr.call("pane.layout", pane_id=destination)["layout"]
-    if target_info["tab_id"] == source_tab:
-        raise HerdrError(f"gather: {destination} is already in this tab")
-    # A move into another workspace renumbers the pane, so stay in this one.
-    if target_info["workspace_id"] != source_info["workspace_id"]:
-        raise HerdrError(f"gather: {destination} is in another workspace")
-    incoming = tab_panes(herdr, source_tab)
-    bring(herdr, destination, incoming)
-    # The emptied source tab is gone, so follow the panes to their new tab.
-    herdr.call("pane.focus", pane_id=destination)
-    return f"gathered {len(incoming)} pane(s) beside {destination}"
+    """Move every pane of source's tab beside destination (ID, unique ID suffix or unique label), main-left
+    (mux_layout_plan.gather)."""
+    return mux_layout_plan.gather(HerdrLayout(herdr), source, destination)
 
 
 def destinations(herdr: Herdr, source: str) -> list[tuple[str, str]]:
