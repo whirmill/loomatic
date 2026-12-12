@@ -29,6 +29,7 @@ PACKAGE_DEFAULTS = {
     "btop": dict.fromkeys(MANAGERS, "btop"),
     "tree": dict.fromkeys(MANAGERS, "tree"),
     "pv": dict.fromkeys(MANAGERS, "pv"),
+    "tmux": dict.fromkeys(MANAGERS, "tmux"),
 }
 
 # Opt-in tools: never a default, installed only on request (deps install --dependencies NAME).

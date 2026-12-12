@@ -357,22 +357,20 @@ class ChangedSinceTests(unittest.TestCase):
         self.assertIn("claude-code", installed)
         self.assertIn("worktrunk", installed)
 
-    def test_nothing_brings_tmux_any_more(self) -> None:
-        # The managed tmux profile and Ghostty are gone, and the GPU kits, tmux's last users, run their Pi jobs with
-        # mux-job (pi-gpu-common/gpu-job.ts): no component, default, alias or kit names tmux.
-        retired = {"tmux", "ghostty", "ghostty-font"}
-        self.assertFalse(retired & set(MANIFEST["components"]))
-        self.assertFalse(retired & set(MANIFEST["dependencies"]))
-        for section in ("components", "dependencies"):
-            for platform, names in MANIFEST["defaults"][section].items():
-                with self.subTest(section=section, platform=platform):
-                    self.assertFalse(retired & set(names))
-        for alias, names in MANIFEST["aliases"]["dependencies"].items():
-            with self.subTest(alias=alias):
-                self.assertFalse(retired & set(names))
+    def test_tmux_is_a_plain_tool_and_no_kit_needs_it(self) -> None:
+        # The managed tmux profile and Ghostty are gone, and the GPU kits run their Pi jobs with mux-job
+        # (pi-gpu-common/gpu-job.ts): tmux is back only as a default tool for the user's own sessions.
+        self.assertFalse({"tmux", "ghostty"} & set(MANIFEST["components"]))
+        self.assertNotIn("ghostty-font", MANIFEST["dependencies"])
+        self.assertNotIn("configs", MANIFEST["dependencies"]["tmux"])
+        for platform, names in MANIFEST["defaults"]["components"].items():
+            with self.subTest(platform=platform):
+                self.assertFalse({"tmux", "ghostty"} & set(names))
+        for platform, names in MANIFEST["defaults"]["dependencies"].items():
+            with self.subTest(platform=platform):
+                self.assertIn("tmux", names)
+                self.assertNotIn("ghostty-font", names)
         app = self.app()
-        self.mark("vast-llm")
-        self.assertNotIn("tmux", self.app().used_dependencies())
         for kit in ("colab-llm", "vast-llm", "azure-llm"):
             with self.subTest(kit=kit):
                 self.assertNotIn("tmux", app.component_dependencies([kit]))
@@ -383,12 +381,12 @@ class ChangedSinceTests(unittest.TestCase):
         record.parent.mkdir(parents=True)
         base = self.git("rev-parse", "HEAD")
         record.write_text(json.dumps({"format": 1, "commit": base, "components": ["ghostty", "tmux", "vast-llm", "zsh"],
-                                      "dependencies": ["btop", "ghostty-font", "tmux"]}))
+                                      "dependencies": ["btop", "ghostty-font", "glow"]}))
         app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
         with contextlib.redirect_stdout(io.StringIO()):
             app.write_install_record(components=["herdr"], dependencies=["git"], advance=False)
         written = json.loads(record.read_text())
-        # A partial install keeps every still-known opt-in (vast-llm) and dependency (btop); tmux is gone too.
+        # A partial install keeps every still-known opt-in (vast-llm) and dependency (btop); ghostty-font and glow are gone.
         self.assertEqual((written["commit"], written["components"], written["dependencies"]),
                          (base, ["herdr", "vast-llm", "zsh"], ["btop", "git"]))
 

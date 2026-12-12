@@ -4,9 +4,9 @@ linux = ["zsh", "rex", "mux", "nvim", "codex", "pi", "claude", "antigravity", "e
 default = ["zsh", "mux", "nvim", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git", "ssh"]
 
 [defaults.dependencies]
-darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "rex", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "tmux", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "tmux", "herdr", "rex", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "tmux", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [aliases.dependencies]
 # The agent toolbelt every harness component (pi, claude, codex) requires: pinned,
@@ -15,13 +15,13 @@ agent-shell = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "gla
 agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
 # The kubernetes-azure component's pinned toolchain (doctor --dependencies kubernetes-azure).
 kubernetes-azure = ["kubectl", "helm", "kubelogin", "k9s", "stern", "argocd", "azure-cli", "az-log-analytics"]
-base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr"]
+base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "tmux", "herdr"]
 nvim = ["curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd"]
 lsp = ["lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua"]
 # Opt-in language servers: deps install --dependencies lsp-extra (Neovim enables each only while its
 # executable is on PATH; Mason never downloads them).
 lsp-extra = ["lsp-rust", "lsp-go", "lsp-terraform", "lsp-sql", "lsp-tailwind"]
-full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "tmux", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [components.zsh]
 kind = "sync"
@@ -1900,6 +1900,33 @@ package = "pv"
 [dependencies.pv.installers.pacman]
 method = "package"
 package = "pv"
+
+[dependencies.tmux]
+group = "shell"
+description = "tmux, the terminal multiplexer, for your own sessions (Loomatic runs its jobs and lanes on Rex or Herdr; there is no managed tmux profile)."
+detect_commands = ["tmux"]
+skip_with_package_flag = true
+consequences = ["Installs tmux with the native package manager only when it is missing; an installed copy, of any version, is kept.", "Writes no configuration: ~/.tmux.conf and ~/.tmux/ stay yours."]
+
+[dependencies.tmux.installers.brew]
+method = "package"
+package = "tmux"
+
+[dependencies.tmux.installers.apt-get]
+method = "package"
+package = "tmux"
+
+[dependencies.tmux.installers.dnf]
+method = "package"
+package = "tmux"
+
+[dependencies.tmux.installers.yay]
+method = "package"
+package = "tmux"
+
+[dependencies.tmux.installers.pacman]
+method = "package"
+package = "tmux"
 
 [dependencies.lsp-markdown]
 group = "editor"

@@ -24,9 +24,8 @@ GPU; the start commands of section 4, however, are paid.
 - `uv`; the Colab CLI **0.7.5** needs Python >=3.12: the command below asks uv for
   an isolated Python 3.13 environment, without changing the system Python.
 - For the extension's jobs, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
-  ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
-  used: a tmux installed earlier (Homebrew, distribution package) stays, remove it yourself if nothing else
-  needs it.
+  ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. The kit does not
+  use tmux.
 - A Colab account with compute units or access to the chosen GPU, a connection and
   a browser for the manual login. Having bought units **does not prove** CLI or A100
   access.

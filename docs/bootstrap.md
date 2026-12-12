@@ -190,11 +190,10 @@ managed `~/.tmux.conf`, `~/Library/Application Support/com.mitchellh.ghostty/con
 it) moves into this
 run's backup directory; an edited one stays and the run logs it ("Preserving modified
 retired path ..."). Ghostty.app, an installed CaskaydiaCove font and the `tmux`
-binary are never uninstalled. `tmux` is no longer a dependency at all: the GPU kits
-(`colab-llm`, `vast-llm`, `azure-llm`), its last users, run their Pi jobs with `mux-job`
-([GPU kit jobs](pi-harness.md#gpu-kit-jobs)), and their former shared runner
-`~/.pi/agent/packages/pi-gpu-common/tmux-job.ts` is retired by fingerprint like the files above. A tmux
-installed earlier (Homebrew, distribution package) stays: remove it yourself if nothing else needs it.
+binary are never uninstalled. `tmux` itself is a plain default tool for your own sessions, with no managed
+configuration: Loomatic does not run anything on it. The GPU kits (`colab-llm`, `vast-llm`, `azure-llm`) run
+their Pi jobs with `mux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)), and their former shared runner
+`~/.pi/agent/packages/pi-gpu-common/tmux-job.ts` is retired by fingerprint like the files above.
 Each install writes the
 install record without the component and dependency names the manifest no longer
 has.
@@ -443,7 +442,7 @@ in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repos
 
 Default dependencies (`full` alias): the `base` toolchain (`git zsh curl
 neovim tree-sitter c-compiler make unzip tar ripgrep fd bat fzf jq timeout watch
-direnv nvm gh lazygit btop tree pv herdr`), the default language servers (`lsp` alias,
+direnv nvm gh lazygit btop tree pv tmux herdr`), the default language servers (`lsp` alias,
 [Language servers](#language-servers)), `gitleaks`, `yamllint`, `playwright-cli`, the `agent-shell` tools
 (`uv yq shellcheck shfmt actionlint ast-grep glab`) and `ruff`; Linux adds `rex`, the pinned Rex server and CLI
 binary, so a Linux machine can be a Rex host. Loomatic is a general development environment, so these serve
@@ -490,7 +489,7 @@ manager. Notable install paths:
   `~/.local/share/gitleaks/8.30.1`; the bootstrap installs only the CLI and adds no hook or CI job.
 - `yamllint` 1.38.0 (the YAML linter the implementation skill's focused checks run) is an exact
   uv tool like `ruff` (`--exclude-newer 2026-01-14T00:00:00Z`), linked from `~/.local/bin/yamllint`.
-- `tree` and `pv` come from the native package manager, installed only when missing.
+- `tree`, `pv` and `tmux` come from the native package manager, installed only when missing (tmux with no managed configuration).
 - The `nvim` alias guarantees Neovim `0.12+` and tree-sitter CLI `0.26.1+`; on
   Linux an older distro Neovim is shadowed by a checksum-verified `0.12.6` archive.
 - On Linux, as on macOS, Claude Code, Codex, agy, Worktrunk and `herdr` always

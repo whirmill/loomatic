@@ -25,8 +25,8 @@ others create nothing.
 - macOS or Linux with `python3` (3.11+), `ssh`, `scp`, `ssh-keygen`, `curl`, and the Azure CLI `az`
   (install it yourself: the component does not install it).
 - For the `/azure` jobs in Pi, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
-  ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
-  used: a tmux installed earlier stays, remove it yourself if nothing else needs it.
+  ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. The kit does not
+  use tmux.
 - Access to a **development** Azure subscription. You run `az login`; the kit does not
   read or print tokens and never changes the CLI's default subscription: every `az` call passes
   `--subscription` with the one pinned in the config and an explicit output format (`-o json`, `tsv`, or

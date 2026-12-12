@@ -21,8 +21,8 @@ guard at the deadline) ends the charges. Paid commands: `up` and `extend`; all t
 - macOS or Linux with `python3`, `ssh`, `scp`, `ssh-keygen`, `curl` and [uv](https://docs.astral.sh/uv/)
   (`uvx` runs the official CLI `vastai==1.8.3` in an isolated environment, without installing it).
 - For the `/vast` jobs in Pi, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
-  ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
-  used: a tmux installed earlier stays, remove it yourself if nothing else needs it.
+  ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. The kit does not
+  use tmux.
 - A Vast.ai account with credit. The API key goes, like the other providers' keys, in
   `~/.config/zsh/secrets.zsh`:
 
