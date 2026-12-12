@@ -38,10 +38,17 @@ FAKE_VASTAI = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE/vastai.log"
 case "$1 $2" in
   "search offers") cat "$FAKE/responses/offers.json" ;;
-  "create instance") cat "$FAKE/responses/create.json" ;;
+  "create instance")
+    if [ -n "${FAKE_CREATE_FAIL:-}" ]; then echo "${FAKE_CREATE_ERR:-Read timed out}" >&2; exit 1; fi
+    cat "$FAKE/responses/create.json" ;;
   "show instance") cat "$FAKE/responses/instance.json" ;;
-  "show instances") cat "$FAKE/responses/instances.json" ;;
-  "destroy instance") echo '{"success": true}' ;;
+  "show instances")
+    if [ -n "${FAKE_SHOW_INSTANCES_FAIL:-}" ]; then echo "API unreachable" >&2; exit 1; fi
+    if [ -n "${FAKE_SHOW_INSTANCES_RAW:-}" ]; then printf '%s\n' "$FAKE_SHOW_INSTANCES_RAW"; exit 0; fi
+    cat "$FAKE/responses/instances.json" ;;
+  "destroy instance")
+    if [ -n "${FAKE_DESTROY_FAIL:-}" ]; then echo "destroy API error" >&2; exit 1; fi
+    echo '{"success": true}' ;;
   "attach ssh"*) echo '{"success": true}' ;;
   "ssh-url "*) echo 'ssh://root@ssh9.vast.example:41234' ;;
   *) echo "unexpected vastai call: $*" >&2; exit 9 ;;
@@ -64,6 +71,8 @@ case "$*" in
       sed -n "$(( n < total ? n : total ))p" "$FAKE/responses/sv-status.txt"
     fi ;;
   *nvidia-smi*) cat "$FAKE/responses/snapshot.txt" 2>/dev/null || exit 255 ;;
+  *"-f"*"-L"*)
+    if [ -n "${FAKE_TUNNEL_STDERR:-}" ]; then echo "$FAKE_TUNNEL_STDERR" >&2; fi ;;
 esac
 exit 0
 """
@@ -736,12 +745,40 @@ class VastLlmTests(KitTestCase):
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("already recorded", again.stderr)
 
-    def test_guard_warning_when_instance_key_cannot_reach_api(self) -> None:
+    def test_up_fails_closed_when_instance_guard_cannot_authenticate(self) -> None:
+        """fable-b #7 & carbon-b F10: an unguarded paid Vast rental must not exit 0 or report ready."""
         self.init_key()
         self.env["FAKE_GUARD_RC"] = "1"
         result = self.run_kit("up", "glm-abl-8x4090", "4242", "--hours", "1", "--yes")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("guard: WARNING", result.stdout)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("ready:", result.stdout)
+        self.assertNotIn("setup.sh", self.log("ssh.log"))
+        self.assertIn("guard", (result.stdout + result.stderr).lower())
+        destroyed = "destroy instance 777" in self.log("vastai.log")
+        if not destroyed:
+            self.assertEqual(self.state().get("id"), "777",
+                             "an unguarded instance must either be destroyed or remain recorded for vast-llm down")
+
+    def test_failed_create_checks_instances_before_claiming_nothing_rented(self) -> None:
+        """fable-b #7: a failed vastai create instance must query show instances instead of assuming nothing rented."""
+        self.init_key()
+        with self.subTest("instance created despite create error"):
+            self.respond("instances.json", [{"id": 888, "label": "vast-llm-glm-abl-4xa100", "actual_status": "loading"}])
+            self.env["FAKE_CREATE_FAIL"] = "1"
+            result = self.run_kit("up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("show instances", self.log("vastai.log"))
+            self.assertNotIn("nothing rented", (result.stdout + result.stderr).lower())
+            self.assertIn("888", result.stdout + result.stderr)
+        with self.subTest("show instances also fails"):
+            for path in (self.fake / "vastai.log", self.home / ".local/state/vast-llm/instance"):
+                if path.exists():
+                    path.unlink()
+            self.env["FAKE_SHOW_INSTANCES_FAIL"] = "1"
+            result = self.run_kit("up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("show instances", self.log("vastai.log"))
+            self.assertNotIn("nothing rented", (result.stdout + result.stderr).lower())
 
     def test_guard_arming_failure_is_reported_not_silent(self) -> None:
         self.init_key()
@@ -858,6 +895,68 @@ class VastLlmTests(KitTestCase):
         unconfirmed = self.run_kit("down", stdin="777\n")
         self.assertNotEqual(unconfirmed.returncode, 0)
         self.assertNotIn("destroy instance", self.log("vastai.log"))
+
+    def test_down_keeps_state_and_fails_when_vast_api_cannot_verify(self) -> None:
+        """fable-b #1: failing or unparseable `vastai show instances` must never be treated as destroyed."""
+        self.init_key()
+        state_file = self.home / ".local/state/vast-llm/instance"
+        ssh_cfg = self.home / ".local/state/vast-llm/ssh/config"
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        cases = (
+            ("show instances exits non-zero", {"FAKE_SHOW_INSTANCES_FAIL": "1"}),
+            ("destroy and show instances fail", {"FAKE_DESTROY_FAIL": "1", "FAKE_SHOW_INSTANCES_FAIL": "1"}),
+            ("show instances returns non-JSON", {"FAKE_SHOW_INSTANCES_RAW": "<html>502 Bad Gateway</html>"}),
+            ("show instances returns non-list JSON", {"FAKE_SHOW_INSTANCES_RAW": '{"error": "unauthorized"}'}),
+        )
+        for label, extra_env in cases:
+            with self.subTest(label):
+                state_file.write_text("id=777\nprofile=glm-abl-4xa100\noffer=4242\ndph=5.5\ndeadline=9999999999\n")
+                ssh_cfg.write_text("Host vast-llm\n  HostName ssh9.vast.example\n")
+                old = {k: self.env.get(k) for k in extra_env}
+                self.env.update(extra_env)
+                try:
+                    res = self.run_kit("down", "--yes")
+                finally:
+                    for k, v in old.items():
+                        if v is None:
+                            self.env.pop(k, None)
+                        else:
+                            self.env[k] = v
+                self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertNotIn("destroyed:", res.stdout)
+                self.assertNotIn("is gone", res.stdout)
+                self.assertEqual(self.state().get("id"), "777")
+                self.assertTrue(ssh_cfg.exists(), "SSH config must be kept while destroy is unverified")
+
+    def test_tunnel_ssh_master_does_not_inherit_launcher_stdio(self) -> None:
+        """fable-b #3: flow.sh tunnel_up's persistent ssh -f master must not inherit the launcher's stdout/stderr."""
+        self.init_key()
+        state_file = self.home / ".local/state/vast-llm/instance"
+        ssh_cfg = self.home / ".local/state/vast-llm/ssh/config"
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_text("id=777\nprofile=glm-abl-4xa100\n")
+        ssh_cfg.write_text("Host vast-llm\n  HostName ssh9.vast.example\n")
+        self.env["FAKE_TUNNEL_STDERR"] = "channel 3: open failed: connect failed"
+        res = self.run_kit("tunnel")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("channel 3: open failed: connect failed", res.stdout + res.stderr)
+
+    def test_logs_rejects_non_numeric_line_count_without_calling_ssh(self) -> None:
+        """carbon-b F14: vast-llm logs must validate its line count instead of interpolating shell metacharacters."""
+        self.init_key()
+        state_file = self.home / ".local/state/vast-llm/instance"
+        ssh_cfg = self.home / ".local/state/vast-llm/ssh/config"
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_text("id=777\nprofile=glm-abl-4xa100\n")
+        ssh_cfg.write_text("Host vast-llm\n  HostName ssh9.vast.example\n")
+        for bad in ("40; touch /tmp/pwn", "$(id)", "abc", "-5", "10 20"):
+            with self.subTest(bad=bad):
+                res = self.run_kit("logs", bad)
+                self.assertNotEqual(res.returncode, 0, f"accepted invalid line count {bad!r}")
+                self.assertEqual(self.log("ssh.log"), "", f"ssh called for invalid line count {bad!r}")
+        ok = self.run_kit("logs", "25")
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("tail -n 25 /workspace/vast-llm/logs/server.log", self.log("ssh.log"))
 
 
 FAKE_SERVER = r"""#!/usr/bin/env python3

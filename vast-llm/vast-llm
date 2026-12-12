@@ -127,10 +127,59 @@ arm_guard() {
     || die "guard: arming failed on the instance: ${out:0:400}"
   if ssh_ "python3 -I $W/guard.py $ID --status" >/dev/null 2>&1; then
     say "guard: armed, destroys instance $ID at $(at "$(state_get deadline)") ($(hm "$(remaining)") from now)$(idle_label)"
-  else
-    say "guard: WARNING the instance cannot reach the Vast API with its own key; nothing on the instance will"
-    say "guard: destroy it at the deadline. End the session yourself: vast-llm down (status shows the time left)"
+    return 0
   fi
+  # Fail closed: an instance nothing destroys at the deadline would bill until someone notices.
+  say "guard: the instance cannot reach the Vast API with its own key: nothing would destroy it at the deadline;"
+  say "guard: destroying instance $ID now instead of running it unguarded"
+  destroy
+  die "guard: not armed, so instance $ID was destroyed before setup: rent another offer (vast-llm offers)"
+}
+
+listed() {  # listed ID: yes or no from a successful listing of your instances, unknown when the API cannot say
+  local list
+  list=$(trap - ERR; vastai show instances --raw 2>/dev/null) || { echo unknown; return 0; }
+  (trap - ERR; python3 -I -c 'import json, sys
+d = json.load(sys.stdin)
+if not isinstance(d, list): sys.exit(2)
+print("yes" if any(isinstance(r, dict) and str(r.get("id")) == sys.argv[1] for r in d) else "no")' "$1" <<<"$list" 2>/dev/null) \
+    || echo unknown
+}
+
+destroy() {  # destroy the recorded instance, then read back that it is gone: only a listing without it clears the record
+  local out rc=0 seen=unknown
+  tunnel_down
+  out=$(trap - ERR; vastai destroy instance "$ID" -y --raw 2>&1) || rc=$?
+  for _ in $(seq 1 12); do
+    seen=$(listed "$ID")
+    if [ "$seen" = no ]; then
+      rm -f "$STATE" "$SSHCFG" "$SSHDIR/known_hosts"
+      say "destroyed: instance $ID is gone from your instances (check Storage in the console for volumes)"
+      return 0
+    fi
+    sleep "$POLL"
+  done
+  [ "$seen" != yes ] || die "instance $ID still listed after destroy (response: ${out:0:200}): it may still bill, check the console"
+  die "could not verify that instance $ID is gone: the Vast API did not return your instances (destroy exit $rc: ${out:0:200}); the record is kept and it may still bill: vast-llm down again, or check the console"
+}
+
+create_failed() {  # create_failed OUTPUT: a failed create can still rent (a timeout after Vast accepted it): look first
+  local list ids
+  say "create failed${1:+: ${1:0:300}}; checking your instances before anything else"
+  list=$(trap - ERR; vastai show instances --raw 2>/dev/null) \
+    || die "create failed and your instances could not be listed: an instance may have been rented; check the console (vastai show instances) before retrying"
+  ids=$(trap - ERR; python3 -I -c 'import json, sys
+d = json.load(sys.stdin)
+if not isinstance(d, list): sys.exit(2)
+print(" ".join(str(r.get("id")) for r in d if isinstance(r, dict) and r.get("label") == sys.argv[1]))' "vast-llm-$PROFILE" <<<"$list" 2>/dev/null) \
+    || die "create failed and your instances could not be read: an instance may have been rented; check the console (vastai show instances) before retrying"
+  [ -n "$ids" ] || die "create failed; your instances list none labeled vast-llm-$PROFILE, so nothing was rented"
+  if [[ "$ids" =~ ^[0-9]+$ ]]; then
+    rm -f "$STATE"
+    state_set id "$ids"; state_set profile "$PROFILE"; state_set offer "$offer"; state_set dph "$dph"
+    die "create failed, but instance $ids (labeled vast-llm-$PROFILE) is listed and may bill with no guard: recorded; check it in the console, then vast-llm down"
+  fi
+  die "create failed, but instances labeled vast-llm-$PROFILE are listed and may bill with no guard: $ids; check the console and destroy what you did not mean to rent"
 }
 
 LOST_T=''
@@ -253,7 +302,7 @@ case "$cmd" in
     [ -n "$yes" ] || confirm "Type the offer ID to rent it:" "$offer"
     out=$(vastai create instance "$offer" --image "$IMAGE" --disk "$DISK_GB" --ssh --direct \
       --label "vast-llm-$PROFILE" --cancel-unavail --raw \
-      --onstart-cmd "[ -f $W/supervisord.conf ] && supervisord -c $W/supervisord.conf") || die "create failed (nothing rented): $out"
+      --onstart-cmd "[ -f $W/supervisord.conf ] && supervisord -c $W/supervisord.conf") || create_failed "$out"
     ID=$(json 'print(d.get("new_contract") or "") if d.get("success") else print("")' <<<"$out")
     [[ "$ID" =~ ^[0-9]+$ ]] || die 'create did not return an instance ID: check the console before retrying'
     rm -f "$STATE"
@@ -303,17 +352,7 @@ case "$cmd" in
   down)
     need_instance
     [ "${1:-}" = --yes ] || confirm "Type the instance ID to destroy it (weights and disk included):" "$ID"
-    tunnel_down
-    out=$(vastai destroy instance "$ID" -y --raw 2>&1) || true
-    for _ in $(seq 1 12); do
-      if ! vastai show instances --raw 2>/dev/null | json "import sys; sys.exit(0 if any(r.get('id') == $ID for r in d) else 1)"; then
-        rm -f "$STATE" "$SSHCFG" "$SSHDIR/known_hosts"
-        say "destroyed: instance $ID is gone from your instances (check Storage in the console for volumes)"
-        exit 0
-      fi
-      sleep "$POLL"
-    done
-    die "instance $ID still listed after destroy (response: ${out:0:200}): it may still bill, check the console"
+    destroy
     ;;
   bench)
     need_instance
@@ -330,7 +369,9 @@ case "$cmd" in
     rm -f "$snap"
     exit "$rc"
     ;;
-  logs) need_instance; ssh_ "tail -n ${1:-40} $W/logs/server.log" ;;
+  logs)
+    [[ "${1:-40}" =~ ^[0-9]+$ ]] || die 'usage: vast-llm logs [LINES]   (a whole number)'
+    need_instance; ssh_ "tail -n ${1:-40} $W/logs/server.log" ;;
   ssh) need_instance; if [ $# -gt 0 ]; then ssh_ "$@"; else ${VAST_LLM_SSH:-ssh} -F "$SSHCFG" vast-llm; fi ;;
   pi-sync) python3 -I "$DIR/lib/vast_profiles.py" pi-sync ;;
   help|-h|--help) sed -n '2,/^set -E/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;

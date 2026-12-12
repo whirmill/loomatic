@@ -7,22 +7,21 @@ explicit user decision.
 ## Root-only orchestration
 
 {{common/orchestration.md}}
-Native multi_agent and multi_agent_v2 are off: never fall back to spawn_agent,
-followup_task or forked delegation.
+multi_agent and multi_agent_v2 are off: no spawn_agent, followup_task or fork.
 
 {{common/worktrees.md}}
 Use `wt`, never Codex Desktop worktrees.
 
 {{common/work.md}}
 Plan mode is read-only; native Goals only on request. review_model does not
-prove the effective effort: check the client. Claim no cost or latency savings
-without paired quality and retry evidence.
+prove the effective effort: check the client. Claim no cost/latency win without
+quality/retry evidence.
 
 {{common/tools.md}}
 
 {{common/processes.md}}
-as is: it detaches and wakes the thread with `codex queue` (embedded
-Codex: `mux-job wait --foreground`; its lane waits only notify).
+as is: it wakes the thread with `codex queue` (embedded: `mux-job
+wait --foreground`; lane waits only notify).
 
 {{common/forge.md}}
 
