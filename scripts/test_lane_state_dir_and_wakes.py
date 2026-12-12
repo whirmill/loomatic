@@ -22,8 +22,8 @@ Covers:
     `lane remote lanes --lane <lane>` as armed.
   - Laneguard notice hints say `lane watch <lanes>` / `lane wait <lane>`, never `herdr-lane`.
 - Repository guard: tracked files (`git ls-files`) contain no `herdr-lane|herdr_lane|HERDR_LANE_|state/herdr-lane`
-  outside the explicit allowlist (retired Pi package `herdr-lane-wait`, `config/retired-paths.json`,
-  `pi/retired-settings.toml`, and the PR 3 test files themselves). Heavy names are PR 2 and not checked here.
+  or `herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy` outside the explicit allowlist (retired Pi package
+  `herdr-lane-wait`, `config/retired-paths.json`, `pi/retired-settings.toml`, and the #74 cutover test files).
 """
 from __future__ import annotations
 
@@ -54,13 +54,16 @@ PI_LOOMATIC_CORE = REPO / "pi/.pi/agent/packages/loomatic-core/index.ts"
 
 # Retired Pi package name from #130 (design §1.6: frozen historical name) is excluded via (?!-wait),
 # and the Herdr laneguard plugin test name (`test_herdr_laneguard.py`, Class A kept) via (?!guard).
-# Heavy names (herdr-heavy, HERDR_HEAVY_, /tmp/herdr-heavy) belong to PR 2 and stay out of this PR 3 guard.
-LEGACY_LANE_RE = re.compile(r"herdr-lane(?!-wait)|herdr_lane(?!guard)|HERDR_LANE_|state/herdr-lane")
+LEGACY_LANE_RE = re.compile(
+    r"herdr-lane(?!-wait)|herdr_lane(?!guard)|HERDR_LANE_|state/herdr-lane"
+    r"|herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy"
+)
 REPO_GUARD_ALLOWLIST = frozenset({
     "config/retired-paths.json",
     "pi/retired-settings.toml",
     "scripts/test_lane_only_engine.py",
     "scripts/test_lane_state_dir_and_wakes.py",
+    "scripts/test_lane_heavy_only.py",
 })
 
 FAKE_LANEGUARD_HERDR = """#!/bin/sh
@@ -692,7 +695,7 @@ def test_laneguard_hints_name_lane_watch_and_wait() -> None:
 
 def test_no_legacy_herdr_lane_names_in_tracked_files() -> None:
     """Tracked files (`git ls-files`) contain no `herdr-lane|herdr_lane|HERDR_LANE_|state/herdr-lane`
-    outside the explicit allowlist (heavy names belong to PR 2 and are not checked here)."""
+    or `herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy` outside the explicit allowlist."""
     tracked = subprocess.run(
         ["git", "-C", str(REPO), "ls-files", "-z"],
         check=True, capture_output=True,
@@ -717,7 +720,7 @@ def test_no_legacy_herdr_lane_names_in_tracked_files() -> None:
                 bad_lines.append(f"{rel}:{lineno}: {line.strip()[:120]}")
 
     assert not bad_paths and not bad_lines, (
-        f"legacy lane names remain in tracked files "
+        f"legacy lane/heavy names remain in tracked files "
         f"({len(bad_paths)} paths, {len(bad_lines)} lines):\n"
         + "\n".join(bad_paths[:20] + bad_lines[:30])
     )
