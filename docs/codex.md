@@ -168,6 +168,19 @@ a lane it returns at once without starting Python, and it never refuses
 anything. Lanes run it at once (`--dangerously-bypass-hook-trust`); a root
 Codex asks once to trust it.
 
+The same component adds a second PreToolUse group on `Bash`, the foreground
+advice (`~/.local/lib/mux/foreground_advice.py codex`, mux component; issue #75),
+warn-only and in every session: when a command starts Docker, another machine,
+an install, a test suite or a network fetch without a timeout (the categories of
+the [Claude Code hook](claude-code.md)), it adds `additionalContext` telling the
+session to run it as a `mux-job` (`mux-job run`, then `mux-job wait`, which
+wakes the thread through `codex queue`; `mux-job wait --foreground` polled with
+long `write_stdin` waits in an embedded session or a lane). It prints no
+decision and has no `onFailure`: an error, a missing script or an unusable
+interpreter print nothing, and a shell `case` on the candidate words skips
+Python for every other command. Heredoc bodies are data, not commands. A root
+Codex asks once to trust it after the sync that adds it.
+
 The rendered `config.toml` sets `notify` to the root notifier: at each turn end,
 after `mux notify on`, a root session's turn whose last message ends on a question goes
 to the machine-local ntfy server; in a lane or while off it returns without Python, and a
