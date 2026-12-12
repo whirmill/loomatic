@@ -103,12 +103,18 @@ credential moves between machines.
 | Target | Contents |
 |---|---|
 | `~/.gemini/GEMINI.md` | root contract rendered from `contracts/antigravity.md` (global rule, always on) |
-| `~/.gemini/config/skills/` | the shared method skills of `skills/selection.toml` (same set as Claude Code), `orchestration` and `engram-memory`; Rex's `rex` stub when Rex has set itself up in this home ([Rex](rex.md#agent-skill-and-hooks)) |
+| `~/.gemini/config/skills/` | the shared method skills of `skills/selection.toml` (same set as Claude Code) and `engram-memory`; Rex's `rex` stub when Rex has set itself up in this home ([Rex](rex.md#agent-skill-and-hooks)). `orchestration` comes from `~/.agents/skills` (orchestration component), which agy reads natively; an exact copy an earlier sync wrote here is retired by fingerprint (`config/retired-paths.json`), an edited one stays and is reported |
 | `~/.gemini/antigravity-cli/settings.json` | only the baseline's top-level leaves: `model`, `useG1Credits: false`, `enableTelemetry: false`, `showTips: false`, `showFeedbackSurvey: false`, `queuedMessages: "send-immediately"` ([steering](#steering-and-background-jobs)); every other key stays. A key removed from the baseline goes in `antigravity/retired-settings.toml` with every value it had there; sync removes it only while it still holds one of them |
 | `~/.gemini/config/hooks.json` | the named groups `loomatic-engram`, `loomatic-root-only`, `loomatic-lane-authority`, `loomatic-root-notify` ([root notifier](notify.md)) and `loomatic-lane-session` (PreInvocation: inside a lane, the lane session hook `mux/lib/lane_session.py` writes the lane's own conversation, `conversationId`, to `<state dir>/<lane>.session` (0600) for `lane suspend` on Rex, and answers `{}`; outside a lane it does nothing); the removed YOLO mode's `dotfiles-yolo` group and the five groups' former `dotfiles-*` names (a sync before the rename) are dropped, so no hook runs twice; Herdr's `herdr` group and any other group stay |
 
 Project rules come natively from each repository's `AGENTS.md` (and
-`.agents/rules/`, `.agents/skills/`). Permission mode (`toolPermission`,
+`.agents/rules/`, `.agents/skills/`). agy 1.5.28 also loads every skill in the
+global `~/.agents/skills`, and its `skills.json` excludes never filter skills
+inherited from the user's environment (its bundled `json_configs.md`), so
+Loomatic cannot keep one out for agy as it does for Pi and Codex: Railway's
+`use-railway`, which the Railway CLI syncs there
+([Pi project resources](../pi/project-resources/README.md#railway-use-railway)),
+loads in every agy session while it is there. Permission mode (`toolPermission`,
 `agentMode`) stays at the CLI default for interactive sessions (Auto where the
 account has it, else Default, which asks before edits and commands); lanes set
 their own for the session only ([lanes](#lanes)).
