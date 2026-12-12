@@ -1,7 +1,6 @@
 {
   "model": "Gemini 4 Hydrogen (Medium)",
   "useG1Credits": false,
-  "enableTelemetry": false,
   "showTips": false,
   "showFeedbackSurvey": false,
   "queuedMessages": "send-immediately",

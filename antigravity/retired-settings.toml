@@ -6,4 +6,9 @@
 #   [[keys]]
 #   path = ["someSetting"]   # key path from the top of settings.json
 #   values = [false]         # every value the baseline gave it
-keys = []
+
+# agy keeps telemetry as an account setting on Google's server (`Enable Telemetry` in /config), not in
+# settings.json: agy 1.5.28 rejects the key with `unknown setting "enableTelemetry"` (issue #67).
+[[keys]]
+path = ["enableTelemetry"]
+values = [false]
