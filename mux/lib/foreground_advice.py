@@ -160,13 +160,34 @@ def tokenize(text: str, nested: list[str]) -> list[tuple[str, str]]:
     word: list[str] = []
     in_word = False
     heredocs: list[tuple[str, bool]] = []
+    redirect_target = False  # the next word is a redirection's target, not an argument
     i = 0
 
     def flush() -> None:
-        nonlocal word, in_word
+        nonlocal word, in_word, redirect_target
         if in_word:
-            tokens.append(("word", "".join(word)))
+            if redirect_target:
+                redirect_target = False
+            else:
+                tokens.append(("word", "".join(word)))
         word, in_word = [], False
+
+    def redirect(length: int) -> None:
+        """A redirection operator of `length` characters at i: a fd number just before it (`2>`) is part of it, and
+        its target (`>&1`, `> file`, `&>log`) is no argument."""
+        nonlocal word, in_word, redirect_target, i
+        if in_word and word and "".join(word).isdigit():
+            word, in_word = [], False
+        flush()
+        i += length
+        if text.startswith("&", i) or (text.startswith("-", i) and text[i - 1:i] in "<>"):
+            i += 1
+            while i < len(text) and text[i].isdigit():  # >&1, <&0
+                i += 1
+            if i < len(text) and text[i] == "-":  # >&-
+                i += 1
+            return
+        redirect_target = True
 
     while i < len(text):
         char = text[i]
@@ -246,11 +267,11 @@ def tokenize(text: str, nested: list[str]) -> list[tuple[str, str]]:
             delimiter, i = _heredoc_delimiter(text, i + (3 if strip_tabs else 2))
             heredocs.append((delimiter, strip_tabs))
             continue
+        if text.startswith(("&>>", "&>"), i):
+            redirect(3 if text.startswith("&>>", i) else 2)
+            continue
         if char in "<>":
-            flush()
-            i += 1
-            while i < len(text) and text[i] in "<>&|-":
-                i += 1
+            redirect(2 if text.startswith((">>", "<>", ">|"), i) else 1)
             continue
         operator = next((op for op in OPERATORS if text.startswith(op, i)), None)
         if operator is not None:
