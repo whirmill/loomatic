@@ -2,7 +2,7 @@
 """check_herdr_runtime.py against a fake herdr and a fake Herdr socket: inside Herdr as before, outside Herdr (a Rex
 pane) through the server `herdr status server --json` finds running, or the CLI help only when none runs; it never
 starts or stops a server. Offline, in a temporary HOME: `herdr config check` on the managed config.toml, the
-installed Herdr helpers (mux_herdr, mux_job, herdr/lib) against the repository (stale fails), the shared mux/lib
+installed Herdr helpers (mux_herdr, mux_job, herdr_shared, herdr_events) against the repository (stale fails), the shared mux/lib
 modules (stale warns)."""
 from __future__ import annotations
 
@@ -108,9 +108,6 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.home = self.dir / "home"
         (self.home / ".config/herdr").mkdir(parents=True)
         shutil.copy(ROOT / "herdr/.config/herdr/config.toml", self.home / ".config/herdr/config.toml")
-        (self.home / ".local/lib/herdr").mkdir(parents=True)
-        for name in ("herdr_shared.py", "herdr_events.py"):
-            shutil.copy(ROOT / "herdr/lib" / name, self.home / ".local/lib/herdr" / name)
         (self.home / ".local/lib/mux").mkdir(parents=True)
         for entry in sorted((ROOT / "mux/lib").iterdir()):
             if entry.is_dir() and entry.name != "__pycache__":
@@ -219,7 +216,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.status(running=False)
         for target, stale in ((".local/lib/mux/mux_herdr/job.py", "mux/lib/mux_herdr in job.py"),
                               (".local/lib/mux/mux_job/core.py", "mux/lib/mux_job in core.py"),
-                              (".local/lib/herdr/herdr_events.py", "herdr/lib/herdr_events.py in herdr_events.py")):
+                              (".local/lib/mux/herdr_events.py", "mux/lib/herdr_events.py in herdr_events.py")):
             with self.subTest(target=target):
                 path = self.home / target
                 kept = path.read_bytes()

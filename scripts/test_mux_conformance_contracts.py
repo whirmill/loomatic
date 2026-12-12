@@ -31,9 +31,8 @@ sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
 MUX_LIB = ROOT / "mux/lib"
-HERDR_LIB = ROOT / "herdr/lib"
 SCRIPTS = ROOT / "scripts"
-for _entry in (MUX_LIB, HERDR_LIB, SCRIPTS):
+for _entry in (MUX_LIB, SCRIPTS):
     if str(_entry) not in sys.path:
         sys.path.insert(0, str(_entry))
 
