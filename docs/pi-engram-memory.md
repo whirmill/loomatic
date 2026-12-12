@@ -103,6 +103,11 @@ replacement removed are left out. With any, a `hint` says to extend or retire th
 note is already saved) and reads the store's metadata only (issue #69): memory stays compact when it is
 written, not by a later cleanup.
 
+`delete REF --if-hash H --confirm` permanently removes one note of either scope, only at the user's explicit
+request (issue #79): it checks the ref is active and the hash is that of a fresh read, refuses otherwise and
+deletes nothing, then hard-deletes through the pinned core, so the deletion travels to the other machines as a
+replacement's does. Superseding a note stays a replacement (`save --replace-ref`).
+
 Personal memory (store `personal`, project `pi-personal`) syncs through the same
 repository and the same run, in its own folder `personal/.engram/`, so it never
 mixes with a project's chunks. Engram core 3.4.0's
