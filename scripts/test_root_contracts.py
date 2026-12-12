@@ -27,6 +27,10 @@ INVARIANTS = (
     "Questions go back to the coordinator", "never expect the user to watch another pane",
     "Declined or deferred is not approval", "`RESULT: BLOCKED <reason>`", "Close a lane once its result is accepted",
     "Answer the user in", "Coordinator-lane traffic is",
+    # independent test authoring (docs/principles.md, principle 13)
+    "Execute coherent work directly, except tests",
+    "kill-checked tests from a test-author lane of another vendor, never weakened by the implementer",
+    "the PR declares exemptions",
     # worktrees and other writers
     "never raw git branch/switch/worktree", "never auto-approve its hooks or aliases", "One writer per worktree and per external system or app, across machines",
     "preserve unrelated edits and others' work (never revert, overwrite or stash them)", "no `wt merge` cleanup",
@@ -77,10 +81,10 @@ pi = "example-provider/example-model / medium"
 antigravity = "(Example Plan\\nExample Quota), Example Model (Medium)"
 """
 BILINGUAL_SHA256 = {
-    "claude": "3c639c029cc2db11bb03e0eb2680b000ce990f0f78456702aa6955cf5732ac43",
-    "codex": "3f2492801e897baba4f7bc02c62ec812639dc68143e3ad2e0d4f12833eef11b7",
-    "pi": "ebedfa59e25680c314e6af947bb871a4815cf0e579a925f7bd8801e855d00387",
-    "antigravity": "a2efa736660f29c60eeef1f7d023bf3810ae1aeef1207c5899806f3889bc4a7c",
+    "claude": "3983f72bd44617acd4c68f185023281d802faed9b618427302a7b8495f1cb2cf",
+    "codex": "942f852df1ceaaeff154a60f70c5adac4616b51a64c9dd48c4b62b7a77ff8bca",
+    "pi": "5960e26ce39313bed168c5648150dd5bf14d61257310385327c3dd75de50d776",
+    "antigravity": "5d90ef082552ce2786bbf6efb11975849fbe6fdbee99bea5e4cf7a3dfcfd1853",
 }
 BILINGUAL_MARKERS = ("Answer the user in French", "Coordinator-lane traffic is English only",
                      "a lane's pane); translate for the user.", "quoted copy for French readers")
