@@ -39,6 +39,21 @@ if ! command -v bat >/dev/null 2>&1 && command -v batcat >/dev/null 2>&1; then
   alias bat='batcat'
 fi
 
+# Root agy sessions skip permission prompts like lanes (mux_lane ACCESS) and Claude roots (managed
+# defaultMode bypassPermissions): agy has no setting for it, only --dangerously-skip-permissions, which still
+# blocks agy's system command denylist. Interactive shells only; never inside a lane (it passes its own flags);
+# LOOMATIC_AGY_PROMPTS=1 keeps the prompts; `command agy` bypasses this function.
+if [[ -o interactive ]]; then
+  agy() {
+    if [[ -n "${LOOMATIC_LANE:-}" || "${LOOMATIC_AGY_PROMPTS:-}" == 1 ]] \
+      || (( ${@[(Ie)--dangerously-skip-permissions]} )); then
+      command agy "$@"
+    else
+      command agy --dangerously-skip-permissions "$@"
+    fi
+  }
+fi
+
 if ! command -v fd >/dev/null 2>&1 && command -v fdfind >/dev/null 2>&1; then
   alias fd='fdfind'
 fi
