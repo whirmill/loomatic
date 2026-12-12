@@ -37,6 +37,26 @@ _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycac
 spec.loader.exec_module(lane_authority)
 sys.dont_write_bytecode = _bytecode
 
+
+def _load_private_module(name: str, path: Path):
+    """Load `path` under a private module name without writing bytecode, registered in sys.modules during
+    exec_module so Python 3.14 dataclasses (under `from __future__ import annotations`) resolve their module,
+    then restored afterwards."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    previous = sys.modules.get(name)
+    sys.modules[name] = module
+    try:
+        with unittest.mock.patch.object(sys, "dont_write_bytecode", True):
+            spec.loader.exec_module(module)
+    finally:
+        if previous is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = previous
+    return module
+
 REAL_GIT = shutil.which("git")
 BASH = next((path for path in (shutil.which("bash"), "/bin/bash") if path), "/bin/bash")
 # The shells the fixtures run, where this machine has them (Arch Linux has no dash; macOS has no /bin/dash either
@@ -1364,11 +1384,7 @@ class ServiceAndDirenvTests(unittest.TestCase):
         self.assertEqual(json.loads((state / "svc.json").read_text())["exit"]["code"], 126)
 
     def test_service_lane_comes_from_the_caller_and_needs_a_usable_guard(self) -> None:
-        spec = importlib.util.spec_from_file_location("mux_shared_test", ROOT / "mux/lib/mux_shared.py")
-        shared = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        with unittest.mock.patch.object(sys, "dont_write_bytecode", True):
-            spec.loader.exec_module(shared)
+        shared = _load_private_module("mux_shared_test", ROOT / "mux/lib/mux_shared.py")
         lane_env = self.box.env()
         outside = self.box.env(lane=False, PATH=self.box.path(shims=False))
         self.assertEqual(shared.lane_caller(lane_env), "lane-x")
@@ -1558,12 +1574,7 @@ class SecurityReviewPR68Tests(unittest.TestCase):
     window, serve, envrc = ServiceAndDirenvTests.window, ServiceAndDirenvTests.serve, ServiceAndDirenvTests.envrc
 
     def shared(self):
-        spec = importlib.util.spec_from_file_location("mux_shared_review", ROOT / "mux/lib/mux_shared.py")
-        module = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        with unittest.mock.patch.object(sys, "dont_write_bytecode", True):
-            spec.loader.exec_module(module)
-        return module
+        return _load_private_module("mux_shared_review", ROOT / "mux/lib/mux_shared.py")
 
     # ---------------------------------------------------------------- 1: service windows hold no capability
 
@@ -1599,11 +1610,7 @@ class SecurityReviewPR68Tests(unittest.TestCase):
                     self.assertEqual(json.loads(record.read_text())["allow"], [])
 
     def test_f1_forge_ready_and_finish_are_refused_in_a_service_window(self) -> None:
-        spec = importlib.util.spec_from_file_location("forge_lanes_review", FORGE_LANES)
-        lanes = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        with unittest.mock.patch.object(sys, "dont_write_bytecode", True):
-            spec.loader.exec_module(lanes)
+        lanes = _load_private_module("forge_lanes_review", FORGE_LANES)
         # lane-x's record grants both, and the caller claims both: still none in a service window.
         self.box.record(["forge-ready", "forge-finish"])
         window = self.window(["forge-ready", "forge-finish"])

@@ -45,12 +45,12 @@ LAUNCHERS = ("mux/bin/lane", "herdr/bin/herdr-lane")
 
 def clean_env(**extra: str) -> dict[str, str]:
     """The environment without the lane variables of the session running the test (its own lane, if any), the Pi
-    locations that would send a launcher to the real agent directory or memory home, nor anything that chooses a
-    multiplexer backend (the session's, MUX_BACKEND, a config home with the user's mux/config.toml)."""
+    locations that would send a launcher to the real agent directory or memory home, CI runner flags, nor anything
+    that chooses a multiplexer backend (the session's, MUX_BACKEND, a config home with the user's mux/config.toml)."""
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("LOOMATIC_LANE", "GIT_CONFIG_"))
            and key not in ("HERDR_PANE_ID", "HERDR_ENV", "REX_BLOCK", "REX_SESSION", "MUX_BACKEND", "XDG_CONFIG_HOME",
-                           "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME")}
+                           "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME", "CI", "GITHUB_ACTIONS")}
     for shims in {os.environ.get("LOOMATIC_LANE_SHIMS")} - {None, ""}:
         env["PATH"] = os.pathsep.join(entry for entry in env.get("PATH", "").split(os.pathsep)
                                       if os.path.realpath(entry) != os.path.realpath(shims))
@@ -636,9 +636,11 @@ class RecordTests(Base):
 
 class GateTests(Base):
     def test_clean_env_points_no_run_at_the_real_pi_locations(self) -> None:
-        # A launcher run here (pi-memory, agent-memory) would read the real agent directory or memory home.
+        # A launcher run here (pi-memory, agent-memory) would read the real agent directory or memory home, and
+        # ambient CI flags must not leak into local-mode gate tests.
         from unittest import mock
-        names = ("PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME", "LOOMATIC_LANE", "HERDR_PANE_ID", "REX_BLOCK")
+        names = ("PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME", "LOOMATIC_LANE", "HERDR_PANE_ID", "REX_BLOCK",
+                 "CI", "GITHUB_ACTIONS")
         with mock.patch.dict(os.environ, dict.fromkeys(names, str(self.base / "real"))):
             env = clean_env()
         self.assertEqual([name for name in names if name in env], [])
@@ -654,6 +656,22 @@ class GateTests(Base):
         lines = result.stdout.splitlines()
         self.assertEqual(len(lines), 1, result.stdout)
         self.assertTrue(lines[0].startswith("[check_lane_types] SKIP: basedpyright is not on PATH"), lines[0])
+
+    def test_the_lane_types_check_fails_in_ci_without_basedpyright(self) -> None:
+        # In CI (CI or GITHUB_ACTIONS set), missing basedpyright fails closed instead of skipping.
+        empty = self.base / "empty-bin"
+        empty.mkdir()
+        for ci_var in ("CI", "GITHUB_ACTIONS"):
+            with self.subTest(ci_var=ci_var):
+                result = subprocess.run([sys.executable, str(ROOT / "scripts/check_lane_types.py")],
+                                        capture_output=True, text=True,
+                                        env=clean_env(PATH=str(empty), **{ci_var: "true"}), timeout=60)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                lines = result.stderr.splitlines()
+                self.assertEqual(len(lines), 1, result.stderr)
+                self.assertTrue(lines[0].startswith("[check_lane_types] FAILED: basedpyright is not on PATH"),
+                                lines[0])
 
 
 # Hook commands exactly as a sync before the hooks' interpreter moved (commit 2a169b9) wrote them, frozen here as
