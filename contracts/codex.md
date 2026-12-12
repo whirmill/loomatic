@@ -21,6 +21,8 @@ without paired quality and retry evidence.
 {{common/tools.md}}
 
 {{common/processes.md}}
+as is: it detaches and wakes the thread with `codex queue` (embedded
+Codex: `mux-job wait --foreground`; its lane waits only notify).
 
 {{common/forge.md}}
 

@@ -13,7 +13,7 @@ python -m pytest tests/test_module.py::test_regression
 python -m pytest -k relevant_behavior
 ```
 
-Use the configured runner prefix when appropriate (for example `uv run pytest`
+Use the configured runner prefix when appropriate (for example `uv run --locked pytest`
 or `poetry run pytest`). Match the project's installed version and CI commands.
 
 A useful regression test observes the faulty behavior and the corrected result.

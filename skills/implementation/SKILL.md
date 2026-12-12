@@ -30,8 +30,9 @@ changed files (shell, YAML, TOML, workflows; `--help`) and lists passed, failed
 and not run. Add the project's own: Python's uv workflow (`uv run --locked ...`
 when uv.lock exists, no implicit dependency updates), the consumer's validation
 of a config, build and tests. A repeated structural edit: list the sites with `ast-grep run -p '<pattern>' -l <lang>
---files-with-matches`, preview with `-r '<fix>'`, apply with `-U`, then review
-the diff. Do not install extra scanners, dependencies or paid services just to
+--files-with-matches`, then without that flag (it cannot be combined with
+`-U`) preview with `-r '<fix>'` and apply with `-r '<fix>' -U`; review the
+diff. Do not install extra scanners, dependencies or paid services just to
 polish a patch.
 
 ## Output

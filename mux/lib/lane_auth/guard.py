@@ -451,6 +451,10 @@ class Guard(GitRules, ExecReadings):
             index += 2 if args[index] in ("-R", "--repo") else 1
         step = args[index] if index < len(args) else None
         if step in ("ready", "finish"):
+            rest = args[index + 1:]
+            head = rest[:rest.index("--")] if "--" in rest else rest
+            if "-h" in head or "--help" in head:
+                return None  # argparse prints the subcommand's help and runs nothing
             return Refusal(f"forge-{step}", f"forge-task {step}")
         return None
 

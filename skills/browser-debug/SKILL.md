@@ -25,15 +25,15 @@ Resolve the helper relative to this skill. Use a unique session name containing
 the task and lane:
 
 ```sh
-H=<skill-dir>/scripts/browser_session.py
-python3 $H --session <task>-smoke open <url>        # Chrome, ephemeral profile
-python3 $H --session <task>-smoke snapshot
-python3 $H --session <task>-smoke click <ref>
-python3 $H --session <task>-smoke fill <ref> <text>
-python3 $H --session <task>-smoke console
-python3 $H --session <task>-smoke requests
-python3 $H --session <task>-smoke screenshot
-python3 $H --session <task>-smoke close
+H='<skill-dir>/scripts/browser_session.py'
+python3 "$H" --session <task>-<lane>-smoke open <url>        # Chrome, ephemeral profile
+python3 "$H" --session <task>-<lane>-smoke snapshot
+python3 "$H" --session <task>-<lane>-smoke click <ref>
+python3 "$H" --session <task>-<lane>-smoke fill <ref> <text>
+python3 "$H" --session <task>-<lane>-smoke console
+python3 "$H" --session <task>-<lane>-smoke requests
+python3 "$H" --session <task>-<lane>-smoke screenshot
+python3 "$H" --session <task>-<lane>-smoke close
 ```
 
 The helper allows only owned-session commands, refuses attachment to existing

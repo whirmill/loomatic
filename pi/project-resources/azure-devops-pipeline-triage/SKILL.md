@@ -26,9 +26,11 @@ description: Diagnose failed Azure DevOps pipeline runs (dev.azure.com builds, a
    remote access need not block an authorized local fix supported by evidence;
    state what remains unverified.
 
-This is a project skill: children cannot load it. For a long log investigation
-give a read-only explorer the extracted logs, YAML paths and question; the parent
-keeps decisions about pipeline runs and target environments.
+This is a project skill: a delegated root does not get it unless its project
+installs it. For a long log investigation delegate only to a separate read-only
+Rex/Herdr root (orchestration skill) whose brief carries the extracted logs,
+YAML paths and question; you keep decisions about pipeline runs and target
+environments.
 
 ## Database restore checks (PostgreSQL)
 

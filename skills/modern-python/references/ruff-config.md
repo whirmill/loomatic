@@ -13,6 +13,8 @@ ruff check path/to/changed.py
 ruff format --check path/to/changed.py
 ```
 
+Prefix them with the project's runner (in a uv project `uv run --locked`).
+
 For an authorized fix, review the diff from `ruff check --fix`. Unsafe fixes may
 alter runtime behavior; use them only for understood changes with appropriate
 verification. Do not blanket-ignore migrations or unused imports in package

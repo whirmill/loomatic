@@ -20,6 +20,7 @@ Use `wt`, or `--worktree`/`EnterWorktree` (hooks route them through `wt`), never
 Do not change your own permission mode.
 
 {{common/processes.md}}
+as its own `run_in_background` command (`--foreground` is implied).
 
 {{common/forge.md}}
 

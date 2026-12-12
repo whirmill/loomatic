@@ -32,7 +32,7 @@ this reference. Missing optional tooling need not block an equivalent existing r
 | `uv add <pkg> --group dev` | Add to dependency group |
 | `uv add <pkg> --optional feature` | Add to optional dependency |
 | `uv remove <pkg>` | Remove dependency |
-| `uv lock` | Update lock file without installing |
+| `uv lock` | Update lock file without installing (only when the task changes dependencies) |
 
 ### Environment Management
 
@@ -41,65 +41,49 @@ environment workflows in projects that use another runner.
 
 | Command | Description |
 |---------|-------------|
-| `uv sync` | Install dependencies (creates venv if needed) |
-| `uv sync --all-groups` | Install all dependency groups |
-| `uv sync --group dev` | Install specific group |
-| `uv sync --locked` | Sync without changing the lock; fail if it is missing or stale |
+| `uv sync --locked` | Install dependencies (creates venv if needed) |
+| `uv sync --locked --all-groups` | Install all dependency groups |
+| `uv sync --locked --group dev` | Install specific group |
 | `uv sync --frozen` | Sync from the lock without checking its consistency with project metadata |
 
 ### Running Code
 
+In a project with `uv.lock`, run with `--locked` so a stale lock fails instead
+of being rewritten.
+
 | Command | Description |
 |---------|-------------|
-| `uv run <cmd>` | Run command in project venv |
-| `uv run python script.py` | Run Python script |
-| `uv run pytest` | Run pytest |
+| `uv run --locked <cmd>` | Run command in project venv |
+| `uv run --locked python script.py` | Run Python script |
+| `uv run --locked pytest` | Run pytest |
 | `uv run --with pkg cmd` | Run with temporary dependency |
+| `uvx ruff check .` | Run a tool once (`uv tool run`), without installing it |
 
-### Building & Publishing
+### Building and Publishing
 
 | Command | Description |
 |---------|-------------|
 | `uv build` | Build wheel and sdist |
 | `uv build --wheel` | Build wheel only |
 | `uv build --sdist` | Build sdist only |
-| `uv publish` | Publish to PyPI |
-| `uv publish --token $TOKEN` | Publish with API token |
 
-## Tool Commands
+Publishing (`uv publish`) is a release: it needs separate explicit authority.
+When authorized, use trusted publishing or the `UV_PUBLISH_TOKEN` environment
+variable, never a token on the command line.
 
-Run Python tools without installing globally:
-
-```bash
-# Run any tool
-uv tool run ruff check .
-uvx ruff check .  # shorthand
-
-# Install tool globally
-uv tool install ruff
-
-# List installed tools
-uv tool list
-
-# Upgrade tool
-uv tool upgrade ruff
-```
-
-## Python Version Management
+## Python Versions
 
 ```bash
-# Install Python version
-uv python install 3.12
-
-# List available versions
-uv python list
-
-# Pin project to Python version
+# Pin project to Python version (writes .python-version)
 uv python pin 3.12
 
 # Use specific version
-uv run --python 3.11 pytest
+uv run --locked --python 3.11 pytest
 ```
+
+Installing interpreters (`uv python install`) or tools (`uv tool install`),
+editing shell profiles and cleaning the cache change the user's machine:
+only on request.
 
 ## Script Commands (PEP 723)
 
@@ -123,8 +107,8 @@ uv init myapp
 cd myapp
 uv add fastapi uvicorn
 uv add --group dev ruff pytest
-uv sync --all-groups
-uv run uvicorn myapp:app
+uv sync --locked --all-groups
+uv run --locked uvicorn myapp:app
 ```
 
 ### New Library Package
@@ -132,10 +116,9 @@ uv run uvicorn myapp:app
 ```bash
 uv init --package mylib
 cd mylib
-uv add --group dev ruff pytest pytest-cov
-uv add --group docs sphinx
-uv sync --all-groups
-uv run pytest
+uv add --group dev ruff pytest
+uv sync --locked --all-groups
+uv run --locked pytest
 uv build
 ```
 
@@ -144,7 +127,7 @@ uv build
 ```bash
 cd existing-project
 uv add --group dev ruff
-uv run ruff check .
+uv run --locked ruff check .
 ```
 
 ### One-off Script Execution
@@ -165,33 +148,13 @@ uv run script_with_metadata.py
 | `UV_NO_CACHE` | Disable caching |
 | `UV_PYTHON` | Default Python version |
 | `UV_PROJECT` | Project directory path |
-| `UV_PROJECT_ENVIRONMENT` | Custom venv directory (e.g., `.venv-dev`) |
+| `UV_PROJECT_ENVIRONMENT` | Custom venv directory (e.g., `.venv-dev`, for a host venv beside a container's `.venv`) |
 | `UV_SYSTEM_PYTHON` | Use system Python |
 
-## Container/Host Development
+## Locking
 
-When developing on a host machine while also running in containers, you can use separate venvs to avoid rebuilding on each context switch:
-
-```bash
-# On host machine (add to shell profile or .envrc)
-export UV_PROJECT_ENVIRONMENT=.venv-dev
-
-# Now host uses .venv-dev, containers use default .venv
-uv sync  # creates .venv-dev on host
-```
-
-Add both to `.gitignore`:
-```
-.venv/
-.venv-dev/
-```
-
-This avoids rebuilding the venv when switching between host and container (different OS, Python versions, or native dependencies).
-
-## Performance Tips
-
-- uv caches aggressively; first install may be slower
 - Use `uv sync --locked` in CI to reject stale locks. Use `--frozen` only when
   deliberately skipping that check, such as a staged container build. See
   [locking and syncing](https://docs.astral.sh/uv/concepts/projects/sync/).
-- Use `uv cache clean` if cache grows too large
+- `uv lock` and `uv add`/`uv remove` change the lock: only when the task
+  changes dependencies.

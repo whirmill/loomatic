@@ -20,6 +20,7 @@ Use `wt` for every worktree.
 Do not change your own permission mode.
 
 {{common/processes.md}}
+with `--foreground` in an async run_command.
 
 {{common/forge.md}}
 

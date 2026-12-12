@@ -180,7 +180,7 @@ audit = ["pip-audit"]
 docs = ["sphinx", "myst-parser"]
 ```
 
-Install with: `uv sync --group dev --group test`
+Install with: `uv sync --locked --group dev --group test`
 
 ### [tool.uv]
 

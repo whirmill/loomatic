@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Security review, threat modeling, auth/session and secrets handling review, insecure defaults and hardening of authorized code, with source-backed preconditions, impact and coverage limits. Read-only.
+description: Security review and threat modeling: auth/session and secrets handling, insecure defaults; source-backed preconditions, impact, coverage limits and fix advice. Read-only.
 ---
 
 # Security audit
