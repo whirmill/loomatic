@@ -44,6 +44,21 @@ def installed_marker(name: str) -> str:
     return f"~/{STATE}/{name}.installed"
 
 
+PINNED_COMPONENTS = "pinned_components"  # install record key: the machine's pinned selection (--pin-selection)
+
+
+def pinned_components(record: dict[str, Any]) -> list[str] | None:
+    """The component selection an install record pins (`install --components LIST --pin-selection`), or None when
+    the machine follows the platform defaults. Present but not a list of names: [""], which no manifest has, so a
+    caller validating the names refuses it."""
+    pinned = record.get(PINNED_COMPONENTS) if isinstance(record, dict) else None
+    if pinned is None:
+        return None
+    if not isinstance(pinned, list) or not all(isinstance(item, str) and item for item in pinned):
+        return [""]
+    return list(pinned)
+
+
 def recorded_components(manifest: dict[str, Any], record: dict[str, Any]) -> set[str]:
     """The components an install record shows installed: those it names (a renamed component also by a former
     name, renamed_from) and those whose adopts_dependencies it lists every one of (a component that now carries

@@ -35,11 +35,13 @@ from bootstrap_app.core import (  # re-exported: tests and tools import them fro
     INSTALL_RECORD,
     INSTALLER_CORE,
     CustomKind,
+    dedupe,
     load_manifest,
     parse_version,
     split_selector,
     version_at_least,
 )
+from bootstrap_manifest import pinned_components
 from bootstrap_backups import BACKUP_ROOT, KEEP_RUNS, prune_backups, run_backup_dir  # re-exported
 from bootstrap_journal import (  # re-exported
     BootstrapError,
@@ -84,6 +86,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     install.add_argument("--overlay-machine", metavar="LABEL",
                          help="Also apply the overlay's [machines.LABEL.files] and [machines.LABEL.selection] "
                               "sections (remembered with the overlay).")
+    pinning = install.add_mutually_exclusive_group()
+    pinning.add_argument("--pin-selection", action="store_true",
+                         help="Record the --components list as this machine's pinned selection in the install record: "
+                              "later installs without --components and --changed-since installed select it instead of "
+                              "the platform defaults (an overlay's selection still adds to it), and check_machines "
+                              "judges the machine against it. The run advances the record like a full install.")
+    pinning.add_argument("--unpin-selection", action="store_true",
+                         help="Forget the pinned selection: this install and later ones select the platform defaults.")
     install.add_argument("--mux-backend", choices=MUX_BACKENDS,
                          help="Write backend = rex|herdr to ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml: this "
                               "machine's multiplexer outside a Rex or Herdr session (inside one, the session "
@@ -240,6 +250,27 @@ def select_overlay(app: BootstrapApp, args: argparse.Namespace) -> None:
     app.overlay_record = {"path": str(plan.root), **({"machine": machine} if machine else {})}
 
 
+def select_pinning(app: BootstrapApp, args: argparse.Namespace, packages_raw: str | None) -> None:
+    """--pin-selection needs the --components list it pins; --unpin-selection forgets the recorded one (without
+    reading it, so a pin naming a removed component can still be dropped). Every refusal happens here, before
+    anything is written."""
+    if args.unpin_selection:
+        if args.deps_only:
+            raise BootstrapError("--unpin-selection selects components; --deps-only installs none")
+        if pinned_components(app.read_install_record()) is not None:
+            app.runner.log("Pinned selection: forgetting it; this install selects the platform defaults")
+        app.pinned_record = []
+        return
+    if not args.pin_selection:
+        return
+    if args.changed_since:
+        raise BootstrapError("--pin-selection installs the whole selection; --changed-since syncs only changes")
+    if args.deps_only:
+        raise BootstrapError("--pin-selection pins components; --deps-only installs none")
+    if not split_selector(packages_raw or ""):
+        raise BootstrapError("--pin-selection needs --components LIST (the selection it pins)")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
     repo_root = Path(__file__).resolve().parents[1]
@@ -319,6 +350,8 @@ def main(argv: list[str] | None = None) -> int:
     packages_raw = args.packages or knob_value("PACKAGES")
     dependencies_raw = args.dependencies or knob_value("DEPENDENCIES")
     only_dependencies: list[str] | None = None
+    select_pinning(app, args, packages_raw)
+    pinned = app.pinned_selection()  # fails closed on a recorded name the manifest does not have
     if args.changed_since:
         if args.packages:
             raise BootstrapError("--changed-since and --packages are exclusive")
@@ -344,7 +377,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         components = app.resolve_components(packages_raw)
         dependencies = app.resolve_dependencies(dependencies_raw)
-        if not split_selector(packages_raw or ""):
+        if pinned is not None and not split_selector(packages_raw or ""):
+            app.runner.log(f"Pinned selection: {', '.join(pinned)} (instead of the defaults; --unpin-selection "
+                           "returns to them)")
+            components = list(pinned)
+        elif not split_selector(packages_raw or ""):
             # A former default this home has stays selected (nvim, ssh), with no overlay change.
             if kept := [name for name in app.kept_former_defaults() if name not in components]:
                 app.runner.log(f"Former defaults this home has: also syncing {', '.join(kept)}")
@@ -369,6 +406,11 @@ def main(argv: list[str] | None = None) -> int:
         components, dependencies = tui.run()
         if tui.mux_backend and "mux" in components:
             mux_backend = tui.mux_backend
+    if args.pin_selection:
+        if not components:
+            raise BootstrapError("--pin-selection needs at least one component")
+        app.pinned_record = dedupe(components)
+        app.runner.log(f"Pinning the selection: {', '.join(app.pinned_record)}")
     if mux_backend:
         app.set_mux_backend(mux_backend)
 
@@ -388,13 +430,15 @@ def main(argv: list[str] | None = None) -> int:
     # whose REF is the recorded commit or older (a newer REF skips the commits between them), or a selection
     # covering the defaults and every opt-in component this home has (a plain install syncs the defaults only, so
     # on a home with opt-ins it keeps the commit: the next --changed-since installed still picks their changes).
-    if args.changed_since:
+    if args.pin_selection:
+        advance = True  # a pin starts the record afresh: this run installs the whole selection
+    elif args.changed_since:
         advance = app.changed_since_covers_record(base)
         if not advance:
             app.runner.log(f"--changed-since {args.changed_since} is not the recorded install commit or older: the "
                            "install record keeps its commit, so --changed-since installed still syncs what came before")
     else:
-        advance = set(app.default_components()) <= set(components)
+        advance = set(app.base_components()) <= set(components)
         if advance and (skipped := [name for name in app.installed_opt_in_components() if name not in components]):
             advance = False
             app.runner.log(f"Installed opt-in components this run does not sync: {', '.join(skipped)}; the install "
