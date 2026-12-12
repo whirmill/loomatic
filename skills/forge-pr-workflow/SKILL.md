@@ -68,11 +68,9 @@ bounded read of the paths you need), `gh run view --log-failed | tail -n 200`,
 `gh api` with `--jq`; `glab mr view/diff`, `glab ci get`, `glab ci trace | tail
 -n 200`. Bound every log and diff. Wait with one bounded watch, never
 watch plus polling: inside Rex or Herdr launch it via `mux-job run` (e.g.
-`mux-job run ci-pr-<n> -- timeout 1800 gh pr checks <n> --watch --fail-fast`)
-and wait with `job_wait` (Pi), `mux-job wait <name>` (Claude Code in
-`run_in_background`; Codex as is, which wakes the thread) or `mux-job wait <name>
---foreground` (agy in an async `run_command`, an embedded Codex); outside Rex/Herdr run
-`timeout 30m gh pr checks <n> --watch --fail-fast`.
+`mux-job run ci-pr-<n> -- timeout 30m gh pr checks <n> --watch --fail-fast`)
+and wait on it as your root contract's Processes paragraph says; outside
+Rex/Herdr run `timeout 30m gh pr checks <n> --watch --fail-fast`.
 Independent review: a fresh read-only delegated root (Rex or Herdr); post only when asked.
 An access error proves neither absence nor a plan limit; never bypass controls
 or buy anything.

@@ -1,7 +1,7 @@
 # Pi project resources
 
 Service-specific Pi skills used by only some projects. They are not synced into
-~/.pi/agent and not part of the child whitelist; install them per project.
+~/.pi/agent; install them per project.
 
 | Resource | Use |
 |---|---|
@@ -47,5 +47,5 @@ grep -qxF ".pi/skills/$name/" "$exclude" || echo ".pi/skills/$name/" >> "$exclud
 Then trust the project once in Pi (`/trust`): project skills load only after
 project trust. `git status` should not list the copied skill. Update a copy by
 repeating the `cp`; remove it with `rm -r .pi/skills/<name>` and the matching
-exclude line. Project skills are visible to the root only: the child whitelist
-rejects them, so use them from the root or give a child the needed evidence.
+exclude line. A delegated root in another worktree sees a project skill only if
+that worktree has its own copy; otherwise put the needed evidence in its brief.

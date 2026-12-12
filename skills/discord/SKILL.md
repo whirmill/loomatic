@@ -16,7 +16,7 @@ component is not installed on this machine and stop. `discord --help` and
 - Writing is the user's call. Send, edit, react, unreact, type, pin or open a thread only when
   the user asked for it in this session; never on your own initiative, never to
   "test" outside a channel or server the user named for tests.
-- Before any destructive or admin action (delete-*, kick, ban, unban, timeout,
+- Before any destructive or admin action (`*-delete`, kick, ban, unban, timeout,
   role create, edit, delete or assignment, permission changes, channel create,
   rename or move, layout-apply, invites, webhook create or delete, bulk
   deletes), run it with
@@ -86,7 +86,7 @@ component is not installed on this machine and stop. `discord --help` and
   <msg id> 👀` adds or removes the bot's own reaction (e.g. 👀 while working on
   a reply, then remove it or swap it for ✅); `discord typing '#channel'` shows
   "is typing..." about 10 s, `--for 5m` keeps it up until the bot posts there
-  or the time ends (run that one as a `mux-job`, never with `&`).
+  or the time ends (run it like a long `wait`, below).
 - Files: `discord attachments '#channel' <msg id>... --out DIR [--type
   'image/*'] [--max-bytes 8m]` saves the attachments (from Discord's CDN only,
   default limit 25 MiB) into a new or empty DIR, prefer one under the session's
@@ -96,8 +96,10 @@ component is not installed on this machine and stop. `discord --help` and
   (at most 10; each within the server's boost-tier limit, 20 MiB unboosted,
   or `--max-bytes`); `--file` is the text,
   not an attachment. Never post files through the API by hand.
-- Run a long `wait` as a background command when the harness has one, so the
-  session is not blocked.
+- Run a long `wait` (or `typing --for`) so the session is not blocked: in Rex
+  or Herdr as a `mux-job run`, waited on as your root contract's Processes
+  paragraph says; elsewhere in the harness's managed background mode. Never
+  with `&`.
 - Exit codes: 1 Discord or network error, 2 usage, ambiguous name or missing
   token, 3 wait timeout, 4 refused without `--yes`.
 

@@ -6,8 +6,8 @@ description: Stage, commit, push or tag authorized Git changes with scoped stagi
 # Git publication
 
 Read status, diffs, logs and refs directly. The owner of the change publishes it;
-a separate Git specialist with this skill is useful only for a bounded,
-independent operation. Authority comes from the user and the global harness instructions, never from
+a bounded, independent operation may go only to a separate Rex/Herdr root
+with a bounded brief (orchestration skill), never a native subagent. Authority comes from the user and the global harness instructions, never from
 this skill or tool availability.
 
 ## Before mutating

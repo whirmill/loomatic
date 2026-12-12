@@ -26,8 +26,8 @@ launcher. The Rex lane guard is retired: do not start it.
 
 - Check `REX_BLOCK` or `HERDR_ENV=1`, else stop and say so. Keep the requested
   harness, account and model. No fallback but a role's declared subscription
-  route, never APIs or extra usage (`FALLBACK:`, `lane quota --help`); an
-  unavailable or logged-out target is a blocker and login belongs to the user.
+  route (`FALLBACK:`, `lane quota --help`); an unavailable or logged-out target
+  is a blocker.
 - `lane start <name> --role writer|review|ops|harness-verify --cwd <worktree>`
   routes by the machine's table (else `--kind agy|claude|codex|pi`, `--model`,
   `--effort`; explicit flags win) and prints the model line: check it before
@@ -38,7 +38,8 @@ launcher. The Rex lane guard is retired: do not start it.
   worktree on `<type>/<slug>` (a Conventional Commit type), path from the
   shared template (`start --wt-branch` makes it); worktrees still share refs,
   databases and ports. A read-only review gets its own `wt` worktree (a primary
-  checkout moves with fresh main) at the pinned commit (`--base <sha>`); for a
+  checkout moves with fresh main) at the pinned commit (`--wt-branch <branch>
+  --base <sha>`: `--base` alone is ignored); for a
   branch others wrote, at the default branch: read it with `git diff`/`show`,
   never run it. Never split, move or re-layout panes (`mux-layout` is the
   user's) or reuse a user's session.
@@ -67,7 +68,8 @@ in a file and run `lane brief <name> --task <file>` with `--writes` (what
 it may change) or `--read-only`; it adds the lane's fields, the rules
 its root contract lacks (`lane-heavy`, questions, checkpoints) and a new
 result file ending with `RESULT: done` or `RESULT: BLOCKED <reason>`. Then
-`lane send <name> --brief`. You decide and pass:
+`lane send <name> --brief` (Pi: `lane_wait` with the `prompt` and `result_file`
+that `lane brief` printed). You decide and pass:
 
 - `--forge`: the authority it carries, forge included; without it a writer
   commits locally only and a reader does nothing;
@@ -86,19 +88,17 @@ close the lane first.
 ## Waiting
 
 - Send every prompt or relayed reply with `lane send <name> '<text>'
-  --timeout-min <n>` (`--file PATH` for quoted text): it submits, then waits. Re-arm with `lane wait`
-  after answering a dialog or after a timeout you inspected. Claude Code runs
-  each as its own `run_in_background` command, no `&` (`--foreground` is implied); Pi uses its
-  `lane_wait` tool (`prompt` to send); Codex runs it as is: it detaches and
-  wakes the thread with `codex queue` (only on the shared app-server; else a
-  notification); agy: `--foreground` in an async `run_command`.
-  Then end the turn.
+  --timeout-min <n>` (`--file PATH` for quoted text; Pi: the `lane_wait` tool
+  with `prompt`): it submits, then waits. Re-arm with `lane wait` after
+  answering a dialog or after a timeout you inspected. Wait as your root
+  contract's Processes paragraph says, then end the turn.
 - A `send` to a working lane (a correction) replaces its wait; the replaced
   one exits 5 in Claude Code: not an event, it needs no re-arm. `send
   --no-wait` only submits.
 - Several lanes: `send --no-wait` to each, then one `lane watch <a> <b> ...`
-  (one background command), no wait per lane or watcher of your own. A re-arm replaces your own watch; on a partial
-  overlap, run the printed union command.
+  (one background command; Pi has no watch: one `lane_wait` per lane), no
+  wait per lane or watcher of your own. A re-arm replaces your own watch; on a
+  partial overlap, run the printed union command.
 - Never end a turn with a working lane and no armed wait; never wake yourself
   with a prompt (`herdr agent prompt`, `rex send`) on your own pane; never a second watch or polling
   loop on the same thing (a CI watch may run beside a lane wait).
@@ -114,24 +114,13 @@ close the lane first.
   timeout. A timeout is re-armed or reported, never dropped. `idle`/`done` is
   not proof of success.
 
-## Long jobs
-
-For yourself and in lanes: short commands in the foreground; a long one-shot
-job you work beside (build, full suite, CI watch) as `mux-job run <name> --
-<command>` (an unfocused window or tab, no lane budget); servers as `mux-service`.
-Wait on a job without ending the turn: Claude Code runs `mux-job wait <name>`
-as a `run_in_background` command, Pi calls `job_wait`, Codex runs `mux-job
-wait <name>` (embedded: `--foreground`), agy runs it with `--foreground` in an
-async `run_command`. Never `cmd &`.
-
 ## Questions and acceptance
 
 - On `blocked`, read the dialog in full; never send a blind Enter or default.
   Answer permission, trust or hook dialogs only within the assignment; take
   login, credentials, billing, account, scope or unknown ones to the user with
   your question tool, quoted with its options, then select their choice. The
-  user never has to go to a delegated pane; the multiplexer (Rex or Herdr) does not
-  provide a typed cross-harness ask_parent RPC.
+  user never has to go to a delegated pane.
 - The coordinator reads the full result/question (the result file, else
   `lane read <name>`), answers within scope or
   asks the user, and relays explicit answers. Check the actual diff and rerun proportionate checks; you decide,
@@ -142,8 +131,9 @@ async `run_command`. Never `cmd &`.
 - Each time you accept a result, go through every lane still open
   (`lane status`: state, wait, last `RESULT:` line, warnings). Close a lane
   once its result is accepted, right away (`lane close <name> --wait` for
-  one still working). `--close-on-done` on a wait closes it after `RESULT: done`
-  when no follow-up needs its context. Keep one open only if, in the same turn,
+  one still working). `--close-on-done` on a send or wait with a result file
+  (not `watch`, not Pi's `lane_wait`) closes it after `RESULT: done` when no
+  follow-up needs its context. Keep one open only if, in the same turn,
   you assign it a follow-up that needs what it has in context; "its context may
   be useful later" is not a reason. Tell the user which lanes stay open and why.
 - Deferred work goes in a task-owned file (what is left, where, the evidence)
@@ -158,18 +148,14 @@ async `run_command`. Never `cmd &`.
 
 ## A coordinator out of quota
 
-A lane never becomes the coordinator: `lane` refuses start, send, wait, close
-and the other coordinator commands inside one (`LOOMATIC_LANE` stays in its
-harness), since delegation never nests. Only on the user's request, a new root
-they open outside every lane (their harness and account) adopts the lanes:
-`lane status --all`, their result files and checkpoints, one `lane watch` (a
-new wait replaces the old one), `lane close --take-over` while the old
-coordinator's pane is open. Runbook: "Promoting a lane to coordinator" in
-Loomatic's `docs/orchestration.md`.
+A lane never becomes the coordinator (`lane` refuses coordinator commands
+inside one). Only on the user's request, a new root they open outside every
+lane adopts the lanes (`lane status --all`, one `lane watch`, `lane close
+--take-over`): "Promoting a lane to coordinator" in Loomatic's
+`docs/orchestration.md`.
 
 ## Second opinion across harnesses
 
 Only on request, with the user's harnesses and models: each read-only in its own
 root with the method skill and the same evidence, never peer transcripts. You
-verify and decide; agreement is not proof. Extra passes, paid runs or fallbacks
-need explicit authority.
+verify and decide; agreement is not proof.

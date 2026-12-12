@@ -1,6 +1,6 @@
 ---
 name: incident-triage
-description: Diagnose service incidents, failed deployments and CI/CD failures from runtime evidence, logs and code; establish recovery with observable checks.
+description: Diagnose service incidents, failed deployments and deploy pipelines from runtime evidence, logs and code; recommend recovery with observable checks. Not PR/MR CI.
 ---
 
 # Incident triage
@@ -19,7 +19,8 @@ Collect bounded read-only evidence with the tools the project actually uses and
 that are authenticated, for example:
 - Railway: the use-railway skill when the project enables it, otherwise read-only
   `railway status`/`railway logs` in the linked directory;
-- `gh run view <id> --log-failed | tail -n 200`, `gh run list` for GitHub Actions;
+- a failed deploy workflow on GitHub Actions: `gh run view <id> --log-failed |
+  tail -n 200` (PR/MR checks: forge-pr-workflow);
 - `docker logs`, `kubectl logs/describe` when those targets are in scope;
 - observability CLIs or project skills the repository documents (e.g. Sentry):
   service-specific tooling is project-scoped, not assumed.
