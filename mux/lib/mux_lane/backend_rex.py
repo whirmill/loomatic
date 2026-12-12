@@ -87,10 +87,13 @@ READY_S = TRUST_READY_MS / 1000  # readiness, like `herdr agent start --timeout 
 SUBMIT_BACKSTOP_S = 5.0
 # A state wait that hears nothing on the stream looks this often (a transition the stream never carried).
 LOOK_BACKSTOP_S = FILE_BACKSTOP_S
+# A state wait without an event stream (rex events unavailable) looks this often.
+NO_EVENTS_POLL_S = float(mux_shared.lane_env("REX_NO_EVENTS_POLL_S") or 1.0)
 # What the submission of a prompt showed (the send marker's `submitted`): the harness reported
 # work, stopped on a dialog or exited on it; or nothing showed within SUBMIT_S.
 SUBMITTED = tuple(Submitted)
-STREAM_READY_S = 3.0  # how long a new event stream waits for its first line
+# How long a new event stream waits for its first line.
+STREAM_READY_S = float(mux_shared.lane_env("REX_STREAM_READY_S") or 3.0)
 STREAM_REPROBE_S = 0.3  # ...before it connects a client again (the first may have come before the stream did)
 # Codex's own startup dialogs (before 0.174 they came before Codex reported any status): their headings.
 CODEX_DIALOGS = (
@@ -683,7 +686,7 @@ class RexBackend:
 
         One look after subscribing; then each root report on the stream is judged as it comes (no rex call),
         a change that is no report (a root removal, a process change, an exit, a close) looks again, and so
-        does LOOK_BACKSTOP_S of silence. Without the stream it looks every second."""
+        does LOOK_BACKSTOP_S of silence. Without the stream it looks every NO_EVENTS_POLL_S (1 s)."""
         settled = until is None
         until = until or SETTLED_UNTIL
         block, record = self.block_of(target)
@@ -716,7 +719,7 @@ class RexBackend:
                 if left <= 0:
                     return None, "timeout"
                 if stream is None:
-                    time.sleep(min(1.0, left))
+                    time.sleep(min(NO_EVENTS_POLL_S, left))
                     look = True
                     continue
                 try:

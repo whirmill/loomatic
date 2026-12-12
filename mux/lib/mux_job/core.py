@@ -34,7 +34,10 @@ import mux_shared
 
 PROG = "mux-job"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,27}")
-KNOBS = {"STOP_S": 10.0, "POLL_S": 1.0, "LOG_MAX_BYTES": 64.0 * 1024 * 1024, "CLOSE_DELAY_S": 0.5,
+# STOP_S: SIGTERM's grace before SIGKILL; KILL_S: how long `stop` then waits for the group to go; STOP_RECORD_S: how
+# long it waits after the close for the runner to record the end.
+KNOBS = {"STOP_S": 10.0, "KILL_S": 5.0, "STOP_RECORD_S": 3.0, "POLL_S": 1.0, "LOG_MAX_BYTES": 64.0 * 1024 * 1024,
+         "CLOSE_DELAY_S": 0.5,
          # prune: done jobs expire after PRUNE_DONE_H hours, failed/stopped/gone after PRUNE_FAILED_D days; past
          # PRUNE_MAX_JOBS records or PRUNE_MAX_BYTES of files the oldest finished go first, done before the others.
          "PRUNE_DONE_H": 24.0, "PRUNE_FAILED_D": 7.0, "PRUNE_MAX_JOBS": 100.0, "PRUNE_MAX_BYTES": 1024.0 ** 3}
@@ -1351,7 +1354,7 @@ class JobCore:
         for signum in (signal.SIGTERM, signal.SIGKILL):
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(pgid, signum)
-            deadline = time.monotonic() + (self.backend.knob("STOP_S") if signum == signal.SIGTERM else 5)
+            deadline = time.monotonic() + self.backend.knob("STOP_S" if signum == signal.SIGTERM else "KILL_S")
             while time.monotonic() < deadline:
                 if state_of(self.store.read_record(name) or {}) in FINAL and not group_alive(pgid):
                     return
@@ -1380,7 +1383,7 @@ class JobCore:
             if self.backend.handle(target):
                 self.backend.close(target)
             # A runner hung up by the close records the end itself: give it a moment, then read the record again.
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + self.backend.knob("STOP_RECORD_S")
             while time.monotonic() < deadline:
                 current = self.store.read_record(name) or {}
                 if state_of(current) in FINAL or not current.get("runner_pid"):

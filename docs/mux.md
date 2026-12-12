@@ -154,7 +154,9 @@ themselves, the neutral name first (`mux_shared.lane_env`), so the neutral one w
 mux-job wait` works on Rex, where the launcher maps no names. This covers the lane engine's tuning
 (`LANE_IDLE_GRACE_S`, `LANE_PRUNE_DAYS`, `LANE_AUTO_PRUNE`, `LANE_LOCK_TIMEOUT_S`...), the Rex backend's
 (`LANE_REX`, `LANE_REX_HOST_TIMEOUT_S`, `LANE_REX_PASTE_SETTLE_S`, `LANE_REX_QUIET_READY_S`,
-`LANE_REX_SUBMIT_S`, `LANE_REX_RUNNER`, `LANE_START_READY_S`), Herdr laneguard's `LANE_GUARD_SETTLE_S`
+`LANE_REX_SUBMIT_S`, `LANE_REX_STREAM_READY_S` (3: how long a new `rex events` stream may stay silent before
+the wait polls instead), `LANE_REX_NO_EVENTS_POLL_S` (1: that poll's interval), `LANE_REX_RUNNER`,
+`LANE_START_READY_S`), Herdr laneguard's `LANE_GUARD_SETTLE_S`
 (alias `HERDR_LANEGUARD_SETTLE_S`) and `LANE_ASYNC_OK`. `lane help` on Rex names them by their neutral names; `herdr-lane help`
 (also `lane help` on Herdr, which execs herdr-lane) by the Herdr ones, and either name works.
 
@@ -555,7 +557,9 @@ mux-job prune [--dry-run]
   `--lines` (default 80; 0 prints everything, the rotated part first). `stop` checks the record first
   (skipping Rex calls when the job is already finished, stopped or gone), marks a running job
   stopping, sends SIGTERM to its process group, then SIGKILL after `MUX_JOB_STOP_S` (10) to any
-  member still alive (even when the direct child already ended), and closes the window; the runner
+  member still alive (even when the direct child already ended), waits up to `MUX_JOB_KILL_S` (5) for the
+  group to go, and closes the window, then waits up to `MUX_JOB_STOP_RECORD_S` (3) for the runner to record
+  the end; the runner
   records the stop (a job stopped while still starting never runs, and `stop` records it with exit
   143). `clean` closes the windows of finished jobs and removes their files (`--keep-files`: only
   the windows); a running job is left alone. Inside a lane (`LOOMATIC_LANE`) a bare `clean` touches
