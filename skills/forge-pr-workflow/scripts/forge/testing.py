@@ -2,9 +2,10 @@
 merges. Only a repository whose policy has [tests] (policy = "required") is checked.
 
 What is checked: the record's shape (a Mode with its author, vendor pair and kill-check, or one closed
-Exemption with its proof fields); an exemption's claim against the PR's changed files (docs-only: every file
-is a doc path; test-only: every file is a test path; pure-refactor: no file is a test path); and that no
-non-merge commit of the PR changes both test paths and other files. The files come from the local git diff of
+Exemption with its proof fields); the PR's changed files against the record (a Mode: at least one file is a
+test path; docs-only: every file is a doc path; test-only: every file is a test path; pure-refactor: no file is a
+test path); and that no commit of the PR changes both test paths and other files (a merge commit: the files its
+own resolution changes, those differing from every parent). The files come from the local git diff of
 the PR head against its merge base with the PR's own base branch (never the API's capped file list). Who wrote
 which commit is not provable here (one git identity for every lane): that stays the coordinator's diff check.
 """
@@ -35,8 +36,9 @@ KNOWN_FIELDS = frozenset(("mode", "exemption", SAME_VENDOR, "note", *MODE_FIELDS
 HEADING = re.compile(r"^##[ \t]+test authoring[ \t]*$", re.I)
 FIELD = re.compile(r"^[ \t]*(?:[-*][ \t]+)?([A-Za-z][A-Za-z-]*):[ \t]*(.*?)[ \t]*$")
 PAIR = re.compile(rf"^({'|'.join(VENDORS)})[ \t]*->[ \t]*({'|'.join(VENDORS)})\b", re.I)
-# A value still to be filled in: empty, pending/TBD/TODO..., n/a, none, dashes, or holding a <placeholder>.
-PLACEHOLDER = re.compile(r"^(?:(?:pending|tbd|todo)\b.*|n/?a|none|-+|)\.?$|<[a-z][^<>]*>", re.I)
+# A value still to be filled in: empty, pending/TBD/TODO..., n/a, none, dashes (ASCII or Unicode), or holding
+# a <placeholder>; checked after unwrapping backticks and blanks.
+PLACEHOLDER = re.compile(r"^(?:(?:pending|tbd|todo)\b.*|n/?a|none|[-\u2010-\u2015\u2212]+|)\.?$|<[a-z][^<>]*>", re.I)
 FOLLOW_UP = re.compile(r"#\d+\b")
 SHOWN = 10  # files or commits a refusal lists
 
@@ -120,12 +122,17 @@ def record_fields(body: str) -> dict[str, str]:
             continue  # prose that happens to hold a colon
         if key in fields:
             raise Stop(f"the \"## Test authoring\" section names {found.group(1)}: twice")
-        fields[key] = found.group(2).strip().strip("`")
+        fields[key] = unwrap(found.group(2))
     return fields
 
 
+def unwrap(value: str) -> str:
+    """A field value without surrounding blanks and code backticks (`` ` ` `` is as empty as nothing)."""
+    return value.strip().strip("`").strip()
+
+
 def filled(fields: dict[str, str], key: str) -> bool:
-    value = fields.get(key, "")
+    value = unwrap(fields.get(key, ""))
     return bool(value) and not PLACEHOLDER.search(value)
 
 
@@ -194,10 +201,15 @@ def names(command: str, *args: str) -> list[str]:
     return [name for name in output.split("\0") if name]
 
 
-def check_files(policy: TestPolicy, exemption: str | None, changed: list[str]) -> None:
+def check_files(policy: TestPolicy, exemption: str | None, changed: list[str], mode: str | None = None) -> None:
+    """The changed files against the record: a Mode (independent or post-impl) changes at least one test path;
+    an exemption's file claim holds."""
     def refuse(what: str, files: list[str], fix: str) -> None:
         shown = "\n  ".join(files[:SHOWN]) + (f"\n  ... and {len(files) - SHOWN} more" if len(files) > SHOWN else "")
         raise Stop(f"Test authoring Exemption: {exemption}, but {what}:\n  {shown}\n{fix}")
+    if mode and not any(matches(path, policy.test_paths) for path in changed):
+        raise Stop(f"Test authoring Mode: {mode}, but none of the {len(changed)} changed files is a test_paths file "
+                   "(the test-author lane's tests): add them to the PR, or declare the exemption that holds")
     if exemption == "docs-only":
         other = [path for path in changed if not matches(path, policy.doc_paths)]
         if other:
@@ -216,10 +228,13 @@ def check_files(policy: TestPolicy, exemption: str | None, changed: list[str]) -
 
 
 def mixed_commits(policy: TestPolicy, base: str, head: str) -> list[str]:
-    """The PR's non-merge commits that change both test paths and other files."""
+    """The PR's commits that change both test paths and other files. A merge commit counts with the files its
+    own resolution changes (those differing from every parent, git's combined diff), not what it brings in."""
     mixed = []
-    for commit in git("rev-list", "--no-merges", f"{base}..{head}").split():
-        files = names("diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames", commit)
+    for line in git("rev-list", "--parents", f"{base}..{head}").splitlines():
+        commit, *parents = line.split()
+        combined = ("-c",) if len(parents) > 1 else ()
+        files = names("diff-tree", *combined, "--no-commit-id", "--name-only", "-r", "--no-renames", commit)
         tests = sum(matches(path, policy.test_paths) for path in files)
         if 0 < tests < len(files):
             mixed.append(f"{commit[:12]} {git('log', '-1', '--format=%s', commit)}")
@@ -235,7 +250,7 @@ def check_test_authoring(repo: Repo, pr: dict[str, Any]) -> str | None:
     kind, value = check_record(record_fields(pr.get("body") or ""))
     base, head = pr_range(repo, pr)
     changed = names("diff", "--name-only", "--no-renames", base, head)
-    check_files(policy, value if kind == "exemption" else None, changed)
+    check_files(policy, value if kind == "exemption" else None, changed, value if kind == "mode" else None)
     mixed = mixed_commits(policy, base, head)
     if mixed:
         shown = "\n  ".join(mixed[:SHOWN]) + (f"\n  ... and {len(mixed) - SHOWN} more" if len(mixed) > SHOWN else "")
