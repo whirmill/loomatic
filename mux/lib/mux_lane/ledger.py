@@ -15,7 +15,7 @@ awaits an acknowledgement); the coordinator acknowledges it with `result` (it re
 coordinator. `watch` and `wait` refuse to arm over an unacknowledged result (acks.refusal).
 
 <lane>.events is the append-only history: one JSON object per line, numbered (seq) under the state
-directory's lock. Written only by the herdr-lane process that tells the coordinator something (start,
+directory's lock. Written only by the lane process that tells the coordinator something (start,
 send, wait, watch, result, close), never by the lane's machine. It keeps RESULT: lines, capped
 checkpoint texts, digests, pids, panes and times: never a result body, brief or prompt.
 
@@ -90,7 +90,7 @@ def claims_dir() -> Path:
 
 
 def _flush_caller() -> str:
-    words = [ctx.TOOL or (Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "herdr-lane")]
+    words = [ctx.TOOL or (Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "lane")]
     if len(sys.argv) > 1 and re.fullmatch(r"[a-z][a-z-]{0,31}", sys.argv[1]):
         words.append(sys.argv[1])
     return " ".join(words)
@@ -127,8 +127,8 @@ def events_path(lane: str) -> Path:
 
 
 def coordinator_pane() -> str | None:
-    """The pane this herdr-lane runs for (the coordinator's, inherited by its waits): the launcher's own
-    multiplexer's pane variable first, else the other one's (a Rex coordinator running `herdr-lane`, or a Herdr
+    """The pane this lane process runs for (the coordinator's, inherited by its waits): the launcher's own
+    multiplexer's pane variable first, else the other one's (a Rex coordinator running `lane` on Herdr, or a Herdr
     coordinator running `lane` on Rex), as a lane's coordinator may sit on either multiplexer."""
     names = ("HERDR_PANE_ID", "REX_BLOCK") if ctx.LAUNCHER_BACKEND == "herdr" else ("REX_BLOCK", "HERDR_PANE_ID")
     return next((os.environ[name] for name in names if os.environ.get(name)), None)

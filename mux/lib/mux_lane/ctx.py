@@ -1,4 +1,4 @@
-"""Mutable state of one herdr-lane process."""
+"""Mutable state of one lane process."""
 from __future__ import annotations
 
 import json
@@ -41,13 +41,13 @@ def _names_this_process(marker: Path) -> bool:
 REPLACED_MARKERS: list[Path] = []
 # The lane's saved Herdr machine (`herdr machine`), from `start --machine` or the lane's record;
 # None is this machine. Herdr calls about the lane go through `herdr --machine`, checks that
-# must run where the lane runs go through `herdr-lane remote` there over SSH.
+# must run where the lane runs go through `lane remote` there over SSH.
 MACHINE: dict | None = None  # {"label": ..., "target": ssh target}
 REARM_EXTRA = ""  # the checkpoint options of this wait, repeated in every re-arm command it prints
 CHECKPOINTED = False  # this wait ended on a non-settling event (exit 4): a checkpoint or a job notice
 NOTICE = False  # ...the job notice (the Codex wake's title)
 # The once-per-send outcomes reported after the last wait (engine.ONCE), for its send marker;
-# None when unknown (a plain `herdr agent wait`, an older herdr-lane on the lane's machine).
+# None when unknown (a plain `herdr agent wait`, an answer that is an error).
 REPORTED: list[str] | None = None
 # What this wait or watch told the coordinator, staged until it has the outcome (ledger.stage/flush);
 # None: events are written at once.
@@ -69,9 +69,9 @@ WATCH_LINES: dict[str, str] = {}
 # The multiplexer of the lane being worked on (backend.py): its start record's `backend`, set with the
 # machine route (state.set_machine); None means the launcher's, LAUNCHER_BACKEND.
 BACKEND: str | None = None
-# The multiplexer the launcher stands for, for new lanes and calls that name no recorded lane: herdr-lane's own
-# identity (Herdr), or the backend the `lane` launcher chose (mux_dispatch). None: `lane` with no backend chosen
+# The multiplexer the launcher stands for, for new lanes and calls that name no recorded lane: the backend the
+# `lane` launcher chose (mux_dispatch), or `lane remote --backend` on a lane's machine. None: no backend chosen
 # (there is no built-in one, issue #142): only commands keyed by a lane record run, on that record's backend;
 # anything else exits 2 naming `mux backend set` (backend.no_choice).
-LAUNCHER_BACKEND: str | None = "herdr"
-TOOL = "herdr-lane"  # the command name in hints (`lane` when the neutral launcher runs on Rex)
+LAUNCHER_BACKEND: str | None = None
+TOOL = "lane"  # the command name in hints

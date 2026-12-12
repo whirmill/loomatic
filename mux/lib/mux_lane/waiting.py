@@ -106,7 +106,7 @@ def file_wait(lane: str, path: Path | None, marker: dict, timeout: int,
 
     Without a file, until the lane settles (idle, done or blocked). Either way a checkpoint
     newer than the marker's baseline ends it ("checkpoint", its details).
-    A lane on another machine runs this there (`herdr-lane remote watch`); `alive` then tells
+    A lane on another machine runs this there (`lane remote watch`); `alive` then tells
     whether the coordinator's SSH session is still open.
     """
     ctx.REPORTED = None
@@ -114,7 +114,7 @@ def file_wait(lane: str, path: Path | None, marker: dict, timeout: int,
         answer = remote("watch", "--lane", lane, *(["--file", str(path)] if path else []),
                         "--marker", json.dumps(marker), "--timeout-ms", str(timeout),
                         timeout=timeout / 1000 + REMOTE_WATCH_SLACK_S)
-        if isinstance(answer.get("reported"), list):  # an older herdr-lane there keeps no reported outcomes
+        if isinstance(answer.get("reported"), list):  # an answer that is an error carries none
             ctx.REPORTED = [str(kind) for kind in answer["reported"]]
         return answer.get("state"), answer.get("error") or (None if answer.get("state") else "no answer")
     deadline = time.monotonic() + timeout / 1000
@@ -238,7 +238,7 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
         marker["checkpoints"] = spec
     else:
         marker.pop("checkpoints", None)
-    marker["notice"] = True  # the job notice (a lane machine whose herdr-lane predates it ignores this)
+    marker["notice"] = True  # the job notice
     if until_file and not marker.get("delivered") and (seen := lane_result(until_file, marker))["line"]:
         return finished(lane, until_file, marker, note, close_on_done, snapshot=snapshot, seen=seen)
     error: Any  # the wait's detail (WaitAnswer), a string or an object by state

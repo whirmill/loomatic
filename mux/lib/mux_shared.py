@@ -32,10 +32,10 @@ from typing import NoReturn
 def replace_file(path: Path, data: str | bytes, *, fsync: bool = True) -> None:
     """Replace `path` with `data` atomically: a temporary file in the same directory, then `os.replace`.
 
-    A reader in another process (the lane authority guard, laneguard, forge-task, git-ff-default, herdr-lane
+    A reader in another process (the lane authority guard, laneguard, forge-task, git-ff-default, lane
     status, herdr-heavy status) sees the old content or the new, never part of one; a write that fails leaves
     the old content and no temporary file. The temporary name starts with "." and ends with ".tmp", so no
-    record glob (*.lane, *.mirror, *.json) matches it, and herdr-lane's prune_state removes one a killed
+    record glob (*.lane, *.mirror, *.json) matches it, and the lane engine's prune_state removes one a killed
     writer left. Ephemeral runtime records (such as /tmp slot files in mux_heavy) pass `fsync=False` to
     keep atomic replacement without paying for a disk flush.
     """
@@ -126,8 +126,8 @@ def ssh_argv(target: str, command: list[str], *, login: bool = True, held: bool 
     (~/.local/bin is not on a plain SSH command's PATH) and environment (~/.config/zsh/secrets.zsh).
 
     `login=False` skips the login shell (about 0.17 s per call on a Linux machine): only for a command
-    whose first word is an absolute path and which needs neither that PATH nor secrets.zsh (herdr-lane's
-    direct Herdr CLI calls, with the herdr path the machine reported). BatchMode: never a password or
+    whose first word is an absolute path and which needs neither that PATH nor secrets.zsh (the lane
+    engine's direct Herdr CLI calls, with the herdr path the machine reported). BatchMode: never a password or
     host-key prompt. ConnectTimeout 10 s; keepalives every 15 s, four missed ones (about a minute) end a
     dead link. SSH's own failure is exit 255. Every caller uses these options; timeouts on the whole call
     are the caller's. `held`: a stream that lasts as long as its wait, on a connection of its own;
@@ -171,7 +171,7 @@ def normalize_remote(url: str | None) -> str | None:
 
     The same as engram_memory.normalize_remote (pi/.pi/agent/packages/engram-memory/cli) and forge-task's
     (skills/forge-pr-workflow/scripts/forge/core.py), mirrored there because those are installed on their
-    own; scripts/test_herdr_lane.py keeps them equal.
+    own; scripts/test_lane_core.py keeps them equal.
     """
     if not url or url.startswith(("file:", "/", ".")):
         return None
@@ -204,17 +204,11 @@ def not_implemented(feature: str, target: str, issue: str | None = None, *,
 
 # Environment names ------------------------------------------------------------------------------------------
 
-# A lane setting is LANE_<X>, with HERDR_LANE_<X> as its permanent alias: the neutral name wins when both are set,
-# whichever launcher (lane, herdr-lane, mux-job, herdr-job) or backend runs. An empty value counts as unset.
-LANE_PREFIXES = ("LANE_", "HERDR_LANE_")
-# The bound of one multiplexer call: four names for one setting, the first set wins (neutral before alias, the
-# lane's own before the generic one).
-CALL_S_NAMES = ("LANE_CALL_S", "MUX_CALL_S", "HERDR_LANE_CALL_S", "HERDR_CALL_S")
-
-
-def lane_env_names(suffix: str) -> tuple[str, str]:
-    """(LANE_<suffix>, HERDR_LANE_<suffix>): the neutral name, then its alias."""
-    return (LANE_PREFIXES[0] + suffix, LANE_PREFIXES[1] + suffix)
+# A lane setting is LANE_<X>, one name whichever launcher (lane, mux-job, herdr-job) or backend runs; an empty
+# value counts as unset.
+LANE_PREFIX = "LANE_"
+# The bound of one multiplexer call: the first set wins (the lane's own before the generic one).
+CALL_S_NAMES = ("LANE_CALL_S", "MUX_CALL_S", "HERDR_CALL_S")
 
 
 def first_env(names: tuple[str, ...], default: str | None = None, env: Mapping[str, str] | None = None) -> str | None:
@@ -228,8 +222,8 @@ def first_env(names: tuple[str, ...], default: str | None = None, env: Mapping[s
 
 
 def lane_env(suffix: str, default: str | None = None, env: Mapping[str, str] | None = None) -> str | None:
-    """LANE_<suffix>, else HERDR_LANE_<suffix>, else `default`."""
-    return first_env(lane_env_names(suffix), default, env)
+    """LANE_<suffix>, else `default`."""
+    return first_env((LANE_PREFIX + suffix,), default, env)
 
 
 def lane_env_float(suffix: str, default: float) -> float:
@@ -299,14 +293,23 @@ def lane_caller(env: Mapping[str, str] | None = None) -> str | None:
     return None
 
 
+def lane_state_dir(env: Mapping[str, str] | None = None) -> Path:
+    """The lane engine's state directory, ${XDG_STATE_HOME:-~/.local/state}/lane: records, mirrors, markers and
+    lane directories. Every reader in the mux component uses this; the copies installed on their own
+    (git-ff-default, forge-task's lanes.py, laneguard's fallback, safe-run) mirror the same literal."""
+    source = os.environ if env is None else env
+    state_home = source.get("XDG_STATE_HOME") or Path(source.get("HOME") or Path.home()) / ".local/state"
+    return Path(state_home) / "lane"
+
+
 def lane_of_pane(env: Mapping[str, str]) -> str | None:
     """The lane whose record here (a local lane's start record, or the mirror of one started elsewhere, in
-    ${XDG_STATE_HOME:-~/.local/state}/herdr-lane) names the pane in env (HERDR_PANE_ID, REX_BLOCK); None for none.
+    lane_state_dir) names the pane in env (HERDR_PANE_ID, REX_BLOCK); None for none.
     No multiplexer call: a pane ID that names a lane's pane only ever marks its caller as that lane."""
     panes = {env.get("HERDR_PANE_ID"), env.get("REX_BLOCK")} - {None, ""}
     if not panes:
         return None
-    state = Path(env.get("XDG_STATE_HOME") or Path(env.get("HOME") or Path.home()) / ".local/state") / "herdr-lane"
+    state = lane_state_dir(env)
     try:
         paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))
     except OSError:
@@ -376,7 +379,7 @@ def service_lane(given: Mapping[str, object] | None = None, env: Mapping[str, st
 
 
 def call_s_env(env: Mapping[str, str] | None = None) -> str | None:
-    """The raw call bound: LANE_CALL_S, else MUX_CALL_S, else HERDR_LANE_CALL_S, else HERDR_CALL_S, else None."""
+    """The raw call bound: LANE_CALL_S, else MUX_CALL_S, else HERDR_CALL_S, else None."""
     return first_env(CALL_S_NAMES, None, env)
 
 
@@ -712,7 +715,7 @@ class Seam:
 SEAMS: dict[str, dict[str, Seam]] = {
     "lane": {
         "herdr": Seam("herdr", (), ("HERDR_PANE_ID", "HERDR_ENV")),
-        "rex": Seam("rex", ("LANE_REX", "HERDR_LANE_REX", "MUX_SERVICE_REX"), ("REX_BLOCK",)),
+        "rex": Seam("rex", ("LANE_REX", "MUX_SERVICE_REX"), ("REX_BLOCK",)),
     },
     "mux-job": {
         "herdr": Seam("herdr", ("MUX_JOB_HERDR", "HERDR_JOB_HERDR"), ("HERDR_PANE_ID", "HERDR_ENV"), ("mux-job", "herdr")),

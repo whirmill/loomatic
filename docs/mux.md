@@ -1,13 +1,14 @@
 # Multiplexer-neutral commands
 
-`lane`, `lane-heavy`, `mux-layout`, `mux-service` and `mux-job` are the neutral names of `herdr-lane`,
-`herdr-heavy`, `herdr-layout`, `herdr-service` and `herdr-job`. They choose a terminal multiplexer backend,
-Rex or Herdr, and run the tool there. Rex and Herdr are peers: inside a session that session decides, outside
-one the machine's [backend choice](#backend-choice). The `herdr-*` commands keep working unchanged.
+`lane`, `lane-heavy`, `mux-layout`, `mux-service` and `mux-job` choose a terminal multiplexer backend, Rex or
+Herdr, and run the tool there. `lane` (the lane engine) and `lane-heavy` run in-process on both backends and have
+no Herdr name; `mux-layout`, `mux-service` and `mux-job` run `herdr-layout`, `herdr-service` and `herdr-job` on
+Herdr. Rex and Herdr are peers: inside a session that session decides, outside one the machine's
+[backend choice](#backend-choice). The `herdr-*` commands keep working unchanged.
 
 | Neutral | Herdr backend | Rex backend |
 |---|---|---|
-| `lane` | `herdr-lane` | `mux_rex.lane`: [lane on Rex](#lane-on-rex) |
+| `lane` | the lane engine (`mux_lane`) in-process | the lane engine in-process too: [lane on Rex](#lane-on-rex) |
 | `lane-heavy` | `mux_heavy` in-process (`herdr-heavy` wraps it) | `mux_heavy` in-process too: its slots are shared by Herdr and Rex lanes |
 | `mux-layout` | `herdr-layout` | `mux_rex.layout`: both thin adapters (`HerdrLayout`, `RexLayout`) over `mux_layout_plan`, the planner and the commands' lifecycle |
 | `mux-service` | `herdr-service` | `mux_rex.service`: both thin adapters over `mux_service.core`, which holds the lifecycle |
@@ -145,7 +146,6 @@ onto the Herdr ones:
 | Neutral | Herdr |
 |---|---|
 | `LANE_HEAVY_*` | `HERDR_HEAVY_*` |
-| `LANE_*` | `HERDR_LANE_*` |
 | `MUX_SERVICE_*` | `HERDR_SERVICE_*` |
 | `MUX_JOB_*` | `HERDR_JOB_*` |
 | `MUX_CALL_S` | `HERDR_CALL_S` |
@@ -156,21 +156,19 @@ conflict on stderr. Herdr's own variables (`HERDR_ENV`, `HERDR_PANE_ID`, `HERDR_
 
 ### Lane settings
 
-A lane setting is `LANE_<X>`; `HERDR_LANE_<X>` is its permanent alias. The lane tools read both
-themselves, the neutral name first (`mux_shared.lane_env`), so the neutral one wins whichever launcher runs
-(`lane`, `herdr-lane` run directly, `mux-job` and `herdr-job`) and on either backend: `LANE_ASYNC_OK=1
-mux-job wait` works on Rex, where the launcher maps no names. This covers the lane engine's tuning
+A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read it themselves
+(`mux_shared.lane_env`), whichever launcher runs (`lane`, `mux-job` and `herdr-job`) and on either backend:
+`LANE_ASYNC_OK=1 mux-job wait` works on Rex, where the launcher maps no names. This covers the lane engine's tuning
 (`LANE_IDLE_GRACE_S`, `LANE_PRUNE_DAYS`, `LANE_AUTO_PRUNE`, `LANE_LOCK_TIMEOUT_S`...), the Rex backend's
 (`LANE_REX`, `LANE_REX_HOST_TIMEOUT_S`, `LANE_REX_PASTE_SETTLE_S`, `LANE_REX_QUIET_READY_S`,
 `LANE_REX_SUBMIT_S`, `LANE_REX_STREAM_READY_S` (3: how long a new `rex events` stream may stay silent before
 the wait polls instead), `LANE_REX_NO_EVENTS_POLL_S` (1: that poll's interval), `LANE_REX_RUNNER`,
-`LANE_START_READY_S`), Herdr laneguard's `LANE_GUARD_SETTLE_S`
-(alias `HERDR_LANEGUARD_SETTLE_S`) and `LANE_ASYNC_OK`. `lane help` on Rex names them by their neutral names; `herdr-lane help`
-(also `lane help` on Herdr, which execs herdr-lane) by the Herdr ones, and either name works.
+`LANE_START_READY_S`), Herdr laneguard's `LANE_GUARD_SETTLE_S` and `LANE_ASYNC_OK`. `lane help` names them by
+these names on either backend.
 
 The bound of one multiplexer call (default 60 s for the lane engine, 30 s for `mux handoff`) is one
-setting under four names, the first one set winning: `LANE_CALL_S`, `MUX_CALL_S`, then the aliases
-`HERDR_LANE_CALL_S` and `HERDR_CALL_S`: with `LANE_CALL_S=5`, a wedged `rex` or `herdr` call fails at 5 s.
+setting under three names, the first one set winning: `LANE_CALL_S`, `MUX_CALL_S`, then the alias
+`HERDR_CALL_S`: with `LANE_CALL_S=5`, a wedged `rex` or `herdr` call fails at 5 s.
 
 ## Rex backend
 
@@ -284,7 +282,7 @@ and `herdr-layout` place the panes.
 
 | Command | Opens |
 |---|---|
-| `mux-layout review [FILE]` | a new tab `review` (`review:<file name>` with a FILE): lazygit in the current Git worktree on the left, Neovim read-only on FILE on the right (`nvim -R`); without FILE, Neovim on the lane state directory (`${XDG_STATE_HOME:-~/.local/state}/herdr-lane`: lane results and briefs), else on the current directory |
+| `mux-layout review [FILE]` | a new tab `review` (`review:<file name>` with a FILE): lazygit in the current Git worktree on the left, Neovim read-only on FILE on the right (`nvim -R`); without FILE, Neovim on the lane state directory (`${XDG_STATE_HOME:-~/.local/state}/lane`: lane results and briefs), else on the current directory |
 | `mux-layout ops` | a new tab `ops`: btop on the left; on the right `tail -n 20 -F` on this backend's mux-job logs (`${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>/*.log`, the logs present when it opens; a note when there are none yet) above `watch -n 10 mux-service list` |
 
 Each pane is an interactive shell in the current directory with the tool's command typed into it (Rex:
@@ -478,7 +476,7 @@ mux-job prune [--dry-run]
     `--stop-jobs` stops them first (`mux-job stop`, then the close). Once the lane's pane is closed and
     before its record or mirror is released, its done jobs are deleted and its failed, stopped and gone
     ones are moved whole (rename, else a full copy; `.json`, `.log`, `.log.1`, `.result`) into
-    `<state dir>/herdr-lane/<lane>/jobs/<name>/` (0700; `<name>-2` when that name is there already), so
+    `<state dir>/lane/<lane>/jobs/<name>/` (0700; `<name>-2` when that name is there already), so
     the evidence follows the lane directory's prune (`lane prune`, 14 days after the release). The close
     prints what went where. A finished job whose `--keep-open` window is open (or cannot be checked) is
     left alone and named. A `--machine` lane's jobs are handled there by the peer's guarded close
@@ -491,9 +489,9 @@ mux-job prune [--dry-run]
     ended, `LANE_JOBS_LONG_OPEN_H`). A remote lane's jobs come in its machine's `status-batch`.
   - `lane watch` adds one passive `Jobs:` line to its closing summary (the told lanes' jobs, read when the
     summary is written); job events never wake it.
-  - Tests: `LaneJobsTests` and `LaneJobsUnitTests` in `scripts/test_herdr_lane_close.py` (close, `--stop-jobs`,
+  - Tests: `LaneJobsTests` and `LaneJobsUnitTests` in `scripts/test_lane_close.py` (close, `--stop-jobs`,
     the archive, status, the watch note, the Herdr generation), the remote close, an older peer and remote
-    status in `scripts/test_herdr_lane_machines.py`, and suspend in `scripts/test_lane_suspend.py`.
+    status in `scripts/test_lane_machines.py`, and suspend in `scripts/test_lane_suspend.py`.
 - The runner gives the command the terminal in its own process group (a Ctrl-C typed in the window
   reaches it), `/dev/null` as stdin (a job runs unattended: a command that checks for a terminal on stdin,
   such as the bootstrap's sudo deferral or a prompt, gets none and an end of input instead of waiting on a
@@ -659,19 +657,18 @@ bus on a Unix socket).
 
 ## lane on Rex
 
-`lane` on Rex (`mux_rex.lane`) is `herdr-lane` with Rex as its process backend: the same commands,
+`lane` on Rex is the lane engine with Rex as its process backend, as on Herdr: the same commands,
 options, records, briefs, waits, ledger and release (one package, the lane engine `mux_lane`, with a backend
 seam in `mux_lane/backend.py`: the `LaneBackend` Protocol that `backend_herdr.py` and `backend_rex.py` implement). A Rex session is the workspace, a window the tab, a block the pane.
-What it prints names itself and Rex: the program name is argv[0]'s (`lane`; `herdr-lane` when
-`lane` runs on Herdr, which execs it unchanged), every hint says `lane <command>`, a lane's messages
+What it prints names itself and its multiplexer: every hint says `lane <command>`, a lane's messages
 begin "Rex lane <lane>" (`mux_label()`, the lane's backend) and a watch's "Rex watch". Help, the
-brief's standing rules and the re-arm hints are herdr-lane's texts with the command word replaced
-(`mux_lane/texts.py` `tool_words`); herdr-lane's own output is unchanged. State paths keep their
-`herdr-lane/` directory, and a peer is still called as `herdr-lane remote`.
+brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `LANE_<X>` settings
+(`mux_lane/texts.py`; `tool_words` only names the launcher's multiplexer). State lives in
+`${XDG_STATE_HOME:-~/.local/state}/lane/`, and a peer is called as `lane remote`.
 
 - **The record decides.** A lane's start record names its backend (`"backend": "rex"`; a record
   without one is a Herdr lane). Every command on an existing lane goes through that backend, whichever
-  launcher runs it: `herdr-lane read` works on a Rex lane, `lane status` lists Herdr lanes. A new lane
+  launcher runs it: `lane read` on Herdr works on a Rex lane, `lane status` on Rex lists Herdr lanes. A new lane
   and a call that names no recorded lane use the launcher's backend. `--machine HOST` runs the lane on
   a Rex host (below).
 - **Start.** `lane start` opens a window labeled after the lane in your session (the one holding
@@ -732,7 +729,7 @@ brief's standing rules and the re-arm hints are herdr-lane's texts with the comm
   their stats every `LANE_WATCH_TICK_S` (10 s) and at each event, and wakes at once on another
   machine's news (a pipe its threads write to), not at the tick; polling, it opens no stream at all.
 - **Across backends.** A lane is driven through the backend its record names, whichever launcher runs:
-  `herdr-lane status` and `close` judge a Rex lane on Rex, `lane` a Herdr lane on Herdr. A coordinator
+  `lane status` and `close` judge a Rex lane on Rex and a Herdr lane on Herdr, whichever backend runs them. A coordinator
   pane is judged on its own multiplexer by its ID (`block:…` is Rex), so a lane whose coordinator still
   lives is refused to any other caller without `--take-over`, from either launcher. One writer per
   worktree and the lane budget count the live lanes of both.
@@ -765,11 +762,11 @@ brief's standing rules and the re-arm hints are herdr-lane's texts with the comm
   block lives on that host's Rex server and outlives this machine: every call about it (window, status,
   events, paste, keys, capture, close at rollback) goes there with `rex -S HOST --timeout=15s`
   (`LANE_REX_HOST_TIMEOUT_S`); the caller's own block is always asked here. The rest is the Herdr
-  remote path, over SSH to the host's `herdr-lane remote`: preflight (login and cwd checked there; it
+  remote path, over SSH to the host's `lane remote`: preflight (login and cwd checked there; it
   also names the host's Python, lane runner and harness), the mirror record (`"backend": "rex"`, which
   the runner there waits for and the authority guard reads), waits and watches (followed on the host's
   own `rex events`), read, result, put, allow and the guarded close with release evidence. A peer whose
-  `herdr-lane remote version` lacks `rex_mirror` is refused (sync the herdr and mux components there), and one
+  `lane remote version` lacks `rex_mirror` is refused (sync the mux component there), and one
   whose preflight `rex` record lacks `guard_checked` (a lane runner that would start the harness without the lane's
   exec-time guard) is refused before anything is created (sync the mux component there).
   The window opens in the host's session named like yours (created, with the lane as its first window,
@@ -779,7 +776,7 @@ brief's standing rules and the re-arm hints are herdr-lane's texts with the comm
   SSH down is `unreachable`, as for a Herdr machine; neither releases the record. The host's Rex is the
   Linux `rex` pin (`config/bootstrap.toml`); the machine report names a drift.
 
-The tuning variables are `LANE_*`, with `HERDR_LANE_*` as their aliases ("Lane settings" above):
+The tuning variables are `LANE_*` ("Lane settings" above):
 `LANE_REX` names the `rex` CLI (default: `MUX_SERVICE_REX`, then `rex` on PATH, then the one in Rex.app). Every rex call runs
 with `--autostart=false`. Tests: `scripts/test_lane_rex*.py` (a fake rex with a host, a fake agent, and a fake
 ssh for lanes on a Rex host; the fakes are `scripts/fake_mux_fixtures.py`'s).
@@ -795,7 +792,7 @@ Every SSH call of the lane tooling to a saved machine (a Herdr machine or a Rex 
   pay one handshake instead of 10 (about half the start's time on a local network); consecutive `lane status`
   or `lane read` calls keep reusing it. Past sshd's `MaxSessions` (10 by default) a call falls back to a
   connection of its own, with a notice on its stderr.
-- **Held streams have their own connection.** `herdr-lane remote watch` (a remote lane's wait) and
+- **Held streams have their own connection.** `lane remote watch` (a remote lane's wait) and
   `remote lanes` (a coordinator's `watch`), and `herdr-service --machine` (the user's command, which may
   wait): `ControlMaster=no` with `ControlPath=none`, so they never use a master, even one `~/.ssh/config`
   names. A held stream never takes one of the master's sessions, and a master that ends (its persist
@@ -941,8 +938,8 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   harnesses' own stores (`~/.codex/state_5.sqlite`, agy's `conversation_summaries.db`) are never read:
   by cwd and time they cannot tell two sessions in one worktree apart, and `codex resume --last` /
   `agy --continue` can pick the wrong one. A lane on another machine keeps its file there: suspend asks
-  that machine's herdr-lane for it (`remote session`, checked against the mirror's generation and kind);
-  a herdr-lane there that predates it refuses such a Codex or agy lane (resume it by hand). Lanes started
+  that machine's lane engine for it (`remote session`, checked against the mirror's generation and kind);
+  when it cannot answer, such a Codex or agy lane is refused (resume it by hand). Lanes started
   before the hook was installed have no file until their harness starts a session again.
 - **Self-kill guard.** A caller whose own pane (`REX_BLOCK`, `HERDR_PANE_ID`) is a coordinator to stop
   is refused unless `--exclude-self`, which snapshots it and leaves it running.
@@ -1036,7 +1033,7 @@ Herdr lanes and coordinators and `--to herdr`) and `scripts/test_mux_handoff.py`
 | `mux/lib/mux_service/` | `~/.local/lib/mux/mux_service/` (mux-service's backend-neutral core: the lifecycle of start, restart, stop, `--machine` and the hidden hooks, records and locks, knobs, exits and respawn backoff, the CLI parser and `list`; `herdr/bin/herdr-service`, herdr component, imports it) |
 | `mux/lib/mux_layout_plan.py` | `~/.local/lib/mux/mux_layout_plan.py` (mux-layout's tree planner and the lifecycle of its commands, apply, offload, collect and gather, for both backends; `herdr/bin/herdr-layout`, herdr component, imports it) |
 | `mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend; `herdr/bin/herdr-job`, herdr component, runs it) |
-| `mux/lib/mux_lane/` | `~/.local/lib/mux/mux_lane/` (the lane engine `lane` and `herdr-lane` run, with its Herdr and Rex backends) |
+| `mux/lib/mux_lane/` | `~/.local/lib/mux/mux_lane/` (the lane engine `lane` runs, with its Herdr and Rex backends) |
 | `mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities and each tool's seams) |
 | `mux/lib/lane_authority.py`, `mux/lib/lane_auth/` | `~/.local/lib/mux/lane_authority.py` (the lane authority guard the harness hooks call) and `~/.local/lib/mux/lane_auth/` (its package: lexer, rules, exec-time shims and `lane-env`) |
 | `mux/lib/lane_session.py` | `~/.local/lib/mux/lane_session.py` (the lane session hook: a lane's own Codex or agy session for `lane suspend`) |
@@ -1049,7 +1046,7 @@ The launchers need the repository's Python (3.11+, for `tomllib`), as the Herdr 
 one (macOS's `/usr/bin/python3` through their `#!/usr/bin/env python3` line), each runs again on the interpreter
 the bootstrap records (`~/.local/lib/loomatic/python3`), or stops with one line naming the fix. It runs again
 once: the `LOOMATIC_PYTHON_REEXEC` marker it sets stops an old interpreter there (any pid, a forking wrapper
-included), and a launcher on 3.11+ clears it, so `lane`, `mux-service` or `mux-layout` on the Herdr backend, which
+included), and a launcher on 3.11+ clears it, so `mux-service` or `mux-layout` on the Herdr backend, which
 exec `herdr-*` (started again on the old `python3` by its `#!` line), runs that one again too. The lane shims run
 the guard on the lane's `LOOMATIC_LANE_PYTHON`, else on that one, and refuse without either; a remote Herdr lane
 computes its guard setup (`lane-env`) on the interpreter and guard the remote's preflight reported, and a remote that
@@ -1060,8 +1057,9 @@ Tests:
 `scripts/test_mux_herdr_job.py`,
 `scripts/test_lane_rex*.py`, `scripts/test_mux_notify.py`, `scripts/test_mux_herdr_library.py`. The Herdr library the
 lane engine imports (`herdr_shared`, `herdr_events`) is this component's (`mux/lib`, in `~/.local/lib/mux`), so
-`import mux_lane.api` works without the herdr component; `herdr-lane` (herdr component) runs this component's
-engine, so the herdr component needs this one (every profile has both).
+`import mux_lane.api` works without the herdr component: a Rex-only machine needs only this component, and
+`lane` runs the engine in-process on Herdr too (the former Herdr-named launcher in `~/.local/bin` is retired by
+fingerprint, `config/retired-paths.json`).
 
 The engine's closed sets of states are enums in `mux/lib/mux_lane/kinds.py`: `Outcome` (the verdict
 `engine.judge` gives one observation of a lane), `Submitted` (what a send's submission showed) and `Delivery`
@@ -1075,10 +1073,13 @@ without basedpyright on `PATH` it prints one `SKIP` line and passes on a worksta
 `GITHUB_ACTIONS` set), where a skip would leave every pull request unchecked. The watch's message and summary (`watching.py`)
 still branch with `if` chains on the outcome.
 
-Formerly the engine was the herdr component's `~/.local/lib/herdr/herdr_lane`, the guard
+Formerly the engine was a package in the herdr component's `~/.local/lib/herdr/`, the guard
 `~/.local/lib/herdr/lane_authority.py` and the Herdr library `~/.local/lib/herdr/herdr_shared.py` and
-`herdr_events.py` (retired by fingerprint by this component, with no fallback import from there). A leftover copy of the former package shadows nothing (no code
-imports `herdr_lane`) and can be deleted by hand. The shim that later stood at the old guard path is retired by
-fingerprint (`config/retired-paths.json`): sync moves an exact copy into the bootstrap backup and reports an edited
-one, which stays. The remote protocol and mirror
-records did not change: a peer is still called as `herdr-lane remote ...` by name.
+`herdr_events.py` (retired by fingerprint by this component, with no fallback import from there). A leftover copy of
+the former package shadows nothing (no code imports it) and can be deleted by hand. The shim that later stood at
+the old guard path is retired by fingerprint (`config/retired-paths.json`): sync moves an exact copy into the
+bootstrap backup and reports an edited one, which stays. Remote protocol 6 calls a peer as `lane remote ...`, with
+the coordinator's `--backend`, and keeps lane state in `~/.local/state/lane/`; a peer speaking another protocol
+refuses every op and names the machine to sync. There is no migration: lanes are closed before the cutover, and
+the old `~/.local/state/` directory of the former engine is moved to `~/.local/state/lane` by hand on each machine
+after its sync.

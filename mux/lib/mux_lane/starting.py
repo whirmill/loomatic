@@ -1,4 +1,4 @@
-"""`herdr-lane start`."""
+"""`lane start`."""
 from __future__ import annotations
 
 import argparse
@@ -376,8 +376,8 @@ def start(args: argparse.Namespace) -> int:
         if rex:
             # Only a peer that keeps Rex mirrors closes the lane's block there (an older one would use Herdr).
             if (version or remote("version", timeout=60)).get("rex_mirror") is not True:
-                raise LaneError(f"{ctx.MACHINE['label']}: its {engine(its=True)} predates lanes on Rex hosts: sync the herdr "
-                                "and mux components there (bootstrap.py install --yes --skip-dependency-install)")
+                raise LaneError(f"{ctx.MACHINE['label']}: its {engine(its=True)} predates lanes on Rex hosts: sync the mux "
+                                "component there (bootstrap.py install --yes --skip-dependency-install)")
             peer = answer.get("rex") or {}
             if not peer.get("runner"):
                 raise LaneError(f"{ctx.MACHINE['label']}: no lane runner there: sync the mux component there")

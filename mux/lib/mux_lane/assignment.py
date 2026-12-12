@@ -13,9 +13,8 @@ from pathlib import Path
 
 from . import ctx
 from .api import screen_text
-from .backend import current_name
 from .config import CAPABILITIES, LANE_NAME, PUT_MAX
-from .errors import LaneError, Unreachable
+from .errors import LaneError
 from .remote import remote
 from .state import (
     lane_dir, log, put_local, set_machine, set_record_allow, state_path, update_record, use_lane_machine,
@@ -24,20 +23,11 @@ from .texts import STANDING_RULES, engine, tool_words
 
 
 def read_lane(lane: str, lines: int | None) -> int:
-    """`herdr-lane read`: the lane's recent screen, read on the lane's machine."""
+    """`lane read`: the lane's recent screen, read on the lane's machine."""
     use_lane_machine(lane)
     if ctx.MACHINE:
-        try:
-            answer = remote("read", "--lane", lane, *(["--lines", str(lines)] if lines else []), timeout=60)
-            text, error = answer.get("text"), answer.get("error") or (None if "text" in answer else "no answer")
-        except Unreachable:
-            raise
-        except LaneError as failure:  # an older herdr-lane there knows no `read`: the multiplexer's own route
-            text, error = screen_text(lane, lines)
-            if text is None:
-                route = (f"herdr --machine {ctx.MACHINE['label']} agent read" if current_name() == "herdr"
-                         else f"rex -S {ctx.MACHINE['label']} capture")
-                raise LaneError(f"{failure}; {route} failed too ({error})") from failure
+        answer = remote("read", "--lane", lane, *(["--lines", str(lines)] if lines else []), timeout=60)
+        text, error = answer.get("text"), answer.get("error") or (None if "text" in answer else "no answer")
     else:
         text, error = screen_text(lane, lines)
     if text is None:
@@ -67,7 +57,7 @@ def new_result_file(lane: str) -> Path:
     if ctx.MACHINE:
         directory = remote("dir", "--lane", lane, timeout=60).get("dir")
         if not directory:
-            raise LaneError(f"{engine()} on {ctx.MACHINE['label']} allocated no directory (sync the herdr component there)")
+            raise LaneError(f"{engine()} on {ctx.MACHINE['label']} allocated no directory (sync the mux component there)")
     else:
         directory = lane_dir(lane)
         directory.mkdir(parents=True, exist_ok=True)
@@ -82,7 +72,7 @@ def kickoff(record: dict) -> str:
 
 
 def brief(args: argparse.Namespace) -> int:
-    """`herdr-lane brief`: the lane's assignment from the task and the standing rules, stored on its machine."""
+    """`lane brief`: the lane's assignment from the task and the standing rules, stored on its machine."""
     record = use_lane_machine(args.lane)
     if not record.get("pane_id"):
         raise LaneError(f"{args.lane}: no start record here ({ctx.TOOL} start creates it)")
@@ -128,7 +118,7 @@ def brief(args: argparse.Namespace) -> int:
 
 
 def put(lane: str, source: Path, name: str | None) -> int:
-    """`herdr-lane put`: copy a local file into the lane's directory on the lane's machine."""
+    """`lane put`: copy a local file into the lane's directory on the lane's machine."""
     if not use_lane_machine(lane):
         raise LaneError(f"{lane}: no start record here ({ctx.TOOL} start creates it)")
     try:

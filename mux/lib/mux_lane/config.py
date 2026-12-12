@@ -43,7 +43,7 @@ SETTLED_UNTIL = ("idle", "done", "blocked", "unknown")
 SETTLED = tuple(arg for state in SETTLED_UNTIL for arg in ("--until", state))  # as herdr agent wait flags
 SUBMIT_MS = 60_000
 START_READY_S = 15
-# Bump when `herdr-lane remote` changes incompatibly. 2: mirror records (record, release), the
+# Bump when `lane remote` changes incompatibly. 2: mirror records (record, release), the
 # remote watch's pid file, fresh main's --busy and every remote lane wait as a remote watch.
 # 3: `remote watch` no longer marks `.seen` (the coordinator calls `remote seen` after printing and
 # flushing), and `watch_spec` forwards `delivered`/`result_unsettled` for `remote lanes`/`poll`.
@@ -52,9 +52,11 @@ START_READY_S = 15
 # 5: fewer SSH round trips: `preflight` also answers the `version` fields, herdr-heavy's report and
 # the machine's herdr path (a start makes no `version` or `heavy` call), and `status-batch` answers a `status`
 # round (heavy, then each lane's result, checkpoints and job) in one call.
-REMOTE_PROTOCOL = 5
+# 6: `lane remote` (the lane engine's one name), `--backend rex|herdr` for the launcher's backend there (a lane's
+# record still wins), the state directory `lane`.
+REMOTE_PROTOCOL = 6
 # Every herdr call is bounded: its own --timeout plus this, or this alone (a wedged server). LANE_CALL_S, else
-# MUX_CALL_S, HERDR_LANE_CALL_S or HERDR_CALL_S (mux_shared.CALL_S_NAMES).
+# MUX_CALL_S or HERDR_CALL_S (mux_shared.CALL_S_NAMES).
 HERDR_CALL_S = float(call_s_env() or 60)
 # Bounded waits for the state directory flock: `send` errors cleanly past this, post-outcome flush hands off
 # to a detached flusher past this, and the detached flusher caps its own wait at FLUSHER_TIMEOUT_S.
@@ -122,7 +124,7 @@ REPLACED_EXIT = 5  # a wait replaced by a newer send or wait on its lane: not an
 NOT_ARMED_EXIT = 2
 RESULT_LINES = 200  # `result` prints at most this many last lines by default
 WATCH_POLL_S = lane_env_float("WATCH_POLL_S", 5)  # `watch`: lanes on this machine
-WATCH_REMOTE_POLL_S = lane_env_float("WATCH_REMOTE_POLL_S", 30)  # one SSH call per machine
+WATCH_REMOTE_POLL_S = lane_env_float("WATCH_REMOTE_POLL_S", 30)  # `watch`: retry of an unreachable machine
 # `watch`: how often it checks its lanes' records and send markers with no event (a stat each: they are read
 # only when changed). A remote machine's news wakes it at once (events.Waker), not at this tick.
 WATCH_TICK_S = lane_env_float("WATCH_TICK_S", 10)
@@ -133,7 +135,7 @@ ASYNC_REFUSAL = ("refused: this runs as `... &` inside a compound shell command 
                  "as a shell starts an asynchronous list), so its outcome would wake nobody: the harness wakes on "
                  "the exit of the command it runs, not of a job inside it. Run one command per lane, never "
                  "`a & b & wait`: in Claude Code one run_in_background command each. Nothing was sent. "
-                 "(LANE_ASYNC_OK=1, alias HERDR_LANE_ASYNC_OK=1, skips this check for a harness that ignores both "
+                 "(LANE_ASYNC_OK=1 skips this check for a harness that ignores both "
                  "signals itself.)")
 # Full access, plus a lean Claude lane: never the Chrome integration. agy's full access is its
 # skip-permissions flag in its Default agent mode (AGY_SESSION), Claude's bypassPermissions equivalent.

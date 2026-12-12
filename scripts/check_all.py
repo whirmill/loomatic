@@ -266,7 +266,7 @@ def pytest_suite(jobs: str, extra: list[str], env: dict[str, str], retries: Retr
     return True
 
 
-# The lane engine herdr-lane runs, its helpers, the lane authority guard (mux component), the heavy-slot module its
+# The lane engine `lane` runs, its helpers, the lane authority guard (mux component), the heavy-slot module its
 # heavy_report() imports, the Rex client its Rex backend imports and the Herdr library its Herdr backend imports
 LANE_ENGINE = ("mux/lib/mux_lane/", "mux/lib/mux_shared.py", "mux/lib/lane_auth/", "mux/lib/lane_authority.py",
                "mux/lib/lane_session.py", "mux/lib/mux_heavy.py", "mux/lib/mux_rex/client.py",
@@ -281,7 +281,7 @@ MUX_JOB = ("mux/bin/mux-job", "mux/lib/mux_dispatch/", "mux/lib/mux_job/", "mux/
 # installer, so it calls for each of their checks.
 HARNESS_CONFIG = "scripts/harness_config.py"
 RUNTIME = {
-    "pi": (("pi/", "skills/", "contracts/", "engram/", "herdr/bin/herdr-lane", *LANE_ENGINE, *MUX_JOB,
+    "pi": (("pi/", "skills/", "contracts/", "engram/", "mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
             "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "scripts/pi_sdk.mjs",
             "scripts/lane_markers.mjs", HARNESS_CONFIG),
            "pi-coding-agent"),

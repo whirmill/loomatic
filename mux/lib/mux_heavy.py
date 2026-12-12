@@ -50,10 +50,10 @@ cleanup (SIGKILL) is reported as stale (--json: "stale": true on the slot,
 command that waits removes dead markers.
 HERDR_HEAVY_LANE_BUDGET (a whole number, at least 1) overrides the lane budget on
 this machine (set it in ~/.config/zsh/secrets.zsh: login shells, and so
-`herdr-lane start --machine` there, read it); empty or unset means the default,
+`lane start --machine` there, read it); empty or unset means the default,
 and an invalid value is ignored with a note. `status` says where the budget
 comes from (--json: lane_budget_source, the variable it was read from, or "default";
-lane_budget_note for an ignored value). `herdr-lane start` refuses a machine
+lane_budget_note for an ignored value). `lane start` refuses a machine
 whose lanes reach it.
 
 Every HERDR_HEAVY_<X> setting above is also read as LANE_HEAVY_<X>, which wins when both are set and non-empty
@@ -175,7 +175,7 @@ def lane_budget_info() -> tuple[int, str, str | None]:
     """(lane budget, its source, a note): LANE_HEAVY_LANE_BUDGET or HERDR_HEAVY_LANE_BUDGET (the source names which)
     when set and valid, else
     int(cores / 1.5); an invalid value falls back to the default with a note, never an error,
-    so `status` (and `herdr-lane start`, which reads it) keeps working."""
+    so `status` (and `lane start`, which reads it) keeps working."""
     default = max(1, int(cores() / 1.5))
     try:
         value = int(env_number("LANE_BUDGET", 0, minimum=1, integer=True))

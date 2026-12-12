@@ -21,7 +21,7 @@
 # .claude/.credentials.json .claude.json .gemini/oauth_creds.json
 # .gemini/google_accounts.json .config/vastai .vast_api_key .config/colab-cli
 # .cache/huggingface/token .cache/huggingface/stored_tokens
-# .local/state/herdr-lane/.suspend
+# .local/state/lane/.suspend
 #
 # SCOPE: this is a WRITE + NETWORK containment boundary, not a confidentiality
 # boundary. Everything not explicitly denied stays readable. Use it to stop a
@@ -141,7 +141,7 @@ if [ "$TRUST_HOME" = 0 ] && [ -n "${HOME:-}" ]; then
              .config/zsh/secrets.zsh .kube .azure .docker/config.json .pi/agent/auth.json \
              .codex/auth.json .claude/.credentials.json .claude.json .gemini/oauth_creds.json \
              .gemini/google_accounts.json .config/vastai .vast_api_key .config/colab-cli \
-             .cache/huggingface/token .cache/huggingface/stored_tokens .local/state/herdr-lane/.suspend; do
+             .cache/huggingface/token .cache/huggingface/stored_tokens .local/state/lane/.suspend; do
     c="$(canon "$HOME/$rel" 2>/dev/null || true)"
     [ -n "$c" ] || continue
     add_deny "$c"

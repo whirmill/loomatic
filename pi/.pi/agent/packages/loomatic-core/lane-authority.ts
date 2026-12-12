@@ -2,7 +2,7 @@
  * Lane authority for Pi: inside a delegated lane, refuse bash commands the brief did not grant; in every
  * session, a lane or a coordinator, refuse backgrounding `&`.
  *
- * `herdr-lane start --allow cap,...` sets LOOMATIC_LANE and LOOMATIC_LANE_ALLOW in the lane's
+ * `lane start --allow cap,...` sets LOOMATIC_LANE and LOOMATIC_LANE_ALLOW in the lane's
  * pane. The policy lives in the mux component's ~/.local/lib/mux/lane_authority.py, shared
  * with the Claude Code, Codex and Antigravity hooks: before spawning python3 asynchronously,
  * this bridge applies the two-tier prefilter (keywords

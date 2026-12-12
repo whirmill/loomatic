@@ -111,8 +111,8 @@ coordinates terminals; the coordinator owns authority, questions and acceptance.
 See [root-session policy, migration and limits](orchestration.md). This
 adds no scheduler, implicit paid calls or automatic permission handling.
 
-`herdr-lane` (`herdr/bin`) is a launcher over the lane engine, which is the mux
-component's (`mux/lib/mux_lane`, installed in `~/.local/lib/mux`,
+The lane engine is the mux component's `lane` (in-process on Herdr and Rex;
+`mux/lib/mux_lane`, installed in `~/.local/lib/mux`,
 with the lane authority guard `mux/lib/lane_authority.py`). The Herdr library the
 engine, `herdr-service` and `herdr-job` import (`herdr_shared`, `herdr_events`) is
 the mux component's too (`mux/lib`, installed in `~/.local/lib/mux`). The former
@@ -346,8 +346,8 @@ Hermetic tests: `scripts/test_herdr_app_bootstrap.py`.
 Run them with `uv run --locked pytest <files>`. `scripts/test_herdr_bootstrap.py`
 covers preferences, key bindings, backup, dry-run and runtime preservation without
 a live server or sound; `scripts/test_herdr_layout.py` checks the templates against
-a fake server that enforces Herdr's move rules; `scripts/test_herdr_lane.py` and
-`scripts/test_herdr_lane_*.py` cover `herdr-lane`; `scripts/test_orchestration.py`
+a fake server that enforces Herdr's move rules; `scripts/test_lane_core.py` and
+`scripts/test_lane_*.py` cover `lane`; `scripts/test_orchestration.py`
 the orchestration skill and the Codex lane hooks; `scripts/test_herdr_autoname.py`
 and `scripts/test_herdr_laneguard.py` the two plugins; `scripts/test_herdr_service.py`
 `herdr-service`; `scripts/test_mux_herdr_job.py` `herdr-job`; `scripts/test_herdr_agent_setup.py` the agent-integration step; and

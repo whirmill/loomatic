@@ -1,10 +1,10 @@
 """Multiplexer-neutral launchers: choose Rex or Herdr, then run the tool on that backend (docs/mux.md).
 
-`lane`, `mux-layout`, `mux-service` and `mux-job` are the neutral names of `herdr-lane`, `herdr-layout`,
-`herdr-service` and `herdr-job`. On the Herdr backend they exec the Herdr tool unchanged, after mapping the neutral
-environment names onto the Herdr ones. On the Rex backend they call `main(argv)` of the tool's
-`mux_rex` module; while that module is missing, they exit 69 and say so. `mux backend`
-reports the choice and its source; `mux backend set rex|herdr` records this machine's choice.
+`lane` and `lane-heavy` run in-process on both backends (the lane engine, mux_lane, and mux_heavy). `mux-layout`,
+`mux-service` and `mux-job` are the neutral names of `herdr-layout`, `herdr-service` and `herdr-job`: on the Herdr
+backend they exec the Herdr tool unchanged, after mapping the neutral environment names onto the Herdr ones; on the
+Rex backend they call `main(argv)` of the tool's `mux_rex` module; while that module is missing, they exit 69 and
+say so. `mux backend` reports the choice and its source; `mux backend set rex|herdr` records this machine's choice.
 
 There is no built-in backend (issue #142). Without a choice (no MUX_BACKEND, no Rex or Herdr session, no
 `backend` in this machine's config.toml), a command that creates something (`lane start`, `mux-job run`,
@@ -45,7 +45,8 @@ class Tool:
 
 
 TOOLS = {
-    "lane": Tool("herdr-lane", "mux_rex.lane", "mux_rex.lane"),
+    # lane: the lane engine in-process on both backends (run_lane); a lane's start record names its backend.
+    "lane": Tool(None, "mux_rex.lane", "mux_lane"),
     "mux-layout": Tool("herdr-layout", "mux_rex.layout", "mux_rex.layout"),
     "mux-service": Tool("herdr-service", "mux_rex.service", "mux_rex.service"),
     # mux-job: both backends share mux_job's core; herdr-job runs mux_herdr.job.
@@ -81,11 +82,9 @@ RECORD_COMMANDS: dict[str, dict[str, tuple[frozenset[str], bool]]] = {
     },
 }
 
-# Neutral environment names and the Herdr names they stand for (longest prefix first). The lane tools also read
-# both themselves (LANE_<X> before HERDR_LANE_<X>, mux_shared.lane_env), so herdr-lane run directly and mux-job
-# on Rex honour LANE_<X> too. The call bound is one setting under four names (mux_shared.CALL_S_NAMES).
-ENV_PREFIXES = (("LANE_HEAVY_", "HERDR_HEAVY_"), ("LANE_", "HERDR_LANE_"), ("MUX_SERVICE_", "HERDR_SERVICE_"),
-                ("MUX_JOB_", "HERDR_JOB_"))
+# Neutral environment names and the Herdr names they stand for (longest prefix first), for the Herdr tools this
+# launcher execs. A lane setting has one name, LANE_<X> (mux_shared.lane_env), with no Herdr name.
+ENV_PREFIXES = (("LANE_HEAVY_", "HERDR_HEAVY_"), ("MUX_SERVICE_", "HERDR_SERVICE_"), ("MUX_JOB_", "HERDR_JOB_"))
 ENV_NAMES = {"MUX_CALL_S": "HERDR_CALL_S"}
 ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 
@@ -323,9 +322,14 @@ def empty_listing(tool: str, argv: list[str], env: Mapping[str, str]) -> int:
 
 
 def run_lane(argv: list[str], backend: str | None) -> int:
-    """herdr-lane's command line in this process (mux_lane, beside mux_dispatch), named `lane`, with `backend` for
-    new lanes and calls that name no recorded lane; None: no backend chosen, so only the commands keyed by a lane
-    record run (mux_lane.ctx.LAUNCHER_BACKEND)."""
+    """The lane engine's command line in this process (mux_lane, beside mux_dispatch), on either backend, with
+    `backend` for new lanes and calls that name no recorded lane; None: no backend chosen, so only the commands keyed
+    by a lane record run (mux_lane.ctx.LAUNCHER_BACKEND; `lane remote` takes its backend from --backend)."""
+    if argv[:1] == ["guard"]:
+        from mux_rex.lane import GUARD_RETIRED
+
+        print(GUARD_RETIRED, file=sys.stderr)
+        return 2
     mapped, notes = herdr_env(os.environ)
     for note in notes:
         print(f"lane: {note}", file=sys.stderr)
@@ -452,12 +456,13 @@ def main(tool: str, argv: list[str], here: Path) -> int:
         spec = TOOLS.get(tool)
         if spec is None:
             raise MuxError(f"unknown launcher name {tool!r} (expected one of {', '.join(['mux', *TOOLS])})")
+        if tool == "lane":
+            chosen = select_backend(env)  # None: each lane's record names its backend
+            return run_lane(argv, chosen.backend if chosen else None)
         if spec.shared_module is not None:
             return run_shared(tool, spec.shared_module, argv, env)
         selection = select_backend(env)
         if selection is None:
-            if tool == "lane":
-                return run_lane(argv, None)  # each lane's record names its backend
             if argv[:1] in (["-h"], ["--help"]):
                 return help_without_choice(tool, env)
             if tool not in RECORD_DIRS:

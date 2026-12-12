@@ -4,14 +4,13 @@
 `close-mirror` released a mirror) call trigger(). On those paths it only reads the opt-out and one stamp's
 mtime; when a run is due it starts a detached child (through a /bin/sh that exits at once) and returns: no
 recursive scan, no lock held, no wait for the run. The child takes a nonblocking lock, checks the stamp again, touches it (an attempt counts, so a
-failing run is not retried on every close) and removes exactly what `herdr-lane prune` would: the same
+failing run is not retried on every close) and removes exactly what `lane prune` would: the same
 survey, the same scan up to the first file that blocks removal, the same recheck, quarantine and rescan
 (pruning.py). Directories without release evidence (legacy) stay inventory-only. One line per run goes
 to <state dir>/.auto-prune/log: what it removed, with sizes, what it kept, and lock_ms.
 
 Opt out with LANE_AUTO_PRUNE=0. The cutoff is LANE_PRUNE_DAYS (default 14); a value that is not a finite
-number of at least one day skips the run (logged): the manual `prune --days` takes any. Each LANE_<X> name has
-the permanent alias HERDR_LANE_<X> (the neutral one wins).
+number of at least one day skips the run (logged): the manual `prune --days` takes any.
 """
 from __future__ import annotations
 
@@ -110,7 +109,7 @@ def summary(
 
 
 def prune_once(days: float) -> str:
-    """One pass of `herdr-lane prune --days <days>`: the log line."""
+    """One pass of `lane prune --days <days>`: the log line."""
     started = time.monotonic()
     cutoff = time.time() - days * 86_400
     cache = HoldsCache()

@@ -1,4 +1,4 @@
-"""`herdr-lane status`."""
+"""`lane status`."""
 from __future__ import annotations
 
 import argparse
@@ -333,7 +333,7 @@ def batch_spec(name: str, record: dict) -> dict:
 
 def machine_batch(specs: list[dict]) -> dict | None:
     """One `status-batch` on the current lane machine; {"unreachable": why} when SSH cannot reach it, None
-    when the peer does not answer it (a herdr-lane there without the op: the per-lane calls, as before)."""
+    when the peer gives no usable answer (the per-lane calls then)."""
     try:
         answer = remote("status-batch", "--data", json.dumps(specs), timeout=60)
     except Unreachable as error:
@@ -366,7 +366,7 @@ def batch_answer(row: dict, op: str) -> dict:
 
 
 class RemoteJob(Job):
-    """A job as a lane machine names it (its text only, and its age when that herdr-lane gives one)."""
+    """A job as a lane machine names it (its text only, and its age when the answer gives one)."""
 
     def __new__(cls, text: str, age_s: float) -> RemoteJob:
         job = super().__new__(cls, 0, "", None, age_s)
@@ -438,7 +438,7 @@ def event_line(row: dict) -> str:
 
 
 def history(lane: str, every: bool, as_json: bool, lines: int) -> int:
-    """`herdr-lane history`: the lane's event log on this machine (the coordinator's)."""
+    """`lane history`: the lane's event log on this machine (the coordinator's)."""
     rows = ledger.events(lane)
     if not every:
         rows = ledger.since_start(rows)

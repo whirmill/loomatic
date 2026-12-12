@@ -50,8 +50,8 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 ASYNC_REFUSAL = ("refused: this runs as `... &` inside a compound shell command (SIGINT and SIGQUIT are ignored, as "
                  "a shell starts an asynchronous list), so its outcome would wake nobody: the harness wakes on the "
                  "exit of the command it runs, not of a job inside it. Run one wait per command, never `a & b & "
-                 "wait`: in Claude Code one run_in_background command. (LANE_ASYNC_OK=1, alias "
-                 "HERDR_LANE_ASYNC_OK=1, skips this check.)")
+                 "wait`: in Claude Code one run_in_background command. (LANE_ASYNC_OK=1 "
+                 "skips this check.)")
 
 Record = dict[str, Any]
 
@@ -703,7 +703,7 @@ def lane_live(lane: str) -> bool:
     """Whether lane `lane` is open on this machine: its start record (<lane>.lane, a local lane) or its mirror
     (<lane>.mirror, a lane started from another machine) is in the lane state directory. By name: `lane resume`
     starts the same lane with a new generation, and its jobs from before the suspend stay its own."""
-    directory = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "herdr-lane"
+    directory = mux_shared.lane_state_dir()
     stem = LANE_FILE.sub("_", lane)
     return any((directory / f"{stem}{suffix}").exists() for suffix in (".lane", ".mirror"))
 
@@ -1011,7 +1011,7 @@ class Runner:
 
 def async_list() -> bool:
     """Whether this runs as `... &` inside a compound command of a non-interactive shell (see lane); LANE_ASYNC_OK=1
-    (alias HERDR_LANE_ASYNC_OK, read on either backend) skips the check."""
+    (read on either backend) skips the check."""
     if mux_shared.lane_env("ASYNC_OK") == "1":
         return False
     return signal.getsignal(signal.SIGINT) == signal.SIG_IGN and signal.getsignal(signal.SIGQUIT) == signal.SIG_IGN

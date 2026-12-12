@@ -1,4 +1,4 @@
-"""`herdr-lane remote`: what a coordinator runs on a lane's machine."""
+"""`lane remote`: what a coordinator runs on a lane's machine."""
 from __future__ import annotations
 
 import argparse
@@ -49,17 +49,20 @@ REX_ROUTE = "rex:"
 def remote_main(args: argparse.Namespace) -> int:
     """The lane's-machine side of `remote()`: one JSON line on stdout, always exit 0.
 
-    Each op about a lane runs on that lane's multiplexer, by its mirror record here (a Rex lane a coordinator
-    started on this machine's Rex server), else Herdr as before Rex."""
+    Each op about a lane runs on that lane's multiplexer, by its record here (a mirror of a lane a coordinator
+    started on this machine), else the coordinator's `--backend`, which is the launcher's backend here: this
+    machine's own `mux backend` choice plays no part."""
     if args.protocol != REMOTE_PROTOCOL:
         print(json.dumps({"error": "protocol", "protocol": REMOTE_PROTOCOL}))
         return 0
-    backend = (lane_backend(args.lane) if args.lane and LANE_NAME.fullmatch(args.lane)
-               else pane_backend(args.pane) if args.pane else None)
+    if args.backend:
+        ctx.LAUNCHER_BACKEND = args.backend
     try:
+        backend = (lane_backend(args.lane) if args.lane and LANE_NAME.fullmatch(args.lane)
+                   else pane_backend(args.pane) if args.pane else None)
         with using(backend), op_route(args):
             answer = remote_op(args)
-    except LaneError as error:  # the mirror's recorded session is invalid
+    except LaneError as error:  # the mirror's recorded session is invalid, or no backend is known for the lane
         answer = {"ok": False, "error": str(error)}
     print(json.dumps(answer), flush=True)
     return 0
@@ -260,7 +263,7 @@ def guard_paths() -> dict | None:
 
 def rex_paths(kind: str | None) -> dict | None:
     """What a Rex coordinator runs here: this Python, the lane runner and the harness on this machine's PATH, and
-    the XDG_STATE_HOME this herdr-lane keeps its records in, when set (the runner there must find the mirror
+    the XDG_STATE_HOME this lane engine keeps its records in, when set (the runner there must find the mirror
     where this process writes it); None without the lane runner (no mux component).
 
     guard_checked: this copy's lane runner refuses to start the harness when the lane's exec-time guard cannot be
@@ -383,7 +386,7 @@ def remove_mirror_claimed(lane: str, expected: dict, *, rollback: bool = False, 
     With `evidence` (only close_mirror, after it closed the pane itself, for a start the coordinator
     attests was confirmed), releasing a generation-stamped mirror writes the same release evidence a local
     close writes, <lane>.released, here where the lane's directory is: machine null, since the lane ran on
-    this machine (`herdr-lane prune` reads it). Never on a start's rollback."""
+    this machine (`lane prune` reads it). Never on a start's rollback."""
     refused = {"ok": True, "released": False}
     mirror = state_path(lane, ".mirror")
     try:

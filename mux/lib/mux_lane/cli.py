@@ -39,7 +39,7 @@ class CommandParsers:
 
 
 def show_help(topic: str | None) -> int:
-    """`herdr-lane help [topic]`: one shared topic, or every command's and topic's text (`all`)."""
+    """`lane help [topic]`: one shared topic, or every command's and topic's text (`all`)."""
     if topic == "all":
         print(tool_words(USAGE).strip())
         for title, text in [*((f"{ctx.TOOL} {name}", text) for name, text in COMMAND_HELP.items()), *TOPICS.items()]:
@@ -49,12 +49,6 @@ def show_help(topic: str | None) -> int:
     else:
         print(f"{ctx.TOOL} help <topic>: {', '.join(TOPICS)}, all. A command's rules: {ctx.TOOL} <command> --help.")
     return 0
-
-
-def program_name() -> str:
-    """The command name this process runs as, from argv[0] (`lane` or `herdr-lane`), else the launcher's ctx.TOOL."""
-    name = Path(sys.argv[0]).name if sys.argv and sys.argv[0] else ""
-    return name if name in ("lane", "herdr-lane") else ctx.TOOL
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -225,13 +219,13 @@ def build_parser() -> argparse.ArgumentParser:
     topic.add_argument("topic", nargs="?", choices=[*TOPICS, "all"])
     # Internal: what a coordinator runs over SSH on a lane's machine (see remote()).
     inner = commands.add_parser("remote")
-    # A copy of another protocol refuses every op (remote() names the machine to sync). Within a
-    # protocol, an op a copy lacks degrades: fresh main skipped, the trust dialog left to the
-    # coordinator, a wait without checkpoints.
+    # A copy of another protocol refuses every op (remote() names the machine to sync).
     inner.add_argument("op", choices=("version", "preflight", "stat", "result", "watch", "heavy", "origin", "fresh",
                                       "checkpoints", "record", "release", "close-mirror", "read", "seen", "dir", "put", "allow",
                                       "worktree", "job", "poll", "lanes", "status-batch", "session"))
     inner.add_argument("--protocol", type=int, required=True)
+    # The coordinator's backend for this lane: the launcher's backend here (a lane's record still wins).
+    inner.add_argument("--backend", choices=("rex", "herdr"))
     for option in ("--file", "--marker", "--lane", "--kind", "--model", "--cwd", "--data", "--pane"):
         inner.add_argument(option)
     inner.add_argument("--text", action="store_true")
@@ -410,7 +404,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
 
 
 def main() -> int:
-    ctx.TOOL = program_name()
     parser = build_parser()
     argv = sys.argv[1:]
     if argv[:1] == ["allow"] and len(argv) > 2 and "--" not in argv:

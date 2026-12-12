@@ -13,10 +13,9 @@ from . import ctx
 from .backend import lane_backend, using
 from .api import agent_name, lane_agent, mux_label, notify_failure, own_pane, own_pane_env, recorded_lane
 from .config import CHECKPOINT_PATTERN, CHECKPOINT_PREFIX, LANE_NAME
-from .errors import LaneError, Unreachable
+from .errors import LaneError
 from .remote import remote
 from .state import rearm_command, state_path
-from .texts import engine
 
 
 def checkpoint_entries(spec: dict) -> tuple[list[str], list[str]]:
@@ -72,7 +71,7 @@ def checkpoint_spec(lane: str, options: dict | None, marker: dict, fresh: bool =
     """What this wait watches for checkpoints, with its baseline: (spec, note), spec None when off.
 
     The baseline comes from the send marker when it watched the same things, else it is counted
-    now, on the lane's machine. A lane machine whose herdr-lane predates checkpoints gets none.
+    now, on the lane's machine.
     """
     if options is None:
         return None, ""
@@ -87,13 +86,7 @@ def checkpoint_spec(lane: str, options: dict | None, marker: dict, fresh: bool =
     if not fresh and isinstance(old, dict) and all(old.get(key) == spec[key] for key in ("lane", "file", "pattern")):
         return old, ""
     if ctx.MACHINE:
-        try:
-            counts = remote("checkpoints", "--marker", json.dumps(spec), timeout=60)
-        except Unreachable:
-            raise
-        except LaneError:
-            return None, (f" Checkpoints are off for this wait: {engine()} on {ctx.MACHINE['label']} predates them "
-                          "(sync the herdr component there).")
+        counts = remote("checkpoints", "--marker", json.dumps(spec), timeout=60)
     else:
         counts = checkpoint_counts(spec)
     spec.update(log=int(counts.get("log") or 0), lines=int(counts.get("lines") or 0))
@@ -110,7 +103,7 @@ def checkpoint_message(lane: str, until_file: Path | None, found: dict, note: st
 
 
 def checkpoint(text: str) -> int:
-    """`herdr-lane checkpoint`, run by a lane in its own pane on whatever machine it runs on (on the
+    """`lane checkpoint`, run by a lane in its own pane on whatever machine it runs on (on the
     multiplexer its start or mirror record names, when LOOMATIC_LANE names a lane recorded here). A remote
     lane's checkpoint goes to <lane>.checkpoints on its own machine, where the coordinator's remote watch and
     the `remote checkpoints` op read it."""
