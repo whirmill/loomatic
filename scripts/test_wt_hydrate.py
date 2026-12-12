@@ -20,7 +20,7 @@ SCRIPT = REPO / "worktrunk/bin/wt-hydrate"
 FAKE_WT = r'''import fnmatch, json, os, sys
 argv = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as log:
-    log.write(json.dumps({"tool": "wt", "argv": argv, "slot": os.environ.get("HERDR_HEAVY_SLOT")}) + "\n")
+    log.write(json.dumps({"tool": "wt", "argv": argv, "slot": os.environ.get("LANE_HEAVY_SLOT")}) + "\n")
 if argv[:2] == ["config", "show"]:
     print(json.dumps({"user": {"config": json.loads(os.environ.get("FAKE_WT_USER", "{}"))}, "project": {}}))
     sys.exit(0)
@@ -44,15 +44,15 @@ print(json.dumps({"outcome": "planned" if dry else "copied", "dry_run": dry, "fr
                   "to": os.getcwd(), "entries": kept, "files": len(kept), "written": len(kept)}))
 '''
 FAKE_HEAVY = '''#!/bin/sh
-printf '{"tool": "herdr-heavy", "argv": "%s"}\\n' "$*" >> "$FAKE_LOG"
+printf '{"tool": "lane-heavy", "argv": "%s"}\\n' "$*" >> "$FAKE_LOG"
 [ "$1" = "--" ] && shift
-HERDR_HEAVY_SLOT=fake exec "$@"
+LANE_HEAVY_SLOT=fake exec "$@"
 '''
 FAKE_TOOL = '''#!/bin/sh
 tool=$(basename "$0")
 if read -r line; then stdin=open; else stdin=closed; fi
 printf '{"tool": "%s", "argv": "%s", "slot": "%s", "cwd": "%s", "stdin": "%s"}\\n' \\
-  "$tool" "$*" "${HERDR_HEAVY_SLOT:-}" "$(pwd -P)" "$stdin" >> "$FAKE_LOG"
+  "$tool" "$*" "${LANE_HEAVY_SLOT:-}" "$(pwd -P)" "$stdin" >> "$FAKE_LOG"
 eval "exit \\${FAKE_EXIT_$tool:-0}"
 '''
 
@@ -72,7 +72,7 @@ class WtHydrateTests(unittest.TestCase):
         self.tree.mkdir()
         env = {"PATH": system_path(), "HOME": str(self.home), "GIT_CONFIG_NOSYSTEM": "1"}
         subprocess.run(["git", "init", "-q", str(self.tree)], env=env, check=True)
-        self.tools("wt", "herdr-heavy", "pnpm", "npm", "yarn", "uv")
+        self.tools("wt", "lane-heavy", "pnpm", "npm", "yarn", "uv")
         # Only the fakes, git and basename: a real package manager on this machine must never run.
         self.system = self.tmp / "system"
         self.system.mkdir()
@@ -84,7 +84,7 @@ class WtHydrateTests(unittest.TestCase):
     def tools(self, *names: str) -> None:
         for name in names:
             path = self.bin / name
-            fakes = {"wt": f"#!{sys.executable}\n{FAKE_WT}", "herdr-heavy": FAKE_HEAVY}
+            fakes = {"wt": f"#!{sys.executable}\n{FAKE_WT}", "lane-heavy": FAKE_HEAVY}
             path.write_text(fakes.get(name, FAKE_TOOL))
             path.chmod(0o755)
 
@@ -94,7 +94,7 @@ class WtHydrateTests(unittest.TestCase):
                "FAKE_LOG": str(self.log), "FAKE_WT_FROM": str(self.source),
                "FAKE_WT_ENTRIES": json.dumps(entries or []), "FAKE_WT_USER": json.dumps(user or {}), **extra}
         if slot:
-            env["HERDR_HEAVY_SLOT"] = "held"
+            env["LANE_HEAVY_SLOT"] = "held"
         return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.tree, env=env, text=True,
                               capture_output=True, check=False)
 
@@ -117,11 +117,11 @@ class WtHydrateTests(unittest.TestCase):
 
     # Heavy-slot limiter
 
-    def test_runs_itself_under_herdr_heavy(self) -> None:
+    def test_runs_itself_under_lane_heavy(self) -> None:
         self.write("uv.lock")
         done = self.run_hydrate("--no-copy")
         self.assertEqual(done.returncode, 0, done.stderr)
-        heavy = self.calls("herdr-heavy")
+        heavy = self.calls("lane-heavy")
         self.assertEqual(len(heavy), 1)
         self.assertTrue(heavy[0]["argv"].startswith(f"-- {sys.executable} {SCRIPT}"), heavy)
         self.assertEqual([(row["argv"], row["slot"]) for row in self.calls("uv")], [("sync --locked", "fake")])
@@ -130,48 +130,23 @@ class WtHydrateTests(unittest.TestCase):
         self.write("uv.lock")
         done = self.run_hydrate("--no-copy", slot=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.calls("herdr-heavy"), [])
+        self.assertEqual(self.calls("lane-heavy"), [])
         self.assertEqual(self.calls("uv")[0]["slot"], "held")
 
     def test_refuses_without_the_limiter(self) -> None:
-        (self.bin / "herdr-heavy").unlink()
+        (self.bin / "lane-heavy").unlink()
         self.write("uv.lock")
         done = self.run_hydrate(entries=[{"path": "node_modules", "kind": "dir"}])
         self.assertEqual(done.returncode, 69)
-        self.assertIn("herdr-heavy not found", done.stderr)
+        self.assertIn("lane-heavy not found", done.stderr)
         self.assertEqual(self.calls(), [])
-
-    def test_runs_itself_under_lane_heavy_without_herdr_heavy(self) -> None:
-        # carbon-a #7: wt-hydrate works on Rex/mux machines that have lane-heavy without herdr-heavy.
-        (self.bin / "herdr-heavy").unlink()
-        lane_heavy = self.bin / "lane-heavy"
-        lane_heavy.write_text(FAKE_HEAVY.replace('"herdr-heavy"', '"lane-heavy"'))
-        lane_heavy.chmod(0o755)
-        self.write("uv.lock")
-        done = self.run_hydrate("--no-copy")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        heavy = self.calls("lane-heavy")
-        self.assertEqual(len(heavy), 1, heavy)
-        self.assertTrue(heavy[0]["argv"].startswith(f"-- {sys.executable} {SCRIPT}"), heavy)
-        self.assertEqual([(row["argv"], row["slot"]) for row in self.calls("uv")], [("sync --locked", "fake")])
-
-    def test_prefers_lane_heavy_over_herdr_heavy_when_both_exist(self) -> None:
-        # carbon-a #7: when both lane-heavy and herdr-heavy are on PATH, wt-hydrate prefers lane-heavy.
-        lane_heavy = self.bin / "lane-heavy"
-        lane_heavy.write_text(FAKE_HEAVY.replace('"herdr-heavy"', '"lane-heavy"'))
-        lane_heavy.chmod(0o755)
-        self.write("uv.lock")
-        done = self.run_hydrate("--no-copy")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(len(self.calls("lane-heavy")), 1, self.calls())
-        self.assertEqual(self.calls("herdr-heavy"), [], self.calls())
 
     def test_dry_run_takes_no_slot_and_changes_nothing(self) -> None:
         self.write("pnpm-lock.yaml")
         (self.source / "node_modules").mkdir()
         done = self.run_hydrate("--dry-run", entries=[{"path": "node_modules", "kind": "dir"}])
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.calls("herdr-heavy"), [])
+        self.assertEqual(self.calls("lane-heavy"), [])
         self.assertEqual(self.calls("pnpm"), [])
         self.assertTrue(all("--dry-run" in argv for argv in self.copies()))
         self.assertIn("would copy from", done.stdout)

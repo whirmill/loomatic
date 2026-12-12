@@ -51,8 +51,8 @@ TOOLS = {
     "mux-service": Tool("herdr-service", "mux_rex.service", "mux_rex.service"),
     # mux-job: both backends share mux_job's core; herdr-job runs mux_herdr.job.
     "mux-job": Tool("herdr-job", "mux_rex.job", "mux-job"),
-    # mux_heavy's slots (/tmp/herdr-heavy-<uid>) are shared by Herdr and Rex lanes: one in-process module for both.
-    "lane-heavy": Tool("herdr-heavy", None, "mux_heavy", shared_module="mux_heavy"),
+    # mux_heavy's slots (/tmp/lane-heavy-<uid>) are shared by Herdr and Rex lanes: one in-process module for both.
+    "lane-heavy": Tool(None, None, "mux_heavy", shared_module="mux_heavy"),
 }
 
 # Where each backend keeps a tool's records, under ${XDG_STATE_HOME:-~/.local/state}: with no backend chosen, a
@@ -83,8 +83,9 @@ RECORD_COMMANDS: dict[str, dict[str, tuple[frozenset[str], bool]]] = {
 }
 
 # Neutral environment names and the Herdr names they stand for (longest prefix first), for the Herdr tools this
-# launcher execs. A lane setting has one name, LANE_<X> (mux_shared.lane_env), with no Herdr name.
-ENV_PREFIXES = (("LANE_HEAVY_", "HERDR_HEAVY_"), ("MUX_SERVICE_", "HERDR_SERVICE_"), ("MUX_JOB_", "HERDR_JOB_"))
+# launcher execs. A lane setting has one name, LANE_<X> (mux_shared.lane_env), and a heavy one LANE_HEAVY_<X>
+# (mux_heavy.heavy_env), with no Herdr name.
+ENV_PREFIXES = (("MUX_SERVICE_", "HERDR_SERVICE_"), ("MUX_JOB_", "HERDR_JOB_"))
 ENV_NAMES = {"MUX_CALL_S": "HERDR_CALL_S"}
 ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 
@@ -394,11 +395,8 @@ def herdr_tool(name: str, here: Path, env: Mapping[str, str]) -> str:
     raise MuxError(f"{name} not found: sync the herdr component (Loomatic bootstrap) or choose MUX_BACKEND=rex", 127)
 
 
-def run_shared(tool: str, module_name: str, argv: list[str], env: Mapping[str, str]) -> int:
-    mapped, notes = herdr_env(env)
-    for note in notes:
-        print(f"{tool}: {note}", file=sys.stderr)
-    os.environ.update(mapped)
+def run_shared(module_name: str, argv: list[str]) -> int:
+    """Run module_name's main(argv) in-process with the environment unchanged (its settings have no Herdr name)."""
     try:
         module = importlib.import_module(module_name)
     except ModuleNotFoundError as exc:
@@ -460,7 +458,7 @@ def main(tool: str, argv: list[str], here: Path) -> int:
             chosen = select_backend(env)  # None: each lane's record names its backend
             return run_lane(argv, chosen.backend if chosen else None)
         if spec.shared_module is not None:
-            return run_shared(tool, spec.shared_module, argv, env)
+            return run_shared(spec.shared_module, argv)
         selection = select_backend(env)
         if selection is None:
             if argv[:1] in (["-h"], ["--help"]):

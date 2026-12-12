@@ -11,8 +11,8 @@
 #   Linux  /tmp is a private, empty tmpfs.
 #   macOS  /tmp (/private/tmp) is the SHARED system /tmp, writable on purpose:
 #          Seatbelt cannot remap a path, so the choice is shared or not writable,
-#          and tools that hard-code /tmp, herdr-heavy's slot directory
-#          /tmp/herdr-heavy-<uid> included, must keep working.
+#          and tools that hard-code /tmp, lane-heavy's slot directory
+#          /tmp/lane-heavy-<uid> included, must keep working.
 # Masked unless --trust-home (no read, no write), each one under $HOME that
 # exists at start, file or directory, and the real path a symlink there points
 # to: .ssh .gnupg Library/Keychains .aws .netrc

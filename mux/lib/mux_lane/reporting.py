@@ -212,8 +212,8 @@ def status(args: argparse.Namespace) -> int:
     for label, report in sorted(heavy.items()):
         if report:
             busy = [slot for slot in report.get("slots") or [] if slot.get("busy")]
-            print(f"herdr-heavy{' on ' + label if label else ''}: {len(busy)}/{report.get('max')} slots busy, "
-                  f"load {report['load'][0]:.1f} on {report.get('cores')} cores (herdr-heavy status)")
+            print(f"lane-heavy{' on ' + label if label else ''}: {len(busy)}/{report.get('max')} slots busy, "
+                  f"load {report['load'][0]:.1f} on {report.get('cores')} cores (lane-heavy status)")
     for warning in job_warnings:
         print(f"warning: {warning}")
     flagged = [row["lane"] for row in rows if row["warnings"]]

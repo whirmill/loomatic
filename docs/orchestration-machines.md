@@ -30,7 +30,7 @@ differences (the lane's block lives on that host's Rex server, reached with
    (their short calls over a shared master connection; nothing to set up).
 4. Run its bootstrap so the `mux` component (`lane`, `lane-heavy`,
    `mux-service`, `mux-job`, the lane engine and the guard), the `herdr`
-   component (`herdr-service`, `herdr-heavy`, the event client and
+   component (`herdr-service`, `herdr-layout`, `herdr-job` and
    both plugins) and, on a Linux Rex host, the pinned `rex` binary match the
    coordinator's checkout; the bootstrap links the Herdr plugins when the remote
    server runs. `python3 scripts/check_machines.py`
@@ -52,13 +52,13 @@ differences (the lane's block lives on that host's Rex server, reached with
    per line, `#` comments, never a value, for names only that machine needs,
    such as a project's database URI), old
    bootstrap backups left in the home root (`~/.dotfiles-prestow-*`,
-   `~/.dotfiles-backups`, by name), and its herdr-heavy slots and lane budget. A missing,
+   `~/.dotfiles-backups`, by name), and its lane-heavy slots and lane budget. A missing,
    offline or stale machine is a warning with its remedy, never a failure.
 5. Per-machine load: `export LANE_HEAVY_MAX=<n>` and
-   `LANE_HEAVY_LANE_BUDGET=<n>` (or their `HERDR_HEAVY_*` names) in that machine's
+   `LANE_HEAVY_LANE_BUDGET=<n>` in that machine's
    `~/.config/zsh/secrets.zsh` (machine-local, sourced by every shell, Herdr
    panes and the login zsh of `lane remote` included; an empty value means
-   the default). herdr-heavy slots and the lane budget are per machine by design.
+   the default). lane-heavy slots and the lane budget are per machine by design.
 
 A plain SSH command (`ssh host cmd`) gets `~/.local/bin` on its PATH from
 `zsh/.zshenv`, but loads neither `env.zsh` nor `secrets.zsh` (Homebrew, nvm,
@@ -119,14 +119,14 @@ still ends the remote watcher. Policy, socket directory and limits:
 (calls; handshakes are one per machine per 60 s):
 
 - `start`: 10 SSH calls (15 before): `preflight` (it also answers the
-  `version` fields, herdr-heavy's report and the machine's herdr path), the
+  `version` fields, lane-heavy's report and the machine's herdr path), the
   existing-agent check, the workspace list, `fresh`, the tab, its pane name,
   the mirror `record`, one pane run (the lane marker and the harness defaults
   in one `export`), the agent start and the model line. A `--wt-branch` start
   adds `worktree`, a trust dialog its screen reads and key presses; when other lanes of this
   coordinator are recorded on that machine, the load and one-writer checks
   each add a pane list (none without them).
-- `status`: one `status-batch` per lane machine (herdr-heavy's report and each
+- `status`: one `status-batch` per lane machine (lane-heavy's report and each
   shown lane's result, checkpoints and own job), instead of `heavy` plus a
   `result`, `checkpoints` and `job` call per lane. Herdr's own reads (`herdr
   --machine`: pane list, agent state, screen) are unchanged.
@@ -140,7 +140,7 @@ neither the login PATH (`~/.local/bin`) nor `~/.config/zsh/secrets.zsh`.
 Every `lane remote` op keeps `zsh -lc`: `preflight` (the harness login
 check), `fresh` and `worktree` (git fetch credentials), `record` and
 `close-mirror` (harness trust files, Herdr on PATH), `status-batch` and
-`heavy` (`HERDR_HEAVY_LANE_BUDGET` lives in secrets.zsh) and the rest
+`heavy` (`LANE_HEAVY_LANE_BUDGET` lives in secrets.zsh) and the rest
 (`lane` itself and the Herdr it calls are on the login PATH only). A
 machine whose preflight reports no herdr path (an older copy) gets every call
 in a login shell, and its `version` and `heavy` asked on their own; a copy

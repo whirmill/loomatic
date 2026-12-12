@@ -391,7 +391,7 @@ tailscale terraform tmux tofu turbo uv vagrant vastai vercel vite wrangler wt ya
 """.split())
 # Wrappers looked through (with the options that take a value), as the lane authority guard does.
 WRAPPERS = {"env": {"-u", "--unset", "-C", "--chdir", "-S"}, "lane-heavy": {"--wait-min"},
-            "herdr-heavy": {"--wait-min"}, "nice": {"-n"}, "nohup": set(), "time": set(), "caffeinate": {"-w", "-t"},
+            "nice": {"-n"}, "nohup": set(), "time": set(), "caffeinate": {"-w", "-t"},
             "unbuffer": set(), "stdbuf": {"-i", "-o", "-e"}, "timeout": {"-s", "-k", "--signal", "--kill-after"},
             "gtimeout": {"-s", "-k", "--signal", "--kill-after"}, "exec": {"-a"}, "command": set(), "safe-run": {"--rw"}}
 

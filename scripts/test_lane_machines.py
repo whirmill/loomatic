@@ -311,13 +311,11 @@ class MachineLaneTests(unittest.TestCase):
                     "FAKE_COORD_STATE": str(self.state), "FAKE_ROUTE_LOG": str(self.routes),
                     "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "FAKE_SSH_DOWN", "FAKE_REMOTE_PROTOCOL", "CLAUDE_CONFIG_DIR",
-                    "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "HERDR_HEAVY_SLOT"):
+                    "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW"):
             self.env.pop(key, None)
-        # mux_heavy reads LANE_HEAVY_* before HERDR_HEAVY_*: the caller's heavy settings must not leak in.
+        # The caller's heavy settings must not leak in.
         for key in [key for key in self.env if key.startswith("LANE_HEAVY_")]:
             del self.env[key]
-        for key in ("HERDR_HEAVY_LANE_BUDGET", "HERDR_HEAVY_MAX"):
-            self.env.pop(key, None)
         # No installed git-ff-default: tests mock it in bin.
         self.bin_dir = bin_dir
         self.env["PATH"] = os.pathsep.join([str(bin_dir), *(d for d in os.environ["PATH"].split(os.pathsep)
@@ -326,7 +324,7 @@ class MachineLaneTests(unittest.TestCase):
         heavy = self.base / "heavy-status.py"
         heavy.write_text('import json, os\nprint(json.dumps({"max": 4, "slots": [], "cores": 16, "lane_budget": 10, '
                          '"load": [float(os.environ.get("FAKE_LOAD", "0.5"))] * 3}))\n')
-        self.env["HERDR_HEAVY_BIN"] = str(heavy)
+        self.env["LANE_HEAVY_BIN"] = str(heavy)
         (self.base / "old-release.py").write_text(
             "import json, os\nfrom pathlib import Path\n"
             "mirror = Path(os.environ['XDG_STATE_HOME']) / 'lane/fix-x.mirror'\n"
@@ -1026,13 +1024,13 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(json.loads(self.run_tool("status", "--json").stdout)[0]["marks"], [])  # idle, never sent to
 
     def test_start_there_honors_the_lane_budget_override_there(self) -> None:
-        # The remote lane runs the real herdr-heavy there, whose environment (a login zsh, which reads
+        # The remote lane runs the real lane-heavy there, whose environment (a login zsh, which reads
         # secrets.zsh) sets the override; --force: the real load must not decide it.
         result = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
-                               "--force", HERDR_HEAVY_BIN=str(TOOL.with_name("lane-heavy")),
-                               HERDR_HEAVY_LANE_BUDGET="3", HERDR_HEAVY_DIR=str(self.base / "heavy"))
+                               "--force", LANE_HEAVY_BIN=str(TOOL.with_name("lane-heavy")),
+                               LANE_HEAVY_LANE_BUDGET="3", LANE_HEAVY_DIR=str(self.base / "heavy"))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("0 live lane(s) of this machine there (budget 3 from HERDR_HEAVY_LANE_BUDGET)", result.stdout)
+        self.assertIn("0 live lane(s) of this machine there (budget 3 from LANE_HEAVY_LANE_BUDGET)", result.stdout)
         # The report rides on the preflight, in its login shell: no `heavy` call of its own.
         self.assertTrue(any("zsh -lc 'lane remote preflight --protocol 6 --backend herdr" in line for line in self.lines()))
         self.assertFalse(any("lane remote heavy" in line for line in self.lines()))

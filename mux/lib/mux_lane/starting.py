@@ -135,7 +135,7 @@ def preflight(kind: str, model: str | None, *, over_ssh: bool = False) -> str:
 
 def login_check(args: argparse.Namespace) -> dict:
     """The login check of the start's route where the lane runs: {"login", "cwd"}, a remote peer's whole
-    preflight answer (its version fields, herdr-heavy report and paths). LoginFailed only for a login answer."""
+    preflight answer (its version fields, lane-heavy report and paths). LoginFailed only for a login answer."""
     if not ctx.MACHINE:
         cwd = Path(args.cwd).expanduser()
         if not cwd.is_dir():  # before anything is checked or created, on Herdr as the Rex runner checks it
@@ -288,10 +288,10 @@ def existing_lane(name: str) -> str | None:
 
 
 def load_check(name: str, force: bool, report: dict | None = None) -> str:
-    """The target machine's herdr-heavy budget: a line to print, or LaneError above it unless --force.
+    """The target machine's lane-heavy budget: a line to print, or LaneError above it unless --force.
 
     Over budget: the 1-minute load above the cores, or this machine's recorded live lanes there
-    at herdr-heavy's lane budget (about cores/1.5). `report`: the lane machine's herdr-heavy report its
+    at lane-heavy's lane budget (about cores/1.5). `report`: the lane machine's lane-heavy report its
     preflight already carried (no `heavy` call of its own).
     """
     where = ctx.MACHINE["label"] if ctx.MACHINE else "this machine"
@@ -301,16 +301,16 @@ def load_check(name: str, force: bool, report: dict | None = None) -> str:
         except LaneError as error:
             return f"load on {where}: not checked ({error})"
     if not report or not report.get("load") or not report.get("cores"):
-        return f"load on {where}: not checked (herdr-heavy status unavailable there)"
+        return f"load on {where}: not checked (lane-heavy status unavailable there)"
     cores, load = int(report["cores"]), float(report["load"][0])
     budget = int(report.get("lane_budget") or max(1, round(cores / 1.5)))
     label = ctx.MACHINE["label"] if ctx.MACHINE else None
     live = live_lanes(label, name)
     lanes = len(live)
     origin = report.get("lane_budget_source")
-    source = f" from {origin}" if origin in ("LANE_HEAVY_LANE_BUDGET", "HERDR_HEAVY_LANE_BUDGET") else ""
+    source = f" from {origin}" if origin == "LANE_HEAVY_LANE_BUDGET" else ""
     line = (f"load on {where}: {load:.1f} on {cores} cores, {lanes} live lane(s) of this machine there "
-            f"(budget {budget}{source}); herdr-heavy slots "
+            f"(budget {budget}{source}); lane-heavy slots "
             f"{sum(1 for slot in report.get('slots') or [] if slot.get('busy'))}/{report.get('max')} busy")
     over = [reason for reason, hit in ((f"load {load:.1f} is above {cores} cores", load > cores),
                                        (f"{lanes} lanes reach the budget of {budget}", lanes >= budget)) if hit]
@@ -360,7 +360,7 @@ def start(args: argparse.Namespace) -> int:
         answer = routed_check(args)  # the route taken: its own preflight there, so its harness's peer paths
         same_vendor_branch(args)
         login, cwd = answer["login"], answer["cwd"]
-        # A peer's preflight carries its version fields, herdr-heavy's report and its herdr path.
+        # A peer's preflight carries its version fields, lane-heavy's report and its herdr path.
         version = answer if "protocol" in answer else None
         if isinstance(answer.get("heavy"), dict):
             heavy = answer["heavy"]

@@ -205,10 +205,10 @@ def project_workspace(label: str | None, cwd: str, lane: str) -> tuple[str, dict
 
 
 def heavy_report() -> dict | None:
-    """Slot, load and lane-budget report: in-process via mux_heavy, or subprocess when LANE_HEAVY_BIN (else its
-    alias HERDR_HEAVY_BIN, as every lane-heavy knob: mux_heavy.heavy_env) is set.
+    """Slot, load and lane-budget report: in-process via mux_heavy, or subprocess when LANE_HEAVY_BIN is set
+    (mux_heavy.heavy_env).
 
-    Returns None when the report fails (for example, HERDR_HEAVY_DIR_REQUIRED without HERDR_HEAVY_DIR or a
+    Returns None when the report fails (for example, LANE_HEAVY_DIR_REQUIRED without LANE_HEAVY_DIR or a
     failing LANE_HEAVY_BIN): in-process, any exception degrades to None, as a failing subprocess did.
     """
     if (found := mux_heavy.heavy_env("BIN")) is not None:

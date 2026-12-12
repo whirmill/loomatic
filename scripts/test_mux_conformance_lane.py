@@ -118,7 +118,7 @@ class LaneHarness:
             "PYTHONDONTWRITEBYTECODE": "1",
             "MUX_NOTICE_TTY": "none",
             "CLAUDE_CODE_SESSION_ID": "coordinator-session",
-            "HERDR_HEAVY_BIN": str(self.heavy),
+            "LANE_HEAVY_BIN": str(self.heavy),
             "LANE_AUTO_PRUNE": "0",
             **hygiene.env(),
         }

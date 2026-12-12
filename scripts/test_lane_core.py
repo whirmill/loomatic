@@ -794,7 +794,7 @@ class LaneTests(unittest.TestCase):
         self.assertIn("checkpoints are not watched", self.log("lane-z"))
 
 
-# herdr-heavy status --json with a load and cores the test sets (FAKE_LOAD, FAKE_CORES).
+# lane-heavy status --json with a load and cores the test sets (FAKE_LOAD, FAKE_CORES).
 FAKE_HEAVY = """import json, os
 print(json.dumps({"max": 3, "slots": [], "load": [float(os.environ.get("FAKE_LOAD", "0.5"))] * 3,
                   "cores": int(os.environ.get("FAKE_CORES", "8")), "lane_budget": int(os.environ.get("FAKE_BUDGET", "5"))}))
@@ -825,18 +825,17 @@ class LifecycleTestCase(unittest.TestCase):
         self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": path_without_ff(bin_dir), "FAKE_LOG": str(self.calls),
                     "FAKE_STATE": str(self.state), "XDG_STATE_HOME": str(base / "xdg"), "HOME": str(base / "home"),
                     "CLAUDE_CODE_SESSION_ID": "own-session", "HERDR_PANE_ID": "w9:p9",
-                    "HERDR_HEAVY_DIR": str(base / "heavy"), "HERDR_SOCKET_PATH": str(base / "no-herdr.sock")}
-        for key in ("CODEX_THREAD_ID", "HERDR_HEAVY_SLOT", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW"):
+                    "HERDR_SOCKET_PATH": str(base / "no-herdr.sock")}
+        for key in ("CODEX_THREAD_ID", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW"):
             self.env.pop(key, None)
-        # mux_heavy reads LANE_HEAVY_* before HERDR_HEAVY_*: the caller's heavy settings must not leak in.
+        # The caller's heavy settings must not leak in (the test's own LANE_HEAVY_DIR is set below).
         for key in [key for key in self.env if key.startswith("LANE_HEAVY_")]:
             del self.env[key]
-        for key in ("HERDR_HEAVY_LANE_BUDGET", "HERDR_HEAVY_MAX"):
-            self.env.pop(key, None)
         self.env.pop("CLAUDE_CONFIG_DIR", None)
         self.env.pop("CODEX_HOME", None)  # Codex's config: ~/.codex/config.toml in the test's HOME
         (base / "heavy-status.py").write_text(FAKE_HEAVY)
-        self.env["HERDR_HEAVY_BIN"] = str(base / "heavy-status.py")
+        self.env["LANE_HEAVY_DIR"] = str(base / "heavy")
+        self.env["LANE_HEAVY_BIN"] = str(base / "heavy-status.py")
         self.base, self.bin_dir = base, bin_dir
         self.cwd = base / "worktree"
         self.cwd.mkdir()

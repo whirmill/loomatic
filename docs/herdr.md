@@ -304,9 +304,10 @@ ends the command within about a minute.
 
 ## Heavy commands
 
-`herdr-heavy <command>` (herdr component, `~/.local/bin`) runs an install,
+`lane-heavy <command>` (mux component, `~/.local/bin`, the same on Herdr and
+Rex; the herdr component has no heavy command of its own) runs an install,
 typecheck, lint or build under `nice` once one of a few machine-wide slots is
-free; `herdr-heavy status` shows holders, waiters and load, and `herdr-heavy
+free; `lane-heavy status` shows holders, waiters and load, and `lane-heavy
 doctor` warns when Spotlight indexes the worktree volume. Why and how lanes use
 it: [orchestration.md](orchestration.md#heavy-commands-and-machine-load).
 
@@ -351,7 +352,7 @@ a fake server that enforces Herdr's move rules; `scripts/test_lane_core.py` and
 the orchestration skill and the Codex lane hooks; `scripts/test_herdr_autoname.py`
 and `scripts/test_herdr_laneguard.py` the two plugins; `scripts/test_herdr_service.py`
 `herdr-service`; `scripts/test_mux_herdr_job.py` `herdr-job`; `scripts/test_herdr_agent_setup.py` the agent-integration step; and
-`scripts/test_herdr_heavy.py` the heavy-command slots, waits and the Spotlight
+`scripts/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
 check. After a Herdr bump, `python3 scripts/check_herdr_runtime.py` checks the
 installed CLI still has every command, flag, value and JSON field the helpers use
 (lanes, services, jobs, layouts, the plugins, agy lanes, the machine, status and

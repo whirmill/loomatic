@@ -84,12 +84,11 @@ WRAPPER_OPTIONS = {
                   "--version --validate",
                   "--auth-type --close-from --login-class --chdir --group --host --prompt --chroot --role "
                   "--command-timeout --type --other-user --user", "--preserve-env"),
-    "herdr-heavy": _opts("h", long_flags="--help", long_valued="--wait-min"),
+    "lane-heavy": _opts("h", long_flags="--help", long_valued="--wait-min"),
     "safe-run": _opts("h", long_flags="--ro-home --temp-home --trust-home --no-network --network --dry-run --help",
                       long_valued="--rw"),
 }
 WRAPPER_OPTIONS["gtimeout"] = WRAPPER_OPTIONS["timeout"]
-WRAPPER_OPTIONS["lane-heavy"] = WRAPPER_OPTIONS["herdr-heavy"]
 # `mux-service`/`herdr-service ACTION ...` (herdr/bin/herdr-service and mux/lib/mux_rex/service.py, the same
 # grammar): argv splits at its first `--`; argparse reads the words before it (one positional name, long options
 # by any unique prefix, as `--x=V` or `--x V`, and -h; `start` also takes the hidden --lane-guard/--lane-allow that
@@ -353,10 +352,10 @@ def _service(words: list[str], index: int, chdir: list[str | None] | None) -> in
 
 
 def unwrap(words: list[str], env: dict[str, str], chdir: list[str | None] | None = None) -> list[str] | None:
-    """The words from the real program on, past wrappers such as env, sudo, herdr-heavy (lane-heavy), mux-job run
+    """The words from the real program on, past wrappers such as env, sudo, lane-heavy, mux-job run
     or mux-service start.
 
-    None when the command only inspects (command -v, herdr-heavy status, mux-job wait, mux-service list). The
+    None when the command only inspects (command -v, lane-heavy status, mux-job wait, mux-service list). The
     directories the wrappers run it in (env -C, sudo -D, mux-job run --cwd, mux-service start --cwd), in order, are appended
     to chdir (None: one on another machine). A wrapper option outside its grammar (WRAPPER_OPTIONS, SERVICE_RUNS)
     raises Uncheckable, and so does a program or wrapper word the guard cannot resolve (unresolved): behind
@@ -407,7 +406,7 @@ def unwrap(words: list[str], env: dict[str, str], chdir: list[str | None] | None
         elif name in ("timeout", "gtimeout"):
             after = _skip(words, index + 1, WRAPPER_OPTIONS[name], name)
             index = len(words) if after is None else after + 1  # the duration, then the command
-        elif name in WRAPPER_OPTIONS and name not in ("herdr-heavy", "lane-heavy", "safe-run"):
+        elif name in WRAPPER_OPTIONS and name not in ("lane-heavy", "safe-run"):
             found: list[tuple[str, str | None]] = []
             after = _skip(words, index + 1, WRAPPER_OPTIONS[name], name, found)
             if after is None:
@@ -421,7 +420,7 @@ def unwrap(words: list[str], env: dict[str, str], chdir: list[str | None] | None
                     index += 1
         elif name == "busybox":  # busybox APPLET ARGS
             index += 1
-        elif name in ("herdr-heavy", "lane-heavy"):
+        elif name == "lane-heavy":
             if index + 1 < len(words) and words[index + 1] in ("status", "doctor"):
                 return None
             after = _skip(words, index + 1, WRAPPER_OPTIONS[name], name)

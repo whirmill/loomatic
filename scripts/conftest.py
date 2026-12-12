@@ -3,7 +3,7 @@
 Loaded before the xdist workers start, so they and every process a test starts inherit what it sets:
 - the gate's hermetic environment (check_all.hermetic_env of check_all.source_environment): no bytecode written,
   no global Git config, no Rex agent setup or terminal notice, no lane markers, no XDG base directories, no
-  multiplexer session or harness home of the caller, HERDR_HEAVY_DIR_REQUIRED=1;
+  multiplexer session or harness home of the caller, LANE_HEAVY_DIR_REQUIRED=1;
 - a temporary HOME for the run (TEST_HOME names it; removed at the end), so nothing reads or writes the caller's
   home; uv keeps the caller's cache and Python installs (UV_CACHE_DIR, UV_PYTHON_INSTALL_DIR), as on the
   --machine suites;

@@ -190,7 +190,7 @@ class MachineReportTests(unittest.TestCase):
         executable(node, f"#!/bin/sh\n[ \"$1\" = --version ] && echo v{NODE_PIN} || echo 1.8.0\n")  # node, or Pi through it
         executable(home / ".local/bin/pi", f'#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexec {node} /x/cli.js "$@"\n')
         executable(home / ".local/bin/herdr", "#!/bin/sh\necho herdr 0.9.5\n")
-        executable(home / ".local/bin/herdr-heavy", "#!/bin/sh\necho '{\"max\": 4, \"lane_budget\": 9}'\n")
+        executable(home / ".local/bin/lane-heavy", "#!/bin/sh\necho '{\"max\": 4, \"lane_budget\": 9}'\n")
         executable(home / ".local/bin/kubectl", "#!/bin/sh\n[ \"$1\" = version ] && echo 'Client Version: v1.37.3' || printf 'aks-dev\\naks-prod\\n'\n")
         (home / ".kube").mkdir(parents=True)
         (home / ".kube/config").write_text("apiVersion: v1\n")
@@ -224,10 +224,10 @@ class MachineReportTests(unittest.TestCase):
         self.assertTrue(lines[0].startswith(f"machine {socket.gethostname().split('.')[0]} (this machine): matches origin/main"),
                         lines[0])
         self.assertTrue(lines[1].startswith("machine faraway: matches origin/main"), lines[1])
-        self.assertTrue(lines[1].endswith("herdr-heavy 4 slots, lane budget 9, notify off, memory sync off"), lines[1])
+        self.assertTrue(lines[1].endswith("lane-heavy 4 slots, lane budget 9, notify off, memory sync off"), lines[1])
         self.assertIn("machine old: disabled", lines)
         # A budget from the neutral LANE_HEAVY_LANE_BUDGET names it.
-        executable(self.home("box") / ".local/bin/herdr-heavy", "#!/bin/sh\necho '{\"max\": 4, \"lane_budget\": 5, "
+        executable(self.home("box") / ".local/bin/lane-heavy", "#!/bin/sh\necho '{\"max\": 4, \"lane_budget\": 5, "
                    "\"lane_budget_source\": \"LANE_HEAVY_LANE_BUDGET\"}'\n")
         faraway = next(line for line in self.lines() if line.startswith("machine faraway: "))
         self.assertIn("lane budget 5 (LANE_HEAVY_LANE_BUDGET),", faraway)
@@ -1237,7 +1237,7 @@ esac
         executable(node, f"#!/bin/sh\n[ \"$1\" = --version ] && echo v{NODE_PIN} || echo 1.8.0\n")
         executable(home / ".local/bin/pi", f'#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexec {node} /x/cli.js "$@"\n')
         executable(home / ".local/bin/herdr", "#!/bin/sh\necho herdr 0.9.5\n")
-        executable(home / ".local/bin/herdr-heavy", "#!/bin/sh\necho '{\"max\": 4, \"lane_budget\": 9}'\n")
+        executable(home / ".local/bin/lane-heavy", "#!/bin/sh\necho '{\"max\": 4, \"lane_budget\": 9}'\n")
         executable(home / ".local/bin/kubectl", "#!/bin/sh\n[ \"$1\" = version ] && echo 'Client Version: v1.37.3' || printf 'aks-dev\\naks-prod\\n'\n")
         (home / ".kube").mkdir(parents=True)
         (home / ".kube/config").write_text("apiVersion: v1\n")
@@ -1437,7 +1437,7 @@ class PinnedSelectionMachineReportTests(unittest.TestCase):
         executable(home / ".local/bin/pi",
                    f'#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexec {node} /x/cli.js "$@"\n')
         executable(home / ".local/bin/herdr", "#!/bin/sh\necho herdr 0.9.5\n")
-        executable(home / ".local/bin/herdr-heavy", '#!/bin/sh\necho \'{"max": 4, "lane_budget": 9}\'\n')
+        executable(home / ".local/bin/lane-heavy", '#!/bin/sh\necho \'{"max": 4, "lane_budget": 9}\'\n')
         for path, data in self.PIN_FILES.items():
             if self.PIN_COMPONENT[path] == "nvim":
                 continue
@@ -1478,7 +1478,7 @@ class PinnedSelectionMachineReportTests(unittest.TestCase):
         if self.box_home.exists():
             shutil.rmtree(self.box_home)
         self.box_home.mkdir()
-        executable(self.box_home / ".local/bin/herdr-heavy", '#!/bin/sh\necho \'{"max": 2, "lane_budget": 4}\'\n')
+        executable(self.box_home / ".local/bin/lane-heavy", '#!/bin/sh\necho \'{"max": 2, "lane_budget": 4}\'\n')
         (self.box_home / ".config/zsh").mkdir(parents=True)
         (self.box_home / ".config/zsh/secrets.zsh").write_text('export ALPHA_TOKEN="x"\nexport BETA_URI="x"\n')
         (self.box_home / ".ssh").mkdir(parents=True)

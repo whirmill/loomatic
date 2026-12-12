@@ -27,7 +27,7 @@ tailscale terraform tmux tofu turbo uv vagrant vastai vercel vite wrangler wt ya
 // Wrappers looked through, with the options that take a value (mux-job's WRAPPERS).
 const WRAPPERS: Record<string, Set<string>> = {
 	env: new Set(["-u", "--unset", "-C", "--chdir", "-S"]), "lane-heavy": new Set(["--wait-min"]),
-	"herdr-heavy": new Set(["--wait-min"]), nice: new Set(["-n"]), nohup: new Set(), time: new Set(),
+	nice: new Set(["-n"]), nohup: new Set(), time: new Set(),
 	caffeinate: new Set(["-w", "-t"]), unbuffer: new Set(), stdbuf: new Set(["-i", "-o", "-e"]),
 	timeout: new Set(["-s", "-k", "--signal", "--kill-after"]), gtimeout: new Set(["-s", "-k", "--signal", "--kill-after"]),
 	exec: new Set(["-a"]), command: new Set(), "safe-run": new Set(["--rw"]),
