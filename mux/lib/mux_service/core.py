@@ -401,7 +401,7 @@ class ServiceCore:
         self.backend = backend
         self.store = Store(backend.state_parts, backend.dumps)
 
-    # Knobs: MUX_SERVICE_* then HERDR_SERVICE_* on Rex, HERDR_SERVICE_* on Herdr ------------------
+    # Knobs: MUX_SERVICE_* on both backends -----------------------------------------------------
 
     def knob(self, name: str) -> float:
         for prefix in self.backend.knob_prefixes:

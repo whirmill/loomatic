@@ -2,8 +2,8 @@
 
 `lane` and `lane-heavy` run in-process on both backends (the lane engine, mux_lane, and mux_heavy). `mux-layout`,
 `mux-service` and `mux-job` are the neutral names of `herdr-layout`, `herdr-service` and `herdr-job`: on the Herdr
-backend they exec the Herdr tool unchanged, after mapping the neutral environment names onto the Herdr ones; on the
-Rex backend they call `main(argv)` of the tool's `mux_rex` module; while that module is missing, they exit 69 and
+backend they exec the Herdr tool unchanged, with the environment unchanged (both read the neutral MUX_SERVICE_*,
+MUX_JOB_* and MUX_CALL_S names); on the Rex backend they call `main(argv)` of the tool's `mux_rex` module; while that module is missing, they exit 69 and
 say so. `mux backend` reports the choice and its source; `mux backend set rex|herdr` records this machine's choice.
 
 There is no built-in backend (issue #142). Without a choice (no MUX_BACKEND, no Rex or Herdr session, no
@@ -81,13 +81,6 @@ RECORD_COMMANDS: dict[str, dict[str, tuple[frozenset[str], bool]]] = {
         "list": (frozenset({"--machine"}), True),
     },
 }
-
-# Neutral environment names and the Herdr names they stand for (longest prefix first), for the Herdr tools this
-# launcher execs. A lane setting has one name, LANE_<X> (mux_shared.lane_env), and a heavy one LANE_HEAVY_<X>
-# (mux_heavy.heavy_env), with no Herdr name.
-ENV_PREFIXES = (("MUX_SERVICE_", "HERDR_SERVICE_"), ("MUX_JOB_", "HERDR_JOB_"))
-ENV_NAMES = {"MUX_CALL_S": "HERDR_CALL_S"}
-ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 
 USAGE = """usage: mux backend [--json]
        mux backend set rex|herdr
@@ -331,10 +324,6 @@ def run_lane(argv: list[str], backend: str | None) -> int:
 
         print(GUARD_RETIRED, file=sys.stderr)
         return 2
-    mapped, notes = herdr_env(os.environ)
-    for note in notes:
-        print(f"lane: {note}", file=sys.stderr)
-    os.environ.update(mapped)  # before mux_lane.config reads its tuning variables
     lib = Path(__file__).resolve().parents[1]
     if not (lib / "mux_lane").is_dir():
         raise MuxError("the mux_lane package is missing: sync the mux component (Loomatic bootstrap)", 1)
@@ -355,33 +344,6 @@ def help_without_choice(tool: str, env: Mapping[str, str]) -> int:
           f"MUX_BACKEND=herdr {tool} --help. Without a choice, the commands on existing records still run on "
           "their records' backend (docs/mux.md, Backend choice).")
     return 0
-
-
-def herdr_name(name: str) -> str | None:
-    """The Herdr environment name a neutral one stands for, or None."""
-    if name in ENV_NAMES:
-        return ENV_NAMES[name]
-    if not ENV_NAME.fullmatch(name):
-        return None
-    for neutral, herdr in ENV_PREFIXES:
-        if name.startswith(neutral) and len(name) > len(neutral):
-            return herdr + name[len(neutral):]
-    return None
-
-
-def herdr_env(env: Mapping[str, str]) -> tuple[dict[str, str], list[str]]:
-    """env with each neutral name copied onto its Herdr name (the neutral value wins), and notes on conflicts."""
-    mapped = dict(env)
-    notes: list[str] = []
-    for name, value in sorted(env.items()):
-        target = herdr_name(name)
-        if target is None:
-            continue
-        old = env.get(target)
-        if old is not None and old != value:
-            notes.append(f"{name}={value} overrides {target}={old}")
-        mapped[target] = value
-    return mapped, notes
 
 
 def herdr_tool(name: str, here: Path, env: Mapping[str, str]) -> str:
@@ -475,11 +437,8 @@ def main(tool: str, argv: list[str], here: Path) -> int:
         if selection.backend == "herdr" or spec.rex_module is None:
             assert spec.herdr is not None
             path = herdr_tool(spec.herdr, here, env)
-            mapped, notes = herdr_env(env)
-            for note in notes:
-                print(f"{tool}: {note}", file=sys.stderr)
             sys.stdout.flush()
-            os.execve(path, [spec.herdr, *argv], mapped)
+            os.execve(path, [spec.herdr, *argv], dict(env))
         return run_rex(tool, spec, argv)
     except MuxError as exc:
         print(f"{tool}: {exc}", file=sys.stderr)

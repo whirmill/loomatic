@@ -30,8 +30,7 @@ makes `start` read the pane for the service's own line.
 A Ctrl-C typed by hand is recorded as "interrupted by hand" and never respawned.
 With --respawn SECONDS the command runs again after each exit: SECONDS after a
 run that lasted MUX_SERVICE_FAST_S (60), else doubling from SECONDS up to
-MUX_SERVICE_BACKOFF_MAX_S (300); it never gives up (each knob also as HERDR_SERVICE_*, the neutral name
-first). Notifications come on
+MUX_SERVICE_BACKOFF_MAX_S (300); it never gives up. Notifications come on
 transitions only: down once (the first exit after the service was up), back up
 once (its --ready line matched again on a new run, or, without --ready, the run
 lasted MUX_SERVICE_FAST_S). A pane closed by hand or whose shell ended while the
@@ -113,7 +112,7 @@ import threading
 import time
 from pathlib import Path
 
-# The knobs (mux_service.core.KNOBS, under MUX_SERVICE_ then HERDR_SERVICE_): STOP_S (15) the grace period after Ctrl-C, FAST_S (60) a
+# The knobs (mux_service.core.KNOBS, under MUX_SERVICE_): STOP_S (15) the grace period after Ctrl-C, FAST_S (60) a
 # run shorter than this is a fast exit, BACKOFF_MAX_S (300) the cap of the doubling respawn delay, POLL_S (1) how
 # often a respawned run is checked for --ready.
 # The typed line's hook protocol: a pane keeps the line it was typed with, so the hook knows which one ran it.
@@ -124,7 +123,7 @@ START_S = 30.0  # without --ready, how long `start` waits for the typed command 
 # A command killed by SIGHUP most likely went with its pane: the runner waits this long for its own (as on Rex).
 HANGUP_GRACE_S = 1.0
 # Set by `--machine` on the caller's side, so hints printed here name that machine.
-MACHINE = os.environ.get("HERDR_SERVICE_MACHINE") or None
+MACHINE = os.environ.get("MUX_SERVICE_MACHINE") or None
 VIA = f" --machine {MACHINE}" if MACHINE else ""
 
 
@@ -192,7 +191,6 @@ class Herdr(core.Backend):
     restart_workspace_help = "start it in this workspace instead of the default/recorded one"
     machine_help = "a saved Herdr machine: run this command there"
     lane_actions = ("start", "restart")
-    knob_prefixes = ("MUX_SERVICE_", "HERDR_SERVICE_")  # the neutral name wins, as on Rex
     doc = __doc__ or ""
     lenient = ("exited",)  # a newer line's hook arguments: an unknown protocol (parsed)
     errors = (ServiceError, herdr_shared.HerdrError)
@@ -234,7 +232,7 @@ class Herdr(core.Backend):
             args.proto = max(args.proto, PROTO + 1)
 
     def machine(self, label: str) -> tuple[str, list[str]]:
-        return herdr_shared.saved_machine(label)["target"], [f"HERDR_SERVICE_MACHINE={label}"]
+        return herdr_shared.saved_machine(label)["target"], [f"MUX_SERVICE_MACHINE={label}"]
 
     def start(self, args: argparse.Namespace) -> int:
         return start(args)

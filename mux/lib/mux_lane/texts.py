@@ -574,7 +574,7 @@ settle ends it).""",
 With no wait armed, laneguard notifies instead: a blocked lane, a result nobody
 waits for, and "Coordinator pane <pane> stopped with N lane(s) nobody waits on".""",
     "state": """Each setting named here is read as LANE_<X>, its one name; the call bound also as
-MUX_CALL_S or HERDR_CALL_S (after LANE_CALL_S).
+MUX_CALL_S (after LANE_CALL_S).
 Every herdr call is bounded (its own --timeout plus LANE_CALL_S, default
 60 s; herdr_unresponsive past it), and so is every remote op (the watch at its
 timeout plus 90 s). A wait stopped by a signal (SIGTERM from a replacement or

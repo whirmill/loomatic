@@ -140,24 +140,17 @@ The machine report notes each machine with the mux commands and no choice.
 ## Herdr backend
 
 The launcher execs the Herdr tool next to it in `~/.local/bin` (otherwise the one on `PATH`), with
-arguments, stdin, stdout and exit status unchanged. Before that, it copies neutral environment names
-onto the Herdr ones:
-
-| Neutral | Herdr |
-|---|---|
-| `MUX_SERVICE_*` | `HERDR_SERVICE_*` |
-| `MUX_JOB_*` | `HERDR_JOB_*` |
-| `MUX_CALL_S` | `HERDR_CALL_S` |
-
-When both names are set with different values, the neutral one wins and the launcher notes the
-conflict on stderr. Herdr's own variables (`HERDR_ENV`, `HERDR_PANE_ID`, `HERDR_SOCKET_PATH`,
-`HERDR_PLUGIN_*`) are not renamed.
+arguments, stdin, stdout, environment and exit status unchanged: it maps no environment names. Each
+setting has one neutral name on both backends, which the Herdr tools read themselves: `MUX_SERVICE_*`
+(`herdr-service`, including `MUX_SERVICE_MACHINE`), `MUX_JOB_*` and `MUX_JOB_HERDR` (`herdr-job`), and
+`LANE_CALL_S`/`MUX_CALL_S` (the call bound below). Herdr's own variables (`HERDR_ENV`, `HERDR_PANE_ID`,
+`HERDR_SOCKET_PATH`, `HERDR_PLUGIN_*`) keep their names.
 
 ### Lane settings
 
 A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read it themselves
 (`mux_shared.lane_env`), whichever launcher runs (`lane`, `mux-job` and `herdr-job`) and on either backend:
-`LANE_ASYNC_OK=1 mux-job wait` works on Rex, where the launcher maps no names. This covers the lane engine's tuning
+`LANE_ASYNC_OK=1 mux-job wait` works the same on both backends. This covers the lane engine's tuning
 (`LANE_IDLE_GRACE_S`, `LANE_PRUNE_DAYS`, `LANE_AUTO_PRUNE`, `LANE_LOCK_TIMEOUT_S`...), the Rex backend's
 (`LANE_REX`, `LANE_REX_HOST_TIMEOUT_S`, `LANE_REX_PASTE_SETTLE_S`, `LANE_REX_QUIET_READY_S`,
 `LANE_REX_SUBMIT_S`, `LANE_REX_STREAM_READY_S` (3: how long a new `rex events` stream may stay silent before
@@ -166,8 +159,8 @@ the wait polls instead), `LANE_REX_NO_EVENTS_POLL_S` (1: that poll's interval), 
 these names on either backend.
 
 The bound of one multiplexer call (default 60 s for the lane engine, 30 s for `mux handoff`) is one
-setting under three names, the first one set winning: `LANE_CALL_S`, `MUX_CALL_S`, then the alias
-`HERDR_CALL_S`: with `LANE_CALL_S=5`, a wedged `rex` or `herdr` call fails at 5 s.
+setting under two names, the first one set winning: `LANE_CALL_S`, then `MUX_CALL_S`: with
+`LANE_CALL_S=5`, a wedged `rex` or `herdr` call fails at 5 s.
 
 ## Rex backend
 
@@ -405,7 +398,7 @@ mux-service stop web
   runs with `--autostart=false`.
 - Records: `${XDG_STATE_HOME:-~/.local/state}/mux-service/rex/<name>.json`, apart from Herdr's
   `herdr-service/`. Rex keeps a block's ID when it moves to another window or session, so the record
-  follows it without labels. The tuning variables are read as `MUX_SERVICE_*`, then `HERDR_SERVICE_*`;
+  follows it without labels. The tuning variables are `MUX_SERVICE_*` (one name, as on Herdr);
   `MUX_SERVICE_REX` names the `rex` CLI (default: `rex` on PATH, else the one in Rex.app), and `start`
   passes the ones set to the window.
 
@@ -641,8 +634,8 @@ lane behaviour are the ones above; its messages and result file say `mux-job` to
   the pane must carry the label `job-<name>` and the recorded shell PID (the runner's), else it is not the
   job's and is left alone. A `codex queue` that fails is also a Herdr notification (first and last lines of
   the outcome).
-- State: `${XDG_STATE_HOME:-~/.local/state}/mux-job/herdr/`. Knobs are `MUX_JOB_*`, then their
-  `HERDR_JOB_*` aliases (the neutral name wins, as everywhere); `MUX_JOB_HERDR` names the `herdr` CLI.
+- State: `${XDG_STATE_HOME:-~/.local/state}/mux-job/herdr/`. Knobs are `MUX_JOB_*`, one name as on Rex;
+  `MUX_JOB_HERDR` names the `herdr` CLI.
 - A failed job's tab closes after its failure notification, as on Rex. The owner pane is `$HERDR_PANE_ID`
   (`pane get` tells whether it is gone). Lane start exports `LOOMATIC_LANE_GENERATION` on Herdr as on Rex,
   so a Herdr lane's jobs record their generation too.

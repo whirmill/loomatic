@@ -21,9 +21,10 @@ Covers:
   - Process scan (`mux_lane.processes.waits_on`) and laneguard count `lane wait`, `lane watch`, and
     `lane remote lanes --lane <lane>` as armed.
   - Laneguard notice hints say `lane watch <lanes>` / `lane wait <lane>`, never `herdr-lane`.
-- Repository guard: tracked files (`git ls-files`) contain no `herdr-lane|herdr_lane|HERDR_LANE_|state/herdr-lane`
-  or `herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy` outside the explicit allowlist (retired Pi package
-  `herdr-lane-wait`, `config/retired-paths.json`, `pi/retired-settings.toml`, and the #74 cutover test files).
+- Repository guard: tracked files (`git ls-files`) contain no `herdr-lane|herdr_lane|HERDR_LANE_|state/herdr-lane`,
+  `herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy`, or `HERDR_SERVICE_|HERDR_JOB_|HERDR_CALL_S` outside the explicit
+  allowlist (retired Pi package `herdr-lane-wait`, Class A `HERDR_SERVICE_BIN`, `config/retired-paths.json`,
+  `pi/retired-settings.toml`, and the #74 cutover test files).
 """
 from __future__ import annotations
 
@@ -53,10 +54,12 @@ SAFE_RUN = REPO / "pi/bin/safe-run"
 PI_LOOMATIC_CORE = REPO / "pi/.pi/agent/packages/loomatic-core/index.ts"
 
 # Retired Pi package name from #130 (design §1.6: frozen historical name) is excluded via (?!-wait),
-# and the Herdr laneguard plugin test name (`test_herdr_laneguard.py`, Class A kept) via (?!guard).
+# the Herdr laneguard plugin test name (`test_herdr_laneguard.py`, Class A kept) via (?!guard),
+# and `HERDR_SERVICE_BIN` (design §1.4: Class A, laneguard's override for locating `herdr-service`) via (?!BIN\b).
 LEGACY_LANE_RE = re.compile(
     r"herdr-lane(?!-wait)|herdr_lane(?!guard)|HERDR_LANE_|state/herdr-lane"
     r"|herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy"
+    r"|HERDR_SERVICE_(?!BIN\b)|HERDR_JOB_|HERDR_CALL_S"
 )
 REPO_GUARD_ALLOWLIST = frozenset({
     "config/retired-paths.json",
@@ -64,6 +67,7 @@ REPO_GUARD_ALLOWLIST = frozenset({
     "scripts/test_lane_only_engine.py",
     "scripts/test_lane_state_dir_and_wakes.py",
     "scripts/test_lane_heavy_only.py",
+    "scripts/test_mux_neutral_env.py",
 })
 
 FAKE_LANEGUARD_HERDR = """#!/bin/sh
@@ -689,13 +693,14 @@ def test_laneguard_hints_name_lane_watch_and_wait() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I. Repository guard (PR 3)
+# I. Repository guard (PR 3, extended by PR 2 and PR 4)
 # ---------------------------------------------------------------------------
 
 
 def test_no_legacy_herdr_lane_names_in_tracked_files() -> None:
-    """Tracked files (`git ls-files`) contain no `herdr-lane|herdr_lane|HERDR_LANE_|state/herdr-lane`
-    or `herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy` outside the explicit allowlist."""
+    """Tracked files (`git ls-files`) contain no `herdr-lane|herdr_lane|HERDR_LANE_|state/herdr-lane`,
+    `herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy`, or `HERDR_SERVICE_(?!BIN)|HERDR_JOB_|HERDR_CALL_S`
+    outside the explicit allowlist."""
     tracked = subprocess.run(
         ["git", "-C", str(REPO), "ls-files", "-z"],
         check=True, capture_output=True,
@@ -720,7 +725,7 @@ def test_no_legacy_herdr_lane_names_in_tracked_files() -> None:
                 bad_lines.append(f"{rel}:{lineno}: {line.strip()[:120]}")
 
     assert not bad_paths and not bad_lines, (
-        f"legacy lane/heavy names remain in tracked files "
+        f"legacy herdr names remain in tracked files "
         f"({len(bad_paths)} paths, {len(bad_lines)} lines):\n"
         + "\n".join(bad_paths[:20] + bad_lines[:30])
     )

@@ -11,7 +11,7 @@ from . import autoprune, ctx, lane_jobs, ledger
 from .backend import LocalPanes, current_name, pane_backend
 from .api import close_pane_id, herdr_session, lane_agent, pinned_herdr, wait_state
 from .api import panes as pane_rows
-from .config import HERDR_CALL_S, SETTLED_UNTIL
+from .config import CALL_S, SETTLED_UNTIL
 from .errors import LaneError
 from .remote import close_capabilities, machine, remote
 from .state import (
@@ -206,7 +206,7 @@ def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[],
             if stamped:
                 payload["recover_missing"] = True
             answer = remote("close-mirror", *args, "--data", json.dumps(payload), "--timeout-ms", str(timeout_ms),
-                            timeout=timeout_ms / 1000 + 10 * HERDR_CALL_S + 30
+                            timeout=timeout_ms / 1000 + 10 * CALL_S + 30
                             + (lane_jobs.STOP_TIMEOUT_S * 4 if jobs == "stop" else 0))
             if answer.get("jobs_running") is True and answer.get("closed") is False:
                 # Refused there before its pane was touched: nothing to record here either.

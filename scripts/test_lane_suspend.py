@@ -167,8 +167,6 @@ HOOKED_LANE = r'''import os, runpy, sys
 sys.dont_write_bytecode = True
 LANE = os.environ["HOOKED_LANE_TARGET"]
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(LANE)), "lib"))
-from mux_dispatch.core import herdr_env
-os.environ.update(herdr_env(os.environ)[0])  # as mux_rex.lane does, before mux_lane.config reads it
 import mux_lane.starting as starting
 from mux_lane.state import state_path
 real_model_line, real_start = starting.model_line, starting.start

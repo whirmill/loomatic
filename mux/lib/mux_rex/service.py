@@ -121,7 +121,6 @@ class Rex(core.Backend):
     restart_workspace_help = "start it in this Rex session instead of the default/recorded one"
     machine_help = "a Rex host (rex hosts): run this command there"
     lane_actions = ("start", "restart")
-    knob_prefixes = ("MUX_SERVICE_", "HERDR_SERVICE_")
     doc = __doc__ or ""
 
     def find_workspace(self, target: str) -> tuple[str | None, str | None]:

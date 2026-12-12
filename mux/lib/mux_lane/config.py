@@ -55,9 +55,9 @@ START_READY_S = 15
 # 6: `lane remote` (the lane engine's one name), `--backend rex|herdr` for the launcher's backend there (a lane's
 # record still wins), the state directory `lane`.
 REMOTE_PROTOCOL = 6
-# Every herdr call is bounded: its own --timeout plus this, or this alone (a wedged server). LANE_CALL_S, else
-# MUX_CALL_S or HERDR_CALL_S (mux_shared.CALL_S_NAMES).
-HERDR_CALL_S = float(call_s_env() or 60)
+# Every herdr or rex call is bounded: its own --timeout plus this, or this alone (a wedged server). LANE_CALL_S,
+# else MUX_CALL_S (mux_shared.CALL_S_NAMES).
+CALL_S = float(call_s_env() or 60)
 # Bounded waits for the state directory flock: `send` errors cleanly past this, post-outcome flush hands off
 # to a detached flusher past this, and the detached flusher caps its own wait at FLUSHER_TIMEOUT_S.
 LOCK_TIMEOUT_S = lane_env_float("LOCK_TIMEOUT_S", 10)

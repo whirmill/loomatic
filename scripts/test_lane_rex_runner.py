@@ -109,8 +109,8 @@ class LaneRunnerGroupTest(unittest.TestCase):
 
 
 class NeutralEnvNamesRexTest(LaneRexTestCase):
-    """On Rex: backend_rex's settings and rex_bin read LANE_<X>; the call bound (LANE_CALL_S, MUX_CALL_S,
-    HERDR_CALL_S) reaches `lane`."""
+    """On Rex: backend_rex's settings and rex_bin read LANE_<X>; the call bound (LANE_CALL_S, MUX_CALL_S)
+    reaches `lane`."""
 
     PROBE = ("import json, sys; sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True\n"
              "from mux_lane import backend_rex, config\n"
@@ -118,9 +118,9 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
              " 'REX_PASTE_SETTLE_S': backend_rex.PASTE_SETTLE_S,"
              " 'REX_QUIET_READY_S': backend_rex.QUIET_READY_S, 'REX_SUBMIT_S': backend_rex.SUBMIT_S,"
              " 'REX': backend_rex.rex_bin(), 'REX_RUNNER': str(backend_rex.runner_path()),"
-             " 'CALL_S': config.HERDR_CALL_S}))\n")
+             " 'CALL_S': config.CALL_S}))\n")
     NAMES = ("REX_HOST_TIMEOUT_S", "REX_PASTE_SETTLE_S", "REX_QUIET_READY_S", "REX_SUBMIT_S", "REX", "REX_RUNNER")
-    CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S", "HERDR_CALL_S")
+    CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S")
 
     def bare_env(self, **extra: str) -> dict[str, str]:
         """self.env() without any of the names under test, plus `extra`."""
@@ -148,16 +148,14 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
         for name in self.CALL_NAMES:
             with self.subTest(alone=name):
                 self.assertEqual(self.probe(**{name: "3"})["CALL_S"], 3.0)
-        self.assertEqual(self.probe(LANE_CALL_S="1", MUX_CALL_S="2", HERDR_CALL_S="4")["CALL_S"], 1.0)
-        self.assertEqual(self.probe(MUX_CALL_S="2", HERDR_CALL_S="4")["CALL_S"], 2.0)
+        self.assertEqual(self.probe(LANE_CALL_S="1", MUX_CALL_S="2")["CALL_S"], 1.0)
         # End to end through the launcher: a wedged rex is cut off at the bound (`lane whoami` asks Rex about the
         # caller's block), whichever name sets it; the first name wins over a later one set much higher.
         slow = self.tmp / "slow-bin"
         slow.mkdir()
         (slow / "rex").write_text("#!/bin/sh\nexec sleep 30\n")
         (slow / "rex").chmod(0o755)
-        for env in ({"LANE_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5"},
-                    {"HERDR_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5", "HERDR_CALL_S": "60"}):
+        for env in ({"LANE_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5"}, {"LANE_CALL_S": "0.5", "MUX_CALL_S": "60"}):
             with self.subTest(env=env):
                 started = time.monotonic()
                 done = subprocess.run([sys.executable, "-B", str(LANE), "whoami"], capture_output=True, text=True,

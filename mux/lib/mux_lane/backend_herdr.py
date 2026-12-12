@@ -23,7 +23,7 @@ import mux_shared
 
 from . import ctx
 from .backend import Event
-from .config import HERDR_CALL_S, LANE_NAME, START_READY_S, SUBMIT_MS
+from .config import CALL_S, LANE_NAME, START_READY_S, SUBMIT_MS
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
 from .events import EVENTS, EventsUnavailable
@@ -104,10 +104,10 @@ def herdr_argv(args: tuple[str, ...], local: bool = False) -> list[str]:
 
 
 def call_bound(args: tuple[str, ...]) -> float:
-    """How long a herdr call may take: its own --timeout (ms) plus HERDR_CALL_S."""
+    """How long a herdr call may take: its own --timeout (ms) plus CALL_S."""
     with contextlib.suppress(ValueError, IndexError):
-        return int(args[list(args).index("--timeout") + 1]) / 1000 + HERDR_CALL_S
-    return HERDR_CALL_S
+        return int(args[list(args).index("--timeout") + 1]) / 1000 + CALL_S
+    return CALL_S
 
 
 def herdr(*args: str) -> tuple[str | None, str | None]:
@@ -251,7 +251,7 @@ def pane_run(pane: str, command: str) -> None:
     """Type a command into the pane's shell (`herdr pane run` answers with no JSON)."""
     try:
         result = subprocess.run(herdr_argv(("pane", "run", pane, command)), capture_output=True, text=True,
-                                timeout=HERDR_CALL_S, stdin=subprocess.DEVNULL)
+                                timeout=CALL_S, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as error:
         raise LaneError(f"herdr pane run {pane}: {error}") from None
     if result.returncode != 0:
@@ -439,7 +439,7 @@ class HerdrBackend:
             argv = herdr_argv(("agent", "read", target, "--source", "recent-unwrapped",
                                *(["--lines", str(lines)] if lines else [])))
             try:
-                result = subprocess.run(argv, capture_output=True, text=True, timeout=HERDR_CALL_S,
+                result = subprocess.run(argv, capture_output=True, text=True, timeout=CALL_S,
                                         stdin=subprocess.DEVNULL)
             except subprocess.TimeoutExpired:
                 return None, "herdr_unresponsive"

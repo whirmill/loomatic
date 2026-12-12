@@ -275,7 +275,7 @@ class Backend:
         """This backend's records and files."""
         return Store(self.name)
 
-    # Knobs: MUX_JOB_* (Herdr: HERDR_JOB_* first) ------------------------------------------------
+    # Knobs: MUX_JOB_* on both backends ---------------------------------------------------------
 
     def knob(self, name: str) -> float:
         for prefix in self.knob_prefixes:

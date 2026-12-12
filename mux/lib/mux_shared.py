@@ -208,7 +208,7 @@ def not_implemented(feature: str, target: str, issue: str | None = None, *,
 # value counts as unset.
 LANE_PREFIX = "LANE_"
 # The bound of one multiplexer call: the first set wins (the lane's own before the generic one).
-CALL_S_NAMES = ("LANE_CALL_S", "MUX_CALL_S", "HERDR_CALL_S")
+CALL_S_NAMES = ("LANE_CALL_S", "MUX_CALL_S")
 
 
 def first_env(names: tuple[str, ...], default: str | None = None, env: Mapping[str, str] | None = None) -> str | None:
@@ -379,7 +379,7 @@ def service_lane(given: Mapping[str, object] | None = None, env: Mapping[str, st
 
 
 def call_s_env(env: Mapping[str, str] | None = None) -> str | None:
-    """The raw call bound: LANE_CALL_S, else MUX_CALL_S, else HERDR_CALL_S, else None."""
+    """The raw call bound: LANE_CALL_S, else MUX_CALL_S, else None."""
     return first_env(CALL_S_NAMES, None, env)
 
 
@@ -718,7 +718,7 @@ SEAMS: dict[str, dict[str, Seam]] = {
         "rex": Seam("rex", ("LANE_REX", "MUX_SERVICE_REX"), ("REX_BLOCK",)),
     },
     "mux-job": {
-        "herdr": Seam("herdr", ("MUX_JOB_HERDR", "HERDR_JOB_HERDR"), ("HERDR_PANE_ID", "HERDR_ENV"), ("mux-job", "herdr")),
+        "herdr": Seam("herdr", ("MUX_JOB_HERDR",), ("HERDR_PANE_ID", "HERDR_ENV"), ("mux-job", "herdr")),
         "rex": Seam("rex", ("MUX_JOB_REX",), ("REX_BLOCK",), ("mux-job", "rex")),
     },
     "mux-service": {

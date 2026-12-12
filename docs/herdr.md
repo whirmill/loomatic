@@ -254,8 +254,8 @@ once if the service was up. `list` shows `exited (..., interrupted by hand
 
 `--respawn SECONDS` runs the command in a loop instead (`while :; do { run ... }
 always { exited ... --respawn }; ... || break; done`), and never gives up: after
-a run that lasted `HERDR_SERVICE_FAST_S` (60 s) it waits SECONDS, after quicker
-exits the wait doubles from SECONDS up to `HERDR_SERVICE_BACKOFF_MAX_S` (300 s);
+a run that lasted `MUX_SERVICE_FAST_S` (60 s) it waits SECONDS, after quicker
+exits the wait doubles from SECONDS up to `MUX_SERVICE_BACKOFF_MAX_S` (300 s);
 the hook itself sleeps it, and `list` shows `down, respawn in N s`. Notifications
 come on transitions only: one when the service goes down (the first exit after
 it was up, or after a run of 60 s or more), one when it is back up (its
