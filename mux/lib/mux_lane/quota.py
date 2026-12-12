@@ -63,7 +63,7 @@ UNIT_S = {"d": 86_400, "h": 3_600, "m": 60, "s": 1}
 
 
 def default_s() -> float:
-    """LANE_QUOTA_HOURS (or HERDR_LANE_QUOTA_HOURS) in seconds, clamped to MIN_S..MAX_S as any marker; default
+    """LANE_QUOTA_HOURS in seconds, clamped to MIN_S..MAX_S as any marker; default
     2 h, and a bad value (not a number, not positive) is the default."""
     try:
         hours = lane_env_float("QUOTA_HOURS", 2)

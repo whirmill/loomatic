@@ -1,6 +1,6 @@
 """The lane's multiplexer calls, through its backend (backend.py): Herdr's or Rex's.
 
-The names here are what the rest of herdr_lane uses; each asks the backend of the lane being worked on
+The names here are what the rest of mux_lane uses; each asks the backend of the lane being worked on
 (its start record's, else the launcher's). herdr, herdr_json and the route helpers are Herdr's own
 (backend_herdr.py), kept here for the Herdr machine route (a lane on a Rex host goes through the Rex backend's
 own route, `rex -S HOST`).
@@ -142,7 +142,7 @@ def caller_lane(here: LocalPanes | None = None) -> str | None:
     (UNNAMED_LANE).
 
     The caller's pane is looked for on the process's multiplexer, then on any other whose terminal
-    variables it carries (a Rex lane running `herdr-lane`, a Herdr lane running `lane` on Rex); with no backend
+    variables it carries (a Rex lane running `lane` on Herdr, a Herdr lane running `lane` on Rex); with no backend
     chosen (`lane` outside any session) only on those."""
     named = mux_shared.lane_var()
     if named:

@@ -3,9 +3,9 @@
 Every call about a lane's pane, agent, screen or events goes through the backend of that lane. A
 lane's start record names it (`"backend": "rex"`; a record without one is a Herdr lane, as every
 record written before Rex was), so an existing lane is always driven through its own backend,
-whichever launcher (`herdr-lane` or `lane`) runs. A new lane, or a call that names no recorded lane,
-uses the launcher's backend: Herdr for `herdr-lane`, the backend `mux_dispatch` chose for `lane`. With no
-backend chosen, `lane` has none (there is no built-in one): such a call exits 2 with no_choice().
+whichever backend the launcher chose. A new lane, or a call that names no recorded lane, uses the launcher's
+backend: the one `mux_dispatch` chose for `lane` (`lane remote --backend` on a lane's machine). With no backend
+chosen, `lane` has none (there is no built-in one): such a call exits 2 with no_choice().
 
 `ctx.BACKEND` holds the backend of the record the process works on (`state.set_machine` sets it
 with the machine route); None means the launcher's (`ctx.LAUNCHER_BACKEND`).
@@ -222,7 +222,7 @@ def named(name: str) -> LaneBackend:
 
 
 def launcher_label() -> str:
-    """"Herdr" or "Rex": the launcher's multiplexer, in messages (herdr-lane: Herdr; `lane`: its backend), or
+    """"Herdr" or "Rex": the launcher's multiplexer, in messages (`lane`: its backend), or
     "Rex or Herdr" for `lane` with none chosen. Its backend's `label` (LABELS), without importing that backend: as
     named() picks it, any name but rex is Herdr."""
     if ctx.LAUNCHER_BACKEND is None:

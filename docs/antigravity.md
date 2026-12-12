@@ -72,7 +72,7 @@ On Linux without a reachable keyring, agy uses a file store instead (next sectio
 On a Linux desktop with a Secret Service keyring (GNOME with gnome-keyring, for
 example), signing in from `agy` in the desktop session stores the token in that
 keyring. A process started over SSH without that session (`ssh <host> 'zsh -lc
-"agy models"'`, `agy usage`, and the login check of `herdr-lane start --kind agy
+"agy models"'`, `agy usage`, and the login check of `lane start --kind agy
 --machine <label>`) reaches no Secret Service: agy falls back to its file store,
 `~/.config/antigravity/plugin-secrets.json` (its log says `auth_store.go: Using
 file-based secret storage at ...`), which holds no token, and reports "You are
@@ -91,7 +91,7 @@ Check it from the coordinator's machine:
 
 ```sh
 ssh <host> 'zsh -lc "agy usage"'              # shows the account's quotas
-herdr-lane start <name> --kind agy --machine <label> --cwd <worktree>   # passes its login check
+lane start <name> --kind agy --machine <label> --cwd <worktree>   # passes its login check
 ```
 
 The desktop session keeps using its keyring. The sign-in, the keyring and the
@@ -312,7 +312,7 @@ where this applies, and how to opt out:
 ```sh
 python3 scripts/check_antigravity_runtime.py
 uv run --locked pytest scripts/test_antigravity_bootstrap.py scripts/test_engram_bootstrap.py \
-  scripts/test_agent_signing.py scripts/test_herdr_lane.py scripts/test_herdr_lane_*.py
+  scripts/test_agent_signing.py scripts/test_lane_core.py scripts/test_lane_*.py
 python3 scripts/render_contracts.py
 ```
 

@@ -1,13 +1,13 @@
 # Coordination procedure and limits
 
 The mechanics behind the coordination rules of [the orchestration runbook](orchestration.md#coordination-procedure-and-limits):
-how `lane` (`herdr-lane`) starts, feeds, waits on and closes lanes, and why.
+how `lane` starts, feeds, waits on and closes lanes, and why.
 
 Read the installed skill and the multiplexer's own (`rex` skill, `herdr --skill`)
 before control, and require `REX_BLOCK` or `HERDR_ENV=1`. The mechanics below
 are the lane engine's, shared by both backends; where a detail names Herdr
 (panes, tabs, `herdr agent` calls, notifications), [lane on Rex](mux.md#lane-on-rex)
-lists its Rex counterpart. `herdr-lane` is the same tool as `lane`. For routing by role (`lane start --role`, the machine's
+lists its Rex counterpart. For routing by role (`lane start --role`, the machine's
 routing table) and the cross-vendor review, quota and failure rules, see
 [orchestration-routing.md](orchestration-routing.md).
 Discover actual returned IDs and current CLI help. Each lane gets its own
@@ -62,10 +62,9 @@ once when the coordinator stops with such lanes (below).
 
 `lane read <lane> [--lines N]` prints the lane's recent screen (`herdr
 agent read <lane> --source recent-unwrapped`) read where the lane runs: a remote
-lane is read through `herdr-lane remote read` over SSH in a login zsh (plain
+lane is read through `lane remote read` over SSH in a login zsh (plain
 `herdr agent read` on the coordinator's machine answers `agent_not_found` for
-it, and a login shell loads the remote's `env.zsh` and `secrets.zsh`); against an older
-herdr-lane there it falls back to `herdr --machine <label> agent read`. A lane
+it, and a login shell loads the remote's `env.zsh` and `secrets.zsh`). A lane
 whose agent lost its name is read by its recorded pane. It is read-only and
 also runs inside a lane.
 
@@ -84,7 +83,7 @@ their defaults (checked live on 2026-11-27). Limits: a job of an interactive
 shell with job control (typed by hand) gets its own process group instead and
 is not detected; `nohup`, `setsid` or a wrapper that resets the signals hides
 it; a harness that starts every command with both ignored would be refused on
-every wait, and `HERDR_LANE_ASYNC_OK=1` skips the check for it. A detached
+every wait, and `LANE_ASYNC_OK=1` skips the check for it. A detached
 Codex wait (`--thread`) wakes its thread itself and is not checked.
 
 **zsh: pass optional flags as an array.** `${a:+--allow $a}` expands to one
@@ -95,7 +94,7 @@ array instead:
 ```zsh
 args=(start fix-x --kind claude --cwd "$worktree")
 [[ -n $allow ]] && args+=(--allow "$allow")
-herdr-lane "${args[@]}"
+lane "${args[@]}"
 ```
 
 Lanes cannot collide or act outside their role:
@@ -131,13 +130,13 @@ Lanes cannot collide or act outside their role:
   `checkpoint`, `read`, `result`, `history`, `inventory`, `quota list` and
   `prune --dry-run` stay available. Friction against mistakes, not a security boundary.
 - **Load.** Before creating anything, `start` prints the target machine's
-  herdr-heavy line (here, or `herdr-lane remote heavy` there) and refuses when
+  herdr-heavy line (here, or `lane remote heavy` there) and refuses when
   the 1-minute load is above the cores or the coordinator machine's live lanes
   there reach herdr-heavy's lane budget, unless `--force`. The budget is
   `int(cores / 1.5)` unless that machine sets `LANE_HEAVY_LANE_BUDGET` or `HERDR_HEAVY_LANE_BUDGET`; the load
   line says `budget N from <that variable>` when the override applies.
 - **Bounded calls.** Every herdr call is bounded (its own `--timeout` plus
-  `HERDR_LANE_CALL_S`, default 60 s, then `herdr_unresponsive`), and so is every
+  `LANE_CALL_S`, default 60 s, then `herdr_unresponsive`), and so is every
   remote op (the remote watch at its timeout plus 90 s): a wedged server ends a
   wait with the re-arm text instead of holding it, and its pid, forever.
 - **Identity.** A harness restarted in the lane's recorded pane loses its agent
@@ -152,7 +151,7 @@ Lanes cannot collide or act outside their role:
   counts only while it names a lane wait on that lane (a reused pid does
   not), and a stale one is removed. A normal close logs and removes the lane's
   checkpoints; `start` and `close` remove files of released lanes untouched for
-  `HERDR_LANE_PRUNE_DAYS` (default 14), never a lane directory (`herdr-lane
+  `LANE_PRUNE_DAYS` (default 14), never a lane directory (`lane
   inventory` and `prune`, [lane directories](orchestration-machines.md#lane-directories-inventory-and-prune)). Delegated roots start in full access, directly in their task
 worktree, so they never stop for a person: Claude `--permission-mode bypassPermissions` (bypass
 warning pre-accepted by the managed settings), plus `--no-chrome` and, exported in the pane after
@@ -292,9 +291,8 @@ phase is skipped when the send's submission was confirmed (the send record's
 wait, re-armed on a lane that already went idle, watches it at once instead of
 20 s later; an `unconfirmed` submission or an older record keeps it.
 
-`herdr-lane` (herdr component: a launcher in `~/.local/bin` over the lane
-engine, the mux component's `mux_lane` package in `~/.local/lib/mux` (formerly
-`~/.local/lib/herdr/herdr_lane`), one module per concern;
+`lane` (mux component: a launcher in `~/.local/bin` over the lane
+engine, the `mux_lane` package in `~/.local/lib/mux`, one module per concern;
 laneguard imports its wait and result rules) is that procedure as one command,
 so the skill names it instead of spelling it out. `send <lane>
 <text>` submits with `herdr agent prompt --wait --until working --until blocked`
@@ -308,7 +306,7 @@ Pi's `lane_wait` passes `prompt` as an argument already. A stalled submission is
 dialog gets nothing and no wait. A new wait on the same lane replaces the
 running one (`<lane>.pid`). Log, pid, delivery record (the send marker), event
 log, start record and checkpoints:
-`~/.local/state/herdr-lane/<lane>.{log,pid,sent,events,lane,checkpoints}`. Every
+`~/.local/state/lane/<lane>.{log,pid,sent,events,lane,checkpoints}`. Every
 record there except the append-only logs and checkpoints is replaced
 atomically (a temporary file in the same directory, then `os.replace`), so
 the guard, laneguard, `forge-task` and `git-ff-default` read the old record or
@@ -370,7 +368,7 @@ machine it runs on and shows the Herdr notification `Lane <lane>: checkpoint`
 there. An armed `send` or `wait` ends on a checkpoint recorded after the last
 send (a count taken before the prompt goes in, kept in `<lane>.sent`, so a
 re-armed wait never reports the same one twice) and prints
-`Herdr lane <lane>: CHECKPOINT <text> (still <state>); re-arm: herdr-lane wait <lane> [...]`
+`Herdr lane <lane>: CHECKPOINT <text> (still <state>); re-arm: lane wait <lane> [...]`
 (on Rex `Rex lane <lane>: ... re-arm: lane wait <lane> [...]`: every message names the lane's
 multiplexer and every hint the command that runs, [lane on Rex](mux.md#lane-on-rex)) with exit 4, used for nothing else (Claude Code reads the background command's
 output, Pi's `lane_wait` wakes with it, Codex gets it through `codex queue`).
@@ -382,7 +380,7 @@ than its send counts from when it arms. A final `RESULT:` line wins over a
 checkpoint (its outcome lists the checkpoints recorded since the send, which a
 lane that finishes within one backstop would otherwise hide; seen live), and `--no-checkpoints` restores the wait without them. Checkpoints
 are read with the result file, on each lane state change and at the backstop,
-which is at most 15 s while they are watched (`HERDR_LANE_CHECKPOINT_BACKSTOP_S`),
+which is at most 15 s while they are watched (`LANE_CHECKPOINT_BACKSTOP_S`),
 since a checkpoint changes no lane state; a wait without `--until-file` now
 uses the same event-bus watch (idle, done or blocked still end it) and, without
 the event bus, only the settle. Rejected: a signal or FIFO from the lane to the
@@ -401,13 +399,13 @@ once, on the first match (existing output included, the typed command line
 too). Each helper subscribes, checks the current state once (it may have
 changed before the subscription started), then acts on events only:
 
-- `herdr-lane --until-file` used to run `herdr agent wait --until blocked
+- `lane --until-file` used to run `herdr agent wait --until blocked
   --timeout 5000` in a loop and re-read the file between calls, about 720
   processes an hour per lane. It now re-reads the file when the lane's state
   changes (a lane ends its turn after writing its result, so the change to idle
   or done is the moment to look), ends at once on `blocked` or when the lane's
   pane exits or closes, and follows a moved pane through its agent name. A
-  60 s `stat` of the file (`HERDR_LANE_FILE_BACKSTOP_S`) covers a transition
+  60 s `stat` of the file (`LANE_FILE_BACKSTOP_S`) covers a transition
   that screen detection misses; it runs no process. Idle or done without the
   line still does not end the wait (a lane may wait on its own background
   job), with two exceptions found live: a Codex lane whose model the account
@@ -419,15 +417,15 @@ changed before the subscription started), then acts on events only:
   lane's own text or tool output carries) ends the wait at once quoting that
   line, with "read the pane first; re-arm if it only waits", and one
   that stays idle without the line and without a state change for
-  `HERDR_LANE_IDLE_GRACE_S` (300 s) ends it quoting its last screen line, so
+  `LANE_IDLE_GRACE_S` (300 s) ends it quoting its last screen line, so
   the coordinator reads the pane and re-arms only for a real background job.
   The grace does not run out while the lane's own background
   job runs, so 4-5 lanes idling on their own bounded CI watches no longer wake
   the coordinator every few minutes: a shell (`sh`, `bash`, `zsh`, `dash`,
   `ksh`, `fish`) below the lane's harness, that is a descendant of the pane's
   shell (`herdr pane process-info` `shell_pid`) but not its direct child,
-  started at least `HERDR_LANE_HARNESS_GRACE_S` (60 s) after its harness and
-  running for `HERDR_LANE_JOB_MIN_S` (30 s). It need not start after the last `send` (requiring that missed a
+  started at least `LANE_HARNESS_GRACE_S` (60 s) after its harness and
+  running for `LANE_JOB_MIN_S` (30 s). It need not start after the last `send` (requiring that missed a
   watch a lane started just before an addendum: Claude Code's "N shells"
   footer, live 2026-11-28); MCP servers
   and helpers start with the harness and stay excluded.
@@ -438,7 +436,7 @@ changed before the subscription started), then acts on events only:
   while MCP servers and the harness itself start before the send and status
   lines and hooks finish within seconds, so the rule rarely holds a wait that
   should wake. A wait with no send marker, a pane Herdr gives no process info
-  for, or a lane machine whose herdr-lane predates it keeps the plain grace.
+  for keeps the plain grace.
 - `herdr-service stop` subscribes before Ctrl-C and checks the foreground only
   when the pane changes, instead of every 0.5 s; `start --ready` waits for the
   first match on the same subscription, reports at once a service whose shell
@@ -520,7 +518,7 @@ Lane states differ too: Codex states come from screen detection, so an
 The official integrations (`herdr integration install claude|codex|pi|
 antigravity-cli`, once per machine, see each harness runbook) were evaluated
 for state accuracy. Claude Code, Codex and Antigravity report only
-session identity (native restore, and the agent session `herdr-lane` uses to
+session identity (native restore, and the agent session `lane` uses to
 find the coordinator's pane); their states stay screen-detected, so installing
 them changes no wait. Pi's extension reports lifecycle state with full
 authority, so Herdr skips the screen for Pi, but it reports `blocked` only when
@@ -585,7 +583,7 @@ needed. All of them work the same for local and remote lanes.
   the coordinator's objective and acceptance, the lane's fields (cwd, branch,
   ownership, authority, capabilities, skills, checks, services) and the standing
   rules, with a new result file; `send --brief` submits the kickoff prompt and
-  waits on that file. The rules live in `herdr-lane` (`STANDING_RULES`), since a
+  waits on that file. The rules live in `lane` (`STANDING_RULES`), since a
   lane never loads the skill and a coordinator rewriting them could drop one. It
   refuses a task with no Objective or Acceptance section and a writer with no
   branch.
@@ -632,13 +630,13 @@ stays the truth, the agent state a hint; nothing touches the lane.
   their panes (moves and exits followed as `wait` does), the same backstops
   (files and checkpoints at most every 15 s, states every 60 s) and, without
   the bus, the 5 s poll, logged once. Each other machine gets one held
-  `herdr-lane remote lanes --lane a,b --data ...` call that follows its lanes
+  `lane remote lanes --lane a,b --data ...` call that follows its lanes
   there the same way and returns every lane's row (verdict, clocks, reported
   outcomes, checkpoint counts) at the first outcome or the timeout; it writes
   `<lane>.remote-pid` there, which `waits_on` recognizes, so laneguard there
-  counts the lanes as waited on. A herdr-lane there that predates the op
-  refuses it, and the watch polls that machine as before with a note; rows of
-  an older `poll` (no verdict) are judged here as before. No protocol bump.
+  counts the lanes as waited on. A peer whose rows lack a verdict is refused
+  (sync the mux component there); one speaking another remote protocol refuses
+  every op.
 - Unified on purpose (user-visible): `watch` now reports a harness error
   ("failed"); failed, settled, quiet and the job notice are reported once per
   send in `wait` and `watch` alike (the send marker's `reported`; an older
@@ -663,13 +661,13 @@ stays the truth, the agent state a hint; nothing touches the lane.
   re-armed watch reports it at once.
 - Job notice: an idle lane whose own background job still runs and that has
   no `RESULT:` line used to hold a wait to its timeout (a watcher or dev
-  server it left running). After `HERDR_LANE_JOB_NOTICE_S` (1200 s) idle with
+  server it left running). After `LANE_JOB_NOTICE_S` (1200 s) idle with
   such a job, `wait` and `watch` report it once per send, naming the job (pid,
   shell and command names) and its age, as a non-settling event: exit 4 like a
   checkpoint (Codex wake ": job notice"), the lane left as it is; the
   coordinator reads the pane and re-arms, or answers. A lane machine's
-  herdr-lane gives it only when the coordinator asks (`notice` in the marker
-  or spec), so an older coordinator never sees an outcome it does not know.
+  lane engine gives it only when the coordinator asks (`notice` in the marker
+  or spec).
   `own_job` now returns the job with its age; its decision (`job_in`) is tested
   on synthetic `ps` listings.
 
@@ -685,7 +683,7 @@ Measured with spy counts in `scripts/test_lane_rex.py`:
   nothing, the session from the start record; the stream's `whoami` readiness probe stays.
 - `watch`: one event stream held across its rounds and the sends to its lanes (`following.Held`; Rex
   follows the new set of blocks on the same `rex events`), none at all once it polls; the 1-2 s tick is
-  10 s (`HERDR_LANE_WATCH_TICK_S`) and checks the lanes' records and send markers by their stats (read
+  10 s (`LANE_WATCH_TICK_S`) and checks the lanes' records and send markers by their stats (read
   only when changed); a lane is judged (result file, checkpoints) when what is seen of it changes, at its
   grace or job notice, at the file backstop, and at any event about it once the stats of those files
   changed, so an idle watch of three working lanes reads nothing between its 15 s backstops. Another machine's rows wake the watch at once through an `os.pipe()`
@@ -813,7 +811,7 @@ names a live lane wait on that lane) it notifies:
 - `blocked`: the lane, the command to read the dialog (`herdr --machine <label>`
   for a lane started elsewhere) and the re-arm command;
 - `idle` or `done` with a fresh final `RESULT:` line in the lane's recorded
-  result file (written after the last send, by herdr-lane's own rules): "a
+  result file (written after the last send, by the lane engine's own rules): "a
   result nobody is waiting for", once per result and never for one a wait
   delivered (the wait, or the remote watch, records its digest in `<lane>.seen`,
   so a wait that ended a moment before the hook looked does not count). Delivery
@@ -834,7 +832,7 @@ local copy `<lane>.result.md` is newer than `<lane>.sent`) it is named as
 "state not known here". Mirror records are skipped: their coordinator pane is on
 another server. Because a Claude Code coordinator arms its watch as a background
 command right before its turn ends, laneguard re-checks after a short settle
-(`HERDR_LANEGUARD_SETTLE_S`, default 3 s, at most 5) and stays silent if the
+(`LANE_GUARD_SETTLE_S`, default 3 s, at most 5) and stays silent if the
 coordinator works again meanwhile; then it notifies once, naming the coordinator
 pane, the lanes and `lane watch <lanes...>`. One idle spell notifies once:
 `.laneguard-idle-<pane>` in the state directory records it (created atomically,

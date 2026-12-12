@@ -32,8 +32,8 @@ def lock_timeout() -> float:
 
 
 def state_dir() -> Path:
-    """This machine's herdr-lane state directory: records, markers, logs, lane directories."""
-    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "herdr-lane"
+    """This machine's lane state directory (mux_shared.lane_state_dir): records, markers, logs, lane directories."""
+    return mux_shared.lane_state_dir()
 
 
 def state_path(lane: str, suffix: str) -> Path:
@@ -308,7 +308,7 @@ def lane_records(suffix: str = ".lane") -> list[tuple[str, dict]]:
 def prune_state(days: float = PRUNE_DAYS) -> int:
     """Remove state files of released lanes (no start or mirror record) not touched for `days`.
 
-    Flat files only, never a lane directory (`herdr-lane prune` removes those) and never the release
+    Flat files only, never a lane directory (`lane prune` removes those) and never the release
     evidence (<lane>.released) of a lane directory still there: prune needs it."""
     directory = state_dir()
     cutoff = time.time() - days * 86_400

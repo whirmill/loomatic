@@ -64,7 +64,7 @@ def lane_records(lane: str, environ: dict[str, str]) -> tuple[list[set[str]], li
     lane), a record that is both being in both; the start record of a local lane or the mirror of a lane started
     elsewhere, never a remote lane's start record."""
     panes = {environ.get("HERDR_PANE_ID"), environ.get("REX_BLOCK")} - {None, ""}  # a Herdr pane, a Rex block
-    state = Path(environ.get("XDG_STATE_HOME") or Path(environ.get("HOME") or Path.home()) / ".local/state") / "herdr-lane"
+    state = Path(environ.get("XDG_STATE_HOME") or Path(environ.get("HOME") or Path.home()) / ".local/state") / "lane"
     wanted = re.sub(r"[^A-Za-z0-9_.-]", "_", lane)
     try:
         paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))
@@ -228,7 +228,7 @@ def exec_lane(environ: dict[str, str], *, root_of=pane_root, ancestors=process_a
     first on PATH, the pre-push hook in GIT_CONFIG_COUNT): always a lane, whatever its environment now says.
 
     Only a lane record on this machine grants a capability (its `allow` list): the start record of a local lane
-    or the mirror of a lane started elsewhere (${XDG_STATE_HOME:-~/.local/state}/herdr-lane). The caller's
+    or the mirror of a lane started elsewhere (${XDG_STATE_HOME:-~/.local/state}/lane). The caller's
     environment only picks which records to try (pane_id HERDR_PANE_ID or REX_BLOCK, or the name LOOMATIC_LANE);
     a record counts only when the multiplexer running its own pane, asked through the route the record names (its
     absolute program and server; pane_argv), reports that pane's root process (the Rex lane runner, the
@@ -240,7 +240,7 @@ def exec_lane(environ: dict[str, str], *, root_of=pane_root, ancestors=process_a
     named = lane_name(environ)
     names = [named] if named else []
     panes = {environ.get("HERDR_PANE_ID"), environ.get("REX_BLOCK")} - {None, ""}
-    state = Path(environ.get("XDG_STATE_HOME") or Path(environ.get("HOME") or Path.home()) / ".local/state") / "herdr-lane"
+    state = Path(environ.get("XDG_STATE_HOME") or Path(environ.get("HOME") or Path.home()) / ".local/state") / "lane"
     stems = {re.sub(r"[^A-Za-z0-9_.-]", "_", name): name for name in names}
     try:
         paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))

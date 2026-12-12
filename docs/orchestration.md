@@ -107,8 +107,8 @@ machine's routing table) and the cross-vendor review, quota and failure rules ar
 [orchestration-routing.md](orchestration-routing.md). The rules:
 
 - Read the installed skill and the multiplexer's own (`rex` skill, `herdr --skill`) before control, and require
-  `REX_BLOCK` or `HERDR_ENV=1`. Discover actual returned IDs and current CLI help. `lane` (the neutral
-  `herdr-lane`) works the same on both backends; [lane on Rex](mux.md#lane-on-rex) lists what differs on Rex.
+  `REX_BLOCK` or `HERDR_ENV=1`. Discover actual returned IDs and current CLI help. `lane` works the same on both
+  backends; [lane on Rex](mux.md#lane-on-rex) lists what differs on Rex.
 - Each lane gets its own task-owned tab (a window on Rex) in the coordinator's workspace, named after its branch
   slug, with explicit workspace, cwd and no focus; never type into a user's live session. `lane start` does the
   placement and the start in one command: it checks the harness's login, sets the lane marker
@@ -535,7 +535,7 @@ takes over the lanes instead, and only when the user asks for it.
 
 What stays refused, and why:
 
-- **Orchestration from a lane.** `lane` (and `herdr-lane`) refuses `start`,
+- **Orchestration from a lane.** `lane` refuses `start`,
   `brief`, `send`, `wait`, `watch`, `allow`, `put`, `close`, `suspend`,
   `resume`, `ack`, a quota change and a real `prune` inside a lane (`refuse_in_lane()` in
   `mux/lib/mux_lane/api.py`): the caller is a lane when `LOOMATIC_LANE` is
@@ -716,9 +716,9 @@ preference, and both are judged alike):
   on a Rex host.
 - `--machine` names a saved machine of the backend that runs the command:
   `lane start --machine` and `mux-service --machine` on Herdr (or
-  `herdr-lane`, `herdr-service`) a Herdr machine, and on Rex a Rex host
+  `herdr-service`) a Herdr machine, and on Rex a Rex host
   ([lane on Rex](mux.md#lane-on-rex)), whose block lives on that host's Rex
-  server while the records and waits use the same `herdr-lane remote` ops over
+  server while the records and waits use the same `lane remote` ops over
   SSH.
 
 ### Borrowed network egress

@@ -13,7 +13,7 @@ checked out.
 
 It also leaves a primary checkout alone while something else uses it, before
 any network call:
-- a live herdr-lane or herdr-service record whose cwd is inside it (records
+- a live lane or herdr-service record whose cwd is inside it (records
   under ${XDG_STATE_HOME:-~/.local/state}; remote lanes are not counted);
 - a Herdr pane whose cwd is inside it (`herdr pane list` on this machine);
 - a Rex block whose working directory is inside it, when a Rex CLI resolves
@@ -27,14 +27,14 @@ any network call:
   answer (<why>), its blocks not counted`. The shim's exit 127 (no Rex
   installed) is no Rex at all, without a note.
 The caller never counts: neither its cwd nor its own pane ($HERDR_PANE_ID) or
-block ($REX_BLOCK), nor a lane record of that pane, so herdr-lane start run
+block ($REX_BLOCK), nor a lane record of that pane, so `lane start` run
 from the primary checkout still fast-forwards it. Such a checkout prints
 `skipped (in use by <who>)`; --force, for an explicit caller who knows, skips
 this check. When Herdr does not answer, the records count as live.
 
 --timeout S is the whole run's time budget (default 45 s, or
 $GIT_FF_DEFAULT_TIMEOUT_S): every git call, and the Herdr and Rex listings, gets
-what is left of it, so this run ends before its callers' own bounds (herdr-lane
+what is left of it, so this run ends before its callers' own bounds (lane
 start 60 s, forge-task finish 90 s per machine) and names the step that ran
 out. A repository reached after the budget is spent is skipped with that reason.
 
@@ -278,7 +278,7 @@ class Users:
         # Mirrors of mux_lane.state.lane_records, herdr-service's and Rex mux-service's record_dir/read_record:
         # this tool is installed on its own (git component); scripts/test_git_ff_default.py keeps them equal.
         state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-        for kind, folder, pattern, label in (("lane", "herdr-lane", "*.lane", "{}"),
+        for kind, folder, pattern, label in (("lane", "lane", "*.lane", "{}"),
                                              ("service", "herdr-service", "*.json", "svc-{}"),
                                              ("service", "mux-service/rex", "*.json", "")):
             for record in sorted((state / folder).glob(pattern)):

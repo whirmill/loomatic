@@ -15,7 +15,7 @@ skill), from a temporary directory, without the claude.ai connectors or Chrome.
 - With the baseline, it fails when the session's tool list (the init message) offers a
   tool that the baseline denies by bare name: a pin bump that renames a tool, or a
   deny rule that stopped removing it. Non-interactive sessions never load the Artifact
-  and SendFeedback tools, so their per-launch switches (env.zsh, herdr-lane) are
+  and SendFeedback tools, so their per-launch switches (env.zsh, lane) are
   verified live only.
 - It warns (never fails) when a skill that claude.ai syncs into this Claude Code for the
   signed-in organization (the sync manifests under <config>/skills/synced, names only) is

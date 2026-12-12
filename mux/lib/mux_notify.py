@@ -463,11 +463,12 @@ LANE_HOOK_KEYS = ("hook.loomatic-lane-guard.", "hook.dotfiles-lane-guard.")
 
 def lane_pane(env: dict[str, str]) -> bool:
     """Whether a lane's record on this machine (a local lane's start record or the mirror of one started elsewhere,
-    in ${XDG_STATE_HOME:-~/.local/state}/herdr-lane) names the caller's pane (HERDR_PANE_ID, REX_BLOCK)."""
+    in ${XDG_STATE_HOME:-~/.local/state}/lane) names the caller's pane (HERDR_PANE_ID, REX_BLOCK)."""
     panes = {env.get("HERDR_PANE_ID"), env.get("REX_BLOCK")} - {None, ""}
     if not panes:
         return False
-    state = Path(env.get("XDG_STATE_HOME") or Path(env.get("HOME") or Path.home()) / ".local/state") / "herdr-lane"
+    state = Path(env.get("XDG_STATE_HOME") or Path(env.get("HOME") or Path.home()) / ".local/state") / "lane"
+    # (mux_shared.lane_state_dir's directory: mux notify imports nothing of mux_shared)
     try:
         paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))
     except OSError:

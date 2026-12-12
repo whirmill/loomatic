@@ -128,7 +128,7 @@ def poll(read, done) -> Any:
 def normalize_remote(url: str | None) -> str | None:
     """`host/owner/repo`, lowercase, for a network remote; None for a local path or file URL.
 
-    The same as engram_memory.normalize_remote and herdr-lane's, mirrored because this
+    The same as engram_memory.normalize_remote and the lane engine's, mirrored because this
     script is installed on its own; a test keeps them equal.
     """
     if not url or url.startswith(("file:", "/", ".")):

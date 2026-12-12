@@ -41,7 +41,9 @@ CLEAR = "\x1b]7501;state=clear\x1b\\"
 
 
 def state_dir() -> Path:
-    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "herdr-lane"
+    """The lane state directory, as mux_shared.lane_state_dir names it (the runner imports nothing of the library
+    before its guard is set up)."""
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "lane"
 
 
 def record_path(name: str) -> Path:

@@ -110,7 +110,7 @@ class SourceSpec:
 
 
 def call_timeout(env: Mapping[str, str]) -> float:
-    raw = mux_shared.call_s_env(env)  # LANE_CALL_S, MUX_CALL_S, HERDR_LANE_CALL_S, HERDR_CALL_S
+    raw = mux_shared.call_s_env(env)  # LANE_CALL_S, MUX_CALL_S, HERDR_CALL_S
     if not raw:
         return DEFAULT_CALL_S
     try:
@@ -245,7 +245,7 @@ def decode_pwd(raw: str | None) -> str | None:
 # Subprocess helpers ---------------------------------------------------------------------------------
 
 def rex_bin(env: Mapping[str, str]) -> str:
-    found = client.find_rex(("MUX_HANDOFF_REX", *mux_shared.lane_env_names("REX"), "MUX_SERVICE_REX"), env,
+    found = client.find_rex(("MUX_HANDOFF_REX", "LANE_REX", "MUX_SERVICE_REX"), env,
                             app=env.get("MUX_HANDOFF_NO_APP_FALLBACK") != "1")
     if found:
         return found

@@ -1,4 +1,4 @@
-"""`herdr-lane send` and `wait`: submit a prompt, then wait on the lane here or in a detached process.
+"""`lane send` and `wait`: submit a prompt, then wait on the lane here or in a detached process.
 
 The command line (cli.py) imports this module when it dispatches send or wait. Everything the wait and its
 stop handler use is imported here, at module level, before any wait loop runs or a handler is installed: a

@@ -15,8 +15,8 @@ skill and `herdr --skill` cover anything else, but where their defaults differ
 ## Backends
 
 `lane`, `lane-heavy`, `mux-layout` and `mux-service` are the neutral commands;
-`herdr-lane`, `herdr-heavy`, `herdr-layout` and `herdr-service` are their Herdr
-names; settings are `LANE_<X>` (alias `HERDR_LANE_<X>`). A new lane goes to
+`herdr-heavy`, `herdr-layout` and `herdr-service` are their Herdr names (`lane`
+has none); settings are `LANE_<X>`. A new lane goes to
 `mux backend`'s choice (`MUX_BACKEND`, else a Herdr pane, else a Rex terminal,
 else `~/.config/mux/config.toml`, else none). After that, a lane's start
 record names its backend and every command on it goes there, from either
@@ -56,7 +56,7 @@ launcher. The Rex lane guard is retired: do not start it.
 (cores, OS, services) or the user asks: a Rex host (`rex hosts`) for a Rex
 lane, a Herdr machine (`herdr machine list`) for a Herdr one; routing, waits and
 close follow it. Its `wt` worktree goes in its `$SOURCES_ROOT`;
-cwd, brief and result live there, files in `~/.local/state/herdr-lane/<lane>/`
+cwd, brief and result live there, files in `~/.local/state/lane/<lane>/`
 (`put`, `result`: no ssh). It sees only its logins and
 memory: findings go in its result file; you save them.
 

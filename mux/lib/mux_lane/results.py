@@ -57,7 +57,7 @@ def result_step(lane: str, line: str, close_on_done: bool = False) -> str:
 
 
 def ack_results(lanes: list[str]) -> int:
-    """`herdr-lane ack`: acknowledge each lane's delivered result without reading it again."""
+    """`lane ack`: acknowledge each lane's delivered result without reading it again."""
     failed = 0
     for lane in lanes:
         try:
@@ -82,7 +82,7 @@ def fallback_text(role: object, fallback: dict) -> str:
 
 
 def show_result(lane: str, path: Path | None, lines: int) -> int:
-    """`herdr-lane result`: the lane's result file read on its machine, with whether it is complete."""
+    """`lane result`: the lane's result file read on its machine, with whether it is complete."""
     record = use_lane_machine(lane)
     marker = sent_marker(lane)
     # The start record's file, else the one its last delivery named (an agent `start` did not record).

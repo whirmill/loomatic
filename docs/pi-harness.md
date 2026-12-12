@@ -268,8 +268,7 @@ The same package's `blocked.ts` forwards Pi's open dialogs to Herdr as
 `herdr:blocked`, so a Pi lane waiting on a dialog reads `blocked`, not `idle`.
 
 As a coordinator, Pi keeps a lane wait running across turns with the `lane_wait`
-tool of the local `loomatic-core` package (a wrapper around `~/.local/bin/lane`, the neutral launcher, else
-`herdr-lane`; `prompt` to send), which wakes it with a follow-up
+tool of the local `loomatic-core` package (a wrapper around `~/.local/bin/lane`, else `lane` on PATH; `prompt` to send), which wakes it with a follow-up
 message when the lane settles ([waking the coordinator](orchestration.md)).
 Every Pi session, delegated lanes included, waits on its own long jobs with the
 same package's `job_wait` tool: start the job with `mux-job run <name> -- <command>`

@@ -5,7 +5,7 @@ Runs on `pane.agent_status_changed` with the event in HERDR_PLUGIN_EVENT_JSON. T
 name is the task branch slug when the pane's cwd is a worktree on a branch other
 than the default one, else a slug of the session title the agent sets (Claude
 Code and Codex title the terminal after the task). A name someone else set (the
-user, `herdr-lane start`, a coordinator) is never touched: only a label this
+user, `lane start`, a coordinator) is never touched: only a label this
 plugin wrote itself, recorded in HERDR_PLUGIN_STATE_DIR, may be updated.
 Silent on any failure.
 """

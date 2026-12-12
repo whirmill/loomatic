@@ -2,14 +2,14 @@
 """Herdr plugin hook: tell the user when a lane needs its coordinator and nobody waits on it,
 or when a herdr-service pane goes away without `herdr-service stop`.
 
-Runs with the event in HERDR_PLUGIN_EVENT_JSON. A lane is a pane that `herdr-lane start`
+Runs with the event in HERDR_PLUGIN_EVENT_JSON. A lane is a pane that `lane start`
 recorded on this machine: its start record (a lane started here) or its mirror record (a lane
 started from another machine, which then names that machine's label for it) names the pane,
 or, failing that, the pane carries the lane's name as label. Start records of lanes on other
 machines are skipped: their pane IDs belong to another server.
 
-On `pane.agent_status_changed`, when no herdr-lane wait is armed on the lane (its `.pid` or
-`.watch` here, or the remote watch's `.remote-pid`, names a live herdr-lane wait on that lane):
+On `pane.agent_status_changed`, when no lane wait is armed on the lane (its `.pid` or
+`.watch` here, or the remote watch's `.remote-pid`, names a live lane wait on that lane):
 - `blocked` (an approval or question dialog): a notification naming the lane and the commands
   to read and re-arm it (with `herdr --machine <label>` for a lane started elsewhere);
 - `idle` or `done` with a fresh final RESULT: line in the lane's recorded result file (written
@@ -26,8 +26,8 @@ that nothing will arm, since the coordinator wakes only when its own wait or wat
 another machine is asked nothing (its state lives there): unless a wait delivered its result since
 the last send (its local copy `<lane>.result.md` is newer), it is named as "state not known here". To spare a
 coordinator that arms its watch as the turn's last action, it re-checks after a short settle
-(HERDR_LANEGUARD_SETTLE_S, default 3 s, at most 5), stays silent if the coordinator works again
-meanwhile, and then notifies once with the lanes and `herdr-lane watch <lanes...>`. One idle
+(LANE_GUARD_SETTLE_S, default 3 s, at most 5), stays silent if the coordinator works again
+meanwhile, and then notifies once with the lanes and `lane watch <lanes...>`. One idle
 spell notifies once: `.laneguard-idle-<pane>` here records it, removed when the coordinator
 works again (any other state) or a check finds nothing to tell.
 
@@ -42,7 +42,7 @@ retired Rex lane guard ran them on Rex with its own MUX; Rex has no server hook 
 armed waits and watches cover these notices: docs/mux.md, capability table).
 
 Lane state (the state directory, start and mirror records, the lane-name pattern) and atomic writes come from
-the lane engine (mux_lane) and mux_shared, the mux component's library that the installed herdr-lane runs
+the lane engine (mux_lane) and mux_shared, the mux component's library that the installed `lane` runs
 (~/.local/lib/mux). Without them (laneguard is
 installed on its own path, ~/.local/share/herdr/plugins) the FALLBACK_* mirrors below keep lane notices
 working, a recorded wait counts as armed and no result is announced.
@@ -88,7 +88,7 @@ FALLBACK_LANE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 
 
 def fallback_state_dir() -> Path:
-    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "herdr-lane"
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "lane"
 
 
 def fallback_lane_records(suffix: str) -> list[tuple[str, dict]]:
@@ -113,7 +113,7 @@ def herdr(*args: str) -> dict:
 class HerdrMux:
     """The Herdr calls laneguard makes (a multiplexer seam: the decisions never call Herdr directly)."""
 
-    tool = "herdr-lane"  # the command in hints
+    tool = "lane"  # the command in hints
 
     def status(self, name: str) -> str | None:
         """The agent state of a lane (by name) or pane (by ID), None when Herdr does not know it."""
@@ -147,9 +147,8 @@ def notify(title: str, body: str) -> None:
 @functools.cache
 def herdr_lib_dir() -> str | None:
     """The directory holding the lane engine (mux_lane) and mux_shared: where it is importable already (a caller
-    put it on sys.path), else the library the installed herdr-lane runs (HERDR_LANE_BIN
-    overrides): ~/.local/lib/mux beside ~/.local/bin, or mux/lib beside the repository's herdr/bin; put on
-    sys.path; None when it is not installed."""
+    put it on sys.path), else the library the installed `lane` runs (LANE_BIN overrides): ~/.local/lib/mux beside
+    ~/.local/bin, or mux/lib beside the repository's mux/bin; put on sys.path; None when it is not installed."""
     with contextlib.suppress(ImportError, ValueError):
         spec = importlib.util.find_spec("mux_lane")
         if spec is not None and spec.submodule_search_locations:
@@ -157,12 +156,11 @@ def herdr_lib_dir() -> str | None:
             if lib not in sys.path:
                 sys.path.insert(0, lib)
             return lib
-    for candidate in (os.environ.get("HERDR_LANE_BIN"), shutil.which("herdr-lane"),
-                      str(Path.home() / ".local/bin/herdr-lane")):
+    for candidate in (os.environ.get("LANE_BIN"), shutil.which("lane"), str(Path.home() / ".local/bin/lane")):
         if not candidate or not Path(candidate).is_file():
             continue
         root = Path(candidate).resolve().parent.parent
-        for lib in (root / "lib/mux", root.parent / "mux/lib"):
+        for lib in (root / "lib/mux", root / "lib"):
             if (lib / "mux_lane").is_dir():
                 sys.dont_write_bytecode = True  # no __pycache__ in the repository or the installed copy
                 if str(lib) not in sys.path:
@@ -220,7 +218,7 @@ def lane_for(pane_id: str, label: str | None) -> tuple[str, dict, bool] | None:
 
 
 def wait_armed(lane: str) -> bool:
-    """A pid file here (the coordinator's wait or `herdr-lane watch`, or a remote lane's watch) names a live
+    """A pid file here (the coordinator's wait or `lane watch`, or a remote lane's watch) names a live
     wait on this lane."""
     processes = herdr_lib("mux_lane.processes")
     for suffix in (".pid", ".watch", ".remote-pid"):
@@ -234,7 +232,7 @@ def wait_armed(lane: str) -> bool:
         command = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
                                  timeout=10).stdout
         if processes is None or processes.waits_on(command, lane):
-            return True  # without herdr-lane's rules a recorded wait counts as armed
+            return True  # without the lane engine's rules a recorded wait counts as armed
     return False
 
 
@@ -260,7 +258,7 @@ def fresh_result(lane: str, record: dict, mirror: bool,
     line = results.result_line(path, marker if isinstance(marker, dict) else {"time": 0.0})
     if not line:
         return None
-    # `.seen`: the digest of the last result a wait or watch delivered (herdr-lane writes it, so a wait
+    # `.seen`: the digest of the last result a wait or watch delivered (the lane engine writes it, so a wait
     # that ended a moment before this hook looked is no "unread" result); `.announced`: this hook's own. Both
     # count only when marked after the last send: an earlier send's identical result (a bare "RESULT: done")
     # is not this one.
@@ -337,9 +335,9 @@ def claim_spell(pane_id: str, lanes: list[str]) -> bool:
 
 def settle_s(value: str | None = None) -> float:
     """The re-check delay before a lane or coordinator notice: the value in seconds (default: LANE_GUARD_SETTLE_S,
-    then HERDR_LANEGUARD_SETTLE_S, the neutral name first; else 3), at most 5."""
+    else 3), at most 5."""
     if value is None:
-        value = os.environ.get("LANE_GUARD_SETTLE_S") or os.environ.get("HERDR_LANEGUARD_SETTLE_S")
+        value = os.environ.get("LANE_GUARD_SETTLE_S")
     try:
         return min(max(float(value or 3), 0.0), 5.0)
     except ValueError:

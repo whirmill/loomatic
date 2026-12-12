@@ -22,7 +22,7 @@ MACHINE_FF_S = float(os.environ.get("FORGE_TASK_MACHINE_FF_S") or 90)
 def ssh(target: str, script: str, timeout: float) -> subprocess.CompletedProcess[str]:
     """script in a login zsh on target (its own PATH), batch mode and bounded; Stop on failure to connect.
 
-    A connection of its own, never a master's session (`ControlMaster=no`, `ControlPath=none`, as herdr-lane's
+    A connection of its own, never a master's session (`ControlMaster=no`, `ControlPath=none`, as the lane engine's
     held streams): the post-merge command lasts minutes, and the two short calls before it run once
     per machine per finish, in parallel across machines, so a shared master would save one handshake at most.
     """

@@ -1,4 +1,4 @@
-"""Saved Herdr machines and `herdr-lane remote` calls over SSH."""
+"""Saved machines and `lane remote` calls over SSH."""
 from __future__ import annotations
 
 import json
@@ -10,6 +10,7 @@ import herdr_shared
 import mux_shared
 
 from . import ctx
+from .backend import chosen_name
 from .config import REMOTE_CALL_S, REMOTE_PROTOCOL
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError, Unreachable
@@ -46,20 +47,24 @@ def close_capabilities(version: dict | None = None) -> tuple[bool, bool]:
 
 def remote(op: str, *args: str, timeout: float = REMOTE_CALL_S, data: str | None = None,
            machine: dict | None = None) -> dict:
-    """`herdr-lane remote <op>` on the lane's machine, over one SSH session; its JSON answer.
+    """`lane remote <op>` on the lane's machine, over one SSH session; its JSON answer.
 
     The SSH call is mux_shared.ssh_argv (a login shell, for the machine's own PATH). A held stream
     (HELD_OPS: it lasts as long as its wait) gets an SSH connection of its own; every other op shares the
     machine's master connection. Its stdin stays open: when this side goes away (a replaced
     wait), the remote end sees EOF and stops instead of running to its timeout. Every op is bounded (`timeout` s): a hung remote process is a LaneError, never an endless wait. `data`, when
     given, is written to its stdin instead (`put`), which then closes. `machine` names the lane
-    machine instead of ctx.MACHINE (a watch's thread per machine).
+    machine instead of ctx.MACHINE (a watch's thread per machine). `--backend` names the lane's multiplexer (its
+    record's, else the launcher's): the launcher's backend there, where a lane's own record still wins; with none
+    known it is left out, and there only the ops keyed by a lane record run.
     """
     target, label = (machine or ctx.MACHINE)["target"], (machine or ctx.MACHINE)["label"]
-    # LANE_REMOTE_TOOL (alias HERDR_LANE_REMOTE_TOOL): the command words that run herdr-lane there, for a checkout
-    # under test on the lane's machine (`env XDG_STATE_HOME=... /tmp/x/bin/herdr-lane`); default its installed one.
-    tool = shlex.split(mux_shared.lane_env("REMOTE_TOOL") or "herdr-lane")
-    command = [*tool, "remote", op, "--protocol", str(REMOTE_PROTOCOL), *args]
+    # LANE_REMOTE_TOOL: the command words that run the lane engine there, for a checkout under test on the lane's
+    # machine (`env XDG_STATE_HOME=... /tmp/x/bin/lane`); default its installed `lane`.
+    tool = shlex.split(mux_shared.lane_env("REMOTE_TOOL") or "lane")
+    backend = chosen_name()
+    command = [*tool, "remote", op, "--protocol", str(REMOTE_PROTOCOL), *(["--backend", backend] if backend else []),
+               *args]
     argv = mux_shared.ssh_argv(target, command, held=op in HELD_OPS)
     # A pipe whose write end only this process holds: never written, closed when it exits.
     keep_read, keep_write = os.pipe() if data is None else (None, None)
@@ -98,11 +103,11 @@ def remote(op: str, *args: str, timeout: float = REMOTE_CALL_S, data: str | None
         answer = None
     if not isinstance(answer, dict):
         raise LaneError(f"{ctx.TOOL} remote {op} on {label} failed (exit {call.returncode}): "
-                        f"{detail or 'no answer'}; is the herdr component installed there?")
+                        f"{detail or 'no answer'}; is the mux component installed there?")
     if answer.get("error") == "protocol":
         theirs = answer.get("protocol")
         where = ("this machine" if isinstance(theirs, int) and theirs > REMOTE_PROTOCOL else label)
         raise LaneError(f"{engine()} on {label} speaks protocol {theirs}, this one {REMOTE_PROTOCOL}: sync the "
-                        f"herdr component on {where} (bootstrap.py install --yes --skip-dependency-install there); "
+                        f"mux component on {where} (bootstrap.py install --yes --skip-dependency-install there); "
                         "nothing was done there")
     return answer
