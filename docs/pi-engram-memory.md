@@ -96,6 +96,13 @@ compares each note against its own last export instead; adopting it is a
 reviewed pin update (the archive hashes, every machine's stores and their
 `core_version`), a separate decision.
 
+Every successful save also reports `related`: up to five other active notes of the same scope that share
+the saved topic's area (the part before the first `/`) or have a near-duplicate title (the rule `doctor`
+uses), near duplicates first, then by shared title words, then newest; checkpoints and the notes a
+replacement removed are left out. With any, a `hint` says to extend or retire them. It is warn-only (the
+note is already saved) and reads the store's metadata only (issue #69): memory stays compact when it is
+written, not by a later cleanup.
+
 Personal memory (store `personal`, project `pi-personal`) syncs through the same
 repository and the same run, in its own folder `personal/.engram/`, so it never
 mixes with a project's chunks. Engram core 3.4.0's

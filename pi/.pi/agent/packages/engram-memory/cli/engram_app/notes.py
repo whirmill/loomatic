@@ -235,11 +235,51 @@ def save(root: Path, info: dict[str, Any], repo: dict[str, Any], args: argparse.
     previous = topic_rows(root, info, args.topic, lock_fd)
     check_replacement(previous, info["scope"], args.topic, args.type, args.replace_ref or [], args.if_hash or [])
     if previous:
-        return supersede(root, info, previous, args.type, args.topic, args.title.strip(), content, lock_fd)
-    result = run_core(root, info, ["save", "--project", info["project"], "--scope", info["scope"],
-                      "--type", args.type, "--topic", args.topic, "--", args.title.strip(), content], lock_fd) or ""
-    saved = topic_rows(root, info, args.topic, lock_fd)
-    return {"result": result, **({"ref": f"{info['scope']}:{saved[-1]['id']}"} if saved else {})}
+        outcome = supersede(root, info, previous, args.type, args.topic, args.title.strip(), content, lock_fd)
+    else:
+        result = run_core(root, info, ["save", "--project", info["project"], "--scope", info["scope"],
+                          "--type", args.type, "--topic", args.topic, "--", args.title.strip(), content],
+                          lock_fd) or ""
+        saved = topic_rows(root, info, args.topic, lock_fd)
+        outcome = {"result": result, **({"ref": f"{info['scope']}:{saved[-1]['id']}"} if saved else {})}
+    return {**outcome, **related_report(root, info, args.topic, args.title.strip(), outcome, lock_fd)}
+
+
+RELATED_LIMIT = 5  # related notes a save reports
+RELATED_HINT = ("Check these related notes: if the new note supersedes or overlaps one, extend it instead (read it, "
+                "then save with --replace-ref/--if-hash on its topic) or retire it, so memory stays one note per "
+                "subject.")
+
+
+def related_report(root: Path, info: dict[str, Any], topic: str, title: str, outcome: dict[str, Any],
+                   lock_fd: int) -> dict[str, Any]:
+    """`related`: up to RELATED_LIMIT other active notes of the saved note's scope that share its topic area (the
+    part before the first `/`) or have a near-duplicate title (doctor's rule), near duplicates first, then by
+    shared title words, then newest; checkpoints, the saved note and the notes it replaced excluded. A `hint` when
+    any. Warn-only: the note is already saved."""
+    from .doctor import SIMILAR, normalized  # noqa: PLC0415 - doctor imports nothing from here; keep it lazy
+    from difflib import SequenceMatcher  # noqa: PLC0415
+
+    skip = {outcome.get("ref"), *outcome.get("replaced", [])}
+    area = topic.split("/", 1)[0]
+    mine = normalized(title)
+    words = {word for word in mine.split() if len(word) >= 3}
+    found = []
+    with listing(root, info, lock_fd) as rows:  # metadata only, straight from SQLite (records' fallback)
+        active = list(rows.rows)
+    for row in active:
+        key = str(row.get("topic_key") or "")
+        ref = f"{info['scope']}:{row['id']}"
+        if ref in skip or key.startswith(CHECKPOINT_PREFIX):
+            continue
+        theirs = normalized(row.get("title"))
+        twin = bool(mine) and (theirs == mine or SequenceMatcher(None, mine, theirs).ratio() >= SIMILAR)
+        if not twin and key.split("/", 1)[0] != area:
+            continue
+        shared = len(words & {word for word in theirs.split() if len(word) >= 3})
+        found.append(((not twin, -shared, -int(row["id"])), {"ref": ref, "topic": key, "title": row.get("title")}))
+    related = [item for _, item in sorted(found, key=lambda pair: pair[0])[:RELATED_LIMIT]]
+    return {"related": related, **({"hint": RELATED_HINT} if related else {})}
 
 
 def check_replacement(previous: list[dict[str, Any]], scope: str, topic: str, kind: str,
