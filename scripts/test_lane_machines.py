@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""herdr-lane on another saved Herdr machine: routing, records, remote checks and refusals.
+"""lane on another saved Herdr machine: routing, records, remote checks and refusals.
 
 Fakes: `herdr` (records whether each call went through --machine), `ssh` (runs the
 remote command here, or fails like an unreachable host), `zsh` (a plain sh, so no
-login files are read) and `claude` (a logged-in CLI). The "remote" herdr-lane is
+login files are read) and `claude` (a logged-in CLI). The "remote" lane is
 this checkout's. No live Herdr or network is touched.
 """
 from __future__ import annotations
@@ -26,10 +26,10 @@ from pathlib import Path
 from test_lane_core import LANE_ENV_CHECK, lane_module  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "herdr/bin/herdr-lane"
-# No background auto-prune unless a test asks for it (HERDR_LANE_AUTO_PRUNE=1). Set for this module's
+TOOL = ROOT / "mux/bin/lane"
+# No background auto-prune unless a test asks for it (LANE_AUTO_PRUNE=1). Set for this module's
 # tests only (setUpModule/tearDownModule), never at import: a worker shares os.environ across modules.
-NO_AUTO_PRUNE = unittest.mock.patch.dict(os.environ, {"HERDR_LANE_AUTO_PRUNE": "0"})
+NO_AUTO_PRUNE = unittest.mock.patch.dict(os.environ, {"LANE_AUTO_PRUNE": "0"})
 
 # The lane pane's refusal when its exec-time guard cannot be set up (backend_herdr.GUARD_SETUP_FAILED), frozen here.
 GUARD_SETUP_REFUSAL = ("lane: exec-time guard setup failed here (lane-env failed or printed nothing), harness not "
@@ -126,10 +126,10 @@ elif cmd in ("pane rename", "agent start", "pane close"):
         open(session_file("started-" + args[2]), "w").close()
     if cmd == "pane close":
         if os.environ.get("FAKE_CONTEND_DURING_CLOSE"):
-            base = Path(os.environ["XDG_STATE_HOME"]) / "herdr-lane"
+            base = Path(os.environ["XDG_STATE_HOME"]) / "lane"
             current = json.loads((base / "fix-x.mirror").read_text())
             def rpc(op, *args):
-                result = subprocess.run(["herdr-lane", "remote", op, "--protocol", "5", "--lane", "fix-x", *args],
+                result = subprocess.run(["lane", "remote", op, "--protocol", "6", "--lane", "fix-x", *args],
                                         capture_output=True, text=True, check=True, timeout=5)
                 return json.loads(result.stdout)
             release = rpc("release", "--pane", pane, "--data",
@@ -184,17 +184,17 @@ FAKE_ZSH = r'''#!/bin/sh
 # zsh -lc '<command>': run it with sh, optionally pretending the remote speaks another protocol.
 [ "$1" = "-lc" ] || exit 2
 command="$2"
-# A herdr-lane there of another protocol answers only with its own.
+# A lane there of another protocol answers only with its own.
 if [ -n "$FAKE_REMOTE_PROTOCOL" ]; then echo "{\"error\": \"protocol\", \"protocol\": $FAKE_REMOTE_PROTOCOL}"; exit 0; fi
-# An older herdr-lane there: it knows no origin, fresh, checkpoints, read, lanes or status-batch op (argparse
+# An older lane there: it knows no origin, fresh, checkpoints, read, lanes or status-batch op (argparse
 # refuses them).
 if [ -n "$FAKE_OLD" ]; then case "$command" in *"remote origin"*|*"remote fresh"*|*"remote checkpoints"*|*"remote read"*|*"remote lanes"*|*"remote status-batch"*)
-  echo "herdr-lane remote: error: argument op: invalid choice" >&2; exit 2 ;; esac; fi
+  echo "lane remote: error: argument op: invalid choice" >&2; exit 2 ;; esac; fi
 # FAKE_NO_BATCH: a peer without status-batch alone (its other ops answer).
 case "$command" in *"remote status-batch"*) if [ -n "$FAKE_NO_BATCH" ]; then
-  echo "herdr-lane remote: error: argument op: invalid choice" >&2; exit 2; fi ;; esac
+  echo "lane remote: error: argument op: invalid choice" >&2; exit 2; fi ;; esac
 case "$command" in *"remote release"*|*"remote close-mirror"*)
-  if [ -n "$FAKE_ASSERT_NAME_RESERVED" ] && [ ! -s "$XDG_STATE_HOME/herdr-lane/fix-x.lane" ]; then
+  if [ -n "$FAKE_ASSERT_NAME_RESERVED" ] && [ ! -s "$XDG_STATE_HOME/lane/fix-x.lane" ]; then
     echo '{"ok":false,"released":false,"error":"coordinator lost its reservation before release"}'; exit 0
   fi
 esac
@@ -203,7 +203,7 @@ case "$command" in
   *"remote seen"*)
     if [ -n "$FAKE_SLOW_SEEN" ]; then
       python3 -c 'import json, os, pathlib, time
-sent = json.loads((pathlib.Path(os.environ["FAKE_COORD_STATE"]) / "herdr-lane/fix-x.sent").read_text())
+sent = json.loads((pathlib.Path(os.environ["FAKE_COORD_STATE"]) / "lane/fix-x.sent").read_text())
 pathlib.Path(os.environ["FAKE_DIR"], "seen-saw-delivered.json").write_text(json.dumps({"delivered": bool(sent.get("delivered"))}))
 time.sleep(float(os.environ["FAKE_SLOW_SEEN"]))'
     fi ;;
@@ -223,10 +223,10 @@ if os.environ.get("FAKE_GUARD_UNCHECKED"): answer["guard"].pop("lane_env_checked
 print(json.dumps(answer))'; exit 0
     fi ;;
   *"remote version"*)
-    if [ "$FAKE_RELEASE" = old ]; then echo '{"protocol":5}'; exit 0; fi
-    if [ "$FAKE_RELEASE" = unscoped ]; then echo '{"protocol":5,"guarded_close":true}'; exit 0; fi
+    if [ "$FAKE_RELEASE" = old ]; then echo '{"protocol":6}'; exit 0; fi
+    if [ "$FAKE_RELEASE" = unscoped ]; then echo '{"protocol":6,"guarded_close":true}'; exit 0; fi
     # A guarded peer from before lane jobs: it advertises no lane_jobs.
-    if [ "$FAKE_RELEASE" = nojobs ]; then echo '{"protocol":5,"guarded_close":true,"guarded_close_session":true,"rex_mirror":true}'; exit 0; fi ;;
+    if [ "$FAKE_RELEASE" = nojobs ]; then echo '{"protocol":6,"guarded_close":true,"guarded_close_session":true,"rex_mirror":true}'; exit 0; fi ;;
   *"remote release"*)
     if [ "$FAKE_RELEASE" = old ]; then exec python3 "$FAKE_DIR/old-release.py"; fi ;;
   *"remote close-mirror"*)
@@ -296,17 +296,17 @@ class MachineLaneTests(unittest.TestCase):
         bin_dir = self.base / "bin"
         bin_dir.mkdir()
         for name, body in (("herdr", FAKE_HERDR), ("ssh", FAKE_SSH), ("zsh", FAKE_ZSH), ("claude", FAKE_CLAUDE),
-                           ("herdr-lane", f'#!/bin/sh\nexec "{sys.executable}" "{TOOL}" "$@"\n')):
+                           ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{TOOL}" "$@"\n')):
             (bin_dir / name).write_text(body)
             (bin_dir / name).chmod(0o755)
         self.calls = self.base / "calls.log"
         self.routes = self.base / "routes.log"
         self.state = self.base / "state"
-        self.peer = self.base / "peer-state/herdr-lane"
+        self.peer = self.base / "peer-state/lane"
         self.worktree = self.base / "remote-worktree"
         self.worktree.mkdir()
         self.result = self.base / "result.md"
-        self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(self.calls),
+        self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(self.calls),
                     "FAKE_DIR": str(self.base), "XDG_STATE_HOME": str(self.state), "FAKE_PEER_STATE": str(self.peer.parent),
                     "FAKE_COORD_STATE": str(self.state), "FAKE_ROUTE_LOG": str(self.routes),
                     "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1"}
@@ -329,7 +329,7 @@ class MachineLaneTests(unittest.TestCase):
         self.env["HERDR_HEAVY_BIN"] = str(heavy)
         (self.base / "old-release.py").write_text(
             "import json, os\nfrom pathlib import Path\n"
-            "mirror = Path(os.environ['XDG_STATE_HOME']) / 'herdr-lane/fix-x.mirror'\n"
+            "mirror = Path(os.environ['XDG_STATE_HOME']) / 'lane/fix-x.mirror'\n"
             "ok = json.loads(mirror.read_text())['pane_id'] == 'w1:p2'\n"
             "if ok: mirror.unlink(); mirror.with_suffix('.checkpoints').unlink(missing_ok=True)\n"
             "print(json.dumps({'ok': True, 'released': ok}))\n")
@@ -342,14 +342,14 @@ class MachineLaneTests(unittest.TestCase):
                               capture_output=True, text=True, timeout=60)
 
     def peer_op(self, op: str, *args: str) -> dict:
-        return json.loads(self.run_tool("remote", op, "--protocol", "5", *args,
+        return json.loads(self.run_tool("remote", op, "--protocol", "6", *args,
                                         XDG_STATE_HOME=str(self.peer.parent), FAKE_ON_PEER="1").stdout)
 
     def lines(self) -> list[str]:
         return self.calls.read_text().splitlines() if self.calls.exists() else []
 
     def record(self, lane: str = "fix-x") -> dict:
-        return json.loads((self.state / f"herdr-lane/{lane}.lane").read_text())
+        return json.loads((self.state / f"lane/{lane}.lane").read_text())
 
     def start(self, **env: str) -> subprocess.CompletedProcess[str]:
         result = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2", **env)
@@ -396,7 +396,7 @@ class MachineLaneTests(unittest.TestCase):
         calls = self.lines()
         preflight = next(line for line in calls if line.startswith("ssh me@box:"))
         self.assertIn("zsh -lc", preflight)
-        self.assertIn("herdr-lane remote preflight --protocol 5 --kind claude --cwd", preflight)
+        self.assertIn("lane remote preflight --protocol 6 --backend herdr --kind claude --cwd", preflight)
         # Every Herdr call about the lane goes to the machine; finding the coordinator stays here.
         self.assertIn("local: herdr pane list", calls)
         self.assertIn(f"box2: herdr tab create --workspace w1 --label fix-x --cwd {self.worktree} "
@@ -411,7 +411,7 @@ class MachineLaneTests(unittest.TestCase):
         result = self.start()
         self.assertIn("fresh main: example-repo: main already up to date (on box2)", result.stdout)
         calls = self.lines()
-        fresh = next(n for n, line in enumerate(calls) if "herdr-lane remote fresh --protocol 5 --cwd" in line)
+        fresh = next(n for n, line in enumerate(calls) if "lane remote fresh --protocol 6 --backend herdr --cwd" in line)
         self.assertEqual(calls[fresh + 1], f"ff {self.worktree}")
         self.assertLess(fresh, next(n for n, line in enumerate(calls) if line.startswith("box2: herdr agent start")))
 
@@ -426,7 +426,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn(f"workspace trust accepted: this machine's Claude trusts {self.base / 'main'}, a checkout of the "
                       f"same repository (github.com/example-user/example-repo) as {self.worktree} on box2", result.stdout)
         calls = self.lines()
-        self.assertTrue(any("herdr-lane remote origin --protocol 5 --cwd" in line for line in calls))
+        self.assertTrue(any("lane remote origin --protocol 6 --backend herdr --cwd" in line for line in calls))
         self.assertIn("box2: herdr agent send-keys fix-x down", calls)
         self.assertIn("box2: herdr agent send-keys fix-x enter", calls)
 
@@ -544,7 +544,7 @@ class MachineLaneTests(unittest.TestCase):
                       "in the text guard only, not at exec time", result.stdout)
         self.assertIsNone(json.loads((self.peer / "fix-x.mirror").read_text())["multiplexer"])
 
-    def test_an_older_herdr_lane_there_skips_fresh_main_and_leaves_the_dialog(self) -> None:
+    def test_an_older_herdr_backend_lane_there_skips_fresh_main_and_leaves_the_dialog(self) -> None:
         tool = self.bin_dir / "git-ff-default"
         tool.write_text("#!/bin/sh\necho never\n")
         tool.chmod(0o755)
@@ -590,7 +590,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertTrue(any("herdr workspace create" in line for line in calls))
         self.assertFalse([line for line in calls if "agent start" in line])
         self.assertIn("box2: herdr pane close w1:p2", calls)
-        self.assertFalse((self.state / "herdr-lane/fix-x.lane").exists())
+        self.assertFalse((self.state / "lane/fix-x.lane").exists())
 
     def test_a_peer_without_a_reported_guard_is_refused_before_anything_starts(self) -> None:
         """A peer whose preflight reports no lane authority guard (its mux component missing or older) never gets a
@@ -603,7 +603,7 @@ class MachineLaneTests(unittest.TestCase):
         calls = self.lines()
         self.assertFalse([line for line in calls if "workspace create" in line or "pane run" in line
                           or "agent start" in line], "\n".join(calls))
-        self.assertFalse((self.state / "herdr-lane/fix-x.lane").exists())
+        self.assertFalse((self.state / "lane/fix-x.lane").exists())
 
     def test_a_peer_whose_lane_env_predates_the_complete_check_is_refused_before_anything_starts(self) -> None:
         """A peer synced before lane-env checked each shim reports a guard with valid absolute paths, but its
@@ -617,7 +617,7 @@ class MachineLaneTests(unittest.TestCase):
         calls = self.lines()
         self.assertFalse([line for line in calls if "workspace create" in line or "pane run" in line
                           or "agent start" in line], "\n".join(calls))
-        self.assertFalse((self.state / "herdr-lane/fix-x.lane").exists())
+        self.assertFalse((self.state / "lane/fix-x.lane").exists())
         self.start()
         self.assertTrue([line for line in self.lines() if "pane run" in line and "lane_authority.py lane-env" in line])
 
@@ -632,8 +632,8 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("would suspend lane fix-x: claude", dry.stdout)
         done = self.run_tool("suspend", "fix-x", "--yes", "--skip-unresumable", **session)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertFalse((self.state / "herdr-lane/fix-x.lane").exists())
-        self.assertTrue(any("herdr-lane remote close-mirror --protocol 5 --lane fix-x" in line for line in self.lines()))
+        self.assertFalse((self.state / "lane/fix-x.lane").exists())
+        self.assertTrue(any("lane remote close-mirror --protocol 6 --backend herdr --lane fix-x" in line for line in self.lines()))
         for closed in ("gone", "started-fix-x"):  # its pane closed there: a new one opens on resume
             (self.base / closed).unlink(missing_ok=True)
         back = self.run_tool("resume", "--yes", **session)
@@ -657,23 +657,23 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("box2 (me@box) is not reachable over SSH", down.stderr)
         older = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", "/tmp", "--machine", "box2",
                               FAKE_REMOTE_PROTOCOL="2")
-        self.assertIn("herdr-lane on box2 speaks protocol 2, this one 5: sync the herdr component on box2",
+        self.assertIn("the lane engine on box2 speaks protocol 2, this one 6: sync the mux component on box2",
                       older.stderr)
         self.assertIn("nothing was done there", older.stderr)
         previous = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", "/tmp", "--machine", "box2",
                                  FAKE_REMOTE_PROTOCOL="3")  # the protocol before `lane start --resume`
-        self.assertIn("herdr-lane on box2 speaks protocol 3, this one 5: sync the herdr component on box2",
+        self.assertIn("the lane engine on box2 speaks protocol 3, this one 6: sync the mux component on box2",
                       previous.stderr)
         # The protocol before the one-call preflight (no version fields in preflight, no status-batch): refused before anything.
         before = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", "/tmp", "--machine", "box2",
                                FAKE_REMOTE_PROTOCOL="4")
-        self.assertIn("herdr-lane on box2 speaks protocol 4, this one 5: sync the herdr component on box2",
+        self.assertIn("the lane engine on box2 speaks protocol 4, this one 6: sync the mux component on box2",
                       before.stderr)
         self.assertIn("nothing was done there", before.stderr)
         newer = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", "/tmp", "--machine", "box2",
-                              FAKE_REMOTE_PROTOCOL="6")
-        self.assertIn("speaks protocol 6, this one 5: sync the herdr component on this machine", newer.stderr)
-        self.assertFalse((self.state / "herdr-lane/fix-x.lane").exists())
+                              FAKE_REMOTE_PROTOCOL="7")
+        self.assertIn("speaks protocol 7, this one 6: sync the mux component on this machine", newer.stderr)
+        self.assertFalse((self.state / "lane/fix-x.lane").exists())
         self.assertFalse(any(line.startswith("box2: herdr tab create") for line in self.lines()))
 
     def test_a_signed_out_agy_there_points_to_the_headless_signin_on_linux_only(self) -> None:
@@ -693,7 +693,7 @@ class MachineLaneTests(unittest.TestCase):
             self.assertIn(pointer, result.stderr)
         else:
             self.assertNotIn(pointer, result.stderr)
-        self.assertFalse((self.state / "herdr-lane/fix-x.lane").exists())
+        self.assertFalse((self.state / "lane/fix-x.lane").exists())
         self.assertFalse(any(line.startswith("box2: herdr tab create") for line in self.lines()))
         # The remedy itself, for both platforms whichever runs the test.
         lib = str(ROOT / "mux/lib")
@@ -715,10 +715,10 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         # The send marker came from the lane's machine, so this (unchanged) file is the old result.
         self.assertIn("the 0.05-minute wait timed out", out.stdout)
-        sent = json.loads((self.state / "herdr-lane/fix-x.sent").read_text())
+        sent = json.loads((self.state / "lane/fix-x.sent").read_text())
         self.assertEqual(sent["file"], str(self.result))
-        self.assertTrue(any("herdr-lane remote stat --protocol 5 --file" in line for line in self.lines()))
-        self.assertTrue(any("herdr-lane remote watch --protocol 5 --lane fix-x" in line for line in self.lines()))
+        self.assertTrue(any("lane remote stat --protocol 6 --backend herdr --file" in line for line in self.lines()))
+        self.assertTrue(any("lane remote watch --protocol 6 --backend herdr --lane fix-x" in line for line in self.lines()))
         # The lane rewrites it: the next wait finds it there, copies it here and closes the lane there.
         time.sleep(0.01)
         self.result.write_text("new findings\nRESULT: done\n")
@@ -726,27 +726,27 @@ class MachineLaneTests(unittest.TestCase):
         out = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.5", "--until-file", str(self.result),
                             "--close-on-done", FAKE_ASSERT_NAME_RESERVED="1")
         self.assertIn(f"{self.result} on box2 ends with 'RESULT: done'. The lane is idle.", out.stdout)
-        copy = self.state / "herdr-lane/fix-x.result.md"
+        copy = self.state / "lane/fix-x.result.md"
         self.assertEqual(copy.read_text(), "new findings\nRESULT: done\n")
         self.assertIn(f"Local copy: {copy}.", out.stdout)
         self.assertIn("--close-on-done: fix-x: pane w1:p2 on box2 closed and released", out.stdout)
         self.assertIn("box2: herdr pane close w1:p2", self.lines())
-        self.assertFalse((self.state / "herdr-lane/fix-x.lane").exists())
-        self.assertTrue(any("herdr-lane remote close-mirror --protocol 5 --lane fix-x --pane w1:p2" in line
+        self.assertFalse((self.state / "lane/fix-x.lane").exists())
+        self.assertTrue(any("lane remote close-mirror --protocol 6 --backend herdr --lane fix-x --pane w1:p2" in line
                             for line in self.lines()))
-        self.assertFalse(any("herdr-lane remote release" in line for line in self.lines()))
+        self.assertFalse(any("lane remote release" in line for line in self.lines()))
         self.assertFalse((self.peer / "fix-x.mirror").exists())
         # Close is recorded before the name can be reused; the result counts as told only once delivered.
-        rows = [json.loads(line) for line in (self.state / "herdr-lane/fix-x.events").read_text().splitlines()]
+        rows = [json.loads(line) for line in (self.state / "lane/fix-x.events").read_text().splitlines()]
         # The close acknowledges the result it closes on, once that is delivered.
         self.assertEqual([row["ev"] for row in rows][-4:], ["armed", "close", "result", "ack"])
         self.assertEqual((rows[-2]["machine"], rows[-2]["copy"], rows[-2]["via"]), ("box2", str(copy), "wait"))
         self.assertNotIn("sha256", rows[-2])
         self.assertEqual((rows[-1]["via"], rows[-1]["of"]), ("close", rows[-2]["seq"]))
         self.assertEqual((rows[-3]["generation"], rows[-3]["released"]), (generation, True))
-        marker = json.loads((self.state / "herdr-lane/fix-x.sent").read_text())
+        marker = json.loads((self.state / "lane/fix-x.sent").read_text())
         self.assertEqual((marker["acked"]["via"], marker["acked"]["event"]), ("close", rows[-2]["seq"]))
-        proof = json.loads((self.state / "herdr-lane/fix-x.released").read_text())
+        proof = json.loads((self.state / "lane/fix-x.released").read_text())
         self.assertEqual((proof["v"], proof["generation"], proof["pane_id"], proof["machine"]),
                          (1, generation, "w1:p2", "box2"))
         self.assertGreaterEqual(proof["released_at"], rows[0]["started"])
@@ -763,7 +763,7 @@ class MachineLaneTests(unittest.TestCase):
         armed = json.loads(pid_file.read_text())
         self.assertEqual(armed["lane"], "fix-x")
         command = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(armed["pid"])], capture_output=True, text=True).stdout
-        self.assertIn("remote watch --protocol 5 --lane fix-x", command)
+        self.assertIn("remote watch --protocol 6 --backend herdr --lane fix-x", command)
         mirror = json.loads((self.peer / "fix-x.mirror").read_text())
         self.assertEqual(mirror["result_file"], str(self.result))
         self.assertIn("sha256", mirror["marker"])
@@ -796,7 +796,7 @@ class MachineLaneTests(unittest.TestCase):
 
     def test_old_coordinator_can_leave_an_unstamped_mirror_for_operator_recovery(self) -> None:
         self.start()
-        directory = self.state / "herdr-lane"
+        directory = self.state / "lane"
         mirror = self.peer / "fix-x.mirror"
         legacy = json.loads(mirror.read_text())
         legacy.pop("generation")
@@ -827,7 +827,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("box2 (me@box) is not reachable over SSH", out.stdout)
         self.assertIn("The lane itself was not touched", out.stdout)
         self.assertIn("check box2 (herdr machine status box2)", out.stdout)  # the machine's own check, named
-        self.assertIn(f"re-arm with herdr-lane wait fix-x --until-file {self.result}", out.stdout)
+        self.assertIn(f"re-arm with lane wait fix-x --until-file {self.result}", out.stdout)
         sent = self.run_tool("send", "fix-x", "go", "--foreground", "--until-file", str(self.result), FAKE_SSH_DOWN="1")
         self.assertIn("is not reachable over SSH", sent.stdout)
         self.assertIn("nothing was sent", sent.stdout)
@@ -855,7 +855,7 @@ class MachineLaneTests(unittest.TestCase):
         calls = self.ssh_calls()
         self.assertEqual(len(calls), 10, "\n".join(calls))
         login = [line for line in calls if "zsh -lc" in line]
-        self.assertEqual([line.split("herdr-lane remote ")[1].split()[0] for line in login],
+        self.assertEqual([line.split("lane remote ")[1].split()[0] for line in login],
                          ["preflight", "fresh", "record"])
         # Every other call is a direct herdr call by the path the preflight reported, without a login shell.
         herdr = str(self.bin_dir / "herdr")
@@ -866,7 +866,7 @@ class MachineLaneTests(unittest.TestCase):
         self.result.write_text("RESULT: BLOCKED need the db name\n")
         before = len(self.lines())
         self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.02", "--until-file", str(self.result))
-        self.assertEqual(sum("herdr-lane remote result" in line for line in self.ssh_calls(before)), 2)
+        self.assertEqual(sum("lane remote result" in line for line in self.ssh_calls(before)), 2)
         for lane in ("fix-y", "fix-z"):
             started = self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.worktree), "--machine",
                                     "box2", "--share-cwd")
@@ -876,7 +876,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(batched.returncode, 0, batched.stderr)
         calls = self.ssh_calls(before)
         self.assertEqual(len(calls), 1, "\n".join(calls))
-        self.assertIn("zsh -lc 'herdr-lane remote status-batch --protocol 5 --data", calls[0])
+        self.assertIn("zsh -lc 'lane remote status-batch --protocol 6 --backend herdr --data", calls[0])
         rows = {row["lane"]: row for row in json.loads(batched.stdout)}
         self.assertEqual(set(rows), {"fix-x", "fix-y", "fix-z"})
         self.assertEqual(rows["fix-x"]["result"], "RESULT: BLOCKED need the db name")
@@ -885,8 +885,8 @@ class MachineLaneTests(unittest.TestCase):
         fallback = self.run_tool("status", "--json", FAKE_NO_BATCH="1")
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         calls = self.ssh_calls(before)
-        self.assertIn("herdr-lane remote heavy", calls[1])
-        self.assertTrue(any("herdr-lane remote result" in line for line in calls))
+        self.assertIn("lane remote heavy", calls[1])
+        self.assertTrue(any("lane remote result" in line for line in calls))
         self.assertGreater(len(calls), 2)
         def steady(text: str) -> str:  # the ages move between the two calls
             return re.sub(r"\d+ s ago", "N s ago", text)
@@ -931,13 +931,13 @@ class MachineLaneTests(unittest.TestCase):
         out = self.run_tool("send", "fix-x", "go", "--foreground", "--timeout-min", "0.02", "--until-file",
                             str(self.result), FAKE_STATE="working")
         self.assertIn("the 0.02-minute wait timed out", out.stdout, out.stderr)
-        held = [argv for argv in self.ssh_argvs(argv_log) if "herdr-lane remote watch" in argv[-1]]
+        held = [argv for argv in self.ssh_argvs(argv_log) if "lane remote watch" in argv[-1]]
         self.assertEqual([options(argv) for argv in held], [own])
         self.assertTrue(all(options(argv) == shared for argv in self.ssh_argvs(argv_log) if argv not in held))
         # A coordinator's watch: the held `remote lanes` stream has its own connection too.
         argv_log.unlink()
         self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "0.02", FAKE_STATE="working")
-        lanes = [argv for argv in self.ssh_argvs(argv_log) if "herdr-lane remote lanes" in argv[-1]]
+        lanes = [argv for argv in self.ssh_argvs(argv_log) if "lane remote lanes" in argv[-1]]
         self.assertEqual([options(argv) for argv in lanes], [own])
 
     def test_the_control_path_fits_a_socket_address_for_a_long_home(self) -> None:
@@ -955,7 +955,7 @@ class MachineLaneTests(unittest.TestCase):
                     unittest.mock.patch.object(mux_shared, "SSH_CONTROL_TMP", short_root):
                 if "XDG_STATE_HOME" not in env:
                     os.environ.pop("XDG_STATE_HOME", None)
-                argv = mux_shared.ssh_argv("me@box", ["herdr-lane", "remote", "version"])
+                argv = mux_shared.ssh_argv("me@box", ["lane", "remote", "version"])
             paths = [word.removeprefix("ControlPath=") for word in argv if word.startswith("ControlPath=")]
             self.assertEqual(len(paths), 1, argv)
             return None if paths[0] == "none" else paths[0]
@@ -971,7 +971,7 @@ class MachineLaneTests(unittest.TestCase):
         (short_root / f"mux-ssh-{os.getuid()}").chmod(0o755)
         self.assertIsNone(control_path(HOME=str(long_home)))
         # A held stream never gets a ControlPath.
-        argv = mux_shared.ssh_argv("me@box", ["herdr-lane", "remote", "watch"], held=True)
+        argv = mux_shared.ssh_argv("me@box", ["lane", "remote", "watch"], held=True)
         self.assertEqual(argv[9:13], ["-o", "ControlMaster=no", "-o", "ControlPath=none"])
 
     def test_a_status_batch_answers_each_lanes_checkpoints_and_job_there(self) -> None:
@@ -998,8 +998,8 @@ class MachineLaneTests(unittest.TestCase):
         result = self.start(FAKE_BARE_PREFLIGHT="1")
         self.assertIn("load on box2: 0.5 on 16 cores", result.stdout)
         calls = self.ssh_calls()
-        self.assertTrue(any("herdr-lane remote version --protocol 5" in line for line in calls))
-        self.assertTrue(any("herdr-lane remote heavy --protocol 5" in line for line in calls))
+        self.assertTrue(any("lane remote version --protocol 6 --backend herdr" in line for line in calls))
+        self.assertTrue(any("lane remote heavy --protocol 6 --backend herdr" in line for line in calls))
         self.assertTrue(all("zsh -lc" in line for line in calls), "\n".join(calls))
         self.assertEqual(len(calls), 12)
 
@@ -1009,7 +1009,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual((out.returncode, out.stdout), (0, "Opus 5.5 · Claude Max\n"), out.stderr)
         calls = self.lines()
         self.assertTrue(any(line.startswith("ssh me@box:") and "zsh -lc" in line
-                            and "herdr-lane remote read --protocol 5 --lane fix-x --lines 20" in line for line in calls))
+                            and "lane remote read --protocol 6 --backend herdr --lane fix-x --lines 20" in line for line in calls))
         # Read there by that machine's own Herdr.
         self.assertEqual(calls[-1], "box2: herdr agent read fix-x --source recent-unwrapped --lines 20")
         down = self.run_tool("read", "fix-x", FAKE_SSH_DOWN="1")
@@ -1026,16 +1026,16 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(json.loads(self.run_tool("status", "--json").stdout)[0]["marks"], [])  # idle, never sent to
 
     def test_start_there_honors_the_lane_budget_override_there(self) -> None:
-        # The remote herdr-lane runs the real herdr-heavy there, whose environment (a login zsh, which reads
+        # The remote lane runs the real herdr-heavy there, whose environment (a login zsh, which reads
         # secrets.zsh) sets the override; --force: the real load must not decide it.
         result = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
-                               "--force", HERDR_HEAVY_BIN=str(TOOL.with_name("herdr-heavy")),
+                               "--force", HERDR_HEAVY_BIN=str(TOOL.with_name("lane-heavy")),
                                HERDR_HEAVY_LANE_BUDGET="3", HERDR_HEAVY_DIR=str(self.base / "heavy"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("0 live lane(s) of this machine there (budget 3 from HERDR_HEAVY_LANE_BUDGET)", result.stdout)
         # The report rides on the preflight, in its login shell: no `heavy` call of its own.
-        self.assertTrue(any("zsh -lc 'herdr-lane remote preflight --protocol 5" in line for line in self.lines()))
-        self.assertFalse(any("herdr-lane remote heavy" in line for line in self.lines()))
+        self.assertTrue(any("zsh -lc 'lane remote preflight --protocol 6 --backend herdr" in line for line in self.lines()))
+        self.assertFalse(any("lane remote heavy" in line for line in self.lines()))
 
     def test_close_handles_the_lanes_jobs_on_its_machine(self) -> None:
         self.start()
@@ -1051,7 +1051,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("fix-x: refused: it still owns 1 running mux-job: build (running ", refused.stdout)
         self.assertFalse(any(": herdr pane close " in line for line in self.lines()))
         self.assertTrue((self.peer / "fix-x.mirror").exists())
-        self.assertTrue((self.state / "herdr-lane/fix-x.lane").exists())
+        self.assertTrue((self.state / "lane/fix-x.lane").exists())
         self.assertTrue(self.alive(pid))
         self.assertTrue((peer / "mux-job/herdr/lint.json").exists())
         closed = self.run_tool("close", "fix-x", "--stop-jobs", HERDR_JOB_STOP_S="2")
@@ -1065,7 +1065,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertTrue((jobs / "build/build.json").exists())
         self.assertEqual(stat.S_IMODE((jobs / "lint").stat().st_mode), 0o700)
         self.assertFalse((peer / "mux-job/herdr/ok.json").exists())
-        self.assertFalse((self.state / "herdr-lane/fix-x/jobs").exists())  # nothing here
+        self.assertFalse((self.state / "lane/fix-x/jobs").exists())  # nothing here
         self.assertFalse((self.peer / "fix-x.mirror").exists())
 
     def test_a_peer_before_lane_jobs_closes_as_before_and_says_its_jobs_were_left(self) -> None:
@@ -1074,7 +1074,7 @@ class MachineLaneTests(unittest.TestCase):
         closed = self.run_tool("close", "fix-x", FAKE_RELEASE="nojobs")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertIn("fix-x: pane w1:p2 on box2 closed and released; its mux-jobs on box2 were left as they are "
-                      "(its herdr-lane predates lane jobs: sync the mux component there)", closed.stdout)
+                      "(its lane engine predates lane jobs: sync the mux component there)", closed.stdout)
         close = next(line for line in self.lines() if "remote close-mirror" in line)
         self.assertNotIn("jobs", close)
         self.assertTrue((self.peer.parent / "mux-job/herdr/lint.json").exists())
@@ -1117,7 +1117,7 @@ class MachineLaneTests(unittest.TestCase):
 
     def test_close_logs_its_event_here_even_when_the_release_there_fails(self) -> None:
         self.start()
-        events = self.state / "herdr-lane/fix-x.events"
+        events = self.state / "lane/fix-x.events"
         start = json.loads(events.read_text().splitlines()[0])
         self.assertEqual((start["ev"], start["machine"], start["pane"]), ("start", "box2", "w1:p2"))
         closed = self.run_tool("close", "fix-x", FAKE_SSH_DOWN="1")
@@ -1138,7 +1138,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn(expected, closed.stdout)
         self.assertFalse((self.base / "gone").exists())
         self.assertFalse(any(": herdr pane close " in line for line in self.lines()))
-        directory = self.state / "herdr-lane"
+        directory = self.state / "lane"
         event = json.loads((directory / "fix-x.events").read_text().splitlines()[-1])
         self.assertEqual((event["ev"], event["released"], event["generation"]),
                          ("close", False, self.record()["generation"]))
@@ -1149,7 +1149,7 @@ class MachineLaneTests(unittest.TestCase):
         original = self.record()
         mirror = self.peer / "fix-x.mirror"
         self.checkpoint("kept")
-        proof = self.state / "herdr-lane/fix-x.released"
+        proof = self.state / "lane/fix-x.released"
         proof.write_text('{"generation":"historical"}')
         for pane in ("w1:p2", "w8:p1"):
             with self.subTest(pane=pane):
@@ -1178,7 +1178,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("box2/review: agent start fix-x") for line in routes))
         self.assertEqual([line for line in routes if ": pane close " in line], ["box2/review: pane close w1:p2"])
         self.assertFalse(any("ssh me@remapped:" in line for line in self.lines()))
-        self.assertTrue((self.state / "herdr-lane/fix-x.released").exists())
+        self.assertTrue((self.state / "lane/fix-x.released").exists())
 
     def test_a_lanes_wait_read_status_and_watch_there_run_on_its_non_default_session(self) -> None:
         # Start pinned the lane to the saved machine's session "review": the peer's own calls for its
@@ -1191,12 +1191,12 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("Herdr lane fix-x settled: idle.", sent.stdout)
         read = self.run_tool("read", "fix-x", "--lines", "20", **review)
         self.assertEqual((read.returncode, read.stdout), (0, "Opus 5.5 · Claude Max\n"), read.stderr)
-        self.assertTrue(any("herdr-lane remote read" in line for line in self.lines()))
+        self.assertTrue(any("lane remote read" in line for line in self.lines()))
         rows = json.loads(self.run_tool("status", "--json", **review).stdout)
         self.assertEqual((rows[0]["lane"], rows[0]["state"]), ("fix-x", "idle"))
         watched = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "0.05", **review)
         self.assertEqual(watched.returncode, 0, watched.stderr)
-        self.assertTrue(any("herdr-lane remote lanes" in line or "herdr-lane remote poll" in line
+        self.assertTrue(any("lane remote lanes" in line or "lane remote poll" in line
                             for line in self.lines()))
         peer = [line for line in self.routes.read_text().splitlines() if line.startswith("box2/")]
         self.assertTrue(any(line.startswith("box2/review: agent wait fix-x") for line in peer), "\n".join(peer))
@@ -1239,7 +1239,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assert_close_did_not_touch_pane(closed, "different identity or session")
         self.assertEqual(json.loads(mirror.read_text()), data)
         self.assertTrue((self.peer / "fix-x.checkpoints").exists())
-        self.assertFalse((self.state / "herdr-lane/fix-x.released").exists())
+        self.assertFalse((self.state / "lane/fix-x.released").exists())
         self.assertFalse((self.base / "gone.review").exists())
 
     def test_peer_claim_refuses_close_without_touching_the_pane(self) -> None:
@@ -1252,7 +1252,7 @@ class MachineLaneTests(unittest.TestCase):
             self.assert_close_did_not_touch_pane(self.run_tool("close", "fix-x"), "peer lane name is busy")
         self.assertEqual(mirror.read_bytes(), original)
         self.assertTrue((self.peer / "fix-x.checkpoints").exists())
-        self.assertFalse((self.state / "herdr-lane/fix-x.released").exists())
+        self.assertFalse((self.state / "lane/fix-x.released").exists())
 
     def test_peer_claim_blocks_publish_and_release_through_the_actual_pane_close(self) -> None:
         self.start()
@@ -1266,7 +1266,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(record, {"ok": False, "error": "peer lane name is busy"})
         self.assertFalse((self.peer / "fix-x.mirror").exists())
         self.assertFalse((self.peer / "fix-x.checkpoints").exists())
-        self.assertTrue((self.state / "herdr-lane/fix-x.released").exists())
+        self.assertTrue((self.state / "lane/fix-x.released").exists())
 
     def test_remote_starter_does_not_launch_when_peer_refuses_publication(self) -> None:
         claims = self.peer / ".claims"
@@ -1278,7 +1278,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("cannot record its mirror on box2: peer lane name is busy", result.stderr)
         self.assertFalse(any(": herdr agent start " in line for line in self.lines()))
         self.assertFalse((self.peer / "fix-x.mirror").exists())
-        self.assertFalse((self.state / "herdr-lane/fix-x.lane").exists())
+        self.assertFalse((self.state / "lane/fix-x.lane").exists())
 
     def test_peer_only_replaces_an_old_mirror_after_its_agent_and_pane_are_gone(self) -> None:
         self.start()
@@ -1318,12 +1318,12 @@ class MachineLaneTests(unittest.TestCase):
         closed = self.run_tool("close", "fix-x", FAKE_PANE="w8:p1")
         self.assertEqual(closed.returncode, 0, closed.stdout)
         self.assertIn("box2: herdr pane close w8:p1", self.lines())
-        proof = json.loads((self.state / "herdr-lane/fix-x.released").read_text())
+        proof = json.loads((self.state / "lane/fix-x.released").read_text())
         self.assertEqual(proof["pane_id"], "w1:p2")
 
     def test_a_legacy_remote_lane_closes_by_started_and_pane_without_proof(self) -> None:
         self.start()
-        directory = self.state / "herdr-lane"
+        directory = self.state / "lane"
         for file in (directory / "fix-x.lane", self.peer / "fix-x.mirror"):
             data = json.loads(file.read_text())
             data.pop("generation")
@@ -1339,7 +1339,7 @@ class MachineLaneTests(unittest.TestCase):
 
     def test_route_less_legacy_close_refuses_a_changed_target_or_non_default_mapping(self) -> None:
         self.start()
-        local = self.state / "herdr-lane/fix-x.lane"
+        local = self.state / "lane/fix-x.lane"
         data = self.record()
         data.pop("session")
         local.write_text(json.dumps(data))
@@ -1352,14 +1352,14 @@ class MachineLaneTests(unittest.TestCase):
         closed = self.run_tool("close", "fix-x", FAKE_RELEASE="old", FAKE_ASSERT_NAME_RESERVED="1")
         self.assertEqual(closed.returncode, 0, closed.stdout)
         self.assertIn("acknowledged release without verifying the generation", closed.stdout)
-        directory = self.state / "herdr-lane"
+        directory = self.state / "lane"
         self.assertFalse((self.peer / "fix-x.mirror").exists())
         self.assertFalse((directory / "fix-x.released").exists())
         calls = self.lines()
         action = calls.index("box2: herdr pane close w1:p2")
-        release = next(i for i, line in enumerate(calls) if "herdr-lane remote release" in line)
+        release = next(i for i, line in enumerate(calls) if "lane remote release" in line)
         self.assertLess(action, release)
-        self.assertFalse(any("herdr-lane remote close-mirror" in line for line in calls))
+        self.assertFalse(any("lane remote close-mirror" in line for line in calls))
         self.assertIs(json.loads((directory / "fix-x.events").read_text().splitlines()[-1])["released"], True)
 
     def test_old_peer_fallback_pins_the_original_target_and_session(self) -> None:
@@ -1375,19 +1375,19 @@ class MachineLaneTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("ssh me@box:") and "herdr --session review pane close" in line
                             for line in self.lines()))
         self.assertFalse(any("ssh me@remapped:" in line for line in self.lines()))
-        self.assertFalse((self.state / "herdr-lane/fix-x.released").exists())
+        self.assertFalse((self.state / "lane/fix-x.released").exists())
 
     def test_old_peer_fallback_does_not_follow_another_pane(self) -> None:
         self.start()
         closed = self.run_tool("close", "fix-x", FAKE_RELEASE="old", FAKE_PANE="w8:p1")
         self.assert_close_did_not_touch_pane(closed, "the peer does not verify moved panes")
-        self.assertFalse(any("herdr-lane remote release" in line for line in self.lines()))
+        self.assertFalse(any("lane remote release" in line for line in self.lines()))
         self.assertTrue((self.peer / "fix-x.mirror").exists())
-        self.assertFalse((self.state / "herdr-lane/fix-x.released").exists())
+        self.assertFalse((self.state / "lane/fix-x.released").exists())
 
     def test_ambiguous_or_missing_remote_release_cannot_write_proof(self) -> None:
         self.start()
-        directory = self.state / "herdr-lane"
+        directory = self.state / "lane"
         (self.peer / "fix-x.mirror").unlink()
         for reply, reason in (("refusal", "peer refused"), ("", "peer mirror is missing")):
             with self.subTest(reply=reply):
@@ -1401,7 +1401,7 @@ class MachineLaneTests(unittest.TestCase):
 
     def test_lost_close_reply_allows_only_unverified_coordinator_cleanup_on_retry(self) -> None:
         self.start(FAKE_SAVED_SESSION="review")
-        directory = self.state / "herdr-lane"
+        directory = self.state / "lane"
         generation = self.record()["generation"]
         (self.base / "started-fix-x").touch()  # the default session still has this agent and pane ID
         first = self.run_tool("close", "fix-x", FAKE_RELEASE="lost-reply")
@@ -1451,7 +1451,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("mirror is unreadable; left untouched", closed.stdout)
         self.assertEqual(self.record(), original)
         self.assertEqual(mirror.read_text(), "not JSON")
-        self.assertFalse((self.state / "herdr-lane/fix-x.released").exists())
+        self.assertFalse((self.state / "lane/fix-x.released").exists())
         self.assertFalse(any(line.startswith("box2/") for line in self.routes.read_text().splitlines()))
 
     def test_peer_can_confirm_a_pane_closed_even_when_it_cannot_remove_the_mirror(self) -> None:
@@ -1462,13 +1462,13 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("pane w1:p2 on box2 closed; mirror release not confirmed", closed.stdout)
         self.assertIn("box2: herdr pane close w1:p2", self.lines())
         self.assertTrue((self.peer / "fix-x.mirror").exists())
-        directory = self.state / "herdr-lane"
+        directory = self.state / "lane"
         self.assertFalse((directory / "fix-x.lane").exists())
         self.assertFalse((directory / "fix-x.released").exists())
         self.assertIs(json.loads((directory / "fix-x.events").read_text().splitlines()[-1])["released"], False)
 
     def test_remote_start_rollback_removes_its_generation_without_release_evidence(self) -> None:
-        directory = self.state / "herdr-lane"
+        directory = self.state / "lane"
         self.checkpoint("from earlier")
         result = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
                                FAKE_START_FAIL="1", FAKE_ASSERT_NAME_RESERVED="1")
@@ -1502,7 +1502,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertGreater(proof.pop("released_at"), directory.stat().st_mtime)
         self.assertEqual(proof, {"v": 1, "lane": "fix-x", "generation": generation, "pane_id": "w1:p2",
                                  "machine": None, "mirror": True, "coordinator_host": proof["coordinator_host"]})
-        here = json.loads((self.state / "herdr-lane/fix-x.released").read_text())
+        here = json.loads((self.state / "lane/fix-x.released").read_text())
         self.assertEqual((here["generation"], here["machine"]), (generation, "box2"))
         # There: released, kept while its files are newer than --days, removed when they are not.
         row = self.peer_rows("inventory")["fix-x"]
@@ -1511,13 +1511,13 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("fix-x", self.peer_rows("prune", "--days", "0"))
         self.assertFalse(directory.exists())
         # Here: the coordinator's marker names the lane's machine, so a directory of that name here stays.
-        (self.state / "herdr-lane/fix-x").mkdir()
+        (self.state / "lane/fix-x").mkdir()
         result = self.run_tool("prune", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
         row = json.loads(result.stdout)["dirs"][0]
         self.assertEqual((row["name"], row["state"], row["prunable"]), ("fix-x", "legacy", False))
         self.assertIn("lane on box2", row["reason"])
-        self.assertTrue((self.state / "herdr-lane/fix-x").exists())
+        self.assertTrue((self.state / "lane/fix-x").exists())
 
     def test_failed_absent_stale_or_unconfirmed_release_there_writes_no_evidence(self) -> None:
         def assert_no_evidence_there(state: str) -> None:
@@ -1544,17 +1544,17 @@ class MachineLaneTests(unittest.TestCase):
             (self.base / "gone").touch()
             closed = self.run_tool("close", "fix-x")
             self.assertIn("removed only its matching start record", closed.stdout)
-            self.assertFalse((self.state / "herdr-lane/fix-x.released").exists())
+            self.assertFalse((self.state / "lane/fix-x.released").exists())
             assert_no_evidence_there("legacy")
             (self.base / "gone").unlink()
         with self.subTest("a start never confirmed"):
             self.start()
             record = self.record()
-            (self.state / "herdr-lane/fix-x.lane").write_text(json.dumps({**record, "starting": True}))
+            (self.state / "lane/fix-x.lane").write_text(json.dumps({**record, "starting": True}))
             closed = self.run_tool("close", "fix-x")
             self.assertEqual(closed.returncode, 0, closed.stdout)
             self.assertFalse((self.peer / "fix-x.mirror").exists())
-            self.assertFalse((self.state / "herdr-lane/fix-x.released").exists())
+            self.assertFalse((self.state / "lane/fix-x.released").exists())
             assert_no_evidence_there("legacy")
             (self.base / "gone").unlink()
             (self.base / "started-fix-x").unlink(missing_ok=True)
@@ -1591,7 +1591,7 @@ class MachineLaneTests(unittest.TestCase):
                     self.assertFalse(proof.exists())
                     self.assertEqual(self.peer_rows("inventory")["fix-x"]["state"], "legacy")
                 proof.unlink(missing_ok=True)
-                (self.state / "herdr-lane/fix-x.lane").unlink()  # the coordinator's side, closed by hand here
+                (self.state / "lane/fix-x.lane").unlink()  # the coordinator's side, closed by hand here
                 (self.base / "started-fix-x").unlink(missing_ok=True)
                 (self.base / "gone").unlink(missing_ok=True)
 
@@ -1611,9 +1611,9 @@ class MachineLaneTests(unittest.TestCase):
         record = self.record()
         self.put_there()
         payload = {**{key: record[key] for key in ("generation", "started")}, "session": "default", "confirmed": True}
-        result = self.run_tool("remote", "close-mirror", "--protocol", "5", "--lane", "fix-x", "--pane", "w1:p2",
+        result = self.run_tool("remote", "close-mirror", "--protocol", "6", "--lane", "fix-x", "--pane", "w1:p2",
                                "--data", json.dumps(payload), "--timeout-ms", "0", XDG_STATE_HOME=str(self.peer.parent),
-                               FAKE_ON_PEER="1", HERDR_LANE_AUTO_PRUNE="1")
+                               FAKE_ON_PEER="1", LANE_AUTO_PRUNE="1")
         self.assertEqual(json.loads(result.stdout).get("released"), True, result.stdout + result.stderr)
         log = self.peer / ".auto-prune/log"
         deadline = time.monotonic() + 15
@@ -1631,7 +1631,7 @@ class MachineLaneTests(unittest.TestCase):
                 self.start()
                 if starting:
                     record = self.record()
-                    (self.state / "herdr-lane/fix-x.lane").write_text(json.dumps({**record, "starting": True}))
+                    (self.state / "lane/fix-x.lane").write_text(json.dumps({**record, "starting": True}))
                 self.assertEqual(self.run_tool("close", "fix-x").returncode, 0)
                 sent = [line for line in self.lines() if "remote close-mirror" in line][-1]
                 self.assertEqual('"confirmed": true' in sent, not starting, sent)
@@ -1645,7 +1645,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertFalse([line for line in self.lines() if line.startswith("ssh") or line.startswith("box2")])
 
     def checkpoint(self, text: str) -> None:
-        """What `herdr-lane checkpoint` appends on the lane's machine."""
+        """What `lane checkpoint` appends on the lane's machine."""
         self.peer.mkdir(parents=True, exist_ok=True)
         path = self.peer / "fix-x.checkpoints"
         with path.open("a") as handle:
@@ -1664,11 +1664,11 @@ class MachineLaneTests(unittest.TestCase):
         out, err = wait.communicate(timeout=60)
         self.assertEqual(wait.returncode, 4, err)
         self.assertIn("Herdr lane fix-x: CHECKPOINT night lanes may be released (still working); "
-                      f"re-arm: herdr-lane wait fix-x --until-file {self.result}.", out)
+                      f"re-arm: lane wait fix-x --until-file {self.result}.", out)
         calls = self.lines()
-        baseline = next(n for n, line in enumerate(calls) if "herdr-lane remote checkpoints --protocol 5 --marker" in line)
+        baseline = next(n for n, line in enumerate(calls) if "lane remote checkpoints --protocol 6 --backend herdr --marker" in line)
         self.assertLess(baseline, next(n for n, line in enumerate(calls) if line.startswith("box2: herdr agent prompt")))
-        sent = json.loads((self.state / "herdr-lane/fix-x.sent").read_text())
+        sent = json.loads((self.state / "lane/fix-x.sent").read_text())
         self.assertEqual(sent["checkpoints"], {"lane": "fix-x", "file": None, "pattern": "^CHECKPOINT", "log": 2,
                                                "lines": 0})
         # A result that overtakes a checkpoint there names it here.
@@ -1679,7 +1679,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("Checkpoints since the send: pick a port.", done.stdout)
 
     def lane_checkpoint(self, text: str) -> subprocess.CompletedProcess[str]:
-        """`herdr-lane checkpoint` run by the lane in its own pane on its machine, where only the mirror record
+        """`lane checkpoint` run by the lane in its own pane on its machine, where only the mirror record
         names it (the start record is the coordinator's) and its agent carries no lane name."""
         return self.run_tool("checkpoint", text, XDG_STATE_HOME=str(self.peer.parent), FAKE_ON_PEER="1",
                              HERDR_PANE_ID="w1:p2", LOOMATIC_LANE="fix-x")
@@ -1693,7 +1693,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(brief.returncode, 0, brief.stderr)
         briefed = next(self.peer.glob("fix-x/brief-*.md")).read_text()
         self.assertIn("on another machine: reach it only through your result file and checkpoints", briefed)
-        self.assertIn('run `herdr-lane checkpoint "<text>"` and carry on', briefed)  # the command run below
+        self.assertIn('run `lane checkpoint "<text>"` and carry on', briefed)  # the command run below
         wait = subprocess.Popen([sys.executable, str(TOOL), "send", "fix-x", "go", "--foreground", "--timeout-min", "0.5",
                                  "--until-file", str(self.result)], env={**self.env, "FAKE_STATE": "working"},
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -1706,7 +1706,7 @@ class MachineLaneTests(unittest.TestCase):
         out, err = wait.communicate(timeout=60)
         self.assertEqual(wait.returncode, 4, err)
         self.assertIn("Herdr lane fix-x: CHECKPOINT which port, 8080 or 9090? (still working); "
-                      f"re-arm: herdr-lane wait fix-x --until-file {self.result}.", out)
+                      f"re-arm: lane wait fix-x --until-file {self.result}.", out)
         # The coordinator's watch reports the next one, with its text; the log stays on the lane's machine.
         self.assertEqual(self.lane_checkpoint("8080 is taken: using 9090").returncode, 0)
         watched = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "0.3", FAKE_STATE="working")
@@ -1715,7 +1715,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertNotIn("which port", watched.stdout)  # told once: the wait above moved the baseline
         self.assertEqual([json.loads(line)["text"] for line in (self.peer / "fix-x.checkpoints").read_text().splitlines()],
                          ["which port, 8080 or 9090?", "8080 is taken: using 9090"])
-        self.assertFalse((self.state / "herdr-lane/fix-x.checkpoints").exists())
+        self.assertFalse((self.state / "lane/fix-x.checkpoints").exists())
         # A pane no record here names is still no lane.
         stray = self.run_tool("checkpoint", "x", XDG_STATE_HOME=str(self.peer.parent), FAKE_ON_PEER="1",
                               HERDR_PANE_ID="w1:p7", FAKE_PANE="w1:p7")
@@ -1727,7 +1727,7 @@ class MachineLaneTests(unittest.TestCase):
         out = self.run_tool("send", "fix-x", "go", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("Herdr lane fix-x settled: idle.", out.stdout)
-        watch = next(line for line in self.lines() if "herdr-lane remote watch" in line)
+        watch = next(line for line in self.lines() if "lane remote watch" in line)
         self.assertNotIn("--file", watch)
         self.assertIn("box2: herdr agent wait fix-x --timeout 30000", self.lines())  # no event bus in the fake
 
@@ -1747,13 +1747,13 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIs(released["released"], True)
 
     def test_a_remote_watch_stops_when_its_coordinator_goes_away(self) -> None:
-        result = subprocess.run([sys.executable, str(TOOL), "remote", "watch", "--protocol", "5", "--lane", "fix-x",
+        result = subprocess.run([sys.executable, str(TOOL), "remote", "watch", "--protocol", "6", "--lane", "fix-x",
                                  "--file", str(self.result), "--timeout-ms", "20000"], env=self.env,
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         self.assertEqual(json.loads(result.stdout), {"state": None, "error": "coordinator_gone", "reported": []})
         version = subprocess.run([sys.executable, str(TOOL), "remote", "version", "--protocol", "2"], env=self.env,
                                  capture_output=True, text=True, timeout=30)
-        self.assertEqual(json.loads(version.stdout), {"error": "protocol", "protocol": 5})
+        self.assertEqual(json.loads(version.stdout), {"error": "protocol", "protocol": 6})
 
 
     def test_a_brief_and_its_result_file_are_on_the_lanes_machine(self) -> None:
@@ -1768,28 +1768,28 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("- Machine: box2", text)
         self.assertIn("on another machine: reach it only through your result file and checkpoints", text)
         for op in ("remote dir", "remote put"):
-            self.assertTrue(any(f"herdr-lane {op}" in line for line in self.lines()), op)
+            self.assertTrue(any(f"lane {op}" in line for line in self.lines()), op)
 
     def test_put_new_result_watch_result_and_allow_work_on_the_machine(self) -> None:
-        """A remote lane is set up, watched, read and granted through herdr-lane alone."""
+        """A remote lane is set up, watched, read and granted through lane alone."""
         self.start()
-        lanes = self.state / "herdr-lane"
+        lanes = self.state / "lane"
         brief = self.base / "brief.md"
         brief.write_text("the brief\n")
         put = self.run_tool("put", "fix-x", str(brief))
         self.assertEqual(put.returncode, 0, put.stderr)
         self.assertEqual(put.stdout.strip(), f"{self.peer / 'fix-x/brief.md'} on box2")
         self.assertEqual((self.peer / "fix-x/brief.md").read_text(), "the brief\n")
-        self.assertTrue(any("herdr-lane remote put --protocol 5 --lane fix-x --data brief.md" in line
+        self.assertTrue(any("lane remote put --protocol 6 --backend herdr --lane fix-x --data brief.md" in line
                             for line in self.lines()))
         sent = self.run_tool("send", "fix-x", "do it", "--no-wait", "--new-result")
         self.assertEqual(sent.returncode, 0, sent.stderr)
         result = Path(self.record()["result_file"])
         self.assertEqual(result.parent, self.peer / "fix-x")
-        self.assertTrue(any("herdr-lane remote dir" in line for line in self.lines()))
+        self.assertTrue(any("lane remote dir" in line for line in self.lines()))
         watcher = subprocess.Popen([sys.executable, str(TOOL), "watch", "fix-x", "--foreground", "--timeout-min", "0.3"],
-                                   env={**self.env, "HERDR_LANE_WATCH_REMOTE_POLL_S": "0.3", "HERDR_LANE_WATCH_POLL_S": "0.2",
-                                        "HERDR_LANE_IDLE_GRACE_S": "600"}, stdout=subprocess.PIPE, text=True)
+                                   env={**self.env, "LANE_WATCH_REMOTE_POLL_S": "0.3", "LANE_WATCH_POLL_S": "0.2",
+                                        "LANE_IDLE_GRACE_S": "600"}, stdout=subprocess.PIPE, text=True)
         # One held call there, which names itself as the lane's wait for laneguard there.
         deadline = time.monotonic() + 15
         while not (self.peer / "fix-x.remote-pid").exists() and time.monotonic() < deadline:
@@ -1800,10 +1800,10 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(watcher.returncode, 0, out)
         self.assertIn(f"Herdr lane fix-x: {result} on box2 ends with 'RESULT: done' (lane idle).", out)
         self.assertIn(f"Local copy: {lanes / 'fix-x.result.md'}.", out)
-        held = [line for line in self.lines() if "herdr-lane remote lanes" in line]
+        held = [line for line in self.lines() if "lane remote lanes" in line]
         self.assertEqual(len(held), 1, held)
         self.assertIn("--lane fix-x --data", held[0])
-        self.assertFalse(any("herdr-lane remote poll" in line for line in self.lines()))
+        self.assertFalse(any("lane remote poll" in line for line in self.lines()))
         self.assertFalse((self.peer / "fix-x.remote-pid").exists())
         shown = self.run_tool("result", "fix-x")
         self.assertEqual(shown.returncode, 0, shown.stderr)
@@ -1825,7 +1825,7 @@ class MachineLaneTests(unittest.TestCase):
                                "--wt-branch", "feat/y")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"worktree: created feat/y at {self.base / 'tree'} from main", result.stdout)
-        self.assertTrue(any("herdr-lane remote worktree --protocol 5 --cwd" in line for line in self.lines()))
+        self.assertTrue(any("lane remote worktree --protocol 6 --backend herdr --cwd" in line for line in self.lines()))
         self.assertEqual(self.record("fix-y")["cwd"], str(self.base / "tree"))
         [row] = json.loads(self.run_tool("status", "--json").stdout)  # the branch on a remote lane
         self.assertEqual((row["machine"], row["branch"]), ("box2", "feat/y"))
@@ -1855,7 +1855,7 @@ class MachineLaneTests(unittest.TestCase):
                                 "--wt-branch", "feat/r", "--base", "origin/main", **env)
         self.assertEqual(refused.returncode, 1, refused.stdout)
         self.assertIn("two candidate bases", refused.stderr)
-        self.assertTrue(any("herdr-lane remote worktree --protocol 5 --cwd" in line for line in self.lines()))
+        self.assertTrue(any("lane remote worktree --protocol 6 --backend herdr --cwd" in line for line in self.lines()))
         self.assertFalse(any(line.startswith("wt ") for line in self.lines()))
         result = self.run_tool("start", "fix-r", "--kind", "claude", "--cwd", str(repo), "--machine", "box2",
                                "--wt-branch", "feat/r", **env)
@@ -1870,11 +1870,11 @@ class MachineLaneTests(unittest.TestCase):
         self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(self.result))
         self.result.write_text("RESULT: done\n")
         # Direct remote watch (with open coordinator stdin) returns "result" without writing fix-x.seen on the peer.
-        marker = json.loads((self.state / "herdr-lane/fix-x.sent").read_text())
+        marker = json.loads((self.state / "lane/fix-x.sent").read_text())
         keep_r, keep_w = os.pipe()
         try:
             rw = subprocess.Popen(
-                [sys.executable, str(TOOL), "remote", "watch", "--protocol", "5", "--lane", "fix-x",
+                [sys.executable, str(TOOL), "remote", "watch", "--protocol", "6", "--lane", "fix-x",
                  "--file", str(self.result), "--marker", json.dumps(marker), "--timeout-ms", "5000"],
                 env={**self.env, "XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1"},
                 stdin=keep_r, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -1901,7 +1901,7 @@ class MachineLaneTests(unittest.TestCase):
             "    os.kill(os.getpid(), signal.SIGKILL)\n"
             "    return msg\n"
             "sending.wait_message = kill_before_print\n"
-            "sys.argv = ['herdr-lane', 'wait', 'fix-x', '--foreground', '--until-file', sys.argv[2], '--timeout-min', '0.1']\n"
+            "sys.argv = ['lane', 'wait', 'fix-x', '--foreground', '--until-file', sys.argv[2], '--timeout-min', '0.1']\n"
             "sys.exit(cli.main())\n"
         )
         killed = subprocess.run([sys.executable, "-c", kill_script, str(ROOT / "mux/lib"), str(self.result)],
@@ -1916,7 +1916,7 @@ class MachineLaneTests(unittest.TestCase):
         self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(self.result))
         self.result.write_text("RESULT: done\n")
         out = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "0.2",
-                            HERDR_LANE_WATCH_REMOTE_POLL_S="0.2", HERDR_LANE_WATCH_POLL_S="0.1",
+                            LANE_WATCH_REMOTE_POLL_S="0.2", LANE_WATCH_POLL_S="0.1",
                             FAKE_SLOW_SEEN="0.5")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("ends with 'RESULT: done'", out.stdout)
@@ -1928,8 +1928,8 @@ class MachineLaneTests(unittest.TestCase):
     def test_remote_watch_rearm_settled_after_result_told_while_working(self) -> None:
         for mode_env in ({},):
             with self.subTest(mode_env=mode_env):
-                (self.state / "herdr-lane/fix-x.lane").unlink(missing_ok=True)
-                (self.state / "herdr-lane/fix-x.sent").unlink(missing_ok=True)
+                (self.state / "lane/fix-x.lane").unlink(missing_ok=True)
+                (self.state / "lane/fix-x.sent").unlink(missing_ok=True)
                 (self.peer / "fix-x.mirror").unlink(missing_ok=True)
                 (self.peer / "fix-x.seen").unlink(missing_ok=True)
                 (self.base / "started-fix-x").unlink(missing_ok=True)
@@ -1937,13 +1937,13 @@ class MachineLaneTests(unittest.TestCase):
                 self.start()
                 self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(self.result))
                 self.result.write_text("RESULT: done\n")
-                common = {"HERDR_LANE_WATCH_REMOTE_POLL_S": "0.2", "HERDR_LANE_WATCH_POLL_S": "0.1",
-                          "HERDR_LANE_IDLE_GRACE_S": "600", **mode_env}
+                common = {"LANE_WATCH_REMOTE_POLL_S": "0.2", "LANE_WATCH_POLL_S": "0.1",
+                          "LANE_IDLE_GRACE_S": "600", **mode_env}
                 first = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "0.2",
                                       FAKE_STATE="working", **common)
                 self.assertEqual(first.returncode, 0, first.stderr)
                 self.assertIn("ends with 'RESULT: done' (lane working)", first.stdout)
-                self.assertEqual(json.loads((self.state / "herdr-lane/fix-x.sent").read_text())["delivered"]["state"],
+                self.assertEqual(json.loads((self.state / "lane/fix-x.sent").read_text())["delivered"]["state"],
                                  "working")
                 self.assertTrue((self.peer / "fix-x.seen").exists())
                 # Not acknowledged yet: the re-arm is refused at once, then `ack` lets it arm.
@@ -1957,7 +1957,7 @@ class MachineLaneTests(unittest.TestCase):
                                         FAKE_STATE="idle", **common)
                 self.assertEqual(settled.returncode, 0, settled.stderr)
                 self.assertIn("Herdr lane fix-x on box2 settled: idle", settled.stdout)
-                self.assertIn("settled", json.loads((self.state / "herdr-lane/fix-x.sent").read_text())["reported"])
+                self.assertIn("settled", json.loads((self.state / "lane/fix-x.sent").read_text())["reported"])
                 # Further re-arm -> silent (a remote lane is never "finished" here: its file there may change)
                 silent = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "0.02",
                                        FAKE_STATE="idle", **common)

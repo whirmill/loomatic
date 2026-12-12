@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-lane start: placement, routing and roles, login and model checks, budgets, fresh main, the exec-time guard and the start's own refusals and rollbacks."""
+"""lane start: placement, routing and roles, login and model checks, budgets, fresh main, the exec-time guard and the start's own refusals and rollbacks."""
 from __future__ import annotations
 
 import importlib
@@ -48,7 +48,7 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertEqual(len(typed["lane-claude"]), 1)
         export, _, guard = typed["lane-claude"][0].partition(";")
         # Which start of that name it is, as on Rex: mux-job records it as its owner's generation.
-        generation = {name: json.loads((self.base / f"xdg/herdr-lane/{name}.lane").read_text())["generation"]
+        generation = {name: json.loads((self.base / f"xdg/lane/{name}.lane").read_text())["generation"]
                       for name in ("lane-claude", "lane-codex")}
         self.assertEqual(export, " export LOOMATIC_LANE=lane-claude LOOMATIC_LANE_ALLOW= "
                                  f"LOOMATIC_LANE_GENERATION={generation['lane-claude']} "
@@ -87,7 +87,7 @@ class LifecycleStartTests(LifecycleTestCase):
         start = self.calls_of("agent start")[-1]
         self.assertIn("--kind claude", start)
         self.assertTrue(start.endswith("--model claude-opus-5-5 --effort high"), start)
-        record = json.loads((Path(self.tmp.name) / "xdg/herdr-lane/lane-w.lane").read_text())
+        record = json.loads((Path(self.tmp.name) / "xdg/lane/lane-w.lane").read_text())
         self.assertEqual((record["kind"], record["model"], record["effort"], record["role"]),
                          ("claude", "claude-opus-5-5", "high", "writer"))
         # An agy route without effort passes none; a pi route's model reaches the login check.
@@ -139,7 +139,7 @@ class LifecycleStartTests(LifecycleTestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(words, result.stderr)
                 self.assertEqual(self.calls_of("tab create"), [])
-                self.assertFalse((Path(self.tmp.name) / "xdg/herdr-lane/lane-z.lane").exists())
+                self.assertFalse((Path(self.tmp.name) / "xdg/lane/lane-z.lane").exists())
 
     def test_the_example_routing_table_is_valid_and_neutral(self) -> None:
         routing = lane_module("routing")
@@ -232,8 +232,8 @@ class LifecycleStartTests(LifecycleTestCase):
         result = self.run_tool("start", "lane-f", "--kind", "claude", "--cwd", str(self.cwd), FAKE_START="broken")
         self.assertEqual(result.returncode, 1)
         self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
-        self.assertIn("lane-f: not started by herdr-lane start", self.run_tool("close", "lane-f").stdout)
-        self.assertFalse((self.base / "xdg/herdr-lane/lane-f.released").exists())
+        self.assertIn("lane-f: not started by lane start", self.run_tool("close", "lane-f").stdout)
+        self.assertFalse((self.base / "xdg/lane/lane-f.released").exists())
 
     def test_a_failed_pane_rename_closes_the_tab_it_created(self) -> None:
         # The tab exists once `tab create` answers: a step after it that fails closes it again, as Rex's
@@ -249,7 +249,7 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertEqual(len(self.calls_of("tab create")), 1)
         self.assertEqual(self.calls_of("pane close"), ["herdr pane close w1:p2"])
         self.assertEqual([p["pane_id"] for p in self.panes()], ["w1:p1"])
-        self.assertFalse((self.base / "xdg/herdr-lane/lane-n.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-n.lane").exists())
 
     def test_a_failed_screen_read_is_unreadable_and_falls_back_to_the_recorded_pane(self) -> None:
         # herdr agent read answering an error (JSON on stdout, exit 1) is no screen: as Rex's capture_lines, the
@@ -283,20 +283,20 @@ class LifecycleStartTests(LifecycleTestCase):
         refused = self.run_tool("start", "lane-d", "--kind", "codex", "--cwd", str(file))
         self.assertIn("is not a directory on this machine", refused.stderr)
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/herdr-lane/lane-d.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-d.lane").exists())
 
     def test_the_guard_errors_go_to_the_lanes_log_and_values_are_quoted(self) -> None:
         # Rex's runner logs a guard it could not set up; the Herdr pane's shell appends the guard's errors there.
         started = self.run_tool("start", "lane-q", "--kind", "claude", "--cwd", str(self.cwd), "--allow", "merge")
         self.assertEqual(started.returncode, 0, started.stderr)
         [typed] = [p for p in self.panes() if p.get("agent") == "lane-q"][0]["typed"]
-        log = self.base / "xdg/herdr-lane/lane-q.log"
+        log = self.base / "xdg/lane/lane-q.log"
         self.assertIn(f"lane-env </dev/null 2>>{log}) && ", typed)
         self.assertIn(f">>{log} 2>/dev/null; exit 1; }}; unset _le", typed)  # a refused start is logged there too
         backend = lane_module("backend_herdr")
         line = backend.lane_env_line("lane-q")
         self.assertIn("2>>", line)
-        self.assertIn('/herdr-lane/lane-q.log) && [ -n "$_le" ]', line)
+        self.assertIn('/lane/lane-q.log) && [ -n "$_le" ]', line)
         self.assertIn('lane-env </dev/null 2>>/dev/null) && ', backend.lane_env_line())  # no lane name: nowhere
         # A value the shell would split is quoted (Rex passes them as argv); an empty one stays `KEY=`.
         typed_lines: list[str] = []
@@ -339,7 +339,7 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("agent_launch_failed", result.stderr)
         self.assertEqual(self.record("lane-r")["generation"], "foreign-generation")
         self.assertEqual(self.calls_of("pane close"), [])
-        self.assertFalse((self.base / "xdg/herdr-lane/lane-r.released").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
 
     def test_a_startup_dialog_exits_3(self) -> None:
         result = self.run_tool("start", "lane-d", "--kind", "codex", "--cwd", str(self.cwd), FAKE_START="dialog")
@@ -349,7 +349,7 @@ class LifecycleStartTests(LifecycleTestCase):
 
     def test_start_honors_the_lane_budget_override_of_herdr_heavy(self) -> None:
         # The real herdr-heavy on the test's own slot directory (HERDR_HEAVY_DIR, as LifecycleTestCase sets it).
-        real = {"HERDR_HEAVY_BIN": str(TOOL.with_name("herdr-heavy")), "HERDR_HEAVY_LANE_BUDGET": "1",
+        real = {"HERDR_HEAVY_BIN": str(TOOL.with_name("lane-heavy")), "HERDR_HEAVY_LANE_BUDGET": "1",
                 "HERDR_HEAVY_DIR": self.env["HERDR_HEAVY_DIR"]}
         # --force: the real load of the machine running the test must not decide it.
         first = self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd), "--force", **real)
@@ -391,7 +391,7 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("fresh main: git-ff-default exit 1: fetch failed", failed.stdout)
         self.fake_ff("sleep 30")
         started = time.monotonic()
-        slow = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd), HERDR_LANE_FRESH_MAIN_S="1")
+        slow = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd), LANE_FRESH_MAIN_S="1")
         self.assertEqual(slow.returncode, 0, slow.stderr)
         self.assertIn("fresh main: git-ff-default timed out after 1 s", slow.stdout)
         self.assertLess(time.monotonic() - started, 15)
@@ -406,7 +406,7 @@ class LifecycleStartTests(LifecycleTestCase):
             self.assertEqual(lane.fresh_main(str(self.cwd), []), "fresh main: pane=w1:p1")
 
     def test_origin_normalization_matches_engram_and_forge_task(self) -> None:
-        # One implementation in mux_shared (herdr-lane and the machine report import it); forge-task's
+        # One implementation in mux_shared (lane and the machine report import it); forge-task's
         # and Engram's are mirrors, each installed on its own.
         lane_module("trust")
         lane = sys.modules["mux_shared"]
@@ -450,7 +450,7 @@ class LifecycleStartTests(LifecycleTestCase):
         slow.mkdir()
         (slow / "herdr").write_text("#!/bin/sh\nsleep 20\n")
         (slow / "herdr").chmod(0o755)
-        lane = lane_module("api", HERDR_LANE_CALL_S="0.5")
+        lane = lane_module("api", LANE_CALL_S="0.5")
         path = os.environ["PATH"]
         os.environ["PATH"] = f"{slow}{os.pathsep}{path}"
         try:
@@ -482,7 +482,7 @@ class LifecycleStartTests(LifecycleTestCase):
         result = self.run_tool("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertEqual(result.returncode, 1)
         self.assertIn("an agent named lane-x already runs (pane w1:p7", result.stderr)
-        self.assertFalse((self.base / "xdg/herdr-lane/lane-x.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-x.lane").exists())
         self.assertEqual(self.calls_of("tab create"), [])
 
     def test_allow_is_validated_recorded_and_exported_before_the_root_starts(self) -> None:
@@ -551,7 +551,7 @@ class LifecycleStartTests(LifecycleTestCase):
             with self.subTest(command=argv[0]):
                 refused = self.run_tool(*argv, LOOMATIC_LANE="lane-r")
                 self.assertEqual(refused.returncode, 1)
-                self.assertIn(f"herdr-lane {argv[0]}: refused inside lane lane-r", refused.stderr)
+                self.assertIn(f"lane {argv[0]}: refused inside lane lane-r", refused.stderr)
         # A lane started before the rename (only its former variable): a lane whose name is gone, still refused.
         refused = self.run_tool("send", "lane-a", "x", DOTFILES_LANE="lane-s")
         self.assertEqual(refused.returncode, 1)
@@ -569,7 +569,7 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("lane-a", [p["label"] for p in self.panes()])
         refused = self.run_tool("prune", CLAUDE_CODE_SESSION_ID="lane-session")
         self.assertEqual(refused.returncode, 1)
-        self.assertIn("herdr-lane prune: refused inside lane lane-a", refused.stderr)
+        self.assertIn("lane prune: refused inside lane lane-a", refused.stderr)
         self.assertEqual(self.run_tool("prune", "--dry-run", CLAUDE_CODE_SESSION_ID="lane-session").returncode, 0)
 
     def test_start_refuses_a_machine_over_its_load_or_lane_budget_unless_forced(self) -> None:
@@ -578,7 +578,7 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("this machine is busy: load 9.5 is above 8 cores", busy.stderr)
         self.assertIn("start anyway with --force", busy.stderr)
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/herdr-lane/lane-l.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-l.lane").exists())
         forced = self.run_tool("start", "lane-l", "--kind", "claude", "--cwd", str(self.cwd), "--force", FAKE_LOAD="9.5")
         self.assertEqual(forced.returncode, 0, forced.stderr)
         self.assertIn("over budget (load 9.5 is above 8 cores), started with --force", forced.stdout)
@@ -609,10 +609,10 @@ class LifecycleStartTests(LifecycleTestCase):
         self.run_tool("wait", "lane-i", "--timeout-min", "0.02")
         self.assertIn("herdr agent rename w1:p2 lane-i", self.calls.read_text())
         self.assertFalse(any("unnamed" in p for p in self.panes()))
-        self.assertIn("restored the agent name lane-i in pane w1:p2", (self.base / "xdg/herdr-lane/lane-i.log").read_text())
+        self.assertIn("restored the agent name lane-i in pane w1:p2", (self.base / "xdg/lane/lane-i.log").read_text())
 
     def test_state_of_released_lanes_is_pruned_after_the_retention(self) -> None:
-        directory = self.base / "xdg/herdr-lane"
+        directory = self.base / "xdg/lane"
         directory.mkdir(parents=True, exist_ok=True)
         old = time.time() - 30 * 86_400
         for name in ("gone.log", "gone.sent", "gone.events", "gone.result.md", ".coordinator-gone-w1_p1", "kept.log",

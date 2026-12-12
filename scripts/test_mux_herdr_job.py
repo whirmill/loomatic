@@ -956,7 +956,7 @@ class HerdrJobTest(unittest.TestCase):
     # ownership and expiry (the rules are the core's, test_mux_rex_job.py covers them in full) ----------
 
     def open_lane(self, lane: str) -> Path:
-        directory = self.state_home / "herdr-lane"
+        directory = self.state_home / "lane"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{lane}.mirror"
         path.write_text(json.dumps({"lane": lane, "generation": "g1"}))

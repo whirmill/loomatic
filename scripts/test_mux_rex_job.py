@@ -589,7 +589,7 @@ class RexJobTest(unittest.TestCase):
 
     def open_lane(self, lane: str, generation: str = "g1", suffix: str = ".mirror") -> Path:
         """A lane open on this machine: its mirror (or start) record in the lane state directory."""
-        directory = self.state_home / "herdr-lane"
+        directory = self.state_home / "lane"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{lane}{suffix}"
         path.write_text(json.dumps({"lane": lane, "generation": generation, "pane_id": "block:lane"}))
@@ -811,7 +811,7 @@ class RexJobTest(unittest.TestCase):
         self.assertEqual(len(osc9_ok), 1, out_ok)
         self.assertIn("oknote: sh finished at", osc9_ok[0])
         self.assertNotIn("hunter2", osc9_ok[0])
-        self.assertFalse((self.state_home / "herdr-lane/notices.jsonl").exists())
+        self.assertFalse((self.state_home / "lane/notices.jsonl").exists())
 
         # Failure (non-zero exit): OSC 9 + OSC 7501, no secrets.
         self.run_job("failnote", "sh", "-c", "echo 'secret=hunter2'; exit 4", extra=("--notify",))
@@ -1206,7 +1206,7 @@ class RexJobTest(unittest.TestCase):
         import fcntl
         code = (f"import sys; sys.path.insert(0, {str(LIB)!r}); from mux_rex import job; "
                 "job.JobCore(job.Rex()).wake_codex('thread-1', 'outcome line')")
-        spool = self.state_home / "herdr-lane/notices.jsonl"
+        spool = self.state_home / "lane/notices.jsonl"
         master, slave = os.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)

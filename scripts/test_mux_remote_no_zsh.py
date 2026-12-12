@@ -17,7 +17,7 @@ import gate_python  # noqa: E402
 import mux_shared  # noqa: E402
 
 LANE = ROOT / "mux/bin/lane"
-HERDR_LANE = ROOT / "herdr/bin/herdr-lane"
+HERDR_LANE = ROOT / "mux/bin/lane"
 MUX_SERVICE = ROOT / "mux/bin/mux-service"
 HERDR_SERVICE = ROOT / "herdr/bin/herdr-service"
 
@@ -81,7 +81,7 @@ class RemoteMissingZshTests(unittest.TestCase):
 
         self.marker = self.base / "remote-command-ran"
         self.remote_cli_bin = self.base / "remote-cli-bin"
-        for tool in ("herdr-lane", "mux-service", "herdr-service"):
+        for tool in ("lane", "mux-service", "herdr-service"):
             executable(
                 self.remote_cli_bin / tool,
                 f'#!/bin/sh\necho "{tool} $*" >> "{self.marker}"\n'
@@ -142,7 +142,7 @@ class RemoteMissingZshTests(unittest.TestCase):
         )
         combined = done.stdout + done.stderr
         self.assertNotEqual(done.returncode, 0, combined)
-        self.assertFalse(self.marker.exists(), "remote herdr-lane ran under a fallback shell")
+        self.assertFalse(self.marker.exists(), "remote lane ran under a fallback shell")
         self.assertIn("umbrel", combined)
         self.assertIn("zsh is not installed", combined)
         self.assertIn(NO_ZSH_FIX, combined)
@@ -161,7 +161,7 @@ class RemoteMissingZshTests(unittest.TestCase):
         self.assertIn("is not reachable over SSH", down_text)
         self.assertNotIn("zsh is not installed", down_text)
 
-        # With zsh present but herdr-lane absent (exit 127), do not misdiagnose as missing zsh.
+        # With zsh present but lane absent (exit 127), do not misdiagnose as missing zsh.
         missing_cli = self.run_cmd(
             [sys.executable, str(HERDR_LANE), "start", "fix-x", "--kind", "claude", "--cwd", str(self.cwd),
              "--machine", "umbrel"],
@@ -182,7 +182,7 @@ class RemoteMissingZshTests(unittest.TestCase):
         )
         combined = done.stdout + done.stderr
         self.assertNotEqual(done.returncode, 0, combined)
-        self.assertFalse(self.marker.exists(), "remote herdr-lane ran under a fallback shell")
+        self.assertFalse(self.marker.exists(), "remote lane ran under a fallback shell")
         self.assertIn("umbrel", combined)
         self.assertIn("zsh is not installed", combined)
         self.assertIn(NO_ZSH_FIX, combined)

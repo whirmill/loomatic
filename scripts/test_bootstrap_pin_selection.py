@@ -248,7 +248,7 @@ class PinSelectionTests(unittest.TestCase):
 
         # Changes to unselected defaults sync nothing and still advance the recorded commit.
         self.write_repo("claude/.claude/CLAUDE.md", "# updated\n")
-        self.write_repo("herdr/bin/herdr-lane", "#!/bin/sh\necho updated\n")
+        self.write_repo("herdr/bin/herdr-service", "#!/bin/sh\necho updated\n")
         c2 = self.commit("unselected defaults only")
         code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
         self.assertEqual(code, 0, err + out)

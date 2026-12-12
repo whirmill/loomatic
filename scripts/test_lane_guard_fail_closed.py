@@ -482,8 +482,8 @@ class LaneStartFailClosedTest(unittest.TestCase):
 
     def run_runner(self, runner: Path) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
         state = self.base / "state"
-        (state / "herdr-lane").mkdir(parents=True, exist_ok=True)
-        (state / "herdr-lane/lane-x.lane").write_text(json.dumps({"generation": "g1"}))
+        (state / "lane").mkdir(parents=True, exist_ok=True)
+        (state / "lane/lane-x.lane").write_text(json.dumps({"generation": "g1"}))
         ran = self.base / "harness-ran"
         ran.unlink(missing_ok=True)
         env = {"PATH": system_path(), "HOME": str(self.base), "XDG_STATE_HOME": str(state),
@@ -492,7 +492,7 @@ class LaneStartFailClosedTest(unittest.TestCase):
         done = subprocess.run([sys.executable, "-B", str(runner), "lane-x", "--generation", "g1", "--",
                                "/bin/sh", "-c", f"touch '{ran}'"], capture_output=True, text=True, env=env,
                               timeout=60, stdin=subprocess.DEVNULL, start_new_session=True)
-        return done, ran, state / "herdr-lane/lane-x.log"
+        return done, ran, state / "lane/lane-x.log"
 
     def test_rex_runner_refuses_to_start_the_harness(self) -> None:
         for guard in ("missing", "older", "broken", "no shims"):

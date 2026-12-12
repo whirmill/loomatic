@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-lane coordination: result, put, allow, watch, send --no-wait/--new-result, start --wt-branch."""
+"""lane coordination: result, put, allow, watch, send --no-wait/--new-result, start --wt-branch."""
 from __future__ import annotations
 
 import json
@@ -53,7 +53,7 @@ class CoordinationTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.base_setup()
-        self.xdg = self.base / "xdg" / "herdr-lane"
+        self.xdg = self.base / "xdg" / "lane"
 
     def started(self, name: str, *extra: str, **env: str) -> str:
         result = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), *extra, **env)
@@ -88,7 +88,7 @@ class CoordinationTests(unittest.TestCase):
         self.started("lane-n")
         result = self.run_tool("send", "lane-n", "go", "--no-wait")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Herdr lane lane-n: sent (--no-wait). No wait is armed: herdr-lane wait lane-n, or herdr-lane "
+        self.assertIn("Herdr lane lane-n: sent (--no-wait). No wait is armed: lane wait lane-n, or lane "
                       "watch.", result.stdout)
         self.assertEqual(len(self.calls_of("agent prompt lane-n go")), 1)
         self.assertEqual(self.calls_of("agent wait"), [])
@@ -155,8 +155,8 @@ class CoordinationTests(unittest.TestCase):
         # already states for a delegated root.
         rules = " ".join(text.split())
         for marker in ("Write only what is listed above, your result file and checkpoints",
-                       "Paid runs, model or provider changes", "as `herdr-heavy <command>`",
-                       "never through your own user-question tool", "`herdr-lane checkpoint",
+                       "Paid runs, model or provider changes", "as `lane-heavy <command>`",
+                       "never through your own user-question tool", "`lane checkpoint",
                        "if you cannot go on without an answer", f"whole result to {record['brief_result']}",
                        "what you rejected and why", "`RESULT: done` or `RESULT: BLOCKED <reason>`",
                        "only in your last message is not delivered"):
@@ -202,7 +202,7 @@ class CoordinationTests(unittest.TestCase):
                 self.assertIn(marker, self.run_tool(command, "--help").stdout)
                 self.assertNotIn(marker, index)
         everything = self.run_tool("help", "all").stdout
-        for topic, marker in (("machines", "herdr-lane there that speaks another"), ("async", "Never `&`"),
+        for topic, marker in (("machines", "lane engine there that speaks another"), ("async", "Never `&`"),
                               ("until-file", "makes the result file"), ("checkpoints", "Checkpoints hand"),
                               ("wakers", "codex queue"), ("state", "Every herdr call is bounded")):
             with self.subTest(topic=topic):
@@ -213,26 +213,26 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(inside.returncode, 0, "help reads no state: a lane may use it")
 
     def test_lane_help_is_the_texts_unchanged_under_its_own_name(self) -> None:
-        """herdr-lane prints texts.py as written (`lane` renders them for itself); prog is argv[0]'s."""
+        """lane prints texts.py as written (`lane` renders them for itself); prog is argv[0]'s."""
         texts = lane_module("texts")
         index = self.run_tool("--help").stdout
-        self.assertTrue(index.startswith("usage: herdr-lane "), index[:200])
+        self.assertTrue(index.startswith("usage: lane "), index[:200])
         self.assertIn(texts.USAGE.split("\n\n")[0], index)
-        self.assertTrue(self.run_tool("wait", "--help").stdout.startswith("usage: herdr-lane wait "))
+        self.assertTrue(self.run_tool("wait", "--help").stdout.startswith("usage: lane wait "))
         everything = self.run_tool("help", "all").stdout
         self.assertIn(texts.USAGE.strip(), everything)
         for name, text in texts.COMMAND_HELP.items():
             with self.subTest(command=name):
-                self.assertIn(f"== herdr-lane {name}\n\n{text}", everything)
+                self.assertIn(f"== lane {name}\n\n{text}", everything)
         for name, text in texts.TOPICS.items():
             with self.subTest(topic=name):
                 self.assertIn(text, everything)
-        self.assertIn("Herdr lane <lane>: CHECKPOINT <text> (still <state>); re-arm: herdr-lane wait <lane>",
+        self.assertIn("Herdr lane <lane>: CHECKPOINT <text> (still <state>); re-arm: lane wait <lane>",
                       everything)
 
     def test_a_launcher_without_its_package_names_the_remedy(self) -> None:
         (self.base / "lone").mkdir()
-        lone = self.base / "lone/herdr-lane"
+        lone = self.base / "lone/lane"
         lone.write_bytes(TOOL.read_bytes())
         result = subprocess.run([sys.executable, str(lone), "status"], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 1)
@@ -242,16 +242,16 @@ class CoordinationTests(unittest.TestCase):
         lane = lane_module("results")
         # The fact and the next commands; how to judge a result is the orchestration skill's.
         done = lane.result_step("lane-a", "RESULT: done")
-        self.assertEqual(done, "Read it: herdr-lane result lane-a. Once accepted: herdr-lane close lane-a. "
-                               "Open lanes: herdr-lane status.")
+        self.assertEqual(done, "Read it: lane result lane-a. Once accepted: lane close lane-a. "
+                               "Open lanes: lane status.")
         self.assertNotIn("close lane-a", lane.result_step("lane-a", "RESULT: done", True))
         blocked = lane.result_step("lane-a", "RESULT: BLOCKED which port?")
-        self.assertIn("Relay the answer: herdr-lane send lane-a", blocked)
+        self.assertIn("Relay the answer: lane send lane-a", blocked)
         self.assertNotIn("close", blocked)
         for marker in ("never a blind Enter", "only within the assignment", "goes to the user with your question tool"):
             self.assertIn(marker, lane_module("texts").DIALOG_RULE)
         self.assertEqual(lane_module("texts").READ_RESULT.format(lane="lane-a"),
-                         "Read its result (herdr-lane result lane-a), else its pane (herdr-lane read lane-a).")
+                         "Read its result (lane result lane-a), else its pane (lane read lane-a).")
 
     def test_put_copies_a_file_into_the_lane_directory(self) -> None:
         self.started("lane-p")
@@ -289,7 +289,6 @@ class CoordinationTests(unittest.TestCase):
         refused = check(pane)
         self.assertEqual(refused.returncode, 1, refused.stdout)
         self.assertIn("with lane allow lane-a +merge", refused.stdout)
-        self.assertNotIn("herdr-lane", refused.stdout)
         # Another pane's ID finds no record by pane, so the lane's own record by name holds, never the start
         # value; only a lane without any record here falls back to LOOMATIC_LANE_ALLOW.
         self.assertEqual(check("w7:p7").returncode, 1)
@@ -358,7 +357,7 @@ class CoordinationTests(unittest.TestCase):
         file = self.base / "result-w.md"
         self.run_tool("send", "lane-w", "go", "--no-wait", "--until-file", str(file))
         self.run_tool("send", "lane-c", "go", "--no-wait")
-        env = {**self.env, "HERDR_LANE_WATCH_POLL_S": "0.2", "HERDR_LANE_IDLE_GRACE_S": "600"}
+        env = {**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "600"}
         # lane-c is idle after its send with no result file: settled, reported once per send.
         first = subprocess.run([sys.executable, str(TOOL), "watch", "lane-w", "lane-c", "lane-gone",
                                 "--timeout-min", "0.1"], env=env, capture_output=True, text=True, timeout=30)
@@ -366,7 +365,7 @@ class CoordinationTests(unittest.TestCase):
         self.assertIn("Herdr lane lane-c settled: idle, with no background job of its own (no result file to check",
                       first.stdout)
         self.assertIn("lane-gone: no start record here", first.stdout)
-        self.assertIn("Re-arm: herdr-lane watch lane-w --timeout-min 0.1", first.stdout)  # settled lane-c pruned
+        self.assertIn("Re-arm: lane watch lane-w --timeout-min 0.1", first.stdout)  # settled lane-c pruned
         settled = lane_events(self.xdg, "lane-c")[-1]
         self.assertEqual((settled["ev"], settled["via"], settled["state"]), ("settled", "watch", "idle"))
         self.assertEqual(json.loads((self.xdg / "lane-c.sent").read_text())["reported"], ["settled"])
@@ -381,7 +380,7 @@ class CoordinationTests(unittest.TestCase):
         file.write_text("done\nRESULT: done\n")
         out, _ = watcher.communicate(timeout=30)
         self.assertEqual(watcher.returncode, 0)
-        self.assertIn(f"Herdr lane lane-w: {file} ends with 'RESULT: done' (lane idle). Read it: herdr-lane result "
+        self.assertIn(f"Herdr lane lane-w: {file} ends with 'RESULT: done' (lane idle). Read it: lane result "
                       "lane-w.", out)
         self.assertNotIn("lane-c settled", out)
         self.assertFalse((self.xdg / "lane-w.watch").exists())
@@ -418,7 +417,7 @@ class CoordinationTests(unittest.TestCase):
         file.write_text("RESULT: done\n")
         self.assertIn("complete", self.run_tool("result", "lane-d").stdout)  # delivered: marked seen
         quiet = subprocess.run([sys.executable, str(TOOL), "watch", "lane-d", "--timeout-min", "0.05"],
-                               env={**self.env, "HERDR_LANE_WATCH_POLL_S": "0.2", "HERDR_LANE_IDLE_GRACE_S": "0.3"},
+                               env={**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "0.3"},
                                capture_output=True, text=True, timeout=30)
         self.assertIn("no event from lane-d", quiet.stdout)
         self.assertNotIn("without a RESULT: line", quiet.stdout)
@@ -436,7 +435,7 @@ class CoordinationTests(unittest.TestCase):
         self.started("lane-f")
         file = self.base / "result-f.md"
         self.run_tool("send", "lane-f", "go", "--no-wait", "--until-file", str(file))
-        env = {**self.env, "HERDR_LANE_WATCH_POLL_S": "0.2", "HERDR_LANE_IDLE_GRACE_S": "600", "FAKE_SCREEN": "error"}
+        env = {**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "600", "FAKE_SCREEN": "error"}
         first = subprocess.run([sys.executable, str(TOOL), "watch", "lane-f", "--timeout-min", "0.05"], env=env,
                                capture_output=True, text=True, timeout=30)
         self.assertEqual(first.returncode, 0, first.stderr)
@@ -570,7 +569,7 @@ class CoordinationTests(unittest.TestCase):
         refused = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUDGET="1")
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Idle or done lanes there: lane-1 (idle", refused.stderr)
-        self.assertIn("herdr-lane close <name>", refused.stderr)
+        self.assertIn("lane close <name>", refused.stderr)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

@@ -40,7 +40,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")' "$@"
 """
 # The interpreter an install records, as a separate file: a launcher re-running on it is seen to run anew.
 RECORDED = "#!/bin/sh\nexec '{real}' \"$@\"\n"
-LAUNCHERS = ("mux/bin/lane", "herdr/bin/herdr-lane")
+LAUNCHERS = ("mux/bin/lane", "herdr/bin/herdr-service")
 
 
 def clean_env(**extra: str) -> dict[str, str]:
@@ -125,7 +125,7 @@ class LauncherTests(Base):
             result = self.run_launcher(launcher)
             self.assertEqual(result.returncode, 0, (launcher, result.stderr))
             # Each launcher names itself: `lane` with no backend chosen (its help needs none; there is no built-in
-            # one), `herdr-lane` as such.
+            # one), `herdr-service` as such.
             self.assertIn(f"usage: {Path(launcher).name}", result.stdout)
             self.assertEqual(result.stderr, "", launcher)
         self.assertFalse((self.home / ".config/mux/config.toml").exists())
@@ -155,17 +155,17 @@ class LauncherTests(Base):
             self.assertIn("is not 3.11+ either", result.stderr)
 
     def test_a_mux_launcher_on_the_herdr_backend_chains_into_a_herdr_launcher(self) -> None:
-        # mux/bin/lane runs again on the recorded python, then execs herdr-lane, whose
+        # mux/bin/mux-service runs again on the recorded python, then execs herdr-service, whose
         # `#!/usr/bin/env python3` line starts the old python once more (same pid): it must run again too.
         self.record()
         herdr_bin = str(ROOT / "herdr/bin")
         for backend in ({"MUX_BACKEND": "herdr"}, {"HERDR_ENV": "1"}):
             env = self.old_env(**backend)
             env["PATH"] = f"{self.bin}{os.pathsep}{herdr_bin}{os.pathsep}{env['PATH']}"
-            result = subprocess.run(["python3", str(ROOT / "mux/bin/lane"), "--help"], capture_output=True,
+            result = subprocess.run(["python3", str(ROOT / "mux/bin/mux-service"), "--help"], capture_output=True,
                                     text=True, env=env, timeout=60, cwd=self.base)
             self.assertEqual(result.returncode, 0, (backend, result.stderr))
-            self.assertIn("usage: herdr-lane", result.stdout)
+            self.assertIn("usage: herdr-service", result.stdout)
         # The marker never outlives the re-run: a 3.11+ launcher clears it for whatever it starts.
         probe = self.write(self.base / "env-probe", "#!/bin/sh\nprintf '%s' \"${LOOMATIC_PYTHON_REEXEC-unset}\"\n")
         shown = subprocess.run([sys.executable, "-c", (
@@ -205,7 +205,7 @@ class LauncherTests(Base):
         # The bootstrap's own check runs before any import an old python cannot read.
         ast.parse((ROOT / "scripts/bootstrap.py").read_text(), feature_version=(3, 9))
         sources = [*sorted((ROOT / "mux/bin").iterdir()),
-                   *(ROOT / "herdr/bin" / name for name in ("herdr-lane", "herdr-job", "herdr-heavy", "herdr-layout",
+                   *(ROOT / "herdr/bin" / name for name in ("herdr-job", "herdr-heavy", "herdr-layout",
                                                              "herdr-service", "via-mac-egress")),
                    ROOT / "herdr/plugins/laneguard/laneguard.py", ROOT / "herdr/plugins/autoname/autoname.py"]
         checks: set[str] = set()
@@ -227,7 +227,7 @@ class LauncherTests(Base):
             self.assertIn("os.environ.pop('LOOMATIC_PYTHON_REEXEC', None)", ast.unparse(body[2].orelse[-1]), path)
             checks.add(ast.dump(body[2]))
         # One block, kept equal in every file: each is installed on its own, so none can import it.
-        self.assertEqual(len(sources), 14)
+        self.assertEqual(len(sources), 13)
         self.assertEqual(len(checks), 1, "the version check differs between launchers or plugins")
 
     def test_the_bootstrap_names_the_fix_on_an_old_python(self) -> None:

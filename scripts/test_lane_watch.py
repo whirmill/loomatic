@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-lane watch and wait delivery: precedence, replacement, result acknowledgement and stop order."""
+"""lane watch and wait delivery: precedence, replacement, result acknowledgement and stop order."""
 from __future__ import annotations
 
 import hashlib
@@ -62,15 +62,15 @@ else:
         (bin_dir / "herdr").write_text(self.FAKE_STATE_HERDR)
         (bin_dir / "herdr").chmod(0o755)
         self.state = self.base / "state"
-        self.dir = self.state / "herdr-lane"
+        self.dir = self.state / "lane"
         self.dir.mkdir(parents=True)
         self.fake_states = self.base / "fake-states"
         self.fake_states.mkdir()
         self.env = {**os.environ, "PATH": path_without_ff(bin_dir), "XDG_STATE_HOME": str(self.state),
                     "FAKE_STATE_DIR": str(self.fake_states),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
-                    "HERDR_LANE_WATCH_POLL_S": "0.1", "HERDR_LANE_IDLE_GRACE_S": "600",
-                    "HERDR_LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
+                    "LANE_WATCH_POLL_S": "0.1", "LANE_IDLE_GRACE_S": "600",
+                    "LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW"):
             self.env.pop(key, None)
 
@@ -109,7 +109,7 @@ else:
                               timeout=20).returncode
 
     def test_judge_and_tracker_delivered_state_precedence(self) -> None:
-        engine = lane_module("engine", HERDR_LANE_IDLE_GRACE_S="300")
+        engine = lane_module("engine", LANE_IDLE_GRACE_S="300")
         Look = engine.Look
         # Legacy .sent (no delivered.state) counts as already settled.
         self.assertFalse(engine.result_unsettled_of({}))
@@ -235,7 +235,7 @@ else:
                                   "--timeout-min", "0.1"], env=self.env, capture_output=True, text=True, timeout=15)
         self.assertEqual(partial.returncode, 1, partial.stdout + partial.stderr)
         self.assertIn("not a lane result", partial.stderr.lower())
-        self.assertIn("herdr-lane watch lane-a lane-b lane-c", partial.stderr)
+        self.assertIn("lane watch lane-a lane-b lane-c", partial.stderr)
         self.assertIsNone(w2.poll(), "partial overlap must not stop the existing watch")
         # Two different coordinators -> no replacement and no refusal
         w_other = subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-a", "lane-b", "--foreground",
@@ -255,8 +255,8 @@ else:
         r_s.write_text("RESULT: done\n")
         staged_ready = self.base / "staged.flag"
         # Run a real watch process that pauses right after Watch.run() stages the result (before print/DELIVERING).
-        # Name the wrapper `herdr-lane` and pass `watch lane-s` in argv so ps/waits_on recognizes it as a live watch.
-        pause_bin = self.base / "herdr-lane"
+        # Name the wrapper `lane` and pass `watch lane-s` in argv so ps/waits_on recognizes it as a live watch.
+        pause_bin = self.base / "lane"
         pause_bin.write_text(
             f"#!{sys.executable}\n"
             f"import pathlib, sys, time\n"
@@ -559,10 +559,10 @@ class ResultAckTests(unittest.TestCase):
         self.assertEqual(both.returncode, 0, both.stderr)
         self.assertEqual(both.stdout.count("ends with 'RESULT: done'"), 2, both.stdout)
         self.assertIn("Summary (2 events):\n"
-                      "  lane-a: result 'RESULT: done' (lane idle): herdr-lane result lane-a\n"
-                      "  lane-b: result 'RESULT: done' (lane idle): herdr-lane result lane-b\n"
+                      "  lane-a: result 'RESULT: done' (lane idle): lane result lane-a\n"
+                      "  lane-b: result 'RESULT: done' (lane idle): lane result lane-b\n"
                       "Pending unacked: none\n"
-                      "Re-arm: herdr-lane watch lane-c --timeout-min 0.2", both.stdout)  # settled lanes pruned
+                      "Re-arm: lane watch lane-c --timeout-min 0.2", both.stdout)  # settled lanes pruned
         # Each lane's own event in its own log; the lane without one names those that ended the watch.
         log_a = (self.dir / "lane-a.log").read_text()
         self.assertIn("watch: Herdr lane lane-a:", log_a)
@@ -587,10 +587,10 @@ class ResultAckTests(unittest.TestCase):
         refused = self.run_lane("watch", "lane-b", "lane-c", "--foreground", "--timeout-min", "0.5",
                                 caller="preflight")
         self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-        self.assertIn("herdr-lane watch: not armed (not a lane result): 1 result(s)", refused.stdout)
+        self.assertIn("lane watch: not armed (not a lane result): 1 result(s)", refused.stdout)
         self.assertRegex(refused.stdout, r"  lane-b: 'RESULT: done' told \d+ s ago via watch \(event #\d+\): "
-                                         r"read it with herdr-lane result lane-b")
-        self.assertIn("Then re-arm: herdr-lane watch lane-c --timeout-min 0.5", refused.stdout)
+                                         r"read it with lane result lane-b")
+        self.assertIn("Then re-arm: lane watch lane-c --timeout-min 0.5", refused.stdout)
         # Alone, too; and a wait on it.
         alone = self.run_lane("watch", "lane-b", "--foreground", "--timeout-min", "0.5", caller="preflight")
         self.assertEqual(alone.returncode, 2, alone.stdout + alone.stderr)
@@ -598,7 +598,7 @@ class ResultAckTests(unittest.TestCase):
         waited = self.run_lane("wait", "lane-b", "--until-file", str(rb), "--foreground", "--timeout-min", "0.5",
                                caller="preflight")
         self.assertEqual(waited.returncode, 2, waited.stdout + waited.stderr)
-        self.assertIn("herdr-lane wait: not armed (not a lane result)", waited.stdout)
+        self.assertIn("lane wait: not armed (not a lane result)", waited.stdout)
         self.assertFalse((self.dir / "lane-b.pid").exists())
         self.assertEqual(self.calls(), [], "the preflight asks no multiplexer")
         self.assertIsNone(running.poll(), "the running watch is left untouched")
@@ -608,7 +608,7 @@ class ResultAckTests(unittest.TestCase):
         rows = {row["lane"]: row for row in json.loads(self.run_lane("status", "--json").stdout)}
         self.assertIn("RESULT UNACKED", rows["lane-b"]["marks"])
         self.assertNotIn("RESULT UNACKED", rows["lane-a"]["marks"])
-        self.assertTrue(any("herdr-lane ack lane-b" in warning for warning in rows["lane-b"]["warnings"]))
+        self.assertTrue(any("lane ack lane-b" in warning for warning in rows["lane-b"]["warnings"]))
         listing = self.run_lane("status").stdout
         self.assertIn("[RESULT UNACKED]", listing)
         self.assertRegex(listing, r"warning: \d+ lane\(s\) need you: [^\n]*lane-b")
@@ -618,7 +618,7 @@ class ResultAckTests(unittest.TestCase):
         self.assertEqual(running.returncode, 0, err)
         self.assertIn("Herdr lane lane-c settled: idle", out)
         self.assertRegex(out, r"Summary \(1 event\):\n  lane-c: settled \(idle\)\nPending unacked:\n  lane-b: "
-                              r"'RESULT: done' told [^\n]*herdr-lane result lane-b\nRe-arm: nothing left to watch")
+                              r"'RESULT: done' told [^\n]*lane result lane-b\nRe-arm: nothing left to watch")
         # ack acknowledges without reading; then every lane named settled with its result: exit 2, no wait.
         acked = self.run_lane("ack", "lane-b", "lane-a")
         self.assertEqual(acked.returncode, 0, acked.stderr)
@@ -642,14 +642,14 @@ class ResultAckTests(unittest.TestCase):
         rw.write_text("RESULT: done\n")
         told = self.run_lane("watch", "lane-w", "lane-o", "--foreground", "--timeout-min", "0.2")
         self.assertEqual(told.returncode, 0, told.stderr)
-        self.assertIn("Summary (1 event):\n  lane-w: result 'RESULT: done' (lane working): herdr-lane result lane-w",
+        self.assertIn("Summary (1 event):\n  lane-w: result 'RESULT: done' (lane working): lane result lane-w",
                       told.stdout)
         self.assertIn("Pending unacked:\n  lane-p: 'RESULT: BLOCKED why' told at an unknown time via a wait or "
-                      "watch (event #1): read it with herdr-lane result lane-p", told.stdout)
-        self.assertIn("Re-arm: herdr-lane watch lane-w lane-o --timeout-min 0.2", told.stdout)  # its settle is due
+                      "watch (event #1): read it with lane result lane-p", told.stdout)
+        self.assertIn("Re-arm: lane watch lane-w lane-o --timeout-min 0.2", told.stdout)  # its settle is due
         refused = self.run_lane("watch", "lane-w", "lane-o", "--foreground", "--timeout-min", "0.2")
         self.assertEqual(refused.returncode, 2)
-        self.assertIn("Then re-arm: herdr-lane watch lane-w lane-o --timeout-min 0.2", refused.stdout)
+        self.assertIn("Then re-arm: lane watch lane-w lane-o --timeout-min 0.2", refused.stdout)
 
     def test_a_delivery_before_the_upgrade_never_blocks(self) -> None:
         legacy = {"event": 2, "via": "watch", "pid": 1, "line": "RESULT: done", "sha256": None, "state": "working"}
@@ -702,7 +702,7 @@ class ResultAckTests(unittest.TestCase):
         refused = self.run_lane("wait", "lane-r", "--until-file", str(rr), "--foreground", "--timeout-min", "0.2",
                                 caller="preflight")
         self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-        self.assertRegex(refused.stdout, r"lane-r: 'RESULT: done' told [^\n]*read it with herdr-lane result lane-r\n")
+        self.assertRegex(refused.stdout, r"lane-r: 'RESULT: done' told [^\n]*read it with lane result lane-r\n")
         read = self.run_lane("result", "lane-r")
         self.assertEqual(read.returncode, 0, read.stderr)
         self.assertIn("findings", read.stdout)
@@ -710,8 +710,8 @@ class ResultAckTests(unittest.TestCase):
         settled = self.run_lane("wait", "lane-r", "--until-file", str(rr), "--foreground", "--timeout-min", "0.2",
                                 caller="preflight")
         self.assertEqual(settled.returncode, 2, settled.stdout + settled.stderr)
-        self.assertIn("Send it a new task (herdr-lane send <lane>), or wait on another result file", settled.stdout)
-        self.assertNotIn("herdr-lane close", settled.stdout)  # no start record: nothing to close
+        self.assertIn("Send it a new task (lane send <lane>), or wait on another result file", settled.stdout)
+        self.assertNotIn("lane close", settled.stdout)  # no start record: nothing to close
         self.assertEqual(self.calls(), [], "the preflight asks no multiplexer")
         with self.here():
             acks = self.in_process("acks")
@@ -846,7 +846,7 @@ class ResultAckTests(unittest.TestCase):
         self.assertEqual(lock.stdout.readline().strip(), "held")
         began = time.monotonic()
         busy = subprocess.run([sys.executable, str(TOOL), "ack", "lane-q"], capture_output=True, text=True,
-                              env={**self.env, "HERDR_LANE_LOCK_TIMEOUT_S": "0.3"}, timeout=30)
+                              env={**self.env, "LANE_LOCK_TIMEOUT_S": "0.3"}, timeout=30)
         lock.stdin.close()
         lock.wait(timeout=10)
         lock.stdout.close()
@@ -863,11 +863,11 @@ class ResultAckTests(unittest.TestCase):
         refused = self.run_lane("wait", "lane-w", "--until-file", str(rw), "--checkpoint-file", str(cp),
                                 "--checkpoint-pattern", "^NOTE", "--foreground", "--timeout-min", "0.2")
         self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-        self.assertIn(f"Then re-arm: herdr-lane wait lane-w --until-file {rw} --checkpoint-file {cp} "
+        self.assertIn(f"Then re-arm: lane wait lane-w --until-file {rw} --checkpoint-file {cp} "
                       "--checkpoint-pattern '^NOTE'", refused.stdout)
         quiet = self.run_lane("wait", "lane-w", "--until-file", str(rw), "--no-checkpoints", "--foreground",
                               "--timeout-min", "0.2")
-        self.assertIn(f"Then re-arm: herdr-lane wait lane-w --until-file {rw} --no-checkpoints", quiet.stdout)
+        self.assertIn(f"Then re-arm: lane wait lane-w --until-file {rw} --no-checkpoints", quiet.stdout)
 
 
 class StopOrderTests(unittest.TestCase):
@@ -897,14 +897,14 @@ class StopOrderTests(unittest.TestCase):
         pid_path = self.processes.state_path("lane-o", ".pid")
         pid_path.parent.mkdir(parents=True)
         with self.signals(group=4242):
-            self.assertEqual(self.processes.replace_running(pid_path, (4243, None), "herdr-lane wait"), 4243)
+            self.assertEqual(self.processes.replace_running(pid_path, (4243, None), "lane wait"), 4243)
         self.assertEqual(self.sent, [("kill", 4243, signal.SIGTERM), ("killpg", 4242, signal.SIGTERM)])
         self.assertEqual(json.loads(pid_path.with_suffix(".replaced").read_text()),
-                         {"pid": 4243, "by": "herdr-lane wait"})
+                         {"pid": 4243, "by": "lane wait"})
 
     def test_a_watch_replacement_signals_the_watch_before_its_group(self) -> None:
         with self.signals(group=4242):
-            self.assertEqual(self.processes.replace_watch(4243, ["lane-o"], "herdr-lane watch lane-o", wait_s=0), 4243)
+            self.assertEqual(self.processes.replace_watch(4243, ["lane-o"], "lane watch lane-o", wait_s=0), 4243)
         self.assertEqual(self.sent, [("kill", 4243, signal.SIGTERM), ("killpg", 4242, signal.SIGTERM)])
         self.assertEqual(json.loads(self.processes.state_path("lane-o", ".watch.replaced").read_text())["pid"], 4243)
 

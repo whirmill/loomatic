@@ -396,7 +396,7 @@ class MuxLaunchersTest(unittest.TestCase):
         done = self.run_tool("lane", "help", REX_BLOCK="block:1")
         self.assertEqual(done.returncode, 0, done.stderr)
         # Rex is the launcher's backend: whoami asks Rex for the caller's block, never Herdr for its pane
-        # (no rex here, so it says why; herdr-lane would look for a Herdr pane instead).
+        # (no rex here, so it says why; lane would look for a Herdr pane instead).
         for env, why in (({"REX_BLOCK": "block:1"}, "REX_BLOCK=block:1 (rex not found"),
                          ({"MUX_BACKEND": "rex"}, "REX_BLOCK is unset")):
             done = self.run_tool("lane", "whoami", **env)
