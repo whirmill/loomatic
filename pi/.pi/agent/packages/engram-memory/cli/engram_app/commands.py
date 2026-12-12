@@ -12,7 +12,7 @@ from typing import Any
 from .archive import backup, migrate, restore
 from .base import check_root, enabled, initialize, locked, memory_root, repository, toggle
 from .binary import install, runtime_dir, verified_binary
-from .config import PERSONAL_SYNC, VERSION
+from .config import CHECKPOINT_PREFIX, PERSONAL_SYNC, VERSION
 from .doctor import doctor, report
 from .notes import checkpoint, recall, save
 from .rekey import origin_store, rekey
@@ -56,7 +56,7 @@ def execute(args: argparse.Namespace, cwd: Path) -> Any:
         # Validate the body before the authority gate so a missing or oversized
         # note is reported as such, not as a --confirm problem.
         args.text = save_text(args)
-    if args.command in ("enable", "disable", "save", "restore") and not args.confirm:
+    if args.command in ("enable", "disable", "save", "restore", "delete") and not args.confirm:
         raise ValueError("This mutation requires --confirm and existing explicit user authority")
     if args.command == "install":
         initialize(root)
@@ -82,7 +82,7 @@ def execute(args: argparse.Namespace, cwd: Path) -> Any:
     # Git runs before the root lock is taken, so it never extends the lock's hold.
     changed = changed_files(repo) if args.command == "recall" else []
     result = locked_command(args, root, repo, changed)
-    if args.command in ("recall", "save", "checkpoint"):
+    if args.command in ("recall", "save", "checkpoint", "delete"):
         start_background_sync(root, cwd)
     return result
 
@@ -168,6 +168,26 @@ def locked_command(args: argparse.Namespace, root: Path, repo: dict[str, Any], c
                 raise ValueError(f"No active note {args.ref}: refs change when a note is replaced; "
                                  "read it by topic (`agent-memory read --topic KEY`) or search again")
             return public_record(row, match[1])
+        if args.command == "list":
+            return list_notes(root, info, scope, args, lock_fd)
+        if args.command == "delete":
+            match = re.fullmatch(r"(project|personal):([1-9][0-9]{0,17})", args.ref or "")
+            if not match:
+                raise ValueError("Use a scoped reference (project:ID or personal:ID)")
+            if not args.if_hash:
+                raise ValueError("Pass --if-hash with the hash of a fresh read of the note; nothing deleted")
+            info = store_info(root, repo, match[1])
+            row = next((r for r in records(root, info, lock_fd) if r["id"] == int(match[2])), None)
+            if row is None:
+                raise ValueError(f"No active note {args.ref}: refs change when a note is replaced; nothing deleted. "
+                                 "Read it again (by topic) for its current ref and hash")
+            current = public_record(row, match[1])
+            if current["hash"] != args.if_hash:
+                raise ValueError(f"--if-hash does not match {args.ref}: changed since your read; nothing deleted. "
+                                 "Read it again")
+            # A hard delete travels to the other machines as a tombstone (as a replacement's does, notes.supersede).
+            run_core(root, info, ["delete", str(row["id"]), "--hard"], lock_fd)
+            return {"deleted": args.ref, "topic": row.get("topic_key"), "title": row.get("title")}
         if args.command == "backup":
             return backup(root, info)
         if args.command == "restore":
@@ -199,3 +219,26 @@ def locked_command(args: argparse.Namespace, root: Path, repo: dict[str, Any], c
                             "truncated": len(text) > budget, "native_snippets_may_be_truncated": True})
             budget = max(0, budget - min(len(text), budget))
         return {"sources": sources, "memory_is_authority": False}
+
+
+def list_notes(root: Path, info: dict[str, Any], scope: str, args: argparse.Namespace, lock_fd: int) -> dict[str, Any]:
+    """The scope's active notes without bodies, newest first (ties: higher id first), filtered. Read-only: a store
+    that does not exist yet lists nothing and is not created."""
+    rows = records(root, info, lock_fd) if info["directory"].exists() else []
+    prefix, kind = args.topic_prefix or "", args.type
+    needle = (args.title_contains or "").casefold()
+    notes = []
+    for row in rows:
+        topic = str(row.get("topic_key") or "")
+        if topic.startswith(CHECKPOINT_PREFIX) and not args.include_checkpoints:
+            continue
+        if (prefix and not topic.startswith(prefix)) or (kind and row.get("type") != kind) \
+                or (needle and needle not in str(row.get("title") or "").casefold()):
+            continue
+        record = public_record(row, scope)
+        notes.append({"ref": record["ref"], "topic": topic, "type": row.get("type"), "title": row.get("title"),
+                      "updated_at": str(row.get("updated_at") or ""), "hash": record["hash"], "_id": int(row["id"])})
+    notes.sort(key=lambda note: (note["updated_at"], note["_id"]), reverse=True)
+    for note in notes:
+        del note["_id"]
+    return {"scope": scope, "notes": notes, "count": len(notes)}

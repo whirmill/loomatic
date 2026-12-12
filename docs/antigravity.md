@@ -212,6 +212,13 @@ one with `run_command` `mux-job wait <name> --foreground` and a short
 the agent with its output when the job ends. `run_command`'s own async mode
 (and Ctrl+B on a running command) stays for short or unplanned waits.
 
+agy gets no foreground advice hook (Claude Code, Codex and Pi do, issue #75):
+`run_command` moves every command to the background within its required
+`WaitMsBeforeAsync` (500 to 10000 ms, agy 1.5.28's tool schema), so a hang
+cannot block the session, and its PreToolUse hook has no warn-only channel
+(only a decision). The `mux-job` rule for long jobs still applies: an async
+`run_command` has no job window or log and ends with the session.
+
 ## Lanes
 
 A coordinator starts an Antigravity lane on Rex or Herdr (Herdr's integration,

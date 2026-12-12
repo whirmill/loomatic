@@ -110,6 +110,16 @@ written (an active non-checkpoint note of another topic, the hash of a fresh rea
 hard-deleted like a replacement's old version, and the result lists them under `superseded`; a failed
 deletion keeps the new note and names what is left. This replaces the one-line OBSOLETE notes.
 
+`list` (read-only, issue #82) enumerates the active notes of one scope, newest first, without bodies: ref,
+topic, type, title, `updated_at` and the hash `read` prints, filtered by `--topic-prefix`, `--type`,
+`--title-contains` (case-insensitive) and, with `--include-checkpoints`, the `sessions/*` checkpoints. A store
+that does not exist yet lists nothing and is not created.
+
+`delete REF --if-hash H --confirm` permanently removes one note of either scope, only at the user's explicit
+request (issue #79): it checks the ref is active and the hash is that of a fresh read, refuses otherwise and
+deletes nothing, then hard-deletes through the pinned core, so the deletion travels to the other machines as a
+replacement's does. Superseding a note stays a replacement (`save --replace-ref`).
+
 Personal memory (store `personal`, project `pi-personal`) syncs through the same
 repository and the same run, in its own folder `personal/.engram/`, so it never
 mixes with a project's chunks. Engram core 3.4.0's

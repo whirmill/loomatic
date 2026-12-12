@@ -27,6 +27,8 @@ Search before investigating an area, an incident or a past decision:
 `search "distinctive terms"` (this project + personal). Previews are truncated:
 `read project:ID` / `read personal:ID` (or `read --topic area/subject [--scope personal]`)
 gives the full note and hash. IDs change on every update; topic keys are the stable handle.
+`list [--scope personal] [--topic-prefix area/] [--type T] [--title-contains S]` enumerates a scope's
+notes (refs, topics, titles, hashes; no bodies) when a search is not enough.
 Confirm named paths, commands and live state still hold before relying on a note.
 A delegated lane on this machine has this skill and the same store; a lane on
 another machine sees only its own store (or the synced one), so pass it checked
@@ -92,7 +94,8 @@ have committed. Never retry or switch backends automatically.
 `status` and `doctor` (dead cited paths and commits, stale topics,
 near-duplicate titles) are read-only. `disable --confirm` / `enable --confirm`
 turn memory off/on for the current repository, only at the user's request; data
-is never deleted. `backup`, `restore ID --confirm` (empty target only) and
+is never deleted. `delete REF --if-hash H --confirm` permanently removes one note
+(synced to the other machines), only at the user's explicit request; otherwise replace it. `backup`, `restore ID --confirm` (empty target only) and
 `export-obsidian` take `--scope project|personal`. `sync --setup <url>
 --confirm`, `migrate` and `rekey` (plans without `--confirm`) change where
-memory lives: only at the user's request. The CLI deletes no notes.
+memory lives: only at the user's request. Only `delete` removes a note.
