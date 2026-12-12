@@ -605,6 +605,7 @@ def test_impacted_handles_paths_with_spaces_from_nul_separated_diff(
         tmp_path: Path, fake_pytest: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:
     # Package T item 5: NUL-separated git diff preserves paths with spaces through --impacted selection and fallback.
+    real_changed_paths = check_all.changed_paths
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
@@ -619,7 +620,7 @@ def test_impacted_handles_paths_with_spaces_from_nul_separated_diff(
     (repo / mapped_space).write_text("notes\n")
     _git(repo, "add", mapped_space)
     _git(repo, "commit", "-qm", "add doc with spaces")
-    mapped_paths, _ = check_all.changed_paths(repo, "main")
+    mapped_paths, _ = real_changed_paths(repo, "main")
     assert mapped_paths == {mapped_space}, mapped_paths
 
     (fake_pytest / "first.code").write_text("0")
@@ -635,7 +636,7 @@ def test_impacted_handles_paths_with_spaces_from_nul_separated_diff(
     unmapped_space = "weird dir/tool with spaces.py"
     (repo / "weird dir").mkdir()
     (repo / unmapped_space).write_text("# unmapped\n")
-    unmapped_paths, _ = check_all.changed_paths(repo, "main")
+    unmapped_paths, _ = real_changed_paths(repo, "main")
     assert unmapped_space in unmapped_paths, unmapped_paths
 
     (fake_pytest / "calls.log").unlink(missing_ok=True)
