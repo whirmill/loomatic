@@ -45,6 +45,19 @@ Do not save routine progress, TODOs, transcripts, speculation, anything already
 recoverable from code/docs, or credentials and personal data. Prefer few, dense
 notes, saved right after the decision is made or the fix verified.
 
+Keep memory compact at save time; never leave a cleanup for later:
+
+- One topic per subject. Before saving, `search` the subject and `read` the
+  closest notes, even on a nearby topic: extend that note (`--replace-ref`)
+  instead of adding a sibling. A new topic is for a genuinely new subject.
+- A note that supersedes others replaces them in the same step: the same topic
+  by `--replace-ref`; another topic by rewriting it as a one-line
+  `OBSOLETE: see <topic>` note of the same type.
+- Update a note when its state changes (merged, reversed, fixed) rather than
+  adding a progress note; keep the decision, the reason and the current state.
+- `save` lists the `related` notes of the same scope (same topic area or a
+  near-duplicate title): check them before moving on.
+
 ```sh
 agent-memory search "terms"                      # existing topic? update it instead
 agent-memory save --title "..." --topic area/subject --type decision \
