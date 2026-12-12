@@ -525,10 +525,14 @@ class ServiceCore:
         remote = ["env", *env, self.backend.prog, *remote_args(argv, mux_shared.lane_caller())]
         # No timeout: the remote command is the user's (a start's --ready wait, a stop's grace period), so a held
         # stream on an SSH connection of its own, one call per command anyway.
+        argv = mux_shared.ssh_argv(target, remote, held=True)
         try:
-            return subprocess.run(mux_shared.ssh_argv(target, remote, held=True)).returncode
+            code = subprocess.run(argv).returncode
         except OSError as error:
             raise ServiceError(f"ssh to {label} failed: {error}") from None
+        if mux_shared.zsh_missing(argv, code):
+            raise ServiceError(mux_shared.zsh_missing_message(label, target))
+        return code
 
     def restart(self, name: str, workspace: str | None, given: dict | None = None) -> int:
         """Restart a recorded service under its operation lock (the backend's `relaunch`)."""

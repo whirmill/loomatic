@@ -17,7 +17,7 @@ import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from gate_python import python_dir
+from gate_python import SYSTEM_DIRS, python_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True  # importlib's file loader must not write check_machines.py into the checkout
@@ -1123,6 +1123,206 @@ sync_roots = [{ source = "extra/tool", target = "~/.local/bin/extra", type = "fi
         self.assertEqual(check.branch_only(second), [".local/bin/branch-only"])
         self.assertIn("machines: not compared until on " + self.second + " (only on this checkout's HEAD): "
                       "~/.local/bin/branch-only", check.machine_lines(second, remote=False))
+
+
+class MissingZshMachineReportTests(unittest.TestCase):
+    """Issue #2: SSH works but zsh is missing -> clear WARNING naming machine and fix; SSH failure stays unreachable."""
+
+    FIX = "install zsh there; on umbrelOS after every OS update: sudo apt-get install -y zsh"
+    FAKE_SHELL_SSH = r'''#!/bin/sh
+[ "$1" = -G ] && { printf 'user me\nidentityagent none\n'; exit 0; }
+for last; do :; done
+target=""
+while [ $# -gt 1 ]; do
+  case "$1" in
+    -o) shift 2 ;;
+    *) target="$1"; shift ;;
+  esac
+done
+printf '%s\t%s\n' "$target" "$last" >> "$FAKE_SSH_LOG"
+if [ -n "$FAKE_SSH_DOWN" ]; then
+  echo "ssh: connect to host box port 22: Connection refused" >&2
+  exit 255
+fi
+host=${target#me@}
+case ",$FAKE_NO_ZSH_HOSTS," in
+  *",$host,"*) PATH="$FAKE_NO_ZSH_PATH" HOME="$FAKE_DIR/home-$host" exec sh -c "$last" ;;
+esac
+if [ "$FAKE_BROKEN_PROBE_HOST" = "$host" ]; then
+  PATH="$FAKE_BROKEN_PROBE_PATH" HOME="$FAKE_DIR/home-$host" exec sh -c "$last"
+fi
+PATH="$FAKE_WITH_ZSH_PATH" HOME="$FAKE_DIR/home-$host" exec sh -c "$last"
+'''
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name).resolve()
+        self.ssh_log = self.base / "ssh.log"
+        bin_dir = self.base / "bin"
+        executable(bin_dir / "herdr", FAKE_HERDR)
+        executable(bin_dir / "ssh", self.FAKE_SHELL_SSH)
+        executable(bin_dir / "rex", """#!/bin/sh
+case "$*" in
+  "hosts --json --autostart=false --timeout=10s") cat "$FAKE_DIR/rex-hosts.json" ;;
+  *) exit 127 ;;
+esac
+""")
+        self.commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.ref = check.Reference("origin/main", self.commit, MANIFEST,
+                                   [expected(path, data, COMPONENT[path]) for path, data in FILES.items()],
+                                   ["ALPHA_TOKEN", "BETA_URI"], ["TOGGLE"], "github.com/o/r")
+        pinned = {pin.get("command", name) for host in (check.Host("darwin", "arm64"), check.Host("linux", "x64"))
+                  for name, pin in self.ref.pins_for(host).items()}
+        no_zsh_system = self.base / "no-zsh-system"
+        no_zsh_system.mkdir()
+        for raw in SYSTEM_DIRS:
+            directory = Path(raw)
+            for entry in directory.iterdir() if directory.is_dir() else ():
+                if entry.name != "zsh" and entry.name not in pinned and not entry.name.startswith("python") \
+                        and not os.path.lexists(no_zsh_system / entry.name):
+                    (no_zsh_system / entry.name).symlink_to(entry)
+        with_zsh_bin = self.base / "with-zsh-bin"
+        executable(with_zsh_bin / "zsh", '#!/bin/sh\n[ "$1" = "-lc" ] && exec sh -c "$2"\nexit 2\n')
+        broken_bin = self.base / "broken-bin"
+        executable(broken_bin / "python3", '#!/bin/sh\necho "probe crashed" >&2\nexit 1\n')
+        self.no_zsh_path = os.pathsep.join([str(python_dir()), str(no_zsh_system)])
+        self.with_zsh_path = os.pathsep.join([str(with_zsh_bin), self.no_zsh_path])
+        self.broken_probe_path = os.pathsep.join([str(broken_bin), self.with_zsh_path])
+        sshd = self.base / "sshd-box"
+        (sshd / "sshd_config.d").mkdir(parents=True)
+        (sshd / "sshd_config").write_text("Include sshd_config.d/*.conf\n")
+        (sshd / "sshd_config.d/50-clientalive.conf").write_text("ClientAliveInterval 60\n")
+        self.keys = ("PATH", "HOME", "FAKE_DIR", "FAKE_SSH_DOWN", "FAKE_SSH_LOG", "FAKE_NO_ZSH_HOSTS",
+                     "FAKE_NO_ZSH_PATH", "FAKE_WITH_ZSH_PATH", "FAKE_BROKEN_PROBE_HOST", "FAKE_BROKEN_PROBE_PATH",
+                     "XDG_STATE_HOME", "PI_ENGRAM_HOME", "MACHINE_REPORT_SSHD_CONFIG_ROOT",
+                     "MACHINE_REPORT_TEST_PLATFORM", "MUX_BACKEND", "REX_BLOCK", "HERDR_ENV", "XDG_CONFIG_HOME")
+        self.old = {key: os.environ.get(key) for key in self.keys}
+        for key in ("PI_ENGRAM_HOME", "REX_BLOCK", "HERDR_ENV", "XDG_CONFIG_HOME", "FAKE_SSH_DOWN",
+                    "FAKE_NO_ZSH_HOSTS", "FAKE_BROKEN_PROBE_HOST"):
+            os.environ.pop(key, None)
+        os.environ.update(
+            PATH=os.pathsep.join([str(bin_dir), str(python_dir()), str(no_zsh_system)]),
+            FAKE_DIR=str(self.base),
+            FAKE_SSH_LOG=str(self.ssh_log),
+            FAKE_NO_ZSH_PATH=self.no_zsh_path,
+            FAKE_WITH_ZSH_PATH=self.with_zsh_path,
+            FAKE_BROKEN_PROBE_PATH=self.broken_probe_path,
+            HOME=str(self.home("local")),
+            XDG_STATE_HOME=str(self.base / "state"),
+            MACHINE_REPORT_SSHD_CONFIG_ROOT=str(sshd),
+            MUX_BACKEND="herdr",
+        )
+        self.home("box")
+        self.home("umbrel")
+        (self.base / "machines.json").write_text(json.dumps(
+            [{"id": "a", "label": "faraway", "target": "me@box", "enabled": True}]))
+        (self.base / "status.json").write_text(json.dumps([{"id": "a", "status": "reachable", "error": None}]))
+        (self.base / "rex-hosts.json").write_text(json.dumps({"home": {"label": ""}, "hosts": []}))
+
+    def tearDown(self) -> None:
+        for key, value in self.old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def home(self, name: str) -> Path:
+        home = self.base / ("home-local" if name == "local" else f"home-{name}")
+        if home.exists():
+            return home
+        node = home / f".nvm/versions/node/v{NODE_PIN}/bin/node"
+        executable(node, f"#!/bin/sh\n[ \"$1\" = --version ] && echo v{NODE_PIN} || echo 1.8.0\n")
+        executable(home / ".local/bin/pi", f'#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexec {node} /x/cli.js "$@"\n')
+        executable(home / ".local/bin/herdr", "#!/bin/sh\necho herdr 0.9.5\n")
+        executable(home / ".local/bin/herdr-heavy", "#!/bin/sh\necho '{\"max\": 4, \"lane_budget\": 9}'\n")
+        executable(home / ".local/bin/kubectl", "#!/bin/sh\n[ \"$1\" = version ] && echo 'Client Version: v1.37.3' || printf 'aks-dev\\naks-prod\\n'\n")
+        (home / ".kube").mkdir(parents=True)
+        (home / ".kube/config").write_text("apiVersion: v1\n")
+        for path, data in FILES.items():
+            (home / path).parent.mkdir(parents=True, exist_ok=True)
+            (home / path).write_bytes(data)
+        state = home / ".local/state/loomatic"
+        state.mkdir(parents=True)
+        (state / "installed.json").write_text(json.dumps({"format": 1, "commit": self.commit, "components": [], "dependencies": []}))
+        (home / ".config/zsh").mkdir(parents=True)
+        (home / ".config/zsh/secrets.zsh").write_text('export ALPHA_TOKEN="value-never-read-out"\nexport BETA_URI="x"\n')
+        for harness in check.SIGNING:
+            (home / f".ssh/id_ed25519_{harness}_github.pub").parent.mkdir(parents=True, exist_ok=True)
+            (home / f".ssh/id_ed25519_{harness}_github.pub").write_text("ssh-ed25519 AAAA\n")
+        (home / ".ssh/id_ed25519_herdr_auth").write_text("key\n")
+        (home / ".config/git").mkdir(parents=True)
+        (home / ".config/git/allowed_signers").write_text("me ssh-ed25519 AAAA\n")
+        for login in (".claude/.credentials.json", ".codex/auth.json", ".pi/agent/auth.json", ".config/gh/hosts.yml"):
+            (home / login).parent.mkdir(parents=True, exist_ok=True)
+            (home / login).write_text("{}\n")
+        return home
+
+    def ssh_calls(self, target: str) -> list[str]:
+        if not self.ssh_log.exists():
+            return []
+        return [cmd for line in self.ssh_log.read_text().splitlines()
+                for seen_target, _, cmd in [line.partition("\t")] if seen_target == target]
+
+    def test_zsh_present_reports_normally_without_extra_probe(self) -> None:
+        lines = check.machine_lines(self.ref)
+        faraway = [line for line in lines if line.startswith("machine faraway: ")]
+        self.assertEqual(len(faraway), 1, lines)
+        self.assertTrue(faraway[0].startswith("machine faraway: matches origin/main"), faraway[0])
+        self.assertEqual(len(self.ssh_calls("me@box")), 1, self.ssh_calls("me@box"))
+
+    def test_ssh_unreachable_keeps_not_reachable_wording(self) -> None:
+        os.environ["FAKE_SSH_DOWN"] = "1"
+        herdr_lines = check.machine_lines(self.ref)
+        self.assertIn("WARNING machine faraway: reachable in Herdr but not over SSH (BatchMode) for the report",
+                      herdr_lines)
+        self.assertNotIn("zsh is not installed", "\n".join(herdr_lines))
+        # Rex-only host keeps the plain "not reachable over SSH (BatchMode)" wording.
+        os.environ["MUX_BACKEND"] = "rex"
+        (self.base / "machines.json").write_text("[]")
+        (self.base / "rex-hosts.json").write_text(json.dumps({
+            "home": {"label": ""}, "hosts": [{"host": {"label": "umbrel", "endpoints": ["ssh://me@umbrel"]}}]}))
+        rex_lines = check.machine_lines(self.ref)
+        self.assertIn("WARNING machine umbrel: not reachable over SSH (BatchMode) for the report", rex_lines)
+        self.assertNotIn("zsh is not installed", "\n".join(rex_lines))
+
+    def test_ssh_ok_but_zsh_missing_warns_with_fix_for_herdr_machine(self) -> None:
+        os.environ["FAKE_NO_ZSH_HOSTS"] = "box"
+        herdr_lines = [line for line in check.machine_lines(self.ref) if "faraway" in line]
+        self.assertEqual(len(herdr_lines), 1, herdr_lines)
+        self.assertTrue(herdr_lines[0].startswith("WARNING machine faraway:"), herdr_lines[0])
+        self.assertIn("zsh is not installed", herdr_lines[0])
+        self.assertIn(self.FIX, herdr_lines[0])
+        self.assertNotIn("not over SSH (BatchMode)", herdr_lines[0])
+        self.assertNotIn("not reachable over SSH", herdr_lines[0])
+        box_calls = self.ssh_calls("me@box")
+        self.assertGreaterEqual(len(box_calls), 2, box_calls)
+        self.assertFalse(box_calls[-1].startswith("zsh "), box_calls)
+
+    def test_ssh_ok_but_zsh_missing_warns_with_fix_for_rex_host(self) -> None:
+        # Rex host (like umbrelOS after an OS update) whose SSH works but zsh is not installed.
+        os.environ["MUX_BACKEND"] = "rex"
+        os.environ["FAKE_NO_ZSH_HOSTS"] = "umbrel"
+        (self.base / "machines.json").write_text("[]")
+        (self.base / "rex-hosts.json").write_text(json.dumps({
+            "home": {"label": ""}, "hosts": [{"host": {"label": "umbrel", "endpoints": ["ssh://me@umbrel"]}}]}))
+        rex_lines = [line for line in check.machine_lines(self.ref) if "umbrel" in line]
+        self.assertEqual(len(rex_lines), 1, rex_lines)
+        self.assertTrue(rex_lines[0].startswith("WARNING machine umbrel:"), rex_lines[0])
+        self.assertIn("zsh is not installed", rex_lines[0])
+        self.assertIn(self.FIX, rex_lines[0])
+        self.assertNotIn("not over SSH (BatchMode)", rex_lines[0])
+        self.assertNotIn("not reachable over SSH", rex_lines[0])
+        umbrel_calls = self.ssh_calls("me@umbrel")
+        self.assertGreaterEqual(len(umbrel_calls), 2, umbrel_calls)
+        self.assertFalse(umbrel_calls[-1].startswith("zsh "), umbrel_calls)
+
+    def test_zsh_present_but_probe_fails_does_not_claim_zsh_missing(self) -> None:
+        os.environ["FAKE_BROKEN_PROBE_HOST"] = "box"
+        lines = [line for line in check.machine_lines(self.ref) if "faraway" in line]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("not over SSH (BatchMode)", lines[0])
+        self.assertNotIn("zsh is not installed", lines[0])
 
 
 if __name__ == "__main__":
