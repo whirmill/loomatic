@@ -64,7 +64,7 @@ hf_token() {
   return 0
 }
 setup_vm() {  # setup_vm [--no-wait] REPO  (uses HF_INCLUDE / HF_REVISION from the profile env when set)
-  hf_token | ssh_ "IFS= read -r t || true; [ -n \"\$t\" ] && export HF_TOKEN=\"\$t\"; unset t; HF_INCLUDE=$(printf %q "${HF_INCLUDE:-}") HF_REVISION=$(printf %q "${HF_REVISION:-}") VLLM_VERSION=$VLLM_VERSION bash /content/setup.sh $*"
+  hf_token | ssh_ "IFS= read -r t || true; [ -n \"\$t\" ] && export HF_TOKEN=\"\$t\"; unset t; HF_INCLUDE=$(printf %q "${HF_INCLUDE:-}") HF_REVISION=$(printf %q "${HF_REVISION:-}") VLLM_VERSION=$(printf %q "$VLLM_VERSION") bash /content/setup.sh $([ $# -eq 0 ] || printf '%q ' "$@")"
 }
 state_get() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null; }
 profile_env() { local assignments; assignments=$(python3 -I "$DIR/lib/colab_profiles.py" env "$@") || return; eval "$assignments"; }
@@ -132,14 +132,19 @@ kick_stale_ssh() {
 }
 
 tunnel_up() {
-  local i
+  # The master outlives the launcher: its own stdio, never the launcher's (a job log it shares would get its
+  # later messages, such as "channel 3: open failed", over the job's exit marker).
+  local i log="$RUNTIME/tunnel-$S.log"
+  mkdir -p "$RUNTIME"
   for i in 1 2 3; do
     tunnel_down
+    : >"$log"
     if ssh -F "$DIR/ssh_config" -M -o ControlPersist=yes -o ExitOnForwardFailure=yes \
-      -f -N -L "127.0.0.1:$PORT:127.0.0.1:8000" "$S"; then
+      -f -N -L "127.0.0.1:$PORT:127.0.0.1:8000" "$S" </dev/null >>"$log" 2>&1; then
       say "tunnel: http://127.0.0.1:$PORT/v1 -> $S:8000"
       return 0
     fi
+    say "tunnel: ssh failed: $(tail -n 3 "$log" | tr '\n' ' ')"
     [ "$i" = 3 ] || { say "tunnel: closing the dead SSH session on the VM, then retrying ($i/3)"; kick_stale_ssh; sleep 3; }
   done
   say "tunnel: failed after 3 attempts"
@@ -263,7 +268,8 @@ load_profile() {
   if cancelled; then say 'job cancelled'; return 1; fi
   t1=$SECONDS
   say "boot: vLLM $PROFILE (context $MAX_LEN)"
-  ssh_ "GPU_UTIL=${GPU_UTIL:-0.90} bash /content/serve.sh $PROFILE /content/models/$name $SERVED $MAX_LEN $VLLM_ARGS $extra" >/dev/null
+  # VLLM_ARGS and extra are already shell-quoted word lists (colab_profiles.py, printf %q): left to split remotely.
+  ssh_ "GPU_UTIL=$(printf %q "${GPU_UTIL:-0.90}") bash /content/serve.sh $(printf '%q ' "$PROFILE" "/content/models/$name" "$SERVED" "$MAX_LEN")$VLLM_ARGS $extra" >/dev/null
   wait_boot "$PROFILE" || { say "failed: vLLM did not start (VM still up, billing): colab-llm logs 60 | colab-llm stop"; return 1; }
   tunnel_up
   say "ready: colab/$SERVED in $((SECONDS - t))s (setup $((t1 - t))s, boot $((SECONDS - t1))s)"
@@ -352,8 +358,15 @@ case "$cmd" in
     done ;;
   tunnel) tunnel_up ;;
   save-cache) save_cache ;;
-  logs) ssh_ "tail -n ${1:-40} \$(ls -t /content/logs/vllm-*.log | head -1)" ;;
+  logs)
+    [[ "${1:-40}" =~ ^[0-9]+$ ]] || { echo 'usage: colab-llm logs [LINES]   (a whole number)' >&2; exit 1; }
+    ssh_ "tail -n ${1:-40} \$(ls -t /content/logs/vllm-*.log | head -1)" ;;
   pull)  # pull PROFILE|HF_REPO...: background download on the live VM; serving is untouched
+    # Every argument is checked before anything reaches the VM: a profile, else an owner/name Hugging Face repo.
+    for x in "$@"; do
+      python3 -I "$DIR/lib/colab_profiles.py" env "$x" >/dev/null 2>&1 || [[ "$x" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] \
+        || { echo "colab-llm pull: not a profile or an owner/name Hugging Face repo: $x" >&2; exit 1; }
+    done
     scp_ "$DIR"/remote/setup.sh "$S:/content/"
     for x in "$@"; do
       if python3 -I "$DIR/lib/colab_profiles.py" env "$x" >/dev/null 2>&1; then

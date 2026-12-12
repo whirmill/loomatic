@@ -216,7 +216,8 @@ own small direct fix too: it is the one deliberate exception to "execute coheren
   implementer's commits touch no test paths beyond their declared re-pins, the test author's only test paths,
   and the kill-check reruns once. Then the PR's `## Test authoring` record (forge-pr-workflow): a mode, author,
   vendor pair and kill-check, or a declared exemption (docs-only, test-only, config-or-pin, pure-refactor,
-  emergency with a follow-up issue, lone-root with an independent review before ready).
+  emergency with a follow-up issue, lone-root with an independent review before ready). A lone root is a root
+  session that cannot start a lane (no `REX_BLOCK`, no `HERDR_ENV=1`), never a coordinator that could delegate.
 - **Enforcement.** A repository whose `.agents/forge.toml` has `[tests]` (`forge-task finish --help`) gets the
   record and what git can prove checked at `ready` and before `finish` merges: the record's shape, an
   exemption against the changed files, and no commit mixing test paths and other files. GitLab merge requests

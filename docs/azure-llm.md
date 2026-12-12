@@ -220,9 +220,9 @@ key or service principal stored on the VM (a long-lived secret); a custom role w
 and a permanent object); Automation or Logic Apps (additional resources and permissions outside the
 session).
 
-If you cannot assign roles (Owner or User Access Administrator is required), `up` warns you: the guard
-cannot delete anything, so only the backstop remains. In that case, always run `azure-llm down` manually
-(`status` shows the time remaining).
+If you cannot assign roles (Owner or User Access Administrator is required), or the VM's identity cannot read its
+resource group once the guard is armed, `up` fails closed: nothing on the VM could delete the session and the
+backstop only deallocates, so the kit deletes the session before setup and exits non-zero (never `ready`).
 
 ## 5. Spot and evictions
 

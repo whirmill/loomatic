@@ -39,7 +39,9 @@ the owning remote's default branch, from any worktree (its `Config` line).
    or `post-impl` (net-new interfaces) with `Author:` (lane, harness/model),
    `Vendor: <implementer> -> <author>` and `Kill-check:`; or one declared
    `Exemption:` (docs-only, test-only, config-or-pin, pure-refactor,
-   emergency with a follow-up issue, lone-root with an independent review).
+   emergency with a follow-up issue, lone-root with an independent review;
+   a lone root is a root session that cannot start a lane, with no
+   `REX_BLOCK` and no `HERDR_ENV=1`, never a coordinator that could delegate).
    Where `.agents/forge.toml` has `[tests]`, `ready` and `finish` check it
    against the PR's commits (`python3 $FT finish --help`, config).
 5. When complete and locally green, report readiness and stop. Only on

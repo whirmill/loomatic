@@ -82,7 +82,7 @@ antigravity = "(Example Plan\\nExample Quota), Example Model (Medium)"
 """
 BILINGUAL_SHA256 = {
     "claude": "3983f72bd44617acd4c68f185023281d802faed9b618427302a7b8495f1cb2cf",
-    "codex": "942f852df1ceaaeff154a60f70c5adac4616b51a64c9dd48c4b62b7a77ff8bca",
+    "codex": "5836845a4bc2ce45232567c9ad6fdd470a4d9f9612b7379e24741bd7277f29df",
     "pi": "5960e26ce39313bed168c5648150dd5bf14d61257310385327c3dd75de50d776",
     "antigravity": "5d90ef082552ce2786bbf6efb11975849fbe6fdbee99bea5e4cf7a3dfcfd1853",
 }
@@ -134,6 +134,16 @@ class RootContractTests(unittest.TestCase):
                 for value in personal:
                     self.assertNotIn(value.split("\n")[0], text)
                 self.assertNotIn("translate for the user", text)
+
+    def test_a_long_language_name_stays_within_budget(self) -> None:
+        # language.user is rendered three times: a 12-byte name must still fit every harness.
+        profile = parse_profile(BILINGUAL.replace('"French"', '"Scots Gaelic"'))
+        for harness in TARGETS:
+            with self.subTest(harness=harness):
+                text = render(harness, profile=profile)
+                self.assertLess(len(text.encode()), BUDGET)
+                self.assertIn("Answer the user in Scots Gaelic", flat(text))
+                self.assertIn("quoted copy for Scots Gaelic readers", flat(text))
 
     def test_a_bilingual_profile_renders_the_pinned_contracts(self) -> None:
         profile = parse_profile(BILINGUAL)

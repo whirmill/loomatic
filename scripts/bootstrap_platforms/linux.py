@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import os
 import sys
 
 from .base import BasePlatform
+
+
+def as_root(command: list[str]) -> list[str]:
+    """command with sudo in front, or as it is when this already runs as root (a container often has no sudo)."""
+    return command if os.geteuid() == 0 else ["sudo", *command]
 
 
 class LinuxPlatform(BasePlatform):
@@ -15,20 +21,22 @@ class LinuxPlatform(BasePlatform):
 
     def update_command(self, installer: str) -> list[str] | None:
         if installer == "apt-get":
-            return ["sudo", "apt-get", "update"]
+            return as_root(["apt-get", "update"])
+        # Arch supports no partial upgrade: refreshing the databases (-Sy) and then installing against them leaves the
+        # new package linked to libraries the system does not have yet, so the refresh upgrades the system too.
         if installer == "pacman":
-            return ["sudo", "pacman", "-Sy", "--noconfirm"]
+            return as_root(["pacman", "-Syu", "--noconfirm"])
         if installer == "yay":
-            return ["yay", "-Sy", "--noconfirm"]
+            return ["yay", "-Syu", "--noconfirm"]
         return None
 
     def install_packages_command(self, installer: str, packages: list[str]) -> list[str]:
         if installer == "apt-get":
-            return ["sudo", "apt-get", "install", "-y", *packages]
+            return as_root(["apt-get", "install", "-y", *packages])
         if installer == "dnf":
-            return ["sudo", "dnf", "install", "-y", *packages]
+            return as_root(["dnf", "install", "-y", *packages])
         if installer == "pacman":
-            return ["sudo", "pacman", "-S", "--noconfirm", *packages]
+            return as_root(["pacman", "-S", "--noconfirm", *packages])
         if installer == "yay":
             return ["yay", "-S", "--noconfirm", *packages]
         if installer == "brew":

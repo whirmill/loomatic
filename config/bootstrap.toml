@@ -1628,8 +1628,9 @@ sha256 = "2c0b2e0f045cd2019c945714267959289ee0200ffad0f3324b0bf5c0c1c156f6"
 group = "core"
 description = "GitHub CLI for repository automation and release workflows."
 detect_commands = ["gh"]
+fallback_installer = { linux = "default" }
 skip_with_package_flag = true
-consequences = ["Uses the native package manager when available.", "Falls back to a user-local gh binary under ~/.local/bin on Linux when packages fail.", "Keeps GitHub workflows available even when distro packaging is missing or broken."]
+consequences = ["Uses the native package manager when available.", "Falls back to a user-local gh binary under ~/.local/bin on Linux when packages fail or need sudo an unattended run cannot use.", "Keeps GitHub workflows available even when distro packaging is missing or broken."]
 
 [dependencies.gh.installers.brew]
 method = "package"

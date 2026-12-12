@@ -337,6 +337,139 @@ class RunnerTerminalTest(unittest.TestCase):
         os.close(window)
         self.assertEqual(log.read_text(), "tty size 120 40\nresized 132 50\n")
 
+    def test_runner_detaches_job_stdin_from_outer_pty(self) -> None:
+        # Regression (carbon-b F5): inside a real window PTY, Runner.execute must keep the job's stdout/stderr
+        # on its own PTY while detaching the job's stdin (e.g. /dev/null), so unattended commands like
+        # bootstrap.py do not see sys.stdin.isatty() == True in an unfocused job tab.
+        tmp = Path(tempfile.mkdtemp(prefix="mux-job-stdin-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        log = tmp / "stdin.log"
+        probe = (
+            "import os, pty, select, sys, time\n"
+            "from pathlib import Path\n"
+            "lib, log_path = sys.argv[1], Path(sys.argv[2])\n"
+            "job_code = (\n"
+            "    'import select, sys; '\n"
+            "    'ready = bool(select.select([sys.stdin], [], [], 0.2)[0]); '\n"
+            "    'eof = (sys.stdin.read() == \"\") if ready else False; '\n"
+            "    'print(\"stdin_tty\", sys.stdin.isatty(), \"stdout_tty\", sys.stdout.isatty(), '\n"
+            "    '\"stderr_tty\", sys.stderr.isatty(), \"eof\", eof)'\n"
+            ")\n"
+            "pid, master = pty.fork()\n"
+            "if pid == 0:\n"
+            "    sys.path.insert(0, lib)\n"
+            "    from mux_job import core\n"
+            "    class Store:\n"
+            "        def update(self, *args, **changes): return None\n"
+            "    class Backend:\n"
+            "        store = Store()\n"
+            "    lg = core.Log(log_path, 100000)\n"
+            "    rc = core.Runner(Backend(), 'stdin', 'token', [sys.executable, '-c', job_code]).execute(lg)\n"
+            "    lg.close()\n"
+            "    os._exit(rc)\n"
+            "deadline = time.monotonic() + 10\n"
+            "while time.monotonic() < deadline:\n"
+            "    if select.select([master], [], [], 0.1)[0]:\n"
+            "        try:\n"
+            "            if not os.read(master, 4096): break\n"
+            "        except OSError:\n"
+            "            break\n"
+            "    wpid, status = os.waitpid(pid, os.WNOHANG)\n"
+            "    if wpid:\n"
+            "        break\n"
+            "else:\n"
+            "    os.kill(pid, 9)\n"
+            "    _, status = os.waitpid(pid, 0)\n"
+            "os.close(master)\n"
+            "sys.exit(os.waitstatus_to_exitcode(status))\n"
+        )
+        done = subprocess.run([sys.executable, "-B", "-c", probe, str(LIB), str(log)],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            log.read_text().strip(),
+            "stdin_tty False stdout_tty True stderr_tty True eof True",
+            f"job inherited outer window PTY on stdin instead of detached stdin: {log.read_text()!r}",
+        )
+
+    def test_a_fast_leftover_writer_does_not_hang_the_runner(self) -> None:
+        # Regression (fable-b #2): with a real outer window PTY, a fast leftover writer (`yes &`) keeps the
+        # job's inner PTY continuously readable after the direct child exits; the inner drain loop must obey
+        # the drain deadline (or byte cap) and hang up the job's process group instead of looping forever.
+        tmp = Path(tempfile.mkdtemp(prefix="mux-job-flood-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        log = tmp / "flood.log"
+        pgid_file = tmp / "job.pgid"
+        runner_code = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "from mux_job import core\n"
+            "pgid_path = Path(sys.argv[3])\n"
+            "class Store:\n"
+            "    def update(self, _name, _token, **changes):\n"
+            "        if 'job_pgid' in changes:\n"
+            "            pgid_path.write_text(str(changes['job_pgid']))\n"
+            "        return None\n"
+            "class Backend:\n"
+            "    store = Store()\n"
+            "lg = core.Log(Path(sys.argv[2]), 8192)\n"
+            "rc = core.Runner(Backend(), 'flood', 'token', ['sh', '-c', 'yes & sleep 0.1; exit 0']).execute(lg)\n"
+            "lg.close()\n"
+            "sys.exit(rc)\n"
+        )
+        window, runner_side = os.openpty()
+        proc = subprocess.Popen(
+            [sys.executable, "-B", "-c", runner_code, str(LIB), str(log), str(pgid_file)],
+            stdin=subprocess.DEVNULL,
+            stdout=runner_side,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        os.close(runner_side)
+        hygiene.register_group(proc.pid)
+
+        def cleanup() -> None:
+            hygiene.end_group(proc)
+            if pgid_file.exists():
+                with contextlib.suppress(ValueError, ProcessLookupError, PermissionError):
+                    os.killpg(int(pgid_file.read_text().strip()), signal.SIGKILL)
+
+        self.addCleanup(cleanup)
+        stop = threading.Event()
+
+        def drain() -> None:
+            while not stop.is_set():
+                try:
+                    if not os.read(window, 65536):
+                        break
+                except OSError:
+                    break
+
+        drainer = threading.Thread(target=drain, daemon=True)
+        drainer.start()
+        began = time.monotonic()
+        try:
+            try:
+                rc = proc.wait(timeout=4.0)
+            except subprocess.TimeoutExpired:
+                self.fail(
+                    f"mux-job runner hung draining a fast leftover writer (yes &) past {time.monotonic() - began:.1f}s"
+                )
+        finally:
+            stop.set()
+            with contextlib.suppress(OSError):
+                os.close(window)
+            drainer.join(timeout=2.0)
+
+        self.assertEqual(rc, 0, proc.stderr.read().decode(errors="replace") if proc.stderr else "")
+        self.assertTrue(pgid_file.exists(), "runner never recorded job_pgid")
+        pgid = int(pgid_file.read_text().strip())
+        deadline = time.monotonic() + 5.0
+        while group_alive(pgid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(group_alive(pgid), "leftover fast writer's process group was not hung up")
+
 
 class RexJobTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -922,6 +1055,59 @@ class RexJobTest(unittest.TestCase):
         pgid = self.record("chatty")["job_pgid"]
         self.wait_for(lambda: not group_alive(pgid), what="the grandchild's hangup")
         self.assertEqual(self.record("chatty")["state"], "done")
+
+    def test_reused_runner_pid_is_gone_and_stop_never_signals_unrelated_group(self) -> None:
+        # Regression (fable-b #5): after a reboot or killed runner, a stale running record whose runner_pid
+        # and job_pgid were reused by an unrelated process must report state `gone`, never signal that
+        # process group on `stop`, be prunable when expired, and not block `run` from reusing the name.
+        self.run_job("stale", "sleep", "600")
+        old_pgid = self.wait_for(lambda: self.record("stale").get("job_pgid"), what="stale job pgid")
+        rec = self.record("stale")
+        old_runner = rec["runner_pid"]
+        # Positive control: while the real runner is alive, the job is running and cannot be replaced.
+        refused = self.cli("run", "stale", "--cwd", str(self.cwd), "--", "true")
+        self.assertNotEqual(refused.returncode, 0)
+
+        # Simulate a killed runner / reboot: kill the real processes without running `stop`.
+        for target_pid in (old_pgid, old_runner):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(target_pid, signal.SIGKILL)
+        self.wait_for(lambda: not alive(old_runner) and not group_alive(old_pgid), what="old job exit")
+
+        unrelated = subprocess.Popen(["sleep", "600"], start_new_session=True)
+        hygiene.register_group(unrelated.pid)
+        self.addCleanup(hygiene.end_group, unrelated)
+
+        old_ts = time.time() - 10 * 86400
+        lstart_re = re.compile(r"^[A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9]\d \d\d:\d\d:\d\d \d{4}$")
+        for key, value in list(rec.items()):
+            if isinstance(value, str) and lstart_re.match(value.strip()):
+                rec[key] = "Thu Jan  1 00:00:00 1970"
+        rec.update(runner_pid=unrelated.pid, job_pgid=unrelated.pid, started_at=old_ts,
+                   created_at=old_ts, state="running")
+        self.files("stale", ".json").write_text(json.dumps(rec))
+
+        status = self.cli("status", "--json")
+        self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+        rows = {row["name"]: row for row in json.loads(status.stdout)["jobs"]}
+        self.assertEqual(rows["stale"]["state"], "gone", f"reused PID misreported as {rows['stale']['state']!r}")
+
+        stopped = self.cli("stop", "stale")
+        self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+        self.assertIsNone(unrelated.poll(), "mux-job stop killed an unrelated process group via reused PID")
+
+        pruned = self.cli("prune", "--dry-run")
+        self.assertEqual(pruned.returncode, 0, pruned.stdout + pruned.stderr)
+        self.assertIn("stale: gone", pruned.stdout, f"expired reused-PID job was not prunable: {pruned.stdout!r}")
+
+        # Remove the old fake block/window (post-reboot state) and verify `run` can reuse the name.
+        with self.edit_state() as state:
+            state["blocks"].pop(rec["block_id"], None)
+            state["windows"] = [w for w in state["windows"] if w["window_id"] != rec["window_id"]]
+        replaced = self.cli("run", "stale", "--cwd", str(self.cwd), "--", "true")
+        self.assertEqual(replaced.returncode, 0, replaced.stdout + replaced.stderr)
+        self.wait("stale")
+        self.assertIsNone(unrelated.poll(), "unrelated process group must remain alive throughout")
 
     def test_wait_foreground_ends_cleanly_on_a_signal_with_zero_children(self) -> None:
         # SIGTERM, SIGINT and SIGHUP end the wait cleanly without spawning rex events or touching the job.
