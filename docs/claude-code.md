@@ -126,6 +126,15 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   use `mux-job`, `mux-service` and `run_in_background`; outside a lane that is the only rule,
   and a command without a backgrounding `&` candidate returns at once. Friction against mistakes, not a security boundary
   ([lane authority](orchestration.md#lane-authority)).
+- Foreground advice group (`hooks.PreToolUse` on `Bash`, `~/.local/lib/mux/foreground_advice.py`, mux
+  component; issue #66): warn-only, in every session. When a command not run in the background starts, at a
+  command-word position, Docker (`docker`, `podman`), another machine (`ssh`, `scp`, `rsync`, `mosh`,
+  `rex -S`), an install (brew, npm, pnpm, yarn, `uv sync`/`uv tool install`, pip, `bootstrap.py install`), a test
+  suite (pytest beyond one test file or with `-n`, `check_all.py`) or a network fetch without a timeout (`curl`,
+  `wget`, `git clone`), it adds context telling the session to run it as a `mux-job` or with `run_in_background`.
+  Commands run by `mux-job`, `mux-service`, `herdr-service`, `lane` or `lane-heavy` are not advised. It never
+  refuses: no decision is printed, and an error, an unreadable payload or a missing script print nothing. A
+  shell `case` on those words skips `python3` for every other command.
 - Root notifier groups (`hooks.PreToolUse` on `AskUserQuestion`, `hooks.Notification` on
   `permission_prompt`): after `mux notify on` a root session's question or permission prompt
   goes to the machine-local ntfy server; in a lane or while off they return at once
