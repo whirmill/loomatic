@@ -573,7 +573,7 @@ def test_service_knobs_run_and_core_neutral_only_on_herdr_and_direct() -> None:
         probe = (
             "import importlib.machinery, importlib.util, json; "
             f"loader = importlib.machinery.SourceFileLoader('hs', {str(HERDR_SERVICE)!r}); "
-            f"spec = importlib.util.spec_from_loader('hs', loader, origin={str(HERDR_SERVICE)!r}); "
+            "spec = importlib.util.spec_from_loader(loader.name, loader); "
             "mod = importlib.util.module_from_spec(spec); loader.exec_module(mod); "
             "print(json.dumps({k: mod.CORE.knob(k) for k in ('STOP_S', 'FAST_S', 'BACKOFF_MAX_S', 'POLL_S')}))"
         )
