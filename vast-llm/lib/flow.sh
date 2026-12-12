@@ -36,8 +36,13 @@ tunnel_up() {
   if lsof -nP -iTCP@127.0.0.1:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
     die "port $PORT is already in use on this computer: free it or set ${KIT_ENV}_PORT"
   fi
+  # The master outlives the launcher: its own stdio, never the launcher's (a job log it shares would get its
+  # later messages, such as "channel 3: open failed", over the job's exit marker).
+  local log="$STATE_DIR/tunnel.log"
+  mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"; : >"$log"
   $(kenv SSH ssh) -F "$SSHCFG" -M -o ControlPersist=yes -o ExitOnForwardFailure=yes \
-    -f -N -L "127.0.0.1:$PORT:127.0.0.1:18081" "$KIT"
+    -f -N -L "127.0.0.1:$PORT:127.0.0.1:18081" "$KIT" </dev/null >>"$log" 2>&1 \
+    || die "tunnel: ssh failed: $(tail -n 3 "$log" | tr '\n' ' ')($KIT tunnel to retry)"
   say "tunnel: http://127.0.0.1:$PORT/v1 -> instance $(state_get id):18081"
 }
 

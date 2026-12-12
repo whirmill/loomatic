@@ -81,10 +81,12 @@ export default function (pi: ExtensionAPI) {
 				if (sub === "down") {
 					if (args.length) throw new Error("Usage: /azure down");
 					if (!ctx.hasUI || !(await ctx.ui.confirm("Delete the Azure session", "Stops any start in progress and deletes the session's resource group: VM, disk, network and weights. Continue?"))) return;
-					await stop(ctx);
 					// Azure takes minutes to delete a resource group (the launcher waits up to 15): a tracked job, not a
-					// timed-out call, so the wait finishes even if Pi closes and its progress shows in the widget.
-					return await start(["down", "--yes"], ctx);
+					// timed-out call, so the wait finishes even if Pi closes and its progress shows in the widget. When the
+					// running job could not be stopped, mux-job refuses a new run under its name: run down directly.
+					if (await stop(ctx)) return await start(["down", "--yes"], ctx);
+					ctx.ui.notify("The running job could not be stopped (its record is kept): running azure-llm down directly", "warning");
+					return ctx.ui.notify(await run(["down", "--yes"], 20 * 60_000));
 				}
 				if (sub === "idle") {
 					// Lowers or disables spending only: no confirmation needed.
