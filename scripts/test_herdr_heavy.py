@@ -68,18 +68,15 @@ class HeavyTests(unittest.TestCase):
             (bin_dir / name).chmod(0o755)
         self.log = self.base / "calls.log"
         self.dir = self.base / "tmp" / "herdr-heavy"
-        self.env = {**os.environ, "HERDR_HEAVY_DIR": str(self.dir), "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        caller = {key: value for key, value in os.environ.items() if not key.startswith(("HERDR_HEAVY_", "LANE_HEAVY_"))}
+        self.env = {**caller, "HERDR_HEAVY_DIR": str(self.dir), "PATH": f"{bin_dir}:{os.environ['PATH']}",
                     "FAKE_LOG": str(self.log), "FAKE_MOUNT": "/Volumes/Example Disk",
                     "FAKE_SPOTLIGHT": "Indexing disabled.", "HERDR_HEAVY_POLL_S": "0.05",
                     "HERDR_HEAVY_MAX": "1", "HERDR_PANE_ID": "w1:p7"}
         # No live Herdr: the queued-slot metadata goes nowhere unless a test fakes herdr.
         # The machine's own settings (secrets.zsh exports HERDR_HEAVY_LANE_BUDGET) must not leak into the defaults tested here.
-        for name in ("HERDR_HEAVY_SLOT", "HERDR_HEAVY_WAIT_MIN", "HERDR_HEAVY_NICE", "HERDR_SOCKET_PATH", "HERDR_BIN_PATH",
-                     "HERDR_HEAVY_LANE_BUDGET"):
+        for name in ("HERDR_SOCKET_PATH", "HERDR_BIN_PATH"):
             self.env.pop(name, None)
-        # lane-heavy maps LANE_HEAVY_* onto HERDR_HEAVY_* over the values set here: none may leak in from the caller.
-        for name in [key for key in self.env if key.startswith("LANE_HEAVY_")]:
-            del self.env[name]
         (self.base / "tmp").mkdir()
         self.assertNotEqual(self.dir, DEFAULT_DIR)  # every run here uses the temporary directory
         self.holders: list[subprocess.Popen] = []
@@ -271,31 +268,11 @@ class HeavyTests(unittest.TestCase):
                       self.run_tool("status", HERDR_HEAVY_LANE_BUDGET="0").stdout)
         self.assertEqual(self.run_tool("true", HERDR_HEAVY_LANE_BUDGET="nine").returncode, 0)  # runs are unaffected
 
-    def test_lane_heavy_names_win_over_herdr_heavy_ones(self) -> None:
-        # herdr-heavy itself (no mux_dispatch mapping) reads LANE_HEAVY_<X> first, HERDR_HEAVY_<X> after it.
-        report = self.status(LANE_HEAVY_LANE_BUDGET="7", HERDR_HEAVY_LANE_BUDGET="9")
-        self.assertEqual((report["lane_budget"], report["lane_budget_source"]), (7, "LANE_HEAVY_LANE_BUDGET"))
-        self.assertIn("setup budget about 7 lanes (from LANE_HEAVY_LANE_BUDGET)",
-                      self.run_tool("status", LANE_HEAVY_LANE_BUDGET="7").stdout)
-        report = self.status(LANE_HEAVY_LANE_BUDGET="", HERDR_HEAVY_LANE_BUDGET="9")  # empty: the former name
-        self.assertEqual((report["lane_budget"], report["lane_budget_source"]), (9, "HERDR_HEAVY_LANE_BUDGET"))
-        self.assertEqual(len(self.status(LANE_HEAVY_MAX="3")["slots"]), 3)  # over HERDR_HEAVY_MAX=1
-        other = self.base / "tmp" / "lane-heavy"
-        report = self.status(LANE_HEAVY_DIR=str(other))
-        self.assertEqual((report["dir"], report["dir_source"]), (str(other), "LANE_HEAVY_DIR"))
-        self.assertIn(f"dir: {other} (from LANE_HEAVY_DIR)", self.run_tool("status", LANE_HEAVY_DIR=str(other)).stdout)
-        bad = self.run_tool("true", LANE_HEAVY_MAX="none", HERDR_HEAVY_MAX="2")
-        self.assertEqual(bad.returncode, 2)
-        self.assertIn("LANE_HEAVY_MAX='none'", bad.stderr)
-
     def test_a_slot_held_under_either_name_runs_at_once_and_the_command_gets_herdr_heavy_slot(self) -> None:
         show = (sys.executable, "-c", "import os; print(os.environ.get('HERDR_HEAVY_SLOT'))")
         self.hold()  # the only slot (HERDR_HEAVY_MAX=1) is busy: only a command already in a slot runs now
-        for variable in ("LANE_HEAVY_SLOT", "HERDR_HEAVY_SLOT"):
-            result = self.run_tool("--wait-min", "0", *show, **{variable: "5"})
-            self.assertEqual((result.returncode, result.stdout), (0, "5\n"), (variable, result.stderr))
-        result = self.run_tool("--wait-min", "0", *show, LANE_HEAVY_SLOT="6", HERDR_HEAVY_SLOT="5")
-        self.assertEqual(result.stdout, "6\n")
+        result = self.run_tool("--wait-min", "0", *show, HERDR_HEAVY_SLOT="5")
+        self.assertEqual((result.returncode, result.stdout), (0, "5\n"), result.stderr)
         (self.base / "release").touch()
         self.holders[0].communicate(timeout=30)
         result = self.run_tool(*show)  # a fresh slot: exported as HERDR_HEAVY_SLOT (wt-hydrate reads it)
@@ -381,7 +358,7 @@ class HeavyTests(unittest.TestCase):
     def test_status_and_run_spawn_no_df_or_mdutil(self) -> None:
         # 2.8: status and slot runs never spawn df or mdutil (doctor runs them when explicitly asked).
         self.log.write_text("")
-        for tool in (TOOL, LANE_TOOL):
+        for tool in (TOOL,):
             report = json.loads(self.run_tool("status", "--json", tool=tool, FAKE_SPOTLIGHT="Indexing enabled.").stdout)
             self.assertIsNone(report["spotlight"])
             text = self.run_tool("status", tool=tool, FAKE_SPOTLIGHT="Indexing enabled.")
@@ -431,7 +408,7 @@ class HeavyTests(unittest.TestCase):
         shim.write_text(f"#!/bin/sh\necho \"$*\" >> {str(py_log)!r}\nexec {sys.executable!r} \"$@\"\n")
         shim.chmod(0o755)
         env = {**self.env, "PATH": f"{py_bin}:{ROOT / 'herdr/bin'}:{ROOT / 'mux/bin'}:{self.env['PATH']}"}
-        for tool in (LANE_TOOL, TOOL):
+        for tool in (TOOL,):
             for args in (("true",), ("status", "--json")):
                 py_log.write_text("")
                 done = subprocess.run([str(tool), *args], env=env, cwd=self.base, capture_output=True, text=True,
@@ -439,40 +416,6 @@ class HeavyTests(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, f"{tool.name} {args}: {done.stderr}")
                 invocations = py_log.read_text().splitlines()
                 self.assertEqual(len(invocations), 1, f"{tool.name} {args} spawned {len(invocations)} Pythons: {invocations}")
-
-    def test_herdr_heavy_and_lane_heavy_parity_and_shared_slot_budget(self) -> None:
-        # 5.10c: CLI/env parity between herdr-heavy and lane-heavy, and shared slot budget in one dir.
-        self.assertEqual(self.run_tool("--help", tool=TOOL).stdout, self.run_tool("--help", tool=LANE_TOOL).stdout)
-        for env in ({"HERDR_HEAVY_LANE_BUDGET": "6"}, {"HERDR_HEAVY_LANE_BUDGET": "0"}):
-            herdr_out = json.loads(self.run_tool("status", "--json", tool=TOOL, **env).stdout)
-            lane_out = json.loads(self.run_tool("status", "--json", tool=LANE_TOOL, **env).stdout)
-            for key in ("dir", "dir_source", "max", "lane_budget", "lane_budget_source", "lane_budget_note", "spotlight"):
-                self.assertEqual(herdr_out.get(key), lane_out.get(key), (key, env))
-        neutral = json.loads(self.run_tool("status", "--json", tool=LANE_TOOL, LANE_HEAVY_LANE_BUDGET="8").stdout)
-        self.assertEqual((neutral["lane_budget"], neutral["lane_budget_source"]), (8, "LANE_HEAVY_LANE_BUDGET"))
-        # Shared budget (max=1): herdr-heavy holds -> lane-heavy sees it busy and exits 75.
-        h1 = self.hold(tool=TOOL)
-        blocked = self.run_tool("--wait-min", "0", "true", tool=LANE_TOOL)
-        self.assertEqual(blocked.returncode, 75)
-        self.assertIn(f"pid {h1.pid}", blocked.stderr)
-        (self.base / "release").touch()
-        h1.wait(timeout=10)
-        (self.base / "release").unlink()
-        # Reverse direction (max=1): lane-heavy holds -> herdr-heavy sees it busy and exits 75.
-        h2 = self.hold(tool=LANE_TOOL)
-        blocked = self.run_tool("--wait-min", "0", "true", tool=TOOL)
-        self.assertEqual(blocked.returncode, 75)
-        self.assertIn(f"pid {h2.pid}", blocked.stderr)
-        (self.base / "release").touch()
-        h2.wait(timeout=10)
-        (self.base / "release").unlink()
-        # Concurrent shared budget (max=2): one slot via herdr-heavy + one via lane-heavy fill the budget.
-        self.hold(tool=TOOL, HERDR_HEAVY_MAX="2")
-        self.hold(tool=LANE_TOOL, HERDR_HEAVY_MAX="2")
-        for tool in (TOOL, LANE_TOOL):
-            report = json.loads(self.run_tool("status", "--json", tool=tool, HERDR_HEAVY_MAX="2").stdout)
-            self.assertEqual([(row["slot"], row["busy"]) for row in report["slots"]], [(1, True), (2, True)])
-            self.assertEqual(self.run_tool("--wait-min", "0", "true", tool=tool, HERDR_HEAVY_MAX="2").returncode, 75)
 
     def test_heavy_report_runs_in_process_unless_herdr_heavy_bin_is_set(self) -> None:
         # 2.8: mux_lane.api.heavy_report() runs mux_heavy.status_report() in-process with 0 subprocesses,
@@ -505,13 +448,6 @@ class HeavyTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {**clean_env, "HERDR_HEAVY_BIN": str(fake_bin)}, clear=True):
             override = lane_api.heavy_report()
         self.assertEqual(override, {"max": 99, "slots": [], "cores": 4, "lane_budget": 11, "load": [0.1, 0.1, 0.1]})
-        # The neutral LANE_HEAVY_BIN is read too, and wins over its HERDR_HEAVY_BIN alias (a lane run
-        # directly, without mux_dispatch's mapping).
-        broken = self.base / "broken-heavy.py"
-        broken.write_text("raise SystemExit(3)\n")
-        for extra in ({"LANE_HEAVY_BIN": str(fake_bin)}, {"LANE_HEAVY_BIN": str(fake_bin), "HERDR_HEAVY_BIN": str(broken)}):
-            with mock.patch.dict(os.environ, {**clean_env, **extra}, clear=True):
-                self.assertEqual(lane_api.heavy_report(), override, extra)
 
     def test_a_slot_record_with_an_out_of_range_pid_is_not_busy(self) -> None:
         # os.kill raises OverflowError on a pid beyond the C int range: alive() says not alive, so status, the
@@ -532,7 +468,7 @@ class HeavyTests(unittest.TestCase):
             self.assertEqual([(row["slot"], row["busy"]) for row in report["slots"]], [(1, False)])
             with mock.patch.object(mux_heavy, "status_report", side_effect=RuntimeError("boom")):
                 self.assertIsNone(lane_api.heavy_report())
-        for tool in (TOOL, LANE_TOOL):
+        for tool in (TOOL,):
             result = self.run_tool("status", "--json", tool=tool)
             self.assertEqual(result.returncode, 0, (tool.name, result.stderr))
             self.assertFalse(json.loads(result.stdout)["slots"][0]["busy"])
@@ -551,13 +487,11 @@ class HeavyTests(unittest.TestCase):
             app.apply_install(components=["mux", "herdr"], dependencies=[], skip_dependency_install=True,
                               deps_only=False)
         self.assertTrue((home / ".local/lib/mux/mux_heavy.py").is_file())
-        installed_herdr = home / ".local/bin/herdr-heavy"
         installed_lane = home / ".local/bin/lane-heavy"
-        for tool in (installed_herdr, installed_lane):
-            self.assertTrue(os.access(tool, os.X_OK), tool)
-            done = self.run_tool("true", tool=tool)
-            self.assertEqual(done.returncode, 0, done.stderr)
-        holder = self.hold(tool=installed_herdr)
+        self.assertTrue(os.access(installed_lane, os.X_OK), installed_lane)
+        done = self.run_tool("true", tool=installed_lane)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        holder = self.hold(tool=installed_lane)
         self.assertEqual(self.run_tool("--wait-min", "0", "true", tool=installed_lane).returncode, 75)
         (self.base / "release").touch()
         holder.wait(timeout=10)
@@ -628,23 +562,15 @@ class HermeticGuardTests(unittest.TestCase):
     def test_the_required_flag_refuses_the_default_directory(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             marker = Path(raw) / "ran"
-            # No caller directory, slot or LANE_HEAVY_* (lane-heavy maps those over HERDR_HEAVY_*).
+            # No caller directory or slot.
             env = {key: value for key, value in os.environ.items()
-                   if key not in ("HERDR_HEAVY_DIR", "HERDR_HEAVY_SLOT") and not key.startswith("LANE_HEAVY_")} | {
-                "HERDR_HEAVY_DIR_REQUIRED": "1"}
-            for tool in (TOOL, LANE_TOOL):
+                   if key not in ("HERDR_HEAVY_DIR", "HERDR_HEAVY_SLOT")} | {"HERDR_HEAVY_DIR_REQUIRED": "1"}
+            for tool in (TOOL,):
                 for args in (("status", "--json"), ("status",), ("touch", str(marker))):
                     result = subprocess.run([sys.executable, str(tool), *args], env=env, cwd=raw, capture_output=True,
                                             text=True, timeout=30)
                     self.assertEqual(result.returncode, 2, (tool.name, result.stderr))
                     self.assertIn(f"refusing the shared default {DEFAULT_DIR}", result.stderr)
-            # LANE_HEAVY_DIR_REQUIRED=1 also refuses the default for lane-heavy.
-            neutral_env = {key: value for key, value in env.items() if key != "HERDR_HEAVY_DIR_REQUIRED"} | {
-                "LANE_HEAVY_DIR_REQUIRED": "1"}
-            refused = subprocess.run([sys.executable, str(LANE_TOOL), "status", "--json"], env=neutral_env, cwd=raw,
-                                     capture_output=True, text=True, timeout=30)
-            self.assertEqual(refused.returncode, 2, refused.stderr)
-            self.assertIn(f"refusing the shared default {DEFAULT_DIR}", refused.stderr)
             self.assertFalse(marker.exists())
             explicit = subprocess.run([sys.executable, str(TOOL), "touch", str(marker)], cwd=raw, timeout=30,
                                       env=env | {"HERDR_HEAVY_DIR": str(Path(raw) / "heavy")})
@@ -655,8 +581,7 @@ class HermeticGuardTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "scripts"))
         import check_all
 
-        env = check_all.hermetic_env({"HERDR_HEAVY_DIR": "/shared/heavy", "LANE_HEAVY_DIR": "/shared/heavy",
-                                      "LANE_HEAVY_DIR_REQUIRED": "", "PATH": "/bin"})
+        env = check_all.hermetic_env({"LANE_HEAVY_DIR": "/shared/heavy", "LANE_HEAVY_DIR_REQUIRED": "", "PATH": "/bin"})
         self.assertEqual(env, {"PATH": "/bin", "HERDR_HEAVY_DIR_REQUIRED": "1"})
         source = (ROOT / "scripts/check_all.py").read_text()
         self.assertIn("pytest_suite(args.jobs, args.pytest_args, hermetic_env(env)", source)

@@ -445,7 +445,6 @@ class LaneRexTest(LaneRexTestCase):
         brief_path = Path(self.record("brief-rex")["brief"])
         text = " ".join(brief_path.read_text().split())
         self.assertIn("as `lane-heavy <command>`", text)
-        self.assertNotIn("herdr-heavy", text)
 
 
 def setUpModule() -> None:

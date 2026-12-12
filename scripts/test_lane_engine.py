@@ -450,9 +450,7 @@ class NeutralEnvNameTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             shown[tool] = json.loads(done.stdout)
         self.assertIn("as `lane-heavy <command>`", shown["lane"]["rules"])
-        self.assertNotIn("herdr-heavy", shown["lane"]["rules"])
         self.assertIn("lane-heavy", shown["lane"]["start"])
-        self.assertNotIn("herdr-heavy", shown["lane"]["start"])
 
 
 

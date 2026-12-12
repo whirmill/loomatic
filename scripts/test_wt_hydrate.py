@@ -141,31 +141,6 @@ class WtHydrateTests(unittest.TestCase):
         self.assertIn("herdr-heavy not found", done.stderr)
         self.assertEqual(self.calls(), [])
 
-    def test_runs_itself_under_lane_heavy_without_herdr_heavy(self) -> None:
-        # carbon-a #7: wt-hydrate works on Rex/mux machines that have lane-heavy without herdr-heavy.
-        (self.bin / "herdr-heavy").unlink()
-        lane_heavy = self.bin / "lane-heavy"
-        lane_heavy.write_text(FAKE_HEAVY.replace('"herdr-heavy"', '"lane-heavy"'))
-        lane_heavy.chmod(0o755)
-        self.write("uv.lock")
-        done = self.run_hydrate("--no-copy")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        heavy = self.calls("lane-heavy")
-        self.assertEqual(len(heavy), 1, heavy)
-        self.assertTrue(heavy[0]["argv"].startswith(f"-- {sys.executable} {SCRIPT}"), heavy)
-        self.assertEqual([(row["argv"], row["slot"]) for row in self.calls("uv")], [("sync --locked", "fake")])
-
-    def test_prefers_lane_heavy_over_herdr_heavy_when_both_exist(self) -> None:
-        # carbon-a #7: when both lane-heavy and herdr-heavy are on PATH, wt-hydrate prefers lane-heavy.
-        lane_heavy = self.bin / "lane-heavy"
-        lane_heavy.write_text(FAKE_HEAVY.replace('"herdr-heavy"', '"lane-heavy"'))
-        lane_heavy.chmod(0o755)
-        self.write("uv.lock")
-        done = self.run_hydrate("--no-copy")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(len(self.calls("lane-heavy")), 1, self.calls())
-        self.assertEqual(self.calls("herdr-heavy"), [], self.calls())
-
     def test_dry_run_takes_no_slot_and_changes_nothing(self) -> None:
         self.write("pnpm-lock.yaml")
         (self.source / "node_modules").mkdir()

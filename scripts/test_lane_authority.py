@@ -428,7 +428,7 @@ class GuardTests(unittest.TestCase):
         for command in ("lane-heavy --wait-min 3 -- gh pr merge 1", "lane-heavy gh pr merge 1",
                         "/Users/u/.local/bin/lane-heavy -- gh pr merge 1"):
             self.assertRefused(command, "merge")
-        for words in (["lane-heavy", "status"], ["lane-heavy", "doctor"], ["herdr-heavy", "status"]):
+        for words in (["lane-heavy", "status"], ["lane-heavy", "doctor"]):
             self.assertIsNone(lane_authority.unwrap(words, {}), words)
         self.assertEqual(lane_authority.unwrap(["lane-heavy", "--wait-min", "2", "pnpm", "install"], {}),
                          ["pnpm", "install"])

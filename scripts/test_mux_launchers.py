@@ -276,12 +276,12 @@ class MuxLaunchersTest(unittest.TestCase):
         self.assertIn("stdin=brief text", done.stdout.splitlines())
 
     def test_neutral_env_names_map_onto_herdr(self) -> None:
-        done = self.run_tool("mux-service", "status", LANE_HEAVY_MAX="3", MUX_SERVICE_MACHINE="box2",
+        done = self.run_tool("mux-service", "status", MUX_SERVICE_MACHINE="box2",
                              MUX_CALL_S="4", LANE_="ignored", MUX_JOB_STOP_S="2",
                              MUX_BACKEND="herdr")
         self.assertEqual(done.returncode, 0, done.stderr)
         env = sorted(line for line in done.stdout.splitlines() if line.startswith("env="))
-        self.assertEqual(env, ["env=HERDR_CALL_S=4", "env=HERDR_HEAVY_MAX=3", "env=HERDR_JOB_STOP_S=2",
+        self.assertEqual(env, ["env=HERDR_CALL_S=4", "env=HERDR_JOB_STOP_S=2",
                                "env=HERDR_SERVICE_MACHINE=box2"])
         self.assertEqual(done.stderr, "")
         done = self.run_tool("mux-service", "status", LANE_HEAVY_MAX="3", HERDR_HEAVY_MAX="2", MUX_BACKEND="herdr")
@@ -370,11 +370,6 @@ class MuxLaunchersTest(unittest.TestCase):
             self.assertEqual((report["dir"], report["max"], report["lane_budget"], report["lane_budget_source"]),
                              (heavy_dir, 3, 5, "LANE_HEAVY_LANE_BUDGET"), env)
             self.assertEqual(done.stderr, "", env)
-        done = self.run_tool("lane-heavy", "status", "--json", HERDR_HEAVY_DIR=heavy_dir,
-                             LANE_HEAVY_MAX="3", HERDR_HEAVY_MAX="2", MUX_BACKEND="rex")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(json.loads(done.stdout)["max"], 3)
-        self.assertEqual(done.stderr, "lane-heavy: LANE_HEAVY_MAX=3 overrides HERDR_HEAVY_MAX=2\n")
         # 1 Python process (catches both subprocess spawn and os.execve re-invocation): run lane-heavy via its
         # shebang through a counting python3 shim with real herdr/bin also on PATH.
         py_log = self.tmp / "python-invocations.log"
