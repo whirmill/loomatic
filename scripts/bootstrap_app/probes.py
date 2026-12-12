@@ -129,6 +129,10 @@ class ProbesMixin:
                 break
         if not present:
             present = any(expand_user_path(path_str, self.home).exists() for path_str in config.get("detect_paths", []))
+            if present and any(installer.get("method") == "nvm-install-script"
+                               for installer in config.get("installers", {}).values()):
+                # ~/.nvm/nvm.sh alone is not enough: an older, unreadable or broken nvm gets the pinned installer.
+                present = self.nvm_meets_pin(config)
         self._dependency_probe_cache[name] = present
         return present
 

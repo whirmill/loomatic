@@ -1601,14 +1601,14 @@ group = "runtime"
 description = "Node Version Manager installed with the official upstream install script on macOS and Linux."
 detect_paths = ["~/.nvm/nvm.sh"]
 requires = ["curl"]
-consequences = ["Runs the official nvm install.sh pinned to a known stable tag on both macOS and Linux.", "Sets PROFILE=/dev/null so the installer does not mutate shell startup files behind the repo's back.", "Installs into ~/.nvm, where the managed zsh environment already exports NVM_DIR and interactive zsh loads zsh-nvm."]
+consequences = ["Runs the official nvm install.sh pinned to a known stable tag on both macOS and Linux.", "Counts as present only when ~/.nvm/nvm.sh reports the pinned version or newer (a bounded nvm --version probe); an older, unreadable or broken nvm is upgraded in place by the pinned install.sh, and --dry-run installs nothing.", "nvm 0.42.0 refuses a Node download whose checksum it cannot verify (sha256sum, shasum or openssl must exist); macOS and Linux ship one, so nvm install of Pi's pinned Node is unaffected.", "Sets PROFILE=/dev/null so the installer does not mutate shell startup files behind the repo's back.", "Installs into ~/.nvm, where the managed zsh environment already exports NVM_DIR and interactive zsh loads zsh-nvm."]
 
 [dependencies.nvm.installers.default]
 method = "nvm-install-script"
-version = "v0.41.0"
-revision = "4e8758a801eea9479b32a904f31093e410ddaba4"
-url = "https://raw.githubusercontent.com/nvm-sh/nvm/4e8758a801eea9479b32a904f31093e410ddaba4/install.sh"
-sha256 = "045932fe05f0d4247c946f2ec0ec4026dbfd8ce88a5f67ea28d8ea833227f48b"
+version = "v0.42.0"
+revision = "2c3c81460220c3164d991cfcd68f130dc85e25e2"
+url = "https://raw.githubusercontent.com/nvm-sh/nvm/2c3c81460220c3164d991cfcd68f130dc85e25e2/install.sh"
+sha256 = "0c41bdc6d7fb9aa87d07a6e2dbac8584bc0ef76d59a2bfab625a83fe36917b80"
 
 [dependencies.antigen]
 group = "shell"
