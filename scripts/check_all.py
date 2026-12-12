@@ -28,9 +28,18 @@ skipped (Rex too where its rex shim finds no Rex.app), and the final runtime lin
 gate: run `python3 scripts/check_machines.py` for it (warnings only).
 
 With --changed [REF] --runtime-only (a pull request's local gate) only the runtime checks run: CI
-(.github/workflows/ci.yml, `check_all.py` on macOS and Ubuntu) runs the pytest suite and is its gate on the pull
-request's head commit. It is refused without --changed and with --jobs, --machine-jobs, --machine or pytest
-arguments. It ends with `[check_all] RUNTIME-ONLY passed|FAILED ...`.
+(.github/workflows/ci.yml, its pr-gate job: `check_all.py --impacted` on Ubuntu) runs the pytest suite and is its
+gate on the pull request's head commit. It is refused without --changed and with --jobs, --machine-jobs, --machine,
+--impacted or pytest arguments. It ends with `[check_all] RUNTIME-ONLY passed|FAILED ...`.
+
+With --impacted [REF] (default origin/main, uncommitted work included; CI's pr-gate) the suite is only the test files
+the paths changed since REF select through the declared map scripts/impacted_tests.toml, plus its always-on fast core;
+pytest arguments after `--` follow them. It fails closed: a path the map does not cover, an infrastructure path (the
+map's `full` list and the map itself) or a diff that cannot be read runs the full suite. It prints every changed path
+with its reason and what it selected (`[check_all] IMPACTED ...` lines).
+
+With workers, pytest-xdist distributes the tests with --dist=worksteal (an idle worker takes queued tests from a busy
+one).
 
 With --machine LABEL (repeatable; `all` for every enabled saved machine: Rex hosts with an ssh:// endpoint and
 Herdr machines, this machine's backend first, one per SSH target) it also runs this gate on that machine over SSH: a snapshot of this worktree
@@ -42,6 +51,7 @@ arguments. Its result is a warning, never a failure: Linux parity is fixed when 
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib.util
 import io
 import json
@@ -231,7 +241,8 @@ def pytest_suite(jobs: str, extra: list[str], env: dict[str, str], retries: Retr
         print(f"[check_all] {early} stops the run early: a failure is not retried", flush=True)
     with tempfile.TemporaryDirectory(prefix="loomatic-check-all-cache-") as raw:
         base = [*pytest_command(), "-o", f"cache_dir={raw}"]
-        command = [*base, *([] if jobs == "1" else ["-n", jobs]), *extra]
+        # worksteal: an idle worker takes queued tests from a busy one (the suite's durations are uneven)
+        command = [*base, *([] if jobs == "1" else ["-n", jobs, "--dist=worksteal"]), *extra]
         print(f"[check_all] Running: {' '.join(command)}", flush=True)
         code = subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
         failed = failed_tests(Path(raw))
@@ -317,6 +328,182 @@ def selected(paths: set[str], manifest_diff: str) -> list[str]:
              for name, (_, dependency) in RUNTIME.items()}
     return [name for name, (prefixes, _) in RUNTIME.items()
             if any(named[name].search(line) for line in lines) or any(path.startswith(prefixes) for path in paths)]
+
+
+IMPACTED = "[check_all] IMPACTED "
+# The path -> tests map of --impacted; a change to it (like to this gate) runs the full suite whatever it says.
+IMPACTED_MAP = "scripts/impacted_tests.toml"
+
+
+@dataclass
+class Impact:
+    """What --impacted runs: `tests` (repository-relative test files) or, when `full` names why, the whole suite;
+    `reasons` holds one line per changed path."""
+    tests: list[str] = field(default_factory=list)
+    full: str = ""
+    reasons: list[str] = field(default_factory=list)
+
+
+def python_imports(path: Path) -> set[str]:
+    """The top-level module names a Python file imports (anywhere in it; relative imports excluded)."""
+    try:
+        tree = ast.parse(path.read_bytes(), str(path))
+    except (OSError, SyntaxError, ValueError):
+        return set()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            names.add(node.module.split(".")[0])
+    return names
+
+
+class ImpactMap:
+    """The declared map (IMPACTED_MAP) over this checkout's files: the module index of its [modules] roots and the
+    tests' sources, read once."""
+
+    def __init__(self, root: Path) -> None:
+        import tomllib
+
+        self.root = root
+        data = tomllib.loads((root / IMPACTED_MAP).read_text())
+        self.full: tuple[str, ...] = (*data.get("full", []), IMPACTED_MAP)
+        self.fast_core: list[str] = list(data.get("fast_core", []))
+        self.paths: dict[str, list[str]] = dict(data.get("paths", {}))
+        self.roots: list[str] = list(data.get("modules", {}).get("roots", []))
+        scripts = root / "scripts"
+        self.tests = sorted(f"scripts/{path.name}" for path in scripts.glob("test_*.py"))
+        self.sources = {test: (root / test).read_text(errors="replace") for test in self.tests}
+        self.node_sources = [path.read_text(errors="replace") for path in sorted(scripts.glob("test_*.mjs"))]
+        # module name -> its files, and file -> the module names it imports, over every [modules] root
+        self.modules: dict[str, set[str]] = {}
+        self.imports: dict[str, set[str]] = {}
+        for base in self.roots:
+            directory = root / base
+            if not directory.is_dir():
+                continue
+            for path in directory.rglob("*.py"):
+                if "__pycache__" in path.parts:
+                    continue
+                relative = path.relative_to(root).as_posix()
+                inner = path.relative_to(directory).parts
+                self.modules.setdefault(inner[0].removesuffix(".py"), set()).add(relative)
+                self.imports[relative] = python_imports(path)
+
+    def module_of(self, path: str) -> str | None:
+        """The importable top-level name of a .py path under a [modules] root, or None."""
+        if not path.endswith(".py"):
+            return None
+        for base in self.roots:
+            if path.startswith(base + "/"):
+                return path.removeprefix(base + "/").split("/")[0].removesuffix(".py")
+        return None
+
+    # How many import hops a test may be from a changed module: the tests importing it, and those importing a module
+    # that imports it. Deeper chains run through the entry points (bootstrap.py imports nearly every module), which
+    # would select most of the suite for any change; the main-gate's full suite covers them.
+    IMPORT_DEPTH = 2
+
+    def importers(self, module: str) -> set[str]:
+        """The test files that import `module`, directly or through one other indexed module (IMPORT_DEPTH)."""
+        seen, layer, tests = {module}, {module}, set()
+        for _ in range(self.IMPORT_DEPTH):
+            following: set[str] = set()
+            for file, names in self.imports.items():
+                if not names & layer:
+                    continue
+                if file in self.sources:
+                    tests.add(file)
+                elif (user := self.module_of(file)) and user not in seen:
+                    seen.add(user)
+                    following.add(user)
+            layer = following
+        return tests
+
+    def referencing(self, pattern: str) -> set[str]:
+        """The test files whose source matches `pattern`; the Node tests' through scripts/test_script_checks.py."""
+        found = {test for test, text in self.sources.items() if re.search(pattern, text)}
+        if any(re.search(pattern, text) for text in self.node_sources):
+            found.add("scripts/test_script_checks.py")
+        return found
+
+    def globbed(self, patterns: list[str]) -> set[str]:
+        return {path.relative_to(self.root).as_posix() for pattern in patterns for path in self.root.glob(pattern)
+                if path.is_file()}
+
+    def select(self, path: str) -> tuple[set[str] | None, str]:
+        """The tests a changed path selects and why; None when it needs the full suite."""
+        if any(path == prefix or (prefix.endswith("/") and path.startswith(prefix)) for prefix in self.full):
+            return None, "infrastructure: full suite"
+        tests: set[str] = set()
+        why: list[str] = []
+        covered = False
+        if path.startswith("scripts/test_") and path.endswith(".py"):
+            tests.add(path)
+            covered = True
+            why.append("a test file")
+        prefixes = [prefix for prefix in self.paths if path.startswith(prefix)]
+        for prefix in prefixes:
+            tests |= self.globbed(self.paths[prefix])
+        if prefixes:
+            covered = True
+            why.append("map " + ", ".join(prefixes))
+        if (module := self.module_of(path)) and (users := self.importers(module)):
+            tests |= users
+            why.append(f"imports of {module}")
+            covered = covered or path.startswith("scripts/")
+        top, _, rest = path.partition("/")
+        if path.startswith("scripts/") and "/" not in rest:
+            name = re.escape(rest)
+            if found := self.referencing(rf"(?<![\w.-]){name}(?![\w-])"):
+                tests |= found
+                covered = True
+                why.append(f"tests naming {rest}")
+        elif rest and top != "scripts":
+            name = re.escape(top)
+            if found := self.referencing(rf"[\"'/ ]{name}/|[\"']{name}[\"']"):
+                tests |= found
+                why.append(f"tests naming {top}/")
+        if not covered:
+            return None, f"not covered by {IMPACTED_MAP}: full suite"
+        return tests, "; ".join(why) or "fast core"
+
+
+def impacted(root: Path, ref: str) -> Impact:
+    """The tests the paths changed since REF select (impacted_tests.toml); fail closed to the full suite."""
+    try:
+        paths, _ = changed_paths(root, ref)
+    except (subprocess.CalledProcessError, OSError) as error:
+        return Impact(full=f"the changes since {ref} could not be read ({error}): full suite")
+    mapping = ImpactMap(root)
+    result = Impact()
+    selected_tests: set[str] = set(mapping.fast_core)
+    for path in sorted(paths):
+        tests, why = mapping.select(path)
+        if tests is None:
+            result.reasons.append(f"{path}: {why}")
+            result.full = result.full or f"{path} ({why})"
+            continue
+        selected_tests |= tests
+        result.reasons.append(f"{path}: {why} -> {len(tests)} test file(s)")
+    # A deleted test file selects nothing to run.
+    result.tests = sorted(test for test in selected_tests if (root / test).is_file())
+    return result
+
+
+def impacted_arguments(root: Path, ref: str) -> list[str]:
+    """The pytest arguments of --impacted REF (its test files; none for the full suite), after printing why."""
+    impact = impacted(root, ref)
+    print(f"{IMPACTED}paths changed since {ref}: {len(impact.reasons)}", flush=True)
+    for line in impact.reasons:
+        print(f"{IMPACTED}  {line}", flush=True)
+    if impact.full:
+        print(f"{IMPACTED}selected the full suite: {impact.full}", flush=True)
+        return []
+    print(f"{IMPACTED}selected {len(impact.tests)} test file(s) (the fast core included): "
+          f"{' '.join(impact.tests)}", flush=True)
+    return impact.tests
 
 
 def runtime_checks(root: Path, ref: str, env: dict[str, str],
@@ -539,7 +726,8 @@ def runtime_only_refusal(args: argparse.Namespace) -> str | None:
     if not args.changed:
         return "--runtime-only needs --changed [REF]: it runs only the runtime checks the changes since REF need"
     given = {"--jobs": args.jobs is not None, "--machine-jobs": args.machine_jobs is not None,
-             "--machine": bool(args.machine), "pytest arguments": bool(args.pytest_args)}
+             "--machine": bool(args.machine), "--impacted": args.impacted is not None,
+             "pytest arguments": bool(args.pytest_args)}
     clashes = [flag for flag, present in given.items() if present]
     if clashes:
         return (f"--runtime-only runs no pytest suite, so it refuses {', '.join(clashes)} (CI runs the suite; the "
@@ -573,6 +761,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--runtime-only", action="store_true",
                         help="with --changed: only the runtime checks, no pytest suite; for a pull request, whose "
                              "suite CI gates")
+    parser.add_argument("--impacted", nargs="?", const="origin/main", metavar="REF",
+                        help="run only the test files the changes since REF select (default origin/main; "
+                             "scripts/impacted_tests.toml), the full suite when one is not covered")
     parser.add_argument("--machine", action="append", default=[], metavar="LABEL",
                         help="also run this gate on a saved machine (Rex host or Herdr machine) over SSH, as a "
                              "warning (repeatable; `all` for every enabled one)")
@@ -595,6 +786,8 @@ def main(argv: list[str] | None = None) -> int:
     # One run id for every test of this gate: the orphan check counts that prefix's processes only.
     env.setdefault("FAKE_REX_RUN", f"{os.getpid()}{secrets.token_hex(3)}")
     closing = runtime_only_summary(None) if args.runtime_only else None
+    if args.impacted is not None:
+        args.pytest_args = [*impacted_arguments(ROOT, args.impacted), *args.pytest_args]
     try:
         if args.runtime_only:
             try:
