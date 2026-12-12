@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .core import CONFIG, DEFAULT_STATUS, METHODS, Repo, Stop, git, run
+from .testing import parse_policy
 
 
 def parse_config(text: str, where: str) -> dict[str, Any]:
@@ -85,9 +86,10 @@ def make_repo(data: dict[str, Any], slug: str | None, top: Path, base_ref: str, 
     merge_author = data.get("merge_author")
     if merge_author not in (None, "git"):
         raise Stop(f"{CONFIG}: merge_author must be \"git\" (got {merge_author!r})")
+    tests = parse_policy(data.get("tests"))
     return Repo(slug, remote, top, merge_method, project, status,
                 bool(data.get("merge_queue", False)), required, post_merge, base_ref, source,
-                merge_author=merge_author)
+                merge_author=merge_author, tests=tests)
 
 
 def load_repo(slug: str | None) -> Repo:

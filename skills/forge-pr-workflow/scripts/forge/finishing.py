@@ -10,6 +10,7 @@ from .issues import close_issues
 from .machines import fast_forward_machines, post_merge_here
 from .policy import announce, head_config
 from .pulls import checks_verdict, merge, view_pr
+from .testing import check_test_authoring
 
 
 def fast_forward(repo: Repo, default: str, path: Path, merged_sha: str) -> str:
@@ -100,6 +101,10 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
             raise Stop(f"review decision is {pr['reviewDecision']}")
         if pr["mergeable"] == "CONFLICTING":
             raise Stop("the PR conflicts with its base")
+        # [tests] of the policy in force (--config-from-head: the head's); an already merged PR resumes without it
+        tests = check_test_authoring(repo, pr)
+        if tests:
+            lines.append(tests)
         if pr["isDraft"]:
             run("gh", "pr", "ready", str(args.pr), "-R", repo.slug)
             lines.append("Ready    marked ready for review")
