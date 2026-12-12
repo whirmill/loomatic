@@ -458,6 +458,7 @@ Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose
 packages run each launcher job with `mux-job`, from the default `mux` component: [GPU kit jobs](pi-harness.md#gpu-kit-jobs)),
 `kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS, herdr-core on Linux](herdr.md#herdr-app-and-herdr-core)),
 `discord` ([Discord bot CLI](discord.md)),
+`browser-debug` ([Playwright CLI](browser-tools-and-process-lifecycle.md)), `semgrep` (Semgrep with local rules),
 `posting` ([API client](posting.md)),
 and `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)).
 `install --changed-since installed` keeps an opt-in component current only where
@@ -467,15 +468,38 @@ install only (the manifest check enforces it), never a config path the tool or
 another installer can create on its own (a tool may write a default config on
 first launch). A component installed before this rule and missing from the install
 record is no longer found: install it once with `--components <name>`.
+A component that now carries what used to be a plain dependency names it in
+`adopts_dependencies` (`browser-debug` adopts `playwright-cli`, `semgrep` adopts
+`semgrep`): a home whose install record lists every one of them has the
+component, so `--changed-since installed` keeps it (and its skill) without a new
+install; the manifest check allows only the opt-in component's own dependencies
+there.
+
+Tool instructions come with their tool. An opt-in component may carry a whole
+shared skill (`[optional.<skill>] component = "<name>"` in
+`skills/selection.toml`): `discord`, `browser-debug` (component
+`browser-debug`), `semgrep` (component `semgrep`) and `api-probes` (component
+`posting`). Every harness sync (Claude, Codex, Pi, Antigravity) installs the
+skill where the component is installed (selected in the run, its marker, its
+record entry or an adopted dependency) and retires it elsewhere: an exact copy
+goes to the bootstrap backup, an edited copy stays and is reported. Selecting
+such a component alone (`--components browser-debug`) also syncs the installed
+harnesses in the same run, so the skill arrives at once. A dependencies-kind
+component (`browser-debug`, `semgrep`, `lazydocker`, `kubernetes-azure`) is only
+its dependencies: with `--skip-dependency-install` it is neither marked,
+recorded nor enabled. No contract and no always-installed skill says "if
+installed"; the contracts keep only tool-neutral rules (static analyzers with
+local rules only).
 To have opt-in items on every machine of yours without typing them, list them
 in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
-Default dependencies (`full` alias): the `base` toolchain (`git zsh curl
+Default dependencies: the `base` toolchain (`git zsh curl
 neovim tree-sitter c-compiler make unzip tar ripgrep fd bat fzf jq timeout watch
 direnv nvm gh lazygit btop tree pv herdr`), the default language servers (`lsp` alias,
-[Language servers](#language-servers)), `gitleaks`, `yamllint`, `playwright-cli`, the `agent-shell` tools
+[Language servers](#language-servers)), `gitleaks`, `yamllint`, the `agent-shell` tools
 (`uv yq shellcheck shfmt actionlint ast-grep glab`) and `ruff`; Linux adds `rex`, the pinned Rex server and CLI
-binary, so a Linux machine can be a Rex host. Loomatic is a general development environment, so these serve
+binary, so a Linux machine can be a Rex host. The `full` alias is these plus `playwright-cli`, which otherwise
+comes with the opt-in `browser-debug` component. Loomatic is a general development environment, so these serve
 every project on the machine, not only this repository; stack-specific tools are opt-in
 ([Opt-in tools](#opt-in-tools)).
 Harness components also pull their own CLIs (`claude-code`, `codex-cli`,

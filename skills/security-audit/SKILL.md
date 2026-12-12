@@ -34,6 +34,4 @@ examined, hardening separate from vulnerabilities, and coverage unknowns. JSON
 (`findings`, `rejected`, `hardening`, `unknowns`) only when the assignment requests
 it. Never present the report as proof of absence of vulnerabilities.
 
-Semgrep is optional evidence: ask the parent for a scoped local scan only when
-relevant project rules exist (`--json --metrics off --disable-version-check`, no
-registry rules or uploads). Validate each result against source.
+Validate each scanner result against source before reporting it.

@@ -373,6 +373,11 @@ def main(argv: list[str] | None = None) -> int:
             # Their files render from an overlay file this run changes (the profile, the Codex config.local.toml).
             app.runner.log(f"Overlay changes files they render from: also syncing {', '.join(dependents)}")
             components = [*components, *dependents]
+        dependents = app.skill_dependents(components, args.skip_dependency_install)
+        if dependents:
+            # A component this run installs carries a shared skill (skills/selection.toml) they do not have yet.
+            app.runner.log(f"A selected component carries an optional skill: also syncing {', '.join(dependents)}")
+            components = [*components, *dependents]
 
     # The recorded commit moves when every installed component is brought to HEAD: a --changed-since
     # run, or a selection covering the defaults (opt-in components installed earlier are re-synced only

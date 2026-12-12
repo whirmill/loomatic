@@ -67,8 +67,10 @@ class PiBootstrapTests(unittest.TestCase):
 
     def test_whitelist_and_pins(self) -> None:
         selection = skill_selection.load(REPO)
-        self.assertEqual(set(selection.skills), {"implementation", "exploration", "review", "security-audit", "git-publish-workflow", "forge-pr-workflow", "finish-pr", "modern-python", "database-workflow", "frontend-design", "browser-debug", "incident-triage"})
-        self.assertEqual(selection.optional, {"discord": ("discord", ("SKILL.md",))})
+        self.assertEqual(set(selection.skills), {"implementation", "exploration", "review", "security-audit", "git-publish-workflow", "forge-pr-workflow", "finish-pr", "modern-python", "database-workflow", "frontend-design", "incident-triage"})
+        self.assertEqual({name: component for name, (component, _) in selection.optional.items()},
+                         {"discord": "discord", "browser-debug": "browser-debug", "semgrep": "semgrep",
+                          "api-probes": "posting"})
         # The default is the Google AI Ultra plan's built-in subscription provider (a sign-in, no synced key).
         self.assertEqual(BASELINE["defaultProvider"], "google-ai-ultra")
         self.assertEqual(BASELINE["defaultModel"], "gemini-4-neon")

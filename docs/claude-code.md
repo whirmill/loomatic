@@ -136,8 +136,9 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
 - The common orchestration skill is installed separately into ~/.claude/skills by the
   default orchestration component from one canonical source.
 - The shared method skills of `skills/selection.toml`, read from the
-  harness-neutral `skills/` tree that Pi, Codex and Antigravity also use (`discord`
-  only where the opt-in [Discord CLI](discord.md) component is installed), plus `/finish-pr`,
+  harness-neutral `skills/` tree that Pi, Codex and Antigravity also use (an
+  optional skill only where its opt-in component is installed: `discord`
+  ([Discord CLI](discord.md)), `browser-debug`, `semgrep`, `api-probes` (`posting`)), plus `/finish-pr`,
   which only an explicit invocation runs (`disable-model-invocation`). Resources use an
   exact file whitelist, never installed Pi paths or whole directories. No Pi
   extensions, profiles or tools.

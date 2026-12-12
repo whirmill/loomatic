@@ -5,7 +5,8 @@ Load an applicable skill before use. Shell first, with bounded output (`rg -l`/`
 --filter Q` for uncertain names (never interactive fzf), jq and mikefarah/yq
 for JSON/YAML/TOML, ast-grep for structural search and rewrites. Plain CLIs
 with JSON/noninteractive flags: uv honoring the lockfile, ShellCheck, `shfmt -d`
-and actionlint on changed shell/workflows, Semgrep (if installed, local rules only).
+and actionlint on changed shell/workflows; static analyzers with local rules only,
+never remote rule registries or `--config auto`.
 No extra or updated tools, skills, MCPs, plugins or hooks without an identified
 gap and explicit authorization; service
 tooling stays project-scoped and connectors grant no external write. safe-run

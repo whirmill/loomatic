@@ -206,9 +206,10 @@ class ClaudeBootstrapTests(unittest.TestCase):
             self.assertEqual(claude_config.plan(REPO, home), [])
             for name, body in protected.items():
                 self.assertEqual((home / name).read_bytes(), body)
-            browser = root / "skills/browser-debug/scripts"
-            self.assertEqual((browser / "owned-browser.json").read_bytes(),
-                             (REPO / "skills/browser-debug/scripts/owned-browser.json").read_bytes())
+            # browser-debug is optional (its component is not installed here): only the local file stays.
+            self.assertFalse((root / "skills/browser-debug/SKILL.md").exists())
+            checks = root / "skills/implementation/scripts/focused_checks.py"
+            self.assertEqual(checks.read_bytes(), (REPO / "skills/implementation/scripts/focused_checks.py").read_bytes())
             forge = root / "skills/forge-pr-workflow/scripts/forge_task.py"
             self.assertEqual(forge.read_bytes(), (REPO / "skills/forge-pr-workflow/scripts/forge_task.py").read_bytes())
             self.assertEqual(forge.stat().st_mode & 0o777, 0o755)

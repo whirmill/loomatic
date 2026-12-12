@@ -211,7 +211,7 @@ Local packages load from ~/.pi/agent/packages; no private registry is needed. A 
 with a `package-lock.json` gets its dependencies from npm through that lockfile (pi-render).
 Local packages share one npm scope, are marked `private` in `package.json` and are never published.
 skills/selection.toml selects the method skills every harness installs from the shared skills/ tree, as exact
-files (discord only where its component is installed; provenance in pi/PROVENANCE.md). Root sessions load native instructions/
+files (discord, browser-debug, semgrep and api-probes only where their component is installed; provenance in pi/PROVENANCE.md). Root sessions load native instructions/
 extensions and explicit skills, not a typed profile or inherited conversation.
 Railway stays project-scoped; service resources live in pi/project-resources.
 

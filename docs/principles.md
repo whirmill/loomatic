@@ -59,9 +59,15 @@ files (`rg -l`), count (`rg -c`), stop after a few matches (`-m N`), cut with `|
 porcelain flags. The contract names the tools: `rg` and `fd` to search, `fd | fzf --filter Q` when the exact
 name is unknown (never interactive `fzf`, which would wait for a keypress no one sends), `jq` and `yq` for
 JSON, YAML and TOML, `ast-grep` for structural search and rewrites, `uv` honoring the lockfile, and
-ShellCheck, `shfmt -d` and actionlint on changed shell scripts and workflows. Semgrep runs only with local
-rules; it is an optional dependency, not part of the toolbelt below. Example: to find where a setting is
-read, `rg -l 'routing.toml' mux/` prints a few file names instead of hundreds of matching lines.
+ShellCheck, `shfmt -d` and actionlint on changed shell scripts and workflows. Any static analyzer runs only
+with local rules, never a remote rule registry or `--config auto`: the rule is tool-neutral, so it holds
+wherever an analyzer comes from. Example: to find where a setting is read, `rg -l 'routing.toml' mux/` prints
+a few file names instead of hundreds of matching lines.
+
+A tool that is not part of the toolbelt below carries its instructions with it: an opt-in component binds a
+whole shared skill (`[optional.<skill>]` in `skills/selection.toml`), installed in every harness only where
+the component is (Semgrep: the `semgrep` component and skill; Playwright CLI: `browser-debug`; Posting:
+`api-probes`). No contract or always-installed skill mentions an optional tool or says "if installed".
 
 Every harness component installs the same toolbelt, in two groups defined in `config/bootstrap.toml`:
 `agent-search` (ripgrep, fd, jq, fzf, gh) and `agent-shell` (uv, yq, shellcheck, shfmt, actionlint, ast-grep,
@@ -85,8 +91,11 @@ work instead of for scrolling.
 
 **Enforced.**
 - `contracts/common/tools.md` (the text). `INVARIANTS` in `scripts/test_root_contracts.py` pins the
-  bounded-output sentence, `fzf --filter` (never interactive), `ast-grep` and `shfmt -d`; the other tool names
-  are contract text only.
+  bounded-output sentence, `fzf --filter` (never interactive), `ast-grep`, `shfmt -d` and the local-rules-only
+  analyzer rule; the other tool names are contract text only.
+- `scripts/skill_selection.py`: an `[optional.<skill>]` skill installs only where its component is installed
+  (`scripts/test_skill_selection.py`); `scripts/test_skill_sizes.py` keeps every harness under its description
+  budget with every optional skill installed.
 - `scripts/bootstrap_app/selection.py` (`component_dependencies`): the claude, codex, pi and antigravity
   components pull both toolbelt groups; `scripts/test_claude_bootstrap.py`,
   `scripts/test_codex_cli_dependency.py`, `scripts/test_antigravity_bootstrap.py` and

@@ -43,5 +43,5 @@ tested and do not install global packages just to audit.
 ## Verification
 
 Check responsive layout, legibility, keyboard/focus behavior, loading/error states
-and the requested interaction in proportion to the change; use browser-debug when
-browser evidence resolves a visual or runtime question. Report what was observed.
+and the requested interaction in proportion to the change. Report what was
+observed.

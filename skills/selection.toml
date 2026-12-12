@@ -20,11 +20,23 @@ modern-python = ["SKILL.md", "references/uv-commands.md", "references/pyproject.
                  "references/migration-checklist.md", "references/ruff-config.md", "references/testing.md", "NOTICE"]
 database-workflow = ["SKILL.md"]
 frontend-design = ["SKILL.md", "LICENSE.txt", "NOTICE", "references/WCAG.md"]
-browser-debug = ["SKILL.md", "scripts/browser_session.py", "scripts/owned-browser.json"]
 
 # A skill that belongs to an opt-in component: installed into every harness only where that component is installed
 # (selected in the bootstrap run, or its ~/.local/state/loomatic/<component>.installed marker or install record
-# entry exists). Elsewhere a harness sync removes an exact managed copy and keeps an edited one.
+# entry exists; the record also shows a component whose adopts_dependencies it lists). Elsewhere a harness sync
+# removes an exact managed copy and keeps an edited one. A tool's instructions live only in its bound skill.
 [optional.discord]
 component = "discord"
+files = ["SKILL.md"]
+
+[optional.browser-debug]
+component = "browser-debug"
+files = ["SKILL.md", "scripts/browser_session.py", "scripts/owned-browser.json"]
+
+[optional.semgrep]
+component = "semgrep"
+files = ["SKILL.md"]
+
+[optional.api-probes]
+component = "posting"
 files = ["SKILL.md"]

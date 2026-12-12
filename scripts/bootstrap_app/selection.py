@@ -12,11 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from bootstrap_backups import run_backup_dir
-from bootstrap_manifest import installed_marker
+from bootstrap_manifest import installed_marker, recorded_components
 from bootstrap_journal import BootstrapError, ConfigurationJournal, Runner
 from bootstrap_platforms import detect_platform
 from bootstrap_sync import atomic_write_bytes
 from codex_source_inventory import CodexSourceInventory
+import render_contracts
 import retired_paths
 import skill_selection
 
@@ -116,6 +117,25 @@ class SelectionMixin:
                                if (scripts / f"{top}.py").is_file())
         return {f"scripts/{name}" for name in seen}
 
+    def effective_components(self, components: Iterable[str], skip_dependency_install: bool) -> list[str]:
+        """The selected components a run actually installs: without dependency installation a dependencies-kind
+        component installs nothing (no marker, no record entry, no optional skill it would carry)."""
+        return [name for name in components if not (skip_dependency_install and name in self.components
+                                                    and self.components[name].get("kind") == "dependencies")]
+
+    def skill_dependents(self, components: Iterable[str], skip_dependency_install: bool) -> list[str]:
+        """Installed harnesses this run does not sync that an optional skill newly enabled by its components must
+        reach (skills/selection.toml): selecting such a component alone puts its skill in every installed harness
+        in the same run. A harness is installed where its root contract is."""
+        selected = list(components)
+        run = self.effective_components(selected, skip_dependency_install)
+        newly = (skill_selection.enabled_optional(self.repo_root, self.home, run)
+                 - skill_selection.enabled_optional(self.repo_root, self.home))
+        if not newly:
+            return []
+        return [name for name, contract in render_contracts.INSTALLED.items()
+                if name in self.components and name not in selected and (self.home / contract).is_file()]
+
     def optional_skills(self) -> set[str]:
         """The optional shared skills this run installs: their component is selected or already installed."""
         return skill_selection.enabled_optional(self.repo_root, self.home, self._run_components)
@@ -128,12 +148,13 @@ class SelectionMixin:
 
     def installed_opt_in_components(self, manifest: dict[str, Any] | None = None) -> list[str]:
         """Opt-in components this home already has: their installed_marker (the state file their install writes,
-        never a path the tool can create itself) exists, or the install record names them; a renamed component
-        also by its former name in the record, or its former marker (renamed_from)."""
+        never a path the tool can create itself) exists, or the install record shows them
+        (bootstrap_manifest.recorded_components): it names them, a renamed component also by its former name
+        (renamed_from, as its former marker), or it lists every dependency the component adopts
+        (adopts_dependencies: a former plain dependency that now comes with the component)."""
         manifest = self.manifest if manifest is None else manifest
         defaults = set(self.default_components(manifest))
-        renamed = self.renamed_components(manifest)
-        recorded = {renamed.get(name, name) for name in self.read_install_record().get("components") or []}
+        recorded = recorded_components(manifest, self.read_install_record())
 
         def marked(name: str, config: dict[str, Any]) -> bool:
             markers = [config["installed_marker"]] if config.get("installed_marker") else []

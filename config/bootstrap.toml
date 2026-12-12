@@ -4,9 +4,9 @@ linux = ["zsh", "rex", "mux", "nvim", "codex", "pi", "claude", "antigravity", "e
 default = ["zsh", "mux", "nvim", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git", "ssh"]
 
 [defaults.dependencies]
-darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "rex", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "rex", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [aliases.dependencies]
 # The agent toolbelt every harness component (pi, claude, codex) requires: pinned,
@@ -596,6 +596,34 @@ target = "~/.local/lib/discord/discord_cli"
 type = "dir"
 delete = true
 
+[components.browser-debug]
+kind = "dependencies"
+group = "ai"
+label = "Browser debugging (Playwright CLI)"
+description = "Opt-in pinned Microsoft Playwright CLI for task-owned browser sessions, with the shared browser-debug skill that drives it in every harness; see docs/browser-tools-and-process-lifecycle.md."
+dependencies = ["playwright-cli"]
+# A home that installed playwright-cli as a plain dependency (a former default) has this component.
+adopts_dependencies = ["playwright-cli"]
+# It syncs no files: a dependency install writes this marker, so --changed-since re-applies its pin here.
+installed_marker = "~/.local/state/loomatic/browser-debug.installed"
+consequences = ["Installs the playwright-cli dependency (npm, exact pin) unless dependency installation is skipped; with it skipped nothing is installed, marked or enabled.", "Enables the shared browser-debug skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy and keeps an edited one.", "Starts no browser during bootstrap and never touches the user's own browsers or profiles."]
+targets = ["~/.local/state/loomatic/browser-debug.installed"]
+backup_targets = []
+
+[components.semgrep]
+kind = "dependencies"
+group = "ai"
+label = "Semgrep (local rules)"
+description = "Opt-in isolated Semgrep CLI, with the shared semgrep skill: scans with the project's own local rules only, never the registry, uploads or metrics."
+dependencies = ["semgrep"]
+# A home that installed semgrep as a plain dependency (--dependencies semgrep) has this component.
+adopts_dependencies = ["semgrep"]
+# It syncs no files: a dependency install writes this marker, so --changed-since re-applies its pin here.
+installed_marker = "~/.local/state/loomatic/semgrep.installed"
+consequences = ["Installs the semgrep dependency (uv tool, pinned) unless dependency installation is skipped; with it skipped nothing is installed, marked or enabled.", "Enables the shared semgrep skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy and keeps an edited one."]
+targets = ["~/.local/state/loomatic/semgrep.installed"]
+backup_targets = []
+
 [components.posting]
 kind = "sync"
 group = "terminal"
@@ -1022,7 +1050,7 @@ before = "2026-12-11T00:00:00Z"
 
 [dependencies.playwright-cli]
 group = "ai"
-description = "Standalone browser automation from Codex CLI without a browser MCP or desktop provider."
+description = "Standalone browser automation from any harness CLI without a browser MCP or desktop provider; installed by the browser-debug component."
 detect_commands = ["playwright-cli"]
 requires = ["nvm"]
 version_command = ["playwright-cli", "--version"]
@@ -2767,8 +2795,8 @@ linux-arm64 = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_arm6
 "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_arm64_v2.43.0.zip" = "1c346b87679da8e9457a0a2895501c5a3b9289f00f3bfdfdfdffd485eddf9857"
 
 [dependencies.semgrep]
-group = "optional"
-description = "Optional isolated Semgrep CLI; use only relevant local project rules."
+group = "ai"
+description = "Isolated Semgrep CLI, installed by the semgrep component; local project rules only."
 detect_commands = ["semgrep"]
 # No update check (it prints a notice after the version and needs the network) and no metrics.
 version_command = ["env", "SEMGREP_ENABLE_VERSION_CHECK=0", "SEMGREP_SEND_METRICS=off", "semgrep", "--version"]

@@ -3,6 +3,9 @@
 The opt-in `posting` component installs [Posting](https://github.com/darvid/posting)
 2.11.1 (Apache-2.0), a terminal API client whose requests are plain YAML files on
 disk: what an agent tried can be saved as a file and reused by hand in the TUI.
+The component also carries the shared `api-probes` skill, installed in every
+harness where `posting` is: it tells agents how to save a successful API call as
+a request file, with secrets only as variables.
 
 ## Install
 
