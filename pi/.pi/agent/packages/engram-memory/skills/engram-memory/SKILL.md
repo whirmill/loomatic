@@ -27,6 +27,8 @@ Search before investigating an area, an incident or a past decision:
 `search "distinctive terms"` (this project + personal). Previews are truncated:
 `read project:ID` / `read personal:ID` (or `read --topic area/subject [--scope personal]`)
 gives the full note and hash. IDs change on every update; topic keys are the stable handle.
+`list [--scope personal] [--topic-prefix area/] [--type T] [--title-contains S]` enumerates a scope's
+notes (refs, topics, titles, hashes; no bodies) when a search is not enough.
 Confirm named paths, commands and live state still hold before relying on a note.
 A delegated lane on this machine has this skill and the same store; a lane on
 another machine sees only its own store (or the synced one), so pass it checked

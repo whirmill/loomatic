@@ -12,7 +12,7 @@ from typing import Any
 from .archive import backup, migrate, restore
 from .base import check_root, enabled, initialize, locked, memory_root, repository, toggle
 from .binary import install, runtime_dir, verified_binary
-from .config import PERSONAL_SYNC, VERSION
+from .config import CHECKPOINT_PREFIX, PERSONAL_SYNC, VERSION
 from .doctor import doctor, report
 from .notes import checkpoint, recall, save
 from .rekey import origin_store, rekey
@@ -168,6 +168,8 @@ def locked_command(args: argparse.Namespace, root: Path, repo: dict[str, Any], c
                 raise ValueError(f"No active note {args.ref}: refs change when a note is replaced; "
                                  "read it by topic (`agent-memory read --topic KEY`) or search again")
             return public_record(row, match[1])
+        if args.command == "list":
+            return list_notes(root, info, scope, args, lock_fd)
         if args.command == "backup":
             return backup(root, info)
         if args.command == "restore":
@@ -199,3 +201,26 @@ def locked_command(args: argparse.Namespace, root: Path, repo: dict[str, Any], c
                             "truncated": len(text) > budget, "native_snippets_may_be_truncated": True})
             budget = max(0, budget - min(len(text), budget))
         return {"sources": sources, "memory_is_authority": False}
+
+
+def list_notes(root: Path, info: dict[str, Any], scope: str, args: argparse.Namespace, lock_fd: int) -> dict[str, Any]:
+    """The scope's active notes without bodies, newest first (ties: higher id first), filtered. Read-only: a store
+    that does not exist yet lists nothing and is not created."""
+    rows = records(root, info, lock_fd) if info["directory"].exists() else []
+    prefix, kind = args.topic_prefix or "", args.type
+    needle = (args.title_contains or "").casefold()
+    notes = []
+    for row in rows:
+        topic = str(row.get("topic_key") or "")
+        if topic.startswith(CHECKPOINT_PREFIX) and not args.include_checkpoints:
+            continue
+        if (prefix and not topic.startswith(prefix)) or (kind and row.get("type") != kind) \
+                or (needle and needle not in str(row.get("title") or "").casefold()):
+            continue
+        record = public_record(row, scope)
+        notes.append({"ref": record["ref"], "topic": topic, "type": row.get("type"), "title": row.get("title"),
+                      "updated_at": str(row.get("updated_at") or ""), "hash": record["hash"], "_id": int(row["id"])})
+    notes.sort(key=lambda note: (note["updated_at"], note["_id"]), reverse=True)
+    for note in notes:
+        del note["_id"]
+    return {"scope": scope, "notes": notes, "count": len(notes)}

@@ -103,6 +103,11 @@ replacement removed are left out. With any, a `hint` says to extend or retire th
 note is already saved) and reads the store's metadata only (issue #69): memory stays compact when it is
 written, not by a later cleanup.
 
+`list` (read-only, issue #82) enumerates the active notes of one scope, newest first, without bodies: ref,
+topic, type, title, `updated_at` and the hash `read` prints, filtered by `--topic-prefix`, `--type`,
+`--title-contains` (case-insensitive) and, with `--include-checkpoints`, the `sessions/*` checkpoints. A store
+that does not exist yet lists nothing and is not created.
+
 Personal memory (store `personal`, project `pi-personal`) syncs through the same
 repository and the same run, in its own folder `personal/.engram/`, so it never
 mixes with a project's chunks. Engram core 3.4.0's

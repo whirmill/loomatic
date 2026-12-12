@@ -50,6 +50,14 @@ def parser() -> argparse.ArgumentParser:
     item.add_argument("--topic", help="the note's topic key instead of a ref")
     item.add_argument("--scope", choices=("project", "personal"), default="project", help="with --topic")
     item = commands.add_parser(
+        "list", description="List the active notes of one scope (read-only), newest first, without bodies: ref, "
+        "topic, type, title, updated_at and hash. Filters combine.")
+    item.add_argument("--scope", choices=("project", "personal"), default="project")
+    item.add_argument("--topic-prefix", metavar="P", help="topics starting with P")
+    item.add_argument("--type", choices=TYPES, help="only notes of this type")
+    item.add_argument("--title-contains", metavar="S", help="case-insensitive text in the title")
+    item.add_argument("--include-checkpoints", action="store_true", help="also list sessions/* checkpoints")
+    item = commands.add_parser(
         "save", description="Save one curated note. The note body is read from stdin (pipe it) "
         "or from --text-file; --evidence is only its source.",
         epilog="Limits: body 4000 UTF-8 bytes, --evidence 1000, --title and --topic 120. Example: "
