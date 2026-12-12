@@ -258,7 +258,7 @@ class QuotaRulesTests(unittest.TestCase):
                                                          "XDG_CONFIG_HOME": str(Path(self.tmp.name) / "config")})
         self.env.start()
         os.environ.pop("LANE_QUOTA_HOURS", None)
-        os.environ.pop("HERDR_LANE_QUOTA_HOURS", None)
+        os.environ.pop("LANE_QUOTA_HOURS", None)
         self.quota = lane_module("quota")
 
     def tearDown(self) -> None:
@@ -322,7 +322,7 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertFalse(quota.structured(pi, "■ quota exceeded"))
 
     def record(self, lane: str, **fields: object) -> None:
-        path = Path(self.tmp.name) / "herdr-lane" / f"{lane}.lane"
+        path = Path(self.tmp.name) / "lane" / f"{lane}.lane"
         fields = {"model": "google-ai-ultra/gemini-4-neon", **fields}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"pane_id": "block:01", "kind": "pi", "backend": "rex", **fields}))
@@ -340,14 +340,14 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertAlmostEqual(marker["until"], time.time() + 5 * 3600 + 18 * 60, delta=60)
         self.assertEqual(fields["quota"]["key"], key)
         self.assertIn(f"QUOTA: {key} reports Google AI Ultra allowance; marker set until", text)
-        self.assertIn("1. herdr-lane close rev-a; 2. herdr-lane start rev-a --role review --fallback --cwd /w/tree "
-                      "--machine box2 --allow merge; 3. herdr-lane send rev-a --until-file /s/rev-a/result-1.md "
+        self.assertIn("1. lane close rev-a; 2. lane start rev-a --role review --fallback --cwd /w/tree "
+                      "--machine box2 --allow merge; 3. lane send rev-a --until-file /s/rev-a/result-1.md "
                       "'You are a delegated root for coordinator pane block:00. Read and follow /s/rev-a/brief-1.md.",
                       text)
         self.assertNotIn("--wt-branch", text)
         self.assertTrue(text.endswith("(its existing brief, resent as is)."), text)
         # The marker directory is private and a dot directory (never a lane directory), even one made looser.
-        directory = Path(self.tmp.name) / "herdr-lane/.quota"
+        directory = Path(self.tmp.name) / "lane/.quota"
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
         self.assertEqual(len(list(directory.glob("*.json"))), 1)
         directory.chmod(0o755)
@@ -366,8 +366,8 @@ class QuotaRulesTests(unittest.TestCase):
         # Without a brief: one instruction to resend its prompt, never "its existing brief" beside it.
         self.record("rev-n", role="review", cwd="/w/tree")
         text, _ = quota.on_failure("rev-n", ALLOWANCE, "wait")
-        self.assertIn("2. herdr-lane start rev-n --role review --fallback --cwd /w/tree; 3. herdr-lane send rev-n "
-                      "<its prompt again> (it had no brief from herdr-lane brief).", text)
+        self.assertIn("2. lane start rev-n --role review --fallback --cwd /w/tree; 3. lane send rev-n "
+                      "<its prompt again> (it had no brief from lane brief).", text)
         self.assertNotIn("existing brief", text)
         # Already on its role's fallback: no second one, so no --fallback restart.
         self.record("rev-f", role="review", cwd="/w/tree", model="openai-codex/gpt-6.1-sol",
@@ -389,7 +389,7 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertIn("QUOTA: pi reports Google AI Ultra allowance; no marker set: the lane recorded no --model", text)
         self.assertEqual(fields["quota"], {"key": None, "error": "no model recorded"})
         self.assertEqual(quota.markers(), [])
-        self.assertFalse((Path(self.tmp.name) / "herdr-lane/.quota").exists())
+        self.assertFalse((Path(self.tmp.name) / "lane/.quota").exists())
 
     def test_no_marker_without_a_structured_quota_error(self) -> None:
         quota = self.quota
@@ -399,7 +399,7 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertEqual(quota.on_failure("rev-b", "API Error: 429 quota exceeded", "watch"), ("", {}))
         self.assertEqual(quota.on_failure("rev-h", ALLOWANCE, "watch"), ("", {}))
         self.assertEqual(quota.on_failure("gone", ALLOWANCE, "wait"), ("", {}))  # no start record here
-        self.assertFalse((Path(self.tmp.name) / "herdr-lane/.quota").exists())
+        self.assertFalse((Path(self.tmp.name) / "lane/.quota").exists())
         self.record("rev-k", role=None)
         text, _ = quota.on_failure("rev-k", ALLOWANCE, "wait")
         self.assertIn("was started without --role: no declared fallback applies", text)
@@ -431,10 +431,10 @@ class FallbackStartTests(LifecycleTestCase):
         return self.run_tool("start", name, "--role", "review", "--cwd", str(self.cwd), *flags, **self.table, **env)
 
     def lane_record(self, name: str) -> dict:
-        return json.loads((self.base / f"xdg/herdr-lane/{name}.lane").read_text())
+        return json.loads((self.base / f"xdg/lane/{name}.lane").read_text())
 
     def events(self, name: str) -> list[dict]:
-        return [json.loads(line) for line in (self.base / f"xdg/herdr-lane/{name}.events").read_text().splitlines()]
+        return [json.loads(line) for line in (self.base / f"xdg/lane/{name}.events").read_text().splitlines()]
 
     def mark(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         return self.run_tool("quota", *args, **self.table, **env)
@@ -477,7 +477,7 @@ class FallbackStartTests(LifecycleTestCase):
         shown_result = self.run_tool("result", "rev-a", "--file", str(result_file))
         self.assertIn(f"route: {shown}", shown_result.stdout, shown_result.stderr)
         self.assertIn("fallback from pi/google-ai-ultra/gemini-4-neon/high",
-                      (self.base / "xdg/herdr-lane/rev-a.log").read_text())
+                      (self.base / "xdg/lane/rev-a.log").read_text())
 
     def test_no_switch_for_a_bad_model_a_missing_cli_or_without_permission(self) -> None:
         for flags, env, words in (
@@ -494,7 +494,7 @@ class FallbackStartTests(LifecycleTestCase):
                 self.assertNotIn("FALLBACK", result.stdout + result.stderr)
                 self.assertNotIn("agy models", self.calls.read_text())
                 self.assertEqual(self.calls_of("tab create"), [])
-                self.assertFalse((self.base / "xdg/herdr-lane/rev-z.lane").exists())
+                self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
 
     def test_a_failed_fallback_stops_with_both_reasons(self) -> None:
         result = self.start("rev-z", FAKE_PI_LOGIN="not_ready", FAKE_LOGIN="false")
@@ -506,7 +506,7 @@ class FallbackStartTests(LifecycleTestCase):
         self.assertNotIn("FALLBACK", result.stdout)
         self.assertNotIn("role review", result.stdout)
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/herdr-lane/rev-z.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
 
     def test_fallback_forces_the_declared_route_without_checking_the_primary(self) -> None:
         result = self.start("rev-f", "--fallback")
@@ -523,7 +523,7 @@ class FallbackStartTests(LifecycleTestCase):
                 result = self.start("rev-z", *flags)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.calls_of("tab create"), [])
-                self.assertFalse((self.base / "xdg/herdr-lane/rev-z.lane").exists())
+                self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
         alone = self.run_tool("start", "rev-z", "--kind", "pi", "--model", "a/b", "--fallback", "--cwd", str(self.cwd))
         self.assertIn("need --role", alone.stderr)
 
@@ -544,7 +544,7 @@ class FallbackStartTests(LifecycleTestCase):
         self.assertIn("warning: quota marker pi/google-ai-ultra/gemini-4-neon until", forced.stdout)
         self.assertIn("role review: pi /", forced.stdout)
         # Expired: the primary again (the marker stays listed as expired until cleared).
-        path = next((self.base / "xdg/herdr-lane/.quota").glob("*.json"))
+        path = next((self.base / "xdg/lane/.quota").glob("*.json"))
         data = json.loads(path.read_text())
         path.write_text(json.dumps({**data, "until": time.time() - 1}))
         again = self.start("rev-e")
@@ -569,7 +569,7 @@ class FallbackStartTests(LifecycleTestCase):
         self.assertIn("pi is not logged in", result.stderr)
         self.assertNotIn("FALLBACK", result.stdout + result.stderr)
         self.assertNotIn("agy models", self.calls.read_text())
-        self.assertFalse((self.base / "xdg/herdr-lane/rev-r.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-r.lane").exists())
 
     def test_quota_command_rules(self) -> None:
         self.assertEqual(self.mark("mark", "codex", "--hours", "2").returncode, 0)
@@ -644,7 +644,7 @@ class FallbackMachineTests(unittest.TestCase):
         result = self.routed(self.worktree)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("-> agy / gemini-4-neon-high: quota marker pi/google-ai-ultra/gemini-4-neon until", result.stdout)
-        preflights = [line for line in self.lines() if "herdr-lane remote preflight" in line]
+        preflights = [line for line in self.lines() if "lane remote preflight" in line]
         self.assertEqual(len(preflights), 1, preflights)
         self.assertIn("--kind agy --model gemini-4-neon-high", preflights[0])
         self.assertEqual((self.record()["kind"], self.record()["machine"]), ("agy", "box2"))
@@ -655,7 +655,7 @@ class FallbackMachineTests(unittest.TestCase):
         self.assertIn("FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> agy / gemini-4-neon-high: "
                       "login check failed: box2: pi is not logged in", result.stdout)
         self.assertIn("login ok (agy) on box2", result.stdout)
-        preflights = [line for line in self.lines() if "herdr-lane remote preflight" in line]
+        preflights = [line for line in self.lines() if "lane remote preflight" in line]
         self.assertEqual(len(preflights), 2, preflights)
         self.assertIn("--kind pi --model google-ai-ultra/gemini-4-neon", preflights[0])
         self.assertIn("--kind agy --model gemini-4-neon-high", preflights[1])
@@ -668,7 +668,7 @@ class FallbackMachineTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("is not a directory on this machine", result.stderr)
         self.assertNotIn("FALLBACK", result.stdout + result.stderr)
-        self.assertEqual(len([line for line in self.lines() if "herdr-lane remote preflight" in line]), 1)
+        self.assertEqual(len([line for line in self.lines() if "lane remote preflight" in line]), 1)
 
 
 class QuotaWaitRexTests(LaneRexTestCase):

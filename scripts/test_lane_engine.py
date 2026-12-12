@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-lane's engine in process: classification, own jobs, origin branches, lazy imports and the neutral LANE_* setting names."""
+"""lane's engine in process: classification, own jobs, origin branches, lazy imports and the neutral LANE_* setting names."""
 from __future__ import annotations
 
 import argparse
@@ -83,7 +83,8 @@ class EngineTests(unittest.TestCase):
     """The one classification wait, watch, the remote ops and status share."""
 
     def setUp(self) -> None:
-        self.engine = lane_module("engine", HERDR_LANE_IDLE_GRACE_S="300")
+        self.engine = lane_module("engine", LANE_IDLE_GRACE_S="300")
+        sys.modules["mux_lane.ctx"].LAUNCHER_BACKEND = "herdr"  # the former herdr-only launcher's backend
         self.look = self.engine.Look
 
     def judged(self, *args, **fields) -> tuple:
@@ -159,7 +160,7 @@ class JobTests(unittest.TestCase):
     """own_job's decision (jobs.job_in) on synthetic `ps -o pid=,ppid=,etime=,comm=` listings."""
 
     def setUp(self) -> None:
-        self.jobs = lane_module("jobs", HERDR_LANE_JOB_MIN_S="30", HERDR_LANE_HARNESS_GRACE_S="60")
+        self.jobs = lane_module("jobs", LANE_JOB_MIN_S="30", LANE_HARNESS_GRACE_S="60")
 
     def test_a_long_lived_stray_shell_is_the_lanes_job_and_harness_helpers_are_not(self) -> None:
         listing = "\n".join([
@@ -303,7 +304,7 @@ class LazyImportTests(unittest.TestCase):
         return code, out, set(modules)
 
     def test_help_loads_only_the_parser(self) -> None:
-        for tool in ("herdr-lane", "lane"):
+        for tool in ("lane", "lane"):
             code, out, modules = self.loaded_by(tool, "--help")
             self.assertEqual(code, 0)
             self.assertIn(f"usage: {tool}", out)
@@ -323,7 +324,7 @@ class LazyImportTests(unittest.TestCase):
             with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as stop:
                 parser.parse_args([name, "--help"])
             self.assertEqual(stop.exception.code, 0, name)
-            self.assertIn(f"usage: herdr-lane {name}", out.getvalue())
+            self.assertIn(f"usage: lane {name}", out.getvalue())
         # Each `from .module import name` the dispatcher runs names a real module and attribute.
         dispatched = [node for node in ast.walk(ast.parse((self.LIB / "cli.py").read_text()))
                       if isinstance(node, ast.ImportFrom) and node.level and node.col_offset > 0]

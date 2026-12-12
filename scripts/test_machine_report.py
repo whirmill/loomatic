@@ -57,8 +57,8 @@ MANIFEST = {"defaults": {"components": {"default": ["herdr", "zsh", "codex", "cl
                 "pinned_version": "1.37.3"},
 }}
 SECRETS = 'export ALPHA_TOKEN="replace-me"\nexport BETA_URI="replace-me"\nexport TOGGLE="${TOGGLE:-0}"\n'
-FILES = {".local/bin/herdr-lane": b"#!/bin/sh\n# lane\n", ".zshrc": b"# zshrc\n"}
-COMPONENT = {".local/bin/herdr-lane": "herdr", ".zshrc": "zsh"}
+FILES = {".local/bin/herdr-service": b"#!/bin/sh\n# lane\n", ".zshrc": b"# zshrc\n"}
+COMPONENT = {".local/bin/herdr-service": "herdr", ".zshrc": "zsh"}
 
 
 def expected(path: str, data: bytes, component: str, platforms: frozenset[str] | None = None) -> check.Expected:
@@ -241,7 +241,7 @@ class MachineReportTests(unittest.TestCase):
         system = box / "usr/bin/node"
         executable(system, '#!/bin/sh\n[ "$1" = --version ] && echo v26.13.1 || echo 1.8.0\n')
         executable(box / ".local/bin/pi", f'#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexec {system} /x/cli.js "$@"\n')
-        (box / ".local/bin/herdr-lane").write_text("# older\n")
+        (box / ".local/bin/herdr-service").write_text("# older\n")
         (box / ".local/state/loomatic/installed.json").write_text(json.dumps({"format": 1, "commit": "0" * 40}))
         (box / ".config/zsh/secrets.zsh").write_text('export ALPHA_TOKEN="x"\nexport GAMMA="x"\nexport TOGGLE=1\n')
         (box / ".codex/auth.json").unlink()
@@ -252,14 +252,14 @@ class MachineReportTests(unittest.TestCase):
         self.assertIn(f"Pi's Node 26.13.1 at {system} (pin {NODE_PIN} through nvm)", text)
         self.assertNotIn("pi-coding-agent 1.8.0", text)
         self.assertIn("python3 scripts/bootstrap.py deps install --yes --dependencies herdr,pi-coding-agent", text)
-        self.assertIn(f"installed commit at {'0' * 12}, unknown here; files differ: ~/.local/bin/herdr-lane", text)
+        self.assertIn(f"installed commit at {'0' * 12}, unknown here; files differ: ~/.local/bin/herdr-service", text)
         self.assertIn("python3 scripts/bootstrap.py install --yes --changed-since installed", text)
         self.assertIn("missing BETA_URI; extra GAMMA", text)  # TOGGLE is an optional toggle
         self.assertIn("missing codex login", text)
         # A record at the reference with drifted files asks for a files-only sync instead.
         (box / ".local/state/loomatic/installed.json").write_text(json.dumps({"format": 1, "commit": self.commit}))
         text = "\n".join(self.lines())
-        self.assertIn("installed files do not match origin/main: files differ: ~/.local/bin/herdr-lane", text)
+        self.assertIn("installed files do not match origin/main: files differ: ~/.local/bin/herdr-service", text)
         self.assertIn("install --yes --skip-dependency-install", text)
         (box / ".local/state/loomatic/installed.json").unlink()
         self.assertIn("no install record", "\n".join(self.lines()))
@@ -1340,7 +1340,7 @@ class PinnedSelectionMachineReportTests(unittest.TestCase):
         "dependencies": MANIFEST["dependencies"],
     }
     PIN_FILES = {
-        ".local/bin/herdr-lane": b"#!/bin/sh\n# lane\n",
+        ".local/bin/herdr-service": b"#!/bin/sh\n# lane\n",
         ".zshrc": b"# zshrc\n",
         ".gitconfig": b"[user]\n\tname = t\n",
         ".codex/AGENTS.md": b"# codex\n",
@@ -1348,7 +1348,7 @@ class PinnedSelectionMachineReportTests(unittest.TestCase):
         ".config/nvim/init.lua": b"-- nvim\n",
     }
     PIN_COMPONENT = {
-        ".local/bin/herdr-lane": "herdr",
+        ".local/bin/herdr-service": "herdr",
         ".zshrc": "zsh",
         ".gitconfig": "git",
         ".codex/AGENTS.md": "codex",
@@ -1553,7 +1553,7 @@ class PinnedSelectionMachineReportTests(unittest.TestCase):
             f"expected pinned machine to match origin/main with no warnings, got:\n{text}",
         )
         self.assertFalse(any(line.startswith("WARNING") for line in lines), text)
-        for forbidden in ("herdr-lane", "AGENTS.md", "CLAUDE.md", "settings.json",
+        for forbidden in ("herdr-service", "AGENTS.md", "CLAUDE.md", "settings.json",
                           "login", "signing key", "pinned tools differ"):
             self.assertNotIn(forbidden, text)
 
@@ -1565,7 +1565,7 @@ class PinnedSelectionMachineReportTests(unittest.TestCase):
         text = "\n".join(self.faraway_lines())
         self.assertIn("WARNING machine faraway:", text)
         self.assertIn("files differ: ~/.zshrc", text)
-        self.assertNotIn("herdr-lane", text)
+        self.assertNotIn("herdr-service", text)
         self.assertNotIn("signing key", text)
 
         (self.box_home / ".zshrc").write_bytes(self.PIN_FILES[".zshrc"])
@@ -1600,7 +1600,7 @@ class PinnedSelectionMachineReportTests(unittest.TestCase):
         text = "\n".join(self.faraway_lines())
         self.assertIn("missing codex signing key", text)
         self.assertIn("codex login", text)
-        for unselected in ("claude", "pi", "antigravity", "herdr-lane", "settings.json"):
+        for unselected in ("claude", "pi", "antigravity", "herdr-service", "settings.json"):
             self.assertNotIn(unselected, text)
 
         # Drift in the pinned harness's file warns.
@@ -1620,7 +1620,7 @@ class PinnedSelectionMachineReportTests(unittest.TestCase):
         self._run_bootstrap("--unpin-selection")
         text = "\n".join(self.faraway_lines())
         self.assertIn("WARNING machine faraway:", text)
-        self.assertIn("~/.local/bin/herdr-lane", text)
+        self.assertIn("~/.local/bin/herdr-service", text)
         self.assertIn("codex signing key", text)
         self.assertIn("claude login", text)
         self.assertIn("codex login", text)

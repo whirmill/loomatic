@@ -207,7 +207,7 @@ class NotifyTest(unittest.TestCase):
 
         # 3. `env -u LOOMATIC_LANE mux notify off|on|test` from inside a lane's pane (no lane env vars at all,
         # only REX_BLOCK matching a local .lane record and a fake rex answering whoami).
-        lanes_dir = self.state / "herdr-lane"
+        lanes_dir = self.state / "lane"
         lanes_dir.mkdir(parents=True, exist_ok=True)
         (lanes_dir / "lane-x.lane").write_text(json.dumps({"pane_id": "block:lane-x", "backend": "rex", "allow": []}))
         (self.bin / "rex").write_text(

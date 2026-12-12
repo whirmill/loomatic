@@ -115,7 +115,7 @@ class LaneRexCloseTest(LaneRexTestCase):
     def test_rex_paths_name_lane_and_rex_never_herdr(self) -> None:
         """On Rex every hint names `lane`, every message says "Rex lane" or "Rex watch", and the
         program name is argv[0]'s (Herdr's own wording is test_lane_core.py's)."""
-        herdr_words = re.compile(r"(?<![\w/.-])herdr-lane(?![\w/-])|Herdr lane|Herdr watch|Lane watch")
+        herdr_words = re.compile(r"Herdr lane|Herdr watch|Lane watch")
         outputs: list[tuple[tuple[str, ...], str]] = []
 
         def ran(*args: str) -> subprocess.CompletedProcess[str]:
@@ -149,13 +149,13 @@ class LaneRexCloseTest(LaneRexTestCase):
         everything = ran("help", "all").stdout
         self.assertIn("== lane start", everything)
         self.assertIn("Rex lane <lane>: CHECKPOINT <text> (still <state>); re-arm: lane wait <lane>", everything)
-        self.assertIn("herdr-lane/<lane>", everything, "a state path is no command word")
+        self.assertIn("lane/<lane>", everything, "a state path is no command word")
         ran("help")
         for args, output in outputs:
             with self.subTest(args=args):
                 self.assertIsNone(herdr_words.search(output), output)
-        herdr = self.lane("--help", tool=HERDR_LANE)
-        self.assertTrue(herdr.stdout.startswith("usage: herdr-lane "), herdr.stdout[:200])
+        herdr = self.lane("--help", tool=HERDR_LANE, MUX_BACKEND="herdr")
+        self.assertTrue(herdr.stdout.startswith("usage: lane "), herdr.stdout[:200])
         self.assertIn("delegated Herdr lanes", herdr.stdout)
 
 

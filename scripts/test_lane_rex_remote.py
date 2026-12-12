@@ -19,7 +19,7 @@ from test_lane_rex import HERDR_LANE, LANE, LaneRexTestCase, ROOT, RUNNER, SESSI
 
 
 # ssh <options> <target> <command> and zsh -lc <command>: run the command here, as the host (its state directory,
-# FAKE_ON_PEER), or fail as an unreachable host; FAKE_PEER_OLD answers `version` as a herdr-lane that predates
+# FAKE_ON_PEER), or fail as an unreachable host; FAKE_PEER_OLD answers `version` as a lane that predates
 # Rex mirrors, FAKE_PEER_RECORD_FAILS refuses the mirror record.
 FAKE_SSH = r"""#!/bin/sh
 for last; do :; done
@@ -33,8 +33,6 @@ FAKE_ZSH = r"""#!/bin/sh
 [ "$1" = "-lc" ] || exit 2
 command="$2"
 if [ -n "$FAKE_REMOTE_PROTOCOL" ]; then echo "{\"error\": \"protocol\", \"protocol\": $FAKE_REMOTE_PROTOCOL}"; exit 0; fi
-if [ -n "$FAKE_OLD" ]; then case "$command" in *"remote lanes"*)
-  echo "herdr-lane remote: error: argument op: invalid choice" >&2; exit 2 ;; esac; fi
 case "$command" in
   *"remote seen"*)
     if [ -n "$FAKE_SLOW_SEEN" ]; then
@@ -57,7 +55,7 @@ answer = json.loads(sys.stdin.read().splitlines()[-1])
 answer["rex"].pop("guard_checked", None)
 print(json.dumps(answer))'; exit 0; fi ;;
   *"remote version"*) if [ -n "$FAKE_PEER_OLD" ]; then
-    echo '{"protocol":5,"guarded_close":true,"guarded_close_session":true}'; exit 0; fi ;;
+    echo '{"protocol":6,"guarded_close":true,"guarded_close_session":true}'; exit 0; fi ;;
   *"remote record"*) if [ -n "$FAKE_PEER_RECORD_FAILS" ]; then
     echo '{"ok":false,"error":"peer lane name is busy"}'; exit 0; fi ;;
 esac
@@ -71,11 +69,11 @@ class RemoteLaneRexTest(LaneRexTestCase):
     def setUp(self) -> None:
         super().setUp()
         for name, body in (("ssh", FAKE_SSH), ("zsh", FAKE_ZSH),
-                           ("herdr-lane", f'#!/bin/sh\nexec "{sys.executable}" "{HERDR_LANE}" "$@"\n')):
+                           ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{HERDR_LANE}" "$@"\n')):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
         self.peer_home = self.tmp / "peer-state"
-        self.peer_lanes = self.peer_home / "herdr-lane"
+        self.peer_lanes = self.peer_home / "lane"
         self.peer_dir = self.tmp / "peer"
         self.peer_dir.mkdir()
         self.peer_state = self.tmp / "rex-peer-state.json"
@@ -138,7 +136,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertEqual(runner[:3], [sys.executable, "-B", str(RUNNER)])  # the host's Python and runner
         self.assertEqual(runner[3:8], ["lane-r", "--generation", record["generation"], "--cwd", str(self.cwd.resolve())])
         self.assertEqual(runner[9], str(self.bin / "claude"))  # the harness the host's preflight found
-        # The host's state directory (where its herdr-lane wrote the mirror), never this machine's.
+        # The host's state directory (where its lane wrote the mirror), never this machine's.
         self.assertEqual([word for word in new if word.startswith("XDG_STATE_HOME=")],
                          [f"XDG_STATE_HOME={self.peer_home}"])
         mirror = self.mirror("lane-r")
@@ -164,7 +162,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
                                     "--timeout-min", "1"], env=self.env(), text=True, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, start_new_session=True)
         self.addCleanup(hygiene.end_group, waiter)
-        watch = "herdr-lane remote watch --protocol 5 --lane lane-r"
+        watch = "lane remote watch --protocol 6 --backend rex --lane lane-r"
         self.assertTrue(self.wait_until(lambda: self.ssh_log.exists() and watch in self.ssh_log.read_text()),
                         "the remote wait started its SSH watch")
         release_agent.write_text("continue")
@@ -175,19 +173,19 @@ class RemoteLaneRexTest(LaneRexTestCase):
         paste = next(call for call in self.peer_calls() if call[:3] == ["api", "call", "block.event"])
         self.assertEqual(json.loads(paste[3])["block_id"], block)
         ssh = self.ssh_log.read_text()
-        self.assertIn("herdr-lane remote watch --protocol 5 --lane lane-r", ssh)
-        self.assertIn("herdr-lane remote record --protocol 5 --lane lane-r", ssh)
-        # read: the host's screen, through its herdr-lane (its Rex server, by the mirror's backend).
+        self.assertIn("lane remote watch --protocol 6 --backend rex --lane lane-r", ssh)
+        self.assertIn("lane remote record --protocol 6 --backend rex --lane lane-r", ssh)
+        # read: the host's screen, through its lane (its Rex server, by the mirror's backend).
         read = self.lane("read", "lane-r")
         self.assertEqual(read.returncode, 0, read.stdout + read.stderr)
         self.assertIn("fake agent ready", read.stdout)
-        self.assertIn("herdr-lane remote read --protocol 5 --lane lane-r", self.ssh_log.read_text())
+        self.assertIn("lane remote read --protocol 6 --backend rex --lane lane-r", self.ssh_log.read_text())
         # close: the guarded close there closes the block, removes the mirror and leaves release evidence.
         closed = self.lane("close", "lane-r")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertIn("closed and released", closed.stdout)
         for done in (sent, read, closed):
-            self.assertNotRegex(done.stdout + done.stderr, r"Herdr lane|Herdr watch|(?<![\w/.-])herdr-lane(?![\w/-])")
+            self.assertNotRegex(done.stdout + done.stderr, r"Herdr lane|Herdr watch")
         self.assertNotIn(block, self.peer()["blocks"])
         self.assertFalse((self.peer_lanes / "lane-r.mirror").exists())
         evidence = json.loads((self.peer_lanes / "lane-r.released").read_text())
@@ -283,7 +281,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertEqual(codex.read_text(), before)
 
     def test_a_codex_lane_on_the_host_is_suspended_by_the_session_its_hook_wrote_there(self) -> None:
-        # Its lane session hook wrote <lane>.session on the host: suspend asks the host's herdr-lane for it
+        # Its lane session hook wrote <lane>.session on the host: suspend asks the host's lane for it
         # (`remote session`, against the mirror's generation and kind), as Herdr reads agent_session there.
         done = self.lane("start", "lane-c", "--kind", "codex", "--cwd", str(self.cwd), "--machine", "box2",
                          FAKE_AGENT_MODE="idle")
@@ -306,7 +304,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
         self.assertIn("would suspend lane lane-c: codex", dry.stdout)
         self.assertNotIn(session, dry.stdout + dry.stderr)  # session IDs stay in the records
-        self.assertTrue(any("herdr-lane remote session --protocol 5 --lane lane-c" in line
+        self.assertTrue(any("lane remote session --protocol 6 --backend rex --lane lane-c" in line
                             for line in self.ssh_log.read_text().splitlines()), self.ssh_log.read_text())
 
     def agent_env_in(self, directory: Path, block: str) -> dict:
@@ -383,9 +381,9 @@ class RemoteLaneRexTest(LaneRexTestCase):
         down = self.remote_start("lane-x", FAKE_SSH_DOWN="1")
         self.assertNotEqual(down.returncode, 0)
         self.assertIn("not reachable over SSH", down.stderr)
-        # LANE_REMOTE_TOOL: the words that run herdr-lane there (a checkout under test on the host).
-        tool = self.remote_start("lane-x", FAKE_PEER_OLD="1", LANE_REMOTE_TOOL="env LANE_PROBE=1 herdr-lane")
-        self.assertIn("env LANE_PROBE=1 herdr-lane remote preflight --protocol 5", self.ssh_log.read_text())
+        # LANE_REMOTE_TOOL: the words that run lane there (a checkout under test on the host).
+        tool = self.remote_start("lane-x", FAKE_PEER_OLD="1", LANE_REMOTE_TOOL="env LANE_PROBE=1 lane")
+        self.assertIn("env LANE_PROBE=1 lane remote preflight --protocol 6 --backend rex", self.ssh_log.read_text())
         for result in (unknown, tailnet, old, unchecked, missing, down, tool):
             self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.peer()["blocks"], {})
@@ -469,14 +467,14 @@ class RemoteLaneRexTest(LaneRexTestCase):
         env = self.env(XDG_STATE_HOME=str(self.peer_home), FAKE_ON_PEER="1")
 
         def release(spec: dict) -> dict:
-            out = subprocess.run([sys.executable, str(HERDR_LANE), "remote", "release", "--protocol", "5", "--lane",
+            out = subprocess.run([sys.executable, str(HERDR_LANE), "remote", "release", "--protocol", "6", "--lane",
                                   "lane-h", "--pane", "block:p1", "--data", json.dumps(spec)], env=env,
                                  capture_output=True, text=True, timeout=60)
             return json.loads(out.stdout)
         self.assertEqual(release({"generation": "g2", "session": "default"})["released"], False)
         self.assertTrue((self.peer_lanes / "lane-h.mirror").exists())
         self.assertEqual(release({"generation": "g2", "backend": "rex"})["released"], True)
-        version = subprocess.run([sys.executable, str(HERDR_LANE), "remote", "version", "--protocol", "5"], env=env,
+        version = subprocess.run([sys.executable, str(HERDR_LANE), "remote", "version", "--protocol", "6"], env=env,
                                  capture_output=True, text=True, timeout=30)
         self.assertIs(json.loads(version.stdout)["rex_mirror"], True)
 
@@ -516,17 +514,17 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         on_host = {"XDG_STATE_HOME": str(self.peer_home), "FAKE_ON_PEER": "1", "REX_BLOCK": block,
                    "LOOMATIC_LANE": "lane-c", "CLAUDE_CODE_SESSION_ID": "lane-session", "MUX_NOTICE_TTY": "none"}
-        for tool, text in ((HERDR_LANE, "which port, 8080 or 9090?"), (LANE, "8080 is taken: using 9090")):
+        for first, tool, text in ((True, HERDR_LANE, "which port, 8080 or 9090?"), (False, LANE, "8080 is taken: using 9090")):
             noted = self.lane("checkpoint", text, tool=tool, **on_host)
             self.assertEqual(noted.returncode, 0, noted.stdout + noted.stderr)
             self.assertIn(f"checkpoint recorded for lane lane-c in {self.peer_lanes / 'lane-c.checkpoints'}", noted.stdout)
-            if tool == HERDR_LANE:
+            if first:
                 waited = self.lane("wait", "lane-c", "--foreground", "--timeout-min", "0.3")
                 self.assertEqual(waited.returncode, 4, waited.stdout + waited.stderr)
                 self.assertIn("CHECKPOINT which port, 8080 or 9090?", waited.stdout)
                 self.assertIn("re-arm: lane wait lane-c", waited.stdout)
         watched = self.lane("watch", "lane-c", "--foreground", "--timeout-min", "0.3",
-                            HERDR_LANE_WATCH_REMOTE_POLL_S="0.2", HERDR_LANE_WATCH_POLL_S="0.1")
+                            LANE_WATCH_REMOTE_POLL_S="0.2", LANE_WATCH_POLL_S="0.1")
         self.assertEqual(watched.returncode, 4, watched.stdout + watched.stderr)
         self.assertIn("8080 is taken: using 9090", watched.stdout)
         self.assertNotIn("which port", watched.stdout)  # told once by the wait
@@ -536,7 +534,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
         # 1) Old protocol-2 peer is refused cleanly
         old = self.remote_start("lane-old", FAKE_REMOTE_PROTOCOL="2")
         self.assertNotEqual(old.returncode, 0)
-        self.assertIn("speaks protocol 2, this one 5", old.stderr)
+        self.assertIn("speaks protocol 2, this one 6", old.stderr)
         # 2) Start remote Rex lane and verify coordinator killed between remote answer and print leaves .seen unread
         done = self.remote_start("lane-r")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -570,7 +568,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
         probe = self.tmp / "rex-seen-probe.json"
         watched = self.lane("watch", "lane-r", "--foreground", "--timeout-min", "0.3",
                             FAKE_SLOW_SEEN="0.5", FAKE_COORD_LANES=str(self.lanes), FAKE_SEEN_PROBE=str(probe),
-                            HERDR_LANE_WATCH_REMOTE_POLL_S="0.2", HERDR_LANE_WATCH_POLL_S="0.1", FAKE_OLD="1")
+                            LANE_WATCH_REMOTE_POLL_S="0.2", LANE_WATCH_POLL_S="0.1")
         self.assertEqual(watched.returncode, 0, watched.stdout + watched.stderr)
         self.assertIn("RESULT: done", watched.stdout)
         self.assertTrue(json.loads(probe.read_text())["delivered"])
@@ -582,14 +580,14 @@ class RemoteLaneRexTest(LaneRexTestCase):
                           "--no-wait")
         self.assertEqual(sent2.returncode, 0, sent2.stdout + sent2.stderr)
         w_early = self.lane("watch", "lane-r", "--foreground", "--timeout-min", "0.3",
-                            HERDR_LANE_WATCH_REMOTE_POLL_S="0.2", HERDR_LANE_WATCH_POLL_S="0.1", FAKE_OLD="1")
+                            LANE_WATCH_REMOTE_POLL_S="0.2", LANE_WATCH_POLL_S="0.1")
         self.assertEqual(w_early.returncode, 0, w_early.stdout + w_early.stderr)
         self.assertIn("ends with 'RESULT: done' (lane working)", w_early.stdout)
         self.assertEqual(json.loads((self.lanes / "lane-r.sent").read_text())["delivered"]["state"], "working")
         self.assertEqual(self.lane("ack", "lane-r").returncode, 0)  # the coordinator has it
         gate.write_text("go")
         w_settled = self.lane("watch", "lane-r", "--foreground", "--timeout-min", "0.3",
-                              HERDR_LANE_WATCH_REMOTE_POLL_S="0.2", HERDR_LANE_WATCH_POLL_S="0.1", FAKE_OLD="1")
+                              LANE_WATCH_REMOTE_POLL_S="0.2", LANE_WATCH_POLL_S="0.1")
         self.assertEqual(w_settled.returncode, 0, w_settled.stdout + w_settled.stderr)
         self.assertIn("Rex lane lane-r on box2 settled:", w_settled.stdout)
 

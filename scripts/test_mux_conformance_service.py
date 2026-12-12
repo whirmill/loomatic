@@ -94,7 +94,7 @@ class ServiceHarness:
         else:
             write_fakes(
                 self.bin_dir,
-                {"herdr": FAKE_HERDR_SERVICE, "herdr-lane": FAKE_HERDR_LANE,
+                {"herdr": FAKE_HERDR_SERVICE, "lane": FAKE_HERDR_LANE,
                  "ps": FAKE_PS, "login-shell": FAKE_LOGIN_SHELL},
             )
             self.state_file.write_text(json.dumps({

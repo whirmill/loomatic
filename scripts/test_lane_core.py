@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-lane starts, sends to, waits for, lists and closes lanes; fake herdr, codex, claude and pi, no server.
+"""lane starts, sends to, waits for, lists and closes lanes; fake herdr, codex, claude and pi, no server.
 
 This file holds the polling-path send/wait tests (LaneTests) and the helpers and fixtures the other
 test_lane_*.py files import: start, trust, close, status, coordination, prune, ledger, watch, engine.
@@ -31,7 +31,7 @@ from fake_mux_fixtures import (  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "herdr/bin/herdr-lane"
+TOOL = ROOT / "mux/bin/lane"
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 # The line a lane start types after the lane marker: the guard on the lane's machine sets up the shims and
 # the pre-push hook from that shell's own environment, its errors in the lane's log there.
@@ -44,7 +44,7 @@ LANE_ENV_CHECK = ("{ printf '%s\\n' \"$_le\" | LC_ALL=C grep -vqE "
                   "('\"'\"'[^'\"'\"']*'\"'\"'|\"'\"'\"'\")+)$'; [ $? -eq 1 ]; } && eval \"$_le\" && "
                   "[ -d \"${LOOMATIC_LANE_SHIMS:-}\" ]")
 LANE_ENV_LINE = re.compile(r' _le=\$\(\S+ -B \S+/mux/lib/lane_authority\.py lane-env </dev/null '
-                           r'2>>(\S+/herdr-lane/[A-Za-z0-9_.-]+\.log)\) && \[ -n "\$_le" \] && '
+                           r'2>>(\S+/lane/[A-Za-z0-9_.-]+\.log)\) && \[ -n "\$_le" \] && '
                            + re.escape(LANE_ENV_CHECK) + r' \|\| '
                            r"\{ _le='lane: exec-time guard setup failed here [^']*'; printf '%s\\n' \"\$_le\" >&2; "
                            r"printf '%s\\n' \"\$_le\" >>\1 2>/dev/null; exit 1; \}; unset _le$")
@@ -116,7 +116,7 @@ class LaneTests(unittest.TestCase):
             (bin_dir / name).chmod(0o755)
         self.calls = base / "calls.log"
         self.state = base / "state"
-        self.env = {**os.environ, "PATH": path_without_ff(bin_dir), "FAKE_LOG": str(self.calls),
+        self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": path_without_ff(bin_dir), "FAKE_LOG": str(self.calls),
                     "XDG_STATE_HOME": str(self.state), "FAKE_WAIT": "done", "CODEX_HOME": str(base / "codex-home"),
                     # No event bus: these tests cover the polling path (test_herdr_events covers events).
                     "HERDR_SOCKET_PATH": str(base / "no-herdr.sock")}
@@ -134,7 +134,7 @@ class LaneTests(unittest.TestCase):
         return self.calls.read_text().splitlines() if self.calls.exists() else []
 
     def log(self, lane: str) -> str:
-        return (self.state / f"herdr-lane/{lane}.log").read_text()
+        return (self.state / f"lane/{lane}.log").read_text()
 
     def wait_for(self, condition, seconds: float = 15) -> None:
         deadline = time.monotonic() + seconds
@@ -170,7 +170,7 @@ class LaneTests(unittest.TestCase):
     # The send marker: what the submission showed, and the pre-wait for work it lets a later wait skip.
 
     def sent(self, lane: str) -> dict:
-        return json.loads((self.state / f"herdr-lane/{lane}.sent").read_text())
+        return json.loads((self.state / f"lane/{lane}.sent").read_text())
 
     def test_a_confirmed_submission_lets_a_rearmed_wait_skip_the_pre_wait(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"
@@ -216,7 +216,7 @@ class LaneTests(unittest.TestCase):
                 marker = {**self.sent("lane-u"), **change}
                 for key in [key for key, value in change.items() if value is None]:
                     marker.pop(key)
-                (self.state / "herdr-lane/lane-u.sent").write_text(json.dumps(marker))
+                (self.state / "lane/lane-u.sent").write_text(json.dumps(marker))
                 self.calls.unlink()
                 self.run_tool("wait", "lane-u", "--foreground", "--timeout-min", "1")
                 self.assertEqual(self.lines()[0], resume)
@@ -241,7 +241,7 @@ class LaneTests(unittest.TestCase):
         self.assertNotIn("herdr agent wait lane-n --until working --timeout 20000", self.lines())
 
     def events(self, lane: str) -> list[dict]:
-        path = self.state / f"herdr-lane/{lane}.events"
+        path = self.state / f"lane/{lane}.events"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def test_a_send_is_a_new_delivery_record_with_its_event(self) -> None:
@@ -250,7 +250,7 @@ class LaneTests(unittest.TestCase):
         sent = self.run_tool("send", "lane-s", "the prompt text", "--no-wait", "--until-file", str(result_file),
                              HERDR_PANE_ID="w1:p7")
         self.assertEqual(sent.returncode, 0, sent.stderr)
-        record = json.loads((self.state / "herdr-lane/lane-s.sent").read_text())
+        record = json.loads((self.state / "lane/lane-s.sent").read_text())
         # The keys an older reader (laneguard, the lane's machine) judges by keep their meaning; `submitted`
         # (what the submission showed) is added after the prompt went in.
         self.assertEqual(set(record), {"time", "file", "sha256", "checkpoints", "v", "send", "by", "submitted"})
@@ -259,7 +259,7 @@ class LaneTests(unittest.TestCase):
         [event] = self.events("lane-s")
         self.assertEqual((event["ev"], event["seq"], event["by"], event["file"], event["sha256"], event["stale"],
                           event["no_wait"]), ("send", 1, "w1:p7", str(result_file), record["sha256"], True, True))
-        self.assertNotIn("the prompt text", (self.state / "herdr-lane/lane-s.events").read_text())
+        self.assertNotIn("the prompt text", (self.state / "lane/lane-s.events").read_text())
         failed = self.run_tool("send", "lane-s", "x", "--no-wait", FAKE_SUBMIT="blocked", HERDR_PANE_ID="w1:p7")
         self.assertEqual(failed.returncode, 1)
         self.assertEqual([(row["ev"], row.get("send")) for row in self.events("lane-s")][1:],
@@ -278,7 +278,7 @@ class LaneTests(unittest.TestCase):
         self.run_tool("wait", "lane-b", "--thread", "t", "--timeout-min", "0.5", "--no-detach", FAKE_WAIT="timeout")
         queue = self.lines()[-1]
         self.assertIn("the 0.5-minute wait timed out", queue)
-        self.assertIn("re-arm with herdr-lane wait lane-b or report", queue)
+        self.assertIn("re-arm with lane wait lane-b or report", queue)
 
     def test_a_lane_that_never_resumes_still_gets_the_settled_wait(self) -> None:
         # A stale blocked/idle state, or a lane that settled before the wait.
@@ -291,7 +291,7 @@ class LaneTests(unittest.TestCase):
         self.run_tool("wait", "lane-g", "--thread", "t", "--no-detach", FAKE_RESUME="missing")
         self.assertEqual(len(self.lines()), 2)
         self.assertIn("its pane exited or was closed", self.lines()[-1])
-        self.assertEqual(lane_events(self.state / "herdr-lane", "lane-g")[-1]["ev"], "gone")
+        self.assertEqual(lane_events(self.state / "lane", "lane-g")[-1]["ev"], "gone")
 
     def test_a_settled_wait_on_a_harness_error_is_failed(self) -> None:
         # As Rex's wait_state reports Pi's error: a lane idle on a harness error marker settled on that error.
@@ -306,7 +306,7 @@ class LaneTests(unittest.TestCase):
         out = self.run_tool("wait", "lane-e", "--foreground", "--no-checkpoints", FAKE_WAIT="idle")
         self.assertIn("settled on a harness error: '■ stream error: unexpected status 401 Unauthorized'", out.stdout)
         self.assertIn("herdr agent read lane-e --source recent-unwrapped", self.lines())
-        self.assertEqual(lane_events(self.state / "herdr-lane", "lane-e")[-1]["ev"], "failed")
+        self.assertEqual(lane_events(self.state / "lane", "lane-e")[-1]["ev"], "failed")
 
     def test_until_file_ignores_idle_and_ends_at_the_final_result_line(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"
@@ -337,7 +337,7 @@ class LaneTests(unittest.TestCase):
         self.assertIn("ends with 'RESULT: done'. The lane is done.", result.stdout)
         # Marked as delivered, so laneguard never calls it unread after this wait is gone.
         import hashlib
-        self.assertEqual((self.state / "herdr-lane/lane-z.seen").read_text(),
+        self.assertEqual((self.state / "lane/lane-z.seen").read_text(),
                          hashlib.sha256(result_file.read_bytes()).hexdigest())
         self.assertEqual(self.lines(), ["herdr agent wait lane-z --until idle --until done --until blocked --until unknown --timeout 300000"])
 
@@ -346,7 +346,7 @@ class LaneTests(unittest.TestCase):
         result_file.write_text("RESULT: done\n")
         result = self.run_tool("wait", "lane-z", "--foreground", "--until-file", str(result_file), FAKE_WAIT="timeout")
         self.assertIn("ends with 'RESULT: done'. The lane is still working 5 min later", result.stdout)
-        self.assertIn("herdr-lane close lane-z --wait", result.stdout)
+        self.assertIn("lane close lane-z --wait", result.stdout)
 
     def test_a_reused_lane_ignores_the_previous_result_even_when_touched(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"
@@ -357,7 +357,7 @@ class LaneTests(unittest.TestCase):
                                "--until-file", str(result_file),
                                FAKE_RESULT_FILE=str(result_file), FAKE_RESULT_TEXT="RESULT: done")
         self.assertIn("the 0.05-minute wait timed out", result.stdout)
-        marker = json.loads((self.state / "herdr-lane/lane-t.sent").read_text())
+        marker = json.loads((self.state / "lane/lane-t.sent").read_text())
         self.assertEqual(marker["file"], str(result_file))
 
     def test_until_file_ends_at_blocked_a_failure_or_the_timeout(self) -> None:
@@ -367,10 +367,10 @@ class LaneTests(unittest.TestCase):
         self.assertIn("goes to the user with your question tool", blocked.stdout)
         gone = self.run_tool("wait", "lane-v", "--foreground", "--until-file", missing, FAKE_BLOCKED="missing")
         self.assertIn(f"its pane exited or was closed before {missing} ended with a RESULT: line", gone.stdout)
-        self.assertEqual(lane_events(self.state / "herdr-lane", "lane-v")[-1]["ev"], "gone")
+        self.assertEqual(lane_events(self.state / "lane", "lane-v")[-1]["ev"], "gone")
         late = self.run_tool("wait", "lane-w", "--foreground", "--timeout-min", "0.02", "--until-file", missing)
         self.assertIn("the 0.02-minute wait timed out", late.stdout)
-        self.assertIn(f"re-arm with herdr-lane wait lane-w --until-file {missing}", late.stdout)
+        self.assertIn(f"re-arm with lane wait lane-w --until-file {missing}", late.stdout)
 
     def test_until_file_needs_an_absolute_path(self) -> None:
         result = self.run_tool("wait", "lane-y", "--foreground", "--until-file", "scratch/result.md")
@@ -394,7 +394,7 @@ class LaneTests(unittest.TestCase):
         first = self.run_tool("wait", "lane-i", "--thread", "t", FAKE_HOLD=str(release))
         try:
             self.assertEqual(first.returncode, 0, first.stderr)
-            pid_file = self.state / "herdr-lane/lane-i.pid"
+            pid_file = self.state / "lane/lane-i.pid"
             self.wait_for(pid_file.exists)
             old = json.loads(pid_file.read_text())["pid"]
             second = self.run_tool("wait", "lane-i", "--thread", "t")
@@ -414,18 +414,18 @@ class LaneTests(unittest.TestCase):
         self.assertIn(f"replaced the earlier wait pid={old}", self.log("lane-i"))
         ended = [row for row in self.events("lane-i") if row["ev"] == "ended"]
         self.assertEqual([(row.get("reason"), row.get("pid"), row.get("replaced_by")) for row in ended],
-                         [("replaced", old, "herdr-lane wait")])
+                         [("replaced", old, "lane wait")])
 
     def test_a_herdr_call_stopped_before_its_wait_is_the_wait_stopped_not_a_failure(self) -> None:
         """A replacement writes the wait's marker before any signal: a herdr call that died of SIGTERM while that
         marker names its wait was stopped with it, never reported as the wait failing (exit -15)."""
         result = self.run_tool("wait", "lane-replaced", "--foreground", FAKE_STOP="replaced")
         self.assertEqual(result.returncode, 5, result.stdout + result.stderr)  # REPLACED_EXIT
-        self.assertIn("replaced by a newer `herdr-lane wait`", result.stdout)
+        self.assertIn("replaced by a newer `lane wait`", result.stdout)
         self.assertNotIn("the wait failed", result.stdout + self.log("lane-replaced"))
         self.assertEqual([(row["ev"], row.get("reason"), row.get("signal")) for row in self.events("lane-replaced")],
                          [("armed", None, None), ("ended", "replaced", "SIGTERM")])
-        self.assertFalse((self.state / "herdr-lane/lane-replaced.pid").exists())
+        self.assertFalse((self.state / "lane/lane-replaced.pid").exists())
 
     def test_an_agent_get_stopped_by_a_replacement_is_the_wait_stopped(self) -> None:
         """As a stopped `agent wait` above, and as Rex's rex_run: a JSON call (`agent get`, the polled wait's look)
@@ -434,15 +434,15 @@ class LaneTests(unittest.TestCase):
         herdr = Path(self.tmp.name) / "bin/herdr"
         herdr.rename(real)
         herdr.write_text('#!/bin/sh\nif [ "$1 $2" = "agent get" ] && [ -n "$FAKE_GET_STOP" ]; then\n'
-                         '  printf \'{"pid": %s, "by": "herdr-lane wait"}\' "$PPID" '
-                         '> "$XDG_STATE_HOME/herdr-lane/$3.replaced"; kill -TERM $$\nfi\n'
+                         '  printf \'{"pid": %s, "by": "lane wait"}\' "$PPID" '
+                         '> "$XDG_STATE_HOME/lane/$3.replaced"; kill -TERM $$\nfi\n'
                          'if [ -n "$FAKE_STDIN_PROBE" ]; then cat >> "$FAKE_STDIN_PROBE"; fi\n'
                          f'exec "{real}" "$@"\n')
         herdr.chmod(0o755)
         missing = str(Path(self.tmp.name) / "missing.md")
         result = self.run_tool("wait", "lane-g", "--foreground", "--until-file", missing, FAKE_GET_STOP="1")
         self.assertEqual(result.returncode, 5, result.stdout + result.stderr)  # REPLACED_EXIT
-        self.assertIn("replaced by a newer `herdr-lane wait`", result.stdout)
+        self.assertIn("replaced by a newer `lane wait`", result.stdout)
         self.assertEqual(self.events("lane-g")[-1].get("reason"), "replaced")
         # Every herdr call runs with no stdin: over SSH a remote op's stdin is its coordinator's session.
         probe = Path(self.tmp.name) / "stdin-probe"
@@ -476,7 +476,7 @@ class LaneTests(unittest.TestCase):
         self.addCleanup(wait.kill)
         self.wait_for(lambda: any(line.endswith("--timeout 3600000") for line in self.lines()))  # holding
         self.assertEqual([row["ev"] for row in self.events("lane-n")], ["armed"])
-        lock = os.open(self.state / "herdr-lane", os.O_RDONLY)
+        lock = os.open(self.state / "lane", os.O_RDONLY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)  # the stop's ledger flush waits here, after its log line
             release.touch()  # the herdr call dies of SIGTERM: the wait stops, as replaced
@@ -487,7 +487,7 @@ class LaneTests(unittest.TestCase):
             os.close(lock)
         out, err = wait.communicate(timeout=30)
         self.assertEqual(wait.returncode, 5, out + err)  # REPLACED_EXIT
-        self.assertIn("replaced by a newer `herdr-lane wait`", out)
+        self.assertIn("replaced by a newer `lane wait`", out)
         self.assertNotIn("this wait was stopped", self.log("lane-n"))
         self.wait_for(lambda: len(self.events("lane-n")) > 1)  # a flush past its bound is a detached flusher's
         self.assertEqual([(row["ev"], row.get("reason")) for row in self.events("lane-n")],
@@ -499,21 +499,21 @@ class LaneTests(unittest.TestCase):
         self.wait_for(lambda: any(line.endswith("--timeout 3600000") for line in self.lines()))
         child.send_signal(signal.SIGTERM)
         out, _ = child.communicate(timeout=10)
-        self.assertIn("this wait was stopped. Not a lane result: re-arm with herdr-lane wait lane-k", out)
+        self.assertIn("this wait was stopped. Not a lane result: re-arm with lane wait lane-k", out)
         self.assertEqual(child.returncode, 0)
         sleeping = subprocess.run(["pgrep", "-f", f"{self.calls.parent}/bin/herdr agent wait lane-k"],
                                   capture_output=True, text=True).stdout
         self.assertEqual(sleeping.strip(), "")
         # Logged, and its pid file gone: nobody counts it as armed (Claude Code's TaskStop sends SIGTERM).
         self.assertIn("stopped by SIGTERM: Herdr lane lane-k: this wait was stopped", self.log("lane-k"))
-        self.assertFalse((self.state / "herdr-lane/lane-k.pid").exists())
+        self.assertFalse((self.state / "lane/lane-k.pid").exists())
         self.assertEqual([(row["ev"], row.get("reason"), row.get("signal")) for row in self.events("lane-k")],
                          [("armed", None, None), ("ended", "stopped", "SIGTERM")])
 
     def test_a_stale_pid_file_is_no_armed_wait_and_is_removed(self) -> None:
-        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "herdr-lane", "wait", "lane-p2"])
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "lane", "wait", "lane-p2"])
         try:
-            pid_file = self.state / "herdr-lane/lane-p.pid"
+            pid_file = self.state / "lane/lane-p.pid"
             pid_file.parent.mkdir(parents=True, exist_ok=True)
             pid_file.write_text(json.dumps({"pid": sleeper.pid, "until_file": None}))  # a reused pid: another lane's
             result = self.run_tool("wait", "lane-p", "--foreground", "--timeout-min", "0.02")
@@ -533,7 +533,7 @@ class LaneTests(unittest.TestCase):
         second = self.run_tool("send", "lane-q", "also fix the docs", "--foreground",
                                FAKE_RESULT_FILE=str(result_file), FAKE_RESULT_TEXT="RESULT: done")
         out, _ = first.communicate(timeout=10)
-        self.assertIn(f"replaced by a newer `herdr-lane send --until-file {result_file}`, which carries on", out)
+        self.assertIn(f"replaced by a newer `lane send --until-file {result_file}`, which carries on", out)
         self.assertIn("not an event, ignore it", out)
         self.assertEqual(first.returncode, 5)  # REPLACED_EXIT
         self.assertIn(f"ends with 'RESULT: done'. The lane is done. Kept --until-file {result_file}", second.stdout)
@@ -582,7 +582,7 @@ class LaneTests(unittest.TestCase):
         # The coordinator never had it: logged as not delivered, the record tells nothing (still owed).
         self.assertEqual([(row["ev"], row.get("reason"), row.get("kind")) for row in self.events("lane-c")],
                          [("armed", None, None), ("ended", "not_delivered", "settled")])
-        self.assertNotIn("last", json.loads((self.state / "herdr-lane/lane-c.sent").read_text()))
+        self.assertNotIn("last", json.loads((self.state / "lane/lane-c.sent").read_text()))
         self.run_tool("wait", "lane-c", "--thread", "t", "--no-detach")
         self.assertEqual(self.events("lane-c")[-1]["ev"], "settled")
 
@@ -600,7 +600,7 @@ class LaneTests(unittest.TestCase):
         try:
             result = self.run_tool("send", "lane-e", "go", "--thread", "t", FAKE_HOLD=str(release))
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("armed: herdr-lane send lane-e", result.stdout)
+            self.assertIn("armed: lane send lane-e", result.stdout)
             self.wait_for(lambda: any(row["ev"] == "armed" for row in self.events("lane-e")))
             waits = {row["pid"] for row in self.events("lane-e") if row["ev"] == "armed"}
             self.assertTrue(waits and all(pid_alive(pid) for pid in waits), "the detached wait still holds")
@@ -616,20 +616,20 @@ class LaneTests(unittest.TestCase):
         self.assertFalse([pid for pid in waits if pid_alive(pid)], "the detached wait exits")
 
     def checkpoint(self, lane: str, text: str) -> None:
-        """What `herdr-lane checkpoint` appends (LifecycleStatusTests in test_lane_status.py cover the command itself)."""
-        path = self.state / f"herdr-lane/{lane}.checkpoints"
+        """What `lane checkpoint` appends (LifecycleStatusTests in test_lane_status.py cover the command itself)."""
+        path = self.state / f"lane/{lane}.checkpoints"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
             handle.write(json.dumps({"time": "2026-11-26T18:36:00+0100", "pane": "w1:p1", "text": text}) + "\n")
 
     def armed(self, lane: str) -> bool:
-        path = self.state / f"herdr-lane/{lane}.log"
+        path = self.state / f"lane/{lane}.log"
         return path.exists() and "armed" in path.read_text()
 
     def checkpoint_baseline(self, lane: str, pattern: str) -> bool:
         """The lane's send marker keeps a checkpoint baseline counted for this pattern (a wait saved it)."""
         try:
-            marker = json.loads((self.state / f"herdr-lane/{lane}.sent").read_text())
+            marker = json.loads((self.state / f"lane/{lane}.sent").read_text())
         except (OSError, ValueError):
             return False
         return (marker.get("checkpoints") or {}).get("pattern") == pattern
@@ -648,7 +648,7 @@ class LaneTests(unittest.TestCase):
         out, err = wait.communicate(timeout=30)
         self.assertEqual(wait.returncode, 4, err)
         self.assertIn("Herdr lane lane-k: CHECKPOINT night lanes may be released (still working); "
-                      f"re-arm: herdr-lane wait lane-k --until-file {result_file}.", out)
+                      f"re-arm: lane wait lane-k --until-file {result_file}.", out)
         self.assertNotIn("earlier assignment", out)
         self.assertIn("CHECKPOINT night lanes", self.log("lane-k"))
         # Re-armed, the same checkpoint does not end the wait again; the next one does.
@@ -667,7 +667,7 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("ends with 'RESULT: done'", done.stdout)
         self.assertIn("Checkpoints since the send: fourth.", done.stdout)
-        record = json.loads((self.state / "herdr-lane/lane-k.sent").read_text())
+        record = json.loads((self.state / "lane/lane-k.sent").read_text())
         self.assertEqual(record["checkpoints"]["log"], 5)
         # Each outcome told once, by the wait that told it; the record keeps the result told for this send.
         rows = self.events("lane-k")
@@ -695,12 +695,12 @@ class LaneTests(unittest.TestCase):
             handle.write("step 3 done\n- CHECKPOINT: night lanes may be released\nCHECKPOINT rc tagged\n")
         out, err = wait.communicate(timeout=30)
         self.assertEqual(wait.returncode, 4, err)
-        self.assertIn("CHECKPOINT rc tagged (still working); re-arm: herdr-lane wait lane-p --until-file "
+        self.assertIn("CHECKPOINT rc tagged (still working); re-arm: lane wait lane-p --until-file "
                       f"{result_file} --checkpoint-file {progress}.", out)
         self.assertNotIn("old news", out)
         self.assertNotIn("night lanes", out)  # not at the start of the line: the default pattern skips it
         # Another pattern than the send's counts from when the wait arms; it is repeated in the re-arm command.
-        (self.state / "herdr-lane/lane-p.log").write_text("")
+        (self.state / "lane/lane-p.log").write_text("")
         custom = self.background("wait", "lane-p", "--foreground", "--timeout-min", "0.5", "--until-file",
                                  str(result_file), "--checkpoint-file", str(progress),
                                  "--checkpoint-pattern", "DECIDE|CHECKPOINT:")
@@ -723,7 +723,7 @@ class LaneTests(unittest.TestCase):
         self.checkpoint("lane-n", "ignored")
         out, _ = wait.communicate(timeout=30)
         self.assertEqual(wait.returncode, 0)
-        self.assertIn(f"re-arm with herdr-lane wait lane-n --until-file {result_file} --no-checkpoints", out)
+        self.assertIn(f"re-arm with lane wait lane-n --until-file {result_file} --no-checkpoints", out)
         self.assertNotIn("CHECKPOINT", out)
         for args, message in ((("--no-checkpoints", "--checkpoint-file", str(result_file)), "excludes"),
                               (("--checkpoint-pattern", "x"), "needs --checkpoint-file"),
@@ -751,7 +751,7 @@ class LaneTests(unittest.TestCase):
                                                     "lane-x: CHECKPOINT and a port"), self.lines()[-1])
 
     def in_async_list(self, shell: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        """Run herdr-lane as `... &` inside a compound command of a non-interactive shell."""
+        """Run lane as `... &` inside a compound command of a non-interactive shell."""
         command = " ".join([sys.executable, str(TOOL), *args])
         return subprocess.run([shell, "-c", f"{command} & wait $!"], env={**self.env, **env},
                               capture_output=True, text=True, timeout=30)
@@ -768,7 +768,7 @@ class LaneTests(unittest.TestCase):
                     self.assertIn("one run_in_background command each. Nothing was sent.", result.stderr)
                     # nothing sent, nothing waited on; only the refusal shown as a Herdr notification
                     self.assertEqual([line for line in self.lines() if "notification show" not in line], [])
-                    self.assertTrue(any("notification show herdr-lane" in line for line in self.lines()))
+                    self.assertTrue(any("notification show lane" in line for line in self.lines()))
                     self.calls.unlink(missing_ok=True)
                 # Claude Code's implied foreground is refused the same way.
                 implied = self.in_async_list(shell, "send", "lane-b", "go", CLAUDE_CODE_SESSION_ID="s1")
@@ -822,7 +822,7 @@ class LifecycleTestCase(unittest.TestCase):
                "agent_session": {"value": "own-session"}}
         self.state.write_text(json.dumps({"panes": [own]}))
         self.calls = base / "calls.log"
-        self.env = {**os.environ, "PATH": path_without_ff(bin_dir), "FAKE_LOG": str(self.calls),
+        self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": path_without_ff(bin_dir), "FAKE_LOG": str(self.calls),
                     "FAKE_STATE": str(self.state), "XDG_STATE_HOME": str(base / "xdg"), "HOME": str(base / "home"),
                     "CLAUDE_CODE_SESSION_ID": "own-session", "HERDR_PANE_ID": "w9:p9",
                     "HERDR_HEAVY_DIR": str(base / "heavy"), "HERDR_SOCKET_PATH": str(base / "no-herdr.sock")}
@@ -924,7 +924,7 @@ effort = "high"
         return self.base / "home/.codex/config.toml"
 
     def record(self, lane: str) -> dict:
-        return json.loads((self.base / f"xdg/herdr-lane/{lane}.lane").read_text())
+        return json.loads((self.base / f"xdg/lane/{lane}.lane").read_text())
 
 
 def wait_for(path: Path, seconds: float = 15) -> bool:
@@ -941,7 +941,7 @@ def no_auto_prune() -> Any:
     """No background auto-prune in the tests that do not ask for it (AutoPruneTests and one close test do), and the
     suite process for the fakes' guards. Each test_lane_*.py module starts its own in setUpModule and stops it
     in tearDownModule, never at import: a worker shares os.environ across modules."""
-    return unittest.mock.patch.dict(os.environ, {"HERDR_LANE_AUTO_PRUNE": "0", **owner_env()})
+    return unittest.mock.patch.dict(os.environ, {"LANE_AUTO_PRUNE": "0", **owner_env()})
 
 
 NO_AUTO_PRUNE = no_auto_prune()

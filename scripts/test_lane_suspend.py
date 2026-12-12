@@ -272,7 +272,7 @@ class LaneSessionHookTest(unittest.TestCase):
         (self.home / HOOK).write_bytes(LANE_SESSION_HOOK.read_bytes())
         (self.home / HOOK_PYTHON).parent.mkdir(parents=True)
         (self.home / HOOK_PYTHON).symlink_to(sys.executable)
-        self.lanes = self.home / ".local/state/herdr-lane"
+        self.lanes = self.home / ".local/state/lane"
         self.lanes.mkdir(parents=True)
         for name, kind in (("lane-x", "codex"), ("lane-g", "agy")):
             (self.lanes / f"{name}.lane").write_text(json.dumps({"kind": kind, "generation": f"gen-{name}",
@@ -443,7 +443,7 @@ class LaneSuspendBase(LaneRexBase):
              "agent_session": ({"source": "herdr:claude", "agent": "claude", "kind": "id", "value": LANE_SESSION}
                                if lane_session is None else lane_session or None)}]
         herdr_state.write_text(json.dumps(state))
-        self.herdr_lane_record("lane-h", "w1:p2", coordinator="w1:p1")
+        self.herdr_backend_lane_record("lane-h", "w1:p2", coordinator="w1:p1")
         return env, herdr_state
 
     def edit_snapshot(self, edit) -> None:
@@ -1181,7 +1181,7 @@ class LaneSuspendTest(LaneSuspendBase):
         self.assertIn(f"coordinator {coord}: its block is gone (nothing to stop)", done.stdout)
 
 class LaneSuspendOnHerdrTest(LaneSuspendBase):
-    def test_a_herdr_lane_and_coordinator_round_trip(self) -> None:
+    def test_a_herdr_backend_lane_and_coordinator_round_trip(self) -> None:
         env, herdr_state = self.herdr_world()
         dry = self.lane("suspend", "--all", **env)
         self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
@@ -1240,7 +1240,7 @@ class LaneSuspendOnHerdrTest(LaneSuspendBase):
         next(row for row in state["panes"] if row["pane_id"] == "w1:p2").update(fields)
         herdr_state.write_text(json.dumps(state))
 
-    def test_a_working_herdr_lane_is_refused_without_interrupt_and_an_interrupt_needs_a_continue(self) -> None:
+    def test_a_working_herdr_backend_lane_is_refused_without_interrupt_and_an_interrupt_needs_a_continue(self) -> None:
         env, herdr_state = self.herdr_world()
         self.set_lane_pane(herdr_state, status="working")
         done = self.lane("suspend", "lane-h", "--yes", "--wait-settled", "0.5", **env)
@@ -1277,7 +1277,7 @@ class LaneSuspendOnHerdrTest(LaneSuspendBase):
         until = shlex.quote(str(result))
         self.assertIn(f"lane-h was interrupted mid-turn: lane send lane-h 'continue' --until-file {until}", back.stdout)
 
-    def test_suspend_leaves_a_herdr_lanes_mux_jobs_as_they_are(self) -> None:
+    def test_suspend_leaves_a_herdr_backend_lanes_mux_jobs_as_they_are(self) -> None:
         # As on Rex: nothing is refused, stopped, deleted or moved (unlike close).
         env, _ = self.herdr_world()
         jobs = self.state_home / "mux-job/herdr"
@@ -1321,7 +1321,7 @@ class LaneSuspendOnHerdrTest(LaneSuspendBase):
         self.assertEqual([row["pane_id"] for row in state["panes"]], ["w1:p11", "w1:p12"], "lane-h's two, on Herdr")
         self.assertEqual(self.record("lane-h")["pane_id"], "w1:p12")
 
-    def test_a_herdr_lane_with_no_session_of_its_kind_is_refused(self) -> None:
+    def test_a_herdr_backend_lane_with_no_session_of_its_kind_is_refused(self) -> None:
         env, herdr_state = self.herdr_world(lane_session={"source": "herdr:codex", "agent": "codex", "kind": "id",
                                                           "value": LANE_SESSION})
         refused = self.lane("suspend", "--all", "--yes", **env)

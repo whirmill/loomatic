@@ -315,7 +315,7 @@ class RexStreamRulesTest(unittest.TestCase):
     def test_a_silent_block_is_looked_at_once_per_backstop(self) -> None:
         clock = FakeClock()
         self.records = [self.root("working", at(1))]
-        if not os.environ.get("HERDR_LANE_FILE_BACKSTOP_S"):
+        if not os.environ.get("LANE_FILE_BACKSTOP_S"):
             self.assertEqual(self.rex.LOOK_BACKSTOP_S, 60)
         minutes = 5
         with mock.patch.object(self.rex, "time", clock), \
@@ -389,7 +389,7 @@ class FewerCallsWatchRexTest(unittest.TestCase):
                            following=following, ledger=ledger, results=results, state=state, watching=watching)
         self.tmp = hygiene.mkdtemp("lane rex ")
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.state_dir = self.tmp / "state" / "herdr-lane"
+        self.state_dir = self.tmp / "state" / "lane"
         self.state_dir.mkdir(parents=True)
         self.clock = FakeClock()
         self.start_at = self.clock.now

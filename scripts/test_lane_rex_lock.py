@@ -96,7 +96,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             for extra in (("--foreground",), ("--no-wait",)):
                 with self.subTest(extra=extra):
                     started = time.monotonic()
-                    res = self.lane("send", "lane-rb", "hello", *extra, HERDR_LANE_LOCK_TIMEOUT_S="0.3")
+                    res = self.lane("send", "lane-rb", "hello", *extra, LANE_LOCK_TIMEOUT_S="0.3")
                     self.assertLess(time.monotonic() - started, 5.0)
                     self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
                     self.assertIn("state lock busy: nothing was sent", res.stderr)
@@ -118,7 +118,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         started = time.monotonic()
         proc = subprocess.Popen([sys.executable, str(LANE), "wait", "lane-rw", "--foreground",
                                  "--until-file", str(result_w)],
-                                env=self.env(HERDR_LANE_FLUSH_TIMEOUT_S="0.5"),
+                                env=self.env(LANE_FLUSH_TIMEOUT_S="0.5"),
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         out = proc.stdout.read()
         err = proc.stderr.read()
@@ -147,7 +147,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         proc_s = subprocess.Popen(
             [sys.executable, str(LANE), "send", "lane-rs", f"work:0.3:{result_s}:RESULT: done",
              "--foreground", "--until-file", str(result_s), "--timeout-min", "1"],
-            env=self.env(HERDR_LANE_FLUSH_TIMEOUT_S="0.5"),
+            env=self.env(LANE_FLUSH_TIMEOUT_S="0.5"),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         self.assertTrue(self.wait_until(lambda: (self.lanes / "lane-rs.pid").exists()), "Rex send did not arm")
@@ -185,7 +185,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         started_m = time.monotonic()
         proc_m = subprocess.Popen(
             [sys.executable, str(LANE), "watch", "lane-ra", "lane-rb2", "--foreground"],
-            env=self.env(HERDR_LANE_FLUSH_TIMEOUT_S="0.5"),
+            env=self.env(LANE_FLUSH_TIMEOUT_S="0.5"),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         out_m = proc_m.stdout.read()
@@ -221,7 +221,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             }))
             rpath.write_text("RESULT: done\n")
         trace = self.tmp / "rex-watch-trace.jsonl"
-        res = self.lane("watch", *lanes, "--foreground", HERDR_LANE_LOCK_TRACE=str(trace))
+        res = self.lane("watch", *lanes, "--foreground", LANE_LOCK_TRACE=str(trace))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         rows = [json.loads(line) for line in trace.read_text().splitlines()]
         flush_rows = [row for row in rows if row["where"].startswith("ledger.flush")]
@@ -282,7 +282,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         res = self.lane(
             "wait", "lane-rcq", "--until-file", str(rpath), "--thread", "thread-rex", "--no-detach",
             PATH=system_path(slow_bin, self.bin),
-            HERDR_LANE_CODEX_QUEUE_TIMEOUT_S="0.4",
+            LANE_CODEX_QUEUE_TIMEOUT_S="0.4",
             CLAUDE_CODE_SESSION_ID="",
         )
         elapsed = time.monotonic() - started
@@ -368,7 +368,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             rpath.write_text(f"iteration {idx}\nRESULT: done\n")
             proc = subprocess.Popen(
                 [sys.executable, str(LANE), "wait", "lane-storm", "--foreground", "--until-file", str(rpath)],
-                env=self.env(HERDR_LANE_FLUSH_TIMEOUT_S="2"),
+                env=self.env(LANE_FLUSH_TIMEOUT_S="2"),
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
             # Jitter SIGTERM across startup, RexStream spawn, event stream, and delivery window.

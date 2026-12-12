@@ -387,7 +387,7 @@ class PresetTests(unittest.TestCase):
 
     def test_review_notes_missing_nvim_and_a_directory_outside_git(self) -> None:
         self.tools("lazygit")
-        (self.state / "herdr-lane").mkdir(parents=True)
+        (self.state / "lane").mkdir(parents=True)
         outside = self.tmp / "plain"
         outside.mkdir()
         herdr = FakeHerdr({"t1": "m"})
@@ -400,11 +400,11 @@ class PresetTests(unittest.TestCase):
 
     def test_review_without_a_file_browses_the_lane_results(self) -> None:
         self.tools("lazygit", "nvim")
-        (self.state / "herdr-lane").mkdir(parents=True)
+        (self.state / "lane").mkdir(parents=True)
         herdr = FakeHerdr({"t1": "m"})
         self.run_preset(herdr, "review")
         viewer = layout.leaves(herdr.tree(next(iter(set(herdr.tabs) - {"t1"}))))[1]
-        self.assertEqual(herdr.typed[viewer], f"nvim -R '{self.state / 'herdr-lane'}'")
+        self.assertEqual(herdr.typed[viewer], f"nvim -R '{self.state / 'lane'}'")
 
     def test_review_of_a_missing_file_opens_nothing(self) -> None:
         herdr = FakeHerdr({"t1": "m"})

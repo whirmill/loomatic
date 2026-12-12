@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-lane prune and the daily auto-prune."""
+"""lane prune and the daily auto-prune."""
 from __future__ import annotations
 
 import contextlib
@@ -33,12 +33,12 @@ class PruneFixture(unittest.TestCase):
         bin_dir.mkdir()
         (bin_dir / "herdr").write_text("#!/bin/sh\necho '{\"error\":{\"code\":\"no_server\"}}' >&2\nexit 1\n")
         (bin_dir / "herdr").chmod(0o755)
-        self.dir = self.base / "xdg/herdr-lane"
+        self.dir = self.base / "xdg/lane"
         self.dir.mkdir(parents=True)
         self.env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                     "XDG_STATE_HOME": str(self.base / "xdg"), "HOME": str(self.base / "home"),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock")}
-        for key in ("LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "HERDR_LANE_PRUNE_DAYS", "HERDR_PANE_ID"):
+        for key in ("LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "LANE_PRUNE_DAYS", "HERDR_PANE_ID"):
             self.env.pop(key, None)
         self.outside = self.base / "outside"
         self.outside.mkdir()
@@ -211,7 +211,7 @@ class PruneTests(PruneFixture):
                     result = self.run_tool(command, f"--days={days}")
                     self.assertEqual(result.returncode, 2, result.stdout)
                     self.assertIn("--days must be a finite number", result.stderr)
-        refused = self.run_tool("prune", HERDR_LANE_PRUNE_DAYS="nan")
+        refused = self.run_tool("prune", LANE_PRUNE_DAYS="nan")
         self.assertEqual(refused.returncode, 2, refused.stdout)
         self.assertTrue((directory / "fresh.md").exists())
         self.assertEqual(self.run_tool("prune").returncode, 0)
@@ -500,16 +500,16 @@ class PruneTests(PruneFixture):
         fd = os.open(self.dir, os.O_RDONLY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            with unittest.mock.patch.dict(os.environ, {"HERDR_LANE_LOCK_TRACE": str(trace)}):
+            with unittest.mock.patch.dict(os.environ, {"LANE_LOCK_TRACE": str(trace)}):
                 found = pruning.holds()
                 self.assertIn("wait-j", found.waited)
                 self.assertIn("writer-h", found.by_lane)
                 entries = pruning.survey()
                 self.assertTrue(entries)
                 self.assertEqual(pruning.judge("done-a", self.dir / "done-a", found).state, "released")
-                inv = self.run_tool("inventory", "--json", HERDR_LANE_LOCK_TRACE=str(trace))
+                inv = self.run_tool("inventory", "--json", LANE_LOCK_TRACE=str(trace))
                 self.assertEqual(inv.returncode, 0, inv.stderr)
-                dry = self.run_tool("prune", "--dry-run", "--json", HERDR_LANE_LOCK_TRACE=str(trace))
+                dry = self.run_tool("prune", "--dry-run", "--json", LANE_LOCK_TRACE=str(trace))
                 self.assertEqual(dry.returncode, 0, dry.stderr)
         finally:
             os.close(fd)
@@ -677,22 +677,22 @@ class PruneTests(PruneFixture):
             alias_xdg = self.outside / "alias-xdg"
             alias_xdg.symlink_to(real_xdg, target_is_directory=True)
             pairs = [
-                (alias_xdg, real_xdg / "herdr-lane/done-a/brief.md"),
-                (real_xdg, alias_xdg / "herdr-lane/done-a/brief.md"),
-                (real_xdg, alias_xdg / "herdr-lane/done-a"),
+                (alias_xdg, real_xdg / "lane/done-a/brief.md"),
+                (real_xdg, alias_xdg / "lane/done-a/brief.md"),
+                (real_xdg, alias_xdg / "lane/done-a"),
             ]
             # On macOS (/var -> /private/var), exercise the real /var <-> /private/var alias directly.
             norm_xdg = Path(os.path.normpath(self.env["XDG_STATE_HOME"]))
             if str(norm_xdg).startswith("/var/") and str(real_xdg).startswith("/private/var/"):
                 pairs.extend([
-                    (norm_xdg, real_xdg / "herdr-lane/done-a/brief.md"),
-                    (real_xdg, norm_xdg / "herdr-lane/done-a/brief.md"),
+                    (norm_xdg, real_xdg / "lane/done-a/brief.md"),
+                    (real_xdg, norm_xdg / "lane/done-a/brief.md"),
                 ])
             elif Path("/var").is_symlink() and os.path.realpath("/var") == "/private/var" and str(real_xdg).startswith("/private/var/"):
                 var_xdg = Path("/" + str(real_xdg).removeprefix("/private/"))
                 pairs.extend([
-                    (var_xdg, real_xdg / "herdr-lane/done-a/brief.md"),
-                    (real_xdg, var_xdg / "herdr-lane/done-a/brief.md"),
+                    (var_xdg, real_xdg / "lane/done-a/brief.md"),
+                    (real_xdg, var_xdg / "lane/done-a/brief.md"),
                 ])
             for xdg_root, ref_path in pairs:
                 (self.dir / "other.sent").write_text(json.dumps({"time": 1.0, "file": str(ref_path)}))
@@ -951,10 +951,10 @@ class AutoPruneTests(PruneFixture):
         with unittest.mock.patch.object(auto.subprocess, "Popen") as spawn:
             spawn.return_value.returncode = 0  # the /bin/sh that backgrounds the run
             for value in ("0", "off", "False", "no"):
-                with unittest.mock.patch.dict(os.environ, {"HERDR_LANE_AUTO_PRUNE": value}):
+                with unittest.mock.patch.dict(os.environ, {"LANE_AUTO_PRUNE": value}):
                     self.assertFalse(auto.trigger())
             spawn.assert_not_called()
-            with unittest.mock.patch.dict(os.environ, {"HERDR_LANE_AUTO_PRUNE": "1"}):
+            with unittest.mock.patch.dict(os.environ, {"LANE_AUTO_PRUNE": "1"}):
                 self.assertTrue(auto.trigger())  # no stamp yet: due
                 self.assertEqual(spawn.call_count, 1)
                 command, options = spawn.call_args.args[0], spawn.call_args.kwargs
@@ -995,7 +995,7 @@ class AutoPruneTests(PruneFixture):
         self.lane("done-a")
         self.lane("legacy-b", released=False)
         auto = self.autoprune()
-        with unittest.mock.patch.dict(os.environ, {"HERDR_LANE_AUTO_PRUNE": "1"}):
+        with unittest.mock.patch.dict(os.environ, {"LANE_AUTO_PRUNE": "1"}):
             started = time.monotonic()
             self.assertTrue(auto.trigger())
             self.assertLess(time.monotonic() - started, 1.0)  # returns without waiting for the run

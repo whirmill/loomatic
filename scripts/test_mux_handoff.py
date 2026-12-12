@@ -529,7 +529,7 @@ class MuxHandoffTest(unittest.TestCase):
         return json.loads(self.herdr_state.read_text())
 
     def lane_dir(self) -> Path:
-        path = self.state_home / "herdr-lane"
+        path = self.state_home / "lane"
         path.mkdir(parents=True, exist_ok=True)
         return path
 
@@ -891,7 +891,7 @@ class MuxHandoffTest(unittest.TestCase):
         t.start()
         try:
             res = self.run_handoff("block:coord", "--yes", "--adopt-lanes", "--json",
-                                   HERDR_LANE_LOCK_TIMEOUT_S="2")
+                                   LANE_LOCK_TIMEOUT_S="2")
         finally:
             t.join()
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -906,7 +906,7 @@ class MuxHandoffTest(unittest.TestCase):
         fd2 = os.open(self.lane_dir(), os.O_RDONLY)
         fcntl.flock(fd2, fcntl.LOCK_EX)
         try:
-            busy = self.run_handoff("block:coord", "--yes", "--adopt-lanes", HERDR_LANE_LOCK_TIMEOUT_S="0.15")
+            busy = self.run_handoff("block:coord", "--yes", "--adopt-lanes", LANE_LOCK_TIMEOUT_S="0.15")
         finally:
             fcntl.flock(fd2, fcntl.LOCK_UN)
             os.close(fd2)

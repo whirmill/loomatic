@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Herdr's event bus in the helpers: herdr_events, herdr-lane --until-file and herdr-service waits.
+"""Herdr's event bus in the helpers: herdr_events, lane --until-file and herdr-service waits.
 
 A fake Herdr server listens on a temporary Unix socket and speaks the
 events.subscribe protocol (newline-delimited JSON); fake herdr CLIs answer the
@@ -21,7 +21,7 @@ import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LANE = ROOT / "herdr/bin/herdr-lane"
+LANE = ROOT / "mux/bin/lane"
 LANEGUARD = ROOT / "herdr/plugins/laneguard/laneguard.py"
 SERVICE = ROOT / "herdr/bin/herdr-service"
 spec = importlib.util.spec_from_file_location("herdr_events", ROOT / "mux/lib/herdr_events.py")
@@ -211,11 +211,11 @@ class LaneEventTests(Base):
         (bin_dir / "herdr").write_text(FAKE_HERDR_EVENTS)
         (bin_dir / "herdr").chmod(0o755)
         self.result = self.base / "result.md"
-        self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(self.calls),
+        self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(self.calls),
                     "FAKE_DIR": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
                     "HERDR_SOCKET_PATH": str(self.sock), "FAKE_WAIT": "done"}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "HERDR_LANE_FILE_BACKSTOP_S", "HERDR_LANE_IDLE_GRACE_S",
-                    "HERDR_LANE_CHECKPOINT_BACKSTOP_S", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW"):
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S", "LANE_IDLE_GRACE_S",
+                    "LANE_CHECKPOINT_BACKSTOP_S", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW"):
             self.env.pop(key, None)
         self.server = FakeServer(self.sock)
 
@@ -243,7 +243,7 @@ class LaneEventTests(Base):
         self.server.emit("pane_agent_status_changed", pane_id="w1:p1", workspace_id="w1", agent_status="done")
         out = self.finish(process)
         self.assertIn(f"{self.result} ends with 'RESULT: done'. The lane is done.", out)
-        # On the lane's own change, not on the checkpoint backstop (15 s, HERDR_LANE_CHECKPOINT_BACKSTOP_S).
+        # On the lane's own change, not on the checkpoint backstop (15 s, LANE_CHECKPOINT_BACKSTOP_S).
         self.assertLess(time.monotonic() - written, 10)
         self.assertFalse([line for line in self.lines() if "--until blocked --timeout 5000" in line], self.lines())
 
@@ -297,7 +297,7 @@ class LaneEventTests(Base):
             "⏺ Bash(pnpm test) running in background · quota checks\n"
             "Error from server (Forbidden): pods is forbidden\n"
             "● I'll wait for the build; the API is not available until it starts.\n> \n")
-        out = self.finish(self.start(FAKE_AGENT_STATUS="idle", HERDR_LANE_IDLE_GRACE_S="0.5"))
+        out = self.finish(self.start(FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5"))
         self.assertIn("has been idle for", out)
         self.assertNotIn("harness error", out)
 
@@ -327,11 +327,11 @@ class LaneEventTests(Base):
     def test_a_quiet_lane_without_a_result_wakes_after_the_grace(self) -> None:
         (self.base / "screen").write_text("● Waiting for the build to finish\n> \n")
         started = time.monotonic()
-        out = self.finish(self.start(FAKE_AGENT_STATUS="idle", HERDR_LANE_IDLE_GRACE_S="0.5"))
+        out = self.finish(self.start(FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5"))
         self.assertLess(time.monotonic() - started, 20)
         self.assertIn("has been idle for 0.00833333 min without a RESULT: line", out)
         self.assertIn("its screen ends with '>'", out)
-        self.assertIn(f"re-arm with herdr-lane wait lane-e --until-file {self.result}", out)
+        self.assertIn(f"re-arm with lane wait lane-e --until-file {self.result}", out)
 
     def pane_tree(self, delay: float = 2.2) -> subprocess.Popen[str]:
         """A fake pane: its shell, a harness below it, and the background shell running `sleep` that the
@@ -344,7 +344,7 @@ class LaneEventTests(Base):
         return tree
 
     def sent_now(self) -> None:
-        sent = self.base / "state/herdr-lane/lane-e.sent"
+        sent = self.base / "state/lane/lane-e.sent"
         sent.parent.mkdir(parents=True, exist_ok=True)
         sent.write_text(json.dumps({"time": time.time() - 1}))
 
@@ -352,11 +352,11 @@ class LaneEventTests(Base):
         (self.base / "screen").write_text("⏺ gh pr checks --watch running in the background\n> \n")
         self.sent_now()
         tree = self.pane_tree()  # started after the send: this turn's job
-        process = self.start(FAKE_AGENT_STATUS="idle", HERDR_LANE_IDLE_GRACE_S="0.5", HERDR_LANE_JOB_MIN_S="0",
-                             HERDR_LANE_HARNESS_GRACE_S="1")
+        process = self.start(FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5", LANE_JOB_MIN_S="0",
+                             LANE_HARNESS_GRACE_S="1")
         time.sleep(2.5)  # five grace periods
         self.assertIsNone(process.poll())
-        log = (self.base / "state/herdr-lane/lane-e.log").read_text()
+        log = (self.base / "state/lane/lane-e.log").read_text()
         self.assertIn("idle on its own background job pid ", log)
         self.assertIn("(sh, sleep): still waiting", log)
         self.assertEqual(log.count("idle on its own background job"), 1)  # logged once per job
@@ -366,23 +366,23 @@ class LaneEventTests(Base):
         out = self.finish(process)
         self.assertIn("has been idle for 0.00833333 min without a RESULT: line", out)
         self.assertIn("without a background job of its own", out)
-        self.assertIn("herdr-lane read lane-e", out)
+        self.assertIn("lane read lane-e", out)
 
     def test_an_idle_lane_on_its_own_job_is_noticed_once_after_the_bound(self) -> None:
-        """A stray job no longer holds the wait to its timeout: past HERDR_LANE_JOB_NOTICE_S a job
+        """A stray job no longer holds the wait to its timeout: past LANE_JOB_NOTICE_S a job
         notice (exit 4, like a checkpoint) names the job and its age, once per send; the lane is left as is."""
         (self.base / "screen").write_text("⏺ npm run dev running in the background\n> \n")
         self.sent_now()
         tree = self.pane_tree()
-        env = {"FAKE_AGENT_STATUS": "idle", "HERDR_LANE_IDLE_GRACE_S": "0.5", "HERDR_LANE_JOB_MIN_S": "0",
-               "HERDR_LANE_HARNESS_GRACE_S": "1", "HERDR_LANE_JOB_NOTICE_S": "1"}
+        env = {"FAKE_AGENT_STATUS": "idle", "LANE_IDLE_GRACE_S": "0.5", "LANE_JOB_MIN_S": "0",
+               "LANE_HARNESS_GRACE_S": "1", "LANE_JOB_NOTICE_S": "1"}
         process = self.start(**env)
         out, err = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 4, out + err)
         self.assertRegex(out, r"Herdr lane lane-e: JOB NOTICE: idle for 0 min on its own background job pid \d+ "
                               r"\(sh, sleep\), running 0 min, without a RESULT: line in ")
-        self.assertIn(f"re-arm with herdr-lane wait lane-e --until-file {self.result}", out)
-        sent = json.loads((self.base / "state/herdr-lane/lane-e.sent").read_text())
+        self.assertIn(f"re-arm with lane wait lane-e --until-file {self.result}", out)
+        sent = json.loads((self.base / "state/lane/lane-e.sent").read_text())
         self.assertEqual(sent["reported"], ["idle-on-job"])
         process = self.start(**env, FAKE_RESUME="timeout")  # re-armed on the still idle lane: no second notice
         time.sleep(2.5)
@@ -397,12 +397,12 @@ class LaneEventTests(Base):
         self.sent_now()
         tree = self.pane_tree()
         process = subprocess.Popen([sys.executable, str(LANE), "wait", "lane-e", "--foreground", "--timeout-min", "0.5"],
-                                   env={**self.env, "FAKE_AGENT_STATUS": "idle", "HERDR_LANE_IDLE_GRACE_S": "0.5",
-                                        "HERDR_LANE_JOB_MIN_S": "0", "HERDR_LANE_HARNESS_GRACE_S": "1"},
+                                   env={**self.env, "FAKE_AGENT_STATUS": "idle", "LANE_IDLE_GRACE_S": "0.5",
+                                        "LANE_JOB_MIN_S": "0", "LANE_HARNESS_GRACE_S": "1"},
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(2.5)
         self.assertIsNone(process.poll())
-        self.assertIn("idle on its own background job pid ", (self.base / "state/herdr-lane/lane-e.log").read_text())
+        self.assertIn("idle on its own background job pid ", (self.base / "state/lane/lane-e.log").read_text())
         os.killpg(tree.pid, signal.SIGKILL)
         tree.wait()
         self.assertIn("Herdr lane lane-e settled: idle.", self.finish(process))
@@ -412,34 +412,34 @@ class LaneEventTests(Base):
         self.sent_now()
         started = time.monotonic()
         self.assertIn("has been idle for", self.finish(self.start(
-            FAKE_AGENT_STATUS="idle", HERDR_LANE_IDLE_GRACE_S="0.5", HERDR_LANE_JOB_MIN_S="0",
-            HERDR_LANE_HARNESS_GRACE_S="1")))
+            FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5", LANE_JOB_MIN_S="0",
+            LANE_HARNESS_GRACE_S="1")))
         self.assertLess(time.monotonic() - started, 10)
         os.killpg(tree.pid, signal.SIGKILL)
         tree.wait()
-        # Started later but younger than HERDR_LANE_JOB_MIN_S (a status line, a hook): no job either.
+        # Started later but younger than LANE_JOB_MIN_S (a status line, a hook): no job either.
         self.pane_tree()
         self.assertIn("has been idle for", self.finish(self.start(
-            FAKE_AGENT_STATUS="idle", HERDR_LANE_IDLE_GRACE_S="0.5", HERDR_LANE_JOB_MIN_S="600",
-            HERDR_LANE_HARNESS_GRACE_S="1")))
+            FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5", LANE_JOB_MIN_S="600",
+            LANE_HARNESS_GRACE_S="1")))
 
     def test_a_job_started_before_the_last_send_still_counts(self) -> None:
         """A lane starts its watch, the coordinator sends an addendum; the watch is still its job."""
         tree = self.pane_tree()
         time.sleep(1.1)
-        (self.base / "state/herdr-lane").mkdir(parents=True, exist_ok=True)
-        (self.base / "state/herdr-lane/lane-e.sent").write_text(json.dumps({"time": time.time()}))  # after the job
-        process = self.start(FAKE_AGENT_STATUS="idle", HERDR_LANE_IDLE_GRACE_S="0.5", HERDR_LANE_JOB_MIN_S="0",
-                             HERDR_LANE_HARNESS_GRACE_S="1")
+        (self.base / "state/lane").mkdir(parents=True, exist_ok=True)
+        (self.base / "state/lane/lane-e.sent").write_text(json.dumps({"time": time.time()}))  # after the job
+        process = self.start(FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5", LANE_JOB_MIN_S="0",
+                             LANE_HARNESS_GRACE_S="1")
         time.sleep(2)
         self.assertIsNone(process.poll())
-        self.assertIn("idle on its own background job pid ", (self.base / "state/herdr-lane/lane-e.log").read_text())
+        self.assertIn("idle on its own background job pid ", (self.base / "state/lane/lane-e.log").read_text())
         os.killpg(tree.pid, signal.SIGKILL)
         tree.wait()
         self.assertIn("without a background job of its own", self.finish(process))
 
     def test_working_again_within_the_grace_keeps_waiting(self) -> None:
-        process = self.start(HERDR_LANE_IDLE_GRACE_S="1", HERDR_LANE_FILE_BACKSTOP_S="0.2")
+        process = self.start(LANE_IDLE_GRACE_S="1", LANE_FILE_BACKSTOP_S="0.2")
         self.server.wait_subscribers(1)
         self.server.emit("pane_agent_status_changed", pane_id="w1:p1", workspace_id="w1", agent_status="idle")
         time.sleep(0.5)
@@ -450,13 +450,13 @@ class LaneEventTests(Base):
         self.assertIn("ends with 'RESULT: done'", self.finish(process))
 
     def test_the_backstop_finds_a_result_without_any_event(self) -> None:
-        process = self.start(HERDR_LANE_FILE_BACKSTOP_S="0.3", FAKE_WAIT="done")
+        process = self.start(LANE_FILE_BACKSTOP_S="0.3", FAKE_WAIT="done")
         self.server.wait_subscribers(1)
         self.result.write_text("RESULT: BLOCKED need a decision\n")
         self.assertIn("ends with 'RESULT: BLOCKED need a decision'", self.finish(process))
 
     def checkpoint(self, text: str) -> None:
-        path = self.base / "state/herdr-lane/lane-e.checkpoints"
+        path = self.base / "state/lane/lane-e.checkpoints"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
             handle.write(json.dumps({"time": "t", "pane": "w1:p1", "text": text}) + "\n")
@@ -469,7 +469,7 @@ class LaneEventTests(Base):
 
     def test_without_a_result_file_a_checkpoint_ends_the_wait_and_the_lane_works_on(self) -> None:
         self.checkpoint("before this wait")
-        process = self.plain(HERDR_LANE_CHECKPOINT_BACKSTOP_S="0.2")
+        process = self.plain(LANE_CHECKPOINT_BACKSTOP_S="0.2")
         self.server.wait_subscribers(1)
         time.sleep(0.5)
         self.assertIsNone(process.poll())  # the earlier checkpoint is the baseline
@@ -477,7 +477,7 @@ class LaneEventTests(Base):
         out, err = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 4, err)
         self.assertIn("Herdr lane lane-e: CHECKPOINT night lanes may be released (still working); "
-                      "re-arm: herdr-lane wait lane-e.", out)
+                      "re-arm: lane wait lane-e.", out)
         self.assertFalse([line for line in self.lines() if line.startswith("herdr agent wait lane-e --timeout")])
 
     def test_without_a_result_file_the_settle_still_ends_the_wait(self) -> None:
@@ -496,13 +496,13 @@ class LaneEventTests(Base):
         self.assertIn("herdr agent wait lane-e --timeout 30000", self.lines())
 
     def test_a_checkpoint_is_also_read_on_a_state_change(self) -> None:
-        process = self.start(HERDR_LANE_CHECKPOINT_BACKSTOP_S="60")
+        process = self.start(LANE_CHECKPOINT_BACKSTOP_S="60")
         self.server.wait_subscribers(1)
         self.checkpoint("pick a port")
         self.server.emit("pane_agent_status_changed", pane_id="w1:p1", workspace_id="w1", agent_status="working")
         out, err = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 4, err)
-        self.assertIn(f"CHECKPOINT pick a port (still working); re-arm: herdr-lane wait lane-e --until-file {self.result}.",
+        self.assertIn(f"CHECKPOINT pick a port (still working); re-arm: lane wait lane-e --until-file {self.result}.",
                       out)
 
     def test_without_the_event_bus_it_polls_as_before(self) -> None:
@@ -513,12 +513,12 @@ class LaneEventTests(Base):
         self.wait_for(lambda: any("--until blocked --timeout 5000" in line for line in self.lines()))
         self.result.write_text("RESULT: done\n")
         self.assertIn("ends with 'RESULT: done'", self.finish(process))
-        log = (self.base / "state/herdr-lane/lane-e.log").read_text()
+        log = (self.base / "state/lane/lane-e.log").read_text()
         self.assertIn("no Herdr events (events.subscribe refused (unknown_method)); polling the result file", log)
 
 
 class WatchEventTests(Base):
-    """`herdr-lane watch` on Herdr's event bus: one subscription for every local lane."""
+    """`lane watch` on Herdr's event bus: one subscription for every local lane."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -526,12 +526,12 @@ class WatchEventTests(Base):
         bin_dir.mkdir()
         (bin_dir / "herdr").write_text(FAKE_HERDR_EVENTS)
         (bin_dir / "herdr").chmod(0o755)
-        self.states = self.base / "state/herdr-lane"
+        self.states = self.base / "state/lane"
         self.states.mkdir(parents=True)
-        self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(self.calls),
+        self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(self.calls),
                     "FAKE_DIR": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
-                    "HERDR_SOCKET_PATH": str(self.sock), "HERDR_LANE_IDLE_GRACE_S": "600"}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "HERDR_LANE_FILE_BACKSTOP_S",                     "HERDR_LANE_CHECKPOINT_BACKSTOP_S", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "HERDR_LANE_WATCH_POLL_S"):
+                    "HERDR_SOCKET_PATH": str(self.sock), "LANE_IDLE_GRACE_S": "600"}
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S",                     "LANE_CHECKPOINT_BACKSTOP_S", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "LANE_WATCH_POLL_S"):
             self.env.pop(key, None)
         self.server = FakeServer(self.sock)
         for lane, pane in (("lane-a", "w1:p1"), ("lane-b", "w1:p2")):
@@ -572,7 +572,7 @@ class WatchEventTests(Base):
         out = self.finish(process)
         self.assertIn(f"Herdr lane lane-b: {self.file('lane-b')} ends with 'RESULT: done' (lane idle).", out)
         self.assertNotIn("lane-a:", out)
-        self.assertIn("Re-arm: herdr-lane watch lane-a --timeout-min 0.5", out)  # lane-b settled with it
+        self.assertIn("Re-arm: lane watch lane-a --timeout-min 0.5", out)  # lane-b settled with it
         self.assertEqual(len(self.server.requests), 1)
         self.assertFalse(any("ps -A" in line for line in self.lines()))
 
@@ -625,8 +625,8 @@ class WatchEventTests(Base):
                  "data": {"pane_id": "w1:p2", "workspace_id": "w1", "agent_status": "idle"}}
         guard = subprocess.run([sys.executable, str(LANEGUARD)], capture_output=True, text=True, timeout=30,
                                env={**self.env, "HERDR_BIN_PATH": str(self.base / "bin/herdr"),
-                                    "HERDR_LANE_BIN": str(LANE), "HERDR_PLUGIN_STATE_DIR": str(self.base / "plugin"),
-                                    "HERDR_LANEGUARD_SETTLE_S": "0", "HERDR_PLUGIN_EVENT_JSON": json.dumps(event)})
+                                    "LANE_BIN": str(LANE), "HERDR_PLUGIN_STATE_DIR": str(self.base / "plugin"),
+                                    "LANE_GUARD_SETTLE_S": "0", "HERDR_PLUGIN_EVENT_JSON": json.dumps(event)})
         self.assertEqual(guard.returncode, 0, guard.stderr)
         self.assertTrue(any("notification show Lane lane-b has a result nobody is waiting for" in line
                             for line in self.lines()))
@@ -641,13 +641,13 @@ class WatchEventTests(Base):
         self.assertEqual(json.loads((self.states / "lane-b.sent").read_text())["delivered"]["via"], "watch")
 
     def test_the_backstop_finds_a_result_and_a_checkpoint_without_an_event(self) -> None:
-        process = self.watch(HERDR_LANE_CHECKPOINT_BACKSTOP_S="0.3")
+        process = self.watch(LANE_CHECKPOINT_BACKSTOP_S="0.3")
         self.server.wait_subscribers(1)
         with (self.states / "lane-a.checkpoints").open("a") as handle:
             handle.write(json.dumps({"time": "t", "pane": "w1:p1", "text": "pick a port"}) + "\n")
         out = self.finish(process, 4)
         self.assertIn("Herdr lane lane-a: CHECKPOINT pick a port (still working).", out)
-        process = self.watch(HERDR_LANE_FILE_BACKSTOP_S="0.3")
+        process = self.watch(LANE_FILE_BACKSTOP_S="0.3")
         self.wait_for(lambda: len(self.server.requests) >= 2)
         self.file("lane-a").write_text("RESULT: BLOCKED need a decision\n")
         self.assertIn("ends with 'RESULT: BLOCKED need a decision'", self.finish(process))
@@ -677,15 +677,15 @@ class WatchEventTests(Base):
         (self.base / "status-lane-a").write_text("idle")
         (self.base / "status-lane-b").write_text("idle")
         # A grace longer than the second a wake waits for the other lanes' news (COALESCE_S).
-        out = self.finish(self.watch(HERDR_LANE_IDLE_GRACE_S="2"))
+        out = self.finish(self.watch(LANE_IDLE_GRACE_S="2"))
         self.assertIn("Herdr lane lane-b settled: idle, with no background job of its own", out)
         self.assertNotIn("lane-a", out.split("Re-arm")[0])  # still within its grace when lane-b settled
-        out = self.finish(self.watch(HERDR_LANE_IDLE_GRACE_S="2"))
+        out = self.finish(self.watch(LANE_IDLE_GRACE_S="2"))
         self.assertIn(f"Herdr lane lane-a has been idle for 0.0333333 min without a RESULT: line in "
                       f"{self.file('lane-a')} and without a background job of its own; its screen ends with '>'", out)
         self.assertNotIn("lane-b settled", out)  # reported once per send
         process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
-                                    "--timeout-min", "0.03"], env={**self.env, "HERDR_LANE_IDLE_GRACE_S": "2"},
+                                    "--timeout-min", "0.03"], env={**self.env, "LANE_IDLE_GRACE_S": "2"},
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.assertIn("Herdr watch: no event from lane-a, lane-b in 0.03 min", self.finish(process))
 
@@ -695,7 +695,7 @@ class WatchEventTests(Base):
         (self.base / "shell_pid").write_text(str(tree.pid))
         time.sleep(1.5)
         (self.base / "status-lane-a").write_text("idle")
-        env = {"HERDR_LANE_JOB_MIN_S": "0", "HERDR_LANE_HARNESS_GRACE_S": "1", "HERDR_LANE_JOB_NOTICE_S": "1"}
+        env = {"LANE_JOB_MIN_S": "0", "LANE_HARNESS_GRACE_S": "1", "LANE_JOB_NOTICE_S": "1"}
         out = self.finish(self.watch(**env), 4)  # only a notice: the lanes keep going, like a checkpoint
         self.assertRegex(out, r"Herdr lane lane-a: JOB NOTICE: idle for 0 min on its own background job pid \d+ "
                               r"\(sh, sleep\), running 0 min, without a RESULT: line in ")
@@ -709,7 +709,7 @@ class WatchEventTests(Base):
         self.server.close()
         self.sock.unlink()
         self.server = FakeServer(self.sock, refuse="unknown_method")
-        process = self.watch(HERDR_LANE_WATCH_POLL_S="0.2")
+        process = self.watch(LANE_WATCH_POLL_S="0.2")
         self.wait_for(lambda: self.agent_gets() >= 6)  # polled
         self.file("lane-a").write_text("RESULT: done\n")
         self.assertIn("ends with 'RESULT: done'", self.finish(process))
@@ -723,13 +723,13 @@ class ServiceEventTests(Base):
         super().setUp()
         bin_dir = self.base / "bin"
         bin_dir.mkdir()
-        for name, body in (("herdr", service_fakes.FAKE_HERDR), ("herdr-lane", service_fakes.FAKE_LANE),
+        for name, body in (("herdr", service_fakes.FAKE_HERDR), ("lane", service_fakes.FAKE_LANE),
                            ("ps", service_fakes.FAKE_PS)):
             (bin_dir / name).write_text(body)
             (bin_dir / name).chmod(0o755)
         self.state = self.base / "state.json"
         self.state.write_text(json.dumps({"panes": {}, "created": []}))
-        self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_STATE": str(self.state),
+        self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_STATE": str(self.state),
                     "FAKE_LOG": str(self.calls), "XDG_STATE_HOME": str(self.base / "xdg"),
                     "HERDR_SOCKET_PATH": str(self.sock)}
         self.server = FakeServer(self.sock)
