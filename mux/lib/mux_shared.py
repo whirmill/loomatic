@@ -5,8 +5,8 @@ them (the end of this file): their capabilities (Capability, CAPABILITIES, requi
 table) and each tool's seams (SEAMS, seam_env).
 
 Imported by the lane engine (mux_lane), the lane authority guard's callers, the laneguard plugin, mux_heavy (which
-herdr-heavy and lane-heavy run), herdr_shared (which re-exports these names for herdr-service) and
-scripts/check_machines.py; standard library only. Installed as ~/.local/lib/mux/mux_shared.py (mux component).
+herdr-heavy and lane-heavy run), herdr_shared (which re-exports these names for herdr-service),
+scripts/check_machines.py and scripts/check_all.py; standard library only. Installed as ~/.local/lib/mux/mux_shared.py (mux component).
 """
 from __future__ import annotations
 
@@ -136,6 +136,34 @@ def ssh_argv(target: str, command: list[str], *, login: bool = True, held: bool 
     return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=4", *ssh_control_options(held), target,
             "zsh -lc " + shlex.quote(shlex.join(command)) if login else shlex.join(command)]
+
+
+# A saved machine without zsh (umbrelOS drops it on every OS update) fails every login-zsh call with its login shell's
+# "command not found" (exit 127). It is named as such, never as an SSH failure, and nothing falls back to another
+# shell: the machine's PATH and secrets.zsh come from its login zsh (issue #2).
+ZSH_MISSING_FIX = "install zsh there; on umbrelOS after every OS update: sudo apt-get install -y zsh"
+ZSH_PROBE = ["sh", "-c", "command -v zsh"]
+
+
+def zsh_missing(argv: list[str], code: int, timeout: float = 30) -> bool:
+    """Whether the ssh call `argv` (a login-zsh one: its last word the remote command) failed because zsh is not
+    installed there. Only an exit 127 is checked, then with one `sh -c 'command -v zsh'` over the same ssh options
+    and target: zsh is missing when that probe ran and found none (neither 0 nor SSH's 255). A probe that cannot run
+    is not taken as missing zsh."""
+    if code != 127:
+        return False
+    try:
+        probe = subprocess.run([*argv[:-1], shlex.join(ZSH_PROBE)], stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode not in (0, 255) and not probe.stdout.strip()
+
+
+def zsh_missing_message(label: str, target: str) -> str:
+    """The error for a saved machine where SSH works but zsh is not installed, with its fix."""
+    return (f"zsh is not installed on {label} ({target}), and every remote call runs in its login zsh "
+            f"(SSH itself works). Remedy: {ZSH_MISSING_FIX}")
 
 
 def normalize_remote(url: str | None) -> str | None:

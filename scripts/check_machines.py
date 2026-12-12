@@ -85,7 +85,7 @@ sys.path.append(str(ROOT / "scripts"))
 # check_all.py --machine.
 sys.path.append(str(ROOT / "skills/forge-pr-workflow/scripts"))
 _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-from mux_shared import normalize_remote  # noqa: E402
+from mux_shared import normalize_remote, zsh_missing, zsh_missing_message  # noqa: E402
 from bootstrap_sync import is_excluded, is_transient_python_cache  # noqa: E402  the installer's own dir filters
 import bootstrap_backups  # noqa: E402
 from bootstrap_manifest import recorded_components  # noqa: E402  which components a record shows
@@ -918,11 +918,15 @@ def probe(machine: Machine, ref: Reference) -> Machine:
         command = [sys.executable, "-"]
     else:
         command = ssh_command(machine.target, "python3 -")
+    result = None
     try:
         result = subprocess.run(command, input=script, capture_output=True, text=True, timeout=120)
         machine.seen = json.loads(result.stdout.strip().splitlines()[-1])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        machine.error = ("the local probe failed" if machine.target is None
+        machine.error = (zsh_missing_message(machine.label, machine.target)
+                         if machine.target is not None and result is not None
+                         and zsh_missing(command, result.returncode)
+                         else "the local probe failed" if machine.target is None
                          else "reachable in Herdr but not over SSH (BatchMode) for the report" if machine.herdr
                          else "not reachable over SSH (BatchMode) for the report")
     return machine
