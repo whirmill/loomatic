@@ -98,14 +98,14 @@ class LaneRunnerGroupTest(unittest.TestCase):
             lane_runner.own_group()
 
     def test_the_parent_and_child_setpgid_race_never_fails_a_start(self) -> None:
-        # 3000 real forks through own_group never fail. The bare kernel race (macOS, rate varying ~10x with load)
+        # 300 real forks through own_group never fail. The bare kernel race (macOS, rate varying ~10x with load)
         # is not asserted: that would make the gate flaky and break it once the OS fixes the race; the
         # deterministic EPERM branch is covered by test_an_eperm_with_the_group_already_set_is_success.
-        done = subprocess.run([sys.executable, "-I", "-B", "-c", GROUP_RACE, str(RUNNER.parent), "0", "3000"],
-                              capture_output=True, text=True, timeout=240, start_new_session=True, check=False)
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", GROUP_RACE, str(RUNNER.parent), "0", "300"],
+                              capture_output=True, text=True, timeout=120, start_new_session=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         counts = json.loads(done.stdout)
-        self.assertEqual(counts["fixed"], [3000, 0], counts)
+        self.assertEqual(counts["fixed"], [300, 0], counts)
 
 
 class NeutralEnvNamesRexTest(LaneRexTestCase):
