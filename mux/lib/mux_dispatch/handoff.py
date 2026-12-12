@@ -110,7 +110,7 @@ class SourceSpec:
 
 
 def call_timeout(env: Mapping[str, str]) -> float:
-    raw = mux_shared.call_s_env(env)  # LANE_CALL_S, MUX_CALL_S, HERDR_CALL_S
+    raw = mux_shared.call_s_env(env)  # LANE_CALL_S, else MUX_CALL_S
     if not raw:
         return DEFAULT_CALL_S
     try:

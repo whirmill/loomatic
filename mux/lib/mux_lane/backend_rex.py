@@ -65,7 +65,7 @@ from mux_rex.client import NOT_FOUND, UNREACHABLE
 from . import ctx
 from .backend import Event
 from .config import (
-    FILE_BACKSTOP_S, HERDR_CALL_S, SCREEN_TAIL, SETTLED_UNTIL, SHELLS, START_READY_S, SUBMIT_MS, TRUST_READY_MS,
+    CALL_S, FILE_BACKSTOP_S, SCREEN_TAIL, SETTLED_UNTIL, SHELLS, START_READY_S, SUBMIT_MS, TRUST_READY_MS,
 )
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
@@ -147,7 +147,7 @@ def rex_run(*args: str, timeout: float | None = None, local: bool = False, keep_
                               text=True, env=client.scope_env(args, keep_scope=keep_scope)) as call:
             CURRENT.append(call)
             try:
-                stdout, stderr = call.communicate(timeout=timeout or HERDR_CALL_S)
+                stdout, stderr = call.communicate(timeout=timeout or CALL_S)
             except subprocess.TimeoutExpired:
                 call.kill()
                 call.wait()

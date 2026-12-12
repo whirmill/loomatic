@@ -28,8 +28,8 @@ an agent (no Program Activity): docs/mux.md records the gap.
 elsewhere; no Herdr connection), checking the tabs at least every 5 s. --notify is accepted and changes nothing:
 Herdr always notifies at the end (it shows no status for a pane that is not an agent). A pane that herdr-layout
 moved (a new pane ID) is found again by its label and shell PID; Herdr reuses pane IDs, so a pane is the job's only
-with both (an ID alone never closes a pane). Knobs are MUX_JOB_<NAME>, then HERDR_JOB_<NAME> (the neutral name
-wins, as everywhere); MUX_JOB_HERDR (or HERDR_JOB_HERDR) names the herdr CLI.
+with both (an ID alone never closes a pane). Knobs are MUX_JOB_<NAME>, as on Rex; MUX_JOB_HERDR names the herdr
+CLI.
 
 Allowed inside delegated lanes (LOOMATIC_LANE), as on Rex.
 
@@ -59,8 +59,8 @@ NOTIFY_MAX = 400
 
 
 def herdr_bin() -> str:
-    """MUX_JOB_HERDR (HERDR_JOB_HERDR), else herdr on PATH."""
-    explicit = os.environ.get("MUX_JOB_HERDR") or os.environ.get("HERDR_JOB_HERDR")
+    """MUX_JOB_HERDR, else herdr on PATH."""
+    explicit = os.environ.get("MUX_JOB_HERDR")
     if explicit:
         return explicit
     found = shutil.which("herdr")
@@ -167,7 +167,6 @@ class Herdr(core.Backend):
     place = "tab"
     workspace_metavar = "WORKSPACE"
     pane_env = "HERDR_PANE_ID"
-    knob_prefixes = ("MUX_JOB_", "HERDR_JOB_")  # the neutral name wins, as on Rex
     runner_file = SELF
     doc = __doc__ or ""
 
