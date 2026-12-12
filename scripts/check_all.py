@@ -78,11 +78,14 @@ ROOT = Path(__file__).resolve().parents[1]
 # The saved machines (Rex hosts and Herdr machines, this machine's backend first): forge-task's own list, shared with
 # the machine report.
 sys.path.append(str(ROOT / "skills/forge-pr-workflow/scripts"))
+# The saved machines' SSH conventions (a machine without zsh), shared with the lane tooling.
+sys.path.append(str(ROOT / "mux/lib"))
 
 from check_claude_runtime import pinned_claude  # noqa: E402
 from check_rex_runtime import missing_rex_cli  # noqa: E402
 from forge import machine_list  # noqa: E402
 from lane_markers import without_lane_markers  # noqa: E402
+from mux_shared import zsh_missing, zsh_missing_message  # noqa: E402
 
 
 def repo_root() -> Path:
@@ -697,6 +700,8 @@ class RemoteSuites:
             return f"WARNING machine {label}: hermetic suite timed out after {REMOTE_TIMEOUT} s"
         if self.cancelled.is_set():
             return stopped
+        if zsh_missing(command, process.returncode):
+            return f"WARNING machine {label}: {zsh_missing_message(label, target)}"
         return suite_line(label, process.returncode, (stdout + stderr).decode(errors="replace"))
 
     def report(self) -> None:
