@@ -426,8 +426,9 @@ Not on Rex, by design:
   (any OSC 7501 / OSC 9 write is best-effort only and may not reach the user once the block closes),
   and `list` flags the service as `gone (closed by hand at ...)`; Rex has no server hook to tell it
   later (capability table).
-- The hidden `exited`, `closed` and `shell` commands of `herdr-service` (its shell hook, laneguard entry
-  and a lane service's post-exit shell) have no counterpart: the runner does their jobs.
+- The hidden `exited` and `shell` commands of `herdr-service` (its shell hook and a lane service's post-exit
+  shell) have no counterpart: the runner does their jobs. `mux-service closed` exists on both and exits 69 on
+  Rex, naming the missing pane-close hook (capability table).
 
 ## mux-job
 
