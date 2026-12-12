@@ -487,10 +487,6 @@ else:
             self.assertEqual(rows[0]["verdict"]["kind"], "settled")
             self.assertTrue(rows[0]["verdict"]["ends"])
             self.assertIn("settled", rows[0]["reported"])
-            # Legacy peer raw row (no verdict key) judged by row_verdict: still yields "settled"!
-            v_legacy = watching.row_verdict({"lane": "fix-rem", "state": "idle", "complete": True, "result": None},
-                                            spec, 0.0)
-            self.assertEqual((v_legacy.kind, v_legacy.ends), ("settled", True))
 
 
 

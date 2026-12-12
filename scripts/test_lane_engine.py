@@ -335,10 +335,10 @@ class LazyImportTests(unittest.TestCase):
 
 
 class NeutralEnvNameTests(unittest.TestCase):
-    """Every lane setting is LANE_<X> with the permanent alias HERDR_LANE_<X>, the neutral name winning; the
-    call bound is one setting under four names. The Herdr engine side (scripts/test_lane_rex.py has Rex's)."""
+    """Every lane setting is LANE_<X>; the call bound is one setting under three names. The Herdr engine side
+    (scripts/test_lane_rex.py has Rex's)."""
 
-    CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S", "HERDR_LANE_CALL_S", "HERDR_CALL_S")
+    CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S", "HERDR_CALL_S")
 
     def only(self, values: dict[str, str], *names: str):
         """os.environ without `names` (and the call-bound names), plus `values`, until the test ends."""
@@ -350,9 +350,8 @@ class NeutralEnvNameTests(unittest.TestCase):
         os.environ.update(values)
 
     def cases(self, suffix: str) -> list[tuple[dict[str, str], str]]:
-        """Each name alone, then both set (the neutral one wins): (environment, the value read)."""
-        neutral, alias = f"LANE_{suffix}", f"HERDR_LANE_{suffix}"
-        return [({neutral: "7"}, "7"), ({alias: "8"}, "8"), ({neutral: "7", alias: "8"}, "7")]
+        """The neutral name set: (environment, the value read)."""
+        return [({f"LANE_{suffix}": "7"}, "7")]
 
     def test_config_constants_read_the_neutral_name_first(self) -> None:
         for attribute, suffix in (("IDLE_GRACE_S", "IDLE_GRACE_S"), ("PRUNE_DAYS", "PRUNE_DAYS"),
@@ -360,20 +359,19 @@ class NeutralEnvNameTests(unittest.TestCase):
                                   ("CODEX_QUEUE_TIMEOUT_S", "CODEX_QUEUE_TIMEOUT_S")):
             for env, value in self.cases(suffix):
                 with self.subTest(attribute=attribute, env=env), unittest.mock.patch.dict(os.environ):
-                    for name in (f"LANE_{suffix}", f"HERDR_LANE_{suffix}"):
-                        os.environ.pop(name, None)
+                    os.environ.pop(f"LANE_{suffix}", None)
                     self.assertEqual(getattr(lane_module("config", **env), attribute), float(value))
 
-    def test_the_call_bound_is_one_setting_under_four_names(self) -> None:
+    def test_the_call_bound_is_one_setting_under_three_names(self) -> None:
         for name in self.CALL_NAMES:
             with self.subTest(alone=name), unittest.mock.patch.dict(os.environ):
                 for other in self.CALL_NAMES:
                     os.environ.pop(other, None)
                 self.assertEqual(lane_module("config", **{name: "3"}).HERDR_CALL_S, 3.0)
-        # The first set wins: LANE_CALL_S, MUX_CALL_S, then the aliases.
-        for env, value in (({"LANE_CALL_S": "1", "MUX_CALL_S": "2", "HERDR_LANE_CALL_S": "3", "HERDR_CALL_S": "4"}, 1),
-                           ({"MUX_CALL_S": "2", "HERDR_LANE_CALL_S": "3", "HERDR_CALL_S": "4"}, 2),
-                           ({"HERDR_LANE_CALL_S": "3", "HERDR_CALL_S": "4"}, 3), ({}, 60)):
+        # The first set wins: LANE_CALL_S, MUX_CALL_S, then HERDR_CALL_S.
+        for env, value in (({"LANE_CALL_S": "1", "MUX_CALL_S": "2", "HERDR_CALL_S": "4"}, 1),
+                           ({"MUX_CALL_S": "2", "HERDR_CALL_S": "4"}, 2),
+                           ({"HERDR_CALL_S": "4"}, 4), ({}, 60)):
             with self.subTest(env=env), unittest.mock.patch.dict(os.environ):
                 for other in self.CALL_NAMES:
                     os.environ.pop(other, None)
@@ -387,22 +385,19 @@ class NeutralEnvNameTests(unittest.TestCase):
         for suffix, reader in readers:
             for env, value in self.cases(suffix):
                 with self.subTest(suffix=suffix, env=env):
-                    self.only(env, f"LANE_{suffix}", f"HERDR_LANE_{suffix}", "LANE_LOCK_TIMEOUT_S",
-                              "HERDR_LANE_LOCK_TIMEOUT_S")
+                    self.only(env, f"LANE_{suffix}", "LANE_LOCK_TIMEOUT_S")
                     self.assertEqual(reader(), float(value))
-        for env, enabled in (({"LANE_AUTO_PRUNE": "0"}, False), ({"HERDR_LANE_AUTO_PRUNE": "0"}, False),
-                             ({"LANE_AUTO_PRUNE": "1", "HERDR_LANE_AUTO_PRUNE": "0"}, True), ({}, True)):
+        for env, enabled in (({"LANE_AUTO_PRUNE": "0"}, False), ({"LANE_AUTO_PRUNE": "1"}, True), ({}, True)):
             with self.subTest(env=env):
-                self.only(env, "LANE_AUTO_PRUNE", "HERDR_LANE_AUTO_PRUNE")
+                self.only(env, "LANE_AUTO_PRUNE")
                 self.assertIs(autoprune.enabled(), enabled)
         ignored = {signal.SIGINT: signal.getsignal(signal.SIGINT), signal.SIGQUIT: signal.getsignal(signal.SIGQUIT)}
         for number in ignored:
             signal.signal(number, signal.SIG_IGN)  # as `... &` in a non-interactive shell starts it
         try:
-            for env, refused in (({}, True), ({"LANE_ASYNC_OK": "1"}, False), ({"HERDR_LANE_ASYNC_OK": "1"}, False),
-                                 ({"LANE_ASYNC_OK": "0", "HERDR_LANE_ASYNC_OK": "1"}, True)):
+            for env, refused in (({}, True), ({"LANE_ASYNC_OK": "1"}, False), ({"LANE_ASYNC_OK": "0"}, True)):
                 with self.subTest(env=env):
-                    self.only(env, "LANE_ASYNC_OK", "HERDR_LANE_ASYNC_OK")
+                    self.only(env, "LANE_ASYNC_OK")
                     self.assertIs(processes.async_list(), refused)
         finally:
             for number, handler in ignored.items():
@@ -414,9 +409,8 @@ class NeutralEnvNameTests(unittest.TestCase):
         (slow / "herdr").write_text("#!/bin/sh\nexec sleep 20\n")
         (slow / "herdr").chmod(0o755)
         self.only({"PATH": f"{slow}{os.pathsep}{os.environ['PATH']}"})
-        for env in ({"LANE_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5"}, {"HERDR_LANE_CALL_S": "0.5"},
-                    {"HERDR_CALL_S": "0.5"}, {"LANE_CALL_S": "0.5", "HERDR_LANE_CALL_S": "60"},
-                    {"MUX_CALL_S": "0.5", "HERDR_CALL_S": "60"}):
+        for env in ({"LANE_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5"},
+                    {"HERDR_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5", "HERDR_CALL_S": "60"}):
             with self.subTest(env=env):
                 api = lane_module("api", **env)
                 started = time.monotonic()
@@ -428,16 +422,14 @@ class NeutralEnvNameTests(unittest.TestCase):
                   "from mux_lane import ctx, texts\nctx.TOOL = sys.argv[2]\n"
                   "print(texts.tool_words(texts.TOPICS['state']))\n")
         shown = {}
-        for tool in ("herdr-lane", "lane"):
+        for tool in ("lane",):
             done = subprocess.run([sys.executable, "-c", script, str(ROOT / "mux/lib"), tool], capture_output=True,
                                   text=True, timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
             self.assertEqual(done.returncode, 0, done.stderr)
             shown[tool] = done.stdout
-        self.assertIn("plus HERDR_LANE_CALL_S, default", shown["herdr-lane"])
         self.assertIn("plus LANE_CALL_S, default", shown["lane"])
         self.assertIn("unless LANE_AUTO_PRUNE=0", shown["lane"])
-        for text in shown.values():  # the rule itself reads the same under both names
-            self.assertIn("read as LANE_<X>, else as its permanent alias\nHERDR_LANE_<X>", text)
+        self.assertIn("read as LANE_<X>, its one name", shown["lane"])
 
     def test_lane_tool_words_uses_lane_heavy_in_briefs_and_help(self) -> None:
         # carbon-a #7: under neutral `lane`, briefs and help name `lane-heavy` / `LANE_HEAVY_`, not `herdr-heavy`.
@@ -448,11 +440,10 @@ class NeutralEnvNameTests(unittest.TestCase):
             "print(json.dumps({\n"
             "    'rules': texts.tool_words(texts.STANDING_RULES),\n"
             "    'start': texts.tool_words(texts.COMMAND_HELP['start']),\n"
-            "    'env': texts.tool_words('HERDR_HEAVY_LANE_BUDGET'),\n"
             "}))\n"
         )
         shown = {}
-        for tool in ("herdr-lane", "lane"):
+        for tool in ("lane",):
             done = subprocess.run([sys.executable, "-c", script, str(ROOT / "mux/lib"), tool], capture_output=True,
                                   text=True, timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -461,8 +452,7 @@ class NeutralEnvNameTests(unittest.TestCase):
         self.assertNotIn("herdr-heavy", shown["lane"]["rules"])
         self.assertIn("lane-heavy", shown["lane"]["start"])
         self.assertNotIn("herdr-heavy", shown["lane"]["start"])
-        self.assertEqual(shown["lane"]["env"], "LANE_HEAVY_LANE_BUDGET")
-        self.assertIn("as `herdr-heavy <command>`", shown["herdr-lane"]["rules"])
+
 
 
 NO_AUTO_PRUNE = no_auto_prune()

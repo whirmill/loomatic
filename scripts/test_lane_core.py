@@ -775,7 +775,7 @@ class LaneTests(unittest.TestCase):
                 self.assertEqual(implied.returncode, 1)
                 self.assertEqual([line for line in self.lines() if "notification show" not in line], [])
         # The escape hatch, and a detached Codex wait, which wakes its thread itself.
-        for name in ("LANE_ASYNC_OK", "HERDR_LANE_ASYNC_OK"):  # the neutral name or its alias
+        for name in ("LANE_ASYNC_OK",):
             allowed = self.in_async_list("sh", "wait", "lane-b", "--foreground", "--timeout-min", "0.05",
                                          **{name: "1"})
             self.assertIn("settled: done", allowed.stdout, name)

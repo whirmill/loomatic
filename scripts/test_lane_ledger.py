@@ -249,25 +249,6 @@ class LedgerTests(unittest.TestCase):
         self.ledger.flush(True)
         self.assertEqual(self.sent()["delivered"]["event"], 3)
 
-    def test_rows_of_an_older_lane_machine_are_logged_as_told(self) -> None:
-        """A lane machine whose herdr-lane predates the engine sends raw rows (no verdict, no reported)."""
-        watching = lane_module("watching")
-        self.state = sys.modules["mux_lane.state"]
-        self.state.write_json(self.dir / "fix-x.lane", {"pane_id": "w1:p2", "machine": "box2", "target": "me@box",
-                                                        "result_file": "/remote/result.md"})
-        self.state.write_json(self.dir / "fix-x.sent", {"time": 7.0, "send": 1, "file": "/remote/result.md"})
-        watch = watching.Watch(["fix-x"], 1)
-        spec = watching.watch_spec("fix-x")
-        events = watch.take_rows("box2", [spec], [{"lane": "fix-x", "state": "blocked", "complete": False}])
-        self.assertEqual([kind for kind, _ in events], ["blocked"])
-        watch.clocks["fix-x"] = (10_000.0, time.monotonic())  # idle long past the grace, by this watch's clock
-        events = watch.take_rows("box2", [spec], [{"lane": "fix-x", "state": "idle", "complete": False}])
-        self.assertEqual([kind for kind, _ in events], ["quiet"])
-        rows = self.ledger.events("fix-x")
-        self.assertEqual([(row["ev"], row["via"], row["machine"], row["send"]) for row in rows],
-                         [("blocked", "watch", "box2", 1), ("quiet", "watch", "box2", 1)])
-        self.assertEqual(json.loads((self.dir / "fix-x.sent").read_text())["reported"], ["quiet"])
-
     def test_events_keep_lines_and_capped_texts_never_bodies(self) -> None:
         self.ledger.told("lane-l", "checkpoint", 0.0, via="watch", texts=["a  b\nc" * 200] * 10,
                          line="RESULT: done " + "x" * 1000)
@@ -368,7 +349,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
     def test_records_locked_timeout_try_locked_and_lock_trace(self) -> None:
         state_mod = lane_module("state", XDG_STATE_HOME=str(self.state))
         errors_mod = sys.modules["mux_lane.errors"]
-        self.assertIn("LANE_LOCK_TRACE", state_mod.records_locked.__doc__ or "")  # alias HERDR_LANE_LOCK_TRACE
+        self.assertIn("LANE_LOCK_TRACE", state_mod.records_locked.__doc__ or "")
         self.assertIn("LANE_LOCK_TRACE", state_mod.try_locked.__doc__ or "")
         self.assertIn("LANE_LOCK_TRACE", state_mod._trace_lock.__doc__ or "")
         trace = self.base / "trace.jsonl"
