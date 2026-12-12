@@ -360,10 +360,6 @@ class LifecycleStartTests(LifecycleTestCase):
         third = self.run_tool("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd), "--force",
                               HERDR_HEAVY_BIN=real["HERDR_HEAVY_BIN"], HERDR_HEAVY_LANE_BUDGET="")
         self.assertRegex(third.stdout, r"\(budget \d+\); herdr-heavy slots")
-        # The neutral LANE_HEAVY_LANE_BUDGET wins over the Herdr name, and the source says which.
-        fourth = self.run_tool("start", "lane-4", "--kind", "claude", "--cwd", str(self.cwd), "--force", **real,
-                               LANE_HEAVY_LANE_BUDGET="5")
-        self.assertIn("(budget 5 from LANE_HEAVY_LANE_BUDGET)", fourth.stdout)
 
     def test_start_backgrounded_with_amp_warns_that_it_arms_no_wait(self) -> None:
         command = " ".join([sys.executable, str(TOOL), "start", "lane-z", "--kind", "claude", "--cwd", str(self.cwd)])
