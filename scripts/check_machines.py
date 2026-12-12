@@ -5,14 +5,15 @@ Each machine runs one read-only probe (python3 on stdin, over SSH BatchMode for 
 machine, in a login zsh for its PATH). It compares, against origin/main (the local
 ref, as last fetched), never against the running worktree:
 - every dependency pinned there for the machine's platform and arch present there (and
-  any recorded as installed), plus the Node the managed Pi shim runs; the unpinned dependencies of
+  any recorded as installed; only those recorded on a machine with a pinned selection), plus the Node the managed Pi shim runs; the unpinned dependencies of
   a dependency-only opt-in component its install record lists (herdr-app: the app's cask on macOS,
   herdr-core on Linux) present there, by their detect commands and paths, never run;
 - the installed commit (~/.local/state/loomatic/installed.json, written by bootstrap);
 - the installed files, inventory and digests from the same reference tree: the sync roots
   of its config/bootstrap.toml for the machine's platform, plus the contracts, skills and
   agent-memory files of the components that render more (CUSTOM_ROOTS), for its default
-  components and the opt-in ones its install record lists. A file only at the reference is
+  components (its pinned selection instead, when its install record pins one: bootstrap.py install
+  --pin-selection) and the opt-in ones its install record lists. A file only at the reference is
   expected (missing until synced); one only on this checkout's HEAD is named once, not
   compared until it reaches the reference;
 - the managed projection of ~/.claude/settings.json, which bootstrap merges instead of copying:
@@ -24,7 +25,7 @@ ref, as last fetched), never against the running worktree:
   zsh/.config/zsh/secrets.zsh.example plus that machine's optional, untracked
   ~/.config/zsh/secrets.names.local (one NAME per line, # comments), the kube context names, the signing keys of the
   harnesses expected there and allowed_signers, and which harness logins exist (presence,
-  never contents);
+  never contents; on a machine with a pinned selection only the logins of the harnesses it selects);
 - the components the remembered overlay's selection names ([selection] and [machines.<label>.selection] of its
   loomatic-overlay.toml there; names only) that the machine has neither as a default nor in its install record;
 - symlinks in the home (depth 1) and ~/.local/bin into the recorded Loomatic checkout
@@ -88,7 +89,7 @@ _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
 from mux_shared import normalize_remote, zsh_missing, zsh_missing_message  # noqa: E402
 from bootstrap_sync import is_excluded, is_transient_python_cache  # noqa: E402  the installer's own dir filters
 import bootstrap_backups  # noqa: E402
-from bootstrap_manifest import recorded_components  # noqa: E402  which components a record shows
+from bootstrap_manifest import PINNED_COMPONENTS, pinned_components, recorded_components  # noqa: E402  which components a record shows
 import claude_config  # noqa: E402  the managed settings projection and its comparison, shipped to the probe
 import loomatic_paths  # noqa: E402  the install record's path
 import render_contracts  # noqa: E402  the root contracts render with a machine's profile
@@ -211,7 +212,7 @@ try:
 except Exception:
     pass
 if record is not None:
-    record = {key: record.get(key) for key in ("commit", "time", "components", "dependencies")}
+    record = {key: record.get(key) for key in SPEC["record_keys"]}
 try:  # legacy bootstrap backups in the home root: names only
     legacy_backups = sorted(e.name for e in os.scandir(home) if re.match(r"\.dotfiles-(prestow-.*|backups)$", e.name))
 except OSError:
@@ -555,11 +556,13 @@ class Reference:
         return self.manifest.get("dependencies", {}).get("pi-coding-agent", {}).get("node_version")
 
     def components_for(self, host: Host, record: dict[str, Any]) -> set[str]:
-        """The components a machine is expected to have: the reference's defaults for its platform, and the
+        """The components a machine is expected to have: the reference's defaults for its platform (its pinned
+        selection instead, when its install record pins one: bootstrap.py install --pin-selection), and the
         opt-in ones only when its install record shows them (bootstrap_manifest.recorded_components: named, by a
         former name too, or adopted from the dependencies it lists)."""
         defaults = self.manifest.get("defaults", {}).get("components", {})
-        chosen = set(defaults.get(host.platform or "", defaults.get("default", [])))
+        pinned = pinned_components(record)
+        chosen = set(defaults.get(host.platform or "", defaults.get("default", [])) if pinned is None else pinned)
         return (chosen | recorded_components(self.manifest, record)) & set(self.manifest.get("components", {}))
 
     def contract_digests(self, profile: str | None, path: str | None = None) -> dict[str, str]:
@@ -908,7 +911,7 @@ def saved_machines() -> tuple[list[Machine], list[str]]:
 
 def probe(machine: Machine, ref: Reference) -> Machine:
     spec = {"pins": ref.pins, "presence": ref.presence, "files": sorted({item.path for item in ref.files}), "profiles": [render_contracts.PROFILE],
-            "records": [loomatic_paths.INSTALL_RECORD], "overlay_manifest": OVERLAY_MANIFEST, "signing": list(SIGNING), "origin": ref.origin,
+            "records": [loomatic_paths.INSTALL_RECORD], "record_keys": ["commit", "time", "components", "dependencies", PINNED_COMPONENTS], "overlay_manifest": OVERLAY_MANIFEST, "signing": list(SIGNING), "origin": ref.origin,
             "socks": list(machine.socks), "claude": ref.claude,
             "sshd_config_root": os.environ.get("MACHINE_REPORT_SSHD_CONFIG_ROOT"),
             "probe_platform": os.environ.get("MACHINE_REPORT_TEST_PLATFORM")}
@@ -988,16 +991,19 @@ def report(machine: Machine, ref: Reference, everyone: list[Machine]) -> list[st
         elif sshd == "unreadable":
             notes.append("sshd ClientAliveInterval not checked: sshd configuration files are not readable without root")
     components = ref.components_for(host, record)
+    # A machine with a pinned selection (bootstrap.py install --pin-selection) is judged against that selection only:
+    # its pins are those its install record lists (a pin starts the record afresh), not every tool present there.
+    pinned = pinned_components(record) is not None
     # Pins the manifest installs on this platform and arch: every one present there, and any recorded as installed.
     wrong = []
     for dep, pin in ref.pins_for(host).items():
         found = (seen.get("versions") or {}).get(dep)
-        if found is None and dep not in recorded:
+        if (found is None or pinned) and dep not in recorded:
             continue
         if found != pin["pinned"]:
             wrong.append((dep, f"{dep} {found or 'missing'} (pin {pin['pinned']})"))
     node = seen.get("pi_node") or {}
-    if ref.node_pin and (seen.get("versions") or {}).get("pi-coding-agent"):
+    if ref.node_pin and (seen.get("versions") or {}).get("pi-coding-agent") and (not pinned or "pi-coding-agent" in recorded):
         expected = f"/.nvm/versions/node/v{ref.node_pin}/bin/node"
         if node.get("version") != ref.node_pin or not str(node.get("path") or "").endswith(expected):
             wrong.append(("pi-coding-agent", f"Pi's Node {node.get('version') or 'unreadable'} at "
@@ -1095,16 +1101,20 @@ def report(machine: Machine, ref: Reference, everyone: list[Machine]) -> list[st
     # Presence: the signing key of each harness expected there (an opt-in one only where its install record lists
     # it), allowed_signers and logins.
     absent = [f"{h} signing key" for h, ok in (seen.get("signing") or {}).items() if not ok and h in components]
+    # A pinned machine is asked only for the logins of the harnesses it selects.
     absent += [f"{login} login" if login != "github-auth-key" else "GitHub auth key"
-               for login, ok in (seen.get("logins") or {}).items() if not ok]
+               for login, ok in (seen.get("logins") or {}).items()
+               if not ok and not (pinned and login in SIGNING and login not in components)]
     if not seen.get("allowed_signers"):
         absent.append("~/.config/git/allowed_signers")
     if absent:
         problems.append(f"missing {', '.join(absent)}. Remedy {there}: docs/github-keys.md for keys; logins are the user's")
     # Cross-machine: pinned tools against the first machine of the same platform and arch (what the manifest
     # installs differs across them); kube contexts and allowed_signers against this machine, on every machine.
-    peer = next((other for other in everyone if other.seen and Host.of(other.seen) == host), None)
-    if peer is not None and peer is not machine and host.platform and host.arch:
+    # A machine with a pinned selection installs other tools by design: it is neither compared nor a peer.
+    peer = next((other for other in everyone if other.seen and Host.of(other.seen) == host
+                 and pinned_components(other.seen.get("record") or {}) is None), None)
+    if not pinned and peer is not None and peer is not machine and host.platform and host.arch:
         mine = {dep for dep, version in (seen.get("versions") or {}).items() if version}
         theirs = {dep for dep, version in (peer.seen.get("versions") or {}).items() if version}
         if mine != theirs:

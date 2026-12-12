@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from bootstrap_backups import run_backup_dir
-from bootstrap_manifest import installed_marker, recorded_components
+from bootstrap_manifest import PINNED_COMPONENTS, installed_marker, pinned_components, recorded_components
 from bootstrap_journal import BootstrapError, ConfigurationJournal, Runner
 from bootstrap_platforms import detect_platform
 from bootstrap_sync import atomic_write_bytes
@@ -57,6 +57,9 @@ class SelectionMixin:
         # The overlay the install record remembers after this run: unchanged (None), a new {path, machine}, or
         # forgotten ({}, `--overlay none`).
         self.overlay_record: dict[str, str] | None = None
+        # The pinned selection the install record holds after this run (--pin-selection, --unpin-selection):
+        # unchanged (None), a new list, or forgotten ([]).
+        self.pinned_record: list[str] | None = None
         # Dependencies whose package-manager install was left for an interactive run (it needs sudo, which this
         # unattended run cannot use): name -> (installer, packages), or ("", the pending requirements it waits on).
         self.pending_sudo: dict[str, tuple[str, list[str]]] = {}
@@ -80,6 +83,34 @@ class SelectionMixin:
         manifest = self.manifest if manifest is None else manifest
         defaults = manifest.get("defaults", {}).get("components", {})
         return defaults.get(self.platform.key, defaults.get("default", []))
+
+    def pinned_selection(self) -> list[str] | None:
+        """This machine's pinned component selection (install --components LIST --pin-selection), or None when it
+        follows the platform defaults: this run's new pin, else the install record's. A recorded name the manifest
+        does not have (unknown, removed, retired) stops the install, as it would in --components; a former name
+        (renamed_from) is its current one."""
+        if self.pinned_record is not None:
+            return self.pinned_record or None
+        pinned = pinned_components(self.read_install_record())
+        if pinned is None:
+            return None
+        renamed = self.renamed_components(self.manifest)
+        names = dedupe(renamed.get(name, name) for name in pinned)
+        unknown = [name for name in names if name not in self.components]
+        if unknown or not names:
+            # A retired name says where its removal is explained, as --components does; any other is unknown.
+            what = "; ".join(removed_names("components", [name]) or f"unknown component {name!r}"
+                             for name in unknown) or "no component"
+            raise BootstrapError(f"the pinned selection in {self.install_record_path()} ({PINNED_COMPONENTS}) "
+                                 f"names {what}; pin a valid one (install --yes --components LIST "
+                                 "--pin-selection) or return to the defaults (install --yes --unpin-selection)")
+        return names
+
+    def base_components(self, manifest: dict[str, Any] | None = None) -> list[str]:
+        """What an install without --components starts from: the pinned selection, else the platform defaults
+        (read from manifest, default: the loaded one)."""
+        pinned = self.pinned_selection()
+        return pinned if pinned is not None else self.default_components(manifest)
 
     def component_sources(self, name: str) -> tuple[str, ...]:
         """Repository paths whose change means the component needs a sync."""
@@ -153,8 +184,13 @@ class SelectionMixin:
         (renamed_from, as its former marker), or it lists every dependency the component adopts
         (adopts_dependencies: a former plain dependency that now comes with the component)."""
         manifest = self.manifest if manifest is None else manifest
-        defaults = set(self.default_components(manifest))
+        pinned = self.pinned_selection()
+        defaults = set(self.base_components(manifest))
         recorded = recorded_components(manifest, self.read_install_record())
+        if pinned is not None:
+            # A pinned machine has what its selection and the record since the pin show (an overlay selection
+            # added on top); markers of components it had before the pin do not opt it back in.
+            return [name for name in manifest.get("components", {}) if name not in defaults and name in recorded]
 
         def marked(name: str, config: dict[str, Any]) -> bool:
             markers = [config["installed_marker"]] if config.get("installed_marker") else []
@@ -166,7 +202,10 @@ class SelectionMixin:
 
     def kept_former_defaults(self) -> list[str]:
         """Former default components (former_default) this home already has (installed_opt_in_components): an
-        install without --components keeps syncing them, so leaving the defaults takes nothing from a home."""
+        install without --components keeps syncing them, so leaving the defaults takes nothing from a home. None on
+        a machine with a pinned selection: the pin says what it has."""
+        if self.pinned_selection() is not None:
+            return []
         return [name for name in self.installed_opt_in_components() if self.components[name].get("former_default")]
 
     def install_record_path(self) -> Path:
@@ -201,6 +240,11 @@ class SelectionMixin:
         if self.runner.dry_run:
             return
         previous = self.read_install_record()
+        repinned = bool(self.pinned_record)
+        if repinned:
+            # A new pin starts the record afresh: it lists what the pinned selection brought, so a component or
+            # dependency the machine had before is no longer synced, checked or counted as installed.
+            previous = {key: value for key, value in previous.items() if key not in ("components", "dependencies")}
         head = self.pinned_head() if advance else None
         commit = head or previous.get("commit")
         record = {
@@ -217,6 +261,9 @@ class SelectionMixin:
         overlay = previous.get("overlay") if self.overlay_record is None else self.overlay_record
         if overlay:
             record["overlay"] = overlay  # reapplied by later installs without --overlay (--changed-since included)
+        pinned = previous.get(PINNED_COMPONENTS) if self.pinned_record is None else self.pinned_record
+        if pinned:
+            record[PINNED_COMPONENTS] = pinned  # what later installs without --components select (--changed-since too)
         target = self.install_record_path()
         if target.exists() and {**previous, "time": None} == {**record, "time": None}:
             return  # unchanged: a repeat install leaves the home byte-identical
@@ -326,7 +373,7 @@ class SelectionMixin:
         and installed opt-in components install, those the install record names, and their prerequisites."""
         manifest = self.manifest if manifest is None else manifest
         defaults = manifest.get("defaults", {}).get("dependencies", {})
-        components = [*self.default_components(manifest), *self.installed_opt_in_components(manifest)]
+        components = [*self.base_components(manifest), *self.installed_opt_in_components(manifest)]
         return self.dependency_closure([*defaults.get(self.platform.key, defaults.get("default", [])),
                                         *self.component_dependencies(components, manifest),
                                         *(self.read_install_record().get("dependencies") or [])], manifest)
@@ -370,9 +417,9 @@ class SelectionMixin:
         install recorded); every one of them when the installer core changed (a files sync is idempotent)."""
         ref = self.resolve_changed_since(ref)
         paths = self.changed_paths(ref)
-        candidates = [*self.default_components(), *self.installed_opt_in_components()]
+        candidates = [*self.base_components(), *self.installed_opt_in_components()]
         if self.installer_core_changed(paths):
-            self.runner.log("The installer changed: every default and installed opt-in component is synced")
+            self.runner.log("The installer changed: every default (or pinned) and installed opt-in component is synced")
             return dedupe(candidates)
         git = ["git", "-C", str(self.repo_root)]
         retired: set[str] = set()

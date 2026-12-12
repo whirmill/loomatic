@@ -470,7 +470,7 @@ class OverlayMixin:
         selection = self.overlay_selection()
         if not selection:
             return [], []
-        installed = {*self.default_components(), *self.installed_opt_in_components()}
+        installed = {*self.base_components(), *self.installed_opt_in_components()}
         used = self.used_dependencies()
         return ([name for name in selection.components if name not in installed],
                 [name for name in selection.dependencies if name not in used and self.selectable_here(name)])

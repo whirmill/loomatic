@@ -39,7 +39,12 @@ differences (the lane's block lives on that host's Rex server, reached with
    arch and Pi's Node, the installed commit, whether the files origin/main's own
    manifest installs on its platform match origin/main (sync roots, helpers,
    agent-memory, skills and contracts; an opt-in component's files and signing
-   key, such as `~/.gemini/GEMINI.md`, only where its install record lists it),
+   key, such as `~/.gemini/GEMINI.md`, only where its install record lists it;
+   a machine with a pinned selection, `bootstrap.py install --pin-selection` in
+   docs/bootstrap.md, against that selection and its record only: no default
+   it did not select, no pin of a tool its record does not list, no login or
+   signing key of a harness it did not select, and it is never another
+   machine's peer for the pinned tools comparison),
    the managed part of `~/.claude/settings.json` (names and states only;
    docs/claude-code.md), names-only secrets and keys (the names
    `secrets.zsh` exports against `zsh/.config/zsh/secrets.zsh.example` plus that

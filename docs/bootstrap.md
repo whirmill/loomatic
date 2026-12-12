@@ -154,6 +154,45 @@ them), so the next `--changed-since installed` still syncs their changes; a
 `--changed-since REF` run advances it only when REF is the recorded commit or one
 of its ancestors (a newer REF skips the commits between them).
 
+### Pinned selection
+
+A machine that should not carry the defaults (a server without harnesses, a box
+that only needs zsh, git and the mux tools) pins its own selection:
+
+```sh
+python3 scripts/bootstrap.py install --yes --components zsh,git,mux,nvim --pin-selection
+```
+
+The run installs that list and records it as the machine's pinned selection
+(`pinned_components` in `~/.local/state/loomatic/installed.json`). A pin starts
+the record afresh: its components and dependencies become what this run
+installed, and the commit advances as after a full install of that selection
+(unless dependencies are skipped or left pending, as for any install). Later
+runs follow the pin instead of the platform defaults:
+
+- `install --yes` (no `--components`) installs the pinned selection; a former
+  default the home has (`nvim`, `ssh`) is not added, the pin says what it has.
+  The overlay's selection (`[selection]`, `[machines.<label>.selection]`)
+  still adds to it, and the components it installed are recorded, so they stay
+  synced.
+- `install --yes --changed-since installed` syncs only the pinned and recorded
+  components whose sources changed (all of them when the installer changed) and
+  installs only their changed dependencies: a change to an unselected default
+  syncs nothing.
+- `install --yes --components LIST` without `--pin-selection` is a partial
+  install: it keeps the pin and the commit. Pinning again replaces the pin.
+- `install --yes --unpin-selection` forgets the pin and installs the platform
+  defaults (it can be combined with `--components`).
+
+The platform's default dependencies (`[defaults.dependencies]`) are still
+installed on a pinned machine; `--dependencies` chooses others. A pinned name
+the manifest no longer has (removed, retired or unknown) stops every install
+before anything is written, as in `--components`, except one that pins a valid
+list again or passes `--unpin-selection`. `--pin-selection` needs `--components` and
+refuses `--changed-since` and `--deps-only`; it and `--unpin-selection` exclude
+each other. The machine report judges a pinned machine against its selection
+only (see `docs/orchestration-machines.md`).
+
 State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup
 runs, install lock). The files that record what the bootstrap owns are the
 ownership receipts `.loomatic-managed.json` (`~/.codex/skills/` and the GPU kits
