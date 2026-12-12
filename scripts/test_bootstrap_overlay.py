@@ -530,6 +530,24 @@ class OverlayTests(unittest.TestCase):
         self.assertIn("posting", refused.stderr.split("valid:", 1)[1])
         self.assertEqual(list(self.home.iterdir()), [])
 
+    def test_cli_refuses_a_removed_selection_name_naming_the_removal(self) -> None:
+        # yazi left Loomatic: an overlay (or command line) still naming it fails closed, before any write, saying it
+        # was removed and what to do instead of listing every valid name.
+        self.manifest('[selection]\ncomponents = ["posting"]\n[machines.box2.selection]\ncomponents = ["yazi"]\n'
+                      'dependencies = ["yazi"]\n')
+        refused = self.run_bootstrap("--overlay", str(self.overlay))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("[machines.box2.selection] components: 'yazi' was removed from Loomatic "
+                      '(docs/bootstrap.md, "Retired: yazi"); drop it from the overlay selection', refused.stderr)
+        self.assertNotIn("valid:", refused.stderr)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.manifest("")
+        refused = self.run_bootstrap("--components", "nvim,yazi")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("'yazi' was removed from Loomatic (docs/bootstrap.md, \"Retired: yazi\"); drop it from the "
+                      "components selection", refused.stderr)
+        self.assertEqual(list(self.home.iterdir()), [])
+
     def test_cli_changed_since_names_the_selection_it_leaves_to_the_next_full_install(self) -> None:
         self.real_selection()
         head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True,

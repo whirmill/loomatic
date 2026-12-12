@@ -158,7 +158,7 @@ class ChangedSinceTests(unittest.TestCase):
         self.write("antigravity/.gemini/x", "x\n")
         self.write("posting/.config/posting/config.yaml", "theme: dark\n")
         self.commit("opt-in sources")
-        names = ("vast-llm", "colab-llm", "posting", "yazi")
+        names = ("vast-llm", "colab-llm", "posting", "lazydocker")
         picked = self.picked(base)
         for name in names:
             self.assertNotIn(name, picked)
@@ -167,7 +167,7 @@ class ChangedSinceTests(unittest.TestCase):
         # Files the tools (or another installer) write themselves opt no home in: a tool may write a default
         # config on first launch.
         home = self.root / "home"
-        for path in (".config/posting/config.yaml", ".config/yazi/yazi.toml",
+        for path in (".config/posting/config.yaml",
                      ".local/share/vast-llm/x", ".local/share/colab-llm/x"):
             (home / path).parent.mkdir(parents=True, exist_ok=True)
             (home / path).write_text("x\n")
@@ -178,9 +178,9 @@ class ChangedSinceTests(unittest.TestCase):
         for name in names:
             self.mark(name)
         picked = self.picked(base)
-        for name in names[:-1]:  # yazi's sources did not change
+        for name in names[:-1]:  # lazydocker's sources did not change
             self.assertIn(name, picked)
-        self.assertNotIn("yazi", picked)
+        self.assertNotIn("lazydocker", picked)
         self.assertNotIn("kubernetes-azure", picked)
 
     def app(self) -> BootstrapApp:

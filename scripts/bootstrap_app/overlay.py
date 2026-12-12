@@ -113,6 +113,22 @@ class OverlayFile:
 
 
 SELECTION_KINDS = {"components": "component names", "dependencies": "dependency or dependency alias names"}
+# Names Loomatic removed, per selection kind -> the docs/bootstrap.md section that says what replaced them. A selection
+# (overlay or command line) naming one still fails closed, but says it was removed rather than unknown.
+RETIRED = {"Ghostty and the tmux profile": {"components": ("ghostty", "tmux"), "dependencies": ("ghostty-font", "tmux")},
+           "delta, glow, Elixir, gh-dash, lnav and jless": {
+               "components": ("delta", "glow", "gh-dash", "lnav-jless"),
+               "dependencies": ("delta", "glow", "gh-dash", "lnav", "jless", "elixir", "lsp-elixir")},
+           "chafa and yaml-tools": {"dependencies": ("chafa", "yaml-tools")},
+           "yazi": {"components": ("yazi",), "dependencies": ("yazi",)}}
+RETIRED_NAMES = {kind: {name: f'docs/bootstrap.md, "Retired: {section}"' for section, kinds in RETIRED.items()
+                        for name in kinds.get(kind, ())} for kind in SELECTION_KINDS}
+
+
+def removed_names(kind: str, names: Iterable[str]) -> str:
+    """Names of kind that Loomatic removed, said so with the section that explains each, or ''."""
+    retired = RETIRED_NAMES.get(kind, {})
+    return "; ".join(f"{name!r} was removed from Loomatic ({retired[name]})" for name in names if name in retired)
 
 
 @dataclass(frozen=True)
@@ -282,6 +298,9 @@ def selection_table(value: object, section: str, catalog: SelectionCatalog | Non
             continue
         known: Mapping[str, tuple[str, ...]] = getattr(catalog, kind)
         missing = [name for name in names if name not in known]
+        if removed := removed_names(kind, missing):
+            # Fail closed like any unknown name, but name the removal and the fix.
+            raise BootstrapError(f"overlay: [{section}] {kind}: {removed}; drop it from the overlay selection")
         if missing:
             raise BootstrapError(f"overlay: [{section}] {kind}: unknown {', '.join(repr(name) for name in missing)} "
                                  f"(valid: {', '.join(sorted(known))})")
