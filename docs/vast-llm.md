@@ -378,7 +378,8 @@ Jobs run as the mux-job `vast-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)):
 `/vast up`, `prepare` and `bench` refuse and name `mux backend set rex|herdr`. A job's environment is an
 allowlist of Pi's: `PATH`, `HOME`, the locale and XDG directories, `PI_CODING_AGENT_DIR` and `VAST_LLM_*`.
 `VAST_API_KEY` is not passed (the `vastai` CLI reads the key file), nor is any other exported variable.
-Inspect a job with `mux-job status vast-llm`, `mux-job log vast-llm` or `/vast log`.
+The job window shows the launcher's output live. Inspect a job with `mux-job status vast-llm`,
+`mux-job log vast-llm` or `/vast log`.
 
 The package adds no tool for the model and does not call Vast when Pi starts.
 

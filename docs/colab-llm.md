@@ -211,7 +211,8 @@ empty environment plus an allowlisted snapshot of pi's: `PATH`, `HOME`, the loca
 `COLAB_LLM_CANCEL_FILE`, and `HF_TOKEN` only with `COLAB_LLM_USE_HF_TOKEN=1`; nothing else of pi's
 environment (other API keys included) reaches it. The launcher's output goes to the private log, so the SSH
 proxy it starts writes there and ignores the SIGHUP of the job window closing: the tunnel keeps working after
-the job ends; the normal closing of the SSH pipes still ends the bridge. To inspect a job, use
+the job ends; the normal closing of the SSH pipes still ends the bridge. The job window follows that log live
+(plain text, no colors) and ends with the launcher's exit. To inspect a job, use
 `mux-job status colab-llm`, `mux-job log colab-llm` or `/colab log` (the launcher's output).
 A reopened pi follows the local record, but **does not automatically select an old
 job's model**: the VM may have been stopped or changed meanwhile; check the state and
