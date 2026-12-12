@@ -2031,7 +2031,10 @@ class GuardTests(unittest.TestCase):
             claude_config.foreground_advice_hooks(self.home)["PreToolUse"],  # the foreground advice group (#66)
         ])
         self.assertEqual(claude_config.settings_drift(self.home, spec)["hooks"], {})
-        self.assertEqual(json.loads(codex_path.read_text())["hooks"]["PreToolUse"], [local_codex, codex_guard])
+        self.assertEqual(json.loads(codex_path.read_text())["hooks"]["PreToolUse"], [
+            local_codex, codex_guard,
+            claude_config.foreground_advice_hooks(self.home, "codex")["PreToolUse"],  # the foreground advice group (#75)
+        ])
         agy_hooks = json.loads(agy_path.read_text())
         self.assertEqual(agy_hooks["herdr"], herdr_agy)
         self.assertEqual(agy_hooks[antigravity_config.LANE_GROUP], {"PreToolUse": [
