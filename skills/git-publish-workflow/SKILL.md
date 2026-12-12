@@ -1,6 +1,6 @@
 ---
 name: git-publish-workflow
-description: Stage, commit, push or tag authorized Git changes with scoped staging, writer exclusion and remote verification. Use for any Git mutation.
+description: Stage, commit, push or tag authorized Git changes with scoped staging, writer exclusion and remote verification. Use for any Git mutation or image publish.
 ---
 
 # Git publication
@@ -31,6 +31,17 @@ this skill or tool availability.
 - An explicit local-only or commit-only request narrows standing authority.
 - Technical failures permit ordinary retries; never switch tool, actor or child
   to evade a policy denial.
+
+## Container images
+
+A multi-architecture image is built natively per platform, each on a Docker endpoint of that architecture (a
+Docker context; check `docker --context C info --format '{{.Architecture}}'` and refuse a mismatch), with the
+`docker` driver and the containerd image store, passing `--builder` explicitly. Never emulate another
+architecture and never create a `docker-container` builder for it. Load each platform's image, run the
+project's acceptance on it, and push that same image under a per-platform tag; set provenance the same way on
+every endpoint. Join them with `docker buildx imagetools create` (source/revision/version annotations), verify
+the index (one manifest per platform, attestations kept) and report its digest, which deployments pin. Refuse
+an existing version or per-platform tag. When a platform has no native endpoint, stop and ask.
 
 ## Verify and report
 
