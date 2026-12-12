@@ -12,6 +12,17 @@ from .base import GIT_TIMEOUT, PUSH_CAPABILITIES, Refusal
 from .git_args import GIT_CONFIG_ENV, GIT_CONFIG_ENV_PAIRS, Push, ZERO_OID, normalize, parse_push
 
 
+# Where the guard reads the repository's forge policy: the owning remote's default branch as last fetched, never the
+# lane's writable worktree when that branch is here (system review carbon-b F2, as forge-task reads it, #183).
+POLICY_FILE = ".agents/forge.toml"
+POLICY_REMOTE = "origin"
+POLICY_REFS = (f"refs/remotes/{POLICY_REMOTE}/HEAD", f"refs/remotes/{POLICY_REMOTE}/main")
+
+
+class PolicyError(Exception):
+    """The repository's forge policy cannot be read (not valid TOML): every push that needs it is refused."""
+
+
 class GitRules:
     """Guard's git push rules (a mixin of Guard, whose __init__ sets the state they read)."""
 
@@ -120,17 +131,20 @@ class GitRules:
             yield Refusal("push-mirror", f"a git push {where} (it cannot tell the remote)")
             yield Refusal("merge", f"a git push {where} (it cannot tell the default branch)")
         elif cwd is not None and os.path.isdir(cwd):
-            config = self.forge_config(cwd)
-            owning = config.get("remote") if isinstance(config.get("remote"), str) and config.get("remote") else "origin"
-            if repository is None:
-                repository = self.default_push_remote(cwd)
-            kind = self.remote_kind(cwd, repository, owning) if repository not in (None, ".") else "local"
-            if kind == "other":
-                yield Refusal("push-mirror", f"git push to {repository}, which is not the owning remote {owning}")
-            elif kind == "owning":  # the owning remote's default branch changes only through a merge
-                default = self.default_branch(cwd, owning, config)
-                if self.pushes_branch(cwd, default, push.refspecs, push.flags):
-                    yield Refusal("merge", f"git push to the default branch {default} of the owning remote {owning}")
+            config = self.checked_policy(cwd)
+            if isinstance(config, list):  # the policy cannot be read: fail closed
+                yield from config
+            else:
+                owning = self.policy_remote(config)
+                if repository is None:
+                    repository = self.default_push_remote(cwd)
+                kind = self.remote_kind(cwd, repository, owning) if repository not in (None, ".") else "local"
+                if kind == "other":
+                    yield Refusal("push-mirror", f"git push to {repository}, which is not the owning remote {owning}")
+                elif kind == "owning":  # the owning remote's default branch changes only through a merge
+                    default = self.default_branch(cwd, owning, config)
+                    if self.pushes_branch(cwd, default, push.refspecs, push.flags):
+                        yield Refusal("merge", f"git push to the default branch {default} of the owning remote {owning}")
         if push.force and repository != ".":
             yield Refusal("push-force", f"a force push or branch deletion (git push {push.force})")
         skipping = "--no-verify" if push.no_verify else next(
@@ -165,10 +179,11 @@ class GitRules:
         if remote == "." and url in (None, "."):  # into this repository: local, like `git push .` on the command line
             return None
         refusals: list[Refusal] = []
-        config = self.forge_config(cwd)
-        owning = config.get("remote") if isinstance(config.get("remote"), str) and config.get("remote") else "origin"
+        config = self.checked_policy(cwd)
         target_url = url or remote
-        if normalize(target_url) not in self.owning_urls(cwd, owning):
+        if isinstance(config, list):  # the policy cannot be read: fail closed
+            refusals.extend(config)
+        elif normalize(target_url) not in self.owning_urls(cwd, owning := self.policy_remote(config)):
             refusals.append(Refusal("push-mirror", f"git push to {target_url}, which is not a URL of the owning remote "
                                                    f"{owning}"))
         else:
@@ -221,20 +236,65 @@ class GitRules:
             return (directory / worktree).resolve()
         return directory.parent if directory.name == ".git" else None
 
-    def forge_config(self, cwd: str) -> dict:
+    @staticmethod
+    def parse_policy(text: str, where: str) -> dict:
         import tomllib  # here: a shim run by an older python3 (env -i) still reads gh and kubectl (3.11+ for this)
 
-        top = self.repository_top(cwd)
-        if top:
-            try:
-                return tomllib.loads((top / ".agents/forge.toml").read_text())
-            except (OSError, UnicodeError, tomllib.TOMLDecodeError):
-                pass
-        return {}
+        try:
+            data = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as error:
+            raise PolicyError(f"{POLICY_FILE} on {where} is not valid TOML ({error})") from error
+        return data
 
-    def owning_remote(self, cwd: str) -> str:
-        remote = self.forge_config(cwd).get("remote")
+    def forge_config(self, cwd: str) -> dict:
+        """The worktree's own .agents/forge.toml (the repository's worktree, never the current directory): {} when
+        there is none; PolicyError when it is not valid TOML (fail closed, never read as {})."""
+        top = self.repository_top(cwd)
+        if not top:
+            return {}
+        try:
+            text = (top / POLICY_FILE).read_text()
+        except OSError:
+            return {}
+        except UnicodeError as error:
+            raise PolicyError(f"{POLICY_FILE} in {top} is not UTF-8 text") from error
+        return self.parse_policy(text, str(top))
+
+    def forge_policy(self, cwd: str) -> dict:
+        """The repository's forge policy, as forge-task reads it: .agents/forge.toml on the owning remote's default
+        branch as last fetched (POLICY_REFS: origin/HEAD, else origin/main; {} when that branch has none), so a lane
+        editing or committing the file on its own branch changes nothing (system review carbon-b F2). Only a
+        repository with neither ref here (never fetched) reads its worktree's file. PolicyError when the file read is
+        not valid TOML (fail closed: never {})."""
+        environ = {key: value for key, value in self.environ.items()
+                   if key not in ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT") and not key.startswith(GIT_CONFIG_ENV_PAIRS)}
+        for ref in POLICY_REFS:
+            commit = self.run_git(cwd, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", environ=environ)
+            if not commit:
+                continue
+            if not self.git_succeeds(cwd, "cat-file", "-e", f"{commit}:{POLICY_FILE}"):
+                return {}
+            text = self.run_git(cwd, "cat-file", "blob", f"{commit}:{POLICY_FILE}", environ=environ)
+            if text is None:
+                raise PolicyError(f"cannot read {POLICY_FILE} on {ref}")
+            return self.parse_policy(text, ref)
+        return self.forge_config(cwd)
+
+    @staticmethod
+    def policy_remote(config: dict) -> str:
+        """The owning remote the policy names, else origin."""
+        remote = config.get("remote")
         return remote if isinstance(remote, str) and remote else "origin"
+
+    def checked_policy(self, cwd: str) -> dict | list[Refusal]:
+        """forge_policy, or the refusals of a push the guard cannot check because that policy cannot be read
+        (PolicyError): it cannot tell the owning remote nor its default branch, so the push needs both push-mirror
+        and merge (fail closed)."""
+        try:
+            return self.forge_policy(cwd)
+        except PolicyError as error:
+            what = f"a git push whose forge policy cannot be read ({error})"
+            return [Refusal("push-mirror", what), Refusal("merge", what)]
 
     def default_branch(self, cwd: str, owning: str, config: dict) -> str:
         """<owning>/HEAD, else forge.toml `default_branch`, else main."""

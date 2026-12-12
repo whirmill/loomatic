@@ -31,9 +31,11 @@ def former_lane(environ: dict[str, str]) -> bool:
 
 
 def in_lane(environ: dict[str, str]) -> bool:
-    """Whether the caller is in a lane: LOOMATIC_LANE names one, or a lane started before the rename left its
-    former variables (an unnamed lane: no capability)."""
-    return bool(lane_name(environ)) or former_lane(environ)
+    """Whether the caller is in a lane: LOOMATIC_LANE names one, or the lane's shims are named (LOOMATIC_LANE_SHIMS,
+    which only lane start and a lane's service or job set: its LOOMATIC_LANE unset), or a lane started before the
+    rename left its former variables (an unnamed lane: no capability), as forge-task and caller_lane count one
+    (system review carbon-b F13)."""
+    return bool(lane_name(environ)) or bool(environ.get(LANE_VAR + "_SHIMS")) or former_lane(environ)
 
 
 def lane_python(environ: dict[str, str]) -> list[str]:

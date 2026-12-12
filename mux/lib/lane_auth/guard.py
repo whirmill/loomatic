@@ -17,7 +17,7 @@ from .wrappers import (
     MACOS_SH_TARGET, SHELL_CANDIDATE_BUDGET, UV_OPTIONS, _shell_scripts, _skip, _skip_options, shell_kind, unwrap,
 )
 from .kubeconfig import read_kubeconfigs
-from .forges import GH_MERGE_ENDPOINT, gh_method, gh_words, glab_api_merge, glab_words
+from .forges import gh_api_merge, gh_words, glab_api_graphql_merge, glab_api_merge, glab_words
 from .guard_git import GitRules
 from .guard_exec import ExecReadings
 
@@ -429,8 +429,7 @@ class Guard(GitRules, ExecReadings):
         positionals = [word for _, word in gh_words(args) if word is not None]
         if positionals[:2] == ["pr", "merge"] or [word for word in args if not word.startswith("-")][:2] == ["pr", "merge"]:
             return Refusal("merge", "gh pr merge")
-        if (positionals[:1] == ["api"] and (gh_method(args) or "").upper() == "PUT"
-                and any(GH_MERGE_ENDPOINT.search(word) for word in args[1:])):
+        if positionals[:1] == ["api"] and gh_api_merge(args, positionals):
             return Refusal("merge", "a merge through gh api")
         return None
 
@@ -441,7 +440,7 @@ class Guard(GitRules, ExecReadings):
             return None  # cobra prints the command's help and runs nothing
         if words[:1] == ["mr"] and words[1:2] in (["merge"], ["accept"]):
             return Refusal("merge", "glab mr merge")
-        if words[:1] == ["api"] and glab_api_merge(args):
+        if words[:1] == ["api"] and (glab_api_merge(args) or glab_api_graphql_merge(args)):
             return Refusal("merge", "a merge through glab api")
         return None
 

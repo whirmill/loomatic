@@ -54,6 +54,23 @@ def git_config_key(key: str) -> str:
     return f"{section.lower()}.{subsection}.{variable.lower()}" if dot else f"{section.lower()}.{rest.lower()}"
 
 
+def guard_python(environ: dict[str, str]) -> str:
+    """The Python a lane's shims run the guard on (LOOMATIC_LANE_PYTHON): this one when it is the interpreter the
+    Loomatic bootstrap recorded (HOME's .local/lib/loomatic/python3, the same file through any link), else that
+    recorded one, since lane-shim.sh honors no other (system review carbon-b F1); this one when none is recorded (the
+    shims then refuse: fail closed)."""
+    home = environ.get("HOME") or ""
+    recorded = Path(home) / ".local/lib/loomatic/python3" if home else None
+    if recorded is None or not (recorded.is_file() and os.access(recorded, os.X_OK)):
+        return sys.executable
+    try:
+        if os.path.samefile(recorded, sys.executable):
+            return sys.executable
+    except OSError:
+        pass
+    return str(recorded)
+
+
 def lane_exec_env(environ: dict[str, str], *, python: str | None = None) -> dict[str, str]:
     """What a lane's harness adds to its environment for the exec-time guard, from the environment it
     starts in: the shims first on PATH (once), LOOMATIC_LANE_SHIMS and LOOMATIC_LANE_PYTHON, and the lane's
@@ -64,7 +81,7 @@ def lane_exec_env(environ: dict[str, str], *, python: str | None = None) -> dict
     one git refuses, or pairs that stop before it (a missing key or value: git dies too), make git run nothing, and
     are left alone. Every setting already there is kept."""
     shims = str(shims_dir())
-    python = python or sys.executable
+    python = python or guard_python(environ)
     entries = [entry for entry in (environ.get("PATH") or "").split(os.pathsep)
                if not entry or os.path.realpath(entry) != os.path.realpath(shims)] if environ.get("PATH") else []
     env = {LANE_VAR + "_SHIMS": shims, LANE_VAR + "_PYTHON": python, "PATH": os.pathsep.join([shims, *entries])}

@@ -23,7 +23,8 @@ mux notify off       # keeps the settings
 
 It is off by default and per machine: nothing is sent until `mux notify on`
 writes `enabled = true`. `on`, `off` and `test` refuse to run in a lane
-(`LOOMATIC_LANE`); `status` works anywhere. `test` works while off, to try a new
+(`LOOMATIC_LANE` or another variable lane start sets, a former lane's `DOTFILES_LANE*`, the lane's shims on
+PATH or its pre-push hook keys, or a lane record naming the caller's pane); `status` works anywhere. `test` works while off, to try a new
 server.
 
 ## Configuration

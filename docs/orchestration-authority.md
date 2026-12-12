@@ -81,10 +81,10 @@ refusal text says not to work around it.
 
 | Capability | Refused without it, inside a lane |
 | --- | --- |
-| `merge` | `gh pr merge`, `glab mr merge` (its subcommand found past flags, as cobra finds it: `glab mr -R o/r merge`; alias `accept`), `glab api -X PUT …/merge_requests/N/merge`, `gh api -X PUT …/pulls/N/merge` (however pflag spells the method: `-X=PUT`, `-iXPUT`, `--method put`; a query string or fragment after `merge` too), and a `git push` to the owning remote's default branch: `HEAD:main`, `main`, `+main`, `refs/heads/main`, a deletion, `--all`/`--mirror`, or a plain `git push` whose upstream is the default branch (or run on it). The default branch is `<owning>/HEAD`, else `default_branch` in `.agents/forge.toml`, else `main`; other branches push freely |
+| `merge` | `gh pr merge`, `glab mr merge` (its subcommand found past flags, as cobra finds it: `glab mr -R o/r merge`; alias `accept`), `glab api -X PUT …/merge_requests/N/merge`, `gh api -X PUT …/pulls/N/merge` (however pflag spells the method: `-X=PUT`, `-iXPUT`, `--method put`; a query string or fragment after `merge` too; the path percent-decoded and read both as written and with `//`, `.` and `..` resolved), a GraphQL merge through `gh api` or `glab api` (a field naming `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest`, `mergeBranch` or `mergeRequestAccept`, or a `graphql` call whose query the guard cannot read: `query=@FILE`, `--input`), and a `git push` to the owning remote's default branch: `HEAD:main`, `main`, `+main`, `refs/heads/main`, a deletion, `--all`/`--mirror`, or a plain `git push` whose upstream is the default branch (or run on it). The default branch is `<owning>/HEAD`, else `default_branch` in the forge policy, else `main`; other branches push freely. The forge policy is `.agents/forge.toml` on `origin`'s default branch as last fetched (`origin/HEAD`, else `origin/main`), as forge-task reads it, never the lane's worktree copy; only a repository with neither ref reads its worktree's file; a policy that is not valid TOML refuses the push unless the lane holds both `merge` and `push-mirror` |
 | `forge-ready` | `forge-task ready` (`python3 …/forge_task.py ready`) |
 | `forge-finish` | `forge-task finish` |
-| `push-mirror` | `git push` to a remote other than the owning one (`remote` in `.agents/forge.toml` of the repository's own worktree, never of the current directory or `--work-tree`; else `origin`), by name, URL or the branch's default push remote (a positional repository wins over `--repo`, as in git), and a push with `-c remote.*.url`/`remote.*.pushurl`/`url.*.insteadOf`/`url.*.pushInsteadOf`; at exec time the URL git resolved for the push must be one of the owning remote's fetch or push URLs, read without the command's own `-c` settings |
+| `push-mirror` | `git push` to a remote other than the owning one (`remote` in the forge policy, read as the `merge` row says (the repository's own, never the current directory's or `--work-tree`'s); else `origin`), by name, URL or the branch's default push remote (a positional repository wins over `--repo`, as in git), and a push with `-c remote.*.url`/`remote.*.pushurl`/`url.*.insteadOf`/`url.*.pushInsteadOf`; at exec time the URL git resolved for the push must be one of the owning remote's fetch or push URLs, read without the command's own `-c` settings |
 | `push-force` | A force push or a remote branch deletion to any remote, the lane's own branch included: `--force`/`-f`, `--force-with-lease`, `--force-if-includes`, `--mirror`, `--prune`, `--delete`/`-d` (and any abbreviation git accepts: `--del`, `--force-w`, …), a `+refspec`, a `:ref` deletion; at exec time also any update git sees as no fast-forward. Grant it with `lane start --allow push-force` or `lane allow <lane> +push-force` (force push and branch deletion need separate authority) |
 | *(every push capability)* | A push that would skip the lane's pre-push check: `git push --no-verify` (or an abbreviation: `--no-veri`), `-c hook.…`/`include.…`/`includeIf.…` or `--config-env` of one on a push, `GIT_CONFIG_PARAMETERS`/`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` before a push, `git send-pack`/`http-push`; at exec time also a push whose lane hook git would not run with exactly the command lane start gave it (disabled, replaced or removed, in any configuration), or when `git hook list` fails or times out. A long `git push` option the guard does not know is refused as unreadable. Refused naming the first push capability (`push-mirror`, `merge`, `push-force`) the lane lacks |
 | `kube-production` | `kubectl`/`helm` against a context or cluster whose name contains `prod`: `--context`, `--kube-context`, `--cluster`, `--kubeconfig`, `KUBECONFIG`, `HELM_KUBECONTEXT`, else the kubeconfig's `current-context` (block or flow YAML, or JSON; a flow value in its contexts the guard cannot read refuses the command); local subcommands (`kubectl config`, `helm template`, `helm repo`, …) and `-h`/`--help` pass, but not `-h` after `--` or after a flag the guard does not know (it may be that flag's value), nor a local-looking subcommand after such a flag |
@@ -171,7 +171,7 @@ coordinator, who runs the step or restarts the lane with `--allow <cap>` (or,
 for background `&`, gives per-harness guidance to use `mux-job` / `mux-service`).
 `python3 ~/.local/lib/mux/lane_authority.py check <command…>` shows the verdict
 for the current environment. Each harness calls it through a two-tier
-prefilter — tier 1 literal keywords (`*push*|*send-pack*|*merge*|*forge*task*|*kubectl*|*helm*`,
+prefilter — tier 1 literal keywords (`*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*`,
 plus `*\\u0026*` in the Claude Code and Codex hooks), inside a lane only; then, for lanes and
 coordinators alike, tier 2 `*\&*` filtered by `grep -qE '(^|[^&><|;])&([^&>]|$)'` (or JS regex
 in Pi; the Antigravity hook first decodes Go `encoding/json`'s `\u0026`, `\u003c` and `\u003e` with
@@ -449,8 +449,9 @@ still catch when the text names it literally):
   (isolated mode covers the interpreter's environment, not a different
   interpreter; the variable alone never makes a hook the guard), or
   rewrites the repository's own configuration
-  (`remote.origin.url`, a persistent `pushurl`, `.agents/forge.toml` in its
-  worktree) or the user's (`GIT_CONFIG_GLOBAL`, `HOME`). A command the lane
+  (`remote.origin.url`, a persistent `pushurl`, the remote-tracking ref the
+  forge policy is read from, `git update-ref refs/remotes/origin/…`, or
+  `.agents/forge.toml` in a worktree with no such ref) or the user's (`GIT_CONFIG_GLOBAL`, `HOME`). A command the lane
   runs outside its own process tree (a `mux-job`, a daemon) holds no
   capability at all (fail closed).
 - A service started without any lane marker (`env -i mux-service start …`,
@@ -464,8 +465,7 @@ still catch when the text names it literally):
   `herdr-service`'s hidden `shell` action on purpose, a shell it cannot see);
   and what an `.envrc`
   itself runs while direnv loads it (a script the lane wrote).
-- `gh api graphql` merges, `glab api graphql` merges, gh or glab extensions
-  and other forge clients: only credentials stop them.
+- gh or glab extensions and other forge clients: only credentials stop them.
 - `forge-task ready|finish` is enforced by forge-task itself, before any forge
   call; it has no shim: it runs by path through Python (`python3
   …/forge_task.py`, no `forge-task` command on PATH), which a PATH shim never
