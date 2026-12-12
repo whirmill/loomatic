@@ -152,10 +152,11 @@ python3 scripts/bootstrap.py install --yes --skip-dependency-install
 SKIP_PACKAGE_INSTALL=1 python3 scripts/bootstrap.py install --yes
 ```
 
-An unattended sync (the post-merge one `forge-task finish` runs over SSH) cannot
-type the sudo password: unless sudo is passwordless, it skips the apt, dnf, pacman
-and yay installs, syncs everything else and exits 75 with a `PENDING` line naming
-the packages; run `python3 scripts/bootstrap.py install --yes` in a terminal on this
+An unattended sync (the post-merge one `forge-task finish` runs over SSH, or one
+in a `mux-job`) cannot type the sudo password: unless sudo is passwordless (or it
+runs as root), it skips the apt, dnf, pacman and yay installs, except that neovim and
+gh get their verified user-local fallback in `~/.local`, syncs everything else and
+exits 75 with a `PENDING` line naming the packages; run `python3 scripts/bootstrap.py install --yes` in a terminal on this
 machine to install them ([Install behavior](bootstrap.md#install-behavior)).
 
 ## Running lanes on this machine from another one

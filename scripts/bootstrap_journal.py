@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import shutil
 import signal
 import subprocess
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,6 +73,10 @@ class JournalEntry:
     backup: Path | None
 
 
+JOURNAL_PREFIX = ".bootstrap-config-journal-"
+JOURNAL_INDEX = "index.json"
+
+
 class ConfigurationJournal:
     """Restore managed configuration paths if a later component fails.
 
@@ -80,6 +85,10 @@ class ConfigurationJournal:
     roots are journalled as complete trees so an
     excluded machine-local file is restored byte-for-byte along with its
     containing managed root.
+
+    The snapshot ends with an index (index.json: each path and its backup), so a run killed past the point a
+    rollback can run (SIGKILL, a power loss) leaves a journal the next install finds and restores
+    (recover_orphans) before it changes anything.
     """
 
     def __init__(self, home: Path, paths: Iterable[Path], *, allowed_paths: Iterable[Path] = (), conditional_paths: Iterable[Path] = ()) -> None:
@@ -108,7 +117,7 @@ class ConfigurationJournal:
     def begin(self) -> None:
         self.created_home = not self.home.exists()
         self.home.mkdir(parents=True, exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix=".bootstrap-config-journal-", dir=self.home))
+        self.root = Path(tempfile.mkdtemp(prefix=JOURNAL_PREFIX, dir=self.home))
         try:
             for index, path in enumerate(self.paths):
                 if not path.exists() and not path.is_symlink():
@@ -121,6 +130,14 @@ class ConfigurationJournal:
                     backup.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(path, backup, follow_symlinks=False)
                 self.entries.append(JournalEntry(path, backup))
+            # Last, and in one rename: a journal with an index holds a complete snapshot, one without it was cut
+            # short before anything changed.
+            index = {"format": 1, "conditional": sorted(str(path) for path in self.conditional_paths),
+                     "entries": [{"path": str(entry.path), "backup": entry.backup.name if entry.backup else None}
+                                 for entry in self.entries]}
+            staged = self.root / f"{JOURNAL_INDEX}.tmp"
+            staged.write_text(json.dumps(index), encoding="utf-8")
+            staged.replace(self.root / JOURNAL_INDEX)
         except BaseException:
             # Nothing has changed yet: drop the partial snapshot, so a rollback restores nothing.
             self.entries = []
@@ -168,6 +185,57 @@ class ConfigurationJournal:
         if self.root is not None:
             shutil.rmtree(self.root, ignore_errors=True)
             self.root = None
+
+    @staticmethod
+    def recover_orphans(home: Path, *, log: Callable[[str], None], dry_run: bool = False) -> None:
+        """Finish what a killed install could not: restore the home from each journal it left, then remove it.
+
+        Called with the home's install lock held, so a journal found here belongs to no running install. A journal
+        without an index was cut short while it was taken, before anything changed: it is only removed. A conditional
+        path (a kit's Pi file outside the home, which another writer may share) is left as it is and named, since
+        what the killed run wrote there is not known. A journal that cannot be read or restored stops the run with
+        its path, untouched."""
+        for root in sorted(home.glob(f"{JOURNAL_PREFIX}*")):
+            if root.is_symlink() or not root.is_dir():
+                continue
+            index_path = root / JOURNAL_INDEX
+            if not index_path.exists():
+                if dry_run:
+                    log(f"Would remove {root}, the incomplete journal of an interrupted install (it changed nothing)")
+                    continue
+                log(f"Removing {root}, the incomplete journal of an interrupted install (it changed nothing)")
+                shutil.rmtree(root)
+                continue
+            try:
+                index = json.loads(index_path.read_text(encoding="utf-8"))
+                conditional = {Path(path) for path in index["conditional"]}
+                entries = [JournalEntry(Path(item["path"]), root / item["backup"] if item["backup"] else None)
+                           for item in index["entries"]]
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                raise BootstrapError(f"An interrupted install left the configuration journal {root}, and its index "
+                                     f"cannot be read ({error}); restore the paths it holds by hand or remove it, "
+                                     "then rerun the install") from error
+            for entry in entries:
+                if (not entry.path.is_absolute() or (not entry.path.is_relative_to(home) and entry.path not in conditional)
+                        or (entry.backup is not None and entry.backup.parent != root)):
+                    raise BootstrapError(f"The configuration journal {root} names {entry.path}, outside {home}; "
+                                         "nothing was restored: check and remove it by hand, then rerun the install")
+            if dry_run:
+                log(f"Would restore {len(entries)} configuration paths from {root}, the journal of an interrupted "
+                    "install, and remove it")
+                continue
+            log(f"Restoring the configuration an interrupted install left half-synced, from its journal {root}")
+            journal = ConfigurationJournal(home, [entry.path for entry in entries if entry.path.is_relative_to(home)],
+                                           allowed_paths=conditional, conditional_paths=conditional)
+            journal.root = root
+            journal.entries = entries  # a conditional path, never noted as written here, is left alone by rollback
+            try:
+                journal.rollback()
+            except OSError as error:
+                raise BootstrapError(f"Restoring the configuration from the interrupted install's journal {root} "
+                                     f"failed: {error}; it is kept, rerun the install to retry") from error
+            for path in sorted(entry.path for entry in entries if entry.path in conditional):
+                log(f"Left {path} as the interrupted install left it (another writer may share it): check it")
 
 
 def unattended_env(command: list[str], env: Mapping[str, str] | None) -> Mapping[str, str] | None:

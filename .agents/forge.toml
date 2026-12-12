@@ -19,9 +19,10 @@ merged = "Done"
 
 # After finish fast-forwards main here and on every saved Rex host and Herdr machine: bring each machine's
 # installed dotfiles to the merge from the commit its last install recorded (files of the changed
-# components, and only the dependencies whose manifest table changed). Bounded, never fatal.
+# components, and only the dependencies whose manifest table changed). Bounded, never fatal. It runs on the Python
+# the last install recorded (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9).
 [post_merge]
-command = "python3 scripts/bootstrap.py install --yes --changed-since installed"
+command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" scripts/bootstrap.py install --yes --changed-since installed'
 timeout = 900
 
 # Independent test authoring (docs/principles.md, principle 13): forge-task ready and finish refuse a PR without a

@@ -390,12 +390,17 @@ class InstallMixin:
         SIGTERM/SIGHUP roll its configuration back before it exits with 128 + the signal; a dry run
         takes no lock."""
         if self.runner.dry_run:
+            ConfigurationJournal.recover_orphans(self.home, log=self.runner.log, dry_run=True)
             self._locked_apply_install(components=components, dependencies=dependencies,
                                        skip_dependency_install=skip_dependency_install, deps_only=deps_only,
                                        only_dependencies=only_dependencies, advance_record=advance_record)
             return
         try:
             with signals_raise_termination(), install_lock(self.home, log=self.runner.log):
+                # A run killed past its rollback (SIGKILL, a power loss) left its journal: restore the home from it
+                # first, so this run starts from the home as it was, not half-synced.
+                with termination_deferred():
+                    ConfigurationJournal.recover_orphans(self.home, log=self.runner.log)
                 self._locked_apply_install(components=components, dependencies=dependencies,
                                            skip_dependency_install=skip_dependency_install, deps_only=deps_only,
                                            only_dependencies=only_dependencies, advance_record=advance_record)

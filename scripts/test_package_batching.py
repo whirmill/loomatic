@@ -78,6 +78,33 @@ class PackageBatchingTests(unittest.TestCase):
         assert "apt-get update" in output.getvalue()
         assert "apt-get install -y one two" in output.getvalue()
 
+    def test_arch_update_command_never_runs_partial_upgrade(self) -> None:
+        # Regression (fable-b #15): `pacman -Sy` / `yay -Sy` followed by `-S <pkg>` is an unsupported
+        # partial upgrade on Arch Linux; update_command must either be None or include full upgrade (-Syu).
+        platform = LinuxPlatform()
+        for installer in ("pacman", "yay"):
+            with self.subTest(installer=installer):
+                cmd = platform.update_command(installer)
+                if cmd is not None:
+                    self.assertNotIn(
+                        "-Sy",
+                        cmd,
+                        f"{installer} update_command runs a partial upgrade (-Sy without u): {cmd!r}",
+                    )
+
+    def test_linux_package_commands_omit_sudo_when_running_as_root(self) -> None:
+        # Regression (fable-b #15): when euid == 0 (e.g. a Linux container without sudo), LinuxPlatform
+        # must not prefix apt-get, dnf, or pacman commands with sudo.
+        platform = LinuxPlatform()
+        with patch("os.geteuid", return_value=0):
+            for installer in ("apt-get", "dnf", "pacman"):
+                with self.subTest(installer=installer):
+                    update = platform.update_command(installer)
+                    if update is not None:
+                        self.assertNotIn("sudo", update, f"root {installer} update_command used sudo: {update!r}")
+                    install = platform.install_packages_command(installer, ["curl"])
+                    self.assertNotIn("sudo", install, f"root {installer} install_packages_command used sudo: {install!r}")
+
 
 class BrewNoAskTests(unittest.TestCase):
     """Homebrew 7 asks before installing unless HOMEBREW_NO_ASK is set; the runner sets it for brew only."""
