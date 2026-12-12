@@ -182,8 +182,10 @@ clipboard as before.
   passes it as `MUX_BACKEND`, so a job started in Rex is still found from a Herdr pane or a plain terminal.
 - **Records:** the kit's state directory keeps the record (`job.json`, Colab `job-<session>.json`: run ID,
   mux-job name, backend, arguments, served model) and the launcher's output (`job.log`, Colab
-  `job-<session>.log`) ending with `[<launcher>] exit <rc>`; mux-job keeps its own record, log (the job's start
-  line and exit line only) and result under `${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>/`.
+  `job-<session>.log`) ending with `[<launcher>] exit <rc>`; mux-job keeps its own record, log and result under
+  `${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>/`. The launcher writes only to the kit log (a process it
+  leaves behind, the SSH proxy, holds that file, so the job still ends with the launcher); the job's shell copies
+  that log to the window live (and so to mux-job's log) from a follower it stops and reaps before it exits.
 - **Following:** Pi's widget shows the kit log; a job ends at its exit marker, or when `mux-job status` (read
   every 5 s) reports it done, failed, stopped or gone (window closed by hand). A reopened Pi follows the recorded
   job but never switches the model on its own. Inspect from a terminal with `mux-job status <name>`,

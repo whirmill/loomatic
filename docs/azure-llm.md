@@ -194,8 +194,8 @@ Jobs run as the mux-job `azure-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs))
 `/azure up`, `prepare`, `bench` and `down` refuse and name `mux backend set rex|herdr` (from a terminal,
 `azure-llm down` needs no backend). A job's environment is an allowlist of Pi's: `PATH`, `HOME`, the locale and
 XDG directories, `PI_CODING_AGENT_DIR`, `AZURE_LLM_*` and `AZURE_CONFIG_DIR` (where `az` keeps your login);
-no token or other exported variable is passed. Inspect a job with `mux-job status azure-llm`,
-`mux-job log azure-llm` or `/azure log`.
+no token or other exported variable is passed. The job window shows the launcher's output live. Inspect a job
+with `mux-job status azure-llm`, `mux-job log azure-llm` or `/azure log`.
 
 ## 4. The guard: expiry even when your computer is off, with no secrets on the VM
 
