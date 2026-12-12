@@ -25,6 +25,7 @@ import retired_paths
 import skill_selection
 
 from .core import CUSTOM_KINDS, dedupe, sync_order
+from .local import ANTIGEN_CACHE
 from .overlay import MUX_BACKEND_LINUX, MUX_BACKEND_MEANING, configured_mux_backend
 
 # One install per home at a time: post-merge syncs (local, and over SSH that can outlive their
@@ -263,7 +264,8 @@ class InstallMixin:
         selected = set(components)
         if "zsh" in selected:
             paths.extend((self.home / ".config/zsh/secrets.zsh", self.home / ".zshenv.zwc",
-                          self.home / ".zprofile.zwc", self.home / ".zshrc.zwc"))
+                          self.home / ".zprofile.zwc", self.home / ".zshrc.zwc",
+                          *(self.home / relative for relative in ANTIGEN_CACHE)))
             paths.extend(self.home.glob(".zcompdump*"))
         if "git" in selected:
             paths.append(self.home / ".gitconfig.local")

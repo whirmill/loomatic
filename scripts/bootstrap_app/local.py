@@ -1,8 +1,58 @@
 """Machine-local files: templates and zsh runtime artifacts."""
 from __future__ import annotations
 
+import re
+import shlex
 import shutil
 
+ANTIGEN_CACHE = (".antigen/init.zsh", ".antigen/init.zsh.zwc")
+# The oh-my-zsh repository Antigen's `use oh-my-zsh` and bare `bundle NAME` resolve to, under either name.
+_OMZ_REPOS = {"robbyrussell/oh-my-zsh", "ohmyzsh/ohmyzsh"}
+_DIRECTIVE = re.compile(r"^\s*antigen\s+(use|bundle|theme)\s+([^\s#]+)")
+_RECORD = re.compile(r"^\s*typeset -gaU _ANTIGEN_BUNDLE_RECORD; _ANTIGEN_BUNDLE_RECORD=\((.*)\)\s*$", re.MULTILINE)
+
+
+def _repo_key(url: str) -> str:
+    """owner/repo of a bundle URL (a branch suffix dropped), with oh-my-zsh under one name."""
+    name = url.split("|", 1)[0].removesuffix("/").removesuffix(".git")
+    name = re.sub(r"^(?:https?://|git@)github\.com[/:]", "", name).lower()
+    return "oh-my-zsh" if name in _OMZ_REPOS else name
+
+
+def managed_antigen_bundles(zshrc: str) -> set[tuple[str, str]]:
+    """The (repository, location) of every active `antigen use oh-my-zsh|bundle|theme` line of a zshrc."""
+    bundles: set[tuple[str, str]] = set()
+    for line in zshrc.splitlines():
+        match = _DIRECTIVE.match(line)
+        if not match:
+            continue
+        kind, target = match.groups()
+        if kind == "use":
+            if target == "oh-my-zsh":
+                bundles.add(("oh-my-zsh", "lib"))
+        elif "/" in target or ":" in target:
+            bundles.add((_repo_key(target), "/"))
+        else:
+            bundles.add(("oh-my-zsh", f"plugins/{target}"))
+    return bundles
+
+
+def cached_antigen_bundles(cache: str) -> set[tuple[str, str]] | None:
+    """The (repository, location) of every bundle an Antigen v2 init.zsh records; None when it records none."""
+    match = _RECORD.search(cache)
+    if match is None:
+        return None
+    try:
+        records = shlex.split(match.group(1))
+    except ValueError:
+        return None
+    bundles: set[tuple[str, str]] = set()
+    for record in records:
+        fields = record.split()
+        if len(fields) < 2:
+            return None
+        bundles.add((_repo_key(fields[0]), fields[1]))
+    return bundles
 
 
 class LocalMixin:
@@ -51,6 +101,32 @@ class LocalMixin:
             self.ensure_directory(target.parent)
             shutil.copy2(source, target)
             target.chmod(mode)
+
+    def refresh_antigen_cache(self, zshrc_changed: bool) -> None:
+        """Move Antigen's bundle cache into this run's backup when it may load retired bundles, so Antigen
+        rebuilds it from the managed ~/.zshrc at the next shell: after the sync changed ~/.zshrc, or when the
+        bundles it records differ from those the managed zsh/.zshrc declares. A matching cache stays."""
+        cache = self.home / ANTIGEN_CACHE[0]
+        if not cache.is_file():
+            return
+        if zshrc_changed:
+            reason = "~/.zshrc changed"
+        else:
+            try:
+                recorded = cached_antigen_bundles(cache.read_text(encoding="utf-8", errors="replace"))
+                managed = managed_antigen_bundles((self.repo_root / "zsh/.zshrc").read_text(encoding="utf-8"))
+            except OSError as error:
+                self.runner.log(f"Warning: could not compare the antigen cache {cache}: {error}; leaving it")
+                return
+            if recorded is None:
+                self.runner.log(f"Antigen cache {cache} records no bundle list; leaving it")
+                return
+            if recorded == managed:
+                return
+            reason = "its bundles differ from the managed ~/.zshrc"
+        self.runner.log(f"Refreshing the antigen cache ({reason}); antigen rebuilds it at the next shell")
+        for relative in ANTIGEN_CACHE:
+            self.backup_path(self.home / relative)
 
     def clear_zsh_runtime_artifacts(self) -> None:
         stale_paths = [

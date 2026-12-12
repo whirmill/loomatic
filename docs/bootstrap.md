@@ -89,7 +89,15 @@ most recent run directories are kept (the run names what it removed). Older
 are left alone; the machine report names them for removal by hand. Old
 repo-backed symlinks inside managed targets are expanded into real files first,
 so machine-local files never land in this checkout. Generated zsh caches
-(`~/.zcompdump`) are cleared after sync.
+(`~/.zcompdump`) are cleared after sync. Antigen does not rebuild its bundle
+cache when `~/.zshrc` changes, so retired bundles would keep loading: when the
+zsh component's sync changes `~/.zshrc`, or when an existing
+`~/.antigen/init.zsh` records bundles other than those the managed `zsh/.zshrc`
+declares (its `_ANTIGEN_BUNDLE_RECORD`), the sync moves `~/.antigen/init.zsh`
+and `~/.antigen/init.zsh.zwc` into the run's backup (`.antigen/` beneath it) and
+Antigen rebuilds the cache at the next shell. A matching cache stays, one
+without a bundle record is left alone (the run says so), and `--dry-run` only
+logs the move.
 
 One install runs per home at a time: a real run holds
 `~/.local/state/loomatic/install.lock` (removed when it ends), and a second one

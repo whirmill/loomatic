@@ -192,6 +192,9 @@ class ComponentsMixin:
         if name == "git":
             self.seed_gitconfig_local_from_existing()
         if config["kind"] == "sync":
+            zshrc = self.home / ".zshrc"
+            # Antigen does not rebuild its bundle cache when ~/.zshrc changes; refresh_antigen_cache moves it aside.
+            zshrc_changed = name == "zsh" and not self.files_match(self.repo_root / "zsh/.zshrc", zshrc)
             for sync_root in self.sync_roots_for_platform(config):
                 source = self.repo_root / sync_root["source"]
                 target = Path(sync_root["target"].replace("~", str(self.home)))
@@ -204,6 +207,8 @@ class ComponentsMixin:
                         delete=bool(sync_root.get("delete")),
                         exclude=list(sync_root.get("exclude", [])),
                     )
+            if name == "zsh":
+                self.refresh_antigen_cache(zshrc_changed)
             if name == "herdr":
                 self.link_herdr_plugins()
                 self.setup_herdr_agents()
