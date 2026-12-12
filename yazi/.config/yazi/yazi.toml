@@ -1,3 +1,0 @@
-# Yazi's built-in open rules use this opener for text files and code.
-[opener]
-edit = [{ run = 'nvim "$@"', desc = "nvim", block = true }]

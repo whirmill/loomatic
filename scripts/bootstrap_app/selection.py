@@ -21,6 +21,7 @@ import retired_paths
 import skill_selection
 
 from .core import CUSTOM_KINDS, INSTALLER_CORE, INSTALL_RECORD, dedupe, split_selector
+from .overlay import removed_names
 
 
 class SelectionMixin:
@@ -376,6 +377,7 @@ class SelectionMixin:
             defaults=self.default_components(),
             names=list(self.components),
             aliases={},
+            kind="components",
         )
 
     def resolve_dependencies(self, raw: str | None) -> list[str]:
@@ -384,6 +386,7 @@ class SelectionMixin:
             defaults=self.default_dependencies(),
             names=list(self.dependencies),
             aliases=self.dependency_aliases(),
+            kind="dependencies",
         )
 
     def platform_context(self) -> dict[str, str]:
@@ -400,6 +403,7 @@ class SelectionMixin:
         defaults: list[str],
         names: list[str],
         aliases: dict[str, list[str]],
+        kind: str,
     ) -> list[str]:
         if raw is None:
             return dedupe(defaults)
@@ -422,6 +426,8 @@ class SelectionMixin:
                 expanded.extend(aliases[token])
                 continue
             if token not in names:
+                if removed := removed_names(kind, [token]):
+                    raise BootstrapError(f"{removed}; drop it from the {kind} selection")
                 raise BootstrapError(f"Unknown selection item: {token}")
             expanded.append(token)
         return dedupe(expanded)
