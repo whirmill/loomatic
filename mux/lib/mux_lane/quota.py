@@ -169,8 +169,9 @@ def until_text(until: float, now: float | None = None) -> str:
 
 
 def declared_fallback(role: str, record: dict | None = None) -> bool | None:
-    """Whether the routing table declares [roles.<role>.fallback] (a candidate role: for the candidate the lane's
-    record ran on); None when it cannot be read here."""
+    """Whether the routing table declares [roles.<role>.fallback] that applies (a candidate role: for the candidate
+    the lane's record ran on, and not when that fallback is of the recorded implementer's vendor without the
+    owner's approval, as routing.pick_candidate drops it); None when it cannot be read here."""
     try:
         route = load_table(table_path()).get(role)
     except LaneError:
@@ -179,6 +180,10 @@ def declared_fallback(role: str, record: dict | None = None) -> bool | None:
         record = record or {}
         route = next((item for item in route if (item.kind, item.model) == (record.get("kind"), record.get("model"))),
                      None)
+        vendors = record.get("vendors")
+        if (route is not None and route.fallback is not None and isinstance(vendors, dict)
+                and route.fallback.vendor() == vendors.get("implementer") and not vendors.get("same_vendor_approved")):
+            return False
     return route is not None and route.fallback is not None
 
 
@@ -194,8 +199,12 @@ def recovery(lane: str, record: dict) -> str:
     if isinstance(record.get("fallback"), dict):
         return f" {lane} already ran on role {role}'s declared fallback: there is no second one. {manual}"
     if declared_fallback(str(role), record) is False:
-        return f" Role {role} declares no [roles.{role}.fallback] in {table_path()}. {manual}"
+        usable = (" usable here (a candidate's fallback of the implementer's vendor needs the owner's approval)"
+                  if isinstance(record.get("vendors"), dict) else "")
+        return f" Role {role} declares no [roles.{role}.fallback] in {table_path()}{usable}. {manual}"
     start = [tool, "start", lane, "--role", str(role), "--fallback", "--cwd", str(record.get("cwd") or "<cwd>")]
+    if record.get("branch"):  # the same branch's worktree, and the branch kept in the new record
+        start += ["--wt-branch", str(record["branch"])]
     vendors = record.get("vendors")
     if isinstance(vendors, dict) and vendors.get("implementer"):  # a candidate role: the same vendor decision
         start += ["--implementer-vendor", str(vendors["implementer"])]

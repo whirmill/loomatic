@@ -20,7 +20,8 @@ them, a unittest subTest's included), without workers, with the same environment
 failure ends with `[check_all] FAILED <what>`.
 
 With --changed [REF] it then adds the installed-runtime checks that the paths changed since REF (default
-origin/main, uncommitted work included) call for: the Pi node checks, check_claude_runtime.py (the pinned claude
+origin/main, uncommitted work included; with HEAD at REF, as on main after a merge, since HEAD's first parent) call
+for: the Pi node checks, check_claude_runtime.py (the pinned claude
 only), check_worktrunk_runtime.py, check_antigravity_runtime.py (offline), check_herdr_runtime.py and
 check_rex_runtime.py (offline, never starting a Rex server). A check whose runtime is missing is reported as
 skipped (Rex too where its rex shim finds no Rex.app), and the final runtime line names what passed and what was skipped. The machine report is not part of the
@@ -45,6 +46,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -92,6 +94,12 @@ def source_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return env
 
 
+# The caller's multiplexer session and harness homes, never inherited by the source checks.
+CALLER_VARIABLES = ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER",
+                    "REX_BIN_DIR", "REX_APP", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR",
+                    "PI_ENGRAM_HOME")
+
+
 def hermetic_env(env: dict[str, str]) -> dict[str, str]:
     """The source checks' environment, without the caller's lane exec-time guard."""
     # A lane keeps its guard active in its own commands, but source checks must behave the same way inside and
@@ -104,8 +112,9 @@ def hermetic_env(env: dict[str, str]) -> dict[str, str]:
         env.pop(key, None)
 
     # lane-heavy maps LANE_HEAVY_* onto HERDR_HEAVY_*: a caller's LANE_HEAVY_DIR or empty LANE_HEAVY_DIR_REQUIRED
-    # would otherwise bypass the guard.
-    dropped = ("HERDR_HEAVY_DIR", "LANE_HEAVY_DIR", "LANE_HEAVY_DIR_REQUIRED")
+    # would otherwise bypass the guard. The caller's multiplexer pane and the harness homes go too (as on the
+    # --machine suites, REMOTE_SUITE): a test must not reach the caller's Rex or Herdr session or real config.
+    dropped = ("HERDR_HEAVY_DIR", "LANE_HEAVY_DIR", "LANE_HEAVY_DIR_REQUIRED", *CALLER_VARIABLES)
     return {key: value for key, value in env.items() if key not in dropped} | {"HERDR_HEAVY_DIR_REQUIRED": "1"}
 
 
@@ -253,25 +262,27 @@ MUX_JOB = ("mux/bin/mux-job", "mux/lib/mux_dispatch/", "mux/lib/mux_job/", "mux/
            "mux/lib/mux_rex/service.py", "mux/lib/mux_rex/client.py", "mux/lib/mux_service/", "mux/lib/mux_herdr/",
            "herdr/bin/herdr-job")
 # runtime check -> path prefixes that call for it (a bootstrap.toml change counts
-# when its diff mentions the tool)
+# when its diff names the tool as a whole word). scripts/harness_config.py is imported by every harness's
+# installer, so it calls for each of their checks.
+HARNESS_CONFIG = "scripts/harness_config.py"
 RUNTIME = {
     "pi": (("pi/", "skills/", "contracts/", "engram/", "herdr/bin/herdr-lane", "herdr/lib/", *LANE_ENGINE, *MUX_JOB,
             "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "scripts/pi_sdk.mjs",
-            "scripts/lane_markers.mjs"),
+            "scripts/lane_markers.mjs", HARNESS_CONFIG),
            "pi-coding-agent"),
     "claude": (("claude/", "skills/", "contracts/", "scripts/claude_config.py", "scripts/skill_selection.py",
-                "scripts/check_claude_runtime.py"),
+                "scripts/check_claude_runtime.py", HARNESS_CONFIG),
                "claude-code"),
     "worktrunk": (("worktrunk/", "scripts/worktrunk_config.py", "scripts/check_worktrunk_runtime.py",
-                   "scripts/lane_markers.py"), "worktrunk"),
+                   "scripts/lane_markers.py", HARNESS_CONFIG), "worktrunk"),
     # Both backends' checks cover all of mux/: their own packages, and the shared modules' installed copies.
-    "herdr": (("herdr/", "mux/", "scripts/check_herdr_runtime.py"), "herdr"),
+    "herdr": (("herdr/", "mux/", "scripts/check_herdr_runtime.py", HARNESS_CONFIG), "herdr"),
     # It copies the shared skills/ tree and the Pi package's engram-memory skill too.
     "antigravity": (("antigravity/", "skills/", "pi/.pi/agent/packages/engram-memory/skills/",
                      "scripts/antigravity_config.py", "scripts/skill_selection.py",
-                     "scripts/check_antigravity_runtime.py"),
+                     "scripts/check_antigravity_runtime.py", HARNESS_CONFIG),
                     "antigravity"),
-    "rex": (("rex/", "mux/", "scripts/rex_", "scripts/check_rex_runtime.py"), "rex"),
+    "rex": (("rex/", "mux/", "scripts/rex_", "scripts/check_rex_runtime.py", HARNESS_CONFIG), "rex"),
 }
 # runtime check -> the command it needs on PATH, when not named after the check
 COMMANDS = {"worktrunk": "wt", "antigravity": "agy"}
@@ -280,21 +291,32 @@ PI_CHECKS = ("check_pi_runtime.mjs", "check_pi_packages.mjs", "check_pi_engram_e
 
 
 def changed_paths(root: Path, ref: str) -> tuple[set[str], str]:
-    git = ["git", "-C", str(root)]
-    base = subprocess.run([*git, "merge-base", ref, "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    """The paths changed since the merge base of REF and HEAD (uncommitted and untracked included) and the
+    manifest's diff. When HEAD is that merge base (the default branch right after a merge or a pull, HEAD at
+    REF), the base is HEAD's first parent instead: the last commit's changes, a merge's whole branch."""
+    git = ["git", "-C", str(root), "-c", "core.quotePath=false"]
+
+    def out(*args: str) -> str:
+        return subprocess.run([*git, *args], capture_output=True, text=True, check=True).stdout
+
+    base = out("merge-base", ref, "HEAD").strip()
+    if base == out("rev-parse", "HEAD").strip():
+        parent = subprocess.run([*git, "rev-parse", "--verify", "--quiet", "HEAD^1"], capture_output=True, text=True,
+                                check=False).stdout.strip()
+        base = parent or base
     names = set()
-    for args in (["diff", "--name-only", base], ["ls-files", "--others", "--exclude-standard"]):
-        names |= set(subprocess.run([*git, *args], capture_output=True, text=True, check=True).stdout.split())
-    manifest = subprocess.run([*git, "diff", base, "--", "config/bootstrap.toml"], capture_output=True, text=True,
-                              check=True).stdout
-    return names, manifest
+    for args in (("diff", "--name-only", "-z", base), ("ls-files", "-z", "--others", "--exclude-standard")):
+        names |= {name for name in out(*args).split("\0") if name}
+    return names, out("diff", base, "--", "config/bootstrap.toml")
 
 
 def selected(paths: set[str], manifest_diff: str) -> list[str]:
-    """Runtime checks the changed paths (or a manifest diff naming the tool) call for."""
+    """Runtime checks the changed paths (or a manifest diff naming the tool as a whole word) call for."""
     lines = [line for line in manifest_diff.splitlines() if line[:1] in "+-" and line[:3] not in ("+++", "---")]
-    return [name for name, (prefixes, dependency) in RUNTIME.items()
-            if any(dependency in line for line in lines) or any(path.startswith(prefixes) for path in paths)]
+    named = {name: re.compile(rf"(?<![\w-]){re.escape(dependency)}(?![\w-])")
+             for name, (_, dependency) in RUNTIME.items()}
+    return [name for name, (prefixes, _) in RUNTIME.items()
+            if any(named[name].search(line) for line in lines) or any(path.startswith(prefixes) for path in paths)]
 
 
 def runtime_checks(root: Path, ref: str, env: dict[str, str],

@@ -870,6 +870,7 @@ what the suite needs:
 | CPython 3.14 (uv-managed, SQLite 3.5x) | the gate and the tests; Ubuntu's Python 3.12 and SQLite 3.45 behave differently where tests pin behaviour (argparse, mimetypes, pathlib, WAL checkpoints) | `astral-sh/setup-uv` (uv 0.13.9, the bootstrap pin), `uv python install 3.14 --default` |
 | pytest, pytest-xdist, ruff | the runner and the lint | `uv sync --locked` (the `dev` group of `pyproject.toml`, `uv.lock`) |
 | Node 24.24.0 | the `.mjs` tests (TypeScript type stripping) | `actions/setup-node`, the version Pi is pinned to |
+| basedpyright 1.39.9 | `check_lane_types.py`, which fails in CI without it (a workstation without it skips) | npm, the `lsp-python` pin and `--before` cutoff |
 | current Git | the lane guard's config-based `pre-push` hook (`test_lane_exec_guard.py`) | Ubuntu: `ppa:git-core/ppa`; macOS: Homebrew |
 | zsh | the shell startup tests | apt; macOS: system zsh |
 | gh | the lane shim tests run the real `gh` (never authenticated) | preinstalled on both runner images |
@@ -878,7 +879,11 @@ what the suite needs:
 installed-runtime checks the paths changed since REF call for (Pi, Claude Code,
 Worktrunk, Antigravity, Herdr, Rex; `RUNTIME` in `scripts/check_all.py` maps
 each to its paths, and a change anywhere under `mux/` calls for both the Herdr
-and the Rex check; a missing runtime is reported as skipped, never as passing). They need an installed workstation and do not run in CI; a
+and the Rex check; `scripts/harness_config.py` calls for every harness's; a
+`config/bootstrap.toml` change counts when its diff names the tool as a whole
+word; a missing runtime is reported as skipped, never as passing). On the
+default branch right after a merge or a pull (HEAD at REF) the changes are
+those of HEAD's last commit, a merge's whole branch, not none. They need an installed workstation and do not run in CI; a
 failed one is retried once too. Retirement tests that rebuild formerly installed
 files from pre-snapshot Git history skip in a clone without it, saying so. The
 machine report (`scripts/check_machines.py`: this machine and every saved one

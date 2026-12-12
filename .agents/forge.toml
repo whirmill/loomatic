@@ -27,9 +27,13 @@ timeout = 900
 
 # Independent test authoring (docs/principles.md, principle 13): forge-task ready and finish refuse a PR without a
 # valid "## Test authoring" record, an exemption its changed files contradict, or a commit mixing test paths
-# and other files (`forge-task finish --help`). Test files: the suites, their conftest, fixtures and fakes.
+# and other files (`forge-task finish --help`). Test files: the suites, their conftest, fixtures and fakes, and
+# the helpers only tests and check gates use (lane_markers.py/.mjs, bytecode_snapshot.py). Docs: docs/, the
+# root documents and every README.md and PROVENANCE.md.
 [tests]
 policy = "required"
 test_paths = ["scripts/test_*", "scripts/conftest.py", "scripts/*_fixture.py", "scripts/*_fixtures.py",
-              "scripts/fake_*.py"]
-doc_paths = ["docs/**", "README.md", "AGENTS.md", "THIRD_PARTY_NOTICES.md"]
+              "scripts/fake_*.py", "scripts/lane_markers.py", "scripts/lane_markers.mjs",
+              "scripts/bytecode_snapshot.py"]
+doc_paths = ["docs/**", "README.md", "AGENTS.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "SECURITY.md",
+             "LICENSE", "**/README.md", "**/PROVENANCE.md"]

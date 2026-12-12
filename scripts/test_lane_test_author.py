@@ -19,7 +19,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_herdr_lane import LifecycleTestCase, lane_module, no_auto_prune  # noqa: E402
+from test_herdr_lane import LifecycleTestCase, git_repo, lane_module, no_auto_prune  # noqa: E402
+from test_herdr_lane_coordination import FAKE_WT  # noqa: E402
 from test_herdr_lane_fallback import ALLOWANCE, FAKE_PI  # noqa: E402
 
 CANDIDATES = """[[roles.test-author]]
@@ -127,6 +128,25 @@ class VendorDerivationTests(unittest.TestCase):
                 route = self.routing.Route(role="test-author", kind=kind, model=model, effort=None)
                 self.assertIsNone(route.vendor())
 
+    def test_agy_display_format_models_derive_vendor(self) -> None:
+        # carbon-a #6: agy display-format models ("Gemini 4 Hydrogen (Medium)", "Claude Opus 5.5") derive vendor.
+        display_known = (
+            ("agy", "Gemini 4 Hydrogen (Medium)", "google"),
+            ("agy", "Gemini 4 Neon (High)", "google"),
+            ("agy", "gemini 4 carbon", "google"),
+            ("agy", "Claude Opus 5.5", "anthropic"),
+            ("agy", "claude sonnet 4", "anthropic"),
+        )
+        for kind, model, expected in display_known:
+            with self.subTest(kind=kind, model=model):
+                self.assertEqual(self.routing.vendor(kind, model), expected)
+                route = self.routing.Route(role="test-author", kind=kind, model=model, effort=None)
+                self.assertEqual(route.vendor(), expected)
+        # Bare prefix without a model name after the space (or omitted model) stays underivable (fail closed).
+        for bad in ("gemini ", "gemini   ", "claude ", "claude   ", "gemini4", None):
+            with self.subTest(bad=bad):
+                self.assertIsNone(self.routing.vendor("agy", bad))
+
 
 class TestAuthorTableValidationTests(unittest.TestCase):
     """[[roles.test-author]] parsing and fail-closed table validation."""
@@ -205,6 +225,19 @@ class TestAuthorTableValidationTests(unittest.TestCase):
                 for fragment in expected_fragments:
                     self.assertIn(fragment, message)
 
+    def test_agy_display_format_model_accepted_in_candidate_table(self) -> None:
+        # carbon-a #6: [[roles.test-author]] accepts agy candidates using agy's display-format model name.
+        text = (
+            '[[roles.test-author]]\nkind = "agy"\nmodel = "Gemini 4 Neon (High)"\n\n'
+            '[[roles.test-author]]\nkind = "agy"\nmodel = "Claude Opus 5.5"\n'
+        )
+        try:
+            routes = self.routing.load_table(self.table(text))
+        except self.errors.LaneError as error:
+            self.fail(f"agy display-format model should be accepted in candidate table: {error}")
+        candidates = routes["test-author"]
+        self.assertEqual([c.vendor() for c in candidates], ["google", "anthropic"])
+
 
 class TestAuthorPlanTests(unittest.TestCase):
     """routing.plan() for --role test-author: vendor pick, --implementer, same-vendor and fallback rules."""
@@ -252,6 +285,7 @@ class TestAuthorPlanTests(unittest.TestCase):
             "resume": None,
             "implementer": None,
             "implementer_vendor": None,
+            "implementer_role": None,
             "same_vendor_approved": False,
         }
         return self.routing.plan(unittest.mock.Mock(**{**defaults, **flags}), path)
@@ -418,6 +452,66 @@ class TestAuthorPlanTests(unittest.TestCase):
                     self.assertIn("--implementer, --implementer-vendor, --same-vendor-approved need --role test-author",
                                   str(caught.exception))
 
+    def test_implementer_with_agy_display_format_model_derives_vendor(self) -> None:
+        # carbon-a #6: an agy implementer lane recording a display-format model resolves its vendor.
+        path = self.table(CANDIDATES)
+        self.write_start_record("impl-agy", kind="agy", model="Gemini 4 Hydrogen (Medium)")
+        try:
+            found = self.plan(path, implementer="impl-agy")
+        except self.errors.LaneError as error:
+            self.fail(f"--implementer with agy display-format model should resolve vendor: {error}")
+        self.assertEqual(found.vendors.implementer, "google")
+        self.assertEqual(found.primary.kind, "claude")
+
+    def test_implementer_role_takes_vendor_from_routing_table_and_fails_closed(self) -> None:
+        # fable-a #1 + carbon-a #2: --implementer-role <role> resolves the vendor of that role's table entry.
+        table_text = (
+            '[roles.writer]\nkind = "claude"\nmodel = "claude-opus-5-5"\neffort = "high"\n\n'
+            '[roles.ops]\nkind = "codex"\neffort = "medium"\n\n'
+            + CANDIDATES
+        )
+        path = self.table(table_text)
+        try:
+            found_writer = self.plan(path, implementer_role="writer")
+        except self.errors.LaneError as error:
+            self.fail(f"--implementer-role writer should resolve [roles.writer] vendor: {error}")
+        self.assertEqual(found_writer.vendors.implementer, "anthropic")
+        self.assertEqual(found_writer.primary.vendor(), "google")
+        self.assertEqual(found_writer.primary.kind, "pi")
+
+        try:
+            found_ops = self.plan(path, implementer_role="ops")
+        except self.errors.LaneError as error:
+            self.fail(f"--implementer-role ops should resolve [roles.ops] vendor: {error}")
+        self.assertEqual(found_ops.vendors.implementer, "openai")
+        self.assertEqual(found_ops.primary.vendor(), "google")
+
+        # Fail closed when the named role is missing from the routing table.
+        missing_ops = self.table(WITH_WRITER)
+        with self.assertRaises(self.errors.LaneError):
+            self.plan(missing_ops, implementer_role="ops")
+
+        # Fail closed when the named role's route has an underivable vendor (agy without model, openrouter pi).
+        for writer_route in ('[roles.writer]\nkind = "agy"\n\n',
+                             '[roles.writer]\nkind = "pi"\nmodel = "openrouter/deepseek/v4"\n\n'):
+            with self.subTest(writer_route=writer_route):
+                bad_path = self.table(writer_route + CANDIDATES)
+                with self.assertRaises(self.errors.LaneError):
+                    self.plan(bad_path, implementer_role="writer")
+
+        # Fail closed on candidate/unknown roles, non-test-author --role, or mutual exclusion with other --implementer*.
+        for bad in (
+            {"implementer_role": "test-author"},
+            {"implementer_role": "bogus"},
+            {"role": "writer", "implementer_role": "writer"},
+            {"role": None, "implementer_role": "writer"},
+            {"implementer_role": "writer", "implementer": "impl-1"},
+            {"implementer_role": "writer", "implementer_vendor": "anthropic"},
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(self.errors.LaneError):
+                    self.plan(path, **bad)
+
 
 class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
     """End-to-end start (VENDORS line, records, ledger, fallback), help text, quota and suspend/resume."""
@@ -569,6 +663,152 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
             "role": "test-author", "vendors": vendors,
         }, "herdr", "w1", None, False)
         self.assertEqual(args.vendor_pair, vendors)
+
+    def test_quota_declared_fallback_and_recovery_respect_same_vendor_drop(self) -> None:
+        # carbon-b F11: a test-author candidate whose fallback matches the implementer's vendor has no usable fallback.
+        same_fb_env = self.routing(SAME_VENDOR_FALLBACK)
+        with unittest.mock.patch.dict(os.environ, {
+            "XDG_STATE_HOME": str(self.base / "xdg"),
+            "XDG_CONFIG_HOME": same_fb_env["XDG_CONFIG_HOME"],
+        }):
+            quota = lane_module("quota")
+            dropped_record = {
+                "pane_id": "block:10", "kind": "pi", "backend": "rex", "role": "test-author",
+                "model": "google-ai-ultra/gemini-4-neon", "cwd": "/w/tree",
+                "vendors": {"implementer": "anthropic", "author": "google", "source": "--implementer-vendor"},
+            }
+            self.assertIs(quota.declared_fallback("test-author", dropped_record), False)
+            lanes = self.base / "xdg/herdr-lane"
+            lanes.mkdir(parents=True, exist_ok=True)
+            (lanes / "tests-same-fb.lane").write_text(json.dumps(dropped_record))
+            text, _ = quota.on_failure("tests-same-fb", ALLOWANCE, "wait")
+            self.assertNotIn("--fallback", text, f"recovery must not suggest a dropped same-vendor fallback: {text}")
+
+            # With same_vendor_approved=True, the fallback stays usable.
+            approved_record = {
+                **dropped_record,
+                "vendors": {
+                    "implementer": "anthropic", "author": "google", "source": "--implementer-vendor",
+                    "same_vendor_approved": True,
+                },
+            }
+            self.assertIs(quota.declared_fallback("test-author", approved_record), True)
+            (lanes / "tests-same-fb-ok.lane").write_text(json.dumps(approved_record))
+            text_ok, _ = quota.on_failure("tests-same-fb-ok", ALLOWANCE, "wait")
+            self.assertIn("--fallback", text_ok)
+            self.assertIn("--same-vendor-approved", text_ok)
+
+            # When implementer is openai, fallback claude (anthropic) is another vendor -> usable.
+            other_impl = {
+                **dropped_record,
+                "vendors": {"implementer": "openai", "author": "google", "source": "--implementer-vendor"},
+            }
+            self.assertIs(quota.declared_fallback("test-author", other_impl), True)
+
+    def test_quota_recovery_preserves_wt_branch(self) -> None:
+        # carbon-b F11: quota.recovery must preserve --wt-branch when the failed lane record carries a branch.
+        with unittest.mock.patch.dict(os.environ, {
+            "XDG_STATE_HOME": str(self.base / "xdg"),
+            "XDG_CONFIG_HOME": self.table["XDG_CONFIG_HOME"],
+        }):
+            quota = lane_module("quota")
+            lanes = self.base / "xdg/herdr-lane"
+            lanes.mkdir(parents=True, exist_ok=True)
+            (lanes / "tests-branch.lane").write_text(json.dumps({
+                "pane_id": "block:11", "kind": "pi", "backend": "rex", "role": "test-author",
+                "model": "google-ai-ultra/gemini-4-neon", "cwd": "/w/wt-feat-x", "branch": "feat/x",
+                "vendors": {"implementer": "anthropic", "author": "google", "source": "--implementer-vendor"},
+            }))
+            text, _ = quota.on_failure("tests-branch", ALLOWANCE, "wait")
+            self.assertIn("--wt-branch feat/x", text)
+
+    def test_cli_implementer_role_starts_before_implementer(self) -> None:
+        # fable-a #1 + carbon-a #2: test-first start uses --implementer-role <role> before any implementer exists.
+        help_out = self.run_tool("start", "--help")
+        self.assertEqual(help_out.returncode, 0, help_out.stderr)
+        self.assertIn("--implementer-role", help_out.stdout)
+
+        started = self.run_tool(
+            "start", "tests-role", "--role", "test-author", "--implementer-role", "writer",
+            "--cwd", str(self.cwd), **self.table,
+        )
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertIn("VENDORS: role test-author: implementer anthropic", started.stdout)
+        self.assertIn("-> test-author google", started.stdout)
+        record = self.lane_record("tests-role")
+        self.assertEqual(record["vendors"]["implementer"], "anthropic")
+        self.assertEqual(record["vendors"]["author"], "google")
+
+        # Mutually exclusive with --implementer-vendor on the CLI.
+        both = self.run_tool(
+            "start", "tests-role-x", "--role", "test-author", "--implementer-role", "writer",
+            "--implementer-vendor", "anthropic", "--cwd", str(self.cwd), **self.table,
+        )
+        self.assertNotEqual(both.returncode, 0)
+
+    def test_wt_branch_refuses_implementer_matching_test_author_vendor_unless_approved(self) -> None:
+        # fable-a #1 + carbon-a #2: starting a lane with --wt-branch on a branch whose recorded test-author start
+        # has vendors.author equal to the new lane's vendor must be refused unless --same-vendor-approved.
+        (self.bin_dir / "wt").write_text(FAKE_WT)
+        (self.bin_dir / "wt").chmod(0o755)
+        repo = git_repo(self.base / "repo-tf", None)
+        writer_with_google_fb = (
+            '[roles.writer]\nkind = "claude"\nmodel = "claude-opus-5-5"\neffort = "high"\n'
+            '[roles.writer.fallback]\nkind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon"\neffort = "high"\n\n'
+            + CANDIDATES
+        )
+        env = {**self.routing(writer_with_google_fb), "FAKE_WT_DIR": str(self.base)}
+
+        # 1. Start test-author on --wt-branch feat/tf (picks google), then close it (one writer at a time).
+        ta = self.run_tool(
+            "start", "tests-tf", "--role", "test-author", "--implementer-vendor", "anthropic",
+            "--wt-branch", "feat/tf", "--cwd", str(repo), **env,
+        )
+        self.assertEqual(ta.returncode, 0, ta.stderr)
+        self.assertEqual(self.lane_record("tests-tf")["vendors"]["author"], "google")
+        self.assertEqual(self.lane_record("tests-tf")["branch"], "feat/tf")
+        closed = self.run_tool("close", "tests-tf", **env)
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+
+        # 2. Explicit same-vendor implementer (google agy) on --wt-branch feat/tf is refused.
+        refused_explicit = self.run_tool(
+            "start", "impl-same", "--kind", "agy", "--model", "gemini-4-neon-high",
+            "--wt-branch", "feat/tf", "--cwd", str(repo), **env,
+        )
+        self.assertNotEqual(refused_explicit.returncode, 0,
+                            f"expected same-vendor refusal, stdout={refused_explicit.stdout!r}")
+        self.assertFalse((self.base / "xdg/herdr-lane/impl-same.lane").exists())
+
+        # 3. Writer whose fallback resolves to google on --wt-branch feat/tf is also refused.
+        refused_fb = self.run_tool(
+            "start", "impl-fb-same", "--role", "writer", "--wt-branch", "feat/tf",
+            "--cwd", str(repo), FAKE_LOGIN="false", **env,
+        )
+        self.assertNotEqual(refused_fb.returncode, 0,
+                            f"expected same-vendor fallback refusal, stdout={refused_fb.stdout!r}")
+        self.assertFalse((self.base / "xdg/herdr-lane/impl-fb-same.lane").exists())
+
+        # 4. Different branch is unaffected.
+        other_branch = self.run_tool(
+            "start", "impl-other-br", "--kind", "agy", "--model", "gemini-4-neon-high",
+            "--wt-branch", "feat/other", "--cwd", str(repo), **env,
+        )
+        self.assertEqual(other_branch.returncode, 0, other_branch.stderr)
+        self.assertEqual(self.run_tool("close", "impl-other-br", **env).returncode, 0)
+
+        # 5. Different vendor (anthropic claude) on --wt-branch feat/tf succeeds.
+        diff_vendor = self.run_tool(
+            "start", "impl-ok", "--role", "writer", "--wt-branch", "feat/tf", "--cwd", str(repo), **env,
+        )
+        self.assertEqual(diff_vendor.returncode, 0, diff_vendor.stderr)
+        self.assertEqual(self.run_tool("close", "impl-ok", **env).returncode, 0)
+
+        # 6. Same vendor with --same-vendor-approved on --wt-branch feat/tf succeeds.
+        approved = self.run_tool(
+            "start", "impl-approved", "--kind", "agy", "--model", "gemini-4-neon-high",
+            "--wt-branch", "feat/tf", "--same-vendor-approved", "--cwd", str(repo), **env,
+        )
+        self.assertEqual(approved.returncode, 0, approved.stderr)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

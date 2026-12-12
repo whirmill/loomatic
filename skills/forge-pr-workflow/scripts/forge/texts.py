@@ -45,7 +45,8 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              with --config-from-head, allowed only when the PR itself changes
              .agents/forge.toml (bootstrap of a new or changed policy), the
              policy is read from --head instead of the default branch (same
-             repo and remote required); deleteBranchOnMerge stops unless
+             repo and remote required; a head without [tests] keeps the
+             default branch's [tests]); deleteBranchOnMerge stops unless
              --delete-branches; requested changes, a required review and
              conflicts stop; with [tests] in the policy in force, the
              test-authoring check (see config) stops too;
@@ -138,17 +139,20 @@ either `Mode: independent` or `Mode: post-impl` with `Author:` (the test-author
 lane and its harness/model), `Vendor: <implementer> -> <author>` (anthropic,
 google, openai; the same vendor twice also needs `Same-vendor-approval:`) and
 `Kill-check:` (the command: fails on the base by assertion, passes on the
-head; post-impl: the mutation it kills); or one `Exemption:` with its proof:
+head; post-impl: the mutation it kills), and at least one changed file
+matches test_paths; or one `Exemption:` with its proof:
 docs-only (every changed file matches doc_paths), test-only (every changed
 file matches test_paths), pure-refactor (no changed file matches test_paths;
 `Tests:` the unchanged suite run), config-or-pin (`Reason:`), emergency
 (`Reason:`, `Follow-up: #N`) or lone-root (`Kill-check:`, `Review:` the
 cross-model or human review; a lone root is a root session that cannot start
 a lane, with no REX_BLOCK and no HERDR_ENV=1, never a coordinator that could
-delegate). Placeholders (pending, TBD, <...>) do not count.
-In every case no non-merge commit of the PR may change both test_paths and
-other files. The files come from `git diff` of the PR head against its merge
+delegate). Placeholders (pending, TBD, <...>, dashes, blank or backtick-wrapped
+blank values) do not count. In every case no commit of the PR may change both
+test_paths and other files; a merge commit counts with the files its own
+resolution changes (against git's automatic re-merge). The files come from
+`git diff` of the PR head against its merge
 base with the PR's base branch, fetched from the owning remote (never the
 API's capped list). Who wrote a commit is not checked: one git identity
-serves every lane, so that stays the coordinator's diff check.\"""",
+serves every lane, so that stays the coordinator's diff check.""",
 }

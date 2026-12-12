@@ -12,17 +12,22 @@ from . import ctx
 TOOL_WORD = re.compile(r"(?<![\w/.-])herdr-lane(?![\w/-])")
 # A setting's Herdr name, which `lane` shows by its neutral LANE_<X> (both are read: mux_shared.lane_env).
 HERDR_SETTING = re.compile(r"(?<![\w])HERDR_LANE_(?=[A-Z])")
+# The heavy-slot limiter and its settings, which `lane` names by the neutral lane-heavy and LANE_HEAVY_<X> (the mux
+# component's, on Rex and Herdr; mux_heavy reads both names).
+HEAVY_WORD = re.compile(r"(?<![\w/.-])herdr-heavy(?![\w/-])")
+HEAVY_SETTING = re.compile(r"(?<![\w])HERDR_HEAVY_(?=[A-Z])")
 
 
 def tool_words(text: str) -> str:
     """`text` as this process prints it: herdr-lane's own text unchanged, the neutral `lane` naming itself,
-    its launcher's multiplexer (Rex, Herdr, or "Rex or Herdr" with none chosen) and the neutral LANE_<X> settings
-    instead."""
+    its launcher's multiplexer (Rex, Herdr, or "Rex or Herdr" with none chosen), lane-heavy and the neutral
+    LANE_<X> and LANE_HEAVY_<X> settings instead."""
     if ctx.TOOL == "herdr-lane":
         return text
     from .backend import launcher_label  # the backends import state, which imports nothing of texts
     label = launcher_label()
     text = text.replace("delegated Herdr lanes", f"delegated {label} lanes").replace("Herdr lane <", f"{label} lane <")
+    text = HEAVY_SETTING.sub("LANE_HEAVY_", HEAVY_WORD.sub("lane-heavy", text))
     return HERDR_SETTING.sub("LANE_", TOOL_WORD.sub(ctx.TOOL, text))
 
 
@@ -101,17 +106,21 @@ harness. A failed fallback stops the start with both reasons. Nothing else is ev
 substituted, and a running lane is never restarted on another route.
 
 `--role test-author` is relative to the implementer's vendor (claude anthropic, codex
-openai, agy gemini-* google and claude-* anthropic, pi by provider: google-ai-ultra
-google, openai-codex and openai openai, anthropic anthropic). Its table entry is an
-ordered list, [[roles.test-author]] tables, each a route with at most one fallback;
-every candidate's vendor must be known. It needs --implementer <lane> (that lane's
-start record, else its last start event) or --implementer-vendor, takes the first
-candidate of another vendor and prints `VENDORS: role test-author: implementer <v>
-(<source>) -> test-author <v>`, kept in the start record and event. No candidate of
-another vendor, an unknown vendor or a missing implementer refuse the start, unless
---same-vendor-approved (the owner's approval, to record in the PR) lets the first
-candidate run; a candidate's fallback of the implementer's vendor is dropped likewise.
---kind and --model are refused with it; a failed candidate is never replaced by the next.
+openai, agy gemini-*/"Gemini ..." google and claude-*/"Claude ..." anthropic, pi by
+provider: google-ai-ultra google, openai-codex and openai openai, anthropic anthropic).
+Its table entry is an ordered list, [[roles.test-author]] tables, each a route with at
+most one fallback; every candidate's vendor must be known. It needs --implementer-role
+<role> (that role's route in the table: test first, before the implementer lane
+exists), --implementer <lane> (that lane's start record, else its last start event)
+or --implementer-vendor, takes the first candidate of another vendor and prints
+`VENDORS: role test-author: implementer <v> (<source>) -> test-author <v>`, kept in
+the start record and event. No candidate of another vendor, an unknown vendor or a
+missing implementer refuse the start, unless --same-vendor-approved (the owner's
+approval, to record in the PR) lets the first candidate run; a candidate's fallback of
+the implementer's vendor is dropped likewise. --kind and --model are refused with it;
+a failed candidate is never replaced by the next. A later start on its --wt-branch
+whose route (a fallback included) is of the test author's vendor, or of no known
+vendor, is refused unless --same-vendor-approved.
 
 Lane names are unique: `start` refuses a name that has a start record here (pick
 another, or release a finished lane with `close` first) or a live agent of that

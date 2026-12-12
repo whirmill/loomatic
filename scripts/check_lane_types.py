@@ -8,9 +8,11 @@ error) over the modules that hold and branch on them (MODULES) and fails on any 
 
 It proves its own reach on every run: a probe module beside them branches on each enum with one member
 left out, and the check fails unless basedpyright reports exactly those probes (one per enum) and nothing
-else. basedpyright comes from the default lsp-python dependency (config/bootstrap.toml, npm); the gate
-names the pinned version and, as the bootstrap keeps an installed copy of any version, runs the one it finds,
-saying so when it differs from the pin. Without basedpyright on PATH it skips with one SKIP line (exit 0).
+else. basedpyright comes from the lsp-python dependency (config/bootstrap.toml, npm), opt-in through the nvim
+component (CI installs the same pin); the gate names the pinned version and, as the bootstrap keeps an installed
+copy of any version, runs the one it finds, saying so when it differs from the pin. Without basedpyright on PATH
+it skips with one SKIP line (exit 0) on a workstation, and fails in CI (CI or GITHUB_ACTIONS set), where a skip
+would leave every pull request unchecked.
 """
 from __future__ import annotations
 
@@ -89,13 +91,25 @@ def run(basedpyright: str, probe_dir: Path) -> list[dict]:
     return list(report.get("generalDiagnostics") or [])
 
 
+def in_ci() -> bool:
+    """A CI runner: CI or GITHUB_ACTIONS set to anything but empty, 0 or false."""
+    return any(os.environ.get(key, "").strip().lower() not in ("", "0", "false") for key in ("CI", "GITHUB_ACTIONS"))
+
+
 def main() -> int:
     basedpyright = shutil.which("basedpyright")
     pin = pinned()
     if basedpyright is None:
-        # A machine (or a stripped PATH) without it skips with one note, never failing the gate.
-        print(f"[check_lane_types] SKIP: basedpyright is not on PATH, the lane state machines were not type-checked; "
-              f"install the default lsp-python dependency (basedpyright@{pin}, npm) with the Loomatic bootstrap")
+        missing = "basedpyright is not on PATH, the lane state machines were not type-checked"
+        if in_ci():
+            # CI is where every pull request is checked: a silent skip there would check none.
+            print(f"[check_lane_types] FAILED: {missing}; CI installs basedpyright@{pin} "
+                  "(npm, .github/workflows/ci.yml)", file=sys.stderr)
+            return 1
+        # A workstation (or a stripped PATH) without it skips with one note, never failing the local gate.
+        print(f"[check_lane_types] SKIP: {missing}; it comes with the opt-in lsp-python dependency "
+              f"(basedpyright@{pin}, npm), installed with the nvim component or `python3 scripts/bootstrap.py deps install --dependencies "
+              "lsp-python` of the Loomatic bootstrap")
         return 0
     version = subprocess.run([basedpyright, "--version"], capture_output=True, text=True, timeout=60).stdout.split()
     found = version[1] if len(version) > 1 else "unknown"

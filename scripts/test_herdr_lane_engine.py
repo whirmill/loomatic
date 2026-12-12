@@ -439,6 +439,31 @@ class NeutralEnvNameTests(unittest.TestCase):
         for text in shown.values():  # the rule itself reads the same under both names
             self.assertIn("read as LANE_<X>, else as its permanent alias\nHERDR_LANE_<X>", text)
 
+    def test_lane_tool_words_uses_lane_heavy_in_briefs_and_help(self) -> None:
+        # carbon-a #7: under neutral `lane`, briefs and help name `lane-heavy` / `LANE_HEAVY_`, not `herdr-heavy`.
+        script = (
+            "import json, sys; sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True\n"
+            "from mux_lane import ctx, texts\n"
+            "ctx.TOOL = sys.argv[2]\n"
+            "print(json.dumps({\n"
+            "    'rules': texts.tool_words(texts.STANDING_RULES),\n"
+            "    'start': texts.tool_words(texts.COMMAND_HELP['start']),\n"
+            "    'env': texts.tool_words('HERDR_HEAVY_LANE_BUDGET'),\n"
+            "}))\n"
+        )
+        shown = {}
+        for tool in ("herdr-lane", "lane"):
+            done = subprocess.run([sys.executable, "-c", script, str(ROOT / "mux/lib"), tool], capture_output=True,
+                                  text=True, timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            shown[tool] = json.loads(done.stdout)
+        self.assertIn("as `lane-heavy <command>`", shown["lane"]["rules"])
+        self.assertNotIn("herdr-heavy", shown["lane"]["rules"])
+        self.assertIn("lane-heavy", shown["lane"]["start"])
+        self.assertNotIn("herdr-heavy", shown["lane"]["start"])
+        self.assertEqual(shown["lane"]["env"], "LANE_HEAVY_LANE_BUDGET")
+        self.assertIn("as `herdr-heavy <command>`", shown["herdr-lane"]["rules"])
+
 
 NO_AUTO_PRUNE = no_auto_prune()
 
