@@ -53,9 +53,119 @@ find_up_file() {
 # commands, `ssh -t` shells. The nearest .nvmrc, else the nearest package.json
 # `engines.node`, picks an installed nvm Node; the project's `packageManager`
 # (pnpm or yarn) then gets its corepack shim inside that Node. Interactive TTY
-# shells leave .nvmrc to zsh-nvm (which also offers `nvm install`) and run this
-# after it from .zshrc; the others run it here. Both re-run it on every `cd`.
-# No auto-install: a version nvm does not have leaves PATH unchanged.
+# shells run this from .zshrc, after zsh-nvm, and first put nvm's default Node
+# on PATH; the others run it here. Both re-run it on every `cd`, and leaving a
+# project takes its Node off PATH again (TTY shells: back to nvm's default).
+# Versions and aliases resolve in zsh (zsh_nvm_resolve_bin), so neither
+# startup nor `cd` runs nvm.sh's `nvm use`; a spec this cannot resolve asks
+# `nvm version`. No auto-install: a version nvm does not have leaves PATH
+# unchanged. With NVM_AUTO_USE=true in the environment zsh-nvm handles .nvmrc
+# in TTY shells instead (it also offers `nvm install`).
+
+# Sets REPLY to the first line of file $1 that is not empty once `#` comments,
+# CRs and surrounding whitespace are gone, as nvm reads alias files and .nvmrc.
+zsh_nvm_read_spec() {
+  emulate -L zsh
+  local line
+  REPLY=
+  [[ -f "$1" && -r "$1" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${${line%%\#*}//$'\r'/}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -n "$line" ]] && { REPLY="$line"; return 0 }
+  done < "$1"
+  return 1
+}
+
+# Resolves an nvm version spec ($1, default `default`) as `nvm version` does,
+# without nvm.sh or a subshell, and sets REPLY to that installed Node's bin
+# directory. Follows aliases in $NVM_DIR/alias (chains, `lts/*`, `lts/-N`;
+# a cycle, a path leaving alias/ or an uppercase LTS name fails, as in nvm),
+# `node`/`stable` (the newest v1+), and full or partial versions (`24`, `24.2`
+# match whole numbers; the newest installed one with an executable node wins).
+# Returns 2 for `system`, 1 for anything else it cannot resolve (iojs and
+# nvm's legacy layout are out of scope: callers may ask nvm.sh).
+zsh_nvm_resolve_bin() {
+  emulate -L zsh
+  local nvm_dir="${${NVM_DIR:-$HOME/.nvm}%/}" spec="${1:-default}" dir part
+  local -a seen want got best lts
+  local -i n
+  while :; do
+    case "$spec" in
+      (system) REPLY=; return 2 ;;
+      (/*|..|../*|*/..|*/../*) REPLY=; return 1 ;;
+      (lts/-<1->)
+        lts=("$nvm_dir"/alias/lts/*(N:t))
+        n="${spec#lts/-}"
+        (( n < ${#lts} )) && [[ "${lts[-n-1]}" != '*' ]] || { REPLY=; return 1 }
+        spec="lts/${lts[-n-1]}"
+        ;;
+    esac
+    [[ "$spec" == lts/* && "$spec" == *[[:upper:]]* ]] && { REPLY=; return 1 }
+    [[ -f "$nvm_dir/alias/$spec" ]] || break
+    (( ${seen[(Ie)$spec]} )) && { REPLY=; return 1 }
+    seen+=("$spec")
+    zsh_nvm_read_spec "$nvm_dir/alias/$spec" || return 1
+    spec="$REPLY"
+  done
+  REPLY=
+  if [[ "$spec" != (node|stable) ]]; then
+    want=("${(@s:.:)${spec#v}}")
+    (( ${#want} <= 3 )) || return 1
+    for part in "${want[@]}"; do
+      [[ "$part" == <-> ]] || return 1
+    done
+  fi
+  for dir in "$nvm_dir"/versions/node/v*(N-/); do
+    got=("${(@s:.:)${${dir:t}#v}}")
+    (( ${#got} == 3 )) && [[ "${got[1]}" == <-> && "${got[2]}" == <-> && "${got[3]}" == <-> ]] || continue
+    if (( ${#want} )); then
+      (( got[1] == want[1] && (${#want} < 2 || got[2] == want[2]) && (${#want} < 3 || got[3] == want[3]) )) || continue
+    else
+      (( got[1] >= 1 )) || continue
+    fi
+    [[ -x "$dir/bin/node" ]] || continue
+    if (( ${#best} )); then
+      (( got[1] > best[1] || (got[1] == best[1] && (got[2] > best[2] || (got[2] == best[2] && got[3] > best[3]))) )) \
+        || continue
+    fi
+    best=("${got[@]}")
+    REPLY="$dir/bin"
+  done
+  [[ -n "$REPLY" ]]
+}
+
+# Puts nvm Node bin directory $1 first on PATH in place of any other nvm Node
+# and exports NVM_BIN/NVM_INC, as `nvm use` does; with no $1 it takes nvm's Node
+# off PATH and unsets them, as `nvm deactivate` does. Rex's CLI and a lane's
+# guard shims stay in front of it.
+zsh_nvm_apply_bin() {
+  emulate -L zsh
+  local nvm_dir="${${NVM_DIR:-$HOME/.nvm}%/}" bin="${1:-}"
+  path=(${bin:+"$bin"} "${(@)path:#${nvm_dir}(|/)/versions/node/*/bin}")
+  if [[ -n "$bin" ]]; then
+    export NVM_BIN="$bin" NVM_INC="${bin:h}/include/node"
+  else
+    unset NVM_BIN NVM_INC
+  fi
+  [[ -n "${REX_BIN_DIR:-}" ]] && path=("$REX_BIN_DIR" "${(@)path:#$REX_BIN_DIR}")
+  (( ${+functions[zsh_lane_shims_first]} )) && zsh_lane_shims_first
+  export PATH
+  rehash
+}
+
+# TTY shells: nvm's default Node on PATH (NVM_NO_USE spares zsh-nvm's slow
+# `nvm use default`), unless an nvm Node is already active: inherited from the
+# parent shell or chosen with `nvm use`. `system` or an unresolvable default
+# leave PATH unchanged.
+zsh_nvm_default_node() {
+  emulate -L zsh
+  local nvm_dir="${${NVM_DIR:-$HOME/.nvm}%/}"
+  [[ "${commands[node]:-}" == ${nvm_dir}(|/)/versions/node/*/bin/node ]] && return 0
+  zsh_nvm_resolve_bin default && zsh_nvm_apply_bin "$REPLY"
+  return 0
+}
 
 # engines.node -> an nvm version prefix: "24", "24.x", "v24.1.x", "=24.1.0",
 # "^24.1.0" (major) and "~24.1.0" (major.minor). Compound ranges are skipped.
@@ -88,11 +198,9 @@ zsh_project_node_spec() {
   emulate -L zsh
   local file requested text
   local -a match mbegin mend
-  if file="$(find_up_file .nvmrc 2>/dev/null)"; then
-    IFS= read -r requested < "$file"
-    requested="${requested#"${requested%%[![:space:]]*}"}"
-    requested="${requested%"${requested##*[![:space:]]}"}"
-    [[ -n "$requested" ]] && { print -r -- "$file:$requested"; return 0 }
+  if file="$(find_up_file .nvmrc 2>/dev/null)" && zsh_nvm_read_spec "$file"; then
+    print -r -- "$file:$REPLY"
+    return 0
   fi
   file="$(find_up_file package.json 2>/dev/null)" || return 1
   text="$(<"$file")" 2>/dev/null || return 1
@@ -102,24 +210,44 @@ zsh_project_node_spec() {
 }
 
 # Puts the nvm Node for $1 ("<file>:<spec>") first on PATH, replacing any other
-# nvm Node there, as `nvm use` would. Remembers the choice in the environment so
-# child shells of the same project skip sourcing nvm.sh.
+# nvm Node there, as `nvm use` would. Resolves in zsh first; only a spec that
+# fails there sources nvm.sh for `nvm version`. Remembers the choice in the
+# environment so child shells of the same project skip resolving it again.
 zsh_project_node_select() {
   emulate -L zsh
-  local key="$1" requested="${1##*:}" resolved bin
+  local key="$1" requested="${1##*:}" resolved bin nvm_dir="${${NVM_DIR:-$HOME/.nvm}%/}"
   if [[ "${ZSH_PROJECT_NODE_KEY:-}" == "$key" && -n "${ZSH_PROJECT_NODE_BIN:-}" \
         && "${commands[node]:-}" == "$ZSH_PROJECT_NODE_BIN/node" ]]; then
     return 0
   fi
-  if ! typeset -f nvm >/dev/null 2>&1; then
-    source "${NVM_DIR}/nvm.sh" --no-use >/dev/null 2>&1 || return 0
+  if zsh_nvm_resolve_bin "$requested"; then
+    bin="$REPLY"
+  else
+    (( $? == 2 )) && return 0  # `system`: nothing to select
+    if ! typeset -f nvm >/dev/null 2>&1; then
+      source "${NVM_DIR}/nvm.sh" --no-use >/dev/null 2>&1 || return 0
+    fi
+    resolved="$(nvm version "$requested" 2>/dev/null)" || return 0
+    bin="${nvm_dir}/versions/node/${resolved}/bin"
+    [[ "$resolved" == v* && -x "$bin/node" ]] || return 0
   fi
-  resolved="$(nvm version "$requested" 2>/dev/null)" || return 0
-  bin="${NVM_DIR}/versions/node/${resolved}/bin"
-  [[ "$resolved" == v* && -x "$bin/node" ]] || return 0
-  path=("$bin" "${(@)path:#${NVM_DIR}/versions/node/*/bin}")
-  export PATH NVM_BIN="$bin" NVM_INC="${bin:h}/include/node"
+  zsh_nvm_apply_bin "$bin"
   export ZSH_PROJECT_NODE_KEY="$key" ZSH_PROJECT_NODE_BIN="$bin"
+}
+
+# Leaving a project: if its Node is still the one on PATH (not one picked since
+# with `nvm use`), takes it off; TTY shells go back to nvm's default, read
+# afresh (or none for `system`), the others to no nvm Node, as they started.
+zsh_project_node_leave() {
+  emulate -L zsh
+  if [[ -n "${ZSH_PROJECT_NODE_BIN:-}" && "${commands[node]:-}" == "$ZSH_PROJECT_NODE_BIN/node" ]]; then
+    if (( ${ZSH_HAS_TTY:-0} )) && zsh_nvm_resolve_bin default; then
+      zsh_nvm_apply_bin "$REPLY"
+    else
+      zsh_nvm_apply_bin
+    fi
+  fi
+  unset ZSH_PROJECT_NODE_KEY ZSH_PROJECT_NODE_BIN
 }
 
 # Enables the corepack shim for the nearest package.json `packageManager`
@@ -144,11 +272,13 @@ zsh_project_node() {
   [[ -n "${ZSH_VERSION:-}" && -r "${NVM_DIR:-}/nvm.sh" ]] || return 0
   local spec
   if spec="$(zsh_project_node_spec)"; then
-    # zsh-nvm's auto-use (TTY shells) already switched to the .nvmrc version.
+    # With NVM_AUTO_USE=true zsh-nvm's auto-use (TTY shells) already switched to the .nvmrc version.
     if [[ "${spec%:*}" != */.nvmrc || "${NVM_AUTO_USE:-}" != true ]] \
         || ! typeset -f _zsh_nvm_auto_use >/dev/null 2>&1; then
       zsh_project_node_select "$spec"
     fi
+  else
+    zsh_project_node_leave
   fi
   zsh_project_package_manager
   return 0
@@ -158,6 +288,10 @@ zsh_project_node_hook() {
   emulate -L zsh
   typeset -ga chpwd_functions
   (( ${chpwd_functions[(Ie)zsh_project_node]} )) || chpwd_functions+=(zsh_project_node)
+  # TTY shells (ZSH_HAS_TTY, from .zshrc) start on nvm's default Node; a project's replaces it.
+  if (( ${ZSH_HAS_TTY:-0} )) && [[ -r "${NVM_DIR:-}/nvm.sh" ]]; then
+    zsh_nvm_default_node
+  fi
   zsh_project_node
 }
 
@@ -296,7 +430,12 @@ if [[ -z "${COLORTERM:-}" && "${TERM:-}" == "xterm-256color" ]]; then
   export COLORTERM="truecolor"
 fi
 
-export NVM_AUTO_USE="${NVM_AUTO_USE:-true}"
+# zsh-nvm (TTY shells) loads nvm.sh without its `nvm use default` and without
+# .nvmrc auto-use, which cost about 1-2 s per shell: zsh_project_node_hook puts
+# the default and the project's Node on PATH instead. A value set before this
+# keeps winning: NVM_NO_USE=false or NVM_AUTO_USE=true restore zsh-nvm's own.
+export NVM_NO_USE="${NVM_NO_USE:-true}"
+export NVM_AUTO_USE="${NVM_AUTO_USE:-false}"
 # Corepack's pnpm/yarn shims ask [Y/n] before their first download on a TTY,
 # which stalls a lane running in a PTY; the version still comes from
 # packageManager.
