@@ -188,9 +188,8 @@ class HerdrBootstrapTests(unittest.TestCase):
                 self.assertEqual((plugin / "herdr-plugin.toml").read_bytes(),
                                  (REPO / f"herdr/plugins/{plugin.name}/herdr-plugin.toml").read_bytes())
                 self.assertTrue((plugin / f"{plugin.name}.py").is_file())
-            # The event client sits where the installed scripts look for it (~/.local/bin/../lib/herdr).
-            self.assertEqual((home / ".local/lib/herdr/herdr_events.py").read_bytes(),
-                             (REPO / "herdr/lib/herdr_events.py").read_bytes())
+            # The event client is the mux component's (~/.local/lib/mux): the herdr component no longer installs it.
+            self.assertFalse((home / ".local/lib/herdr/herdr_events.py").exists())
             # Each root is linked (as loomatic.*).
             calls = [["herdr", "plugin", "link", str(plugin)] for plugin in plugins]
             for code, message in ((0, None), (1, "Herdr server not reachable"), (124, "Herdr server not reachable")):

@@ -75,6 +75,12 @@ def parser() -> argparse.ArgumentParser:
                       help="the ref of a fresh read of the topic (repeat for each note a topic holds)")
     item.add_argument("--if-hash", action="append", metavar="HASH", help="that read's hash, one per --replace-ref")
     item.add_argument("--confirm", action="store_true")
+    item = commands.add_parser(
+        "delete", description="Permanently delete one note, only at the user's explicit request; otherwise "
+        "replace it (save --replace-ref). The deletion syncs to the other machines.")
+    item.add_argument("ref", help="project:ID or personal:ID from a fresh read")
+    item.add_argument("--if-hash", metavar="HASH", help="that read's hash (required)")
+    item.add_argument("--confirm", action="store_true")
     item = commands.add_parser("doctor", help="read-only report: dead cited paths and commits, stale topics, "
                                "near-duplicate titles")
     item.add_argument("--scope", choices=("project", "personal", "both"), default="both")

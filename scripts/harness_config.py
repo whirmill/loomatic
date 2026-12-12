@@ -515,11 +515,13 @@ def notify_hooks(home: Path) -> dict[str, dict[str, Any]]:
             "Notification": {"matcher": "permission_prompt", "hooks": [dict(hook)]}}
 
 
-def foreground_advice_command(home: Path) -> str:
-    """Claude Code's foreground advice hook command: warn-only, so it always exits 0 and never refuses. A payload
-    without one of FOREGROUND_ADVICE_CASE's words returns at once; otherwise the advice runs on the recorded
-    interpreter (HOOK_PYTHON), else the python3 on PATH (the script needs only Python 3.9), and prints either
-    nothing or one additionalContext line. Without the script nothing happens."""
+def foreground_advice_command(home: Path, harness: str = "claude") -> str:
+    """The foreground advice hook command of Claude Code or Codex (`harness`, the script's adapter): warn-only, so it
+    always exits 0 and never refuses. A payload without one of FOREGROUND_ADVICE_CASE's words returns at once;
+    otherwise the advice runs on the recorded interpreter (HOOK_PYTHON), else the python3 on PATH (the script needs
+    only Python 3.9), and prints either nothing or one additionalContext line. Without the script nothing happens."""
+    if harness not in ("claude", "codex"):
+        raise ValueError(f"No foreground advice hook for {harness}")
     target = str(home / FOREGROUND_ADVICE)
     python = str(home / HOOK_PYTHON)
     if "'" in target or "'" in python:
@@ -527,12 +529,13 @@ def foreground_advice_command(home: Path) -> str:
     return (f"[ -f '{target}' ] || exit 0; p=$(cat) || exit 0; "
             f"case \"$p\" in {FOREGROUND_ADVICE_CASE}) ;; *) exit 0;; esac; "
             f"if {hook_python_usable(home)}; then py='{python}'; else py=python3; fi; "
-            f"printf '%s' \"$p\" | \"$py\" -I '{target}' claude 2>/dev/null; exit 0")
+            f"printf '%s' \"$p\" | \"$py\" -I '{target}' {harness} 2>/dev/null; exit 0")
 
 
-def foreground_advice_hooks(home: Path) -> dict[str, dict[str, Any]]:
-    """Claude Code's foreground advice group: PreToolUse on Bash beside the lane guard's (issue #66)."""
-    hook = {"type": "command", "command": foreground_advice_command(home), "timeout": 5}
+def foreground_advice_hooks(home: Path, harness: str = "claude") -> dict[str, dict[str, Any]]:
+    """The foreground advice group of Claude Code or Codex: PreToolUse on Bash beside the lane guard's (issues #66,
+    #75). No onFailure: advice fails open, as Codex's default does."""
+    hook = {"type": "command", "command": foreground_advice_command(home, harness), "timeout": 5}
     return {"PreToolUse": {"matcher": "^Bash$", "hooks": [hook]}}
 
 

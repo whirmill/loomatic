@@ -5,37 +5,19 @@ importing them from herdr_shared (the laneguard plugin and herdr-heavy, through 
 directly).
 
 Imported by the lane engine (mux_lane: the Herdr backend, remote lanes), herdr-service, the
-laneguard plugin (when the engine is installed) and scripts/check_machines.py; standard library only. mux_shared
-lives in the sibling mux library, ~/.local/lib/mux (installed, mux component) or mux/lib (repository), put on
-sys.path here when it is not importable already.
+laneguard plugin (when the engine is installed) and scripts/check_machines.py; standard library only. Installed
+as ~/.local/lib/mux/herdr_shared.py (mux component), beside mux_shared in the mux library (mux/lib in the
+repository), the directory its importer put on sys.path.
 """
 from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from collections.abc import Callable
-from pathlib import Path
 
-
-def _mux_lib() -> None:
-    """Put the mux library (mux_shared) on sys.path: ~/.local/lib/herdr -> ~/.local/lib/mux, herdr/lib -> mux/lib."""
-    here = Path(__file__).resolve().parent
-    for lib in (here.parent / "mux", here.parent.parent / "mux/lib"):
-        if (lib / "mux_shared.py").is_file():
-            if str(lib) not in sys.path:
-                sys.path.append(str(lib))
-            return
-
-
-_mux_lib()
-try:
-    from mux_shared import (  # noqa: E402
-        UNNAMED_LANE, lane_caller, normalize_remote, read_json, replace_file, service_guard_env, service_lane, ssh_argv,
-        write_json)
-except ImportError as error:  # herdr synced without mux: name the component that is missing
-    raise ImportError("its mux_shared module is missing: sync the mux component (Loomatic bootstrap)",
-                      name="mux_shared") from error
+from mux_shared import (
+    UNNAMED_LANE, lane_caller, normalize_remote, read_json, replace_file, service_guard_env, service_lane, ssh_argv,
+    write_json)
 
 __all__ = ["UNNAMED_LANE", "HerdrError", "lane_caller", "normalize_remote", "project_workspace", "read_json",
            "replace_file", "saved_machine", "service_guard_env", "service_lane", "ssh_argv", "write_json"]

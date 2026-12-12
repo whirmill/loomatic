@@ -85,7 +85,7 @@ class PackageManifestTests(unittest.TestCase):
         info = json.loads((PACKAGES / "loomatic-core/package.json").read_text())
         self.assertEqual(info["pi"], {"extensions": ["./index.ts", "./blocked.ts", "./lane-authority.ts", "./root-notify.ts",
                                                      "./herdr-status.ts", "./background.ts", "./sanitize-context.ts",
-                                                     "./rex-status.ts"]})
+                                                     "./rex-status.ts", "./foreground-advice.ts"]})
         sources = {path.name for path in (PACKAGES / "loomatic-core").iterdir()}
         self.assertEqual(set(info["files"]), sources - {"package.json"})
 

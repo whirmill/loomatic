@@ -517,8 +517,8 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 | `pi` | `pi/` | managed files in `~/.pi/agent`, `~/.config/rpiv-ask-user-question/config.json`, Pi helpers in `~/.local/bin` |
 | `claude` | `claude/` | managed files in `~/.claude` |
 | `antigravity` | `antigravity/` | managed files in `~/.gemini` ([Antigravity](antigravity.md)) |
-| `herdr` | `herdr/.config/herdr/`, `herdr/bin/`, `herdr/plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-layout`, `~/.local/bin/herdr-lane`, `~/.local/bin/herdr-heavy`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, `~/.local/lib/herdr/` (`herdr_events.py`, `herdr_shared.py`), the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
-| `mux` | `mux/` | `~/.local/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux`, `~/.local/lib/mux` ([neutral commands](mux.md)) |
+| `herdr` | `herdr/.config/herdr/`, `herdr/bin/`, `herdr/plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-layout`, `~/.local/bin/herdr-lane`, `~/.local/bin/herdr-heavy`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
+| `mux` | `mux/` | `~/.local/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux`, `~/.local/lib/mux` (with the Herdr library `herdr_shared.py` and `herdr_events.py`; [neutral commands](mux.md)) |
 | `orchestration` | `mux/skills/` | shared skill for Pi/Codex (`~/.agents/skills`) and Claude, the Codex lane hooks in `~/.codex/hooks.json` (Antigravity gets its copy from the `antigravity` component) |
 | `engram-memory` | `engram/`, Pi's `engram-memory` package | `agent-memory` CLI, hooks and skill for Codex and Claude |
 | `worktrunk` | `worktrunk/` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate` |

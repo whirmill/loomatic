@@ -31,8 +31,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "mux/lib"
-HERDR_LIB = ROOT / "herdr/lib"  # herdr_shared, which the Herdr backend imports
+LIB = ROOT / "mux/lib"  # with herdr_shared, which the Herdr backend imports
 # The modules that define the enums or branch on them exhaustively; the lane backend Protocol, both backends that
 # implement it and the engine's calls through it (api.py).
 MODULES = ("mux_lane/kinds.py", "mux_lane/engine.py", "mux_lane/waiting.py", "mux_lane/ledger.py",
@@ -101,7 +100,7 @@ def run(basedpyright: str, probe_dir: Path) -> list[dict]:
     """basedpyright's diagnostics over MODULES and the probe, from its JSON report."""
     files = [str(LIB / module) for module in MODULES] + [str(probe_dir / PROBE_NAME)]
     config = {"typeCheckingMode": "standard", "pythonVersion": "3.11", "reportMatchNotExhaustive": "error",
-              "extraPaths": [str(LIB), str(HERDR_LIB)], "include": files}
+              "extraPaths": [str(LIB)], "include": files}
     (probe_dir / "pyrightconfig.json").write_text(json.dumps(config))
     # English messages whatever the locale (basedpyright localizes them).
     env = {**os.environ, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}

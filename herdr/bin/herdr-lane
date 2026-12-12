@@ -24,8 +24,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True  # no __pycache__ in the repository or the installed copy
-# The engine is the mux component's: ~/.local/lib/mux (installed) or mux/lib (repository); it puts the Herdr
-# library beside it (herdr_shared, herdr_events) on sys.path itself.
+# The engine is the mux component's: ~/.local/lib/mux (installed) or mux/lib (repository), with the Herdr
+# library it imports (herdr_shared, herdr_events) beside it.
 LIB = next((lib for lib in (HERE.parent / "lib" / "mux", HERE.parent.parent / "mux" / "lib")
             if (lib / "mux_lane").is_dir()), None)
 if LIB is None:

@@ -14,8 +14,8 @@ prompts, moves or closes nothing, a server included.
 
 Offline, in this home ($HOME), as check_rex_runtime.py does for Rex: `herdr config check` passes on the managed
 ~/.config/herdr/config.toml (a copy that differs from the repository's is a warning: bootstrap.py install syncs it);
-~/.local/lib/mux/mux_herdr (the Herdr backends), mux_job (mux-job's core) and ~/.local/lib/herdr's herdr_shared.py
-and herdr_events.py are installed and match the repository; the other shared mux/lib modules (mux_service,
+~/.local/lib/mux/mux_herdr (the Herdr backends), mux_job (mux-job's core) and the Herdr library (herdr_shared.py
+and herdr_events.py, beside them) are installed and match the repository; the other shared mux/lib modules (mux_service,
 mux_lane, mux_dispatch, ...) are a warning when missing or different (check_rex_runtime.py judges mux_rex).
 
 Saved Herdr machines are reported by scripts/check_machines.py (the machine report, an ops tool
@@ -96,8 +96,8 @@ MUX_LIB_SOURCE = ROOT / "mux/lib"
 # mux-job core they import and the Herdr helpers' own library. Every other mux/lib entry but the other backend's
 # is shared, and a stale one is a warning.
 OWN = {".local/lib/mux/mux_herdr": "mux/lib/mux_herdr", ".local/lib/mux/mux_job": "mux/lib/mux_job",
-       ".local/lib/herdr/herdr_shared.py": "herdr/lib/herdr_shared.py",
-       ".local/lib/herdr/herdr_events.py": "herdr/lib/herdr_events.py"}
+       ".local/lib/mux/herdr_shared.py": "mux/lib/herdr_shared.py",
+       ".local/lib/mux/herdr_events.py": "mux/lib/herdr_events.py"}
 OTHER_BACKEND = ("mux_rex",)
 
 

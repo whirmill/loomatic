@@ -392,8 +392,8 @@ poll loop.
 ## Herdr's event bus instead of polling
 
 Herdr streams events on its API socket (`events.subscribe`; the CLI has no
-events command, so `herdr/lib/herdr_events.py`, installed as
-`~/.local/lib/herdr/herdr_events.py`, is a small stdlib client). Verified on
+events command, so `mux/lib/herdr_events.py`, installed as
+`~/.local/lib/mux/herdr_events.py` (mux component), is a small stdlib client). Verified on
 herdr 0.9.5: `pane.agent_status_changed` (per pane) fires on every agent state
 change, `pane.updated` when a pane's foreground process changes,
 `pane.exited`/`pane.closed`/`pane.moved` as named, and `pane.output_matched`

@@ -93,7 +93,8 @@ have committed. Never retry or switch backends automatically.
 `status` and `doctor` (dead cited paths and commits, stale topics,
 near-duplicate titles) are read-only. `disable --confirm` / `enable --confirm`
 turn memory off/on for the current repository, only at the user's request; data
-is never deleted. `backup`, `restore ID --confirm` (empty target only) and
+is never deleted. `delete REF --if-hash H --confirm` permanently removes one note
+(synced to the other machines), only at the user's explicit request; otherwise replace it. `backup`, `restore ID --confirm` (empty target only) and
 `export-obsidian` take `--scope project|personal`. `sync --setup <url>
 --confirm`, `migrate` and `rekey` (plans without `--confirm`) change where
-memory lives: only at the user's request. The CLI deletes no notes.
+memory lives: only at the user's request. Only `delete` removes a note.

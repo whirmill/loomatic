@@ -32,7 +32,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "mux/lib"))
-sys.path.insert(0, str(ROOT / "herdr/lib"))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_rex import CALLER, LANE, SESSION, LaneRexBase  # noqa: E402
 

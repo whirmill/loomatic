@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LANE = ROOT / "herdr/bin/herdr-lane"
 LANEGUARD = ROOT / "herdr/plugins/laneguard/laneguard.py"
 SERVICE = ROOT / "herdr/bin/herdr-service"
-spec = importlib.util.spec_from_file_location("herdr_events", ROOT / "herdr/lib/herdr_events.py")
+spec = importlib.util.spec_from_file_location("herdr_events", ROOT / "mux/lib/herdr_events.py")
 events = importlib.util.module_from_spec(spec)
 sys.modules["herdr_events"] = events  # dataclasses and typing resolve it there
 spec.loader.exec_module(events)
