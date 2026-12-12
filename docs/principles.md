@@ -172,7 +172,9 @@ agent teams, custom schedulers and API bridges are off. The coordinator keeps th
 what a lane may do, answers its questions or asks the user, verifies the result and integrates it. A lane
 never starts lanes of its own. Example: a coordinator in Claude Code can give a review to a Codex lane; the
 review runs in a pane you can watch, on Codex's own login, and its findings come back as a file the
-coordinator checks.
+coordinator checks. One deliberate exception to doing coherent work yourself: the tests of a behavioral code
+change come from a separate test-author lane, even for a coordinator's own direct fix
+([principle 13](#13-independent-test-authoring)).
 
 **Why.** A root session is the harness as you use it yourself: it owns its login, tools, instructions,
 memory and permissions, it does not inherit the coordinator's conversation, it runs in a pane you can look at,
@@ -298,7 +300,10 @@ never from pane text. Every switch prints a `FALLBACK:` line and is recorded wit
 never moved: a lane that hit its quota stops, and restarting it on the fallback is the coordinator's step.
 
 **Rejected.** A list of alternative routes per role, a fallback of a fallback, a fallback on a pay-per-use Pi
-provider, and any automatic switch of a running lane. Enabling paid usage to get past a quota wall.
+provider, and any automatic switch of a running lane. Enabling paid usage to get past a quota wall. The
+`test-author` role's ordered candidates are no such list: `lane start` picks one by the implementer's vendor
+before anything starts ([principle 13](#13-independent-test-authoring)), each candidate keeps at most one
+declared fallback, and a candidate that fails is never replaced by the next one.
 
 **Not "never paid".** Pi can run on pay-per-use API providers, and the optional `vast-llm` and `azure-llm` kits
 rent GPUs. They are not default components and spend money only when you start them.
@@ -472,10 +477,63 @@ harness remembered on its own changes behavior out of sight.
   hooks on the recorded hook Python; `scripts/antigravity_config.py` registers Antigravity's `SessionStart` hook
   with the same command, and Pi loads Engram through its `engram-memory` package extension.
 
+## 13. Independent test authoring
+
+**Goal, partly in place.** This principle is an owner decision of 2026-12-12 (issue #28). The contract, the
+skills, the `test-author` routing role and the forge-task check are in place; the check is opt-in per
+repository and on in this one. Who wrote which commit and whether a kill-check really ran stay advisory (see
+Status).
+
+**What.** The tests of a behavioral code change are written by a separate test-author lane of another model
+vendor than the implementer's, never by the implementer, also for a coordinator's own small direct fix (a
+deliberate exception to "execute coherent work directly", [principle 5](#5-root-only-orchestration-the-coordinator-owns-authority-and-acceptance)).
+By default the test author works black-box and first: from the issue, its acceptance criteria and the public
+interfaces, never the implementer's diff or result, in the same worktree, one writer at a time, then the
+implementer. For net-new interfaces a declared post-impl order runs the implementer first and the test author
+after, with a mutation kill-check. Every test is kill-checked: it fails on the base or a targeted mutation by
+assertion (an import or collection error does not count) and passes on the head. The implementer never
+weakens, skips or deletes those tests; a dispute goes to the coordinator. Exemptions form a closed list and are
+declared in the pull request: docs-only, test-only, config-or-pin (contract or skill prose with mechanical
+digest re-pins included), pure refactor with its tests unchanged, emergency (with a follow-up issue) and lone
+root (same-session tests plus a cross-model or human review before ready).
+
+**Why.** An implementer's tests encode its own reading of the issue; a model reviewing or testing its own
+vendor's work shares its blind spots. Tests written from the specification by another vendor catch the
+drift between the two, and a kill-check proves a test can fail at all.
+
+**Rejected.**
+- Tests by the implementer, or by another session of the same vendor without the owner's approval.
+- A test author on its own branch merged later: one worktree in turn keeps one place for the change and no
+  duplicate hydration; sequential reuse goes through `lane start --cwd <repo> --wt-branch <branch>`, whose
+  refusal of an occupied worktree is fail-closed (a bare `--cwd` only warns).
+- Enforcing who wrote a commit through git trailers or SSH signature keys: every lane shares one git identity,
+  a trailer is written by any writer and the signing key follows the harness, not the vendor. The forge check
+  enforces only what git proves.
+- Enforcing test paths in the lane authority guard: it cannot see native file-edit tools.
+- Requiring the policy in every repository: other repositories opt in through `.agents/forge.toml`.
+- An open "small change" exemption: the closed list covers the real cases without a loophole.
+
+**Status.** In place: the contract sentence; the orchestration, implementation, review and forge-pr-workflow
+skills; `lane start --role test-author` (relative vendor); the forge-task `[tests]` check, on in this
+repository. Advisory only: who wrote each commit (the coordinator's diff check), whether the black-box order
+was kept, and whether the recorded kill-check really ran (the coordinator reruns it once at acceptance).
+GitLab has no forge-task: there the coordinator's checks are the gate.
+
+**Enforced.**
+- `contracts/common/work.md` ("kill-checked tests from a test-author lane of another vendor" is an invariant in
+  `scripts/test_root_contracts.py`) and `contracts/common/orchestration.md` ("Execute coherent work directly,
+  except tests").
+- `mux/lib/mux_lane/routing.py`: the `test-author` candidates, the vendor of each route, the implementer's
+  vendor from `--implementer` or `--implementer-vendor`, and the fail-closed same-vendor refusal unless
+  `--same-vendor-approved`; `starting.py` prints and records the `VENDORS:` pair.
+- `skills/forge-pr-workflow/scripts/forge/testing.py`: with `[tests]` in `.agents/forge.toml`, `forge-task
+  ready` and `finish` (before merging) refuse a PR without a valid `## Test authoring` record, with an exemption
+  its changed files contradict, or with a commit mixing test paths and other files.
+
 ## Changing a principle
 
 These principles can change; they change on purpose. A change that weakens one (a new MCP server, a
 default backend, an automatic fallback, a committed machine-local value) says so explicitly in its issue and
 pull request, and the owner decides. Update this page, the contract source and the enforcing test (where one
-exists) in the same change. When an issue named here as a goal (#141, #142) closes, update the matching
-**Goal** or **Status** text in the same change.
+exists) in the same change. When an issue named here as a goal (#141, #142, #28) closes, or a goal's advisory
+part becomes enforced, update the matching **Goal** or **Status** text in the same change.
