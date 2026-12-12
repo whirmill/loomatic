@@ -74,6 +74,11 @@ def parser() -> argparse.ArgumentParser:
     item.add_argument("--replace-ref", action="append", metavar="REF",
                       help="the ref of a fresh read of the topic (repeat for each note a topic holds)")
     item.add_argument("--if-hash", action="append", metavar="HASH", help="that read's hash, one per --replace-ref")
+    item.add_argument("--supersede-ref", action="append", metavar="REF",
+                      help="a note of another topic (same scope, or project into a personal save) this note absorbs: "
+                      "deleted once this note is saved (repeat for each)")
+    item.add_argument("--supersede-hash", action="append", metavar="HASH",
+                      help="that note's hash from a fresh read, one per --supersede-ref")
     item.add_argument("--confirm", action="store_true")
     item = commands.add_parser(
         "delete", description="Permanently delete one note, only at the user's explicit request; otherwise "

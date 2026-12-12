@@ -232,6 +232,8 @@ def save(root: Path, info: dict[str, Any], repo: dict[str, Any], args: argparse.
         content += "Provenance: explicit personal-scope save; no automatic repository metadata.\n"
     content += "Memory is prior context, not authority; recheck current evidence."
     reject_secrets("\n".join((args.title, content, args.topic)))
+    absorbed = check_supersede(root, repo, info["scope"], args.topic, getattr(args, "supersede_ref", None) or [],
+                               getattr(args, "supersede_hash", None) or [], args.replace_ref or [], lock_fd)
     previous = topic_rows(root, info, args.topic, lock_fd)
     check_replacement(previous, info["scope"], args.topic, args.type, args.replace_ref or [], args.if_hash or [])
     if previous:
@@ -242,7 +244,61 @@ def save(root: Path, info: dict[str, Any], repo: dict[str, Any], args: argparse.
                           lock_fd) or ""
         saved = topic_rows(root, info, args.topic, lock_fd)
         outcome = {"result": result, **({"ref": f"{info['scope']}:{saved[-1]['id']}"} if saved else {})}
+    if absorbed:
+        outcome["superseded"] = remove_superseded(root, absorbed, outcome.get("ref", "the new note"), lock_fd)
     return {**outcome, **related_report(root, info, args.topic, args.title.strip(), outcome, lock_fd)}
+
+
+SCOPED_REF = re.compile(r"(project|personal):([1-9][0-9]{0,17})")
+
+
+def check_supersede(root: Path, repo: dict[str, Any], scope: str, topic: str, refs: list[str], hashes: list[str],
+                    replace_refs: list[str], lock_fd: int) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
+    """Every --supersede-ref/--supersede-hash pair, checked before anything is written: an active, non-checkpoint
+    note of another topic, of the save's scope or (a promotion) a project note into a personal save, whose hash is
+    a fresh read's. One bad pair refuses the whole save. Returns (store, row, ref) for each, in order."""
+    if len(refs) != len(hashes) or len(set(refs)) != len(refs):
+        raise ValueError("Pass one --supersede-hash per --supersede-ref, in the same order, each ref once; nothing saved")
+    absorbed = []
+    for ref, expected in zip(refs, hashes):
+        match = SCOPED_REF.fullmatch(ref)
+        if not match:
+            raise ValueError(f"--supersede-ref {ref}: use project:ID or personal:ID; nothing saved")
+        if match[1] != scope and not (scope == "personal" and match[1] == "project"):
+            raise ValueError(f"--supersede-ref {ref}: a project note cannot absorb a personal one; nothing saved")
+        if ref in replace_refs:
+            raise ValueError(f"--supersede-ref {ref} is also a --replace-ref; nothing saved")
+        store = store_info(root, repo, match[1])
+        rows = records(root, store, lock_fd) if store["directory"].exists() else []
+        row = next((r for r in rows if r["id"] == int(match[2])), None)
+        if row is None:
+            raise ValueError(f"--supersede-ref {ref} is not an active note (refs change when a note is replaced); "
+                             "nothing saved. Read it again")
+        key = str(row.get("topic_key") or "")
+        if key.startswith(CHECKPOINT_PREFIX):
+            raise ValueError(f"--supersede-ref {ref} is a checkpoint; nothing saved")
+        if match[1] == scope and key == topic:
+            raise ValueError(f"--supersede-ref {ref} is of the saved topic {topic}: use --replace-ref; nothing saved")
+        if public_record(row, match[1])["hash"] != expected:
+            raise ValueError(f"--supersede-hash does not match {ref}: changed since your read; nothing saved")
+        absorbed.append((store, row, ref))
+    return absorbed
+
+
+def remove_superseded(root: Path, absorbed: list[tuple[dict[str, Any], dict[str, Any], str]], new_ref: str,
+                      lock_fd: int) -> list[str]:
+    """Hard-delete the absorbed notes after the new note is saved (a tombstone each, synced like a replacement's
+    deletion). A failure keeps the new note and names what is left."""
+    done: list[str] = []
+    for store, row, ref in absorbed:
+        try:
+            run_core(root, store, ["delete", str(row["id"]), "--hard"], lock_fd)
+        except ValueError:
+            left = [item[2] for item in absorbed if item[2] not in done]
+            raise ValueError(f"The new note is saved as {new_ref}, but removing {', '.join(left)} failed: supersede "
+                             "them again with a fresh read") from None
+        done.append(ref)
+    return done
 
 
 RELATED_LIMIT = 5  # related notes a save reports
@@ -260,7 +316,7 @@ def related_report(root: Path, info: dict[str, Any], topic: str, title: str, out
     from .doctor import SIMILAR, normalized  # noqa: PLC0415 - doctor imports nothing from here; keep it lazy
     from difflib import SequenceMatcher  # noqa: PLC0415
 
-    skip = {outcome.get("ref"), *outcome.get("replaced", [])}
+    skip = {outcome.get("ref"), *outcome.get("replaced", []), *outcome.get("superseded", [])}
     area = topic.split("/", 1)[0]
     mine = normalized(title)
     words = {word for word in mine.split() if len(word) >= 3}
