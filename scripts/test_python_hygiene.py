@@ -793,6 +793,7 @@ class UpgradeTests(Base):
         import claude_config
         from bootstrap import BootstrapApp
         from harness_config import lane_guard_hooks, lane_session_hooks, legacy_hooks, notify_hooks
+        from harness_config import foreground_advice_hooks
         home = self.home
         old = pre_move_groups(home)
         # What sync matches them by is still exactly what the pre-move sync wrote (the last, oldest form of each;
@@ -839,7 +840,8 @@ class UpgradeTests(Base):
         guard = lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"]
         engram = engram_config.hook_command(home, "claude")
         self.assertEqual(commands(settings), {
-            "PreToolUse": ["local-hook", guard, notify_hooks(home)["PreToolUse"]["hooks"][0]["command"]],
+            "PreToolUse": ["local-hook", guard, notify_hooks(home)["PreToolUse"]["hooks"][0]["command"],
+                           foreground_advice_hooks(home)["PreToolUse"]["hooks"][0]["command"]],
             "Notification": [notify_hooks(home)["Notification"]["hooks"][0]["command"]],
             "SessionStart": ["local-hook", engram], "PostCompact": [engram]})
         self.assertEqual(commands(codex), {
@@ -896,6 +898,7 @@ class UpgradeTests(Base):
         import claude_config
         from bootstrap import BootstrapApp
         from harness_config import lane_guard_hooks, lane_session_hooks, legacy_hooks, notify_hooks
+        from harness_config import foreground_advice_hooks
         home = self.home
 
         def group(command: str, timeout: int, matcher: str | None = None, **extra: str) -> dict:
@@ -944,7 +947,7 @@ class UpgradeTests(Base):
         notify = notify_hooks(home)
         self.assertEqual(commands(settings), {
             "PreToolUse": ["local-hook", lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"],
-                           notify["PreToolUse"]["hooks"][0]["command"]],
+                           notify["PreToolUse"]["hooks"][0]["command"], foreground_advice_hooks(home)["PreToolUse"]["hooks"][0]["command"]],
             "Notification": [notify["Notification"]["hooks"][0]["command"]],
             "SessionStart": [engram, "local-hook"], "PostCompact": [engram_config.hook_command(home, "claude")]})
         self.assertEqual(commands(codex), {
@@ -966,6 +969,7 @@ class UpgradeTests(Base):
         import claude_config
         from bootstrap import BootstrapApp
         from harness_config import lane_guard_hooks, legacy_hooks, notify_hooks
+        from harness_config import foreground_advice_hooks
         home = self.home
 
         def group(command: str, timeout: int, matcher: str, **extra: str) -> dict:
@@ -1003,7 +1007,7 @@ class UpgradeTests(Base):
         claude_hooks = json.loads(settings.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in claude_hooks["PreToolUse"] for hook in group["hooks"]],
                          ["local-hook", lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"],
-                          notify["PreToolUse"]["hooks"][0]["command"]])
+                          notify["PreToolUse"]["hooks"][0]["command"], foreground_advice_hooks(home)["PreToolUse"]["hooks"][0]["command"]])
         self.assertEqual([hook["command"] for group in claude_hooks["Notification"] for hook in group["hooks"]],
                          [notify["Notification"]["hooks"][0]["command"]])
         codex_hooks = json.loads(codex.read_text())["hooks"]
@@ -1039,6 +1043,7 @@ class UpgradeTests(Base):
         import claude_config
         import harness_config
         from bootstrap import BootstrapApp
+        from harness_config import foreground_advice_hooks
         from harness_config import (dual_lane_command, lane_guard_command, lane_guard_hooks, lane_session_command,
                                     lane_session_hooks, legacy_hooks, notify_command, notify_hooks)
         makers = {"guard": lane_guard_command, "notify": notify_command, "session": lane_session_command}
@@ -1079,7 +1084,7 @@ class UpgradeTests(Base):
         claude_hooks = json.loads(settings.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in claude_hooks["PreToolUse"] for hook in group["hooks"]],
                          ["local-hook", lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"],
-                          notify["PreToolUse"]["hooks"][0]["command"]])
+                          notify["PreToolUse"]["hooks"][0]["command"], foreground_advice_hooks(home)["PreToolUse"]["hooks"][0]["command"]])
         self.assertEqual([hook["command"] for group in claude_hooks["Notification"] for hook in group["hooks"]],
                          [notify["Notification"]["hooks"][0]["command"]])
         codex_hooks = json.loads(codex.read_text())["hooks"]

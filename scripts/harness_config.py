@@ -288,6 +288,11 @@ def hook_python_command(home: Path, script: Path, *args: str, on_missing: str | 
 # not say `enabled = true` (one grep, no python3); otherwise the notifier hands the question to a detached sender
 # and returns.
 NOTIFIER = ".local/lib/mux/mux_notify.py"
+# The warn-only foreground advice (mux component, mux/lib/foreground_advice.py; issue #66).
+FOREGROUND_ADVICE = ".local/lib/mux/foreground_advice.py"
+# Payload words that can make foreground_advice.py advise; anything else skips python3 entirely.
+FOREGROUND_ADVICE_CASE = ("*docker*|*podman*|*ssh*|*scp*|*rsync*|*mosh*|*rex*|*brew*|*npm*|*pnpm*|*yarn*|*uv*|*pip*|"
+                          "*bootstrap*|*pytest*|*py.test*|*check_all*|*curl*|*wget*|*clone*")
 NOTIFY_ON = r"^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true"
 NOTIFY_CONFIG = '"${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml"'
 
@@ -508,6 +513,27 @@ def notify_hooks(home: Path) -> dict[str, dict[str, Any]]:
     hook = {"type": "command", "command": notify_command(home, "claude"), "timeout": 10}
     return {"PreToolUse": {"matcher": "^AskUserQuestion$", "hooks": [dict(hook)]},
             "Notification": {"matcher": "permission_prompt", "hooks": [dict(hook)]}}
+
+
+def foreground_advice_command(home: Path) -> str:
+    """Claude Code's foreground advice hook command: warn-only, so it always exits 0 and never refuses. A payload
+    without one of FOREGROUND_ADVICE_CASE's words returns at once; otherwise the advice runs on the recorded
+    interpreter (HOOK_PYTHON), else the python3 on PATH (the script needs only Python 3.9), and prints either
+    nothing or one additionalContext line. Without the script nothing happens."""
+    target = str(home / FOREGROUND_ADVICE)
+    python = str(home / HOOK_PYTHON)
+    if "'" in target or "'" in python:
+        raise ValueError("Home path cannot be quoted safely for the foreground advice hook command")
+    return (f"[ -f '{target}' ] || exit 0; p=$(cat) || exit 0; "
+            f"case \"$p\" in {FOREGROUND_ADVICE_CASE}) ;; *) exit 0;; esac; "
+            f"if {hook_python_usable(home)}; then py='{python}'; else py=python3; fi; "
+            f"printf '%s' \"$p\" | \"$py\" -I '{target}' claude 2>/dev/null; exit 0")
+
+
+def foreground_advice_hooks(home: Path) -> dict[str, dict[str, Any]]:
+    """Claude Code's foreground advice group: PreToolUse on Bash beside the lane guard's (issue #66)."""
+    hook = {"type": "command", "command": foreground_advice_command(home), "timeout": 5}
+    return {"PreToolUse": {"matcher": "^Bash$", "hooks": [hook]}}
 
 
 def drop_hook(current: Any, command: str) -> Any:

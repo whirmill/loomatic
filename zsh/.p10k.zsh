@@ -73,7 +73,6 @@
     context
     nordvpn
     ranger
-    yazi
     nnn
     lf
     xplr
@@ -296,8 +295,6 @@
 
   typeset -g POWERLEVEL9K_RANGER_FOREGROUND=3
   typeset -g POWERLEVEL9K_RANGER_BACKGROUND=0
-  typeset -g POWERLEVEL9K_YAZI_FOREGROUND=3
-  typeset -g POWERLEVEL9K_YAZI_BACKGROUND=0
   typeset -g POWERLEVEL9K_NNN_FOREGROUND=0
   typeset -g POWERLEVEL9K_NNN_BACKGROUND=6
   typeset -g POWERLEVEL9K_LF_FOREGROUND=0

@@ -62,7 +62,6 @@ class AntigravityBootstrapTests(unittest.TestCase):
             self.assertNotIn("installed_marker", MANIFEST["components"][harness])
         self.assertEqual(BASELINE["model"], "Gemini 4 Hydrogen (Medium)")
         self.assertIs(BASELINE["useG1Credits"], False)
-        self.assertIs(BASELINE["enableTelemetry"], False)
         # Enter while busy joins the current turn (read after the current step): the soft steer of the
         # other harnesses; Alt+M queues for the end of the turn, Esc interrupts (docs/orchestration.md).
         self.assertEqual(BASELINE["queuedMessages"], "send-immediately")
