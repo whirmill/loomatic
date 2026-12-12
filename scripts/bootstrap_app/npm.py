@@ -13,17 +13,37 @@ from bootstrap_journal import PROBE_TIMED_OUT, PROBE_TIMEOUT_ENV, BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from loomatic_paths import is_managed_shim, shim_header
 
-from .core import version_at_least
+from .core import parse_version, version_at_least
 
 
 class NpmMixin:
-    def install_nvm(self, *, version: str, revision: str, url: str, sha256: str) -> None:
-        nvm_dir = self.home / ".nvm"
-        nvm_script = nvm_dir / "nvm.sh"
-        if nvm_script.exists():
-            self.runner.log(f"nvm already present at {nvm_script}")
-            return
+    def nvm_meets_pin(self, config: dict[str, Any]) -> bool:
+        """True when ~/.nvm/nvm.sh reports a version at or above the pinned nvm-install-script installer's.
 
+        A bounded probe (also under --dry-run: it only sources nvm.sh with --no-use): an nvm.sh that
+        cannot be read or sourced, a failing, timed-out or unparseable `nvm --version`, or an older nvm
+        counts as not present, so install runs the pinned install.sh, which upgrades ~/.nvm in place.
+        """
+        pins = [str(installer["version"]).removeprefix("v") for installer in config.get("installers", {}).values()
+                if installer.get("method") == "nvm-install-script" and installer.get("version")]
+        if not pins:
+            return True
+        nvm_dir = self.home / ".nvm"
+        env = {**os.environ, "NVM_DIR": str(nvm_dir)}
+        result = self.runner.run(["bash", "-c", '. "$NVM_DIR/nvm.sh" --no-use && nvm --version'],
+                                 capture_output=True, check=False, dry_run=False, probe=True, env=env)
+        lines = result.stdout.strip().splitlines() if isinstance(result, subprocess.CompletedProcess) else []
+        if result.returncode or not lines:
+            return False
+        try:
+            return version_at_least(lines[-1].strip().removeprefix("v"), max(pins, key=parse_version))
+        except ValueError:
+            return False
+
+    def install_nvm(self, *, version: str, revision: str, url: str, sha256: str) -> None:
+        # Presence (nvm_meets_pin) is decided by install_dependency: an existing older or broken ~/.nvm is
+        # upgraded in place by the pinned install.sh (git fetch of the revision, or its script download).
+        nvm_dir = self.home / ".nvm"
         if self.runner.dry_run:
             self.runner.log(
                 f"Would install nvm {version} to {nvm_dir} with PROFILE=/dev/null via the official install script"

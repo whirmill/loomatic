@@ -152,8 +152,9 @@ class ManagedNpmTests(unittest.TestCase):
         return app
 
     def install(self, app: BootstrapApp) -> None:
-        # nvm (the prerequisite) is present: its install script must never be fetched.
-        executable(self.home / ".nvm/nvm.sh", "")
+        # nvm (the prerequisite) is present at the manifest's pin: its install script must never be fetched.
+        nvm_pin = MANIFEST["dependencies"]["nvm"]["installers"]["default"]["version"].removeprefix("v")
+        executable(self.home / ".nvm/nvm.sh", f"nvm() {{ printf '%s\\n' {nvm_pin}; }}\n")
         with patch.dict("os.environ", self.env), patch("bootstrap_downloads.fetch", side_effect=AssertionError("download")):
             app.install_dependency("pi-coding-agent")
             app.invalidate_dependency_probe("pi-coding-agent")

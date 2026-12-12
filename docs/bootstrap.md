@@ -600,8 +600,12 @@ fff (MCP search index) and RTK (output-rewriting hook) were evaluated and not
 adopted. Package-list dependencies install in one transaction per package
 manager. Notable install paths:
 
-- `nvm` uses the official pinned `install.sh` with `PROFILE=/dev/null`, so shell
-  startup stays repo-managed.
+- `nvm` uses the official pinned `install.sh` (v0.42.0) with `PROFILE=/dev/null`, so shell
+  startup stays repo-managed. An existing `~/.nvm` counts as present only when its `nvm.sh`
+  reports the pin or newer (a bounded `nvm --version` probe); an older, unreadable or broken
+  one is upgraded in place by the pinned installer, and `--dry-run` installs nothing. nvm 0.42.0
+  refuses a Node download whose checksum it cannot verify, which needs `sha256sum`, `shasum`
+  or `openssl` (macOS and Linux ship one).
 - On macOS `timeout` comes from Homebrew `coreutils`, which links it unprefixed
   and g-prefixes only the tools macOS already has; `gnubin` stays off `PATH`, so
   the BSD tools are not shadowed. Linux already ships it in `coreutils`. `watch`
