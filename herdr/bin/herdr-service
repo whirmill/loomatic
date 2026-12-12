@@ -195,6 +195,8 @@ class Herdr(core.Backend):
     lane_actions = ("start", "restart")
     knob_prefixes = ("MUX_SERVICE_", "HERDR_SERVICE_")  # the neutral name wins, as on Rex
     doc = __doc__ or ""
+    lenient = ("exited",)  # a newer line's hook arguments: an unknown protocol (parsed)
+    errors = (ServiceError, herdr_shared.HerdrError)
 
     def dumps(self, data: dict) -> str:
         return core.compact_json(data)
@@ -219,15 +221,45 @@ class Herdr(core.Backend):
         hook.add_argument("--respawn", action="store_true")
         hook.add_argument("--token", required=True)
         hook.add_argument("--proto", type=int, default=1)
-        gone = commands.add_parser("closed")
-        gone.add_argument("pane")
-        gone.add_argument("--name")
-        gone.add_argument("--token")
+        # (`closed`, the laneguard plugin's call, is the core's: the pane-state-hook capability.)
         # Hidden: a lane service's pane shell after its command, exec'd in the `always` block (typed_line).
         shell = commands.add_parser("shell")
         shell.add_argument("name")
         shell.add_argument("--token", required=True)
         shell.add_argument("--lane", required=True)
+
+    # The lifecycle (core.ServiceCore.main): each step names this module's function at call time.
+
+    def parsed(self, args: argparse.Namespace, extra: list[str]) -> None:
+        if extra:  # a newer line's hook arguments: treat it as an unknown protocol
+            args.proto = max(args.proto, PROTO + 1)
+
+    def machine(self, label: str) -> tuple[str, list[str]]:
+        return herdr_shared.saved_machine(label)["target"], [f"HERDR_SERVICE_MACHINE={label}"]
+
+    def start(self, args: argparse.Namespace) -> int:
+        return start(args)
+
+    def relaunch(self, name: str, data: dict, workspace: str | None, given: dict | None) -> int:
+        return relaunch(name, data, workspace, given)
+
+    def stop_one(self, name: str) -> int:
+        return stop_one(name)
+
+    def run(self, args: argparse.Namespace) -> int:
+        return run_command(args.name, args.token, args.command)
+
+    def hidden(self, args: argparse.Namespace) -> int:
+        if args.action == "exited":
+            try:
+                return exited(args.name, args.code, args.respawn, args.token, args.proto)
+            except KeyboardInterrupt:
+                return 130
+        if args.action == "closed":
+            return closed(args.pane, args.name, args.token)
+        if args.action == "shell":
+            return guarded_shell(args.name, args.lane)
+        return super().hidden(args)
 
 
 CORE = core.ServiceCore(Herdr())
@@ -459,13 +491,7 @@ def start(args: argparse.Namespace) -> int:
     name = args.name
     lane = start_lane(name, given_lane(args))
     # Checked before anything is created, as on Rex (with --machine this runs on that machine, for its paths).
-    if args.ready:
-        try:
-            re.compile(args.ready)
-        except re.error as error:
-            raise ServiceError(f"--ready {args.ready!r} is not a valid regex: {error}") from None
-    if not Path(args.cwd).expanduser().resolve().is_dir():
-        raise ServiceError(f"--cwd {Path(args.cwd).expanduser().resolve()} is not a directory")
+    checked = CORE.check_launch(args.ready, args.cwd)
     with operation(name):
         old = read_record(name)
         if old:
@@ -473,7 +499,7 @@ def start(args: argparse.Namespace) -> int:
             if open_:
                 raise ServiceError(f"{name} already has pane {old['pane_id']} ({state}); restart it: herdr-service "
                                    f"restart {name}{VIA}, or stop it: herdr-service stop {name}{VIA}")
-        cwd = str(Path(args.cwd).expanduser().resolve())
+        cwd = str(checked)
         spec: dict = {"cwd": cwd, "command": args.command, "ready": args.ready, "timeout_s": args.timeout_s,
                       "respawn": args.respawn, "machine": MACHINE}
         if lane is not None:
@@ -794,43 +820,44 @@ def stop_service(name: str, observed: dict) -> dict:
 
 
 def stop(names: list[str]) -> int:
-    failed = 0
-    for name in names:
-        try:
-            with operation(name):
-                data = read_record(name)
-                if data is None:
-                    raise ServiceError(f"{name}: not started by herdr-service")
-                stop_service(name, data)
-        except ServiceError as error:
-            print(error)
-            failed = 1
-    return failed
+    """Stop each service (core.ServiceCore.stop, which runs stop_one under each name's operation lock)."""
+    return CORE.stop(names)
+
+
+def stop_one(name: str) -> int:
+    """Stop one service (under its operation lock); ServiceError when it is not recorded or cannot be stopped."""
+    data = read_record(name)
+    if data is None:
+        raise ServiceError(f"{name}: not started by herdr-service")
+    stop_service(name, data)
+    return 0
 
 
 def restart(name: str, workspace: str | None, given: dict | None = None) -> int:
-    with operation(name):
-        data = read_record(name)
-        if data is None:
-            raise ServiceError(f"{name} was not started by herdr-service; start it with herdr-service start")
-        spec = dict(data.get("retry_spec") or launch_spec(data))
-        # The caller's lane, else the one a caller elsewhere forwarded, else the recorded one: a service a lane
-        # started keeps its guard when restarted.
-        lane = start_lane(name, given or spec.get("lane"))
-        spec.pop("lane", None)
-        if lane is not None:
-            spec["lane"] = lane
-        found = CORE.restart_target(name, workspace, spec.get("workspace_id"), bool(spec.get("workspace_override")))
-        if found:
-            new_spec = {"ready": None, "timeout_s": 60, "respawn": None, **spec,
-                        "workspace_id": found[0], "session_label": found[1], "workspace_override": True}
-        else:
-            new_spec = {"ready": None, "timeout_s": 60, "respawn": None, **spec,
-                        "workspace_id": None, "session_label": DEFAULT_WORKSPACE_LABEL}
-            new_spec.pop("workspace_override", None)
-        if live_pane(name, data):
-            data = stop_service(name, data)
-        return launch(name, data, new_spec)
+    """Restart a recorded service (core.ServiceCore.restart, which runs relaunch under its operation lock)."""
+    return CORE.restart(name, workspace, given)
+
+
+def relaunch(name: str, data: dict, workspace: str | None, given: dict | None) -> int:
+    """Restart the recorded service `data` (under its operation lock): stopped when its pane lives, launched again."""
+    spec = dict(data.get("retry_spec") or launch_spec(data))
+    # The caller's lane, else the one a caller elsewhere forwarded, else the recorded one: a service a lane
+    # started keeps its guard when restarted.
+    lane = start_lane(name, given or spec.get("lane"))
+    spec.pop("lane", None)
+    if lane is not None:
+        spec["lane"] = lane
+    found = CORE.restart_target(name, workspace, spec.get("workspace_id"), bool(spec.get("workspace_override")))
+    if found:
+        new_spec = {"ready": None, "timeout_s": 60, "respawn": None, **spec,
+                    "workspace_id": found[0], "session_label": found[1], "workspace_override": True}
+    else:
+        new_spec = {"ready": None, "timeout_s": 60, "respawn": None, **spec,
+                    "workspace_id": None, "session_label": DEFAULT_WORKSPACE_LABEL}
+        new_spec.pop("workspace_override", None)
+    if live_pane(name, data):
+        data = stop_service(name, data)
+    return launch(name, data, new_spec)
 
 
 def last_output(pane: str | None, token: str) -> str:
@@ -1113,55 +1140,13 @@ def list_services() -> int:
 
 
 def on_machine(label: str, argv: list[str]) -> int:
-    """Run this herdr-service command on a saved Herdr machine (see the module help)."""
-    row = herdr_shared.saved_machine(label)
-    # Every --machine dropped (no second hop); from a lane, --lane-guard with its name (core.remote_args).
-    remote = ["env", f"HERDR_SERVICE_MACHINE={label}", "herdr-service",
-              *core.remote_args(argv, herdr_shared.lane_caller())]
-    # No timeout: the remote command is the user's (a start's --ready wait, a stop's grace period), so a held
-    # stream on an SSH connection of its own, one call per command anyway.
-    try:
-        return subprocess.run(herdr_shared.ssh_argv(row["target"], remote, held=True)).returncode
-    except OSError as error:
-        raise ServiceError(f"ssh to {label} failed: {error}") from None
+    """Run this herdr-service command on a saved Herdr machine (core.ServiceCore.on_machine, see the module help)."""
+    return CORE.on_machine(label, argv)
 
 
 def main() -> int:
-    argv = sys.argv[1:]
-    parser, args, extra = CORE.parse(argv, lenient=("exited",))
-    if extra:  # a newer line's hook arguments: treat it as an unknown protocol
-        args.proto = max(args.proto, PROTO + 1)
-    CORE.check_names(parser, getattr(args, "names", []) + ([args.name] if getattr(args, "name", None) else []))
-    if args.action == "start":
-        if not args.command:
-            parser.error("give the command after --")
-        CORE.check_respawn(parser, args)
-    try:
-        if getattr(args, "machine", None):
-            return on_machine(args.machine, argv)
-        if args.action == "start":
-            return start(args)
-        if args.action == "restart":
-            return restart(args.name, args.workspace, given_lane(args))
-        if args.action == "stop":
-            return stop(args.names)
-        if args.action == "run":
-            if not args.command:
-                parser.error("give the command after --")
-            return run_command(args.name, args.token, args.command)
-        if args.action == "exited":
-            try:
-                return exited(args.name, args.code, args.respawn, args.token, args.proto)
-            except KeyboardInterrupt:
-                return 130
-        if args.action == "closed":
-            return closed(args.pane, args.name, args.token)
-        if args.action == "shell":
-            return guarded_shell(args.name, args.lane)
-        return list_services()
-    except (ServiceError, herdr_shared.HerdrError) as error:
-        print(f"herdr-service {args.action}: {error}", file=sys.stderr)
-        return 1
+    """The command line (core.ServiceCore.main: the lifecycle; this module's Herdr adapter does each step)."""
+    return CORE.main(sys.argv[1:])
 
 
 if __name__ == "__main__":

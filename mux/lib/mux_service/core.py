@@ -1,14 +1,26 @@
-"""mux-service's backend-neutral core: records and locks, the state texts, exits and respawn backoff, readiness
-scanning, the lane a service runs for, the CLI parser and the `list` output (docs/mux.md, mux-service).
+"""mux-service's backend-neutral core: the command lifecycle, records and locks, the state texts, exits and respawn
+backoff, readiness scanning, the lane a service runs for, the CLI parser and the `list` output (docs/mux.md,
+mux-service).
 
-A backend (mux_rex/service.py on Rex, herdr/bin/herdr-service on Herdr) says where a service runs (a Rex window, a
-Herdr tab), how it is started, checked, stopped and restarted there, and how its runner or exit hook tells the
-user; everything here is the same on both: the record directory (${XDG_STATE_HOME:-~/.local/state}/<backend's
-path>/<name>.json, replaced atomically, read-modify-writes under one re-entrant `.lock`), the tuning knobs
-(STOP_S, FAST_S, BACKOFF_MAX_S, POLL_S under the backend's prefixes), the exit bookkeeping (fast exits, the
-doubling respawn delay, health transitions), the `list` line, the restart's target workspace and the
-subcommands' options. Each backend builds one ServiceCore(<its Backend>()) and keeps it, never a module global
-that changes.
+A backend (mux_rex/service.py on Rex, herdr/bin/herdr-service on Herdr) is a thin adapter, a Backend subclass: it
+says where a service runs (a Rex window, a Herdr tab), how one is opened, checked and closed there, and how its
+runner or exit hook tells the user. Everything else is here, the same on both:
+
+- the lifecycle (ServiceCore.main): parsing and the name, command and --respawn checks; --machine (the whole
+  command run on that machine's own mux-service over SSH: on_machine, with the backend's `machine` route); start
+  (the backend's `start`, after check_launch on --ready and --cwd), restart (under the name's operation lock, the
+  record read, then the backend's `relaunch`), stop (each name under its operation lock, the backend's `stop_one`,
+  a failure said and the next name stopped), list, the hidden runner (`run`) and the backend's own hidden hooks;
+  every ServiceError (and the backend's `errors`) printed as `<prog> <action>: <message>`, exit 1;
+- capabilities (docs/mux.md, Capability differences; mux_shared.CAPABILITIES): `closed`, the hook a pane's state
+  change runs (Herdr's laneguard plugin), needs the pane-state-hook capability: on a backend without it, it exits
+  69 naming the gap (mux_shared.require_capability), never emulated;
+- the record directory (${XDG_STATE_HOME:-~/.local/state}/<backend's path>/<name>.json, replaced atomically,
+  read-modify-writes under one re-entrant `.lock`), the tuning knobs (STOP_S, FAST_S, BACKOFF_MAX_S, POLL_S under
+  the backend's prefixes), the exit bookkeeping (fast exits, the doubling respawn delay, health transitions), the
+  `list` line, the restart's target workspace and the subcommands' options.
+
+Each backend builds one ServiceCore(<its Backend>()) and keeps it, never a module global that changes.
 """
 from __future__ import annotations
 
@@ -20,6 +32,8 @@ import os
 import re
 import shlex
 import signal
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -28,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 import mux_shared
+from mux_shared import Capability
 
 DEFAULT_WORKSPACE = "services"  # the dedicated workspace (Herdr) or session (Rex) services open in
 NAME = re.compile(r"[a-z][a-z0-9-]{0,27}")
@@ -311,6 +326,13 @@ class Backend:
     lane_actions: tuple[str, ...] = ("start",)  # the subcommands that take the hidden --lane-guard
     knob_prefixes: tuple[str, ...] = ("MUX_SERVICE_",)  # the first set wins
     doc = ""
+    lenient: tuple[str, ...] = ()  # hidden subcommands that take options they do not know (a newer caller's)
+    errors: tuple[type[Exception], ...] = (ServiceError,)  # what main() says as `<prog> <action>: ...`, exit 1
+
+    @property
+    def capabilities(self) -> frozenset[Capability]:
+        """This backend's capabilities (mux_shared.CAPABILITIES, docs/mux.md's table)."""
+        return mux_shared.backend_capabilities(self.name)
 
     def dumps(self, data: Record) -> str:
         return pretty_json(data)
@@ -336,7 +358,38 @@ class Backend:
         return None
 
     def add_hidden(self, commands: Any) -> None:
-        """The backend's own hidden subcommands beyond `run`."""
+        """The backend's own hidden subcommands beyond `run` and `closed`."""
+
+    # The lifecycle, driven by ServiceCore ------------------------------------------------------
+
+    def parsed(self, args: argparse.Namespace, extra: list[str]) -> None:
+        """After parsing: `extra` holds a lenient subcommand's unknown options."""
+
+    def machine(self, label: str) -> tuple[str, list[str]]:
+        """--machine LABEL: (its SSH target, the variables the remote command runs with, `NAME=value`)."""
+        raise NotImplementedError
+
+    def start(self, args: argparse.Namespace) -> int:
+        """Start a service: the record, then its window or tab; its runner's readiness. Exit status."""
+        raise NotImplementedError
+
+    def relaunch(self, name: str, data: Record, workspace: str | None, given: dict | None) -> int:
+        """Restart a recorded service (`data`), under its operation lock: stop it when it runs, start it again where
+        restart_target says, for the caller's lane, else `given`, else the recorded one. Exit status."""
+        raise NotImplementedError
+
+    def stop_one(self, name: str) -> int:
+        """Stop one service, under its operation lock: 0 when stopped, 1 when not (said on stdout); ServiceError
+        when it cannot be."""
+        raise NotImplementedError
+
+    def run(self, args: argparse.Namespace) -> int:
+        """The hidden runner, inside the service's window or tab: runs args.command (args.name, args.token)."""
+        raise NotImplementedError
+
+    def hidden(self, args: argparse.Namespace) -> int:
+        """One of the backend's own hidden subcommands (add_hidden), or `closed` on a backend with its capability."""
+        raise ServiceError(f"no {args.action} on {self.name}")
 
 
 # The core ------------------------------------------------------------------------------------
@@ -432,7 +485,88 @@ class ServiceCore:
             self.store.write_record(name, data)
         return was, data
 
+    # The lifecycle --------------------------------------------------------------------------------
+
+    def main(self, argv: list[str]) -> int:
+        """The command line of `mux-service` (`herdr-service`) on this backend: the exit status."""
+        backend = self.backend
+        top, args, extra = self.parse(argv, lenient=backend.lenient)
+        backend.parsed(args, extra)
+        self.check_names(top, getattr(args, "names", None) or ([args.name] if getattr(args, "name", None) else []))
+        if args.action in ("start", "run") and not args.command:
+            top.error("give the command after --")
+        if args.action == "start":
+            self.check_respawn(top, args)
+        try:
+            if getattr(args, "machine", None):
+                return self.on_machine(args.machine, argv)
+            if args.action == "start":
+                return backend.start(args)
+            if args.action == "restart":
+                return self.restart(args.name, args.workspace, given_lane(args))
+            if args.action == "stop":
+                return self.stop(args.names)
+            if args.action == "run":
+                return backend.run(args)
+            if args.action == "list":
+                return self.list_services()
+            if args.action == "closed":
+                mux_shared.require_capability(backend.name, Capability.PANE_STATE_HOOK, f"{backend.prog} closed",
+                                              prog=backend.prog)
+            return backend.hidden(args)
+        except backend.errors as error:
+            print(f"{backend.prog} {args.action}: {error}", file=sys.stderr)
+            return 1
+
+    def on_machine(self, label: str, argv: list[str]) -> int:
+        """Run this command on machine `label`'s own mux-service over SSH (the backend's `machine` route): every
+        --machine dropped (no second hop) and, from a lane, --lane-guard with its name (remote_args)."""
+        target, env = self.backend.machine(label)
+        remote = ["env", *env, self.backend.prog, *remote_args(argv, mux_shared.lane_caller())]
+        # No timeout: the remote command is the user's (a start's --ready wait, a stop's grace period), so a held
+        # stream on an SSH connection of its own, one call per command anyway.
+        try:
+            return subprocess.run(mux_shared.ssh_argv(target, remote, held=True)).returncode
+        except OSError as error:
+            raise ServiceError(f"ssh to {label} failed: {error}") from None
+
+    def restart(self, name: str, workspace: str | None, given: dict | None = None) -> int:
+        """Restart a recorded service under its operation lock (the backend's `relaunch`)."""
+        prog = self.backend.prog
+        with self.store.operation(name):
+            data = self.store.read_record(name)
+            if data is None:
+                raise ServiceError(f"{name} was not started by {prog}; start it with {prog} start")
+            return self.backend.relaunch(name, data, workspace, given)
+
+    def stop(self, names: list[str]) -> int:
+        """Stop each service under its operation lock; one that cannot be is said on stdout and the rest go on.
+        0 when every one is stopped, else 1."""
+        failed = 0
+        for name in names:
+            try:
+                with self.store.operation(name):
+                    failed |= self.backend.stop_one(name)
+            except ServiceError as error:
+                print(error)
+                failed = 1
+        return failed
+
     # Starting -----------------------------------------------------------------------------------
+
+    @staticmethod
+    def check_launch(ready: str | None, cwd: str) -> Path:
+        """A start's --ready (a valid regex) and --cwd (a directory, which a backend may otherwise open in the home
+        directory without an error), checked before anything is created: the resolved cwd."""
+        if ready:
+            try:
+                re.compile(ready)
+            except re.error as error:
+                raise ServiceError(f"--ready {ready!r} is not a valid regex: {error}") from None
+        path = Path(cwd).expanduser().resolve()
+        if not path.is_dir():
+            raise ServiceError(f"--cwd {path} is not a directory")
+        return path
 
     def start_lane(self, name: str, given: dict | None) -> dict | None:
         """The lane this start runs its command for (mux_shared.service_lane): the caller's, else `given` (a
@@ -518,6 +652,11 @@ class ServiceCore:
         runner = commands.add_parser("run")  # hidden: the service's runner, typed or started in its pane
         runner.add_argument("name")
         runner.add_argument("--token", required=True)
+        # Hidden: the hook a pane's state change runs (Herdr's laneguard plugin): the pane-state-hook capability.
+        gone = commands.add_parser("closed")
+        gone.add_argument("pane")
+        gone.add_argument("--name")
+        gone.add_argument("--token")
         backend.add_hidden(commands)
         return top
 
