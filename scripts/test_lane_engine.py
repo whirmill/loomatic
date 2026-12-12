@@ -433,7 +433,7 @@ class NeutralEnvNameTests(unittest.TestCase):
         self.assertIn("read as LANE_<X>, its one name", shown["lane"])
 
     def test_lane_tool_words_uses_lane_heavy_in_briefs_and_help(self) -> None:
-        # carbon-a #7: under neutral `lane`, briefs and help name `lane-heavy` / `LANE_HEAVY_`, not `herdr-heavy`.
+        # carbon-a #7: under neutral `lane`, briefs and help name `lane-heavy` / `LANE_HEAVY_`.
         script = (
             "import json, sys; sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True\n"
             "from mux_lane import ctx, texts\n"

@@ -399,7 +399,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertFalse((self.peer_lanes / "lane-m.mirror").exists())
 
     def test_the_hosts_load_check_reads_the_pinned_report_not_this_machines_load(self) -> None:
-        # The fake host runs on this machine: its preflight must answer the test's fixed herdr-heavy report, never
+        # The fake host runs on this machine: its preflight must answer the test's fixed lane-heavy report, never
         # os.getloadavg(), or a busy gate machine refuses every remote start. Figures no real machine reports.
         self.heavy.write_text("import json\nprint(json.dumps({'load': [97.5], 'cores': 3, 'lane_budget': 6, "
                               "'slots': [], 'max': 2}))\n")

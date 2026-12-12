@@ -210,7 +210,7 @@ class MuxLaunchersTest(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout.splitlines()[0]), (0, "tool=herdr-layout"), done.stderr)
         # lane-heavy needs no backend.
         config.unlink()
-        done = self.run_tool("lane-heavy", "status", "--json", HERDR_HEAVY_DIR=str(self.tmp / "heavy"))
+        done = self.run_tool("lane-heavy", "status", "--json", LANE_HEAVY_DIR=str(self.tmp / "heavy"))
         self.assertEqual((done.returncode, done.stderr), (0, ""))
 
     def test_no_choice_runs_record_keyed_jobs_and_services_on_their_records_backend(self) -> None:
@@ -284,9 +284,9 @@ class MuxLaunchersTest(unittest.TestCase):
         self.assertEqual(env, ["env=HERDR_CALL_S=4", "env=HERDR_JOB_STOP_S=2",
                                "env=HERDR_SERVICE_MACHINE=box2"])
         self.assertEqual(done.stderr, "")
-        done = self.run_tool("mux-service", "status", LANE_HEAVY_MAX="3", HERDR_HEAVY_MAX="2", MUX_BACKEND="herdr")
-        self.assertIn("env=HERDR_HEAVY_MAX=3", done.stdout.splitlines())
-        self.assertEqual(done.stderr, "mux-service: LANE_HEAVY_MAX=3 overrides HERDR_HEAVY_MAX=2\n")
+        done = self.run_tool("mux-service", "status", MUX_JOB_STOP_S="3", HERDR_JOB_STOP_S="2", MUX_BACKEND="herdr")
+        self.assertIn("env=HERDR_JOB_STOP_S=3", done.stdout.splitlines())
+        self.assertEqual(done.stderr, "mux-service: MUX_JOB_STOP_S=3 overrides HERDR_JOB_STOP_S=2\n")
 
     def test_herdr_tool_next_to_the_launcher_wins_over_path(self) -> None:
         installed = self.tmp / "installed"
@@ -359,11 +359,11 @@ class MuxLaunchersTest(unittest.TestCase):
         self.assertIn("rex-only: rex-only has no Herdr backend (Rex only; backend herdr: MUX_BACKEND)", done.stderr)
 
     def test_lane_heavy_runs_mux_heavy_in_process_on_both_backends(self) -> None:
-        # mux_heavy's slots (/tmp/herdr-heavy-<uid>) are shared by Herdr and Rex lanes: lane-heavy runs
-        # mux_heavy in-process in 1 Python on both backends without exec'ing herdr-heavy.
+        # mux_heavy's slots (/tmp/lane-heavy-<uid>) are shared by Herdr and Rex lanes: lane-heavy runs
+        # mux_heavy in-process in 1 Python on both backends.
         heavy_dir = str(self.tmp / "heavy")
         for env in ({"HERDR_ENV": "1"}, {"REX_BLOCK": "block:1"}, {"MUX_BACKEND": "rex"}):
-            done = self.run_tool("lane-heavy", "status", "--json", HERDR_HEAVY_DIR=heavy_dir,
+            done = self.run_tool("lane-heavy", "status", "--json", LANE_HEAVY_DIR=heavy_dir,
                                  LANE_HEAVY_MAX="3", LANE_HEAVY_LANE_BUDGET="5", **env)
             self.assertEqual(done.returncode, 0, done.stderr)
             report = json.loads(done.stdout)
@@ -378,8 +378,8 @@ class MuxLaunchersTest(unittest.TestCase):
         shim = py_bin / "python3"
         shim.write_text(f"#!/bin/sh\necho \"$*\" >> {str(py_log)!r}\nexec {sys.executable!r} \"$@\"\n")
         shim.chmod(0o755)
-        run_env = self.env(HERDR_HEAVY_DIR=heavy_dir,
-                           PATH=system_path(py_bin, ROOT / 'herdr/bin', self.herdr_bin))
+        run_env = self.env(LANE_HEAVY_DIR=heavy_dir,
+                           PATH=system_path(py_bin, self.herdr_bin))
         done = subprocess.run([str(BIN / "lane-heavy"), "true"], env=run_env, text=True, capture_output=True,
                               timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)

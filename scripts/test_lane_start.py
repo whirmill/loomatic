@@ -347,19 +347,19 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("stopped on a dialog", result.stderr)
         self.assertIn("never a blind Enter", result.stderr)
 
-    def test_start_honors_the_lane_budget_override_of_herdr_heavy(self) -> None:
-        # The real herdr-heavy on the test's own slot directory (HERDR_HEAVY_DIR, as LifecycleTestCase sets it).
-        real = {"HERDR_HEAVY_BIN": str(TOOL.with_name("lane-heavy")), "HERDR_HEAVY_LANE_BUDGET": "1",
-                "HERDR_HEAVY_DIR": self.env["HERDR_HEAVY_DIR"]}
+    def test_start_honors_the_lane_budget_override_of_lane_heavy(self) -> None:
+        # The real lane-heavy on the test's own slot directory (LANE_HEAVY_DIR, as LifecycleTestCase sets it).
+        real = {"LANE_HEAVY_BIN": str(TOOL.with_name("lane-heavy")), "LANE_HEAVY_LANE_BUDGET": "1",
+                "LANE_HEAVY_DIR": self.env["LANE_HEAVY_DIR"]}
         # --force: the real load of the machine running the test must not decide it.
         first = self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd), "--force", **real)
         self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertIn("0 live lane(s) of this machine there (budget 1 from HERDR_HEAVY_LANE_BUDGET)", first.stdout)
+        self.assertIn("0 live lane(s) of this machine there (budget 1 from LANE_HEAVY_LANE_BUDGET)", first.stdout)
         second = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), "--force", **real)
         self.assertIn("1 lanes reach the budget of 1", second.stdout)
         third = self.run_tool("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd), "--force",
-                              HERDR_HEAVY_BIN=real["HERDR_HEAVY_BIN"], HERDR_HEAVY_LANE_BUDGET="")
-        self.assertRegex(third.stdout, r"\(budget \d+\); herdr-heavy slots")
+                              LANE_HEAVY_BIN=real["LANE_HEAVY_BIN"], LANE_HEAVY_LANE_BUDGET="")
+        self.assertRegex(third.stdout, r"\(budget \d+\); lane-heavy slots")
 
     def test_start_backgrounded_with_amp_warns_that_it_arms_no_wait(self) -> None:
         command = " ".join([sys.executable, str(TOOL), "start", "lane-z", "--kind", "claude", "--cwd", str(self.cwd)])

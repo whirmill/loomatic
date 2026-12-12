@@ -74,7 +74,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
         self.assertEqual(rows["lane-s"]["result"], "RESULT: done (from before the last send)")
 
-    def test_status_shows_the_herdr_heavy_slot_a_lane_holds(self) -> None:
+    def test_status_shows_the_lane_heavy_slot_a_lane_holds(self) -> None:
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
         pane = next(p["pane_id"] for p in self.panes() if p.get("label") == "lane-h")
         release = self.cwd / "release"
@@ -82,17 +82,17 @@ class LifecycleStatusTests(LifecycleTestCase):
         holder = subprocess.Popen([sys.executable, str(heavy), sys.executable, "-c",
                                    "import os, time\nend = time.time() + 30\n"
                                    f"while not os.path.exists({str(release)!r}) and time.time() < end: time.sleep(0.05)"],
-                                  env={**self.env, "HERDR_PANE_ID": pane, "HERDR_HEAVY_MAX": "2"}, cwd=self.cwd)
+                                  env={**self.env, "HERDR_PANE_ID": pane, "LANE_HEAVY_MAX": "2"}, cwd=self.cwd)
         try:
             deadline = time.monotonic() + 10
-            while not list(Path(self.env["HERDR_HEAVY_DIR"]).glob("slot-*.json")) and time.monotonic() < deadline:
+            while not list(Path(self.env["LANE_HEAVY_DIR"]).glob("slot-*.json")) and time.monotonic() < deadline:
                 time.sleep(0.05)
-            real = {"HERDR_HEAVY_MAX": "2", "HERDR_HEAVY_BIN": str(heavy)}
+            real = {"LANE_HEAVY_MAX": "2", "LANE_HEAVY_BIN": str(heavy)}
             rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json", **real).stdout)}
             self.assertEqual([(slot["slot"], slot["pid"]) for slot in rows["lane-h"]["heavy"]], [(1, holder.pid)])
             text = self.run_tool("status", **real).stdout
             self.assertIn(f"  heavy: slot 1  pid {holder.pid}", text)
-            self.assertIn("herdr-heavy: 1/2 slots busy, load", text)
+            self.assertIn("lane-heavy: 1/2 slots busy, load", text)
         finally:
             release.touch()
             holder.wait(timeout=10)

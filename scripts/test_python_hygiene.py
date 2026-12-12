@@ -205,7 +205,7 @@ class LauncherTests(Base):
         # The bootstrap's own check runs before any import an old python cannot read.
         ast.parse((ROOT / "scripts/bootstrap.py").read_text(), feature_version=(3, 9))
         sources = [*sorted((ROOT / "mux/bin").iterdir()),
-                   *(ROOT / "herdr/bin" / name for name in ("herdr-job", "herdr-heavy", "herdr-layout",
+                   *(ROOT / "herdr/bin" / name for name in ("herdr-job", "herdr-layout",
                                                              "herdr-service", "via-mac-egress")),
                    ROOT / "herdr/plugins/laneguard/laneguard.py", ROOT / "herdr/plugins/autoname/autoname.py"]
         checks: set[str] = set()
@@ -227,7 +227,7 @@ class LauncherTests(Base):
             self.assertIn("os.environ.pop('LOOMATIC_PYTHON_REEXEC', None)", ast.unparse(body[2].orelse[-1]), path)
             checks.add(ast.dump(body[2]))
         # One block, kept equal in every file: each is installed on its own, so none can import it.
-        self.assertEqual(len(sources), 13)
+        self.assertEqual(len(sources), 12)
         self.assertEqual(len(checks), 1, "the version check differs between launchers or plugins")
 
     def test_the_bootstrap_names_the_fix_on_an_old_python(self) -> None:

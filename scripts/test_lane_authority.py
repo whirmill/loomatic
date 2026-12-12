@@ -424,7 +424,7 @@ class GuardTests(unittest.TestCase):
         self.assertRefused("gh pr merge 1", "merge", REX_BLOCK="block:01-other")
         self.assertAllowed("gh pr merge 1", allow="merge", REX_BLOCK="block:01-other")
 
-    def test_lane_heavy_is_unwrapped_like_herdr_heavy(self) -> None:
+    def test_lane_heavy_is_unwrapped(self) -> None:
         for command in ("lane-heavy --wait-min 3 -- gh pr merge 1", "lane-heavy gh pr merge 1",
                         "/Users/u/.local/bin/lane-heavy -- gh pr merge 1"):
             self.assertRefused(command, "merge")
@@ -736,7 +736,7 @@ class GuardTests(unittest.TestCase):
     def test_merge(self) -> None:
         for command in ("gh pr merge 12 --merge", "cd /tmp && GH_TOKEN=x gh pr merge 3 -R a/b",
                         "true; gh pr merge", "env -i A=1 gh pr merge 1", "sudo -u me nice -n 5 gh pr merge 1",
-                        "herdr-heavy --wait-min 3 -- gh pr merge 1", "timeout 30 gh pr merge 1",
+                        "lane-heavy --wait-min 3 -- gh pr merge 1", "timeout 30 gh pr merge 1",
                         "bash -lc 'gh pr merge 1'", "eval gh pr merge 1", "echo $(gh pr merge 1)",
                         "x=`gh pr merge 1`", "/opt/homebrew/bin/gh pr merge 1 2>&1 | tail -1",
                         "gh api -X PUT repos/o/r/pulls/5/merge", "glab mr merge 4",

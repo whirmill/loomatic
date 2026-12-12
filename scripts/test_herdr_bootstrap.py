@@ -83,7 +83,7 @@ class HerdrBootstrapTests(unittest.TestCase):
                 run.assert_not_called()  # No launch/reload/stop, notifications or sound.
             self.assertEqual(config.read_bytes(), SOURCE.read_bytes())
             self.assertFalse(config.is_symlink())
-            for name in ("herdr-layout", "herdr-heavy", "herdr-service", "herdr-job", "via-mac-egress"):
+            for name in ("herdr-layout", "herdr-service", "herdr-job", "via-mac-egress"):
                 tool = home / ".local/bin" / name
                 self.assertEqual(tool.read_bytes(), (REPO / "herdr/bin" / name).read_bytes())
                 self.assertTrue(os.access(tool, os.X_OK))

@@ -250,11 +250,11 @@ class LaneRexStatusTest(LaneRexTestCase):
     def test_a_rex_start_counts_live_herdr_backend_lanes(self) -> None:
         self.herdr_backend_lane_record("herdr-w", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-w",))
-        heavy = self.tmp / "herdr-heavy"
+        heavy = self.tmp / "lane-heavy"
         heavy.write_text("import json\nprint(json.dumps({'load': [0.1], 'cores': 8, 'lane_budget': 1, "
                          "'slots': [], 'max': 2}))\n")
         done = self.lane("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle",
-                         HERDR_HEAVY_BIN=str(heavy), **herdr)
+                         LANE_HEAVY_BIN=str(heavy), **herdr)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("1 lanes reach the budget of 1", done.stderr)
         self.assertIn("herdr-w (idle", done.stderr)
