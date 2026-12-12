@@ -69,6 +69,13 @@ class SkillSelectionTests(unittest.TestCase):
             for word in ("semgrep", "playwright", "posting request", "browser-debug", "if installed"):
                 self.assertNotIn(word, lowered, f"{path.relative_to(REPO)} mentions {word}")
 
+    def test_finish_pr_is_user_invoked_in_every_harness(self) -> None:
+        # Merge authority comes only from an explicit invocation, never from model routing (sole owner of this check).
+        frontmatter = (REPO / "skills/finish-pr/SKILL.md").read_text().split("---")[1]
+        self.assertIn("\ndisable-model-invocation: true\n", frontmatter)
+        self.assertIn("allow_implicit_invocation: false", (REPO / "skills/finish-pr/agents/openai.yaml").read_text())
+        self.assertIn("finish-pr", skill_selection.load(REPO).skills)  # every harness installs the shared selection
+
     def test_adopts_dependencies_validation(self) -> None:
         self.assertEqual(validate_manifest(MANIFEST), [])
         for adopts in ([], ["missing"], "playwright-cli", ["semgrep"]):

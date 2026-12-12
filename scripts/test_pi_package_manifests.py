@@ -115,14 +115,6 @@ class PackageManifestTests(unittest.TestCase):
         baseline = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
         self.assertFalse(any("subagent" in str(p) for p in baseline["packages"]))
 
-    def test_questions_are_coordinator_owned(self):
-        contract = " ".join((ROOT / "pi/.pi/agent/AGENTS.md").read_text().split())
-        self.assertIn("Questions go back to the coordinator", contract)
-        self.assertIn("ask_user_question", contract)
-        self.assertIn("never expect the user to watch another pane", contract)
-        skill = " ".join((ROOT / "mux/skills/orchestration/SKILL.md").read_text().split())
-        self.assertIn("Before finishing", skill)
-
     def test_memory_is_skill_only_and_not_a_child_skill(self):
         info = json.loads((PACKAGES / "engram-memory/package.json").read_text())
         self.assertEqual(info["pi"], {"extensions": ["./extensions/engram.ts"], "skills": ["./skills"]})

@@ -1060,13 +1060,6 @@ class PiBootstrapTests(unittest.TestCase):
                        "codex/.codex/skill-selection.toml"):
             self.assertFalse((REPO / former).exists(), former)
 
-    def test_finish_pr_is_user_invoked_in_every_harness(self) -> None:
-        # Merge authority comes only from an explicit invocation, never from model routing.
-        frontmatter = (REPO / "skills/finish-pr/SKILL.md").read_text().split("---")[1]
-        self.assertIn("\ndisable-model-invocation: true\n", frontmatter)
-        self.assertIn("allow_implicit_invocation: false", (REPO / "skills/finish-pr/agents/openai.yaml").read_text())
-        self.assertIn("finish-pr", skill_selection.load(REPO).skills)  # every harness installs the shared selection
-
     def test_project_resources_are_not_synced_globally(self) -> None:
         resources = REPO / "pi/project-resources"
         skills = sorted(path.parent.name for path in resources.glob("*/SKILL.md"))

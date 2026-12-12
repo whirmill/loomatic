@@ -597,7 +597,6 @@ class ClaudeBootstrapTests(unittest.TestCase):
         self.assertTrue(all(overrides[name] == "off" for name in LEAN_TOOLS_OFF_SKILLS))
         shared = set(skill_selection.load(REPO).every())
         self.assertFalse(shared & set(overrides), "a shared skill is hidden from the model")
-        self.assertIn("disable-model-invocation: true", (REPO / "skills/finish-pr/SKILL.md").read_text())
         # Hidden while workflows are on, workflow-authoring moves its whole reference into the Workflow tool.
         self.assertNotIn("workflow-authoring", overrides)
         # A synced skill is keyed by its plain and its anthropic-skills: name; both hide it.

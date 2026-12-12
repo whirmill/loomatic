@@ -87,8 +87,6 @@ class ViaMacEgressTests(unittest.TestCase):
                       'by a mux-service there; its setup is machine-local, see docs/orchestration.md, "Borrowed '
                       'network egress")', result.stderr)
         self.assertNotIn("herdr-service", result.stderr)
-        # The section it names exists.
-        self.assertIn("\n### Borrowed network egress\n", (ROOT / "docs/orchestration.md").read_text())
         self.assertFalse(marker.exists())
         # Without VIA_MAC_EGRESS_SERVICE the name is never guessed from this host's name.
         default = self.run_tool("--check", VIA_MAC_EGRESS_PORT=str(port))

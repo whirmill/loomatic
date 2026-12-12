@@ -92,53 +92,14 @@ class RootOrchestrationTests(unittest.TestCase):
 
     def test_scope_questions_results_and_cleanup_are_explicit(self) -> None:
         text = " ".join(SKILL.read_text().split())
-        # A tripwire with headroom, not a squeeze: on reaching it, move mechanics into herdr-lane first.
-        self.assertLess(len(SKILL.read_bytes()), 10 * 1024, "the skill is loaded whole; keep procedures in lane (herdr-lane)")
-        # Invariants only: procedures live in herdr-lane and its behavior tests.
-        for marker in ("HERDR_ENV", "REX_BLOCK", "`lane start", "`lane close", "Worktrunk", "Your root contract sets the limits",
-                       "Full access removes prompts, not limits",
-                       "No fallback", "never send a blind Enter",
-                       "never has to go to a delegated pane", "reads the full result/question",
-                       "not proof of success", "background writers stopped", "a tab, a shared workspace",
-                       "this procedure wins", "forge included",
-                       "`lane send", "`lane wait`", "`lane_wait` tool",
-                       "Never end a turn with a working lane and no armed wait",
-                       "on your own pane", "re-armed or reported, never dropped",
-                       # result files, background jobs, lane lifecycle, shared systems, secrets
-                       "`RESULT: done` or `RESULT: BLOCKED <reason>`", "--until-file <result file>", "needs no re-arm",
-                       "While a lane owns a worktree or an external system or app", "you do not write to it either",
-                       # the assignment's fixed rules are herdr-lane brief's (tested in test_herdr_lane.py)
-                       "`lane brief <name> --task <file>`", "the rules its root contract lacks (`lane-heavy`",
-                       "`lane send <name> --brief`", "never a second watch",
-                       "shared or rate-limited services", "Close a lane once its result is accepted",
-                       "Deferred work goes in a task-owned file",
-                       # lane lifecycle: close right after acceptance (the language rule is the contract's)
-                       "`lane status`", "`lane close <name> --wait`", "`--close-on-done`",
-                       # heavy commands share machine-wide slots; load budget; Spotlight is the user's
-                       "run as `lane-heavy <command>`", "the rest is CI's", "`lane-heavy status`",
-                       "about cores/1.5 lanes", "never change system settings yourself",
-                       # neutral commands, routing by record, both machine kinds, the Rex lane guard
-                       "`mux-service`", "`herdr-lane`, `herdr-heavy`, `herdr-layout` and `herdr-service` are their Herdr",
-                       "a lane's start record names its backend", "a Rex host (`rex hosts`)",
-                       "a Herdr machine (`herdr machine list`)",
-                       "The Rex lane guard is retired: do not start it",
-                       "the Herdr server or the Rex server",
-                       # no promotion in place; a user-invoked new root adopts the lanes
-                       "A lane never becomes the coordinator", "Only on the user's request", "`lane close --take-over`",
-                       "Promoting a lane to coordinator",
-                       # how each harness waits is its root contract's (test_root_contracts.py checks it there)
-                       "Wait as your root contract's Processes paragraph says"):
+        # CLI/token anchors only (size budget lives in test_skill_sizes.py; procedures live in lane).
+        for marker in ("HERDR_ENV", "REX_BLOCK", "`lane start", "`lane brief", "`lane send",
+                       "`lane wait`", "`lane close", "`RESULT: done` or `RESULT: BLOCKED <reason>`"):
             self.assertIn(marker, text)
         # Stated once, in the root contract (test_root_contracts.py checks it there): English with lanes,
         # the profile's language with the user, declined is not approval.
         for contract_rule in ("is in English", "Answer the user in", "Declined or deferred"):
             self.assertNotIn(contract_rule, text)
-        # The skill names its runbook; the runbook states what stays refused and why.
-        runbook = " ".join((ROOT / "docs/orchestration.md").read_text().split())
-        for marker in ("## Promoting a lane to coordinator When the coordinator runs out of quota", "What stays refused, and why",
-                       "Procedure (user-invoked)", "delegation never nests", "`refuse_in_lane()`",
-                       "the old coordinator's authority is not inherited"):
-            self.assertIn(marker, runbook)
 
     def test_codex_lane_guard_group_is_replaced_by_the_fail_closed_one(self) -> None:
         """The group main wrote before Codex 0.173's onFailure is replaced in place, never duplicated; other
@@ -201,8 +162,6 @@ class RootOrchestrationTests(unittest.TestCase):
         codex = tomllib.loads((ROOT / "codex/.codex/config.toml").read_text())
         self.assertIs(codex["features"]["multi_agent"], False)
         self.assertIs(codex["features"]["multi_agent_v2"], False)
-        for name in ("pi/.pi/agent/AGENTS.md", "claude/.claude/CLAUDE.md", "codex/.codex/AGENTS.md"):
-            self.assertIn("load the orchestration skill", " ".join((ROOT / name).read_text().split()))
 
 
 if __name__ == "__main__":

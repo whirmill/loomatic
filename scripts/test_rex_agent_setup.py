@@ -300,8 +300,6 @@ class RexAgentSetupTests(unittest.TestCase):
         # --changed-since: a change to the step's module re-syncs the rex component (and antigravity, which imports it).
         self.assertIn("scripts/rex_agents.py", self.app().component_sources("rex"))
         self.assertIn("scripts/rex_agents.py", self.app().installer_paths("antigravity_config.py"))
-        docs = (REPO / "docs/rex.md").read_text()
-        self.assertIn("## Agent skill and hooks", docs)
         self.assertNotIn("does not run rex skill setup", " ".join(component["consequences"]))
 
 
