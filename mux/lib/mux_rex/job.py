@@ -56,7 +56,8 @@ the windows); inside a lane a bare `clean` touches only that lane's jobs. `prune
 most hourly by themselves (MUX_JOB_AUTO_PRUNE=0: never). Every `rex` call runs with `--autostart=false`.
 
 Allowed inside delegated lanes (LOOMATIC_LANE): a job is not a lane and takes no lane budget (the
-lane authority guard still checks the command after --, in its --cwd). The Herdr backend
+lane authority guard still checks the command after --, in its --cwd, and the job runs with the lane's
+exec-time guard and no capability, or not at all when that guard cannot be set up). The Herdr backend
 (mux_herdr/job.py, herdr-job) is the same tool in a Herdr tab.
 
 State: ${XDG_STATE_HOME:-~/.local/state}/mux-job/rex/ (0700): <name>.json, <name>.log, <name>.result.

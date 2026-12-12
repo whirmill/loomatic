@@ -682,6 +682,7 @@ class Runner:
         self.child: subprocess.Popen[bytes] | None = None
         self.hung_up = False
         self.summary = summarize(command)
+        self.no_shell = False  # the lane's guard could not be set up: no --keep-open shell either
 
     def say(self, text: str) -> None:
         sys.stdout.write(f"{PROG} {self.name}: {text}\n")
@@ -737,6 +738,13 @@ class Runner:
             self.say("its record holds no command; not running it")
             return 2
         log = Log(self.store.path_of(self.name, ".log"), self.backend.knob("LOG_MAX_BYTES"))
+        if refused := self.lane_guard(data):
+            try:
+                log.write(f"{PROG}: {refused}\n".encode())
+            finally:
+                log.close()
+            self.say(refused)
+            return self.finish(126, began)
         self.report("working", f"{self.name}: {self.summary} running since {hhmmss(began)}")
         self.say(f"running {self.summary} since {hhmmss(began)}; log {self.store.path_of(self.name, '.log')}")
         try:
@@ -744,6 +752,22 @@ class Runner:
         finally:
             log.close()
         return self.finish(code, began)
+
+    def lane_guard(self, data: Record) -> str | None:
+        """A job started from a lane (its record's owner_lane) runs, like a service started from one, with the
+        lane's markers and exec-time guard (service_guard_env: LOOMATIC_LANE, no capability, the shims first on PATH,
+        the pre-push hook), whatever the fresh window or tab gave it, so a script it runs meets the same refusals
+        as the lane (system review fable-b #4); the --keep-open shell after it keeps them. Why not, when the guard
+        cannot be set up here: the job then runs nothing and opens no shell (fail closed)."""
+        lane = data.get("owner_lane")
+        if not lane:
+            return None
+        try:
+            os.environ.update(mux_shared.service_guard_env({"name": str(lane)}))
+        except RuntimeError as error:
+            self.no_shell = True
+            return f"not running {self.summary}: it was started from lane {lane}, but {error}"
+        return None
 
     def execute(self, log: Log) -> int:
         """Run the job with its output on a pseudo-terminal (so it colors and line-buffers as in a terminal); copy
@@ -898,6 +922,10 @@ class Runner:
             # The multiplexer records the done or error report before it goes.
             time.sleep(self.backend.knob("CLOSE_DELAY_S"))
             self.close_own(data)
+            return code
+        if self.no_shell:
+            self.say(f"exit {code}: no shell here (the lane's exec-time guard cannot be set up); "
+                     f"close it: {PROG} clean {self.name}")
             return code
         self.say(f"exit {code} after {seconds(ended - began)}; this {self.backend.place} stays open (--keep-open; "
                  f"close it: {PROG} clean {self.name})")
