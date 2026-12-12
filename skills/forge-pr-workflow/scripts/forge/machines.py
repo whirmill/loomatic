@@ -48,9 +48,21 @@ POST_MERGE_LOG = "~/.cache/forge-task/post-merge-{sha}.log"
 POST_MERGE_GRACE_S = float(os.environ.get("FORGE_TASK_POST_MERGE_GRACE_S") or 60)
 
 
+# A [post_merge] command exiting with this status (EX_TEMPFAIL) synced what it could and left steps for an
+# interactive run (Loomatic's bootstrap: package-manager installs that need sudo): a warning, not a failure.
+POST_MERGE_PENDING = 75
+
+
+def post_merge_state(code: int) -> str:
+    if code == 0:
+        return "ok"
+    if code == POST_MERGE_PENDING:
+        return f"pending (exit {code}: steps left for an interactive run, see the log)"
+    return f"failed (exit {code})"
+
+
 def post_merge_summary(code: int, log: str, last: str) -> str:
-    state = "ok" if code == 0 else f"failed (exit {code})"
-    return f"post-merge {state}: {last.strip()[:200] or 'no output'}; log {log}"
+    return f"post-merge {post_merge_state(code)}: {last.strip()[:200] or 'no output'}; log {log}"
 
 
 def signal_group(process: subprocess.Popen[bytes], signum: int) -> None:
@@ -281,7 +293,7 @@ def machine_post_merge(target: str, paths: list[str], merged: str, post_merge: t
     exits = re.fullmatch(r"exit (-?[0-9]{1,3})", status)
     if exits:
         code = int(exits[1])
-        return f"post-merge {'ok' if code == 0 else f'failed (exit {code})'}; {log_note}"
+        return f"post-merge {post_merge_state(code)}; {log_note}"
     timeouts = {
         "timeout-term": "was stopped (SIGTERM)",
         "timeout-kill": f"was killed (SIGKILL after {grace:g} s of SIGTERM grace)",

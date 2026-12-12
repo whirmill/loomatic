@@ -17,6 +17,12 @@ from bootstrap_platforms.macos import MacOSPlatform
 
 
 class PackageBatchingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # An interactive run, where sudo prompts as always (test_bootstrap_sudo.py covers unattended runs).
+        terminal = patch("bootstrap_app.dependencies.stdin_is_terminal", return_value=True)
+        terminal.start()
+        self.addCleanup(terminal.stop)
+
     def test_package_argv(self) -> None:
         cases = (
             (LinuxPlatform(), "apt-get", ["sudo", "apt-get", "install", "-y"]),

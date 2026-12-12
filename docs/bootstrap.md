@@ -107,6 +107,20 @@ install naming it instead of writing a shim, and the plugin link is logged as
 "Herdr server not reachable".
 Installers (`npm install`, `nvm install`) are not bounded.
 
+Linux package-manager steps that need sudo (`sudo apt-get|dnf|pacman ...`, and
+`yay`, which calls sudo itself) run in an unattended install (stdin not a terminal:
+the `forge-task finish` post-merge sync over SSH, a script) only when `sudo -n true`
+succeeds (passwordless sudo); the bootstrap never passes a password. Otherwise they
+are skipped, with the dependencies that require them, and the rest of the install
+completes; its last line, `PENDING (needs sudo in an interactive run): ...`, names
+the package commands and the command to run in a terminal (`cd <checkout> &&
+python3 scripts/bootstrap.py install --yes`). The install then exits 75 (pending,
+which `forge-task finish` reports as a warning), the install record does not list
+the skipped dependencies and its commit does not advance, so the next
+`--changed-since installed` and `check_machines.py` still see them. An interactive
+install prompts for sudo as before; Homebrew needs no sudo (and runs with
+`HOMEBREW_NO_ASK=1`).
+
 State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup
 runs, install lock). The files that record what the bootstrap owns are the
 ownership receipts `.loomatic-managed.json` (`~/.codex/skills/` and the GPU kits

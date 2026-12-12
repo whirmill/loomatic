@@ -55,6 +55,10 @@ class SelectionMixin:
         # The overlay the install record remembers after this run: unchanged (None), a new {path, machine}, or
         # forgotten ({}, `--overlay none`).
         self.overlay_record: dict[str, str] | None = None
+        # Dependencies whose package-manager install was left for an interactive run (it needs sudo, which this
+        # unattended run cannot use): name -> (installer, packages), or ("", the pending requirements it waits on).
+        self.pending_sudo: dict[str, tuple[str, list[str]]] = {}
+        self._sudo_usable: bool | None = None
 
     def ensure_directory(self, path: Path) -> None:
         if self.runner.dry_run:
