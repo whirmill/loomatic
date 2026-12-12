@@ -44,6 +44,22 @@ def installed_marker(name: str) -> str:
     return f"~/{STATE}/{name}.installed"
 
 
+def recorded_components(manifest: dict[str, Any], record: dict[str, Any]) -> set[str]:
+    """The components an install record shows installed: those it names (a renamed component also by a former
+    name, renamed_from) and those whose adopts_dependencies it lists every one of (a component that now carries
+    what used to be a plain dependency: a home that installed the dependency has the component). Names the
+    manifest no longer has stay in the set; callers intersect with the components they know."""
+    components = manifest.get("components", {}) if isinstance(manifest, dict) else {}
+    renamed = {former: name for name, config in components.items() for former in config.get("renamed_from") or []}
+    named = record.get("components") if isinstance(record, dict) else None
+    listed = record.get("dependencies") if isinstance(record, dict) else None
+    dependencies = {item for item in listed or [] if isinstance(item, str)}
+    found = {renamed.get(item, item) for item in named or [] if isinstance(item, str)}
+    found.update(name for name, config in components.items()
+                 if config.get("adopts_dependencies") and set(config["adopts_dependencies"]) <= dependencies)
+    return found
+
+
 def validate_manifest(manifest: dict[str, Any]) -> list[str]:
     issues: list[str] = []
     dependencies = manifest.get("dependencies", {})
@@ -205,6 +221,14 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                                    or any(not isinstance(item, str) or item in manifest.get("components", {})
                                           or item == name for item in former)):
             issues.append(f"components.{name}.renamed_from must be a non-empty list of former names no component has")
+    for name, component in manifest.get("components", {}).items():
+        # An existing home whose install record lists these dependencies counts as having the component.
+        adopts = component.get("adopts_dependencies")
+        if adopts is not None and (not isinstance(adopts, list) or not adopts or any(
+                not isinstance(item, str) or item not in (component.get("dependencies") or []) for item in adopts)
+                or name in defaults):
+            issues.append(f"components.{name}.adopts_dependencies must be a non-empty list of the opt-in "
+                          "component's own dependencies")
     for name, component in manifest.get("components", {}).items():
         # The npm --before cutoff for the lockfiles of local Pi packages (npm ci in install_pi_extensions).
         npm_before = component.get("npm_before")

@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Optional shared skills follow their component in every harness (skills/selection.toml): adopted dependencies,
+renamed components, retirement of exact copies (Codex included), skipped dependency installs and same-run delivery."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import check_machines
+import skill_selection
+from bootstrap import BootstrapApp
+from bootstrap_manifest import recorded_components, validate_manifest
+from loomatic_paths import INSTALL_RECORD
+
+REPO = Path(__file__).resolve().parents[1]
+MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+HARNESSES = ("claude", "codex", "pi", "antigravity")
+SKILL_DIRS = {"claude": ".claude/skills", "codex": ".codex/skills", "pi": ".pi/agent/skills",
+              "antigravity": ".gemini/config/skills"}
+BOUND = {"browser-debug": "browser-debug", "semgrep": "semgrep", "api-probes": "posting", "discord": "discord"}
+
+
+def record(home: Path, *, components: list[str] = (), dependencies: list[str] = ()) -> None:
+    path = home / INSTALL_RECORD
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"format": 1, "commit": "0" * 40, "components": list(components),
+                                "dependencies": list(dependencies)}))
+
+
+class SkillSelectionTests(unittest.TestCase):
+    def app(self, home: Path, repo: Path = REPO) -> BootstrapApp:
+        return BootstrapApp(repo_root=repo, home=home, manifest=MANIFEST, dry_run=False)
+
+    def install(self, home: Path, components: list[str], *, skip: bool = True) -> BootstrapApp:
+        app = self.app(home)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            app.apply_install(components=components, dependencies=[], skip_dependency_install=skip, deps_only=False)
+        app.log_text = out.getvalue()  # type: ignore[attr-defined]
+        return app
+
+    def test_each_tool_skill_is_bound_to_its_component(self) -> None:
+        selection = skill_selection.load(REPO)
+        self.assertEqual({name: component for name, (component, _) in selection.optional.items()}, BOUND)
+        for component in BOUND.values():
+            self.assertIn(component, MANIFEST["components"])
+        for name in ("browser-debug", "semgrep"):
+            config = MANIFEST["components"][name]
+            self.assertEqual(config["kind"], "dependencies")
+            self.assertEqual(config["adopts_dependencies"], config["dependencies"])
+        for platform, names in MANIFEST["defaults"]["dependencies"].items():
+            self.assertNotIn("playwright-cli", names, platform)
+        self.assertIn("playwright-cli", MANIFEST["aliases"]["dependencies"]["full"])
+
+    def test_no_shared_text_names_an_optional_tool_conditionally(self) -> None:
+        # A machine without the component has no instructions about its tool.
+        texts = {path: path.read_text() for path in [*REPO.glob("contracts/**/*.md"),
+                                                     *(REPO / "skills" / name / "SKILL.md"
+                                                       for name in skill_selection.load(REPO).skills)]}
+        for path, text in texts.items():
+            lowered = text.lower()
+            for word in ("semgrep", "playwright", "posting request", "browser-debug", "if installed"):
+                self.assertNotIn(word, lowered, f"{path.relative_to(REPO)} mentions {word}")
+
+    def test_adopts_dependencies_validation(self) -> None:
+        self.assertEqual(validate_manifest(MANIFEST), [])
+        for adopts in ([], ["missing"], "playwright-cli", ["semgrep"]):
+            manifest = json.loads(json.dumps(MANIFEST))
+            manifest["components"]["browser-debug"]["adopts_dependencies"] = adopts
+            self.assertTrue(any("browser-debug.adopts_dependencies" in issue for issue in validate_manifest(manifest)),
+                            adopts)
+        manifest = json.loads(json.dumps(MANIFEST))
+        manifest["components"]["zsh"]["adopts_dependencies"] = ["antigen"]  # a default component adopts nothing
+        manifest["components"]["zsh"]["dependencies"] = ["antigen"]
+        self.assertTrue(any("zsh.adopts_dependencies" in issue for issue in validate_manifest(manifest)))
+
+    def test_a_record_with_the_dependency_has_the_component_everywhere(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            record(home, dependencies=["playwright-cli", "semgrep", "nvm"])
+            self.assertEqual(recorded_components(MANIFEST, json.loads((home / INSTALL_RECORD).read_text())) & set(BOUND.values()),
+                             {"browser-debug", "semgrep"})
+            self.assertEqual(skill_selection.enabled_optional(REPO, home), {"browser-debug", "semgrep"})
+            app = self.app(home)
+            self.assertTrue({"browser-debug", "semgrep"} <= set(app.installed_opt_in_components()))
+            self.assertEqual(app.pending_overlay_selection(), ([], []))
+            reference = check_machines.Reference.__new__(check_machines.Reference)
+            reference.manifest = MANIFEST
+            host = check_machines.Host("darwin", "arm64")
+            self.assertTrue({"browser-debug", "semgrep"} <= reference.components_for(
+                host, {"components": [], "dependencies": ["playwright-cli", "semgrep"]}))
+            self.assertNotIn("browser-debug", reference.components_for(host, {"dependencies": ["nvm"]}))
+            record(home, dependencies=["nvm"])
+            self.assertEqual(skill_selection.enabled_optional(REPO, home), set())
+            self.assertFalse({"browser-debug", "semgrep"} & set(self.app(home).installed_opt_in_components()))
+
+    def test_a_renamed_component_keeps_its_skill(self) -> None:
+        manifest = {"components": {"new-name": {"renamed_from": ["old-name"]}}}
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            self.assertFalse(skill_selection.component_installed(home, "new-name", manifest))
+            record(home, components=["old-name"])
+            self.assertTrue(skill_selection.component_installed(home, "new-name", manifest))
+            (home / INSTALL_RECORD).unlink()
+            marker = home / ".local/state/loomatic/old-name.installed"
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text("x\n")
+            self.assertTrue(skill_selection.component_installed(home, "new-name", manifest))
+            self.assertFalse(skill_selection.component_installed(home, "new-name"))  # without the manifest: own name only
+
+    def test_changed_since_installed_keeps_the_adopted_skill_without_a_full_install(self) -> None:
+        """An existing home (record: the former default playwright-cli, semgrep installed by hand) picks the
+        adopting components on the next --changed-since installed and gets their skills in every harness."""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
+            repo = root / "repo"
+            (repo / "config").mkdir(parents=True)
+            (repo / "config/retired-paths.json").write_text("{}\n")
+
+            def git(*args: str) -> str:
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, env=env,
+                                      check=True, capture_output=True, text=True).stdout.strip()
+
+            git("init", "-q", "-b", "main")
+            git("add", "-A")
+            git("commit", "-q", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            (repo / "scripts").mkdir()
+            (repo / "scripts/skill_selection.py").write_text("# changed\n")  # the installer core, as in this change
+            git("add", "-A")
+            git("commit", "-q", "-m", "core")
+            home = root / "home"
+            record(home, components=list(HARNESSES), dependencies=["playwright-cli", "semgrep"])
+            app = self.app(home, repo)
+            with contextlib.redirect_stdout(io.StringIO()):
+                picked = app.components_changed_since(base)
+            self.assertTrue({"browser-debug", "semgrep", *HARNESSES} <= set(picked), picked)
+            # The run syncs them (dependencies of a picked component are reinstalled only when changed).
+            with patch.object(BootstrapApp, "install_dependency"):
+                app = self.install(home, [*HARNESSES, "browser-debug", "semgrep"], skip=False)
+            for harness, directory in SKILL_DIRS.items():
+                for name in ("browser-debug", "semgrep"):
+                    self.assertEqual((home / directory / name / "SKILL.md").read_bytes(),
+                                     (REPO / "skills" / name / "SKILL.md").read_bytes(), (harness, name))
+                self.assertFalse((home / directory / "api-probes").exists(), harness)
+            for name in ("browser-debug", "semgrep"):
+                self.assertTrue((home / f".local/state/loomatic/{name}.installed").is_file())
+            self.assertTrue({"browser-debug", "semgrep"} <= set(json.loads((home / INSTALL_RECORD).read_text())["components"]))
+
+    def test_unselected_optional_skill_retires_exact_copies_and_keeps_edited_ones_in_every_harness(self) -> None:
+        source = (REPO / "skills/semgrep/SKILL.md").read_bytes()
+        for edited in (False, True):
+            with self.subTest(edited=edited), tempfile.TemporaryDirectory() as raw:
+                home = Path(raw).resolve()
+                record(home, dependencies=["semgrep"])  # adopted: every harness gets the skill
+                self.install(home, list(HARNESSES))
+                for directory in SKILL_DIRS.values():
+                    self.assertEqual((home / directory / "semgrep/SKILL.md").read_bytes(), source)
+                receipt = home / ".codex/skills/.loomatic-managed.json"
+                self.assertIn("semgrep", json.loads(receipt.read_text())["managed_skill_dirs"])
+                if edited:
+                    for directory in SKILL_DIRS.values():
+                        (home / directory / "semgrep/SKILL.md").write_bytes(source + b"local note\n")
+                record(home, dependencies=[])
+                app = self.install(home, list(HARNESSES))
+                for harness, directory in SKILL_DIRS.items():
+                    with self.subTest(harness=harness):
+                        self.assertEqual((home / directory / "semgrep/SKILL.md").exists(), edited)
+                        self.assertEqual((app.backup_dir / directory / "semgrep/SKILL.md").is_file(), not edited)
+                        self.assertTrue((home / directory / "implementation/SKILL.md").is_file())
+                # An edited Codex copy stays claimed by the receipt, so each later sync reports it again.
+                self.assertEqual("semgrep" in json.loads(receipt.read_text())["managed_skill_dirs"], edited)
+                self.assertEqual("Preserving modified optional skill" in app.log_text, edited)  # type: ignore[attr-defined]
+
+    def test_a_skipped_dependency_install_neither_enables_nor_records_a_dependencies_component(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            self.install(home, ["claude", "browser-debug"], skip=True)
+            self.assertFalse((home / ".claude/skills/browser-debug").exists())
+            self.assertFalse((home / ".local/state/loomatic/browser-debug.installed").exists())
+            self.assertNotIn("browser-debug", json.loads((home / INSTALL_RECORD).read_text())["components"])
+            # A sync component (discord) syncs its files without dependencies: its skill comes with it.
+            self.install(home, ["claude", "discord"], skip=True)
+            self.assertTrue((home / ".claude/skills/discord/SKILL.md").is_file())
+
+    def test_selecting_a_skill_component_alone_syncs_the_installed_harnesses(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            app = self.app(home)
+            self.assertEqual(app.skill_dependents(["browser-debug"], False), [])  # no harness installed
+            self.install(home, ["claude", "pi"])
+            app = self.app(home)
+            self.assertEqual(app.skill_dependents(["browser-debug"], False), ["claude", "pi"])
+            self.assertEqual(app.skill_dependents(["browser-debug"], True), [])  # skipped: nothing enabled
+            self.assertEqual(app.skill_dependents(["claude", "posting"], False), ["pi"])
+            self.assertEqual(app.skill_dependents(["lazydocker"], False), [])  # carries no skill
+            record(home, dependencies=["playwright-cli"])
+            self.assertEqual(self.app(home).skill_dependents(["browser-debug"], False), [])  # already enabled
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -428,7 +428,9 @@ class InstallMixin:
         self.report_retired_packages()
         # A dependency left for an interactive run (pending_sudo) is not recorded as installed, and the commit stays
         # where it was: the next --changed-since install (and check_machines) still sees what this run did not bring.
-        self.write_install_record(components=[] if deps_only else components,
+        # A dependencies-kind component is nothing but its dependencies: a run that skips them does not record it.
+        self.write_install_record(components=[] if deps_only else self.effective_components(components,
+                                                                                            skip_dependency_install),
                                   dependencies=[name for name in installed if name not in self.pending_sudo],
                                   advance=advance_record and not deps_only and not skip_dependency_install
                                   and not self.pending_sudo)
@@ -450,7 +452,8 @@ class InstallMixin:
         # Files-only syncs never touch running services such as the Codex app-server daemon.
         self.skip_dependency_install = skip_dependency_install
         selected_components = set() if deps_only else set(components)
-        self._run_components = selected_components
+        # The components this run brings to the home, which enable their optional skills (optional_skills).
+        self._run_components = set(self.effective_components(selected_components, skip_dependency_install))
         selected_dependencies = set() if skip_dependency_install else set(dependencies)
         if not skip_dependency_install:
             required = self.component_dependencies(selected_components)

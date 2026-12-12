@@ -36,7 +36,7 @@ class ComponentsMixin:
 
     def retire_unselected_skills(self, component: str) -> None:
         """Retire the harness's exact managed copy of an optional shared skill whose component is not installed
-        (skills/selection.toml); an edited copy stays and is reported. Codex's receipt removes its own."""
+        (skills/selection.toml); an edited copy stays and is reported. Codex retires its own the same way (its receipt)."""
         exact, modified = skill_selection.unselected_copies(self.repo_root, self.home, component, self.optional_skills())
         for path in modified:
             self.runner.log(f"Preserving modified optional skill {path}; its component is not installed")

@@ -4,7 +4,8 @@
 [skills] maps each always-installed method skill to its exact source files (each list names SKILL.md).
 [optional.<skill>] gates a skill on an opt-in component: `component` names it and `files` lists the files. Such a
 skill is installed only where its component is installed: selected in the current bootstrap run, or its
-installed marker (~/.local/state/loomatic/<component>.installed) or install record entry exists in the home.
+installed marker (~/.local/state/loomatic/<component>.installed) or install record entry exists in the home (the
+record also shows it through a former name, renamed_from, or the dependencies it adopts, adopts_dependencies).
 Elsewhere a harness sync retires an exact managed copy (into the bootstrap backup) and keeps an edited one.
 """
 from __future__ import annotations
@@ -15,12 +16,15 @@ import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+from bootstrap_manifest import recorded_components
 from loomatic_paths import INSTALL_RECORD, STATE
 
 SELECTION = "skills/selection.toml"
+MANIFEST = "config/bootstrap.toml"
 # Where each harness that copies exact files keeps the shared skills (Codex mirrors whole directories under a
-# receipt, ~/.codex/skills/.loomatic-managed.json, which removes an unselected one itself).
+# receipt, ~/.codex/skills/.loomatic-managed.json, and retires an unselected one itself: exact_copy over tree_files).
 TARGETS = {"pi": ".pi/agent/skills", "claude": ".claude/skills", "antigravity": ".gemini/config/skills"}
 
 
@@ -72,22 +76,38 @@ def load(repo: Path) -> Selection:
     return Selection(skills, optional)
 
 
-def component_installed(home: Path, component: str) -> bool:
-    """The component's installed marker exists, or the last install's record names it."""
-    if os.path.lexists(home / STATE / f"{component}.installed"):
+def manifest(repo: Path) -> dict[str, Any]:
+    """The repository's bootstrap manifest ({} when it has none): renamed_from and adopts_dependencies decide
+    whether a home has a component."""
+    try:
+        text = (repo / MANIFEST).read_text()
+    except FileNotFoundError:
+        return {}
+    return tomllib.loads(text)
+
+
+def component_installed(home: Path, component: str, known: dict[str, Any] | None = None) -> bool:
+    """The component's installed marker (or a former name's, renamed_from) exists, or the last install's record
+    shows it (bootstrap_manifest.recorded_components: named, by a former name too, or adopted from the
+    dependencies it lists). known: the manifest (default: none, so only the name and its own marker count)."""
+    known = known or {}
+    config = known.get("components", {}).get(component, {})
+    names = [component, *(config.get("renamed_from") or [])]
+    if any(os.path.lexists(home / STATE / f"{name}.installed") for name in names):
         return True
     try:
         record = json.loads((home / INSTALL_RECORD).read_text())
     except (OSError, ValueError):
         return False
-    return isinstance(record, dict) and component in (record.get("components") or [])
+    return isinstance(record, dict) and component in recorded_components(known, record)
 
 
 def enabled_optional(repo: Path, home: Path, components: Iterable[str] = ()) -> set[str]:
     """The optional skills whose component this run selects or this home has installed."""
     run = set(components)
+    known = manifest(repo)
     return {name for name, (component, _) in load(repo).optional.items()
-            if component in run or component_installed(home, component)}
+            if component in run or component_installed(home, component, known)}
 
 
 def selected(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[tuple[str, tuple[str, ...]]]:
@@ -122,11 +142,19 @@ def unselected_copies(repo: Path, home: Path, harness: str,
         if name in enabled or (not target.exists() and not target.is_symlink()):
             continue
         source = repo / "skills" / name
-        (exact if _exact_copy(home, target, source, files) else modified).append(target)
+        (exact if exact_copy(home, target, source, files) else modified).append(target)
     return exact, modified
 
 
-def _exact_copy(home: Path, target: Path, source: Path, files: tuple[str, ...]) -> bool:
+def tree_files(source: Path) -> tuple[str, ...]:
+    """Every file under a skill's source directory (relative, sorted), without Python caches: what Codex, which
+    mirrors whole skill directories, installs from it."""
+    return tuple(sorted(path.relative_to(source).as_posix() for path in source.rglob("*")
+                        if (path.is_symlink() or not path.is_dir())
+                        and "__pycache__" not in path.relative_to(source).parts and path.suffix != ".pyc"))
+
+
+def exact_copy(home: Path, target: Path, source: Path, files: tuple[str, ...]) -> bool:
     linked = any(parent.is_symlink() for parent in target.parents if parent.is_relative_to(home) and parent != home)
     if linked or target.is_symlink() or not target.is_dir():
         return False

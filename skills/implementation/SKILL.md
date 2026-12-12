@@ -21,7 +21,7 @@ Write code that lands in the repository as is, following existing patterns.
    part and ask the precise question.
 
 Pair with a domain skill when relevant (modern-python, database-workflow,
-frontend-design, browser-debug); skills do not load each other automatically.
+frontend-design); skills do not load each other automatically.
 
 ## Focused checks
 
@@ -31,21 +31,8 @@ and not run. Add the project's own: Python's uv workflow (`uv run --locked ...`
 when uv.lock exists, no implicit dependency updates), the consumer's validation
 of a config, build and tests. A repeated structural edit: list the sites with `ast-grep run -p '<pattern>' -l <lang>
 --files-with-matches`, preview with `-r '<fix>'`, apply with `-U`, then review
-the diff. Optional Semgrep only with local rules, explicit scope and `--json
---metrics off --disable-version-check`; never `--config auto`, uploads or
-autonomous tool installation. Do not install extra scanners, dependencies or
-paid services just to polish a patch.
-
-## API probes
-
-When a successful API call (curl, a script) is worth repeating, save or update it
-as a Posting request file in the project's collection
-(`api/<area>/<operation>.posting.yaml` unless the project keeps one elsewhere): same
-method, path, headers and body, with secrets and environment-specific values as
-`${VARIABLE}`. Add new variable names to `api/.env.example` with no secret values
-and tell the user which to set in the ignored `api/.env`. Never write a
-secret value into a collection, `.env.example`, `.env`, a commit or a PR; check
-`git check-ignore -q api/.env` first and add the ignore rule when it fails.
+the diff. Do not install extra scanners, dependencies or paid services just to
+polish a patch.
 
 ## Output
 

@@ -88,6 +88,7 @@ _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
 from mux_shared import normalize_remote  # noqa: E402
 from bootstrap_sync import is_excluded, is_transient_python_cache  # noqa: E402  the installer's own dir filters
 import bootstrap_backups  # noqa: E402
+from bootstrap_manifest import recorded_components  # noqa: E402  which components a record shows
 import claude_config  # noqa: E402  the managed settings projection and its comparison, shipped to the probe
 import loomatic_paths  # noqa: E402  the install record's path
 import render_contracts  # noqa: E402  the root contracts render with a machine's profile
@@ -555,10 +556,11 @@ class Reference:
 
     def components_for(self, host: Host, record: dict[str, Any]) -> set[str]:
         """The components a machine is expected to have: the reference's defaults for its platform, and the
-        opt-in ones only when its install record lists them."""
+        opt-in ones only when its install record shows them (bootstrap_manifest.recorded_components: named, by a
+        former name too, or adopted from the dependencies it lists)."""
         defaults = self.manifest.get("defaults", {}).get("components", {})
         chosen = set(defaults.get(host.platform or "", defaults.get("default", [])))
-        return (chosen | set(record.get("components") or [])) & set(self.manifest.get("components", {}))
+        return (chosen | recorded_components(self.manifest, record)) & set(self.manifest.get("components", {}))
 
     def contract_digests(self, profile: str | None, path: str | None = None) -> dict[str, str]:
         """Installed root contract path -> its digest rendered from the reference's contracts/ with a machine's

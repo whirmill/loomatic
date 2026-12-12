@@ -11,6 +11,7 @@ from typing import Any
 
 from bootstrap_journal import BootstrapError
 from bootstrap_sync import atomic_write_bytes
+import skill_selection
 from loomatic_paths import RECEIPT_NAME
 from render_contracts import installed_contract
 from render_codex_config import render_codex_config
@@ -120,9 +121,23 @@ class CodexMixin:
         desired_names = {source_dir.name for source_dir in skill_sources}
         previous_names = self.load_managed_codex_skills(state_path)
 
+        optional = set(skill_selection.load(self.repo_root).optional)
+        kept: set[str] = set()
         for stale_name in sorted(previous_names - desired_names):
             stale_path = target_base / stale_name
             if not stale_path.exists() and not stale_path.is_symlink():
+                continue
+            source = self.repo_root / "skills" / stale_name
+            if stale_name in optional and source.is_dir():
+                # An optional skill whose component is not installed, as the other harnesses retire it: an exact
+                # copy of its source goes to the bootstrap backup, an edited one stays (and stays in the receipt).
+                if skill_selection.exact_copy(self.home, stale_path, source, skill_selection.tree_files(source)):
+                    self.runner.log(f"Retiring optional skill {stale_path} (its component is not installed) "
+                                    "into bootstrap backup")
+                    self.backup_path(stale_path)
+                else:
+                    self.runner.log(f"Preserving modified optional skill {stale_path}; its component is not installed")
+                    kept.add(stale_name)
                 continue
             self.runner.log(f"Removing stale managed Codex skill {stale_path}")
             if self.runner.dry_run:
@@ -153,7 +168,7 @@ class CodexMixin:
             self.ensure_directory(target_dir)
             self.sync_directory(source_dir, target_dir, delete=True, exclude=[])
 
-        self.write_json_file(state_path, {"managed_skill_dirs": sorted(desired_names)})
+        self.write_json_file(state_path, {"managed_skill_dirs": sorted(desired_names | kept)})
 
     def sync_codex_component(self) -> None:
         source_root = self.repo_root / "codex/.codex"

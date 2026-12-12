@@ -6,6 +6,7 @@ import re
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterable
 from pathlib import Path
 
 import antigravity_config
@@ -13,7 +14,8 @@ import claude_config
 import engram_config
 import orchestration_config
 import pi_config
-from codex_source_inventory import selected_skill_dirs
+import skill_selection
+from codex_source_inventory import CodexSourceInventory
 
 ROOT = Path(__file__).resolve().parents[1]
 # A coarse tripwire with headroom, not a per-skill squeeze: tight caps forced
@@ -41,17 +43,19 @@ SKILL_ROOTS = {
 DESCRIPTION = re.compile(r"^description:[ \t]*(.*)$", re.MULTILINE)
 
 
-def installed_skills(repo: Path, home: Path) -> dict[str, dict[Path, Path]]:
+def installed_skills(repo: Path, home: Path, optional: Iterable[str] | None = None) -> dict[str, dict[Path, Path]]:
     """Per harness, the installed SKILL.md targets with their sources, from the bootstrap's own plans.
 
-    Only default runtime selections count."""
+    optional: the enabled optional skills, the same in every harness (None: the ones the home has installed, so a
+    home with no component installed counts the default selection only)."""
+    enabled = skill_selection.enabled_optional(repo, home) if optional is None else set(optional)
     pairs: list[tuple[Path, Path]] = []
-    pairs.extend(claude_config.source_files(repo, home))
-    pairs.extend(antigravity_config.source_files(repo, home))
-    for source, target, directory in pi_config.source_roots(repo, home):
+    pairs.extend(claude_config.source_files(repo, home, enabled))
+    pairs.extend(antigravity_config.source_files(repo, home, enabled))
+    for source, target, directory in pi_config.source_roots(repo, home, enabled):
         pairs.append((source / "SKILL.md", target / "SKILL.md") if directory else (source, target))
     pairs.extend((path / "SKILL.md", home / ".codex/skills" / path.name / "SKILL.md")
-                 for path in selected_skill_dirs(repo))
+                 for path in CodexSourceInventory(repo).selected_skill_dirs(enabled))
     for module in (engram_config, orchestration_config):
         pairs.extend((repo / source, home / target) for source, target, _ in module.FILES)
     result: dict[str, dict[Path, Path]] = {}
@@ -107,6 +111,27 @@ class SkillSizeTests(unittest.TestCase):
                 if failure:
                     self.fail(failure)
 
+    def test_every_harness_installs_the_same_default_selection(self) -> None:
+        # Codex counted every optional skill once (it mirrors whole directories): only the home's enabled ones count.
+        skills = installed_skills(ROOT, Path("/nonexistent-home"))
+        shared = set(skill_selection.load(ROOT).skills)
+        for harness, targets in skills.items():
+            with self.subTest(harness=harness):
+                names = {target.parent.name for target in targets}
+                self.assertTrue(shared <= names, sorted(shared - names))
+                self.assertFalse(names & set(skill_selection.load(ROOT).optional), sorted(names))
+
+    def test_every_optional_skill_installed_still_fits_each_budget(self) -> None:
+        # The worst case: a home with every opt-in component that carries a skill.
+        optional = set(skill_selection.load(ROOT).optional)
+        skills = installed_skills(ROOT, Path("/nonexistent-home"), optional)
+        for harness, budget in DESCRIPTION_BUDGETS.items():
+            with self.subTest(harness=harness):
+                self.assertTrue(optional <= {target.parent.name for target in skills[harness]})
+                failure = budget_failure(harness, description_sizes(skills[harness]), budget)
+                if failure:
+                    self.fail(failure)
+
     def test_failure_names_the_largest_descriptions(self) -> None:
         message = budget_failure("claude", {"small": 10, "large": 90, "middle": 50}, 100)
         assert message is not None
@@ -126,11 +151,14 @@ class SkillSizeTests(unittest.TestCase):
 
 def report() -> None:
     """Print the current sums per harness: `python3 scripts/test_skill_sizes.py --report`."""
+    optional = set(skill_selection.load(ROOT).optional)
+    every = installed_skills(ROOT, Path("/nonexistent-home"), optional)
     for harness, skills in installed_skills(ROOT, Path("/nonexistent-home")).items():
         sizes = description_sizes(skills)
-        print(f"{harness}: {len(sizes)} skills, {sum(sizes.values())} B (budget {DESCRIPTION_BUDGETS[harness]} B)")
-        for name, size in sorted(sizes.items(), key=lambda item: (-item[1], item[0])):
-            print(f"  {size:5d} {name}")
+        print(f"{harness}: {len(sizes)} skills, {sum(sizes.values())} B (budget {DESCRIPTION_BUDGETS[harness]} B); "
+              f"with every optional skill {sum(description_sizes(every[harness]).values())} B")
+        for name, size in sorted(description_sizes(every[harness]).items(), key=lambda item: (-item[1], item[0])):
+            print(f"  {size:5d} {name}{' (optional)' if name in optional else ''}")
 
 
 if __name__ == "__main__":

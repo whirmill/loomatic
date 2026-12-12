@@ -203,14 +203,17 @@ must not be started in embedded mode (`--no-daemon`, `-c`, `--profile`,
 
 Codex loads only the shared `skills/` tree that Pi, Claude Code and Antigravity also install:
 the method skills (implementation, exploration, review, security-audit,
-incident-triage, frontend-design, browser-debug, database-workflow,
-git-publish-workflow, forge-pr-workflow, modern-python), the domain skill
-discord (the opt-in `discord` CLI, [runbook](discord.md)) and the user-invoked
-`$finish-pr` (implicit invocation off in its `agents/openai.yaml`).
-`skills/selection.toml`, shared by every harness, names them (discord as an
-optional skill, only where the `discord` component is installed); bootstrap
-copies each one's directory into `~/.codex/skills/` and removes the ones a later
-selection drops or no longer enables (its `.loomatic-managed.json` receipt).
+incident-triage, frontend-design, database-workflow,
+git-publish-workflow, forge-pr-workflow, modern-python), the user-invoked
+`$finish-pr` (implicit invocation off in its `agents/openai.yaml`) and the
+optional skills of opt-in components: discord (`discord`, [runbook](discord.md)),
+browser-debug (`browser-debug`), semgrep (`semgrep`) and api-probes (`posting`).
+`skills/selection.toml`, shared by every harness, names them (an optional skill
+only where its component is installed); bootstrap copies each one's directory
+into `~/.codex/skills/` and records it in its `.loomatic-managed.json` receipt.
+A skill a later selection drops is removed; an optional skill its component no
+longer enables is retired like in the other harnesses: an exact copy into the
+bootstrap backup, an edited copy kept (and still listed, so each sync reports it).
 
 The former dormant catalog (vendored and install-time fetched third-party skills,
 bundles, promotion and the clean-room and project-skill helpers) is removed.

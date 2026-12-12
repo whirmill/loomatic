@@ -33,7 +33,7 @@ INVARIANTS = (
     # work, tools, processes
     # shell first, bounded output
     "Shell first, with bounded output", "--filter Q` for uncertain names (never interactive fzf)",
-    "ast-grep for structural search and rewrites", "`shfmt -d`", "Semgrep (if installed, local rules only)",
+    "ast-grep for structural search and rewrites", "`shfmt -d`", "static analyzers with local rules only, never remote rule registries or `--config auto`",
     "Write shell-neutral commands", "Never background with `&`",
     "Skills and workflows grant nothing", "Never expose credentials", "kubeconfigs", "briefs and panes included", "no `SELECT *`", "beyond the forge paragraph unless requested",
     "explicit authorization", "connectors grant no external write",
@@ -75,10 +75,10 @@ pi = "example-provider/example-model / medium"
 antigravity = "(Example Plan\\nExample Quota), Example Model (Medium)"
 """
 BILINGUAL_SHA256 = {
-    "claude": "063cf64424fa044ac6b01e0a3bd5674a594deb64959ab491867143e9d04488ad",
-    "codex": "cc9a6fcccfb7c98545613979779d63946766e812b42e0791abea18771adfdb4e",
-    "pi": "b4c91c65b12a12551f18b41827c317df81fa2ecb027c22604eeeffe55ce77336",
-    "antigravity": "002a8418337d836dd506d4fc012d079188739702087936c4b5df4c2446cc0f0a",
+    "claude": "8058f44365f83bff45aa2e6bf736b5223011341890ac89d48df0a570517fdf91",
+    "codex": "e753334de5cc7285e3075e7d0c41cfef2670f9e28215dad0785ee17cf50451c1",
+    "pi": "b8d170e7fc7a5d3d1674c00425c29a2d9e4ad85a2f8ada94f35e0dded83ef10a",
+    "antigravity": "4094b0fcdf277c146a565e5bfc2584ef99c6b88f83a2121b6eda74b0f11fa098",
 }
 BILINGUAL_MARKERS = ("Answer the user in French", "Coordinator-lane traffic is English only",
                      "a lane's pane); translate for the user.", "quoted copy for French readers")

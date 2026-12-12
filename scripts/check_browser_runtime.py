@@ -5,7 +5,7 @@ R=pathlib.Path(__file__).resolve().parents[1];H=R/'skills/browser-debug/scripts/
 spec=importlib.util.spec_from_file_location('helper',H);m=importlib.util.module_from_spec(spec);sys.modules['helper']=m;spec.loader.exec_module(m)
 import shutil
 cli=shutil.which('playwright-cli')
-if not cli: raise SystemExit('Install the pinned Playwright CLI with bootstrap first')
+if not cli: raise SystemExit('Install the browser-debug component first: python3 scripts/bootstrap.py install --yes --components browser-debug')
 assert subprocess.check_output([cli,'--version'],text=True).strip()=='0.1.25', 'Verify adapter compatibility before upgrading the CLI'
 node_executable = shutil.which("node")
 entry = pathlib.Path(cli).resolve()
@@ -15,7 +15,7 @@ if is_managed_shim(entry.read_text(), 'browser'):
  tokens = shlex.split(entry.read_text().splitlines()[-1])
  node_executable = tokens[1]
  entry = pathlib.Path(tokens[2])
-if not node_executable: raise SystemExit('Node executable is unavailable; bootstrap the browser dependency first')
+if not node_executable: raise SystemExit('Node executable is unavailable; install the browser-debug component first')
 core=str(entry.parent/'node_modules/playwright-core/lib/coreBundle.js')
 with tempfile.TemporaryDirectory() as raw:
  root=pathlib.Path(raw);project=root/'project';project.mkdir();unsafe=root/'global';safe=root/'safe';safe.mkdir()

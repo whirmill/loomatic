@@ -91,7 +91,7 @@ migration code.
 |---|---|
 | Root-only orchestration | `mux/skills/orchestration/SKILL.md`, harness instructions, [policy](orchestration.md), [routing](orchestration-routing.md) |
 | Codex model, features, plugins | `codex/.codex/config.toml` |
-| Method skills | `skills/`, selected for every harness by `skills/selection.toml` (`scripts/skill_selection.py`; an optional skill follows its component) |
+| Method skills | `skills/`, selected for every harness by `skills/selection.toml` (`scripts/skill_selection.py`; an optional skill follows its component: `discord`, `browser-debug`, `semgrep`, `api-probes` with `posting`) |
 | Third-party licences | `THIRD_PARTY_NOTICES.md`, checked by `scripts/check_third_party.py` |
 | Pi packages | `pi/.pi/agent/settings.json`; tool rendering in `pi/.pi/agent/packages/pi-render`; Rex OSC 7501 status in `pi/.pi/agent/packages/loomatic-core/rex-status.ts` |
 | Claude settings | `claude/.claude/settings.json` |
