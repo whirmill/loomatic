@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import tomllib
 import unittest
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -186,6 +186,284 @@ class InstallBackupTests(unittest.TestCase):
             self.assertFalse(paths[1].exists())
             self.assertTrue(app.backup_dir.is_dir())
             self.assertIn(f"Removed 2 old backup run(s) from {home / BACKUP_ROOT}", output)
+
+
+def snapshot_tree(root: Path) -> dict[str, tuple[str, bytes | str | None]]:
+    """Snapshot every path under *root* without following symlinks."""
+    state: dict[str, tuple[str, bytes | str | None]] = {}
+    if not root.exists():
+        return state
+    for path in sorted(root.rglob("*"), key=lambda item: item.as_posix()):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            state[relative] = ("symlink", os.readlink(path))
+        elif path.is_dir():
+            state[relative] = ("dir", None)
+        else:
+            state[relative] = ("file", path.read_bytes())
+    return state
+
+
+def assert_logged_moved_to_backup(
+    case: unittest.TestCase, output: str, paths: Iterable[Path], backup_dir: Path
+) -> None:
+    """Assert each removed path has a log line stating it moved to the backup (not plain deletion)."""
+    lines = output.splitlines()
+    for path in paths:
+        matching = [line for line in lines if str(path) in line]
+        case.assertTrue(matching, f"no log line mentioned removed unmanaged path {path}:\n{output}")
+        case.assertTrue(
+            any("mov" in line.lower() and ("backup" in line.lower() or str(backup_dir) in line) for line in matching),
+            f"log lines for {path} did not say it moved to the backup: {matching!r}",
+        )
+        plain_remove = [
+            line
+            for line in matching
+            if "removing unmanaged path" in line.lower()
+            and "backup" not in line.lower()
+            and str(backup_dir) not in line
+        ]
+        case.assertEqual(plain_remove, [], f"plain deletion log line remained for {path}: {plain_remove!r}")
+
+
+class SyncedDirectoryRemovalBackupTests(unittest.TestCase):
+    def build_fixture(
+        self,
+        root: Path,
+        *,
+        exclude: list[str] | None = None,
+        extra_components: dict[str, Any] | None = None,
+    ) -> tuple[Path, Path, dict[str, Any], Path, Path]:
+        """Create a temporary repo and home with a fake delete=true synced directory component."""
+        repo = root / "repo"
+        home = root / "home"
+        outside = root / "outside"
+        source = repo / "editor/.config/editor"
+        target = home / ".config/editor"
+
+        (source / "lua/managed").mkdir(parents=True)
+        (source / "init.lua").write_bytes(b"-- managed init\n")
+        (source / "lua/managed/core.lua").write_bytes(b"return { managed = true }\n")
+
+        (target / "plugins").mkdir(parents=True)
+        (target / "lua/custom/nested").mkdir(parents=True)
+        (target / "local").mkdir(parents=True)
+        (target / "init.lua").write_bytes(b"-- previous init\n")
+        (target / "unmanaged.lua").write_bytes(b"-- user top-level config\n")
+        (target / "plugins/oil.lua").write_bytes(b"return { 'stevearc/oil.nvim' }\n")
+        (target / "lua/custom/opencode.lua").write_bytes(b"return { 'opencode' }\n")
+        (target / "lua/custom/nested/fff.lua").write_bytes(b"return { 'fff' }\n")
+        (target / "local/machine.lua").write_bytes(b"-- excluded machine-local config\n")
+
+        outside.mkdir(parents=True)
+        (outside / "secret.lua").write_bytes(b"-- external target, must stay untouched\n")
+        (target / "external-link.lua").symlink_to(outside / "secret.lua")
+
+        (home / ".config/other").mkdir(parents=True)
+        (home / ".config/other/untouched.txt").write_bytes(b"sibling config outside the plan\n")
+        (home / ".unrelated.txt").write_bytes(b"home root file outside the plan\n")
+
+        manifest: dict[str, Any] = {
+            "components": {
+                "editor": {
+                    "kind": "sync",
+                    "sync_roots": [
+                        {
+                            "source": "editor/.config/editor",
+                            "target": "~/.config/editor",
+                            "type": "dir",
+                            "delete": True,
+                            "exclude": list(exclude or []),
+                        }
+                    ],
+                },
+                **(extra_components or {}),
+            }
+        }
+        return repo, home, manifest, target, outside
+
+    def test_unmanaged_file_and_subdirectory_are_backed_up_with_home_relative_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            repo, home, manifest, target, outside = self.build_fixture(Path(raw), exclude=["local/***"])
+            moved_from_target: list[Path] = []
+            real_move = shutil.move
+
+            def watch_move(source: Any, destination: Any, *args: Any, **kwargs: Any) -> Any:
+                source_path = Path(source)
+                if source_path == target or target in source_path.parents:
+                    moved_from_target.append(source_path)
+                return real_move(source, destination, *args, **kwargs)
+
+            app = BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=False)
+            output = io.StringIO()
+            with patch("shutil.move", watch_move), contextlib.redirect_stdout(output):
+                app.apply_install(
+                    components=["editor"],
+                    dependencies=[],
+                    skip_dependency_install=True,
+                    deps_only=False,
+                )
+
+            # Live target matches the managed source plus excluded paths; unmanaged paths are gone.
+            self.assertEqual((target / "init.lua").read_bytes(), b"-- managed init\n")
+            self.assertEqual((target / "lua/managed/core.lua").read_bytes(), b"return { managed = true }\n")
+            self.assertEqual((target / "local/machine.lua").read_bytes(), b"-- excluded machine-local config\n")
+            for removed in (
+                target / "unmanaged.lua",
+                target / "plugins",
+                target / "lua/custom",
+                target / "external-link.lua",
+            ):
+                self.assertFalse(removed.exists() or removed.is_symlink(), f"unmanaged path survived sync: {removed}")
+
+            # Nothing outside the sync plan was modified or backed up.
+            self.assertEqual((home / ".config/other/untouched.txt").read_bytes(), b"sibling config outside the plan\n")
+            self.assertEqual((home / ".unrelated.txt").read_bytes(), b"home root file outside the plan\n")
+            self.assertEqual((outside / "secret.lua").read_bytes(), b"-- external target, must stay untouched\n")
+
+            # Every removed unmanaged path is copied into the run's backup directory with home-relative layout.
+            self.assertEqual(app.backup_dir.parent, home / BACKUP_ROOT)
+            self.assertTrue(app.backup_dir.is_dir(), f"run backup directory was not created: {app.backup_dir}")
+            backed_up = app.backup_dir / ".config/editor"
+            self.assertEqual((backed_up / "unmanaged.lua").read_bytes(), b"-- user top-level config\n")
+            self.assertEqual((backed_up / "plugins/oil.lua").read_bytes(), b"return { 'stevearc/oil.nvim' }\n")
+            self.assertEqual((backed_up / "lua/custom/opencode.lua").read_bytes(), b"return { 'opencode' }\n")
+            self.assertEqual((backed_up / "lua/custom/nested/fff.lua").read_bytes(), b"return { 'fff' }\n")
+            self.assertTrue((backed_up / "external-link.lua").is_symlink())
+            self.assertEqual(os.readlink(backed_up / "external-link.lua"), str(outside / "secret.lua"))
+
+            # Excluded and outside paths are not backed up, and no .1 collision duplicates were created.
+            self.assertFalse((backed_up / "local").exists())
+            self.assertFalse((app.backup_dir / ".config/other").exists())
+            self.assertFalse((app.backup_dir / ".unrelated.txt").exists())
+            collision_copies = [p for p in backed_up.rglob("*") if p.name.endswith(".1")]
+            self.assertEqual(collision_copies, [], f"unexpected duplicate collision backups: {collision_copies!r}")
+
+            # Live target paths were copied (not moved out before the root swap).
+            self.assertEqual(moved_from_target, [], f"sync mutated live target via shutil.move: {moved_from_target!r}")
+
+            # Log lines report moving the unmanaged paths to the backup.
+            assert_logged_moved_to_backup(
+                self,
+                output.getvalue(),
+                (target / "unmanaged.lua", target / "plugins", target / "lua/custom", target / "external-link.lua"),
+                app.backup_dir,
+            )
+
+            # A repeat sync with no remaining unmanaged paths creates no new backup directory.
+            repeat = BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=False)
+            with contextlib.redirect_stdout(io.StringIO()):
+                repeat.apply_install(
+                    components=["editor"],
+                    dependencies=[],
+                    skip_dependency_install=True,
+                    deps_only=False,
+                )
+            self.assertFalse(repeat.backup_dir.exists(), "clean repeat sync created an empty backup directory")
+
+    def test_dry_run_synced_directory_removes_and_copies_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            repo, home, manifest, target, outside = self.build_fixture(Path(raw), exclude=["local/***"])
+            before_home = snapshot_tree(home)
+            before_outside = snapshot_tree(outside)
+
+            app = BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=True)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                app.apply_install(
+                    components=["editor"],
+                    dependencies=[],
+                    skip_dependency_install=True,
+                    deps_only=False,
+                )
+
+            self.assertFalse(app.backup_dir.exists(), "dry run created a run backup directory")
+            self.assertFalse((home / BACKUP_ROOT).exists(), "dry run created the backup root")
+            self.assertEqual(snapshot_tree(home), before_home, "dry run modified the home directory")
+            self.assertEqual(snapshot_tree(outside), before_outside, "dry run modified files outside home")
+            assert_logged_moved_to_backup(
+                self,
+                output.getvalue(),
+                (target / "unmanaged.lua", target / "plugins", target / "lua/custom", target / "external-link.lua"),
+                app.backup_dir,
+            )
+
+    def test_failed_install_rollback_restores_backed_up_unmanaged_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "repo").mkdir(parents=True)
+            (root / "repo/later.conf").write_bytes(b"later=1\n")
+            repo, home, manifest, target, outside = self.build_fixture(
+                root,
+                exclude=["local/***"],
+                extra_components={
+                    "later": {
+                        "kind": "sync",
+                        "sync_roots": [{"source": "later.conf", "target": "~/.config/later.conf", "type": "file"}],
+                    }
+                },
+            )
+            app = BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=False)
+            real_sync_component = app.sync_component
+            verified_backup_before_failure = False
+
+            def fail_on_later(name: str) -> None:
+                nonlocal verified_backup_before_failure
+                if name == "later":
+                    self.assertFalse((target / "unmanaged.lua").exists())
+                    self.assertFalse((target / "plugins").exists())
+                    self.assertFalse((target / "lua/custom").exists())
+                    backed_up = app.backup_dir / ".config/editor"
+                    self.assertTrue(
+                        (backed_up / "unmanaged.lua").is_file(),
+                        f"unmanaged file was not backed up before later failure: {backed_up / 'unmanaged.lua'}",
+                    )
+                    self.assertEqual((backed_up / "unmanaged.lua").read_bytes(), b"-- user top-level config\n")
+                    self.assertTrue(
+                        (backed_up / "plugins/oil.lua").is_file(),
+                        f"unmanaged subdirectory file was not backed up before later failure: {backed_up / 'plugins/oil.lua'}",
+                    )
+                    self.assertEqual(
+                        (backed_up / "plugins/oil.lua").read_bytes(), b"return { 'stevearc/oil.nvim' }\n"
+                    )
+                    self.assertEqual(
+                        (backed_up / "lua/custom/opencode.lua").read_bytes(), b"return { 'opencode' }\n"
+                    )
+                    self.assertEqual(
+                        (backed_up / "lua/custom/nested/fff.lua").read_bytes(), b"return { 'fff' }\n"
+                    )
+                    verified_backup_before_failure = True
+                    raise OSError("injected later component failure")
+                real_sync_component(name)
+
+            app.sync_component = fail_on_later  # type: ignore[method-assign]
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                OSError, "injected later component failure"
+            ):
+                app.apply_install(
+                    components=["editor", "later"],
+                    dependencies=[],
+                    skip_dependency_install=True,
+                    deps_only=False,
+                )
+
+            self.assertTrue(verified_backup_before_failure)
+            # Rollback restored the live directory (managed and unmanaged paths alike) and removed the run's backup.
+            self.assertEqual((target / "init.lua").read_bytes(), b"-- previous init\n")
+            self.assertEqual((target / "unmanaged.lua").read_bytes(), b"-- user top-level config\n")
+            self.assertEqual((target / "plugins/oil.lua").read_bytes(), b"return { 'stevearc/oil.nvim' }\n")
+            self.assertEqual((target / "lua/custom/opencode.lua").read_bytes(), b"return { 'opencode' }\n")
+            self.assertEqual((target / "lua/custom/nested/fff.lua").read_bytes(), b"return { 'fff' }\n")
+            self.assertEqual((target / "local/machine.lua").read_bytes(), b"-- excluded machine-local config\n")
+            self.assertTrue((target / "external-link.lua").is_symlink())
+            self.assertEqual(os.readlink(target / "external-link.lua"), str(outside / "secret.lua"))
+            self.assertFalse((target / "lua/managed/core.lua").exists())
+            self.assertFalse((home / ".config/later.conf").exists())
+            self.assertEqual((home / ".config/other/untouched.txt").read_bytes(), b"sibling config outside the plan\n")
+            self.assertEqual((home / ".unrelated.txt").read_bytes(), b"home root file outside the plan\n")
+            self.assertEqual((outside / "secret.lua").read_bytes(), b"-- external target, must stay untouched\n")
+            self.assertFalse(app.backup_dir.exists(), "failed install left its run backup directory behind")
+            self.assertEqual(list(home.glob(".bootstrap-config-journal-*")), [])
 
 
 if __name__ == "__main__":
