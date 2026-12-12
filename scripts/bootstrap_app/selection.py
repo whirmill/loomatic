@@ -164,6 +164,11 @@ class SelectionMixin:
         return [name for name, config in manifest.get("components", {}).items()
                 if name not in defaults and (name in recorded or marked(name, config))]
 
+    def kept_former_defaults(self) -> list[str]:
+        """Former default components (former_default) this home already has (installed_opt_in_components): an
+        install without --components keeps syncing them, so leaving the defaults takes nothing from a home."""
+        return [name for name in self.installed_opt_in_components() if self.components[name].get("former_default")]
+
     def install_record_path(self) -> Path:
         """Where this install writes its record."""
         return self.home / INSTALL_RECORD
@@ -263,7 +268,7 @@ class SelectionMixin:
         read from manifest (default: the loaded one)."""
         manifest = self.manifest if manifest is None else manifest
         aliases = manifest.get("aliases", {}).get("dependencies", {})
-        toolbelt = [*aliases.get("agent-search", []), *aliases.get("agent-shell", [])]
+        toolbelt = [*aliases.get("agent-search", []), *aliases.get("agent-shell", []), *aliases.get("agent-checks", [])]
         implied = {
             "pi": ["pi-coding-agent", "worktrunk", *toolbelt],
             "herdr": ["herdr"],

@@ -1,18 +1,23 @@
 [defaults.components]
-darwin = ["zsh", "rex", "mux", "nvim", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git", "ssh"]
-linux = ["zsh", "rex", "mux", "nvim", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git", "ssh"]
-default = ["zsh", "mux", "nvim", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git", "ssh"]
+darwin = ["zsh", "rex", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git"]
+linux = ["zsh", "rex", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git"]
+default = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git"]
 
+# Minimal: the harnesses bring their own CLIs and toolbelt; people tools are opt-in (the toolkit and full aliases,
+# the nvim component). herdr and rex (Linux) are also default components; listed here as principle 8 states.
 [defaults.dependencies]
-darwin = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-linux = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "rex", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
-default = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+darwin = ["git", "zsh", "herdr"]
+linux = ["git", "zsh", "herdr", "rex"]
+default = ["git", "zsh", "herdr"]
 
 [aliases.dependencies]
 # The agent toolbelt every harness component (pi, claude, codex) requires: pinned,
 # version-checked CLIs, and the search tools the root contracts name.
 agent-shell = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
 agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
+# The focused checks every harness's implementation skill runs (timeout for bounded waits, yamllint for YAML);
+# kept out of agent-shell, whose members check_agent_shell_tools version-probes.
+agent-checks = ["timeout", "yamllint"]
 # The kubernetes-azure component's pinned toolchain (doctor --dependencies kubernetes-azure).
 kubernetes-azure = ["kubectl", "helm", "kubelogin", "k9s", "stern", "argocd", "azure-cli", "az-log-analytics"]
 base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr"]
@@ -21,6 +26,9 @@ lsp = ["lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bas
 # Opt-in language servers: deps install --dependencies lsp-extra (Neovim enables each only while its
 # executable is on PATH; Mason never downloads them).
 lsp-extra = ["lsp-rust", "lsp-go", "lsp-terraform", "lsp-sql", "lsp-tailwind"]
+# People tools, none needed by an agent or the contracts: overlay [selection] dependencies = ["toolkit"].
+toolkit = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
+# Everything that was a default before the minimal defaults, plus playwright-cli.
 full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh", "lazygit", "btop", "tree", "pv", "herdr", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "gitleaks", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 [components.zsh]
@@ -116,8 +124,12 @@ backup = true
 [components.nvim]
 kind = "sync"
 group = "editor"
-description = "Neovim config snapshot, plugin spec, and editor defaults under ~/.config/nvim."
-consequences = ["Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
+# Opt-in since the minimal defaults; former_default keeps it synced where a home already has it.
+installed_marker = "~/.local/state/loomatic/nvim.installed"
+former_default = true
+dependencies = ["neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "curl", "ripgrep", "fd", "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml", "stylua", "ruff", "lazygit"]
+description = "Opt-in Neovim config snapshot, plugin spec, and editor defaults under ~/.config/nvim, with the editor's toolchain."
+consequences = ["Installs Neovim, its build toolchain, ripgrep and fd, the ten default language servers (lsp alias), stylua, ruff and lazygit unless dependency installation is skipped.", "Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
 targets = ["~/.config/nvim"]
 backup_targets = []
 
@@ -1093,7 +1105,10 @@ backup = true
 [components.ssh]
 kind = "sync"
 group = "core"
-description = "SSH base config with machine-local host entries, keys, and overrides preserved."
+# Opt-in since the minimal defaults; former_default keeps it synced where a home already has it.
+installed_marker = "~/.local/state/loomatic/ssh.installed"
+former_default = true
+description = "Opt-in SSH base config with machine-local host entries, keys, and overrides preserved."
 consequences = ["Syncs only ~/.ssh/config from the repo and leaves private keys untouched.", "Preserves ~/.ssh/config.local as a machine-local include file.", "Forces no SSH agent (an agent such as 1Password's is an opt-in block in ~/.ssh/config.local) and no longer seeds or includes ~/.ssh/config.macos: an exact copy an earlier install seeded is retired by fingerprint (config/retired-paths.json); an edited one stays in place, no longer read (move what it holds into ~/.ssh/config.local)."]
 targets = ["~/.ssh/config"]
 backup_targets = ["~/.ssh/config"]

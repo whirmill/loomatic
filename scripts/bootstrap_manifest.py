@@ -230,6 +230,13 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             issues.append(f"components.{name}.adopts_dependencies must be a non-empty list of the opt-in "
                           "component's own dependencies")
     for name, component in manifest.get("components", {}).items():
+        # A former default: an install without --components keeps it where the home has it (its marker or record).
+        former_default = component.get("former_default")
+        if former_default is not None and (former_default is not True or name in defaults
+                                           or not component.get("installed_marker")):
+            issues.append(f"components.{name}.former_default must be true, on an opt-in component with an "
+                          "installed_marker")
+    for name, component in manifest.get("components", {}).items():
         # The npm --before cutoff for the lockfiles of local Pi packages (npm ci in install_pi_extensions).
         npm_before = component.get("npm_before")
         if npm_before is not None and (component.get("kind") != "sync_pi" or not re.fullmatch(
