@@ -15,7 +15,7 @@ import {dropLaneMarkers} from './lane_markers.mjs';
 assert.equal(process.argv.length,2,'No flags supported; this check never accesses a registry');
 // The check behaves the same inside a delegated lane: its coordinator phase runs as a coordinator, and no lane
 // marker (LOOMATIC_LANE*, the former DOTFILES_LANE*, the shim PATH entries, the guard's Git hook pairs) reaches the fake environment, where
-// herdr-lane would refuse lane_wait's call before the fake herdr runs.
+// lane would refuse lane_wait's call before the fake herdr runs.
 dropLaneMarkers();
 const repo=fileURLToPath(new URL('../',import.meta.url));
 const sdk=resolvePiSdk();
@@ -39,14 +39,14 @@ try {
  }
  const cwd=path.join(base,'cwd');fs.mkdirSync(cwd);
  process.env.PI_CODING_AGENT_DIR=agent;process.env.PI_OFFLINE='1';
- // lane_wait runs the installed neutral `lane`, which on Herdr execs the installed herdr-lane, against a fake herdr.
+ // lane_wait runs the installed neutral `lane`, which runs the lane engine in-process on Herdr, against a fake herdr.
  assert(fs.existsSync(path.join(home,'.local/bin/lane')),'lane_wait runs ~/.local/bin/lane when installed');
  const fakeBin=path.join(base,'bin');fs.mkdirSync(fakeBin);
  const herdrLog=path.join(base,'herdr.log');
  fs.writeFileSync(path.join(fakeBin,'herdr'),`#!/bin/sh
 echo "$*" >> "${herdrLog}"
 case "$1 $2 $4 $5" in
-  "agent prompt"*) [ -n "$FAKE_CHECKPOINT" ] && printf '{"text": "%s"}\n' "$FAKE_CHECKPOINT" >> "$HOME/.local/state/herdr-lane/$3.checkpoints"
+  "agent prompt"*) [ -n "$FAKE_CHECKPOINT" ] && printf '{"text": "%s"}\n' "$FAKE_CHECKPOINT" >> "$HOME/.local/state/lane/$3.checkpoints"
     echo '{"result":{"agent":{"agent_status":"working"}}}' ;;
   "agent wait --until working") case "$FAKE_RESUME" in
     timeout) echo '{"error":{"code":"timeout"}}' >&2; exit 1 ;;
@@ -58,7 +58,7 @@ case "$1 $2 $4 $5" in
   "tab list"*) echo '{"result":{"tabs":[{"tab_id":"w1:t2","label":"2"}]}}' ;;
 esac
 `,{mode:0o755});
- // No Herdr event bus: the installed herdr-lane never reaches this pane's real server.
+ // No Herdr event bus: the installed lane never reaches this pane's real server.
  Object.assign(process.env,{HOME:home,PATH:`${fakeBin}:${process.env.PATH}`,HERDR_ENV:'1',HERDR_SOCKET_PATH:path.join(base,'no-herdr.sock')});
  globalThis.fetch=async()=>{network++;throw new Error('No runtime network permitted')};
  const {SettingsManager,DefaultResourceLoader,createEventBus}=await import(pathToFileURL(path.join(sdk,'dist/index.js')));
@@ -218,7 +218,7 @@ esac
  await laneWait.execute('t4',{lane:'lane-c',prompt:'next',timeout_minutes:1});
  await new Promise(r=>setTimeout(r,500));
  assert.equal(woken.length,3,'a replaced wait must not wake');
- // The new wait's own hang (`lane` adds a launcher step before herdr-lane: it may come later than 500 ms).
+ // The new wait's own hang (`lane` adds a launcher step before the engine: it may come later than 500 ms).
  const alive=pid=>{try{process.kill(pid,0);return true}catch{return false}};
  const newHang=()=>{const text=fs.readFileSync(`${herdrLog}.pid`,'utf8');return text!==replacedHang&&alive(Number(text))?Number(text):0};
  for(let i=0;i<200&&!newHang();i++)await new Promise(r=>setTimeout(r,50));
@@ -243,9 +243,9 @@ esac
  await laneWait.execute('t7',{lane:'lane-k',prompt:'go',result_file:progress,timeout_minutes:1});await settle(6);
  delete process.env.FAKE_CHECKPOINT;
  assert.equal(woken.length,6);
- assert.match(woken[5],/Herdr lane lane-k: CHECKPOINT night lanes may be released \(still \w+\); re-arm: herdr-lane wait lane-k --until-file /);
+ assert.match(woken[5],/Herdr lane lane-k: CHECKPOINT night lanes may be released \(still \w+\); re-arm: lane wait lane-k --until-file /);
  // lane_wait wakes as a follow-up (its turn ended), each with a wake token for the lost-wake guard.
- assert(sent.every(({message,options})=>message.customType==='herdr-lane'&&options.deliverAs==='followUp'&&options.triggerTurn===true&&typeof message.details?.wake==='string'));
+ assert(sent.every(({message,options})=>message.customType==='lane'&&options.deliverAs==='followUp'&&options.triggerTurn===true&&typeof message.details?.wake==='string'));
  const hook=async(name,event,ctx)=>{for(const handler of waker.handlers.get(name))await handler(event,ctx)};
  const busy={isIdle:()=>false},idle={isIdle:()=>true};
  // Every wake so far reached the conversation: the guard forgets them.
@@ -300,10 +300,10 @@ case "$*" in *"block inspect"*) echo '{"block":{"block_id":"block:9","window_id"
  await hook('agent_settled',{type:'agent_settled',aborted:true},idle);
  assert.equal(woken.length,12);assert.equal(woken[11],woken[10]);assert.equal(sent[11].options.deliverAs,'followUp');
  // A result an earlier wait printed and nobody acknowledged (lane-r's): a re-arm without `prompt` is
- // not armed (herdr-lane exits 2 at once) and that refusal wakes the coordinator like any outcome.
+ // not armed (lane exits 2 at once) and that refusal wakes the coordinator like any outcome.
  await laneWait.execute('t10',{lane:'lane-r',timeout_minutes:1},undefined,undefined,idle);await settle(13);
  assert.equal(woken.length,13);
- assert.match(woken[12],/^herdr-lane wait: not armed \(not a lane result\)[\s\S]*lane-r: 'RESULT: done' told [\s\S]*read it with herdr-lane result lane-r/);
+ assert.match(woken[12],/^lane wait: not armed \(not a lane result\)[\s\S]*lane-r: 'RESULT: done' told [\s\S]*read it with lane result lane-r/);
  // lane_wait on Rex: the same tool runs the same `lane`, which follows MUX_BACKEND to the Rex backend; the lane's
  // start record names its block, whose root status record goes from working (the resume) to done (settled).
  process.env.MUX_BACKEND='rex';
@@ -318,14 +318,14 @@ case "$*" in
   *) exit 1 ;;
 esac
 `,{mode:0o755});
- fs.writeFileSync(path.join(home,'.local/state/herdr-lane/lane-x.lane'),JSON.stringify({backend:'rex',pane_id:'block:7',kind:'pi',cwd}));
+ fs.writeFileSync(path.join(home,'.local/state/lane/lane-x.lane'),JSON.stringify({backend:'rex',pane_id:'block:7',kind:'pi',cwd}));
  waitEvents.length=0;
  const rexArmed=await laneWait.execute('t11',{lane:'lane-x',timeout_minutes:1},undefined,undefined,idle);
  assert.equal(rexArmed.terminate,true,'lane_wait on Rex ends the turn too');
  await settle(14);
  assert.equal(woken.length,14);
  assert.match(woken[13],/^Rex lane lane-x settled: done\./);
- assert.equal(sent[13].message.customType,'herdr-lane');assert.equal(sent[13].options.deliverAs,'followUp');
+ assert.equal(sent[13].message.customType,'lane');assert.equal(sent[13].options.deliverAs,'followUp');
  assert.deepEqual(waitEvents,[{active:true,lane:'lane-x',label:'Waiting for lane-x'},{active:false,lane:'lane-x'}]);
  assert(fs.readFileSync(rexLog,'utf8').includes('--autostart=false block call -b block:7 program_status'));
  // job_wait on Herdr: the same tool runs the same mux-job, which follows MUX_BACKEND to its Herdr records.
