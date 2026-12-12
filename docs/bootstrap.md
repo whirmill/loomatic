@@ -275,8 +275,8 @@ or distro lnav or jless stay.
 
 ### Retired: chafa and yaml-tools
 
-`chafa` (terminal image previews) is no longer a default dependency: nothing in Loomatic uses it (Yazi
-previews images with its own previewer). `yaml-tools` is gone too: it installed yamllint and PyYAML into the
+`chafa` (terminal image previews) is no longer a default dependency: nothing in Loomatic uses it (the former Yazi
+component previewed images with its own previewer). `yaml-tools` is gone too: it installed yamllint and PyYAML into the
 user's Python with `pip install --user --break-system-packages` (or the distribution's packages on Linux);
 the default `yamllint` is now a standalone pinned uv tool, and no Loomatic script imports PyYAML. Neither is
 ever uninstalled: an unmanaged `~/.local/bin/yamllint` (the pip script's link) moves to the bootstrap backup
@@ -288,6 +288,19 @@ brew uninstall chafa
 python3 -m pip uninstall --break-system-packages yamllint PyYAML   # keep PyYAML if your scripts import yaml
 sudo apt-get remove chafa yamllint python3-yaml                    # Linux (dnf, pacman and yay likewise)
 ```
+
+### Retired: yazi
+
+The opt-in `yazi` component and its pinned `yazi` dependency (file manager) are gone. The default `nvim`
+component retires what it installed (`config/retired-paths.json`), each only when exact: the last managed
+`~/.config/yazi/yazi.toml`, the `yazi.installed` marker (under `~/.local/state/loomatic/` or
+`~/.local/state/dotfiles/`) and the pinned release directory `~/.local/share/yazi/26.9.1` when it is exactly the
+release archive's, together with the `~/.local/bin/yazi` link into it. An edited config, a changed release
+directory (with its link) and anything that is not Loomatic's stay and are logged ("Preserving modified retired
+path ..."); a Homebrew or distribution `yazi`, yazi's own state and cache, and an empty `~/.config/yazi` or
+`~/.local/share/yazi`, stay too: remove them by hand if you like. Each install writes the
+install record without the `yazi` names. An overlay `[selection]` (or `--components`/`--dependencies`) still
+naming `yazi` stops the install before anything is written, saying it was removed: drop it from the selection.
 
 ### Overlay: your machine-local files from a repository of your own
 
@@ -317,7 +330,7 @@ format = 1
 "~/.gitconfig.local" = "box2/gitconfig.local"   # wins over [files] for this target
 
 [selection]                                # every machine: opt-in items to install with the defaults
-components = ["posting", "yazi"]
+components = ["posting", "discord"]
 dependencies = ["kubernetes-azure"]        # dependency names or aliases (here the kubectl/helm/... toolchain)
 
 [machines.box2.selection]                  # only with --overlay-machine box2; added to [selection]
@@ -342,7 +355,9 @@ from a `--components` list typed by hand:
   `[machines.<label>.selection]` (the other machines' too) may hold only
   `components` and `dependencies`, lists of names; a name the manifest does not
   know stops the install before anything is written, listing the valid ones
-  (`all`, `default` and `none` are not names here). A component the manifest
+  (`all`, `default` and `none` are not names here); a name Loomatic removed
+  (such as `yazi`) stops it too, saying so and naming its "Retired" section
+  above, so drop it from the selection. A component the manifest
   renamed (`renamed_from`) is accepted by its former name and installed under
   its current one. A label matching no `[machines.<label>]` table, whether it
   holds `files`, `selection` or both, is refused as for the files.
@@ -445,8 +460,7 @@ packages run each launcher job with `mux-job`, from the default `mux` component:
 `discord` ([Discord bot CLI](discord.md)),
 `browser-debug` ([Playwright CLI](browser-tools-and-process-lifecycle.md)), `semgrep` (Semgrep with local rules),
 `posting` ([API client](posting.md)),
-`lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)),
-and `yazi` ([file manager](yazi.md)).
+and `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)).
 `install --changed-since installed` keeps an opt-in component current only where
 it is installed: the install record names it, or its installed marker exists.
 The marker is `~/.local/state/loomatic/<component>.installed`, written by the

@@ -207,7 +207,98 @@
       "tcp_to_stdio_bridge.exs": "6a499227f0a9a81b23aecbdb2482aa8aac0b1ad1d4fbaabc6d340c8ab3be7850",
       "test_installer.sh": "42829fb6eaf95730b51daa8e07fd85ca969295032e429fda519668d2f1881ff4",
       "test_installer_all.sh": "6322c396c3c6db82aaf5d3d4c900b465d9eb2b40462b8f8c88d7ff1c016b6142"
-    }
+    },
+    "~/.config/yazi/yazi.toml": "150e494172a89afeebe10379bafddbb7da2252fc931f6ed569f9504923f59070",
+    "~/.local/share/yazi/26.9.1": [
+      {
+        "yazi-aarch64-apple-darwin/LICENSE": "e66519d3d006dc76760d00d40361d24d2b97ba80ab93438885e78bc5a70bdd9c",
+        "yazi-aarch64-apple-darwin/README.md": "4f7cadb97640ff3e461fda640405a29364c7480185e3c90681493c6a77955723",
+        "yazi-aarch64-apple-darwin/completions/_ya": "29cafdba439443a4471605d67f58f0ab22e63d0b2c8d9b60f6914948b255f465",
+        "yazi-aarch64-apple-darwin/completions/_ya.ps1": "52a46a1309ade192608adaf4c40f428ffa8084a0736994efe776e691d43a5efb",
+        "yazi-aarch64-apple-darwin/completions/_yazi": "a8015928f3067cb02782891777685f8386c4777feffa2dc5d87b7faea61a6621",
+        "yazi-aarch64-apple-darwin/completions/_yazi.ps1": "e43fe379e79426f53c1a72d0b47a274b25d759f31174683b4400ac80302574c2",
+        "yazi-aarch64-apple-darwin/completions/ya.bash": "8e95e0b68bbaad929a94dd135435424838cfa6e3969d4c76a35155b056b302b3",
+        "yazi-aarch64-apple-darwin/completions/ya.elv": "ecca39d69618a903f9d167218e5baa3c03ceb283a2bbc74ccbf7fc8477c7f243",
+        "yazi-aarch64-apple-darwin/completions/ya.fish": "aebe85f21bcfb222e1b9c98a4d608cc23825dd464c71084337013796d55f1b83",
+        "yazi-aarch64-apple-darwin/completions/ya.nu": "296a27d9d383ae59e22338015d98eea3e12e45dbefd5cb972608121f29c08b66",
+        "yazi-aarch64-apple-darwin/completions/ya.ts": "a6667fcd13c403ca174bf01513d5896f2f9c46299bea577d83d5cf49805c09cc",
+        "yazi-aarch64-apple-darwin/completions/yazi.bash": "d438ceaf6e4a0611c296af0981777941c60d7fc7e04667f0daa08fb2c3d5d154",
+        "yazi-aarch64-apple-darwin/completions/yazi.elv": "a7cc9c7df6004243a53acf3c4268d8c192ae556095deff9630d7eeed438d3367",
+        "yazi-aarch64-apple-darwin/completions/yazi.fish": "a38d422f1deec26d40fa6eb67d62f2caa79bccbf4d9841769bdbbafcbf81721c",
+        "yazi-aarch64-apple-darwin/completions/yazi.nu": "5c6edf928cc1024f3e64446f4d667031967a18f2c2cf3567ee08e853ce566cef",
+        "yazi-aarch64-apple-darwin/completions/yazi.ts": "a4c5aa31d59f1587108559876ed515d1ce526965899bea08965d687e30e4c4e6",
+        "yazi-aarch64-apple-darwin/ya": "83db0d14c96644b222ce0bcb09e941e40de82fab007f720d724e9ead80e61a0f",
+        "yazi-aarch64-apple-darwin/yazi": "696f5339bbd3cd07ab1e8c773200860f65ec7a5b52272ede6c122efddb9e23ff"
+      },
+      {
+        "yazi-x86_64-apple-darwin/LICENSE": "e66519d3d006dc76760d00d40361d24d2b97ba80ab93438885e78bc5a70bdd9c",
+        "yazi-x86_64-apple-darwin/README.md": "4f7cadb97640ff3e461fda640405a29364c7480185e3c90681493c6a77955723",
+        "yazi-x86_64-apple-darwin/completions/_ya": "29cafdba439443a4471605d67f58f0ab22e63d0b2c8d9b60f6914948b255f465",
+        "yazi-x86_64-apple-darwin/completions/_ya.ps1": "52a46a1309ade192608adaf4c40f428ffa8084a0736994efe776e691d43a5efb",
+        "yazi-x86_64-apple-darwin/completions/_yazi": "a8015928f3067cb02782891777685f8386c4777feffa2dc5d87b7faea61a6621",
+        "yazi-x86_64-apple-darwin/completions/_yazi.ps1": "e43fe379e79426f53c1a72d0b47a274b25d759f31174683b4400ac80302574c2",
+        "yazi-x86_64-apple-darwin/completions/ya.bash": "8e95e0b68bbaad929a94dd135435424838cfa6e3969d4c76a35155b056b302b3",
+        "yazi-x86_64-apple-darwin/completions/ya.elv": "ecca39d69618a903f9d167218e5baa3c03ceb283a2bbc74ccbf7fc8477c7f243",
+        "yazi-x86_64-apple-darwin/completions/ya.fish": "aebe85f21bcfb222e1b9c98a4d608cc23825dd464c71084337013796d55f1b83",
+        "yazi-x86_64-apple-darwin/completions/ya.nu": "296a27d9d383ae59e22338015d98eea3e12e45dbefd5cb972608121f29c08b66",
+        "yazi-x86_64-apple-darwin/completions/ya.ts": "a6667fcd13c403ca174bf01513d5896f2f9c46299bea577d83d5cf49805c09cc",
+        "yazi-x86_64-apple-darwin/completions/yazi.bash": "d438ceaf6e4a0611c296af0981777941c60d7fc7e04667f0daa08fb2c3d5d154",
+        "yazi-x86_64-apple-darwin/completions/yazi.elv": "a7cc9c7df6004243a53acf3c4268d8c192ae556095deff9630d7eeed438d3367",
+        "yazi-x86_64-apple-darwin/completions/yazi.fish": "a38d422f1deec26d40fa6eb67d62f2caa79bccbf4d9841769bdbbafcbf81721c",
+        "yazi-x86_64-apple-darwin/completions/yazi.nu": "5c6edf928cc1024f3e64446f4d667031967a18f2c2cf3567ee08e853ce566cef",
+        "yazi-x86_64-apple-darwin/completions/yazi.ts": "a4c5aa31d59f1587108559876ed515d1ce526965899bea08965d687e30e4c4e6",
+        "yazi-x86_64-apple-darwin/ya": "334a3a9e74d42e927f9d9b3ccbf706d872ef1b56f7516610a4053d1efc88cb05",
+        "yazi-x86_64-apple-darwin/yazi": "818985235b9ff3c7e9d06e7d746ee52251f87dc486c950a8d1b090464b6c2c68"
+      },
+      {
+        "yazi-x86_64-unknown-linux-gnu/LICENSE": "e66519d3d006dc76760d00d40361d24d2b97ba80ab93438885e78bc5a70bdd9c",
+        "yazi-x86_64-unknown-linux-gnu/README.md": "4f7cadb97640ff3e461fda640405a29364c7480185e3c90681493c6a77955723",
+        "yazi-x86_64-unknown-linux-gnu/completions/_ya": "29cafdba439443a4471605d67f58f0ab22e63d0b2c8d9b60f6914948b255f465",
+        "yazi-x86_64-unknown-linux-gnu/completions/_ya.ps1": "52a46a1309ade192608adaf4c40f428ffa8084a0736994efe776e691d43a5efb",
+        "yazi-x86_64-unknown-linux-gnu/completions/_yazi": "a8015928f3067cb02782891777685f8386c4777feffa2dc5d87b7faea61a6621",
+        "yazi-x86_64-unknown-linux-gnu/completions/_yazi.ps1": "e43fe379e79426f53c1a72d0b47a274b25d759f31174683b4400ac80302574c2",
+        "yazi-x86_64-unknown-linux-gnu/completions/ya.bash": "8e95e0b68bbaad929a94dd135435424838cfa6e3969d4c76a35155b056b302b3",
+        "yazi-x86_64-unknown-linux-gnu/completions/ya.elv": "ecca39d69618a903f9d167218e5baa3c03ceb283a2bbc74ccbf7fc8477c7f243",
+        "yazi-x86_64-unknown-linux-gnu/completions/ya.fish": "aebe85f21bcfb222e1b9c98a4d608cc23825dd464c71084337013796d55f1b83",
+        "yazi-x86_64-unknown-linux-gnu/completions/ya.nu": "296a27d9d383ae59e22338015d98eea3e12e45dbefd5cb972608121f29c08b66",
+        "yazi-x86_64-unknown-linux-gnu/completions/ya.ts": "a6667fcd13c403ca174bf01513d5896f2f9c46299bea577d83d5cf49805c09cc",
+        "yazi-x86_64-unknown-linux-gnu/completions/yazi.bash": "d438ceaf6e4a0611c296af0981777941c60d7fc7e04667f0daa08fb2c3d5d154",
+        "yazi-x86_64-unknown-linux-gnu/completions/yazi.elv": "a7cc9c7df6004243a53acf3c4268d8c192ae556095deff9630d7eeed438d3367",
+        "yazi-x86_64-unknown-linux-gnu/completions/yazi.fish": "a38d422f1deec26d40fa6eb67d62f2caa79bccbf4d9841769bdbbafcbf81721c",
+        "yazi-x86_64-unknown-linux-gnu/completions/yazi.nu": "5c6edf928cc1024f3e64446f4d667031967a18f2c2cf3567ee08e853ce566cef",
+        "yazi-x86_64-unknown-linux-gnu/completions/yazi.ts": "a4c5aa31d59f1587108559876ed515d1ce526965899bea08965d687e30e4c4e6",
+        "yazi-x86_64-unknown-linux-gnu/ya": "18b9c1660b576c37a83dc30ab34086ad7a97bb44fede20f4e66f7ab82dc3d4b0",
+        "yazi-x86_64-unknown-linux-gnu/yazi": "a225a6a5af77574652a4bbc750369da7871f1bede6f0cd3a80ba6d704b9dea27"
+      },
+      {
+        "yazi-aarch64-unknown-linux-gnu/LICENSE": "e66519d3d006dc76760d00d40361d24d2b97ba80ab93438885e78bc5a70bdd9c",
+        "yazi-aarch64-unknown-linux-gnu/README.md": "4f7cadb97640ff3e461fda640405a29364c7480185e3c90681493c6a77955723",
+        "yazi-aarch64-unknown-linux-gnu/completions/_ya": "29cafdba439443a4471605d67f58f0ab22e63d0b2c8d9b60f6914948b255f465",
+        "yazi-aarch64-unknown-linux-gnu/completions/_ya.ps1": "52a46a1309ade192608adaf4c40f428ffa8084a0736994efe776e691d43a5efb",
+        "yazi-aarch64-unknown-linux-gnu/completions/_yazi": "a8015928f3067cb02782891777685f8386c4777feffa2dc5d87b7faea61a6621",
+        "yazi-aarch64-unknown-linux-gnu/completions/_yazi.ps1": "e43fe379e79426f53c1a72d0b47a274b25d759f31174683b4400ac80302574c2",
+        "yazi-aarch64-unknown-linux-gnu/completions/ya.bash": "8e95e0b68bbaad929a94dd135435424838cfa6e3969d4c76a35155b056b302b3",
+        "yazi-aarch64-unknown-linux-gnu/completions/ya.elv": "ecca39d69618a903f9d167218e5baa3c03ceb283a2bbc74ccbf7fc8477c7f243",
+        "yazi-aarch64-unknown-linux-gnu/completions/ya.fish": "aebe85f21bcfb222e1b9c98a4d608cc23825dd464c71084337013796d55f1b83",
+        "yazi-aarch64-unknown-linux-gnu/completions/ya.nu": "296a27d9d383ae59e22338015d98eea3e12e45dbefd5cb972608121f29c08b66",
+        "yazi-aarch64-unknown-linux-gnu/completions/ya.ts": "a6667fcd13c403ca174bf01513d5896f2f9c46299bea577d83d5cf49805c09cc",
+        "yazi-aarch64-unknown-linux-gnu/completions/yazi.bash": "d438ceaf6e4a0611c296af0981777941c60d7fc7e04667f0daa08fb2c3d5d154",
+        "yazi-aarch64-unknown-linux-gnu/completions/yazi.elv": "a7cc9c7df6004243a53acf3c4268d8c192ae556095deff9630d7eeed438d3367",
+        "yazi-aarch64-unknown-linux-gnu/completions/yazi.fish": "a38d422f1deec26d40fa6eb67d62f2caa79bccbf4d9841769bdbbafcbf81721c",
+        "yazi-aarch64-unknown-linux-gnu/completions/yazi.nu": "5c6edf928cc1024f3e64446f4d667031967a18f2c2cf3567ee08e853ce566cef",
+        "yazi-aarch64-unknown-linux-gnu/completions/yazi.ts": "a4c5aa31d59f1587108559876ed515d1ce526965899bea08965d687e30e4c4e6",
+        "yazi-aarch64-unknown-linux-gnu/ya": "8c11b3ba6386ef0477c3c20ac1238e28e3c1db7a4aa36afaca2701982a69a6f8",
+        "yazi-aarch64-unknown-linux-gnu/yazi": "7bd123a028ac364c890c024d183c4cc6d81b4ead2a76876072ac14e9bda9099c"
+      }
+    ],
+    "~/.local/state/dotfiles/yazi.installed": [
+      "213b417d1e49bc868904d3bd7eeea40e994a8051503b26c63533ecb0d1f6bdac",
+      "1d07a1cb506748f0cb0eb1bd854d59e153ddecc324da8f45d88ec0225213d666"
+    ],
+    "~/.local/state/loomatic/yazi.installed": [
+      "213b417d1e49bc868904d3bd7eeea40e994a8051503b26c63533ecb0d1f6bdac",
+      "1d07a1cb506748f0cb0eb1bd854d59e153ddecc324da8f45d88ec0225213d666"
+    ]
   },
   "vast-llm": {
     "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"

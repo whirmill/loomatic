@@ -666,6 +666,55 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure(f"Preserving modified retired path {home / '.config/gh-dash/config.yml'}" in output.getvalue(),
                    "the kept gh-dash config was not reported")
 
+    def test_retired_yazi_files_leave_with_the_nvim_sync(self) -> None:
+        # The removed yazi component (its config was nvim's opener): the nvim sync retires its exact config, markers
+        # and pinned release directory (one tree per platform archive, with its ~/.local/bin/yazi link); an edited
+        # config or release directory stays, with its link, and is reported.
+        repo = Path(__file__).resolve().parents[1]
+        ensure(not (repo / "yazi").exists(), "the yazi sources are still shipped")
+        entries = retired_paths.load(repo)["nvim"]
+        trees = entries["~/.local/share/yazi/26.9.1"]
+        ensure({next(iter(tree)).split("/")[0] for tree in trees} == {
+            f"yazi-{triple}" for triple in ("aarch64-apple-darwin", "x86_64-apple-darwin",
+                                            "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")},
+            "yazi release trees")
+        ensure(all(f"{next(iter(tree)).split('/')[0]}/yazi" in tree for tree in trees), "a tree lacks its yazi binary")
+        config = (b"# Yazi's built-in open rules use this opener for text files and code.\n[opener]\n"
+                  b"edit = [{ run = 'nvim \"$@\"', desc = \"nvim\", block = true }]\n")
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            exact = {
+                ".config/yazi/yazi.toml": config,
+                ".local/state/dotfiles/yazi.installed": b"yazi installed by dotfiles bootstrap\n",
+                ".local/state/loomatic/yazi.installed": b"yazi installed by loomatic bootstrap\n",
+            }
+            binary = home / ".local/share/yazi/26.9.1/yazi-aarch64-apple-darwin/yazi"
+            for relative, content in exact.items():
+                (home / relative).parent.mkdir(parents=True, exist_ok=True)
+                (home / relative).write_bytes(content)
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"not the release binary\n")
+            link = home / ".local/bin/yazi"
+            link.parent.mkdir(parents=True)
+            link.symlink_to(binary)
+            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                app.retire_fingerprinted_paths("nvim")
+            for relative, content in exact.items():
+                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
+                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
+            ensure(binary.read_bytes() == b"not the release binary\n" and link.is_symlink(),
+                   "a yazi release directory that is not the release archive's left, or lost its link")
+            ensure(f"Preserving modified retired path {home / '.local/share/yazi/26.9.1'}" in output.getvalue(),
+                   "the kept yazi directory was not reported")
+            # An edited config stays.
+            edited = config + b"[mgr]\nshow_hidden = true\n"
+            (home / ".config/yazi/yazi.toml").write_bytes(edited)
+            with contextlib.redirect_stdout(io.StringIO()):
+                app.retire_fingerprinted_paths("nvim")
+            ensure((home / ".config/yazi/yazi.toml").read_bytes() == edited, "an edited yazi.toml was retired")
+
     def test_retired_lnav_and_jless_leave_with_the_mux_sync(self) -> None:
         # The removed lnav-jless component synced no files: the mux sync retires its marker and the two pinned
         # release directories (one tree per platform archive, each with its ~/.local/bin link, as above).

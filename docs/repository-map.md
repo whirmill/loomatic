@@ -34,7 +34,6 @@ rendered or left machine-local.
 | `discord/` | optional `discord` CLI (`discord/bin/discord`) driving a configured Discord bot; the shared `discord` skill lives in `skills/` |
 | `posting/` | optional `posting` API client's managed config (`posting/.config/posting/config.yaml`), see [posting](posting.md) |
 | `harlequin/` | optional `harlequin` SQL TUI's managed config (`harlequin/.config/harlequin/config.toml`, synced to Harlequin's user config path per platform; the `lazydocker` component syncs no files), see [lazydocker-harlequin](lazydocker-harlequin.md) |
-| `yazi/` | optional `yazi` file manager's managed config (`yazi/.config/yazi/yazi.toml`), see [yazi](yazi.md) |
 | `llm-catalog/` | model catalog shared by colab-llm, vast-llm and azure-llm: pinned checkpoints and Pi metadata, defined once |
 | `docs/` | runbooks and focused notes (index in the README; `bootstrap.md` is the bootstrap reference) |
 | `.agents/forge.toml` | this repository's forge settings for `forge-task` (owning remote, required checks, the `[post_merge]` command) |
