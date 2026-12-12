@@ -323,6 +323,69 @@ class BootstrapAtomicityTests(unittest.TestCase):
                 ensure(child.returncode == 128 + signum, f"{name}: exit {child.returncode}, stderr {errors!r}")
                 ensure(home_state(home) == before, f"{name}: the home was not restored")
 
+    def test_orphaned_journal_from_killed_install_is_detected_by_later_run(self) -> None:
+        # Regression (fable-b #11): a SIGKILLed install leaves a half-synced home and an orphaned
+        # .bootstrap-config-journal-* directory. A later install must not silently ignore it: it must
+        # either refuse with BootstrapError naming the journal or finish restoring it and remove it.
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            repo, home, marker = root / "repo", root / "home", root / "paused"
+            (repo / "second").mkdir(parents=True)
+            (repo / "first").write_text("new", encoding="utf-8")
+            (repo / "second/a").write_text("new", encoding="utf-8")
+            (repo / "third").write_text("third-new", encoding="utf-8")
+            (home / ".second").mkdir(parents=True)
+            (home / ".first").write_text("old", encoding="utf-8")
+            (home / ".second/a").write_text("old", encoding="utf-8")
+            (home / ".second/local").write_text("local", encoding="utf-8")
+            child = subprocess.Popen(
+                [sys.executable, "-c", CHILD, str(SCRIPTS), str(repo), str(home), str(marker)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                deadline = time.monotonic() + 30
+                while not marker.exists():
+                    if child.poll() is not None:
+                        raise AssertionError(f"child exited before the pause: {child.communicate()[1]}")
+                    ensure(time.monotonic() < deadline, "child never reached the directory sync")
+                    time.sleep(0.05)
+                ensure((home / ".first").read_text(encoding="utf-8") == "new", "the first component was not synced yet")
+                orphans = list(home.glob(".bootstrap-config-journal-*"))
+                ensure(len(orphans) == 1, f"expected one active journal mid-sync, got {orphans!r}")
+                child.kill()
+                child.wait(timeout=10)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+
+            orphan = orphans[0]
+            ensure(orphan.is_dir(), "SIGKILLed install did not leave an orphaned journal")
+            manifest = {"components": {
+                "third": {"kind": "sync", "sync_roots": [{"source": "third", "target": "~/.third", "type": "file"}]},
+            }}
+            output = io.StringIO()
+            refused: BootstrapError | None = None
+            try:
+                with contextlib.redirect_stdout(output):
+                    BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=False).apply_install(
+                        components=["third"], dependencies=[], skip_dependency_install=True, deps_only=False)
+            except BootstrapError as error:
+                refused = error
+
+            if refused is not None:
+                ensure("journal" in str(refused).lower(), f"refusal did not mention the orphaned journal: {refused}")
+                ensure(not (home / ".third").exists(), "refused install still wrote target files")
+            else:
+                ensure(
+                    not orphan.exists() and not list(home.glob(".bootstrap-config-journal-*")),
+                    f"later install silently succeeded and left orphaned journal behind: {list(home.glob('.bootstrap-config-journal-*'))!r}",
+                )
+                ensure(
+                    (home / ".first").read_text(encoding="utf-8") == "old",
+                    "later install removed the orphaned journal without restoring the half-synced home",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
