@@ -5,7 +5,8 @@ The settings merge also owns hook groups: PreToolUse on Bash running the lane
 authority guard (lane_guard_command), which refuses unauthorized lane commands, and the
 root notifier's groups (notify_hooks: PreToolUse on AskUserQuestion, Notification on
 permission prompts), which forward a root session's question to ntfy when `mux notify on`
-(docs/notify.md) and do nothing in a lane. Sync also drops the settings keys and permission
+(docs/notify.md) and do nothing in a lane, and the warn-only foreground advice
+(foreground_advice_hooks: PreToolUse on Bash, mux/lib/foreground_advice.py). Sync also drops the settings keys and permission
 rules the baseline no longer manages (claude/retired-settings.toml), each only while it holds
 a formerly managed value.
 managed_projection and settings_drift state the same rules as names and states, for the
@@ -23,7 +24,8 @@ from typing import Any
 from render_contracts import INSTALLED, installed_contract
 import skill_selection
 from harness_config import (RetiredKeys, Write, drop_legacy_hooks, drop_retired_entries, drop_retired_keys, json_write,
-                            lane_guard_hooks, legacy_hooks, load_retired, merge_hooks, notify_hooks, pending,
+                            foreground_advice_hooks, lane_guard_hooks, legacy_hooks, load_retired, merge_hooks,
+                            notify_hooks, pending,
                             read_settings, safe_target)
 
 
@@ -287,6 +289,7 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
     # (harness_config.earlier_forms): replaced, never doubled.
     merged["hooks"] = merge_hooks(drop_legacy_hooks(merged.get("hooks"), home, guard), guard, "Claude")
     merged["hooks"] = merge_hooks(drop_legacy_hooks(merged["hooks"], home, notify), notify, "Claude")
+    merged["hooks"] = merge_hooks(merged["hooks"], foreground_advice_hooks(home), "Claude")
     desired = []
     for source, target in pairs:
         if source.is_symlink() or not source.is_file():

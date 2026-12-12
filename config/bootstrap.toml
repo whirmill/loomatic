@@ -319,6 +319,12 @@ type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
+source = "mux/lib/foreground_advice.py"
+target = "~/.local/lib/mux/foreground_advice.py"
+type = "file"
+backup = true
+
+[[components.mux.sync_roots]]
 source = "mux/lib/mux_layout_presets.py"
 target = "~/.local/lib/mux/mux_layout_presets.py"
 type = "file"
