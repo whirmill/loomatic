@@ -4,5 +4,6 @@
   "enableTelemetry": false,
   "showTips": false,
   "showFeedbackSurvey": false,
-  "queuedMessages": "send-immediately"
+  "queuedMessages": "send-immediately",
+  "altScreenMode": "always"
 }
