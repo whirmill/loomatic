@@ -65,8 +65,8 @@ Pending, skipped or failed CI is never passing; report a failed Linux job too. F
 
 Scoped Conventional Commits (`chore(codex): ...`), one specific line. PRs name the component, list validation
 commands, mention `$HOME` sync implications and add screenshots only for visual changes. `origin`
-(whirmill/loomatic) owns issues, PRs and the Project and is the only push remote. After a merge, `forge-task finish`
-runs the `[post_merge]` command of `.agents/forge.toml` here and on every saved Rex host and Herdr machine.
+(whirmill/loomatic) owns issues, PRs and the Project and is the only push remote. After a merge, `forge_task.py finish`
+(forge-pr-workflow skill) runs the `[post_merge]` command of `.agents/forge.toml` here and on every saved Rex host and Herdr machine.
 
 ## Security
 

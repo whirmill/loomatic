@@ -11,4 +11,4 @@ release, tags, mirror pushes the repository does not define, human review
 requests, approvals, resolving comments, settings or access changes, purchases,
 production data writes and force, reset or branch deletion need separate
 authority. Close issues only after verified merge. Issue/PR/Project status
-steps: `forge-task` (forge-pr-workflow).
+steps: `forge_task.py` (forge-pr-workflow skill).
