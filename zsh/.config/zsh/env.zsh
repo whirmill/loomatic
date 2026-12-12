@@ -58,9 +58,12 @@ find_up_file() {
 # project takes its Node off PATH again (TTY shells: back to nvm's default).
 # Versions and aliases resolve in zsh (zsh_nvm_resolve_bin), so neither
 # startup nor `cd` runs nvm.sh's `nvm use`; a spec this cannot resolve asks
-# `nvm version`. No auto-install: a version nvm does not have leaves PATH
-# unchanged. With NVM_AUTO_USE=true in the environment zsh-nvm handles .nvmrc
-# in TTY shells instead (it also offers `nvm install`).
+# `nvm version`. A .nvmrc version nvm does not have is installed (`nvm install`,
+# nvm.sh sourced on demand) in the user's interactive TTY shells only, never in
+# an agent's or a lane's shell, nor for engines.node; LOOMATIC_NVM_AUTO_INSTALL=0
+# turns that off. Anywhere else, or when the install fails (once per spec and
+# shell), PATH stays unchanged. With NVM_AUTO_USE=true in the environment
+# zsh-nvm handles .nvmrc in TTY shells instead (it also offers `nvm install`).
 
 # Sets REPLY to the first line of file $1 that is not empty once `#` comments,
 # CRs and surrounding whitespace are gone, as nvm reads alias files and .nvmrc.
@@ -209,27 +212,86 @@ zsh_project_node_spec() {
   print -r -- "$file:$requested"
 }
 
+# Sets REPLY to the bin directory of the installed nvm Node for spec $1: in zsh
+# first, else (sourcing nvm.sh without `nvm use` if needed) by `nvm version`.
+# Returns 2 for `system`, 1 when nvm has no such Node (or nvm.sh cannot load).
+zsh_nvm_find_bin() {
+  emulate -L zsh
+  local resolved nvm_dir="${${NVM_DIR:-$HOME/.nvm}%/}"
+  zsh_nvm_resolve_bin "$1" && return 0
+  (( $? == 2 )) && return 2
+  if ! typeset -f nvm >/dev/null 2>&1; then
+    source "${NVM_DIR}/nvm.sh" --no-use >/dev/null 2>&1 || return 1
+  fi
+  REPLY=
+  resolved="$(nvm version "$1" 2>/dev/null)" || return 1
+  [[ "$resolved" == v* && -x "${nvm_dir}/versions/node/${resolved}/bin/node" ]] || return 1
+  REPLY="${nvm_dir}/versions/node/${resolved}/bin"
+}
+
+# Whether this shell may `nvm install` a missing .nvmrc version: the user's
+# interactive TTY shells (ZSH_HAS_TTY, from .zshrc) only, never an agent's
+# (CLAUDECODE, CODEX_THREAD_ID, ANTIGRAVITY_*) or a lane's (LOOMATIC_LANE,
+# LOOMATIC_LANE_SHIMS); LOOMATIC_NVM_AUTO_INSTALL=0 turns it off.
+zsh_nvm_auto_install_allowed() {
+  emulate -L zsh
+  local name
+  (( ${ZSH_HAS_TTY:-0} )) && [[ -o interactive && "${LOOMATIC_NVM_AUTO_INSTALL:-1}" != 0 ]] || return 1
+  [[ -z "${LOOMATIC_LANE:-}${LOOMATIC_LANE_SHIMS:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}" ]] || return 1
+  for name in ${(k)parameters[(I)ANTIGRAVITY_*]}; do
+    [[ -n "${(P)name}" ]] && return 1
+  done
+  return 0
+}
+
+# Installs nvm spec $1 with `nvm install` (its messages shown), at most once per
+# spec in this shell: a failed (or offline) install is not retried on the next
+# prompt or `cd`. Whatever `nvm install` changes in PATH, NVM_BIN, NVM_INC or
+# MANPATH is put back; the caller selects the new Node itself.
+zsh_nvm_auto_install() {
+  emulate -L zsh
+  typeset -ga _zsh_nvm_install_tried
+  (( ${_zsh_nvm_install_tried[(Ie)$1]} )) && return 1
+  _zsh_nvm_install_tried+=("$1")
+  if ! typeset -f nvm >/dev/null 2>&1; then
+    source "${NVM_DIR}/nvm.sh" --no-use >/dev/null 2>&1 || return 1
+  fi
+  local saved_path="$PATH" name value
+  local -i rc
+  local -a saved
+  for name in NVM_BIN NVM_INC MANPATH; do
+    (( ${+parameters[$name]} )) && saved+=("$name" "${(P)name}")
+  done
+  nvm install "$1"
+  rc=$?
+  export PATH="$saved_path"
+  unset NVM_BIN NVM_INC MANPATH
+  for name value in "${saved[@]}"; do
+    export "$name=$value"
+  done
+  rehash
+  return rc
+}
+
 # Puts the nvm Node for $1 ("<file>:<spec>") first on PATH, replacing any other
 # nvm Node there, as `nvm use` would. Resolves in zsh first; only a spec that
-# fails there sources nvm.sh for `nvm version`. Remembers the choice in the
+# fails there sources nvm.sh for `nvm version`; a .nvmrc version nvm lacks is
+# installed where zsh_nvm_auto_install_allowed. Remembers the choice in the
 # environment so child shells of the same project skip resolving it again.
 zsh_project_node_select() {
   emulate -L zsh
-  local key="$1" requested="${1##*:}" resolved bin nvm_dir="${${NVM_DIR:-$HOME/.nvm}%/}"
+  local key="$1" requested="${1##*:}" bin
   if [[ "${ZSH_PROJECT_NODE_KEY:-}" == "$key" && -n "${ZSH_PROJECT_NODE_BIN:-}" \
         && "${commands[node]:-}" == "$ZSH_PROJECT_NODE_BIN/node" ]]; then
     return 0
   fi
-  if zsh_nvm_resolve_bin "$requested"; then
+  if zsh_nvm_find_bin "$requested"; then
     bin="$REPLY"
   else
     (( $? == 2 )) && return 0  # `system`: nothing to select
-    if ! typeset -f nvm >/dev/null 2>&1; then
-      source "${NVM_DIR}/nvm.sh" --no-use >/dev/null 2>&1 || return 0
-    fi
-    resolved="$(nvm version "$requested" 2>/dev/null)" || return 0
-    bin="${nvm_dir}/versions/node/${resolved}/bin"
-    [[ "$resolved" == v* && -x "$bin/node" ]] || return 0
+    [[ "${key%:*}" == */.nvmrc ]] && zsh_nvm_auto_install_allowed || return 0
+    zsh_nvm_auto_install "$requested" && zsh_nvm_find_bin "$requested" || return 0
+    bin="$REPLY"
   fi
   zsh_nvm_apply_bin "$bin"
   export ZSH_PROJECT_NODE_KEY="$key" ZSH_PROJECT_NODE_BIN="$bin"

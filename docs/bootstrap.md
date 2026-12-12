@@ -1047,8 +1047,15 @@ a failure); an interrupt stops them.
   the nearest `.nvmrc`, else `package.json` `engines.node` (simple forms such as
   `24.x` or `^24.1.0`), picks an installed nvm Node on start and on every `cd`;
   the project's `packageManager` (pnpm or yarn) gets its corepack shim in that
-  Node. Nothing is auto-installed, and system or Homebrew Nodes are never
-  written to. Versions and aliases resolve in zsh (`zsh_nvm_resolve_bin`:
+  Node. System or Homebrew Nodes are never written to. A `.nvmrc` version nvm
+  does not have (neither the zsh resolver nor `nvm version` finds it) is
+  installed with `nvm install` (nvm.sh sourced on demand, its messages shown)
+  and then selected, in the user's interactive TTY shells only: never in
+  non-TTY, agent (`CLAUDECODE`, `CODEX_THREAD_ID`, `ANTIGRAVITY_*`) or lane
+  (`LOOMATIC_LANE`, `LOOMATIC_LANE_SHIMS`) shells, nor for `engines.node`.
+  `LOOMATIC_NVM_AUTO_INSTALL=0` turns it off. A failed or offline install
+  leaves `PATH` unchanged and is not retried for that spec in that shell (a new
+  shell tries again). Versions and aliases resolve in zsh (`zsh_nvm_resolve_bin`:
   alias chains such as `default -> lts/* -> lts/krypton`, `lts/-N`,
   `node`/`stable`, full and partial versions, `.nvmrc` comments), so neither
   startup nor `cd` runs `nvm use`; a spec it cannot resolve falls back to
@@ -1062,8 +1069,9 @@ a failure); an interrupt stops them.
   Node on `PATH` themselves, unless an nvm Node is already active (inherited
   from the parent shell or chosen with `nvm use`); `nvm` itself works as before.
   `NVM_NO_USE=false` or `NVM_AUTO_USE=true`, exported before the shell starts
-  or from `~/.config/zsh/secrets.zsh`, restore zsh-nvm's own behaviour, including `nvm install` on a missing `.nvmrc`
-  version. `NVM_LAZY_LOAD` stays unset: it would hide `node` from `PATH` and
+  or from `~/.config/zsh/secrets.zsh`, restore zsh-nvm's own behaviour; with
+  `NVM_AUTO_USE=true` zsh-nvm's auto-use handles `.nvmrc` (and its `nvm
+  install`) instead of the zsh path. `NVM_LAZY_LOAD` stays unset: it would hide `node` from `PATH` and
   silently disable auto-use. Unlike `nvm use`, the zsh path does not change
   `MANPATH` or `NVM_SYMLINK_CURRENT`'s `current` link.
 - Fresh default branch, in interactive TTY shells: starting in, or `cd`-ing
