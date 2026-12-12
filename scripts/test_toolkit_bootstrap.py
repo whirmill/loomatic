@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from bootstrap import BootstrapApp, load_manifest
+from bootstrap_app.install import RETIRED_PACKAGES
 from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 
@@ -176,9 +177,18 @@ class ToolkitBootstrapTests(unittest.TestCase):
                 with patch.object(app.runner, "run", return_value=SimpleNamespace(returncode=0, stdout=output, stderr="")):
                     ensure(app.dependency_command_check_passes(config) == exact, f"yamllint probe for {output!r}")
 
-    def test_chafa_and_yaml_tools_are_retired_with_a_once_only_notice(self) -> None:
+    def test_chafa_comes_only_with_the_yazi_component(self) -> None:
+        # Yazi's image-preview fallback where the terminal has no graphics protocol; opt-in like yazi itself.
         data = manifest()
-        ensure(not {"chafa", "yaml-tools"} & set(data["dependencies"]), "chafa or yaml-tools is still a dependency")
+        ensure("chafa" in data["dependencies"], "chafa is not a dependency")
+        ensure("chafa" in data["components"]["yazi"]["dependencies"], "the yazi component does not install chafa")
+        for platform, names in data["defaults"]["dependencies"].items():
+            ensure("chafa" not in names, f"chafa is a default dependency on {platform}")
+        ensure("chafa" not in RETIRED_PACKAGES, "chafa is still announced as retired")
+
+    def test_yaml_tools_is_retired_with_a_once_only_notice(self) -> None:
+        data = manifest()
+        ensure("yaml-tools" not in data["dependencies"], "yaml-tools is still a dependency")
         for name, config in data["dependencies"].items():
             for installer in config.get("installers", {}).values():
                 ensure(installer.get("method") != "python-user", f"{name} still installs with pip --user")
@@ -186,9 +196,8 @@ class ToolkitBootstrapTests(unittest.TestCase):
             root = Path(raw).resolve()
             home, system = root / "home", root / "usr/bin"
             system.mkdir(parents=True)
-            for command in ("chafa", "yamllint"):
-                (system / command).write_text("#!/bin/sh\n")
-                (system / command).chmod(0o755)
+            (system / "yamllint").write_text("#!/bin/sh\n")
+            (system / "yamllint").chmod(0o755)
             user_site = root / "user-site"
             (user_site / "yamllint").mkdir(parents=True)
             app = BootstrapApp(repo_root=ROOT, home=home, manifest=data, dry_run=False)
@@ -207,15 +216,16 @@ class ToolkitBootstrapTests(unittest.TestCase):
                         if "remove them with: " in line]
 
             pip = notices(["brew"])[-1]
-            ensure(notices(["brew"])[0] == "brew uninstall chafa" and "-m pip uninstall --break-system-packages yamllint PyYAML" in pip,
+            # A record that still names chafa (retired, then restored with yazi) gets no notice for it.
+            ensure(len(notices(["brew"])) == 1 and "-m pip uninstall --break-system-packages yamllint PyYAML" in pip,
                    f"macOS: {notices(['brew'])}")
-            ensure(notices(["apt-get"])[:2] == ["sudo apt-get remove chafa", "sudo apt-get remove yamllint python3-yaml"],
+            ensure(notices(["apt-get"])[:1] == ["sudo apt-get remove yamllint python3-yaml"],
                    f"apt: {notices(['apt-get'])}")
-            ensure(notices(["pacman"])[:2] == ["sudo pacman -Rs chafa", "sudo pacman -Rs yamllint python-yaml"],
+            ensure(notices(["pacman"])[:1] == ["sudo pacman -Rs yamllint python-yaml"],
                    f"pacman: {notices(['pacman'])}")
             with contextlib.redirect_stdout(io.StringIO()):
                 app.write_install_record(components=["zsh"], dependencies=["git"], advance=False)
-            ensure(notices(["brew"]) == [], "the notice repeats after the record dropped chafa and yaml-tools")
+            ensure(notices(["brew"]) == [], "the notice repeats after the record dropped yaml-tools")
         ensure(subprocess.run(["git", "grep", "-l", "-E", r"^[[:space:]]*(import yaml|from yaml import)", "--", "*.py",
                                ":!scripts/test_*"], cwd=ROOT,
                               capture_output=True, text=True).stdout == "", "a script imports PyYAML, which no default installs")

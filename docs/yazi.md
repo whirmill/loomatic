@@ -15,13 +15,14 @@ python3 scripts/bootstrap.py doctor --components yazi --dependencies yazi
 Yazi's official release archive is SHA-256 verified and installed under
 `~/.local/share/yazi/26.9.1`, with `~/.local/bin/yazi` linked to the managed
 binary. The config is synced to `~/.config/yazi/yazi.toml`; a conflicting file
-is backed up first. The component is opt-in and does not install preview helpers.
+is backed up first. The component is opt-in; besides Yazi it installs only `chafa` (below) with the
+native package manager, when it is missing.
 
 ## Previews
 
 Text and common image formats use Yazi's built-in previewers. Image display uses
-the terminal's graphics protocol; in terminals without a supported protocol,
-Yazi remains usable and simply has no graphical image preview.
+the terminal's graphics protocol (Kitty, iTerm2 or Sixel); in a terminal with none
+of them, Yazi renders images with `chafa` as character art.
 
 PDF and archive previews are optional. Install the matching tools when those
 previews are useful:

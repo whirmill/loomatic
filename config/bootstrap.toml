@@ -1116,9 +1116,9 @@ kind = "sync"
 group = "core"
 label = "yazi file manager"
 installed_marker = "~/.local/state/loomatic/yazi.installed"
-description = "Opt-in yazi 26.9.1 file manager with text and terminal-protocol image previews; PDF and archive previews use optional system helpers."
-dependencies = ["yazi"]
-consequences = ["Syncs the managed config to ~/.config/yazi (Enter opens text files in nvim).", "Installs exactly yazi 26.9.1 (SHA-256-verified official release) under ~/.local/share/yazi/26.9.1, linked from ~/.local/bin/yazi; optional preview helpers (poppler, 7-Zip) are not installed (docs/yazi.md)."]
+description = "Opt-in yazi 26.9.1 file manager with text and terminal-protocol image previews (chafa where the terminal has no graphics protocol); PDF and archive previews use optional system helpers."
+dependencies = ["yazi", "chafa"]
+consequences = ["Syncs the managed config to ~/.config/yazi (Enter opens text files in nvim).", "Installs exactly yazi 26.9.1 (SHA-256-verified official release) under ~/.local/share/yazi/26.9.1, linked from ~/.local/bin/yazi.", "Installs chafa with the native package manager when it is missing: Yazi's image-preview fallback in terminals without the Kitty, iTerm2 or Sixel protocol; optional preview helpers (poppler, 7-Zip) are not installed (docs/yazi.md)."]
 targets = ["~/.config/yazi/yazi.toml"]
 backup_targets = ["~/.config/yazi/yazi.toml"]
 
@@ -1819,6 +1819,33 @@ package = "btop"
 [dependencies.btop.installers.pacman]
 method = "package"
 package = "btop"
+
+[dependencies.chafa]
+group = "shell"
+description = "chafa, the terminal image renderer Yazi falls back to where the terminal has no graphics protocol (installed with the yazi component)."
+detect_commands = ["chafa"]
+skip_with_package_flag = true
+consequences = ["Installs chafa with the native package manager only when it is missing; an installed copy, of any version, is kept.", "Yazi uses it for image previews only when the terminal supports none of the Kitty, iTerm2 or Sixel protocols."]
+
+[dependencies.chafa.installers.brew]
+method = "package"
+package = "chafa"
+
+[dependencies.chafa.installers.apt-get]
+method = "package"
+package = "chafa"
+
+[dependencies.chafa.installers.dnf]
+method = "package"
+package = "chafa"
+
+[dependencies.chafa.installers.yay]
+method = "package"
+package = "chafa"
+
+[dependencies.chafa.installers.pacman]
+method = "package"
+package = "chafa"
 
 [dependencies.tree]
 group = "shell"

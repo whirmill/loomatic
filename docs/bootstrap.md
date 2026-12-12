@@ -259,20 +259,19 @@ their `~/.local/bin/lnav` and `~/.local/bin/jless` links, each only when exact.
 lnav's own configuration and state (`~/.config/lnav`, `~/.lnav`) and a Homebrew
 or distro lnav or jless stay.
 
-### Retired: chafa and yaml-tools
+### Retired: yaml-tools
 
-`chafa` (terminal image previews) is no longer a default dependency: nothing in Loomatic uses it (Yazi
-previews images with its own previewer). `yaml-tools` is gone too: it installed yamllint and PyYAML into the
+`chafa` is not a default dependency: the opt-in `yazi` component installs it, as Yazi's image-preview
+fallback where the terminal has no graphics protocol ([yazi.md](yazi.md)). `yaml-tools` is gone: it installed yamllint and PyYAML into the
 user's Python with `pip install --user --break-system-packages` (or the distribution's packages on Linux);
 the default `yamllint` is now a standalone pinned uv tool, and no Loomatic script imports PyYAML. Neither is
 ever uninstalled: an unmanaged `~/.local/bin/yamllint` (the pip script's link) moves to the bootstrap backup
 when the pinned yamllint installs, and the first install after this change, while the install record still
-names them, prints the removal command for each copy it finds, for example
+names it, prints the removal command for each copy it finds, for example
 
 ```sh
-brew uninstall chafa
 python3 -m pip uninstall --break-system-packages yamllint PyYAML   # keep PyYAML if your scripts import yaml
-sudo apt-get remove chafa yamllint python3-yaml                    # Linux (dnf, pacman and yay likewise)
+sudo apt-get remove yamllint python3-yaml                          # Linux (dnf, pacman and yay likewise)
 ```
 
 ### Overlay: your machine-local files from a repository of your own
