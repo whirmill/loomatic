@@ -82,7 +82,13 @@ boundary; use `preview` for a metadata-only view.
 Conflicting pre-existing files are backed up into this run's backup directory,
 `~/.local/state/loomatic/backups/<YYYYmmdd-HHMMSS>/`, laid out like the home: a
 file the run rewrites is copied there and then replaced in one rename, so it is
-never missing; a retired path, or one whose type changes, is moved. A
+never missing; a retired path, or one whose type changes, is moved. A synced
+directory with `delete = true` copies each unmanaged path it removes (a removed
+directory with its contents, a symlink as a link) into the backup at the same
+home-relative path, then removes it in the root swap; the log says it moved to the
+backup, a failed run's rollback restores the directory as it was and removes the
+run's backup (and a backup root it created), and a dry run only logs. Excluded
+paths are neither removed nor backed up. A
 run that backs nothing up creates none, and after a successful run only the 10
 most recent run directories are kept (the run names what it removed). Older
 `~/.dotfiles-prestow-*` and `~/.dotfiles-backups` directories in the home root
