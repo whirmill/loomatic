@@ -88,6 +88,9 @@ def remote(op: str, *args: str, timeout: float = REMOTE_CALL_S, data: str | None
     detail = " ".join(stderr.split())[-300:]
     if call.returncode == 255:
         raise Unreachable(f"{label} ({target}) is not reachable over SSH: {detail}")
+    if mux_shared.zsh_missing(argv, call.returncode):
+        raise LaneError(f"{ctx.TOOL} remote {op}: {mux_shared.zsh_missing_message(label, target)}; nothing was done "
+                        "there")
     lines = [line for line in stdout.splitlines() if line.strip()]
     try:
         answer = json.loads(lines[-1]) if lines else None

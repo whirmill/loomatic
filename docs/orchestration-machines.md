@@ -142,6 +142,16 @@ check), `fresh` and `worktree` (git fetch credentials), `record` and
 machine whose preflight reports no herdr path (an older copy) gets every call
 in a login shell, and its `version` and `heavy` asked on their own; a copy
 that refuses `status-batch` gets the per-lane calls, with the same rows.
+
+Every saved machine therefore needs zsh; nothing falls back to another shell,
+since the login PATH and `secrets.zsh` come from it. On a machine where SSH
+works but zsh is missing (umbrelOS drops it on every OS update), the login
+shell's exit 127 triggers one plain `sh -c 'command -v zsh'` probe, and
+`herdr-lane`/`lane --machine`, `mux-service`/`herdr-service --machine`,
+`check_all.py --machine` and the machine report say "zsh is not installed"
+with the fix (install zsh there; on umbrelOS after every OS update: `sudo
+apt-get install -y zsh`) instead of a generic exit 127; an SSH failure (255)
+stays "not reachable over SSH".
 - `start` also writes `<lane>.mirror` on the lane's machine with the pane,
   generation, session and coordinator metadata. On a current peer, `close`
   matches that mirror and holds a peer name claim before it waits for or

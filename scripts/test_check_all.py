@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import check_all
+import gate_python
 
 # Stands for `python -m pytest`: logs its argv; the first run fails tests/b and tests/a[sub] (recorded as conftest.py
 # records them), the retry (test ids as arguments) exits with the code in $FAKE_DIR/retry.code.
@@ -647,3 +649,94 @@ def test_impacted_handles_paths_with_spaces_from_nul_separated_diff(
     assert _is_full_suite(targets), f"expected full suite for {unmapped_space!r}, got subset: {targets}"
     assert unmapped_space in out, out
     assert "full" in out.lower(), out
+
+
+# ---- Issue #2: --machine reports missing zsh clearly instead of generic exit-127, with no shell fallback ----
+
+NO_ZSH_FIX = "install zsh there; on umbrelOS after every OS update: sudo apt-get install -y zsh"
+
+
+def _fake_remote_ssh_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, has_zsh: bool,
+                         ssh_down: bool = False) -> None:
+    """Fake ssh on PATH running `sh -c "$last"` on a remote PATH with or without zsh (or exit 255 when down)."""
+    no_zsh_system = tmp_path / "no-zsh-system"
+    no_zsh_system.mkdir(exist_ok=True)
+    for raw in gate_python.SYSTEM_DIRS:
+        directory = Path(raw)
+        for entry in directory.iterdir() if directory.is_dir() else ():
+            if entry.name != "zsh" and not entry.name.startswith("python") \
+                    and not os.path.lexists(no_zsh_system / entry.name):
+                (no_zsh_system / entry.name).symlink_to(entry)
+    no_zsh_path = os.pathsep.join([str(gate_python.python_dir()), str(no_zsh_system)])
+    with_zsh_bin = tmp_path / "with-zsh-bin"
+    with_zsh_bin.mkdir(exist_ok=True)
+    fake_zsh = with_zsh_bin / "zsh"
+    fake_zsh.write_text('#!/bin/sh\n[ "$1" = "-lc" ] && exec sh -c "$2"\nexit 2\n')
+    fake_zsh.chmod(0o755)
+    remote_path = os.pathsep.join([str(with_zsh_bin), no_zsh_path]) if has_zsh else no_zsh_path
+
+    bin_dir = tmp_path / "fake-ssh-bin"
+    bin_dir.mkdir(exist_ok=True)
+    ssh = bin_dir / "ssh"
+    ssh.write_text(
+        '#!/bin/sh\n'
+        'for last; do :; done\n'
+        'if [ -n "$FAKE_SSH_DOWN" ]; then echo "ssh: connect to host box: Connection refused" >&2; exit 255; fi\n'
+        'PATH="$FAKE_REMOTE_PATH" exec sh -c "$last"\n'
+    )
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), no_zsh_path]))
+    monkeypatch.setenv("FAKE_REMOTE_PATH", remote_path)
+    if ssh_down:
+        monkeypatch.setenv("FAKE_SSH_DOWN", "1")
+    else:
+        monkeypatch.delenv("FAKE_SSH_DOWN", raising=False)
+
+
+def test_remote_suite_missing_zsh_fails_clearly_without_fallback(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    marker = tmp_path / "ran-in-fallback"
+    _fake_remote_ssh_env(tmp_path, monkeypatch, has_zsh=False)
+    monkeypatch.setattr(
+        check_all, "remote_script",
+        lambda *_, **__: (f"touch {shlex.quote(str(marker))}; "
+                          f"printf '%s\\n===== 1 passed in 0.1s =====\\n' {shlex.quote(check_all.PASSED)}\n"),
+    )
+    line = check_all.RemoteSuites(tmp_path, ["umbrel"]).one("umbrel", "me@box", b"")
+    assert not marker.exists(), "remote suite ran under a fallback shell instead of refusing missing zsh"
+    assert line.startswith("WARNING machine umbrel:"), line
+    assert "zsh is not installed" in line, line
+    assert NO_ZSH_FIX in line, line
+    assert "unreachable over SSH" not in line, line
+    assert "hermetic suite failed" not in line, line
+
+
+def test_remote_suite_ssh_unreachable_keeps_unreachable_wording(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    marker = tmp_path / "ran"
+    _fake_remote_ssh_env(tmp_path, monkeypatch, has_zsh=False, ssh_down=True)
+    monkeypatch.setattr(check_all, "remote_script", lambda *_, **__: f"touch {shlex.quote(str(marker))}\n")
+    line = check_all.RemoteSuites(tmp_path, ["umbrel"]).one("umbrel", "me@box", b"")
+    assert not marker.exists()
+    assert line.startswith("WARNING machine umbrel: unreachable over SSH"), line
+    assert "zsh is not installed" not in line, line
+
+
+def test_remote_suite_zsh_present_passes_and_other_exit_127_is_not_missing_zsh(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    marker = tmp_path / "ran"
+    _fake_remote_ssh_env(tmp_path, monkeypatch, has_zsh=True)
+    monkeypatch.setattr(
+        check_all, "remote_script",
+        lambda *_, **__: (f"touch {shlex.quote(str(marker))}; "
+                          f"printf '%s\\n===== 1 passed in 0.1s =====\\n' {shlex.quote(check_all.PASSED)}\n"),
+    )
+    ok_line = check_all.RemoteSuites(tmp_path, ["umbrel"]).one("umbrel", "me@box", b"")
+    assert marker.exists()
+    assert ok_line == "machine umbrel: hermetic suite passed (1 passed in 0.1s)", ok_line
+
+    # When zsh is installed, another exit-127 inside the suite must stay a suite failure, not a missing-zsh warning.
+    monkeypatch.setattr(check_all, "remote_script", lambda *_, **__: "echo 'uv: command not found' >&2; exit 127\n")
+    fail_line = check_all.RemoteSuites(tmp_path, ["umbrel"]).one("umbrel", "me@box", b"")
+    assert fail_line.startswith("WARNING machine umbrel: hermetic suite failed (exit 127)"), fail_line
+    assert "zsh is not installed" not in fail_line, fail_line
