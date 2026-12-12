@@ -44,7 +44,7 @@ whether or not `allow` changed it, and several give what all of them allow.
 guard goes further: it runs only where a lane put it, so it always checks, and
 only the lane's own record on that machine grants anything (its `allow` list, whether
 or not `allow` changed it: the start record of a local lane, the mirror of a
-lane started elsewhere, in `${XDG_STATE_HOME:-$HOME/.local/state}/herdr-lane`).
+lane started elsewhere, in `${XDG_STATE_HOME:-$HOME/.local/state}/lane`).
 The environment only picks which records to try (`HERDR_PANE_ID`/`REX_BLOCK`,
 `LOOMATIC_LANE`); a record counts only when the multiplexer running its own
 pane reports that pane's root process (Rex `block call process`: the lane

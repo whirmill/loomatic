@@ -505,7 +505,7 @@ class HeavyTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {**clean_env, "HERDR_HEAVY_BIN": str(fake_bin)}, clear=True):
             override = lane_api.heavy_report()
         self.assertEqual(override, {"max": 99, "slots": [], "cores": 4, "lane_budget": 11, "load": [0.1, 0.1, 0.1]})
-        # The neutral LANE_HEAVY_BIN is read too, and wins over its HERDR_HEAVY_BIN alias (a lane or herdr-lane run
+        # The neutral LANE_HEAVY_BIN is read too, and wins over its HERDR_HEAVY_BIN alias (a lane run
         # directly, without mux_dispatch's mapping).
         broken = self.base / "broken-heavy.py"
         broken.write_text("raise SystemExit(3)\n")
@@ -665,7 +665,7 @@ class HermeticGuardTests(unittest.TestCase):
 
     def test_every_test_that_runs_the_real_tool_sets_a_directory(self) -> None:
         # A test that runs the repository's herdr-heavy must also set HERDR_HEAVY_DIR; the gate's guard then
-        # catches a call that slips through without it (herdr-lane swallows a failing status). Only a path that
+        # catches a call that slips through without it (lane swallows a failing status). Only a path that
         # resolves the executable counts; a bare source path used as data (check_all's registry map) does not.
         runs_tool = re.compile(r'with_name\("herdr-heavy"\)|/\s*"herdr/bin/herdr-heavy"|/\s*"mux/bin/lane-heavy"')
         users = [path for path in sorted((ROOT / "scripts").glob("test_*.py")) if runs_tool.search(path.read_text())]

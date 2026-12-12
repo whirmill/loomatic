@@ -23,12 +23,10 @@ export const WAIT_EVENT = "mux:lane-wait";
 const JOB_NAME = /^[a-z][a-z0-9-]{0,27}$/;
 
 // The lane engine owns submission, the two-phase wait and replacement, and mux-job (mux component) the job
-// and its wait; this package only runs them in the foreground and wakes Pi. It runs the neutral `lane` (mux
-// component: herdr-lane on Herdr, the Rex backend on Rex), else herdr-lane (herdr component) where no `lane`
-// is installed.
+// and its wait; this package only runs them in the foreground and wakes Pi. It runs `lane` (mux component, the
+// lane engine on Rex and Herdr): ~/.local/bin/lane, else `lane` on PATH.
 const LOCAL_LANE = join(homedir(), ".local/bin/lane");
-const LOCAL_HERDR_LANE = join(homedir(), ".local/bin/herdr-lane");
-const laneCommand = () => [LOCAL_LANE, LOCAL_HERDR_LANE].find((file) => existsSync(file)) ?? "herdr-lane";
+const laneCommand = () => (existsSync(LOCAL_LANE) ? LOCAL_LANE : "lane");
 const LOCAL_JOB = join(homedir(), ".local/bin/mux-job");
 const waits = new Map<string, ChildProcess>();
 const jobWaits = new Map<string, ChildProcess>();
@@ -151,7 +149,7 @@ export default function (pi: ExtensionAPI) {
 				pi.events.emit(WAIT_EVENT, { active: false, lane });
 				if (code === 5) return;
 				const content = output.trim() || `Lane ${lane}: ${basename(command)} failed (${signal ? `signal ${signal}` : `exit ${code}`}${failure.trim() ? `: ${failure.trim()}` : ""}). Inspect the lane and its pane.`;
-				deliver({ customType: "herdr-lane", content, deliverAs: "followUp" });
+				deliver({ customType: "lane", content, deliverAs: "followUp" });
 			});
 			waits.set(lane, child);
 			pi.events.emit(WAIT_EVENT, {

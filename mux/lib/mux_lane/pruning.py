@@ -1,4 +1,4 @@
-"""`herdr-lane inventory` and `herdr-lane prune`: this machine's lane directories and their removal.
+"""`lane inventory` and `lane prune`: this machine's lane directories and their removal.
 
 A lane directory (<state dir>/<lane>/: put files, briefs, --new-result files) is never removed by `start`
 or `close`. `prune` removes one only with positive release evidence: <lane>.released, written under the
@@ -670,7 +670,7 @@ def report(entries: list[Entry], days: float, as_json: bool, verb: str, *, full:
 
 
 def inventory_main(args: argparse.Namespace) -> int:
-    """`herdr-lane inventory`: read-only."""
+    """`lane inventory`: read-only."""
     cutoff = time.time() - args.days * 86_400
     entries = survey()
     for entry in entries:
@@ -680,7 +680,7 @@ def inventory_main(args: argparse.Namespace) -> int:
 
 
 def prune_main(args: argparse.Namespace) -> int:
-    """`herdr-lane prune`: remove released lane directories; --dry-run lists what it would remove."""
+    """`lane prune`: remove released lane directories; --dry-run lists what it would remove."""
     cutoff = time.time() - args.days * 86_400
     cache = HoldsCache()
     resolver = PathResolver(state_dir())

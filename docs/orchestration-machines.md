@@ -30,7 +30,7 @@ differences (the lane's block lives on that host's Rex server, reached with
    (their short calls over a shared master connection; nothing to set up).
 4. Run its bootstrap so the `mux` component (`lane`, `lane-heavy`,
    `mux-service`, `mux-job`, the lane engine and the guard), the `herdr`
-   component (`herdr-lane`, `herdr-service`, `herdr-heavy`, the event client and
+   component (`herdr-service`, `herdr-heavy`, the event client and
    both plugins) and, on a Linux Rex host, the pinned `rex` binary match the
    coordinator's checkout; the bootstrap links the Herdr plugins when the remote
    server runs. `python3 scripts/check_machines.py`
@@ -57,7 +57,7 @@ differences (the lane's block lives on that host's Rex server, reached with
 5. Per-machine load: `export LANE_HEAVY_MAX=<n>` and
    `LANE_HEAVY_LANE_BUDGET=<n>` (or their `HERDR_HEAVY_*` names) in that machine's
    `~/.config/zsh/secrets.zsh` (machine-local, sourced by every shell, Herdr
-   panes and the login zsh of `herdr-lane remote` included; an empty value means
+   panes and the login zsh of `lane remote` included; an empty value means
    the default). herdr-heavy slots and the lane budget are per machine by design.
 
 A plain SSH command (`ssh host cmd`) gets `~/.local/bin` on its PATH from
@@ -68,19 +68,17 @@ side as `zsh -lc '…'`.
 ## How it works
 
 - `lane start <name> --machine <label> --kind … --cwd <path there>`
-  checks the CLI's login and the cwd on that machine (`herdr-lane remote
+  checks the CLI's login and the cwd on that machine (`lane remote
   preflight` over SSH), opens the lane without focus in the workspace there
   labeled like the coordinator's own (created when missing, so a project's lanes
   group together; its first tab hosts the lane), and records the machine, SSH
   target and Herdr session in the lane's record on the coordinator's machine.
   A startup dialog
   exits 3 with the `herdr --machine` command to read it. Fresh main runs there
-  (`herdr-lane remote fresh`), and the lane repository's origin for the Claude
-  trust rule (Claude's dialog, agy's session trust) is read there (`herdr-lane
+  (`lane remote fresh`), and the lane repository's origin for the Claude
+  trust rule (Claude's dialog, agy's session trust) is read there (`lane
   remote origin`); the trust check itself uses the coordinator's Claude config.
-  An agy lane's saved trust is forgotten there, by the guarded close. An older herdr-lane there, without those
-  ops, gives "fresh main skipped on <machine>" and an unanswered trust dialog
-  (exit 3) until the herdr component is synced there.
+  An agy lane's saved trust is forgotten there, by the guarded close.
 - Direct Herdr calls for `send`, `wait`, `status` and pane reads use
   `herdr --machine <label>` (Herdr's own API forwarding); peer-side ops run
   over SSH. Unlike ordinary observation, start and close pin the SSH target and
@@ -90,18 +88,18 @@ side as `zsh -lc '…'`.
   Claude Code background command's exit, Pi's tool, Codex's `codex queue` or a
   Herdr notification, all on the coordinator's machine.
 - Result files live on the lane's machine. `send` takes its marker (time and
-  digest) from that machine's clock and file (`herdr-lane remote stat`), so clock
+  digest) from that machine's clock and file (`lane remote stat`), so clock
   skew never counts an old result. `--until-file` runs one bounded watch there
-  (`herdr-lane remote watch` over one SSH session, on that server's event bus,
+  (`lane remote watch` over one SSH session, on that server's event bus,
   with the same error and idle rules); the coordinator's side only waits for it.
   When the line is there, the file is copied to
-  `~/.local/state/herdr-lane/<lane>.result.md` and the message names the copy.
+  `~/.local/state/lane/<lane>.result.md` and the message names the copy.
   The SSH session keeps the remote watch's stdin open: when the waiting
   coordinator goes away (a replaced wait), the remote side sees EOF within 10 s
   and stops.
-- `herdr-lane remote` speaks a versioned protocol (`REMOTE_PROTOCOL`); a
+- `lane remote` speaks a versioned protocol (`REMOTE_PROTOCOL`); a
   mismatch is refused, naming the machine
-  whose herdr component to sync, before anything is done there. After an
+  whose mux component to sync, before anything is done there. After an
   upgrade that bumps it, sync every machine before starting or reading remote
   lanes again.
 
@@ -139,11 +137,11 @@ Which calls skip the login shell: only the direct Herdr CLI calls on the
 pinned route of `start` (and a legacy close's pane actions), run by the
 absolute herdr path the machine's `preflight` reported; the Herdr CLI needs
 neither the login PATH (`~/.local/bin`) nor `~/.config/zsh/secrets.zsh`.
-Every `herdr-lane remote` op keeps `zsh -lc`: `preflight` (the harness login
+Every `lane remote` op keeps `zsh -lc`: `preflight` (the harness login
 check), `fresh` and `worktree` (git fetch credentials), `record` and
 `close-mirror` (harness trust files, Herdr on PATH), `status-batch` and
 `heavy` (`HERDR_HEAVY_LANE_BUDGET` lives in secrets.zsh) and the rest
-(herdr-lane itself and the Herdr it calls are on the login PATH only). A
+(`lane` itself and the Herdr it calls are on the login PATH only). A
 machine whose preflight reports no herdr path (an older copy) gets every call
 in a login shell, and its `version` and `heavy` asked on their own; a copy
 that refuses `status-batch` gets the per-lane calls, with the same rows.
@@ -152,7 +150,7 @@ Every saved machine therefore needs zsh; nothing falls back to another shell,
 since the login PATH and `secrets.zsh` come from it. On a machine where SSH
 works but zsh is missing (umbrelOS drops it on every OS update), the login
 shell's exit 127 triggers one plain `sh -c 'command -v zsh'` probe, and
-`herdr-lane`/`lane --machine`, `mux-service`/`herdr-service --machine`,
+`lane --machine`, `mux-service`/`herdr-service --machine`,
 `check_all.py --machine` and the machine report say "zsh is not installed"
 with the fix (install zsh there; on umbrelOS after every OS update: `sudo
 apt-get install -y zsh`) instead of a generic exit 127; an SSH failure (255)
@@ -164,10 +162,8 @@ stays "not reachable over SSH".
   Remote watches write `<lane>.remote-pid` there and keep the result file and
   send marker in the mirror for laneguard.
 - Checkpoints live on the lane's machine too: `send` counts them there
-  (`herdr-lane remote checkpoints`) before the prompt goes in, and the remote
-  watch reads them, now also for a wait without `--until-file`. A herdr-lane
-  there that predates the `checkpoints` op (it refuses it, like `origin` and
-  `fresh`) is waited on without checkpoints, and the outcome says to sync it.
+  (`lane remote checkpoints`) before the prompt goes in, and the remote
+  watch reads them, now also for a wait without `--until-file`.
 - Questions and blockers reach the coordinator like local ones: a dialog wakes
   the wait as `blocked`, a `RESULT: BLOCKED` question ends it with the copy, and
   the laneguard plugin on the lane's machine notifies a blocked lane, or a fresh
@@ -231,7 +227,7 @@ stays "not reachable over SSH".
   the peer which session hosted it, so reuse of that name fails closed.
   For operator recovery, pause operations for that name on both hosts. On
   the peer, identify the exact `<lane>.mirror` (lane, coordinator host and
-  pane ID) under `${XDG_STATE_HOME:-$HOME/.local/state}/herdr-lane`; verify it
+  pane ID) under `${XDG_STATE_HOME:-$HOME/.local/state}/lane`; verify it
   is the legacy mirror (numeric `started`, no `generation` or `session`) and
   the original coordinator no longer has its start record. Establish the
   original session from independent start-time evidence, not today's machine
@@ -244,7 +240,7 @@ stays "not reachable over SSH".
   identity on the peer (replace the name, pane ID and timestamp):
 
   ```sh
-  herdr-lane remote release --protocol 2 --lane fix-example --pane w1:p2 \
+  lane remote release --protocol 6 --backend herdr --lane fix-example --pane w1:p2 \
     --data '{"started": 1773520000.25, "session": "default"}'
   ```
 
@@ -279,7 +275,7 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   names a path inside it (a writer's cwd, a `--until-file`, a
   `--checkpoint-file`, a brief); the name was not started again after the
   release (its event log here); and no file or directory in it is newer than
-  `--days` (default `HERDR_LANE_PRUNE_DAYS`, 14) or was written after the
+  `--days` (default `LANE_PRUNE_DAYS`, 14) or was written after the
   release (the scan stops at the first one). `--dry-run` lists the verdicts
   without removing anything. `--days` must be finite and not negative. Only
   `inventory` sizes every directory and prints a total; `prune` sizes only
@@ -331,7 +327,7 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   this version.
 - Automatic prune. After `close` released a lane (a
   close-on-done too) and, on a lane's machine, after a guarded `close-mirror`
-  released its mirror, herdr-lane reads `HERDR_LANE_AUTO_PRUNE` and the mtime
+  released its mirror, lane reads `LANE_AUTO_PRUNE` and the mtime
   of `<state dir>/.auto-prune/stamp`; when no run happened in the last 24
   hours (or the stamp is dated more than an hour ahead), it starts one in the
   background, detached through a `/bin/sh` that exits at once (its own
@@ -340,11 +336,11 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   checks the stamp again and touches it (an attempt counts: a failing run is
   not retried on every close), then removes exactly what `lane prune`
   would: the same survey, scan, recheck, quarantine and rescan, with the
-  cutoff `HERDR_LANE_PRUNE_DAYS` (default 14; a value that is not a finite
+  cutoff `LANE_PRUNE_DAYS` (default 14; a value that is not a finite
   number of at least one day skips the run). Legacy directories (no release
   evidence) stay inventory-only. Each run appends one line to
   `.auto-prune/log` (the last 200 kept): what it removed with sizes, what it
-  kept by state, any directory left in quarantine. `HERDR_LANE_AUTO_PRUNE=0`
+  kept by state, any directory left in quarantine. `LANE_AUTO_PRUNE=0`
   (or `false`, `no`, `off`) turns it off; the explicit commands stay.
 - Why this trigger: a release is when a directory can become prunable, and a
   machine with no closes accumulates nothing new to reclaim; the hot paths
@@ -371,10 +367,10 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   `ssh <target> 'zsh -lc "cd \$SOURCES_ROOT/<owner>/<repo> && git fetch -q && wt switch --create <branch> --base origin/main --no-cd"'`
   (the `\$` keeps the target's login shell from expanding it before `env.zsh`
   has run), and the brief names the machine and that path. The brief and result
-  files live on that machine under `~/.local/state/herdr-lane/<lane>/`
+  files live on that machine under `~/.local/state/lane/<lane>/`
   (written there, for example through the same SSH), never in its home or a
   checkout.
-- Their default branches catch up without a timer: `herdr-lane
+- Their default branches catch up without a timer: `lane
   start` fast-forwards the lane's checkout ([fresh main](orchestration-coordination.md)); `forge-task
   finish`, after its own fast-forward, reads the saved machines
   afresh ([the saved machine list](orchestration.md#the-saved-machine-list-rex-hosts-and-herdr-machines);

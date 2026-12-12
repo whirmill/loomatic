@@ -61,7 +61,7 @@ class LaneHarness:
         self.tmp = tmp
         self.bin_dir = tmp / "bin"
         self.state_home = tmp / "state"
-        self.lanes_dir = self.state_home / "herdr-lane"
+        self.lanes_dir = self.state_home / "lane"
         self.home = tmp / "home"
         self.home.mkdir()
         self.cwd = tmp / "worktree"
@@ -128,8 +128,8 @@ class LaneHarness:
                 "REX_BLOCK": REX_CALLER,
                 "FAKE_REX_STATE": str(self.state_file),
                 "SHELL": str(self.bin_dir / "ksh"),
-                "HERDR_LANE_REX_QUIET_READY_S": "0.3",
-                "HERDR_LANE_REX_PASTE_SETTLE_S": "0.05",
+                "LANE_REX_QUIET_READY_S": "0.3",
+                "LANE_REX_PASTE_SETTLE_S": "0.05",
             })
         else:
             built.update({

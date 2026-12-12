@@ -257,9 +257,9 @@ class GitFfDefaultTests(unittest.TestCase):
         self.advance()
         self.panes.write_text(json.dumps([{"pane_id": "w1:p2", "label": "review-x", "cwd": str(self.home)},
                                           {"pane_id": "w1:p4", "label": "svc-web", "cwd": "/"}]))
-        self.record("herdr-lane", "review-x.lane", pane_id="w1:p2", cwd=str(self.clone))
-        self.record("herdr-lane", "remote.lane", pane_id="w1:p2", cwd=str(self.clone), machine="box2")
-        self.record("herdr-lane", "closed.lane", pane_id="w1:p9", cwd=str(self.clone))  # its pane is gone
+        self.record("lane", "review-x.lane", pane_id="w1:p2", cwd=str(self.clone))
+        self.record("lane", "remote.lane", pane_id="w1:p2", cwd=str(self.clone), machine="box2")
+        self.record("lane", "closed.lane", pane_id="w1:p9", cwd=str(self.clone))  # its pane is gone
         self.record("herdr-service", "web.json", pane_id="w9:p9", cwd=str(self.clone / "sub"))  # moved: its label
         result = self.run_tool(str(self.clone))
         self.assertEqual(result.stdout, "~/Sources/o/r: skipped (in use by lane review-x, service web; "
@@ -282,9 +282,9 @@ class GitFfDefaultTests(unittest.TestCase):
         # live while Rex lists their block, even before its shell reported a directory; listed once, by record.
         before = self.git("rev-parse", "HEAD")
         self.advance()
-        self.record("herdr-lane", "rex-lane.lane", backend="rex", pane_id="block:01a1-lane", cwd=str(self.clone))
-        self.record("herdr-lane", "rex-closed.lane", backend="rex", pane_id="block:01a1-gone", cwd=str(self.clone))
-        self.record("herdr-lane", "rex-me.lane", backend="rex", pane_id="block:01a1-me", cwd=str(self.clone))
+        self.record("lane", "rex-lane.lane", backend="rex", pane_id="block:01a1-lane", cwd=str(self.clone))
+        self.record("lane", "rex-closed.lane", backend="rex", pane_id="block:01a1-gone", cwd=str(self.clone))
+        self.record("lane", "rex-me.lane", backend="rex", pane_id="block:01a1-me", cwd=str(self.clone))
         self.record("mux-service/rex", "web.json", block_id="block:01a1-web", cwd=str(self.clone / "sub"),
                     command=["serve"])
         self.record("mux-service/rex", "old.json", block_id="block:01a1-web", cwd=str(self.clone), stopped_at=1)
@@ -322,8 +322,8 @@ class GitFfDefaultTests(unittest.TestCase):
         self.assertIn("service uncertain (Herdr did not answer)", result.stdout)
         self.assertNotIn("service web", result.stdout)
 
-    def test_record_readers_mirror_herdr_lane_and_herdr_service(self) -> None:
-        # Users.of reads herdr-lane start records and herdr-service records like their owners do (this tool is
+    def test_record_readers_mirror_herdr_backend_lane_and_herdr_service(self) -> None:
+        # Users.of reads lane start records and herdr-service records like their owners do (this tool is
         # installed on its own): same directories, same records kept or skipped.
         def load(name: str, path: Path):
             loader = importlib.machinery.SourceFileLoader(name, str(path))
@@ -343,8 +343,8 @@ class GitFfDefaultTests(unittest.TestCase):
         for name, data in (("a.lane", {"pane_id": "w1:p1", "cwd": top}), ("b.lane", {"cwd": top, "machine": "m"}),
                            ("c.lane", "{broken"), ("d.lane", [top]), ("e.lane", {"cwd": "/elsewhere"}),
                            ("f.lane", {"cwd": f"{top}/sub"})):
-            (self.state / "herdr-lane").mkdir(parents=True, exist_ok=True)
-            (self.state / "herdr-lane" / name).write_text(data if isinstance(data, str) else json.dumps(data))
+            (self.state / "lane").mkdir(parents=True, exist_ok=True)
+            (self.state / "lane" / name).write_text(data if isinstance(data, str) else json.dumps(data))
         for name, data in (("web.json", {"pane_id": "w1:p2", "cwd": f"{top}/sub"}), ("bad.json", "x"),
                            ("list.json", [top]), ("empty.json", {}), ("away.json", {"cwd": "/"})):
             (self.state / "herdr-service").mkdir(parents=True, exist_ok=True)
@@ -383,7 +383,7 @@ class GitFfDefaultTests(unittest.TestCase):
         self.panes.write_text(json.dumps([{"pane_id": "w1:p1", "cwd": str(self.clone)}]))
         # A coordinator standing in the primary checkout starts a lane in a worktree: fresh main still works,
         # and so does the caller's own lane record.
-        self.record("herdr-lane", "self.lane", pane_id="w1:p1", cwd=str(self.clone))
+        self.record("lane", "self.lane", pane_id="w1:p1", cwd=str(self.clone))
         lane = self.run_tool(str(worktree), cwd=self.clone, HERDR_PANE_ID="w1:p1")
         self.assertEqual(lane.stdout, "~/Sources/o/r: main fast-forwarded 1 commit (origin/main)\n")
         self.advance()

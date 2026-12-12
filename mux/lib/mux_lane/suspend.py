@@ -55,7 +55,7 @@ from .state import (lane_records, prune_state, recorded_result_file, records_loc
 SNAPSHOT_VERSION = 1
 # No OSC 7577 report: Rex keeps no session reference for them; their lane session hook writes <lane>.session.
 HOOK_SESSION = ("codex", "agy")
-# How long an interrupted lane has to settle (LANE_SUSPEND_INTERRUPT_S / HERDR_LANE_SUSPEND_INTERRUPT_S).
+# How long an interrupted lane has to settle (LANE_SUSPEND_INTERRUPT_S).
 INTERRUPT_SETTLE_S = float(mux_shared.lane_env("SUSPEND_INTERRUPT_S") or 30)
 # The start-record fields a lane is rebuilt from: never `env`, never a reported command.
 LANE_FIELDS = ("kind", "cwd", "model", "effort", "allow", "branch", "machine", "target", "backend", "pane_id",
@@ -146,7 +146,7 @@ def lane_entry(name: str, record: dict) -> tuple[dict, tuple[str, str] | None]:
     kind, backend = record.get("kind"), record_backend(record)
     entry["backend"] = backend
     if backend != "rex":
-        return herdr_lane_entry(name, record, entry)
+        return herdr_entry(name, record, entry)
     from .backend_rex import rex_json
     block = record.get("pane_id")
     session = None
@@ -156,7 +156,7 @@ def lane_entry(name: str, record: dict) -> tuple[dict, tuple[str, str] | None]:
             session = remote_hook_session(name)
             if session is False:
                 return entry, ("none", f"lane {name} ({kind}) runs on {record['machine']}, where its session file "
-                                       f"is, and herdr-lane there cannot read it (sync the mux and herdr components "
+                                       f"is, and the lane engine there cannot read it (sync the mux component "
                                        f"there): resume it by hand {manual_resume(kind, record.get('cwd'))}")
         else:
             session = hook_session(name, record)
@@ -201,7 +201,7 @@ def herdr_agent_session(agent: dict, kind: object) -> str | None:
     return session["value"]
 
 
-def herdr_lane_entry(name: str, record: dict, entry: dict) -> tuple[dict, tuple[str, str] | None]:
+def herdr_entry(name: str, record: dict, entry: dict) -> tuple[dict, tuple[str, str] | None]:
     """A Herdr lane's entry: its session from its agent's agent_session (by its name, else in its recorded pane
     while no other agent is named there), else the session its start resumed."""
     from .backend_herdr import herdr_json
@@ -248,7 +248,7 @@ SESSION_HOOK_HINT = {
 def remote_hook_session(name: str) -> str | None | bool:
     """A lane on another machine (ctx.MACHINE): the session its hook wrote there, as its peer reads it against
     the mirror's generation and kind (`remote session`); None when there is none, False when the peer cannot
-    answer (an older herdr-lane there, SSH down). A session is taken only as a safe argv word."""
+    answer (SSH down, an error there). A session is taken only as a safe argv word."""
     from .remote import remote
     try:
         answer = remote("session", "--lane", name, timeout=60)

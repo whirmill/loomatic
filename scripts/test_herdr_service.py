@@ -154,7 +154,7 @@ class ServiceTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         (base / "bin").mkdir()
-        for name, body in (("herdr", FAKE_HERDR), ("herdr-lane", FAKE_LANE), ("ps", FAKE_PS),
+        for name, body in (("herdr", FAKE_HERDR), ("lane", FAKE_LANE), ("ps", FAKE_PS),
                            ("login-shell", FAKE_LOGIN_SHELL)):
             (base / "bin" / name).write_text(body)
             (base / "bin" / name).chmod(0o755)
@@ -1155,7 +1155,7 @@ echo "remote ran: $last"
 
     def test_services_workspace_parity_concurrency_override_and_upgrade(self) -> None:
         # 1) Concurrent starts create exactly 1 "services" workspace (unfocused, idle shell closed) even without whoami.
-        (Path(self.tmp.name) / "bin/herdr-lane").write_text("#!/bin/sh\necho 'no pane' >&2; exit 1\n")
+        (Path(self.tmp.name) / "bin/lane").write_text("#!/bin/sh\necho 'no pane' >&2; exit 1\n")
         p1 = subprocess.Popen([sys.executable, str(TOOL), "start", "alpha", "--cwd", "/tmp", "--", "sleep", "9"],
                               env={**self.env, "FAKE_WS_CREATE_DELAY": "0.2"}, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)

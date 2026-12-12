@@ -9,7 +9,7 @@ fields from the same events. The harness runs this hook from its own process, in
 
     lane_session.py codex|agy   (the hook payload, JSON, on stdin)
 
-It writes ${XDG_STATE_HOME:-~/.local/state}/herdr-lane/<lane>.session, 0600 (atomic replace):
+It writes ${XDG_STATE_HOME:-~/.local/state}/lane/<lane>.session, 0600 (atomic replace):
 {"v": 1, "harness", "session", "cwd", "generation", "pane_id", "at"}, only when all of these hold:
 - LOOMATIC_LANE names a lane whose record here (its start record <lane>.lane, or its mirror <lane>.mirror on the
   machine it runs on) has this generation (LOOMATIC_LANE_GENERATION) and this harness as its kind; a harness of
@@ -42,7 +42,8 @@ LANE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # mux_lane.config.LANE_NAME
 
 
 def state_dir() -> Path:
-    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "herdr-lane"
+    """The lane state directory, as mux_shared.lane_state_dir names it (this hook imports nothing of the mux library)."""
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "lane"
 
 
 def lane_file(lane: str, suffix: str) -> Path:

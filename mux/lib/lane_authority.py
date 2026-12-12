@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Lane authority guard: refuse lane commands that need a capability the brief did not grant.
 
-herdr-lane start sets LOOMATIC_LANE=<name> and LOOMATIC_LANE_ALLOW=<cap,...> in a
+lane start sets LOOMATIC_LANE=<name> and LOOMATIC_LANE_ALLOW=<cap,...> in a
 delegated lane's pane (a lane started before the rename to Loomatic, which only its former
 DOTFILES_LANE* variables mark, counts as a lane whose name is gone: no capability). Inside a lane
 a shell command is refused unless the lane holds the capability it needs: the `allow` list of the lane's record on
 this machine (a start record <lane>.lane or a mirror <lane>.mirror, in
-${XDG_STATE_HOME:-~/.local/state}/herdr-lane; the ones whose pane_id is HERDR_PANE_ID or
+${XDG_STATE_HOME:-~/.local/state}/lane; the ones whose pane_id is HERDR_PANE_ID or
 REX_BLOCK, else the lane's own by name), as lane start wrote it or `lane allow
 <lane> +CAP|-CAP` changed it; LOOMATIC_LANE_ALLOW only without such a record:
 

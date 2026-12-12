@@ -1,4 +1,4 @@
-"""`herdr-lane close`."""
+"""`lane close`."""
 from __future__ import annotations
 
 import argparse
@@ -200,7 +200,7 @@ def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[],
             left = (f"; its mux-jobs on {ctx.MACHINE['label']} were left as they are (its {engine(its=True)} predates "
                     "lane jobs: sync the mux component there)")
         if rex and not routed:
-            raise LaneError("its peer cannot close a Rex lane's block (sync the herdr component there)")
+            raise LaneError("its peer cannot close a Rex lane's block (sync the mux component there)")
         check()
         if routed:
             if stamped:

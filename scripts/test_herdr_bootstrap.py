@@ -83,7 +83,7 @@ class HerdrBootstrapTests(unittest.TestCase):
                 run.assert_not_called()  # No launch/reload/stop, notifications or sound.
             self.assertEqual(config.read_bytes(), SOURCE.read_bytes())
             self.assertFalse(config.is_symlink())
-            for name in ("herdr-layout", "herdr-lane", "herdr-heavy", "herdr-service", "herdr-job", "via-mac-egress"):
+            for name in ("herdr-layout", "herdr-heavy", "herdr-service", "herdr-job", "via-mac-egress"):
                 tool = home / ".local/bin" / name
                 self.assertEqual(tool.read_bytes(), (REPO / "herdr/bin" / name).read_bytes())
                 self.assertTrue(os.access(tool, os.X_OK))
@@ -150,13 +150,13 @@ class HerdrBootstrapTests(unittest.TestCase):
                     self.assertEqual(target.read_bytes(), edited)
                     self.assertIn(f"Preserving modified retired path {target}", output.getvalue())
 
-    def test_herdr_lane_runs_the_installed_mux_engine(self) -> None:
+    def test_lane_runs_the_installed_mux_engine(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             app = self.app(home)
             with patch.object(app.runner, "run"):
-                self.install(app, ("herdr", "mux"))  # herdr-lane runs the mux component's engine
-            self.assertTrue((home / ".local/bin/herdr-lane").is_file())
+                self.install(app, ("herdr", "mux"))  # lane runs the mux component's engine
+            self.assertTrue((home / ".local/bin/lane").is_file())
 
             def tree(root: Path) -> dict[str, bytes]:
                 return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*")
@@ -168,7 +168,7 @@ class HerdrBootstrapTests(unittest.TestCase):
             for name in ("git", "gh", "glab", "kubectl", "helm", "direnv"):
                 self.assertTrue(os.access(installed / "shims" / name, os.X_OK), name)
             # The installed launcher finds the installed package, not the repository's.
-            shown = subprocess.run([sys.executable, str(home / ".local/bin/herdr-lane"), "help"],
+            shown = subprocess.run([sys.executable, str(home / ".local/bin/lane"), "help"],
                                    capture_output=True, text=True, timeout=30)
             self.assertEqual(shown.returncode, 0, shown.stderr)
             self.assertFalse((home / ".local/lib/mux/mux_lane/__pycache__").exists())

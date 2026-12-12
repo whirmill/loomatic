@@ -306,8 +306,8 @@ class GuardTests(unittest.TestCase):
             self.assertIsNone(lane_authority.refusal_reason(command, str(self.base), environ), command)
         self.assertIsNone(lane_authority.refusal_reason("gh pr merge 1", str(self.base), {**environ, "LOOMATIC_LANE": ""}))
 
-    def test_herdr_lane_allow_overrides_the_start_capabilities_for_the_lanes_own_pane(self) -> None:
-        lanes = self.home / ".local/state/herdr-lane"
+    def test_lane_allow_overrides_the_start_capabilities_for_the_lanes_own_pane(self) -> None:
+        lanes = self.home / ".local/state/lane"
         lanes.mkdir(parents=True)
         record = {"pane_id": "w1:p4", "allow": ["merge"], "allow_changed": 1.0}
         (lanes / "lane-x.lane").write_text(json.dumps(record))
@@ -319,7 +319,6 @@ class GuardTests(unittest.TestCase):
         self.assertRefused("gh pr merge 1", "merge", allow="merge", HERDR_PANE_ID="w1:p4")
         reason = self.reason("gh pr merge 1", HERDR_PANE_ID="w1:p4")
         self.assertIn("with lane allow lane-x +merge", reason)  # the neutral command, on Herdr as on Rex
-        self.assertNotIn("herdr-lane", reason)
         (lanes / "lane-x.lane").unlink()
         (lanes / "lane-x.mirror").write_text(json.dumps({"pane_id": "w1:p4", "allow": ["merge"], "allow_changed": 2}))
         self.assertAllowed("gh pr merge 1", HERDR_PANE_ID="w1:p4")
@@ -328,7 +327,7 @@ class GuardTests(unittest.TestCase):
         """The text guard reads the lane's record as exec_lane() does: the records naming the caller's pane,
         else the lane's own record by name, hold whether or not `lane allow` changed them; LOOMATIC_LANE_ALLOW
         only without a record."""
-        lanes = self.home / ".local/state/herdr-lane"
+        lanes = self.home / ".local/state/lane"
         lanes.mkdir(parents=True)
         (lanes / "lane-x.lane").write_text(json.dumps({"pane_id": "w1:p4", "allow": []}))  # as lane start wrote it
         for env in ({"HERDR_PANE_ID": "w1:p4"}, {}, {"HERDR_PANE_ID": "w1:p9"}, {"REX_BLOCK": "block:01-other"}):
@@ -357,7 +356,7 @@ class GuardTests(unittest.TestCase):
         finally:
             sys.path.remove(str(ROOT / "skills/forge-pr-workflow/scripts"))
             sys.dont_write_bytecode = written
-        lanes = self.base / "state/herdr-lane"
+        lanes = self.base / "state/lane"
         lanes.mkdir(parents=True)
         changed = {"pane_id": "w1:p4", "allow": ["merge", 3], "allow_changed": 1.0}
         cases = [None, changed, {**changed, "pane_id": "w1:p9"}, {**changed, "allow_changed": 0},
@@ -400,7 +399,7 @@ class GuardTests(unittest.TestCase):
 
     def test_a_rex_lane_is_found_by_its_block(self) -> None:
         # A Rex lane's record names its block; REX_BLOCK identifies the caller as HERDR_PANE_ID does on Herdr.
-        lanes = self.home / ".local/state/herdr-lane"
+        lanes = self.home / ".local/state/lane"
         lanes.mkdir(parents=True)
         record = {"pane_id": "block:01-lane", "backend": "rex", "allow": ["merge"], "allow_changed": 1.0}
         (lanes / "lane-x.lane").write_text(json.dumps(record))

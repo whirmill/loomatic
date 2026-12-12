@@ -266,7 +266,7 @@ tested with a stub, not against a live Herdr.
 **Enforced.** `mux/lib/lane_authority.py` and the `lane_auth` package; tests
 `scripts/test_lane_authority.py` (for example `test_unresolved_directories_fail_closed`) and
 `scripts/test_lane_exec_guard.py` (`test_text_guard_gaps_are_refused_at_exec_time`);
-`scripts/test_herdr_lane_start.py` (`test_role_refusals_create_nothing`); `scripts/test_bootstrap_overlay.py`;
+`scripts/test_lane_start.py` (`test_role_refusals_create_nothing`); `scripts/test_bootstrap_overlay.py`;
 `scripts/harness_config.py` (`HOOK_PYTHON`, `lane_guard_command`) with `scripts/test_python_hygiene.py` and
 `scripts/test_lane_guard_fail_closed.py` (each harness's hook, the guard's adapters, `lane-env`, the Rex runner
 and the Herdr start line), and `scripts/test_pi_lane_authority.mjs` for Pi; `scripts/render_contracts.py`
@@ -325,10 +325,10 @@ rent GPUs. They are not default components and spend money only when you start t
   `scripts/test_codex_config_render.py`.
 - `mux/lib/mux_lane/routing.py`: a role has one route and at most one fallback, never a fallback of a fallback
   or the primary itself; a Pi fallback names a provider in `PI_SUBSCRIPTIONS`; `xhigh`/`max` in the table is
-  refused; `scripts/test_herdr_lane_start.py` (`test_role_refusals_create_nothing`).
+  refused; `scripts/test_lane_start.py` (`test_role_refusals_create_nothing`).
 - `mux/lib/mux_lane/starting.py`: `logged_out()` decides the positive "not logged in" answer, `routed_check()`
   takes the fallback and prints `FALLBACK:`; `mux/lib/mux_lane/quota.py` writes markers only from `lane wait`
-  and `lane watch` on a structured quota error. `scripts/test_herdr_lane_fallback.py` covers the table's
+  and `lane watch` on a structured quota error. `scripts/test_lane_fallback.py` covers the table's
   refusals, the logged-out answers, the markers and that `--resume` never switches.
 - [Routing](orchestration-routing.md#provider-or-model-failure-stop-and-ask): the stop-and-ask procedure for
   every failure the declared fallback does not cover.

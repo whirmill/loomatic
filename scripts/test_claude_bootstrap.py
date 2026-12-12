@@ -603,7 +603,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
         # A synced skill is keyed by its plain and its anthropic-skills: name; both hide it.
         synced = {name.removeprefix("anthropic-skills:") for name in overrides if name.startswith("anthropic-skills:")}
         self.assertTrue(synced and synced <= set(overrides))
-        # Connectors, Chrome and the git instructions are per launch (env.zsh, herdr-lane), never baseline keys.
+        # Connectors, Chrome and the git instructions are per launch (env.zsh, lane), never baseline keys.
         for key in ("disableClaudeAiConnectors", "syncClaudeAiSkills", "disableBundledSkills", "includeGitInstructions"):
             self.assertNotIn(key, BASELINE)
         for name in ("ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_ENABLE_CFC", "CLAUDE_CODE_DISABLE_ARTIFACT",
@@ -616,7 +616,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
 
     def test_lean_tools_baseline(self) -> None:
         """The never-used tools denied by bare name (which removes them from context); Artifact and
-        feedback drafts are off per launch (env.zsh, herdr-lane), never in a settings file, so claude-full can have
+        feedback drafts are off per launch (env.zsh, lane), never in a settings file, so claude-full can have
         them back; the tools in use stay; a skill left without its tool is off, the ones claude-full needs are not."""
         # A settings file's enableArtifact: false (or disableArtifact) can never be turned back on by a launch.
         for key in ("enableArtifact", "disableArtifact", "feedbackDrafts"):

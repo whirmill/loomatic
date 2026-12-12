@@ -8,7 +8,7 @@ machine the lane runs on: a remote lane's jobs are handled there, by the peer's 
 - close: refused while the lane owns a running job, listing each (name, duration, summary), unless --stop-jobs
   (each stopped with mux-job stop first). After the pane closed and before the record or mirror is released,
   the lane's done jobs are deleted and its failed, stopped and gone ones MOVED whole into
-  <state dir>/herdr-lane/<lane>/jobs/<name>/ (0700), where they follow the lane directory's prune. A finished
+  <state dir>/lane/<lane>/jobs/<name>/ (0700), where they follow the lane directory's prune. A finished
   job whose --keep-open window is still open is left alone (someone's post-mortem shell). `suspend` passes no
   job mode: its lanes' jobs are left as they are.
 - status: one line per lane with its jobs; one footer warning for this machine's orphaned jobs (their lane is
@@ -41,7 +41,7 @@ BACKENDS = ("rex", "herdr")
 SUFFIXES = (".json", ".log", ".log.1", ".result")  # a job's files (mux_job.core.remove_files)
 FINAL = job_core.FINAL
 # A failed (stopped, gone) job's --keep-open window open this long is flagged in `status`
-# (LANE_JOBS_LONG_OPEN_H / HERDR_LANE_JOBS_LONG_OPEN_H, hours).
+# (LANE_JOBS_LONG_OPEN_H, hours).
 LONG_OPEN_S = float(mux_shared.lane_env("JOBS_LONG_OPEN_H") or 4) * 3600
 STOP_TIMEOUT_S = 120.0  # one `mux-job stop`: SIGTERM, MUX_JOB_STOP_S (10), SIGKILL, the window close
 LISTED = 4  # jobs named in one status line or note; the rest are counted

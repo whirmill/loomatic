@@ -1428,7 +1428,7 @@ class SafeRunTests(unittest.TestCase):
             ".config/vastai/vast_api_key",
             ".config/colab-cli/token.json",
             ".cache/huggingface/token",
-            ".local/state/herdr-lane/.suspend/snapshot.json",
+            ".local/state/lane/.suspend/snapshot.json",
         )
         for rel in extra_files:
             path = self.home / rel

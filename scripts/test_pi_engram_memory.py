@@ -787,14 +787,14 @@ class MemoryPackageTests(unittest.TestCase):
             self.assertEqual(memory.changed_files(repo), [])  # past its deadline: nothing, not an error
 
     def test_relevance_scores_topics_and_cited_paths(self):
-        changes = memory.Changes(["herdr/lib/herdr_lane/api.py", "docs/pi-engram-memory.md", "README.md"])
+        changes = memory.Changes(["herdr/lib/herdr_backend_lane/api.py", "docs/pi-engram-memory.md", "README.md"])
         self.assertEqual(changes.topic_score("herdr/lane-api"), 3)  # top-level "herdr" 1, the words lane, api 1 each
-        self.assertEqual(changes.topic_score("herdr_lane/api"), 4)  # a deeper directory and a stem: 2 each
+        self.assertEqual(changes.topic_score("herdr_backend_lane/api"), 4)  # a deeper directory and a stem: 2 each
         self.assertEqual(changes.topic_score("pi/openrouter"), 0)  # no changed path under pi/
         self.assertEqual(changes.topic_score("tools/package-manager"), 0)
-        self.assertEqual(changes.cited_score("see `herdr/lib/herdr_lane/api.py:42`"), 4)
+        self.assertEqual(changes.cited_score("see `herdr/lib/herdr_backend_lane/api.py:42`"), 4)
         self.assertEqual(changes.cited_score("in herdr/lib/ there"), 3)
-        self.assertEqual(changes.cited_score("absolute /herdr/lib/herdr_lane/api.py, ~/x/api.py, https://h/herdr/lib/x"), 0)
+        self.assertEqual(changes.cited_score("absolute /herdr/lib/herdr_backend_lane/api.py, ~/x/api.py, https://h/herdr/lib/x"), 0)
         self.assertEqual(memory.cited_paths("./rel/y.sh, ../up/x.py and pkg/old/ or pkg/old.py."),
                          {"rel/y.sh": False, "pkg/old": True, "pkg/old.py": False})
         self.assertEqual(changes.title_score("Lane API seam for herdr"), 3)  # lane, api, herdr

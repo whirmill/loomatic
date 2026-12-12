@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-lane's records: atomic writes, the delivery ledger and event log, the bounded state lock and the detached flusher."""
+"""lane's records: atomic writes, the delivery ledger and event log, the bounded state lock and the detached flusher."""
 from __future__ import annotations
 
 import contextlib
@@ -18,16 +18,16 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import FAKE_CODEX, FAKE_HERDR_CLI, temporary_directory  # noqa: E402
-from test_herdr_lane import ROOT, TOOL, lane_events, lane_module, no_auto_prune, path_without_ff  # noqa: E402
+from test_lane_core import ROOT, TOOL, lane_events, lane_module, no_auto_prune, path_without_ff  # noqa: E402
 
 
 class RecordWriteTests(unittest.TestCase):
-    """The atomic record write every herdr-lane state record goes through."""
+    """The atomic record write every lane state record goes through."""
 
     def setUp(self) -> None:
         self.tmp = temporary_directory("hl-")
         self.addCleanup(self.tmp.cleanup)
-        self.dir = Path(self.tmp.name) / "herdr-lane"
+        self.dir = Path(self.tmp.name) / "lane"
         self.dir.mkdir()
         patch = unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.tmp.name})
         patch.start()
@@ -85,7 +85,7 @@ class LedgerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = temporary_directory("hl-")
         self.addCleanup(self.tmp.cleanup)
-        self.dir = Path(self.tmp.name) / "herdr-lane"
+        self.dir = Path(self.tmp.name) / "lane"
         self.dir.mkdir()
         patch = unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.tmp.name, "HERDR_PANE_ID": "w1:p1"})
         patch.start()
@@ -166,7 +166,7 @@ class LedgerTests(unittest.TestCase):
     def test_the_lock_trace_records_waits_and_holds_only_when_asked(self) -> None:
         import fcntl
         trace = Path(self.tmp.name) / "lock trace.jsonl"
-        self.ledger.append("lane-l", "start")  # HERDR_LANE_LOCK_TRACE unset: nothing is written
+        self.ledger.append("lane-l", "start")  # LANE_LOCK_TRACE unset: nothing is written
         self.assertFalse(trace.exists())
         # The holder lets go only once this process has asked for the lock (its first flock call), and
         # keeps it 0.3 s more: so this process waits at least that long, however loaded the machine.
@@ -174,7 +174,7 @@ class LedgerTests(unittest.TestCase):
                   "from mux_lane.state import records_locked\n"
                   "with records_locked():\n"
                   "    print('held', flush=True); sys.stdin.readline(); time.sleep(0.3)\n")
-        env = {**os.environ, "HERDR_LANE_LOCK_TRACE": str(trace)}
+        env = {**os.environ, "LANE_LOCK_TRACE": str(trace)}
         holder = subprocess.Popen([sys.executable, "-c", script, "send", "a secret prompt", str(ROOT / "mux/lib")],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         self.addCleanup(holder.kill)
@@ -186,7 +186,7 @@ class LedgerTests(unittest.TestCase):
                 holder.stdin.close()  # the holder's readline returns: it releases 0.3 s later
             flock(fd, operation)
 
-        with unittest.mock.patch.dict(os.environ, {"HERDR_LANE_LOCK_TRACE": str(trace)}), \
+        with unittest.mock.patch.dict(os.environ, {"LANE_LOCK_TRACE": str(trace)}), \
                 unittest.mock.patch.object(fcntl, "flock", asked):
             self.ledger.append("lane-l", "send")  # waits for the holder, then holds the lock itself
         self.assertTrue(holder.stdin.closed, "append never asked for the lock")
@@ -222,7 +222,7 @@ class LedgerTests(unittest.TestCase):
                 os.close(fd)
             write(*args, **kwargs)
 
-        with unittest.mock.patch.dict(os.environ, {"HERDR_LANE_LOCK_TRACE": str(trace)}), \
+        with unittest.mock.patch.dict(os.environ, {"LANE_LOCK_TRACE": str(trace)}), \
                 unittest.mock.patch.object(self.state, "_trace_lock", probe):
             with self.state.records_locked():
                 pass
@@ -248,25 +248,6 @@ class LedgerTests(unittest.TestCase):
         self.ledger.tell("lane-l", "result", 2.0, via="wait", pid=9, delivered={"line": "RESULT: done"})
         self.ledger.flush(True)
         self.assertEqual(self.sent()["delivered"]["event"], 3)
-
-    def test_rows_of_an_older_lane_machine_are_logged_as_told(self) -> None:
-        """A lane machine whose herdr-lane predates the engine sends raw rows (no verdict, no reported)."""
-        watching = lane_module("watching")
-        self.state = sys.modules["mux_lane.state"]
-        self.state.write_json(self.dir / "fix-x.lane", {"pane_id": "w1:p2", "machine": "box2", "target": "me@box",
-                                                        "result_file": "/remote/result.md"})
-        self.state.write_json(self.dir / "fix-x.sent", {"time": 7.0, "send": 1, "file": "/remote/result.md"})
-        watch = watching.Watch(["fix-x"], 1)
-        spec = watching.watch_spec("fix-x")
-        events = watch.take_rows("box2", [spec], [{"lane": "fix-x", "state": "blocked", "complete": False}])
-        self.assertEqual([kind for kind, _ in events], ["blocked"])
-        watch.clocks["fix-x"] = (10_000.0, time.monotonic())  # idle long past the grace, by this watch's clock
-        events = watch.take_rows("box2", [spec], [{"lane": "fix-x", "state": "idle", "complete": False}])
-        self.assertEqual([kind for kind, _ in events], ["quiet"])
-        rows = self.ledger.events("fix-x")
-        self.assertEqual([(row["ev"], row["via"], row["machine"], row["send"]) for row in rows],
-                         [("blocked", "watch", "box2", 1), ("quiet", "watch", "box2", 1)])
-        self.assertEqual(json.loads((self.dir / "fix-x.sent").read_text())["reported"], ["quiet"])
 
     def test_events_keep_lines_and_capped_texts_never_bodies(self) -> None:
         self.ledger.told("lane-l", "checkpoint", 0.0, via="watch", texts=["a  b\nc" * 200] * 10,
@@ -297,14 +278,14 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
             (bin_dir / name).chmod(0o755)
         self.calls = self.base / "calls.log"
         self.state = self.base / "state"
-        self.dir = self.state / "herdr-lane"
+        self.dir = self.state / "lane"
         self.dir.mkdir(parents=True)
-        self.env = {**os.environ, "PATH": path_without_ff(bin_dir), "FAKE_LOG": str(self.calls),
+        self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": path_without_ff(bin_dir), "FAKE_LOG": str(self.calls),
                     "XDG_STATE_HOME": str(self.state), "FAKE_WAIT": "done", "CODEX_HOME": str(self.base / "codex-home"),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
-                    "HERDR_LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",                     "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "HERDR_LANE_LOCK_TIMEOUT_S", "HERDR_LANE_FLUSH_TIMEOUT_S", "HERDR_LANE_FLUSHER_TIMEOUT_S",
-                    "HERDR_LANE_LOCK_TRACE", "HERDR_LANE_CODEX_QUEUE_TIMEOUT_S"):
+                    "LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",                     "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "LANE_LOCK_TIMEOUT_S", "LANE_FLUSH_TIMEOUT_S", "LANE_FLUSHER_TIMEOUT_S",
+                    "LANE_LOCK_TRACE", "LANE_CODEX_QUEUE_TIMEOUT_S"):
             self.env.pop(key, None)
         self._holders: list[subprocess.Popen[str]] = []
 
@@ -368,13 +349,13 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
     def test_records_locked_timeout_try_locked_and_lock_trace(self) -> None:
         state_mod = lane_module("state", XDG_STATE_HOME=str(self.state))
         errors_mod = sys.modules["mux_lane.errors"]
-        self.assertIn("LANE_LOCK_TRACE", state_mod.records_locked.__doc__ or "")  # alias HERDR_LANE_LOCK_TRACE
+        self.assertIn("LANE_LOCK_TRACE", state_mod.records_locked.__doc__ or "")
         self.assertIn("LANE_LOCK_TRACE", state_mod.try_locked.__doc__ or "")
         self.assertIn("LANE_LOCK_TRACE", state_mod._trace_lock.__doc__ or "")
         trace = self.base / "trace.jsonl"
         holder = self.start_lock_holder(30.0)
         with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state),
-                                                   "HERDR_LANE_LOCK_TRACE": str(trace)}):
+                                                   "LANE_LOCK_TRACE": str(trace)}):
             with state_mod.try_locked() as locked:
                 self.assertFalse(locked)
             started = time.monotonic()
@@ -404,7 +385,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
                 with self.subTest(extra=extra):
                     started = time.monotonic()
                     res = subprocess.run([sys.executable, str(TOOL), "send", "lane-s", "hello", *extra],
-                                         env={**self.env, "HERDR_LANE_LOCK_TIMEOUT_S": "0.3"},
+                                         env={**self.env, "LANE_LOCK_TIMEOUT_S": "0.3"},
                                          capture_output=True, text=True, timeout=15)
                     self.assertLess(time.monotonic() - started, 5.0)
                     self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
@@ -429,7 +410,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         started = time.monotonic()
         proc = subprocess.Popen([sys.executable, str(TOOL), "wait", "lane-w", "--foreground",
                                  "--until-file", str(result_w)],
-                                env={**self.env, "HERDR_LANE_FLUSH_TIMEOUT_S": "0.5"},
+                                env={**self.env, "LANE_FLUSH_TIMEOUT_S": "0.5"},
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         out = proc.stdout.read()  # must reach EOF promptly even while detached flusher lives
         err = proc.stderr.read()
@@ -459,7 +440,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
                                                           "result_file": str(result_s)}))
         proc_s = subprocess.Popen([sys.executable, str(TOOL), "send", "lane-s", "go", "--foreground",
                                    "--until-file", str(result_s)],
-                                  env={**self.env, "HERDR_LANE_FLUSH_TIMEOUT_S": "0.5"},
+                                  env={**self.env, "LANE_FLUSH_TIMEOUT_S": "0.5"},
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.assertTrue(self.wait_until(lambda: (self.dir / "lane-s.pid").exists()), "send did not arm wait")
         holder_s = self.start_lock_holder(30.0)
@@ -491,7 +472,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         holder_m = self.start_lock_holder(30.0)
         started_m = time.monotonic()
         proc_m = subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-a", "lane-b", "--foreground"],
-                                  env={**self.env, "HERDR_LANE_FLUSH_TIMEOUT_S": "0.5"},
+                                  env={**self.env, "LANE_FLUSH_TIMEOUT_S": "0.5"},
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         out_m = proc_m.stdout.read()
         err_m = proc_m.stderr.read()
@@ -565,7 +546,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
                 "checkpoints": {"lane": name, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
             }))
         res = subprocess.run([sys.executable, str(TOOL), "watch", *lanes, "--foreground"],
-                             env={**self.env, "HERDR_LANE_LOCK_TRACE": str(trace)},
+                             env={**self.env, "LANE_LOCK_TRACE": str(trace)},
                              capture_output=True, text=True, timeout=30)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         rows = [json.loads(line) for line in trace.read_text().splitlines()]
@@ -653,7 +634,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         started = time.monotonic()
         parent = subprocess.Popen(
             [sys.executable, "-c", launcher, str(TOOL), str(rpath)],
-            env={**self.env, "HERDR_LANE_FLUSH_TIMEOUT_S": "0.5"},
+            env={**self.env, "LANE_FLUSH_TIMEOUT_S": "0.5"},
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
         parent_pgid = parent.pid
@@ -684,7 +665,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state), "HERDR_PANE_ID": "w1:p7"}):
             ledger.stage()
             ledger.tell("lane-t", "result", t1, via="wait", pid=42, delivered={"line": "RESULT: done"})
-            self.assertFalse(ledger.flush(True, timeout=0.1, by="herdr-lane wait"))
+            self.assertFalse(ledger.flush(True, timeout=0.1, by="lane wait"))
         flushes = self.claims_flushes()
         self.assertEqual(len(flushes), 1)
         # Before the flusher runs, simulate a newer send T2 replacing .sent!
@@ -707,7 +688,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state), "HERDR_PANE_ID": "w1:p7"}):
             ledger.stage()
             ledger.tell("lane-c", "result", t1, via="wait", pid=42, delivered={"line": "RESULT: done"})
-            self.assertFalse(ledger.flush(True, timeout=0.1, by="herdr-lane wait"))
+            self.assertFalse(ledger.flush(True, timeout=0.1, by="lane wait"))
         # Release lock and immediately have a second command deliver the same lane concurrently.
         self.release_holder(holder)
         with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state), "HERDR_PANE_ID": "w1:p7"}):
@@ -742,13 +723,13 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
 
         # 2) Valid v=1 payload >1 day old replayed by autoprune; fresh (<1 day) left alone
         old_valid = claims / "flush-old-valid.json"
-        old_valid.write_text(json.dumps({"v": 1, "by": "herdr-lane wait", "entries": [
+        old_valid.write_text(json.dumps({"v": 1, "by": "lane wait", "entries": [
             {"what": "told", "lane": "lane-p", "ev": "result", "send_time": t1,
              "options": {"via": "wait", "pid": 7, "by": "w1:p7", "delivered": {"line": "RESULT: done"}}}
         ]}))
         os.utime(old_valid, (old_ts, old_ts))
         fresh_valid = claims / "flush-fresh.json"
-        fresh_valid.write_text(json.dumps({"v": 1, "by": "herdr-lane wait", "entries": [
+        fresh_valid.write_text(json.dumps({"v": 1, "by": "lane wait", "entries": [
             {"what": "event", "lane": "lane-p", "ev": "ended", "fields": {"reason": "timeout"}}
         ]}))
         with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}):
@@ -763,7 +744,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
 
         # 3) Flusher exits cleanly (0) when state_dir is gone and never recreates it
         gone_state = self.base / "gone-state"
-        gone_payload = gone_state / "herdr-lane" / ".claims" / "flush-gone.json"
+        gone_payload = gone_state / "lane" / ".claims" / "flush-gone.json"
         with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(gone_state)}):
             self.assertEqual(ledger.run_flusher(gone_payload), 0)
         self.assertFalse(gone_state.exists())
@@ -773,7 +754,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         started = time.monotonic()
         res = subprocess.run(
             [sys.executable, str(TOOL), "wait", "lane-q", "--thread", "thread-9", "--no-detach"],
-            env={**self.env, "FAKE_CODEX_SLEEP": "10", "HERDR_LANE_CODEX_QUEUE_TIMEOUT_S": "0.4"},
+            env={**self.env, "FAKE_CODEX_SLEEP": "10", "LANE_CODEX_QUEUE_TIMEOUT_S": "0.4"},
             capture_output=True, text=True, timeout=15,
         )
         elapsed = time.monotonic() - started

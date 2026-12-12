@@ -716,10 +716,10 @@ class ForgeTaskTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.state()["prs"]["9"]["isDraft"])
 
-    def test_a_capability_granted_by_herdr_lane_allow_counts(self) -> None:
+    def test_a_capability_granted_by_herdr_backend_lane_allow_counts(self) -> None:
         state = Path(self.tmp.name) / "lane-state"
-        (state / "herdr-lane").mkdir(parents=True)
-        (state / "herdr-lane/lane-x.lane").write_text(json.dumps(
+        (state / "lane").mkdir(parents=True)
+        (state / "lane/lane-x.lane").write_text(json.dumps(
             {"pane_id": "w1:p4", "allow": ["forge-ready"], "allow_changed": 1.0}))
         self.env.update(LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW="", HERDR_PANE_ID="w1:p4",
                         XDG_STATE_HOME=str(state))
@@ -728,7 +728,6 @@ class ForgeTaskTests(unittest.TestCase):
         self.env["HERDR_PANE_ID"] = "w1:p9"  # not the lane's own pane: the start value (none) holds
         refused = self.run_tool("finish", "9", "--head", self.head)
         self.assertIn("with lane allow lane-x +forge-finish", refused.stderr)
-        self.assertNotIn("herdr-lane", refused.stderr)
 
     def test_a_service_window_and_an_unnamed_lane_hold_no_capability(self) -> None:
         """Security review of PR #68, finding 1: `env -u LOOMATIC_LANE mux-service start x -- python3 forge_task.py
@@ -736,8 +735,8 @@ class ForgeTaskTests(unittest.TestCase):
         capability, whatever the lane's record or LOOMATIC_LANE_ALLOW says; a lane whose name is gone
         (LOOMATIC_LANE_SHIMS only, or a lane started before the rename) holds none either."""
         state = Path(self.tmp.name) / "lane-state"
-        (state / "herdr-lane").mkdir(parents=True)
-        (state / "herdr-lane/lane-x.lane").write_text(json.dumps({"pane_id": "w1:p4", "allow": ["forge-ready",
+        (state / "lane").mkdir(parents=True)
+        (state / "lane/lane-x.lane").write_text(json.dumps({"pane_id": "w1:p4", "allow": ["forge-ready",
                                                                                                "forge-finish"]}))
         self.env.update(XDG_STATE_HOME=str(state))
         for marks in ({"LOOMATIC_LANE": "lane-x", "LOOMATIC_LANE_ALLOW": "forge-ready,forge-finish",
@@ -1186,7 +1185,7 @@ time.sleep(10)
         # forge/machines.py mirrors mux/lib/herdr_shared.py (forge-task is installed on its own): the same
         # `herdr machine list --json` rows (target, enabled, label else id) and the same SSH call, with
         # shorter bounds on purpose (a step of finish, bounded per machine): ConnectTimeout 5, keepalives 10 s x 2;
-        # a connection of its own, as herdr-lane's held streams.
+        # a connection of its own, as lane's held streams.
         tool, core = load_tool("machines"), load_tool("core")
         written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
         sys.path.insert(0, str(ROOT / "mux/lib"))
@@ -1604,8 +1603,8 @@ class LaneNameTransitionTests(unittest.TestCase):
         return {"XDG_STATE_HOME": str(self.state), "HOME": str(self.state), **values}
 
     def record(self, name: str, allow: list[str]) -> None:
-        (self.state / "herdr-lane").mkdir(exist_ok=True)
-        (self.state / f"herdr-lane/{name}.lane").write_text(json.dumps({"pane_id": f"p-{name}", "allow": allow}))
+        (self.state / "lane").mkdir(exist_ok=True)
+        (self.state / f"lane/{name}.lane").write_text(json.dumps({"pane_id": f"p-{name}", "allow": allow}))
 
     def test_the_lane_name_its_shims_or_a_former_variable_is_a_lane(self) -> None:
         """Mutation caught: ignoring LOOMATIC_LANE_SHIMS or the former variables for lane membership (a lane whose
@@ -1638,7 +1637,7 @@ class LaneNameTransitionTests(unittest.TestCase):
         """Security review of PR #160, B2, after the rename: DOTFILES_LANE=lane-b beside LOOMATIC_LANE=lane-a on
         lane-a's pane is ignored, so it neither narrows nor widens lane-a's records. Mutation caught: reading a name
         from the former variable again."""
-        lanes = self.state / "herdr-lane"
+        lanes = self.state / "lane"
         lanes.mkdir(exist_ok=True)
         (lanes / "lane-a.lane").write_text(json.dumps({"pane_id": "block:a", "allow": ["forge-ready", "merge"]}))
         (lanes / "lane-b.lane").write_text(json.dumps({"pane_id": "block:b", "allow": []}))

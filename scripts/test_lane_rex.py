@@ -33,7 +33,7 @@ for the other multiplexer, for lanes driven across backends by their records.
 A lane on a Rex host (`lane start --machine box2`): the fake rex keeps a second state file for the host
 `box2` (`-S box2`, or any rex run there through the fake ssh), whose terminals run with the host's own
 XDG_STATE_HOME; `-S` anything else, or FAKE_REX_HOST_DOWN, is rex's exit 4. The fake ssh and zsh run
-`herdr-lane remote` here as the host (its state directory, FAKE_ON_PEER), as scripts/test_herdr_lane_machines.py
+`lane remote` here as the host (its state directory, FAKE_ON_PEER), as scripts/test_lane_machines.py
 does for a Herdr machine, and can be down (FAKE_SSH_DOWN, exit 255).
 The fakes are scripts/fake_mux_fixtures.py's. This file holds the base (LaneRexTestCase) and the start tests; the
 other test_lane_rex_*.py files hold the rest (dialogs, wait, status, close, remote, send, lock, notice,
@@ -62,7 +62,7 @@ from fake_mux_fixtures import FAKE_AGENT, FAKE_HERDR_JSON, FAKE_REX, FAKE_SHELL,
 
 ROOT = Path(__file__).resolve().parents[1]
 LANE = ROOT / "mux/bin/lane"
-HERDR_LANE = ROOT / "herdr/bin/herdr-lane"
+HERDR_LANE = ROOT / "mux/bin/lane"
 RUNNER = ROOT / "mux/lib/mux_rex/lane_runner.py"
 SESSION = "session:01-test"
 CALLER = "block:00-caller"
@@ -90,7 +90,7 @@ class LaneRexTestCase(unittest.TestCase):
         self.herdr_state = self.tmp / "herdr-state.json"
         self.herdr_log = self.tmp / "herdr-calls.jsonl"
         self.state_home = self.tmp / "state"
-        self.lanes = self.state_home / "herdr-lane"
+        self.lanes = self.state_home / "lane"
         self.home = self.tmp / "home"
         self.home.mkdir()
         self.cwd = self.tmp / "project"
@@ -116,7 +116,7 @@ class LaneRexTestCase(unittest.TestCase):
         env = {"PATH": system_path(self.bin), "HOME": str(self.home), "XDG_STATE_HOME": str(self.state_home),
                "FAKE_REX_STATE": str(self.state), "REX_BLOCK": CALLER, "LANE_REX": str(self.bin / "rex"),
                "SHELL": str(self.bin / "ksh"), "CLAUDE_CODE_SESSION_ID": "coordinator-session",
-               "HERDR_LANE_REX_QUIET_READY_S": "0.5", "HERDR_LANE_REX_PASTE_SETTLE_S": "0.05",
+               "LANE_REX_QUIET_READY_S": "0.5", "LANE_REX_PASTE_SETTLE_S": "0.05",
                "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "HERDR_HEAVY_BIN": str(self.heavy), **hygiene.env()}
         return {**env, **extra}
 
@@ -162,8 +162,8 @@ class LaneRexTestCase(unittest.TestCase):
         self.herdr_state.write_text(json.dumps({"panes": panes, "agents": agents, "log": str(self.herdr_log)}))
         return {"PATH": system_path(self.herdr_bin, self.bin), "FAKE_HERDR_STATE": str(self.herdr_state)}
 
-    def herdr_lane_record(self, name: str, pane: str, coordinator: str = HERDR_COORDINATOR) -> dict:
-        """A Herdr lane's start record (no backend: every record before Rex), as `herdr-lane start` writes it."""
+    def herdr_backend_lane_record(self, name: str, pane: str, coordinator: str = HERDR_COORDINATOR) -> dict:
+        """A Herdr lane's start record (no backend: every record before Rex), as `lane start` writes it."""
         self.lanes.mkdir(parents=True, exist_ok=True)
         record = {"pane_id": pane, "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude", "cwd": str(self.cwd),
                   "coordinator": coordinator, "coordinator_workspace": "w1", "allow": [], "started": time.time(),
@@ -338,7 +338,7 @@ class LaneRexTest(LaneRexTestCase):
         self.assertNotEqual(rows[0]["state"], "blocked")
 
     def test_a_failed_block_rename_closes_the_block_it_created(self) -> None:
-        # As on Herdr (test_herdr_lane_start): a window this start created is closed again when its rename fails.
+        # As on Herdr (test_lane_start): a window this start created is closed again when its rename fails.
         wrapper = self.bin / "rex-renames-fail"
         wrapper.write_text(f'#!/bin/sh\ncase "$*" in *"block rename"*) echo "rename refused" >&2; exit 1 ;; esac\n'
                            f'exec "{self.bin / "rex"}" "$@"\n')
@@ -353,7 +353,7 @@ class LaneRexTest(LaneRexTestCase):
         self.assertFalse((self.lanes / "lane-n.lane").exists())
 
     def test_a_failed_screen_read_is_unreadable(self) -> None:
-        # As on Herdr (test_herdr_lane_start): a failed capture is no screen, never searched for the model.
+        # As on Herdr (test_lane_start): a failed capture is no screen, never searched for the model.
         wrapper = self.bin / "rex-capture-fails"
         wrapper.write_text('#!/bin/sh\ncase "$*" in *capture*) echo \'{"error":"no block high on Opus"}\'; exit 1 ;; '
                            f'esac\nexec "{self.bin / "rex"}" "$@"\n')
@@ -363,9 +363,9 @@ class LaneRexTest(LaneRexTestCase):
         self.assertIn("model: screen not readable", done.stdout)
 
     def test_a_role_and_a_wt_branch_start_on_rex(self) -> None:
-        # Shared code (routing, checkouts) covered on Herdr by test_herdr_lane_start and _coordination: the same
+        # Shared code (routing, checkouts) covered on Herdr by test_lane_start and _coordination: the same
         # route and worktree on Rex.
-        from test_herdr_lane_coordination import FAKE_WT
+        from test_lane_coordination import FAKE_WT
         config = self.tmp / "config"
         (config / "mux").mkdir(parents=True)
         (config / "mux/routing.toml").write_text('[roles.writer]\nkind = "claude"\nmodel = "claude-opus-5-5"\n'
@@ -400,7 +400,7 @@ class LaneRexTest(LaneRexTestCase):
         rex = " ".join(self.lane("start", "--help").stdout.split())
         self.assertIn("--machine MACHINE a Rex host (rex hosts)", rex)
         self.assertNotIn("Herdr machine", rex)
-        herdr = " ".join(self.lane("start", "--help", tool=HERDR_LANE).stdout.split())
+        herdr = " ".join(self.lane("start", "--help", tool=HERDR_LANE, MUX_BACKEND="herdr").stdout.split())
         self.assertIn("--machine MACHINE a saved Herdr machine (herdr machine list)", herdr)
         for command in ("send", "wait"):
             shown = " ".join(self.lane(command, "--help").stdout.split())

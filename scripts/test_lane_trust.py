@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-lane's answers to a harness's workspace-trust dialog (Claude, agy, Codex) and the trust a close forgets."""
+"""lane's answers to a harness's workspace-trust dialog (Claude, agy, Codex) and the trust a close forgets."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import temporary_directory  # noqa: E402
-from test_herdr_lane import GIT_ENV, LifecycleTestCase, ROOT, TOOL, git_repo, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import GIT_ENV, LifecycleTestCase, ROOT, TOOL, git_repo, lane_module, no_auto_prune  # noqa: E402
 
 
 class LifecycleTrustTests(LifecycleTestCase):
@@ -107,7 +107,7 @@ class LifecycleTrustTests(LifecycleTestCase):
         self.assertEqual(self.keys(), ["enter"])  # "Yes" is agy's first option, already selected
         self.assertIn(real, json.loads(self.agy_settings().read_text())["trustedWorkspaces"])
         # the trust agy saved is the lane's doing: the close may forget it
-        self.assertIs(json.loads((self.base / "xdg/herdr-lane/lane-a.lane").read_text())["startup_dialog"], True)
+        self.assertIs(json.loads((self.base / "xdg/lane/lane-a.lane").read_text())["startup_dialog"], True)
         closed = self.run_tool("close", "lane-a")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertIn(f"agy no longer trusts {real}", closed.stdout)
@@ -134,7 +134,7 @@ class LifecycleTrustTests(LifecycleTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("workspace trust accepted", result.stdout)
         self.assertEqual(self.keys(), [])
-        record = json.loads((self.base / "xdg/herdr-lane/lane-a.lane").read_text())
+        record = json.loads((self.base / "xdg/lane/lane-a.lane").read_text())
         self.assertIn(real, record["agy_untrusted"])
         self.assertNotIn("startup_dialog", record)
         self.agy_settings().parent.mkdir(parents=True)
@@ -174,7 +174,7 @@ class LifecycleTrustTests(LifecycleTestCase):
         self.assertIn("lane-a: pane w1:p2 closed and released", closed.stdout)
         self.assertIn("agy trust cleanup skipped (PermissionError", closed.stdout)
         self.assertIn(f"remove {real} from trustedWorkspaces in {self.agy_settings()}", closed.stdout)
-        self.assertFalse((self.base / "xdg/herdr-lane/lane-a.lane").exists(), "the close's bookkeeping ran")
+        self.assertFalse((self.base / "xdg/lane/lane-a.lane").exists(), "the close's bookkeeping ran")
         self.assertEqual(self.agy_settings().read_text(), saved)
         self.assertEqual(sorted(path.name for path in self.agy_settings().parent.iterdir()), ["settings.json"])
 
@@ -403,7 +403,7 @@ class AgyTrustTests(unittest.TestCase):
         outputs = [json.loads(closer.communicate(timeout=60)[0]) for closer in closers]
         self.assertEqual(outputs, [[[path], ""] for path in paths])
         self.assertEqual(self.saved(), {"trustedWorkspaces": ["/keep"]})
-        self.assertTrue((self.base / "xdg/herdr-lane/.claims/.agy-settings.lock").exists())
+        self.assertTrue((self.base / "xdg/lane/.claims/.agy-settings.lock").exists())
 
     def test_a_lock_held_past_its_bound_skips_the_update(self) -> None:
         self.write({"trustedWorkspaces": ["/wt"]})
@@ -455,7 +455,7 @@ class AgyTrustTests(unittest.TestCase):
         real.mkdir()
         link = self.base / "link-wt"
         link.symlink_to(real)
-        done = subprocess.run([sys.executable, "-B", str(TOOL), "remote", "origin", "--protocol", "5",
+        done = subprocess.run([sys.executable, "-B", str(TOOL), "remote", "origin", "--protocol", "6",
                                "--cwd", str(link)], capture_output=True, text=True, timeout=30, env=os.environ)
         self.assertEqual(done.returncode, 0, done.stderr)
         answer = json.loads(done.stdout)

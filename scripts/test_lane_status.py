@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-lane status, history, read, whoami and checkpoint."""
+"""lane status, history, read, whoami and checkpoint."""
 from __future__ import annotations
 
 import hashlib
@@ -14,7 +14,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
-from test_herdr_lane import LifecycleTestCase, TOOL, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, TOOL, no_auto_prune  # noqa: E402
 
 
 class LifecycleStatusTests(LifecycleTestCase):
@@ -78,7 +78,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
         pane = next(p["pane_id"] for p in self.panes() if p.get("label") == "lane-h")
         release = self.cwd / "release"
-        heavy = TOOL.with_name("herdr-heavy")
+        heavy = TOOL.with_name("lane-heavy")
         holder = subprocess.Popen([sys.executable, str(heavy), sys.executable, "-c",
                                    "import os, time\nend = time.time() + 30\n"
                                    f"while not os.path.exists({str(release)!r}) and time.time() < end: time.sleep(0.05)"],
@@ -106,18 +106,18 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.set_status("lane-b", "blocked")
         self.set_status("lane-w", "working")
         self.set_status("lane-a", "working")
-        # lane-a has an armed wait: a live process that is a herdr-lane wait on it.
-        armed = subprocess.Popen(["sh", "-c", "sleep 30; :", "herdr-lane", "wait", "lane-a"])
+        # lane-a has an armed wait: a live process that is a lane wait on it.
+        armed = subprocess.Popen(["sh", "-c", "sleep 30; :", "lane", "wait", "lane-a"])
         try:
-            pid = self.base / "xdg/herdr-lane/lane-a.pid"
+            pid = self.base / "xdg/lane/lane-a.pid"
             pid.write_text(json.dumps({"pid": armed.pid, "lane": "lane-a"}))
             rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
             self.assertEqual(rows["lane-b"]["marks"], ["WAITING FOR INPUT", "NO WAIT ARMED"])
-            self.assertIn("herdr-lane read lane-b", rows["lane-b"]["warnings"][0])
+            self.assertIn("lane read lane-b", rows["lane-b"]["warnings"][0])
             self.assertEqual(rows["lane-w"]["marks"], ["NO WAIT ARMED"])
             self.assertIn("never `... &`", rows["lane-w"]["warnings"][0])
             self.assertEqual(rows["lane-i"]["marks"], ["IDLE, NO RESULT"])
-            self.assertIn(f"re-arm with herdr-lane wait lane-i --until-file {result}", rows["lane-i"]["warnings"][0])
+            self.assertIn(f"re-arm with lane wait lane-i --until-file {result}", rows["lane-i"]["warnings"][0])
             self.assertEqual((rows["lane-a"]["marks"], rows["lane-a"]["warnings"], rows["lane-a"]["wait_armed"]),
                              ([], [], True))
             self.assertEqual(rows["lane-q"]["marks"], [])  # idle and never sent to: nothing to flag
@@ -147,7 +147,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertIsInstance(row["told"]["pid"], int)
         text = self.run_tool("status").stdout
         self.assertIn("  [RESULT UNACKED]", text)
-        self.assertRegex(text, r"  told: result \d+ s ago via wait pid \d+ \(event #\d+, herdr-lane history lane-t\)")
+        self.assertRegex(text, r"  told: result \d+ s ago via wait pid \d+ \(event #\d+, lane history lane-t\)")
         self.assertNotIn("not told yet", text)
         self.assertEqual(self.run_tool("result", "lane-t").returncode, 0)
         [row] = json.loads(self.run_tool("status", "--json").stdout)
@@ -158,12 +158,12 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertEqual((row["marks"], row["owed"]), (["result unread (no wait armed)"], ["result"]))
         self.assertIn("  not told yet: result (no wait armed)", self.run_tool("status").stdout)
         # A once-per-send outcome already told is not owed again; one never told is.
-        sent = self.base / "xdg/herdr-lane/lane-t.sent"
+        sent = self.base / "xdg/lane/lane-t.sent"
         result.unlink()
         self.run_tool("send", "lane-t", "go", "--no-wait")
         record = self.record("lane-t")
         record.pop("result_file")
-        (self.base / "xdg/herdr-lane/lane-t.lane").write_text(json.dumps(record))
+        (self.base / "xdg/lane/lane-t.lane").write_text(json.dumps(record))
         [row] = json.loads(self.run_tool("status", "--json").stdout)
         self.assertEqual((row["situation"], row["owed"], row["told"]), ("settled", ["settled"], None))
         sent.write_text(json.dumps({**json.loads(sent.read_text()), "reported": ["settled"]}))
@@ -186,7 +186,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertIn("(it already ended with a RESULT: line)", rows[1])
         for text in ("secret body", "the prompt body"):
             self.assertNotIn(text, shown.stdout)
-            self.assertNotIn(text, (self.base / "xdg/herdr-lane/lane-y.events").read_text())
+            self.assertNotIn(text, (self.base / "xdg/lane/lane-y.events").read_text())
         raw = json.loads(self.run_tool("history", "lane-y", "--json", "--lines", "1").stdout)
         self.assertEqual([(row["ev"], row["seq"]) for row in raw], [("result", 4)])
         self.assertEqual(raw[0]["sha256"], hashlib.sha256(result.read_bytes()).hexdigest())
@@ -204,7 +204,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertIn("lane-none: no events recorded here", none.stdout)
         self.assertEqual(self.run_tool("history", "lane-none", "--json").stdout.strip(), "[]")
         # Inside a lane started from another machine, the history is on its coordinator's machine.
-        (self.base / "xdg/herdr-lane/lane-m.mirror").write_text(json.dumps({"pane_id": "w1:p1",
+        (self.base / "xdg/lane/lane-m.mirror").write_text(json.dumps({"pane_id": "w1:p1",
                                                                             "coordinator_host": "box3"}))
         inside = self.run_tool("history", "lane-m", LOOMATIC_LANE="lane-m")
         self.assertEqual(inside.returncode, 0, inside.stderr)
@@ -225,7 +225,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         lane_env = {"CLAUDE_CODE_SESSION_ID": "lane-session", "HERDR_PANE_ID": pane}
         result = self.run_tool("checkpoint", "night lanes may be released", **lane_env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        log = self.base / "xdg/herdr-lane/lane-c.checkpoints"
+        log = self.base / "xdg/lane/lane-c.checkpoints"
         self.assertIn(f"checkpoint recorded for lane lane-c in {log}", result.stdout)
         self.assertIn("Keep working.", result.stdout)
         entry = json.loads(log.read_text().splitlines()[-1])
@@ -233,7 +233,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertIn("herdr notification show Lane lane-c: checkpoint --body night lanes may be released",
                       self.calls_of("notification"))
         # On a lane's machine the start record lives with the coordinator: the agent name suffices.
-        (self.base / "xdg/herdr-lane/lane-c.lane").unlink()
+        (self.base / "xdg/lane/lane-c.lane").unlink()
         text = self.base / "decision.md"
         text.write_text("pick a db:\npostgres or sqlite\n")
         remote = self.run_tool("checkpoint", "--file", str(text), **lane_env)
@@ -248,13 +248,13 @@ class LifecycleStatusTests(LifecycleTestCase):
         pane = state["panes"][-1]["pane_id"]
         result = self.run_tool("checkpoint", "x", CLAUDE_CODE_SESSION_ID="lane-session", HERDR_PANE_ID=pane)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.base / "xdg/herdr-lane/lane-r.checkpoints").exists())
+        self.assertTrue((self.base / "xdg/lane/lane-r.checkpoints").exists())
 
     def test_checkpoint_outside_a_lane_explains_and_fails(self) -> None:
         coordinator = self.run_tool("checkpoint", "x")  # the coordinator's own pane: no agent name, no record
         self.assertEqual(coordinator.returncode, 1)
         self.assertIn("pane w1:p1 is not a lane", coordinator.stderr)
-        self.assertIn("herdr-lane start names a lane's agent after the lane", coordinator.stderr)
+        self.assertIn("lane start names a lane's agent after the lane", coordinator.stderr)
         nowhere = self.run_tool("checkpoint", "x", CLAUDE_CODE_SESSION_ID="other", HERDR_PANE_ID="w7:p7")
         self.assertEqual(nowhere.returncode, 1)
         self.assertIn("not run from a Herdr pane", nowhere.stderr)
@@ -262,8 +262,8 @@ class LifecycleStatusTests(LifecycleTestCase):
         for args in ((), ("x", "--file", "y"), ("  ",)):
             with self.subTest(args=args):
                 self.assertEqual(self.run_tool("checkpoint", *args).returncode, 2)
-        self.assertFalse((self.base / "xdg/herdr-lane").exists() and
-                         list((self.base / "xdg/herdr-lane").glob("*.checkpoints")))
+        self.assertFalse((self.base / "xdg/lane").exists() and
+                         list((self.base / "xdg/lane").glob("*.checkpoints")))
         self.assertEqual(self.calls_of("notification"), [])
 
     def test_send_without_until_file_waits_on_the_recorded_result_file(self) -> None:
@@ -273,7 +273,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         out = self.run_tool("send", "lane-s", "use 8080", "--timeout-min", "0.02").stdout
         self.assertIn(f"Waits on the recorded result file {result} (--until-file default).", out)
         self.assertIn("timed out", out)  # the old BLOCKED line does not count, and idle alone does not end it
-        self.assertIn(f"re-arm with herdr-lane wait lane-s --until-file {result}", out)
+        self.assertIn(f"re-arm with lane wait lane-s --until-file {result}", out)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

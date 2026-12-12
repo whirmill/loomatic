@@ -453,7 +453,7 @@ export AGY_CLI_DISABLE_AUTO_UPDATE=true
 # `claude-full` starts one session with all three (`claude-full --continue`
 # reopens the last conversation with them); it unsets the Artifact switch,
 # since no value of it turns the tool back on. Chrome follows Claude Code's own
-# setting. Herdr lanes set their own (herdr-lane start).
+# setting. Lanes set their own (lane start).
 export ENABLE_CLAUDEAI_MCP_SERVERS="${ENABLE_CLAUDEAI_MCP_SERVERS:-false}"
 export CLAUDE_CODE_DISABLE_ARTIFACT="${CLAUDE_CODE_DISABLE_ARTIFACT:-1}"
 export CLAUDE_CODE_SEND_FEEDBACK="${CLAUDE_CODE_SEND_FEEDBACK:-0}"

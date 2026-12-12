@@ -63,7 +63,7 @@ class ChangedSinceTests(unittest.TestCase):
     def test_paths_map_to_components(self) -> None:
         base = self.git("rev-parse", "HEAD")
         self.assertEqual(self.picked(base), [])
-        self.write("herdr/bin/herdr-lane", "#!/bin/sh\n")
+        self.write("herdr/bin/herdr-service", "#!/bin/sh\n")
         self.write("docs/herdr.md", "doc\n")
         self.commit("herdr helper")
         self.assertEqual(self.picked(base), ["herdr"])
@@ -244,7 +244,7 @@ class ChangedSinceTests(unittest.TestCase):
             app.write_install_record(components=["zsh"], dependencies=["git"], advance=True)
         record = json.loads((self.root / "home/.local/state/loomatic/installed.json").read_text())
         self.assertEqual((record["commit"], record["components"], record["dependencies"]), (base, ["zsh"], ["git"]))
-        self.write("herdr/bin/herdr-lane", "#!/bin/sh\n")
+        self.write("herdr/bin/herdr-service", "#!/bin/sh\n")
         moved = self.commit("herdr helper")
         self.assertEqual(self.picked("installed"), ["herdr"])
         # A partial or files-only install keeps the commit, adding what it installed.
@@ -270,7 +270,7 @@ class ChangedSinceTests(unittest.TestCase):
         app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
         with contextlib.redirect_stdout(io.StringIO()):
             app.write_install_record(components=["zsh"], dependencies=[], advance=True)
-        self.write("herdr/bin/herdr-lane", "#!/bin/sh\n")
+        self.write("herdr/bin/herdr-service", "#!/bin/sh\n")
         diffed = self.commit("herdr helper")
         app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -471,7 +471,7 @@ class ChangedSinceTests(unittest.TestCase):
         record_path.write_text(json.dumps({
             "format": 1, "commit": c1, "components": self.app().default_components(), "dependencies": [],
         }))
-        self.write("herdr/bin/herdr-lane", "#!/bin/sh\necho missed\n")
+        self.write("herdr/bin/herdr-service", "#!/bin/sh\necho missed\n")
         c2 = self.commit("change herdr")
         self.write("git/.gitconfig", "[user]\n\tname = t\n")
         c3 = self.commit("change git")

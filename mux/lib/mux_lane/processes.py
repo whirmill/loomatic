@@ -20,7 +20,7 @@ from .state import log, rearm_command, state_path, write_json
 
 
 def codex_queue_timeout() -> float:
-    """Bound (seconds) for `codex queue` (LANE_CODEX_QUEUE_TIMEOUT_S, alias HERDR_LANE_..., default 30)."""
+    """Bound (seconds) for `codex queue` (LANE_CODEX_QUEUE_TIMEOUT_S, default 30)."""
     raw = mux_shared.lane_env("CODEX_QUEUE_TIMEOUT_S")
     return float(raw) if raw else CODEX_QUEUE_TIMEOUT_S
 
@@ -50,12 +50,12 @@ def wake(lane: str, thread: str, message: str, path: Path, title: str = " needs 
 
 
 def waits_on(command: str, lane: str) -> bool:
-    """Whether a process command line is a herdr-lane (or `lane`) wait on this lane: `send|wait <lane>` or
+    """Whether a process command line is a `lane` wait on this lane: `send|wait <lane>` or
     `watch ... <lane> ...` here, `remote watch ... --lane <lane>` or `remote lanes ... --lane a,<lane>,b`
     (a coordinator's watch) on a lane's machine. A reused pid of anything else is not."""
-    return bool(re.search(rf"(?:herdr-lane|\blane)\b.*\s(?:send|wait|--lane)\s+{re.escape(lane)}(?:\s|$)", command)
-                or re.search(rf"(?:herdr-lane|\blane)\b.*\swatch\s(?:.*\s)?{re.escape(lane)}(?:\s|$)", command)
-                or re.search(rf"herdr-lane\b.*\sremote\s+lanes\s.*--lane\s+(?:\S*,)?{re.escape(lane)}(?:[,\s]|$)",
+    return bool(re.search(rf"\blane\b.*\s(?:send|wait|--lane)\s+{re.escape(lane)}(?:\s|$)", command)
+                or re.search(rf"\blane\b.*\swatch\s(?:.*\s)?{re.escape(lane)}(?:\s|$)", command)
+                or re.search(rf"\blane\b.*\sremote\s+lanes\s.*--lane\s+(?:\S*,)?{re.escape(lane)}(?:[,\s]|$)",
                              command))
 
 
@@ -229,7 +229,7 @@ def async_list() -> bool:
     bash, zsh and dash start such an asynchronous list with SIGINT and SIGQUIT ignored (POSIX,
     job control off), and Python keeps an inherited SIG_IGN; a plain command and Claude Code's
     run_in_background keep both at their defaults (checked live, 2026-11-27). Read before any
-    handler is installed. LANE_ASYNC_OK=1 (alias HERDR_LANE_ASYNC_OK) skips it for a harness that ignores both
+    handler is installed. LANE_ASYNC_OK=1 skips it for a harness that ignores both
     itself.
     """
     if mux_shared.lane_env("ASYNC_OK") == "1":

@@ -55,7 +55,7 @@ def lane_records(lane: str, environ: dict[str, str]) -> tuple[list[set[str]], li
     Mirror of lane_records in mux/lib/lane_auth/lanes.py (this package is installed on its own, under each
     harness's skills); scripts/test_lane_authority.py keeps the two equal."""
     panes = {environ.get("HERDR_PANE_ID"), environ.get("REX_BLOCK")} - {None, ""}  # a Herdr pane, a Rex block
-    state = Path(environ.get("XDG_STATE_HOME") or Path(environ.get("HOME") or Path.home()) / ".local/state") / "herdr-lane"
+    state = Path(environ.get("XDG_STATE_HOME") or Path(environ.get("HOME") or Path.home()) / ".local/state") / "lane"
     wanted = re.sub(r"[^A-Za-z0-9_.-]", "_", lane)
     try:
         paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "mux/bin"
 LIB = ROOT / "mux/lib"
 NAMES = ("lane", "lane-heavy", "mux-layout", "mux-service", "mux-job", "mux")
-HERDR = {"lane": "herdr-lane", "mux-layout": "herdr-layout", "mux-service": "herdr-service",
+HERDR = {"mux-layout": "herdr-layout", "mux-service": "herdr-service",
          "mux-job": "herdr-job"}
 
 FAKE_HERDR = """#!/bin/sh
@@ -272,32 +272,32 @@ class MuxLaunchersTest(unittest.TestCase):
             self.assertEqual(done.returncode, 7, done.stderr)
             self.assertEqual(done.stdout.splitlines(), [f"tool={tool}", "arg=start", "arg=a b", "arg=", "arg=--json"])
             self.assertEqual(done.stderr, "")
-        done = self.run_tool("lane", "send", stdin="brief text", FAKE_STDIN="1", MUX_BACKEND="herdr")
+        done = self.run_tool("mux-service", "send", stdin="brief text", FAKE_STDIN="1", MUX_BACKEND="herdr")
         self.assertIn("stdin=brief text", done.stdout.splitlines())
 
     def test_neutral_env_names_map_onto_herdr(self) -> None:
-        done = self.run_tool("lane", "status", LANE_HEAVY_MAX="3", LANE_IDLE_GRACE_S="9", MUX_SERVICE_MACHINE="box2",
-                             MUX_CALL_S="4", LANE_="ignored", HERDR_LANE_JOB_MIN_S="5", MUX_JOB_STOP_S="2",
+        done = self.run_tool("mux-service", "status", LANE_HEAVY_MAX="3", MUX_SERVICE_MACHINE="box2",
+                             MUX_CALL_S="4", LANE_="ignored", MUX_JOB_STOP_S="2",
                              MUX_BACKEND="herdr")
         self.assertEqual(done.returncode, 0, done.stderr)
         env = sorted(line for line in done.stdout.splitlines() if line.startswith("env="))
         self.assertEqual(env, ["env=HERDR_CALL_S=4", "env=HERDR_HEAVY_MAX=3", "env=HERDR_JOB_STOP_S=2",
-                               "env=HERDR_LANE_IDLE_GRACE_S=9", "env=HERDR_LANE_JOB_MIN_S=5",
                                "env=HERDR_SERVICE_MACHINE=box2"])
         self.assertEqual(done.stderr, "")
-        done = self.run_tool("lane", "status", LANE_HEAVY_MAX="3", HERDR_HEAVY_MAX="2", MUX_BACKEND="herdr")
+        done = self.run_tool("mux-service", "status", LANE_HEAVY_MAX="3", HERDR_HEAVY_MAX="2", MUX_BACKEND="herdr")
         self.assertIn("env=HERDR_HEAVY_MAX=3", done.stdout.splitlines())
-        self.assertEqual(done.stderr, "lane: LANE_HEAVY_MAX=3 overrides HERDR_HEAVY_MAX=2\n")
+        self.assertEqual(done.stderr, "mux-service: LANE_HEAVY_MAX=3 overrides HERDR_HEAVY_MAX=2\n")
 
     def test_herdr_tool_next_to_the_launcher_wins_over_path(self) -> None:
         installed = self.tmp / "installed"
         (installed / "bin").mkdir(parents=True)
         shutil.copytree(LIB / "mux_dispatch", installed / "lib/mux/mux_dispatch")
-        shutil.copy2(BIN / "lane", installed / "bin/lane")
-        sibling = installed / "bin/herdr-lane"
+        shutil.copy2(BIN / "mux-service", installed / "bin/mux-service")
+        sibling = installed / "bin/herdr-service"
         sibling.write_text("#!/bin/sh\necho sibling\n")
         sibling.chmod(0o755)
-        self.assertEqual(self.run_tool("lane", bin_dir=installed / "bin", MUX_BACKEND="herdr").stdout, "sibling\n")
+        self.assertEqual(self.run_tool("mux-service", bin_dir=installed / "bin", MUX_BACKEND="herdr").stdout,
+                         "sibling\n")
 
     def test_missing_pieces_fail_clearly(self) -> None:
         (self.herdr_bin / "herdr-service").unlink()
@@ -396,7 +396,7 @@ class MuxLaunchersTest(unittest.TestCase):
         done = self.run_tool("lane", "help", REX_BLOCK="block:1")
         self.assertEqual(done.returncode, 0, done.stderr)
         # Rex is the launcher's backend: whoami asks Rex for the caller's block, never Herdr for its pane
-        # (no rex here, so it says why; herdr-lane would look for a Herdr pane instead).
+        # (no rex here, so it says why; lane would look for a Herdr pane instead).
         for env, why in (({"REX_BLOCK": "block:1"}, "REX_BLOCK=block:1 (rex not found"),
                          ({"MUX_BACKEND": "rex"}, "REX_BLOCK is unset")):
             done = self.run_tool("lane", "whoami", **env)

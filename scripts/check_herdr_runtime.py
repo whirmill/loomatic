@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Installed-runtime check for the Herdr helpers (herdr-lane, herdr-service, herdr-job, herdr-heavy, the autoname and laneguard plugins, herdr-layout).
+"""Installed-runtime check for the Herdr helpers (the lane engine's Herdr backend, herdr-service, herdr-job, herdr-heavy, the autoname and laneguard plugins, herdr-layout).
 
 Run it after every Herdr bump: the helpers call only the CLI commands, flags and
 JSON fields listed here (git-ff-default reads pane list's cwds too), herdr-layout
-the socket methods below, and herdr-lane, herdr-service and herdr-job the event
+the socket methods below, and lane, herdr-service and herdr-job the event
 subscriptions below (herdr_events). It reads `--help`, then makes read-only calls
 and opens one event subscription on the Herdr server: inside Herdr its own (the
 current pane), outside Herdr (a Rex pane, a plain terminal) the one `herdr status
@@ -79,7 +79,7 @@ VALUES = {("agent", "wait", "--until"): ("idle", "working", "blocked", "done", "
 # layout.set_split_ratio and its presets' tab.create, pane.split, pane.rename and
 # pane.send_input mutate and are covered by its fake-server tests.
 READ_METHODS = ("pane.layout", "layout.export", "tab.list", "pane.list")
-# events.subscribe subscriptions herdr-lane and herdr-service open (pane-scoped ones take the current pane).
+# events.subscribe subscriptions lane and herdr-service open (pane-scoped ones take the current pane).
 SUBSCRIPTIONS = ("pane.agent_status_changed", "pane.exited", "pane.closed", "pane.moved", "pane.updated",
                  "pane.output_matched")
 PLUGINS = ("loomatic.autoname", "loomatic.laneguard")

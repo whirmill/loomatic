@@ -91,7 +91,7 @@ def review(cwd: str, env: Mapping[str, str], result: str | None) -> Preset:
             raise PresetError(f"review: no such file: {result}")
         target = str(path.resolve())
     else:
-        lanes = state_home(env) / "herdr-lane"
+        lanes = state_home(env) / "lane"  # mux_shared.lane_state_dir
         target = str(lanes) if lanes.is_dir() else None
     if not tool("lazygit", env):
         git_note: str | None = ("lazygit is not installed: it is opt-in (Loomatic bootstrap: --components nvim, or "

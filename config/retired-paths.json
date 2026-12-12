@@ -14,6 +14,10 @@
     "~/.local/lib/herdr/lane_authority.py": "b6c5029de8b16ede5dcdc7405b189593cb5591d97cf8a699545a106823341550"
   },
   "mux": {
+    "~/.local/bin/herdr-lane": [
+      "8925034d89df3875c800070b346128e2cff44dd72e8199d81d4fa4eb1b1526e1",
+      "6de15ad7a1e82326d93a1244a086c3a67975724c4fdae9620571a87379106a59"
+    ],
     "~/.local/lib/herdr/herdr_events.py": "11cb6e329e8e2c3f54a3b229fcd3d3abf8ad4cf07ea5235ff7e050f65674b5e8",
     "~/.local/lib/herdr/herdr_shared.py": "425df2ad8d5e7420a30d26aa92e3d394ae7a8ae8ea2bf0229f5396cd3a539538",
     "~/.local/lib/mux/mux_rex/lane_guard.py": [

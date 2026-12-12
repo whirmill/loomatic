@@ -3,7 +3,7 @@
 quota recovery and suspend/resume (issue #28).
 
 Hermetic only: temporary state and config directories, fake routing tables and the Herdr fake of
-test_herdr_lane.py; never starts a live harness or touches user state.
+test_lane_core.py; never starts a live harness or touches user state.
 """
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_herdr_lane import LifecycleTestCase, git_repo, lane_module, no_auto_prune  # noqa: E402
-from test_herdr_lane_coordination import FAKE_WT  # noqa: E402
-from test_herdr_lane_fallback import ALLOWANCE, FAKE_PI  # noqa: E402
+from test_lane_core import LifecycleTestCase, git_repo, lane_module, no_auto_prune  # noqa: E402
+from test_lane_coordination import FAKE_WT  # noqa: E402
+from test_lane_fallback import ALLOWANCE, FAKE_PI  # noqa: E402
 
 CANDIDATES = """[[roles.test-author]]
 kind = "pi"
@@ -263,7 +263,7 @@ class TestAuthorPlanTests(unittest.TestCase):
         return path
 
     def lane_dir(self) -> Path:
-        directory = self.state_home / "herdr-lane"
+        directory = self.state_home / "lane"
         directory.mkdir(parents=True, exist_ok=True)
         return directory
 
@@ -523,10 +523,10 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
         self.table = self.routing(WITH_WRITER)
 
     def lane_record(self, name: str) -> dict:
-        return json.loads((self.base / f"xdg/herdr-lane/{name}.lane").read_text())
+        return json.loads((self.base / f"xdg/lane/{name}.lane").read_text())
 
     def events(self, name: str) -> list[dict]:
-        return [json.loads(line) for line in (self.base / f"xdg/herdr-lane/{name}.events").read_text().splitlines()]
+        return [json.loads(line) for line in (self.base / f"xdg/lane/{name}.events").read_text().splitlines()]
 
     def test_start_prints_vendors_and_records_vendors_and_model(self) -> None:
         result = self.run_tool("start", "tests-a", "--role", "test-author", "--implementer-vendor", "anthropic",
@@ -555,7 +555,7 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
         self.assertEqual(impl_start["model"], "claude-opus-5-5")
         closed = self.run_tool("close", "impl-x", **self.table)
         self.assertEqual(closed.returncode, 0, closed.stderr)
-        self.assertFalse((self.base / "xdg/herdr-lane/impl-x.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/impl-x.lane").exists())
 
         tests = self.run_tool("start", "tests-x", "--role", "test-author", "--implementer", "impl-x",
                               "--cwd", str(self.cwd), **self.table)
@@ -581,7 +581,7 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
                                 "--cwd", str(self.cwd), FAKE_PI_LOGIN="not_ready", **self.routing(SAME_VENDOR_FALLBACK))
         self.assertNotEqual(dropped.returncode, 0)
         self.assertNotIn("FALLBACK:", dropped.stdout)
-        self.assertFalse((self.base / "xdg/herdr-lane/tests-drop.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/tests-drop.lane").exists())
 
     def test_failed_candidate_never_falls_through_to_next_candidate_and_same_vendor_cli(self) -> None:
         # Candidate 1 (google pi, no fallback) fails login; candidate 2 (openai codex) must NOT be tried.
@@ -593,7 +593,7 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
                                "--cwd", str(self.cwd), FAKE_PI_LOGIN="not_ready", **self.routing(no_fb))
         self.assertNotEqual(failed.returncode, 0)
         self.assertNotIn("codex", failed.stdout)
-        self.assertFalse((self.base / "xdg/herdr-lane/tests-nofb.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/tests-nofb.lane").exists())
 
         # End-to-end --same-vendor-approved prints SAME VENDOR and records same_vendor_approved=True.
         approved = self.run_tool("start", "tests-sv-cli", "--role", "test-author", "--implementer-vendor", "anthropic",
@@ -632,7 +632,7 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
             self.assertIs(quota.declared_fallback("test-author", {"kind": "claude", "model": None}), False)
             self.assertIs(quota.declared_fallback("test-author", None), False)
 
-            lanes = self.base / "xdg/herdr-lane"
+            lanes = self.base / "xdg/lane"
             lanes.mkdir(parents=True, exist_ok=True)
             (lanes / "tests-q.lane").write_text(json.dumps({
                 "pane_id": "block:01", "kind": "pi", "backend": "rex", "role": "test-author",
@@ -678,7 +678,7 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
                 "vendors": {"implementer": "anthropic", "author": "google", "source": "--implementer-vendor"},
             }
             self.assertIs(quota.declared_fallback("test-author", dropped_record), False)
-            lanes = self.base / "xdg/herdr-lane"
+            lanes = self.base / "xdg/lane"
             lanes.mkdir(parents=True, exist_ok=True)
             (lanes / "tests-same-fb.lane").write_text(json.dumps(dropped_record))
             text, _ = quota.on_failure("tests-same-fb", ALLOWANCE, "wait")
@@ -712,7 +712,7 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
             "XDG_CONFIG_HOME": self.table["XDG_CONFIG_HOME"],
         }):
             quota = lane_module("quota")
-            lanes = self.base / "xdg/herdr-lane"
+            lanes = self.base / "xdg/lane"
             lanes.mkdir(parents=True, exist_ok=True)
             (lanes / "tests-branch.lane").write_text(json.dumps({
                 "pane_id": "block:11", "kind": "pi", "backend": "rex", "role": "test-author",
@@ -777,7 +777,7 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
         )
         self.assertNotEqual(refused_explicit.returncode, 0,
                             f"expected same-vendor refusal, stdout={refused_explicit.stdout!r}")
-        self.assertFalse((self.base / "xdg/herdr-lane/impl-same.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/impl-same.lane").exists())
 
         # 3. Writer whose fallback resolves to google on --wt-branch feat/tf is also refused.
         refused_fb = self.run_tool(
@@ -786,7 +786,7 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
         )
         self.assertNotEqual(refused_fb.returncode, 0,
                             f"expected same-vendor fallback refusal, stdout={refused_fb.stdout!r}")
-        self.assertFalse((self.base / "xdg/herdr-lane/impl-fb-same.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/impl-fb-same.lane").exists())
 
         # 4. Different branch is unaffected.
         other_branch = self.run_tool(

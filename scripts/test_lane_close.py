@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-lane close: release, close --wait and --close-on-done, the claim, the lane's mux-jobs."""
+"""lane close: release, close --wait and --close-on-done, the claim, the lane's mux-jobs."""
 from __future__ import annotations
 
 import contextlib
@@ -19,7 +19,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import temporary_directory  # noqa: E402
-from test_herdr_lane import LifecycleTestCase, ROOT, lane_events, lane_module, no_auto_prune, wait_for  # noqa: E402
+from test_lane_core import LifecycleTestCase, ROOT, lane_events, lane_module, no_auto_prune, wait_for  # noqa: E402
 
 
 class LifecycleCloseTests(LifecycleTestCase):
@@ -29,7 +29,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         result = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd),
                                FAKE_RECORD_HOOK="reserve:empty")
         self.assertIn("tab_create_failed", result.stderr)
-        path = self.base / "xdg/herdr-lane/lane-r.lane"
+        path = self.base / "xdg/lane/lane-r.lane"
         self.assertEqual(path.read_bytes(), b"")
         self.assertIn("empty or unreadable", self.run_tool("close", "lane-r").stdout)
         self.assertEqual(path.read_bytes(), b"")
@@ -43,7 +43,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("lane-c: pane w1:p2 closed and released", result.stdout)
         self.assertIn("lane-w: still working", result.stdout)
-        self.assertIn("coordinator: not started by herdr-lane start", result.stdout)
+        self.assertIn("coordinator: not started by lane start", result.stdout)
         self.assertEqual([p["label"] for p in self.panes()], ["coordinator", "lane-w"])
         self.assertFalse(any("tab close" in line for line in self.calls.read_text().splitlines()))
 
@@ -59,10 +59,10 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("pane(s) w1:p9 carry its label", done.stdout)
         self.assertIn("close it yourself (herdr pane close <id>)", done.stdout)
-        self.assertTrue((self.base / "xdg/herdr-lane/lane-l.lane").exists())
+        self.assertTrue((self.base / "xdg/lane/lane-l.lane").exists())
 
     def test_start_begins_a_lanes_history_and_close_ends_it(self) -> None:
-        directory = self.base / "xdg/herdr-lane"
+        directory = self.base / "xdg/lane"
         directory.mkdir(parents=True)
         # An earlier lane of that name, closed: its send marker is stale, its events an earlier incarnation.
         (directory / "lane-h.sent").write_text(json.dumps({"time": 1.0, "send": 1}))
@@ -91,7 +91,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(json.loads(marker_file.read_text())["generation"], generation)  # historical, not a new proof
 
     def test_close_starts_the_daily_auto_prune_in_the_background_unless_opted_out(self) -> None:
-        directory = self.base / "xdg/herdr-lane"
+        directory = self.base / "xdg/lane"
         old = directory / "old-a"
         (old / "nested").mkdir(parents=True)
         (old / "nested/result.md").write_text("RESULT: done\n")
@@ -102,11 +102,11 @@ class LifecycleCloseTests(LifecycleTestCase):
                                                                "pane_id": "w1:p7", "machine": None,
                                                                "released_at": time.time() - 20 * 86_400}))
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
-        self.assertEqual(self.run_tool("close", "lane-h").returncode, 0)  # opted out (HERDR_LANE_AUTO_PRUNE=0)
+        self.assertEqual(self.run_tool("close", "lane-h").returncode, 0)  # opted out (LANE_AUTO_PRUNE=0)
         self.assertFalse((directory / ".auto-prune").exists())
         self.assertTrue(old.is_dir())
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
-        closed = self.run_tool("close", "lane-h", HERDR_LANE_AUTO_PRUNE="1")
+        closed = self.run_tool("close", "lane-h", LANE_AUTO_PRUNE="1")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertTrue(wait_for(directory / ".auto-prune/log"), "close started no background prune")
         self.assertFalse(os.path.lexists(old))
@@ -117,7 +117,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         # Within the day, a later close starts nothing: the stamp holds.
         stamp = (directory / ".auto-prune/stamp").stat().st_mtime_ns
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
-        self.assertEqual(self.run_tool("close", "lane-h", HERDR_LANE_AUTO_PRUNE="1").returncode, 0)
+        self.assertEqual(self.run_tool("close", "lane-h", LANE_AUTO_PRUNE="1").returncode, 0)
         time.sleep(0.5)
         self.assertEqual((directory / ".auto-prune/stamp").stat().st_mtime_ns, stamp)
         self.assertEqual(len((directory / ".auto-prune/log").read_text().splitlines()), 1)
@@ -125,7 +125,7 @@ class LifecycleCloseTests(LifecycleTestCase):
     def test_close_wait_closes_a_lane_once_it_stops_working(self) -> None:
         self.run_tool("start", "lane-w", "--kind", "claude", "--cwd", str(self.cwd), FAKE_STATUS="working")
         refused = self.run_tool("close", "lane-w")
-        self.assertIn("lane-w: still working; stop it, or close it with herdr-lane close lane-w --wait", refused.stdout)
+        self.assertIn("lane-w: still working; stop it, or close it with lane close lane-w --wait", refused.stdout)
         late = self.run_tool("close", "lane-w", "--wait", "--timeout-min", "0.01", FAKE_SETTLE="timeout")
         self.assertEqual(late.returncode, 1)
         self.assertIn("lane-w: still working after 0.01 min; stop it before closing", late.stdout)
@@ -141,20 +141,20 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("start record changed", result.stdout)
         self.assertEqual(self.record("lane-r")["generation"], "foreign-generation")
         self.assertEqual(self.calls_of("pane close"), [])
-        self.assertFalse((self.base / "xdg/herdr-lane/lane-r.released").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
 
     def test_close_wait_follows_a_named_pane_through_a_layout_move(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), FAKE_STATUS="working")
         result = self.run_tool("close", "lane-r", "--wait", FAKE_SETTLE="move")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.calls_of("pane close"), ["herdr pane close w2:p4"])
-        marker = json.loads((self.base / "xdg/herdr-lane/lane-r.released").read_text())
+        marker = json.loads((self.base / "xdg/lane/lane-r.released").read_text())
         self.assertEqual(marker["pane_id"], "w1:p2")  # proof identifies the start, not the pane's last layout ID
 
     def test_close_wait_with_removed_record_leaves_pane_and_continues_names_and_prune(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), FAKE_STATUS="working")
         self.run_tool("start", "lane-next", "--kind", "claude", "--cwd", str(self.cwd))
-        stale = self.base / "xdg/herdr-lane/stale.log"
+        stale = self.base / "xdg/lane/stale.log"
         stale.touch()
         os.utime(stale, (1, 1))
         result = self.run_tool("close", "lane-r", "lane-next", "--wait", FAKE_RECORD_HOOK="wait:remove")
@@ -166,7 +166,7 @@ class LifecycleCloseTests(LifecycleTestCase):
 
     def test_close_finalization_preserves_a_replacement_and_checkpoints(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
-        path = self.base / "xdg/herdr-lane/lane-r.checkpoints"
+        path = self.base / "xdg/lane/lane-r.checkpoints"
         path.write_text("checkpoints\n")
         result = self.run_tool("close", "lane-r", FAKE_RECORD_HOOK="close:replace")
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -184,7 +184,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("already gone", result.stdout)
         self.assertEqual([row["label"] for row in self.panes()], ["coordinator"])
-        self.assertFalse((self.base / "xdg/herdr-lane/lane-r.released").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
 
     def test_close_claim_does_not_wedge_on_failure_or_process_exit(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
@@ -230,7 +230,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
         self.assertIn("refused inside lane lane-x", refused.stderr)
         # The coordinator's unacked result on lane-b must remain unacknowledged.
-        events = lane_events(self.base / "xdg/herdr-lane", "lane-b")
+        events = lane_events(self.base / "xdg/lane", "lane-b")
         self.assertFalse(any(ev.get("ev") == "ack" for ev in events), events)
 
     def test_close_on_done_delivers_outcome_but_does_not_close_a_replacement_during_wait(self) -> None:
@@ -244,7 +244,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("start record changed", result.stdout)
         self.assertEqual(self.calls_of("pane close"), [])
         self.assertEqual(self.record("lane-r")["generation"], "foreign-generation")
-        self.assertEqual(lane_events(self.base / "xdg/herdr-lane", "lane-r")[-1]["ev"], "result")
+        self.assertEqual(lane_events(self.base / "xdg/lane", "lane-r")[-1]["ev"], "result")
 
     def test_close_leaves_another_live_coordinators_lane_unless_taken_over(self) -> None:
         state = json.loads(self.state.read_text())
@@ -260,12 +260,12 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("--close-on-done: lane-o: started by coordinator pane w1:p9", auto.stdout)
         self.assertEqual(self.calls_of("pane close"), [])
         self.assertEqual(self.run_tool("status", "--json").stdout.strip(), "[]")  # not this caller's lane
-        checkpoints = self.base / "xdg/herdr-lane/lane-o.checkpoints"
+        checkpoints = self.base / "xdg/lane/lane-o.checkpoints"
         checkpoints.write_text('{"text": "x"}\n')
         taken = self.run_tool("close", "lane-o", "--take-over")
         self.assertIn("lane-o: pane w1:p3 closed and released", taken.stdout)
         self.assertFalse(checkpoints.exists())
-        self.assertIn("closed pane w1:p3", (self.base / "xdg/herdr-lane/lane-o.log").read_text())
+        self.assertIn("closed pane w1:p3", (self.base / "xdg/lane/lane-o.log").read_text())
 
     def test_an_orphaned_lane_is_marked_and_closes_freely(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
@@ -273,9 +273,9 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.run_tool("wait", "lane-r", "--until-file", str(result))
         record = self.record("lane-r")
         record["coordinator"] = "w1:p77"  # a coordinator pane that went away
-        (self.base / "xdg/herdr-lane/lane-r.lane").write_text(json.dumps(record))
+        (self.base / "xdg/lane/lane-r.lane").write_text(json.dumps(record))
         os.utime(result, (time.time() + 5, time.time() + 5))
-        (self.base / "xdg/herdr-lane/lane-r.sent").write_text(json.dumps({"time": time.time() - 60}))
+        (self.base / "xdg/lane/lane-r.sent").write_text(json.dumps({"time": time.time() - 60}))
         [row] = json.loads(self.run_tool("status", "--json").stdout)
         self.assertTrue(row["orphaned"])
         self.assertEqual(row["marks"], ["orphaned (coordinator pane w1:p77 gone)", "result unread (no wait armed)"])
@@ -345,10 +345,10 @@ class LaneJobsTests(unittest.TestCase):
         write_job(self.xdg, name, lane, "running", pid=pid, summary="pnpm test")
         return pid
 
-    def test_herdr_lanes_export_their_generation_for_mux_job(self) -> None:
+    def test_herdr_backend_lanes_export_their_generation_for_mux_job(self) -> None:
         self.started()
         typed = next(p for p in self.panes() if p["label"] == "lane-j")["typed"][0]
-        generation = json.loads((self.xdg / "herdr-lane/lane-j.lane").read_text())["generation"]
+        generation = json.loads((self.xdg / "lane/lane-j.lane").read_text())["generation"]
         self.assertIn(f" LOOMATIC_LANE_GENERATION={generation} ", typed)
 
     def test_close_is_refused_while_the_lane_owns_a_running_job(self) -> None:
@@ -362,10 +362,10 @@ class LaneJobsTests(unittest.TestCase):
         self.assertIn("--stop-jobs", result.stdout)
         # Nothing was touched: the pane, the record, the job and the finished job's evidence.
         self.assertIn("lane-j", [p["label"] for p in self.panes()])
-        self.assertTrue((self.xdg / "herdr-lane/lane-j.lane").exists())
+        self.assertTrue((self.xdg / "lane/lane-j.lane").exists())
         os.kill(pid, 0)
         self.assertTrue((self.xdg / "mux-job/herdr/lint.json").exists())
-        self.assertFalse((self.xdg / "herdr-lane/lane-j/jobs").exists())
+        self.assertFalse((self.xdg / "lane/lane-j/jobs").exists())
         # Another lane's running job is no reason to refuse this one.
         self.started("lane-k")
         self.assertEqual(self.run_tool("close", "lane-k").returncode, 0)
@@ -379,7 +379,7 @@ class LaneJobsTests(unittest.TestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
         self.assertNotIn("lane-j", [p["label"] for p in self.panes()])
-        archived = self.xdg / "herdr-lane/lane-j/jobs/build"
+        archived = self.xdg / "lane/lane-j/jobs/build"
         self.assertTrue((archived / "build.json").exists())
         self.assertFalse((self.xdg / "mux-job/herdr/build.json").exists())
         self.assertIn("moved build (", result.stdout)
@@ -396,7 +396,7 @@ class LaneJobsTests(unittest.TestCase):
         write_job(self.xdg, "mine", None, "failed")  # the coordinator's own
         result = self.run_tool("close", "lane-j")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        jobs = self.xdg / "herdr-lane/lane-j/jobs"
+        jobs = self.xdg / "lane/lane-j/jobs"
         self.assertIn("pane w1:p2 closed and released; mux-jobs: removed 1 done (ok); moved ", result.stdout)
         self.assertIn(f"lint (failed) to {jobs / 'lint'}", result.stdout)
         self.assertIn(f"halt (stopped) to {jobs / 'halt'}", result.stdout)
@@ -414,7 +414,7 @@ class LaneJobsTests(unittest.TestCase):
         self.assertTrue((self.xdg / "mux-job/herdr/other.json").exists())
         self.assertTrue((self.xdg / "mux-job/herdr/mine.json").exists())
         # Moved before the release: the lane directory's prune evidence comes after every file in it.
-        released = json.loads((self.xdg / "herdr-lane/lane-j.released").read_text())["released_at"]
+        released = json.loads((self.xdg / "lane/lane-j.released").read_text())["released_at"]
         self.assertTrue(all(path.lstat().st_mtime <= released for path in jobs.rglob("*")))
         # A later lane of that name archiving a job of the same name keeps the first one.
         self.started()
@@ -486,11 +486,11 @@ class LaneJobsUnitTests(unittest.TestCase):
         with self.windows(False):
             note = self.jobs.archive("lane-j")
         self.assertIn("moved debug (failed) to ", note)
-        self.assertTrue((self.xdg / "herdr-lane/lane-j/jobs/debug/debug.json").exists())
+        self.assertTrue((self.xdg / "lane/lane-j/jobs/debug/debug.json").exists())
 
     def test_the_footer_flags_failure_windows_open_long_and_nothing_when_all_is_well(self) -> None:
         self.assertEqual(self.jobs.footer(), [])
-        state = self.xdg / "herdr-lane"
+        state = self.xdg / "lane"
         state.mkdir()
         (state / "lane-j.lane").write_text("{}")  # the owner lane is open: no orphan
         write_job(self.xdg, "debug", "lane-j", "failed", keep_open=True, pane_id="w1:p5", ended_ago=5 * 3600)

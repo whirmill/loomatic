@@ -33,7 +33,7 @@ block moved to another session).
 
 A lane on another machine (`start --machine HOST`, HOST a Rex host with an ssh:// endpoint) runs on that host's
 Rex server: every call about its block goes there with `rex -S HOST --timeout=...` (the route is the lane
-record's machine, ctx.MACHINE), while the records, result files and the waits stay on SSH (`herdr-lane remote`,
+record's machine, ctx.MACHINE), while the records, result files and the waits stay on SSH (`lane remote`,
 remote.py) as for a Herdr machine. The caller's own block and this machine's blocks are always asked here.
 An unreachable host is rex's exit 4 within the timeout (rex never falls back to another server).
 """
@@ -120,9 +120,9 @@ class RexError(LaneError):
 
 
 def rex_bin() -> str:
-    """LANE_REX, else its alias HERDR_LANE_REX, else MUX_SERVICE_REX, else rex on PATH, else the one inside
+    """LANE_REX, else MUX_SERVICE_REX, else rex on PATH, else the one inside
     Rex.app."""
-    found = client.find_rex((*mux_shared.lane_env_names("REX"), "MUX_SERVICE_REX"))
+    found = client.find_rex(("LANE_REX", "MUX_SERVICE_REX"))
     if found:
         return found
     raise LaneError("rex not found: install Rex, or set LANE_REX to its CLI")
@@ -908,7 +908,7 @@ class RexBackend:
         On a Rex host (ctx.MACHINE) the runner, its Python and the harness are the host's (its preflight found
         them: ctx.MACHINE["peer"], with guard_checked: a runner that refuses a lane without its exec-time guard),
         cwd was checked there, and the runner waits for the lane's mirror record
-        there (in the host's XDG_STATE_HOME when its herdr-lane runs with one); this machine's is never passed on. The runner also refuses to start the harness
+        there (in the host's XDG_STATE_HOME when its lane engine runs with one); this machine's is never passed on. The runner also refuses to start the harness
         anywhere but cwd (Rex starts a terminal in the home directory when -c names no directory)."""
         env = {**env, **mux_shared.lane_marks({"_GENERATION": generation})}  # which start of that name this block is
         # How long the runner waits for the record: LANE_START_READY_S (or its alias), passed on under the neutral name.

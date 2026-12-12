@@ -23,10 +23,10 @@ class LaneRexStatusTest(LaneRexTestCase):
     # status, read, whoami, checkpoint, nesting ------------------------------------------------------
 
     def test_the_coordinator_pane_is_found_from_either_launcher(self) -> None:
-        # A Rex coordinator running herdr-lane (or a Herdr one running lane on Rex): its own pane, by the other
+        # A Rex coordinator running lane (or a Herdr one running lane on Rex): its own pane, by the other
         # multiplexer's variable, so a watch replacement and the unacked results keep to its own lanes.
         from unittest import mock
-        from test_herdr_lane import lane_module
+        from test_lane_core import lane_module
         ledger = lane_module("ledger")
         ctx = sys.modules["mux_lane.ctx"]
         for default, env, expected in (
@@ -40,9 +40,9 @@ class LaneRexStatusTest(LaneRexTestCase):
                     mock.patch.object(ctx, "LAUNCHER_BACKEND", default):
                 self.assertEqual(ledger.coordinator_pane(), expected, (default, env))
 
-    def test_herdr_lane_from_a_rex_coordinator_lists_only_its_own_unacked_results(self) -> None:
+    def test_lane_from_a_rex_coordinator_lists_only_its_own_unacked_results(self) -> None:
         from unittest import mock
-        from test_herdr_lane import lane_module
+        from test_lane_core import lane_module
         acks = lane_module("acks")
         ctx = sys.modules["mux_lane.ctx"]
         records = [("mine", {"coordinator": CALLER}), ("theirs", {"coordinator": "block:99-other"})]
@@ -55,11 +55,11 @@ class LaneRexStatusTest(LaneRexTestCase):
             env.pop("HERDR_PANE_ID", None)
             self.assertEqual(acks.pending(set()), ["mine"])
 
-    def test_one_watch_follows_a_rex_lane_and_a_herdr_lane_by_polling(self) -> None:
+    def test_one_watch_follows_a_rex_lane_and_a_herdr_backend_lane_by_polling(self) -> None:
         # Lanes on both multiplexers in one watch: no single event stream covers them, so the watch polls each on
         # its own multiplexer, reports the Herdr lane's end and leaves the Rex lane to re-arm.
         block = self.start("lane-r")["pane_id"]
-        self.herdr_lane_record("herdr-x", "w1:p2", coordinator=CALLER)
+        self.herdr_backend_lane_record("herdr-x", "w1:p2", coordinator=CALLER)
         herdr = self.with_herdr(lanes=())  # its agent is gone: the watch reports it
         before = len(self.calls())
         done = self.lane("watch", "lane-r", "herdr-x", "--foreground", "--timeout-min", "0.5", **herdr)
@@ -92,9 +92,9 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertIn("refused inside lane lane-r", nested.stderr)
         self.assertIn("lane checkpoint", nested.stderr)
 
-    def test_herdr_lane_drives_a_rex_lane_by_its_record(self) -> None:
+    def test_lane_drives_a_rex_lane_by_its_record(self) -> None:
         self.start("lane-h")
-        done = self.lane("read", "lane-h", tool=HERDR_LANE, REX_BLOCK="", HERDR_ENV="1")
+        done = self.lane("read", "lane-h", tool=HERDR_LANE, MUX_BACKEND="herdr", REX_BLOCK="", HERDR_ENV="1")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("fake agent ready", done.stdout)
 
@@ -116,29 +116,29 @@ class LaneRexStatusTest(LaneRexTestCase):
         rows = json.loads(self.lane("status", "--json").stdout)
         self.assertEqual(rows[0]["state"], "no agent")
 
-    def test_herdr_lane_status_judges_a_rex_lane_on_rex(self) -> None:
+    def test_lane_status_judges_a_rex_lane_on_rex(self) -> None:
         self.start("lane-h")
         # Herdr is down: the Rex lane is still asked on Rex, and its live Rex coordinator is no orphan.
-        done = self.lane("status", "--all", "--json", tool=HERDR_LANE, REX_BLOCK="", HERDR_ENV="1")
+        done = self.lane("status", "--all", "--json", tool=HERDR_LANE, MUX_BACKEND="herdr", REX_BLOCK="", HERDR_ENV="1")
         rows = json.loads(done.stdout)
         self.assertEqual([(row["lane"], row["state"], row["orphaned"]) for row in rows], [("lane-h", "idle", False)])
         # Herdr is up and the harness exited: its block lives on (no agent), never judged by Herdr's panes.
         sent = self.lane("send", "lane-h", "exit", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         herdr = self.with_herdr()
-        done = self.lane("status", "--all", "--json", tool=HERDR_LANE, REX_BLOCK="", HERDR_PANE_ID=HERDR_COORDINATOR,
+        done = self.lane("status", "--all", "--json", tool=HERDR_LANE, MUX_BACKEND="herdr", REX_BLOCK="", HERDR_PANE_ID=HERDR_COORDINATOR,
                          **herdr)
         rows = json.loads(done.stdout)
         self.assertEqual([(row["state"], row["orphaned"]) for row in rows], [("no agent", False)])
         # Its Rex coordinator's block is gone: an orphan.
         with self.edit_state() as state:
             del state["blocks"][CALLER]
-        done = self.lane("status", "--all", "--json", tool=HERDR_LANE, REX_BLOCK="", HERDR_PANE_ID=HERDR_COORDINATOR,
+        done = self.lane("status", "--all", "--json", tool=HERDR_LANE, MUX_BACKEND="herdr", REX_BLOCK="", HERDR_PANE_ID=HERDR_COORDINATOR,
                          **herdr)
         self.assertTrue(json.loads(done.stdout)[0]["orphaned"])
 
-    def test_lane_on_rex_status_judges_a_herdr_lane_on_herdr(self) -> None:
-        self.herdr_lane_record("herdr-x", "w1:p2")
+    def test_lane_on_rex_status_judges_a_herdr_backend_lane_on_herdr(self) -> None:
+        self.herdr_backend_lane_record("herdr-x", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-x",))
         rows = json.loads(self.lane("status", "--all", "--json", **herdr).stdout)
         self.assertEqual([(row["lane"], row["state"], row["orphaned"]) for row in rows], [("herdr-x", "idle", False)])
@@ -156,7 +156,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         # is a temporary one without config.toml), `lane` runs each lane's command on its record's backend, and
         # stops what needs a backend of its own (start, whoami) with exit 2 and the fix, before doing anything.
         record = self.start("lane-r")  # a Rex lane, started from its Rex coordinator's block
-        self.herdr_lane_record("herdr-x", "w1:p2")
+        self.herdr_backend_lane_record("herdr-x", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-x",))
         none = {"REX_BLOCK": "", **herdr}
         self.assertFalse((self.home / ".config/mux/config.toml").exists())
@@ -199,7 +199,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertFalse((self.lanes / "herdr-x.lane").exists())
 
     def test_close_from_rex_respects_a_live_herdr_coordinator(self) -> None:
-        self.herdr_lane_record("herdr-x", "w1:p2")
+        self.herdr_backend_lane_record("herdr-x", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-x",))
         refused = self.lane("close", "herdr-x", **herdr)
         self.assertNotEqual(refused.returncode, 0)
@@ -209,37 +209,37 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("closed and released", done.stdout)
         # Its coordinator itself (a Herdr pane running `lane` on Rex) may close it.
-        self.herdr_lane_record("herdr-y", "w1:p2")
+        self.herdr_backend_lane_record("herdr-y", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-y",))
         done = self.lane("close", "herdr-y", HERDR_PANE_ID=HERDR_COORDINATOR, **herdr)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         # Its coordinator pane gone: anyone may release it.
-        self.herdr_lane_record("herdr-z", "w1:p2")
+        self.herdr_backend_lane_record("herdr-z", "w1:p2")
         herdr = self.with_herdr(coordinator_alive=False, lanes=("herdr-z",))
         done = self.lane("close", "herdr-z", **herdr)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
-    def test_herdr_lane_close_respects_a_live_rex_coordinator(self) -> None:
+    def test_lane_close_respects_a_live_rex_coordinator(self) -> None:
         record = self.start("lane-h")
         herdr = self.with_herdr()
-        refused = self.lane("close", "lane-h", tool=HERDR_LANE, REX_BLOCK="", HERDR_PANE_ID=HERDR_COORDINATOR,
+        refused = self.lane("close", "lane-h", tool=HERDR_LANE, MUX_BACKEND="herdr", REX_BLOCK="", HERDR_PANE_ID=HERDR_COORDINATOR,
                             **herdr)
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn(f"started by coordinator pane {CALLER}, which is still open", refused.stdout)
         self.assertIn(record["pane_id"], self.rex_state()["blocks"])
-        # From its Rex coordinator's terminal (Herdr running inside Rex), herdr-lane may close it.
-        done = self.lane("close", "lane-h", tool=HERDR_LANE, HERDR_PANE_ID=HERDR_COORDINATOR, **herdr)
+        # From its Rex coordinator's terminal (Herdr running inside Rex), lane may close it.
+        done = self.lane("close", "lane-h", tool=HERDR_LANE, MUX_BACKEND="herdr", HERDR_PANE_ID=HERDR_COORDINATOR, **herdr)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
 
     def test_a_lane_without_its_marker_cannot_orchestrate_through_the_other_launcher(self) -> None:
         # LOOMATIC_LANE is unset (a stripped environment): the caller's own pane is found on its multiplexer.
         record = self.start("lane-m")
-        nested = self.lane("send", "lane-m", "hi", "--no-wait", tool=HERDR_LANE, REX_BLOCK=record["pane_id"],
+        nested = self.lane("send", "lane-m", "hi", "--no-wait", tool=HERDR_LANE, MUX_BACKEND="herdr", REX_BLOCK=record["pane_id"],
                            CLAUDE_CODE_SESSION_ID="lane-session")
         self.assertNotEqual(nested.returncode, 0)
         self.assertIn("refused inside lane lane-m", nested.stderr)
-        self.herdr_lane_record("herdr-x", "w1:p2")
+        self.herdr_backend_lane_record("herdr-x", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-x",))
         nested = self.lane("send", "lane-m", "hi", "--no-wait", REX_BLOCK="", HERDR_PANE_ID="w1:p2", MUX_BACKEND="rex",
                            CLAUDE_CODE_SESSION_ID="lane-session", **herdr)
@@ -247,8 +247,8 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertIn("refused inside lane herdr-x", nested.stderr)
         self.assertNotIn("> hi", self.screen(record["pane_id"]))
 
-    def test_a_rex_start_counts_live_herdr_lanes(self) -> None:
-        self.herdr_lane_record("herdr-w", "w1:p2")
+    def test_a_rex_start_counts_live_herdr_backend_lanes(self) -> None:
+        self.herdr_backend_lane_record("herdr-w", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-w",))
         heavy = self.tmp / "herdr-heavy"
         heavy.write_text("import json\nprint(json.dumps({'load': [0.1], 'cores': 8, 'lane_budget': 1, "

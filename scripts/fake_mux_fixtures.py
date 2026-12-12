@@ -1,11 +1,11 @@
-"""Fakes shared by the lane and events suites (test_herdr_lane*.py, test_lane_rex*.py, test_herdr_events.py) and
+"""Fakes shared by the lane and events suites (test_lane_*.py, test_lane_rex*.py, test_herdr_events.py) and
 their process hygiene, on scripts/fake_rex_hygiene.py.
 
 - The fakes. FAKE_REX: a rex CLI over a JSON state file whose `window new` really runs the window's command
   (test_lane_rex.py's docstring describes it); FAKE_AGENT: a harness (claude, codex, pi, agy) that reports like the
   real ones and acts on each prompt; FAKE_SHELL: the login shell a runner execs once its harness exits;
   FAKE_HERDR_JSON: Herdr's pane list, agent get and pane close over a JSON state file (Herdr beside Rex);
-  FAKE_HERDR_CLI: the herdr CLI of herdr-lane's polling path (FAKE_* variables pick its answers);
+  FAKE_HERDR_CLI: the herdr CLI of lane's polling path (FAKE_* variables pick its answers);
   FAKE_HERDR_SERVER: a stateful herdr (panes, tabs, agents in FAKE_STATE) for starts, closes and status;
   FAKE_HERDR_EVENTS: the herdr CLI beside test_herdr_events.py's fake event server; FAKE_CODEX: a codex CLI.
 - The hygiene. Each suite's temporary directory carries the run's prefix (temporary_directory, or
@@ -427,7 +427,7 @@ def trusted():
     say(f"model {model}" if model else "Opus 5.5 · Claude Max")  # without --model: a line Claude Code draws
 
 
-state_dir = Path(os.environ["XDG_STATE_HOME"]) / "herdr-lane"
+state_dir = Path(os.environ["XDG_STATE_HOME"]) / "lane"
 lane = os.environ.get("LOOMATIC_LANE", "")
 seen = {key: os.environ.get(key) for key in ("LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "LOOMATIC_LANE_GENERATION",
                                              "ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_DISABLE_ARTIFACT",
@@ -733,8 +733,8 @@ case "$1 $2" in
         # replacement marker first, as replace_running does; `other` a marker naming another process (this
         # call); `alone` none (someone killed only the call).
         case "${FAKE_STOP:-}" in
-          replaced) printf '{"pid": %s, "by": "herdr-lane wait"}' "$PPID" > "$XDG_STATE_HOME/herdr-lane/$3.replaced" ;;
-          other) printf '{"pid": %s, "by": "herdr-lane wait"}' "$$" > "$XDG_STATE_HOME/herdr-lane/$3.replaced" ;;
+          replaced) printf '{"pid": %s, "by": "lane wait"}' "$PPID" > "$XDG_STATE_HOME/lane/$3.replaced" ;;
+          other) printf '{"pid": %s, "by": "lane wait"}' "$$" > "$XDG_STATE_HOME/lane/$3.replaced" ;;
         esac
         if [ -n "${FAKE_STOP:-}" ]; then kill -TERM $$; fi
         sleep "${FAKE_DELAY:-0}"
@@ -757,7 +757,7 @@ def mutate_record(point):
     phase, _, action = os.environ.get("FAKE_RECORD_HOOK", "").partition(":")
     if phase != point:
         return
-    record = Path(os.environ["XDG_STATE_HOME"]) / "herdr-lane" / "lane-r.lane"
+    record = Path(os.environ["XDG_STATE_HOME"]) / "lane" / "lane-r.lane"
     if action == "empty":
         assert record.read_text() == "", "start did not reserve with an empty file"
         record.unlink()

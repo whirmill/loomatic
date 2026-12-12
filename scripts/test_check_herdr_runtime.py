@@ -177,7 +177,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.assertIn("herdr agent start --kind no longer accepts agy", result.stderr)
 
     def test_the_workspace_tab_agent_and_session_commands_the_helpers_call_are_checked(self) -> None:
-        # herdr-lane (project workspace, tab, agent rename and keys, a pinned session's socket), herdr-service,
+        # lane (project workspace, tab, agent rename and keys, a pinned session's socket), herdr-service,
         # mux-job (--workspace label), the handoff (--env) and Pi's /jobs focus call these.
         expected = {("workspace", "create"): ("--label", "--cwd", "--env", "--no-focus"), ("workspace", "list"): (),
                     ("tab", "create"): ("--workspace", "--label", "--cwd", "--env", "--no-focus"), ("tab", "focus"): (),

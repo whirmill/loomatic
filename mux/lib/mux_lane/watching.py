@@ -1,4 +1,4 @@
-"""`herdr-lane watch`: the wait on several lanes."""
+"""`lane watch`: the wait on several lanes."""
 from __future__ import annotations
 
 import argparse
@@ -16,8 +16,7 @@ from queue import Empty, Queue
 from . import acks, ctx, lane_jobs, ledger, quota
 from .checkpoints import checkpoint_text
 from .config import (
-    ASYNC_REFUSAL, CHECKPOINT_EXIT, CHECKPOINT_PATTERN, IDLE_GRACE_S, LANE_NAME, NOT_ARMED_EXIT, REMOTE_CALL_S,
-    REMOTE_SEEN_TIMEOUT_S, REMOTE_WATCH_SLACK_S, REPLACED_EXIT, STOPPED_FLUSH_TIMEOUT_S, WATCH_POLL_S,
+    ASYNC_REFUSAL, CHECKPOINT_EXIT, CHECKPOINT_PATTERN, IDLE_GRACE_S, LANE_NAME, NOT_ARMED_EXIT, REMOTE_SEEN_TIMEOUT_S, REMOTE_WATCH_SLACK_S, REPLACED_EXIT, STOPPED_FLUSH_TIMEOUT_S, WATCH_POLL_S,
     WATCH_REMOTE_POLL_S, WATCH_TICK_S,
 )
 from .ctx import CURRENT
@@ -28,7 +27,7 @@ from . import backend_herdr, backend_rex  # noqa: F401
 from .events import EventsUnavailable, Waker
 from .following import COALESCE_S, Held, follow_events, reconcile
 from .engine import (
-    ONCE, SETTLED_STATES, Look, Tracker, Verdict, judge, reported_of, result_unsettled_of, save_reported,
+    ONCE, SETTLED_STATES, Tracker, Verdict, reported_of, result_unsettled_of, save_reported,
 )
 from .kinds import Outcome
 from .processes import async_list, detach, own_group, replace_watch, running_watch, wake, watch_replaced_by
@@ -44,7 +43,7 @@ STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 
 def watch_name() -> str:
-    """How a watch's messages begin: "Herdr watch" for herdr-lane, "Rex watch" for `lane` on Rex (its launcher's
+    """How a watch's messages begin: "Herdr watch" or "Rex watch" for `lane` on Herdr or Rex (its launcher's
     backend), "lane watch" for `lane` with no backend chosen (watching recorded lanes of either)."""
     return "lane watch" if ctx.LAUNCHER_BACKEND is None else f"{launcher_label()} watch"
 
@@ -83,7 +82,7 @@ def spec_tracker(spec: dict) -> Tracker:
 
 def lane_row(tracker: Tracker, verdict: Verdict, now: float) -> dict:
     """A lane's judged observation as one row of `remote poll`: the verdict, the clocks and what the watch
-    saves (checkpoint counts, reported outcomes), plus the fields an older coordinator judges by. A row whose
+    saves (checkpoint counts, reported outcomes), plus the raw fields it was judged by. A row whose
     verdict ends also lists the lane's mux-jobs here (`jobs`, for the watch's closing Jobs note: read then, never
     a reason to end)."""
     news = tracker.news or {}
@@ -167,23 +166,20 @@ def follow_here(trackers: list[Tracker], deadline: float, alive: Callable[[], bo
                 time.sleep(pause)
 
 
-def row_verdict(row: dict, spec: dict, quiet_s: float | None) -> Verdict:
-    """A row's verdict; a lane machine whose herdr-lane predates the engine sends only the raw fields, judged
-    here as it judged them then (no harness error check; `quiet_s` is this watch's own idle clock)."""
-    given = row.get("verdict")
-    if isinstance(given, dict) and (kind := Outcome.of(given.get("kind"))) is not None:
-        return Verdict(kind, bool(given.get("ends")), given.get("detail"))
-    complete = row.get("complete", bool(row.get("result")))
-    unsettled = bool(spec.get("result_unsettled") or result_unsettled_of(spec.get("marker") or {}))
-    return judge(Look(row.get("state"), row.get("error"), bool(spec.get("file")),
-                      row.get("result") or ("RESULT:" if complete else None), complete and not row.get("result"),
-                      list((row.get("checkpoints") or {}).get("texts") or []),
-                      bool(spec["marker"].get("time")), quiet_s, frozenset(spec["marker"].get("reported") or []),
-                      job=lambda: row.get("job") or None, result_unsettled=unsettled))
+def row_verdict(row: dict) -> Verdict:
+    """A row's verdict, as the lane's machine judged it (lane_row; Watch.worker refuses a row without one)."""
+    given = row["verdict"]
+    return Verdict(Outcome.of(given.get("kind")), bool(given.get("ends")), given.get("detail"))
+
+
+def valid_row(row: object) -> bool:
+    """Whether a `remote lanes` row carries the verdict and the reported outcomes lane_row gives."""
+    return (isinstance(row, dict) and isinstance(row.get("verdict"), dict)
+            and Outcome.of(row["verdict"].get("kind")) is not None and isinstance(row.get("reported"), list))
 
 
 class Watch:
-    """`herdr-lane watch`: the lanes, where each runs, and what the coordinator is told about them."""
+    """`lane watch`: the lanes, where each runs, and what the coordinator is told about them."""
 
     def __init__(self, lanes: list[str], minutes: float) -> None:
         self.lanes = list(dict.fromkeys(lanes))
@@ -253,12 +249,7 @@ class Watch:
                 if not isinstance(row, dict):
                     continue
                 lane = spec["lane"]
-                quiet = None
-                if "verdict" not in row and row.get("state") in SETTLED_STATES and not row.get("job"):
-                    # An older herdr-lane there: the idle grace counts from this watch's first idle look.
-                    quiet = self.clocks[lane][0] + (now - self.clocks[lane][1]) if lane in self.clocks else 0.0
-                    self.clocks[lane] = (quiet, now)
-                elif isinstance(row.get("quiet_s"), (int, float)):
+                if isinstance(row.get("quiet_s"), (int, float)):
                     self.clocks[lane] = (float(row["quiet_s"]), now)
                 else:
                     self.clocks.pop(lane, None)
@@ -266,16 +257,12 @@ class Watch:
                     self.idle[lane] = (float(row["idle_s"]), now)
                 else:
                     self.idle.pop(lane, None)
-                verdict = row_verdict(row, spec, quiet)
+                verdict = row_verdict(row)
                 news = row.get("checkpoints") or {}
                 counts = {**spec["checkpoints"], "log": int(news.get("log") or 0), "lines": int(news.get("lines") or 0)}
                 if spec["baseline"]:  # this watch's baseline: later checkpoints count
                     save_checkpoints(lane, counts)
-                reported = set(spec["marker"]["reported"])
-                if isinstance(row.get("reported"), list):
-                    reported = {str(kind) for kind in row["reported"]}
-                elif verdict.ends and verdict.kind in ONCE:  # an older herdr-lane there keeps none
-                    reported.add(verdict.kind)
+                reported = {str(kind) for kind in row["reported"]}
                 tells = verdict.ends and not (spec["baseline"] and verdict.kind == "checkpoint")
                 # The outcome reported once is saved with its event, once the coordinator has it.
                 save_reported(lane, float(spec["marker"].get("time") or 0),
@@ -398,43 +385,30 @@ class Watch:
                       f"({tool} read {lane}).")
 
     def worker(self, label: str, group: list[str], machine: dict, queue: Queue) -> None:
-        """One lane machine, in its own thread: one event-driven `herdr-lane remote lanes` call held there
-        until an outcome or the deadline, or, when that machine's herdr-lane predates it, one `remote poll`
-        every WATCH_REMOTE_POLL_S. Posts (label, what, ...) for the main thread, which alone writes state."""
-        mode = "lanes"
+        """One lane machine, in its own thread: one event-driven `lane remote lanes` call held there until an
+        outcome or the deadline. Posts (label, what, ...) for the main thread, which alone writes state."""
         while True:
             left = self.deadline - time.monotonic()
             if left <= 0:
                 return
             specs = self.remote_specs(group)
             try:
-                if mode == "lanes":
-                    answer = remote("lanes", "--lane", ",".join(group), "--data", json.dumps(specs),
-                                    "--timeout-ms", str(max(1, round(left * 1000))),
-                                    timeout=left + REMOTE_WATCH_SLACK_S, machine=machine)
-                else:
-                    answer = remote("poll", "--data", json.dumps(specs), timeout=REMOTE_CALL_S, machine=machine)
+                answer = remote("lanes", "--lane", ",".join(group), "--data", json.dumps(specs),
+                                "--timeout-ms", str(max(1, round(left * 1000))),
+                                timeout=left + REMOTE_WATCH_SLACK_S, machine=machine)
                 rows = answer.get("lanes")
-                if not isinstance(rows, list):
-                    raise LaneError(f"{engine()} on {label} answered no {mode}: sync the herdr component there")
+                if not isinstance(rows, list) or not all(valid_row(row) for row in rows):
+                    raise LaneError(f"{engine()} on {label} answered no lanes: sync the mux component there")
             except Unreachable as error:
                 self.post(queue, (label, "unreachable", str(error)))
                 time.sleep(min(WATCH_REMOTE_POLL_S, max(0.0, self.deadline - time.monotonic())))
                 continue
             except LaneError as error:
-                if mode == "lanes":  # an older herdr-lane there: its poll, as before
-                    mode = "poll"
-                    self.post(queue, (label, "note", f"{label}: polled every {WATCH_REMOTE_POLL_S:g} s (its "
-                                                     f"{engine(its=True)} has no event-driven watch: sync the herdr "
-                                                     f"component there)"))
-                    continue
                 self.post(queue, (label, "fatal", str(error)))
                 return
             resume = threading.Event()  # set by the main thread once it has taken these rows without an event
             self.post(queue, (label, "rows", specs, rows, resume))
             resume.wait()
-            if mode == "poll":
-                time.sleep(min(WATCH_REMOTE_POLL_S, max(0.0, self.deadline - time.monotonic())))
 
     def post(self, queue: Queue, item: tuple) -> None:
         """A machine's thread's message for the main thread, which wakes at once (not at its tick)."""
@@ -623,7 +597,7 @@ class Watch:
 
 
 def watch(lanes: list[str], minutes: float) -> tuple[str, int]:
-    """`herdr-lane watch`: until the first event of any lane: (message, exit); each lane's own event message
+    """`lane watch`: until the first event of any lane: (message, exit); each lane's own event message
     in ctx.WATCH_LINES (for its .log)."""
     running = Watch(lanes, minutes)
     ctx.WATCH_LINES = running.lines
@@ -641,7 +615,7 @@ def watch_owner(thread: str | None = None) -> str | None:
 
 
 def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    """`herdr-lane watch` in the caller's mode: foreground (Claude Code, Pi, Antigravity) or detached
+    """`lane watch` in the caller's mode: foreground (Claude Code, Pi, Antigravity) or detached
     with a Codex wake, like `wait`. Each lane's <lane>.watch names it while it runs (status, laneguard)."""
     if args.timeout_min <= 0:
         parser.error("--timeout-min must be positive")

@@ -215,7 +215,7 @@ class Sandbox:
                state: Path | None = None, *, legacy: bool = False) -> None:
         """The lane's record on this machine, as lane start writes it (the guard's only source of capabilities), with
         the route to the fake multiplexer it recorded; legacy: as written before records named one, without it."""
-        lanes = (state or self.home / ".local/state") / "herdr-lane"
+        lanes = (state or self.home / ".local/state") / "lane"
         lanes.mkdir(parents=True, exist_ok=True)
         record: dict = {"pane_id": pane, "allow": allow}
         if not legacy:
@@ -905,7 +905,7 @@ class RereviewFindingTests(unittest.TestCase):
         # A record of this lane's pane under another name (a stale one) only narrows: all of them must allow it.
         self.record([], pane=PANE, name="lane-stale")
         self.assertRefused(self.box.run("sh", MERGE, env), "merge", "two bound records")
-        (self.box.home / ".local/state/herdr-lane/lane-stale.lane").unlink()
+        (self.box.home / ".local/state/lane/lane-stale.lane").unlink()
         # A Herdr lane: the pane's shell is the root process; a mirror record counts like a start record.
         herdr = {**env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h",
                  "FAKE_LANE_ROOTS": f"w1:p2={os.getpid()} w9:p9=999999"}
@@ -922,7 +922,7 @@ class RereviewFindingTests(unittest.TestCase):
         self.box.record(["merge"], pane="block:a", name="a", state=state)
         self.box.record(self.ALL, pane="block:b", name="b", state=state)
         self.box.record(self.ALL, pane="block:r", name="r", state=state)
-        remote = state / "herdr-lane/r.lane"  # a remote lane's start record: never this machine's
+        remote = state / "lane/r.lane"  # a remote lane's start record: never this machine's
         remote.write_text(json.dumps({"pane_id": "block:r", "allow": self.ALL, "machine": "m"}))
         roots = {"block:a": 100, "block:b": 200, "block:r": 300}
 
@@ -1133,7 +1133,7 @@ class FinalCheckFindingTests(unittest.TestCase):
             with self.subTest(session=session):
                 self.assertIsNone(lane_authority.pane_root({"pane_id": "w1:p1", "session": session}, env))
         state = self.base / "state"
-        lanes = state / "herdr-lane"
+        lanes = state / "lane"
         lanes.mkdir(parents=True)
         for name, data in (("a", {"pane_id": "block:a", "session": ["bad"], "allow": ["merge"]}),
                            ("b", {"pane_id": ["block:a"], "allow": ["merge"]}),
@@ -1196,7 +1196,7 @@ class FinalCheckFindingTests(unittest.TestCase):
                         continue  # a Rex server may be an address, not a path
                     self.assertIsNone(lane_authority.pane_root({"pane_id": pane, "multiplexer": route}, spoof))
         state = self.base / "state"
-        lanes = state / "herdr-lane"
+        lanes = state / "lane"
         lanes.mkdir(parents=True)
         (lanes / "lane-n.lane").write_text(json.dumps({"pane_id": PANE, "allow": ["merge"], "multiplexer": None}))
         self.assertEqual(lane_authority.exec_lane({**spoof, "XDG_STATE_HOME": str(state),
@@ -1561,7 +1561,7 @@ if "direnv-child" in argv:
 if "pre-push" in argv:
     os._exit(0)
 """
-HERDR_LANE = ROOT / "herdr/bin/herdr-lane"
+HERDR_LANE = ROOT / "mux/bin/lane"
 FORGE_LANES = ROOT / "skills/forge-pr-workflow/scripts/forge/lanes.py"
 
 
@@ -1599,7 +1599,7 @@ class SecurityReviewPR68Tests(unittest.TestCase):
         """`env -u LOOMATIC_LANE mux-service start esc --cwd /tmp -- lane allow lane-x +merge`: the window's command
         is refused (it is a lane's, unnamed), and lane-x's record keeps its capabilities. An older record whose
         lane has an empty name and an allow list (as the reviewed head wrote it) is refused too."""
-        record = self.box.home / ".local/state/herdr-lane/lane-x.lane"
+        record = self.box.home / ".local/state/lane/lane-x.lane"
         for lane in ({"name": "(unnamed)", "allow": ""}, {"name": "", "allow": "merge"}, LANE_X):
             for backend in ("rex", "herdr"):
                 with self.subTest(lane=lane, backend=backend):
@@ -1949,7 +1949,7 @@ class FormerLaneNameTests(unittest.TestCase):
 
     def records(self, **allow: list[str]) -> None:
         """Start records by lane name in the text_env state directory, each with its allow list."""
-        lanes = self.base / "state/herdr-lane"
+        lanes = self.base / "state/lane"
         lanes.mkdir(parents=True, exist_ok=True)
         for name, granted in allow.items():
             (lanes / f"{name}.lane").write_text(json.dumps({"pane_id": f"p-{name}", "allow": granted}))
@@ -2217,7 +2217,7 @@ class SecurityReviewPR160Tests(unittest.TestCase):
         it never narrows nor widens what the lane's records allow. Mutation caught: lane_allows reading a name from
         the former variable again."""
         state = self.base / "state"
-        lanes = state / "herdr-lane"
+        lanes = state / "lane"
         lanes.mkdir(parents=True)
         (lanes / "lane-a.lane").write_text(json.dumps({"pane_id": "block:a", "allow": ["merge", "forge-ready"]}))
         (lanes / "lane-b.lane").write_text(json.dumps({"pane_id": "block:b", "allow": []}))
