@@ -5,7 +5,7 @@ What is checked: the record's shape (a Mode with its author, vendor pair and kil
 Exemption with its proof fields); the PR's changed files against the record (a Mode: at least one file is a
 test path; docs-only: every file is a doc path; test-only: every file is a test path; pure-refactor: no file is a
 test path); and that no commit of the PR changes both test paths and other files (a merge commit: the files its
-own resolution changes, those differing from every parent). The files come from the local git diff of
+own resolution changes against git's automatic re-merge). The files come from the local git diff of
 the PR head against its merge base with the PR's own base branch (never the API's capped file list). Who wrote
 which commit is not provable here (one git identity for every lane): that stays the coordinator's diff check.
 """
@@ -229,12 +229,14 @@ def check_files(policy: TestPolicy, exemption: str | None, changed: list[str], m
 
 def mixed_commits(policy: TestPolicy, base: str, head: str) -> list[str]:
     """The PR's commits that change both test paths and other files. A merge commit counts with the files its
-    own resolution changes (those differing from every parent, git's combined diff), not what it brings in."""
+    own resolution changes: where it differs from git's automatic re-merge of its parents (--remerge-diff:
+    conflict resolutions and any edit made in the merge), never what it brings in or merges cleanly."""
     mixed = []
     for line in git("rev-list", "--parents", f"{base}..{head}").splitlines():
         commit, *parents = line.split()
-        combined = ("-c",) if len(parents) > 1 else ()
-        files = names("diff-tree", *combined, "--no-commit-id", "--name-only", "-r", "--no-renames", commit)
+        files = (names("show", "--remerge-diff", "--format=", "--name-only", "--no-renames", commit)
+                 if len(parents) > 1 else
+                 names("diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames", commit))
         tests = sum(matches(path, policy.test_paths) for path in files)
         if 0 < tests < len(files):
             mixed.append(f"{commit[:12]} {git('log', '-1', '--format=%s', commit)}")

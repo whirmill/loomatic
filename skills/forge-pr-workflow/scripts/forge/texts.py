@@ -150,7 +150,7 @@ a lane, with no REX_BLOCK and no HERDR_ENV=1, never a coordinator that could
 delegate). Placeholders (pending, TBD, <...>, dashes, blank or backtick-wrapped
 blank values) do not count. In every case no commit of the PR may change both
 test_paths and other files; a merge commit counts with the files its own
-resolution changes (those differing from every parent). The files come from
+resolution changes (against git's automatic re-merge). The files come from
 `git diff` of the PR head against its merge
 base with the PR's base branch, fetched from the owning remote (never the
 API's capped list). Who wrote a commit is not checked: one git identity
