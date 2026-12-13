@@ -341,8 +341,9 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   runs at once in its own slot (`LANE_HEAVY_SLOT`), so nesting cannot
   deadlock.
 - Without a free slot it waits up to `--wait-min` minutes (`LANE_HEAVY_WAIT_MIN`,
-  default 30; 0 tries once), then names the holders and exits 75 without
-  running the command.
+  default 30; 0 tries once, without a queue ticket, wait notice or pane
+  notification), then names the holders and exits 75 without running the
+  command.
 - Waiters are served first come, first served (FIFO), across lanes and
   projects and whatever their polling interval (`LANE_HEAVY_POLL_S`), so one
   busy project cannot starve another until its timeout. A command that has to
@@ -360,8 +361,9 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
 - Slots and waiters record their lane (`LOOMATIC_LANE`, else the lane whose
   record names the Herdr pane or Rex block) and project (the name of the Git
   repository holding the current directory, the main repository for a
-  worktree, read from the `.git` files without running git; empty outside a
-  repository); `status` reads them from the records.
+  worktree, a bare repository's name without `.git`, read from the Git files
+  without running git; empty outside a repository); `status` reads them from
+  the records.
 - `status` lists each busy slot (PID, its Herdr pane or Rex block, lane, project, cwd, command, time held), the
   waiters in queue order with the same labels (`--json`: `lane`, `project`, and `seq` on a waiter), the load
   average against the core count and the setup lane budget:

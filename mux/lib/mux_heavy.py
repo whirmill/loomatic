@@ -228,10 +228,11 @@ def holder_pane() -> str | None:
 
 def git_project(start: str) -> str | None:
     """The name of the Git repository holding start, read from the files (no git process): the directory holding
-    the common .git directory (a worktree's main repository), a bare repository's name without ".git"; None
-    outside one. Stops below GIT_CEILING_DIRECTORIES as git does."""
+    the common .git directory (a worktree's main repository), a bare repository's name without ".git" (from inside
+    it or from a worktree of it); None outside one. Stops below GIT_CEILING_DIRECTORIES as git does (absolute
+    entries only)."""
     ceilings = {os.path.realpath(entry) for entry in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
-                if entry}
+                if entry and os.path.isabs(entry)}  # git ignores relative entries
     current = Path(os.path.realpath(start))
     while True:
         dot_git = current / ".git"
@@ -249,6 +250,10 @@ def git_project(start: str) -> str | None:
                     if common.name == ".git":
                         return common.parent.name or None
                     return common.name.removesuffix(".git") or None
+            if (current / "HEAD").is_file() and (current / "objects").is_dir() and (current / "refs").is_dir():
+                if current.name == ".git":  # inside /repo/.git itself
+                    return current.parent.name or None
+                return current.name.removesuffix(".git") or None  # a bare repository
         if current.parent == current or str(current.parent) in ceilings:
             return None
         current = current.parent
@@ -421,7 +426,9 @@ def write_ticket(marker: Path, info: dict) -> int:
     fd, scratch = tempfile.mkstemp(dir=marker.parent, prefix=f".{marker.name}.", suffix=".tmp")
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.write(fd, json.dumps(info).encode())
+        data = memoryview(json.dumps(info).encode())
+        while data:
+            data = data[os.write(fd, data):]
         os.fchmod(fd, 0o644)
         os.replace(scratch, marker)
     except BaseException:
@@ -488,44 +495,49 @@ def run(argv: list[str]) -> int:
         with queue_lock(directory):
             queue = prune_waiting(waiting) if waiting.is_dir() else []
             held, busy = take_turn(directory, total, len(queue))
-            if held is None:
+            if held is None and wait_min > 0:  # 0 tries once: no ticket, no notice, no wait
                 waiting.mkdir(exist_ok=True, mode=0o700)
                 seq = max((ticket(info) or 0 for info in queue), default=0) + 1
                 ticket_fd = write_ticket(marker, {**describe(argv), "seq": seq})
     except OSError as error:
         raise HeavyError(f"cannot write in the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
-    if held is None:
-        ahead = len(queue)
-        queued = f", {ahead} waiting ahead" if ahead else ""
-        print(f"lane-heavy: no free slot ({busy} busy{queued}); waiting up to {wait_min:g} min for one, first come, "
-              f"first served (lane-heavy status shows who holds them)", file=sys.stderr, flush=True)
-        deadline = time.monotonic() + wait_min * 60
-        show_queued(f"heavy: queued ({total} slots busy)")
-        try:
-            while held is None and time.monotonic() < deadline:
-                time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
-                with queue_lock(directory):
-                    ahead = sum(1 for info in prune_waiting(waiting) if (ticket(info) or 0) < seq)
-                    held, _busy = take_turn(directory, total, ahead)
-                    if held is not None:  # leave the queue while still deciding, so the next waiter counts right
-                        with contextlib.suppress(OSError):
-                            marker.unlink()
-        except OSError as error:
-            raise HeavyError(f"cannot use the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
+    ahead = len(queue)
+    if held is None and wait_min > 0:
+        shown = False
+        try:  # from the moment the ticket is held: a broken stderr or Ctrl-C below still leaves nothing behind
+            queued = f", {ahead} waiting ahead" if ahead else ""
+            print(f"lane-heavy: no free slot ({busy} busy{queued}); waiting up to {wait_min:g} min for one, first "
+                  f"come, first served (lane-heavy status shows who holds them)", file=sys.stderr, flush=True)
+            deadline = time.monotonic() + wait_min * 60
+            shown = True
+            show_queued(f"heavy: queued ({total} slots busy)")
+            try:
+                while held is None and time.monotonic() < deadline:
+                    time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
+                    with queue_lock(directory):
+                        ahead = sum(1 for info in prune_waiting(waiting) if (ticket(info) or 0) < seq)
+                        # with as many waiters ahead as slots its turn cannot have come: no slot probing
+                        held = take_turn(directory, total, ahead)[0] if ahead < total else None
+                        if held is not None:  # leave the queue while still deciding, so the next waiter counts right
+                            with contextlib.suppress(OSError):
+                                marker.unlink()
+            except OSError as error:
+                raise HeavyError(f"cannot use the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
         finally:
             with contextlib.suppress(OSError):
                 marker.unlink()
             if ticket_fd is not None:
                 os.close(ticket_fd)  # after the unlink: a ticket on disk is never unheld while its waiter lives
-            show_queued(None)
-        if held is None:
-            rows = [row for row in slots(directory) if row["busy"]]
-            holders = "".join(f"\n  slot {row['slot']}: {holder_line(row)}" for row in rows)
-            queued = f", {ahead} waiting ahead" if ahead else ""
-            print(f"lane-heavy: no free slot after {wait_min:g} min ({len(rows)} busy{queued}); the command did not "
-                  f"run: {shlex.join(argv)}{holders}\nRetry later, wait longer (--wait-min N, LANE_HEAVY_WAIT_MIN) "
-                  f"or check who holds them: lane-heavy status", file=sys.stderr)
-            return EX_TEMPFAIL
+            if shown:
+                show_queued(None)
+    if held is None:
+        rows = [row for row in slots(directory) if row["busy"]]
+        holders = "".join(f"\n  slot {row['slot']}: {holder_line(row)}" for row in rows)
+        queued = f", {ahead} waiting ahead" if ahead else ""
+        print(f"lane-heavy: no free slot after {wait_min:g} min ({len(rows)} busy{queued}); the command did not "
+              f"run: {shlex.join(argv)}{holders}\nRetry later, wait longer (--wait-min N, LANE_HEAVY_WAIT_MIN) "
+              f"or check who holds them: lane-heavy status", file=sys.stderr)
+        return EX_TEMPFAIL
     slot, fd = held
     info = directory / f"slot-{slot}.json"
     try:
@@ -547,10 +559,6 @@ def rex_queued(title: str | None) -> None:
     harness's own root record stays) written to the block's terminal (mux_shared.notice_terminal, a terminal device
     this user owns); display only, silent on any failure."""
     if os.environ.get("HERDR_ENV") == "1" or not os.environ.get("REX_BLOCK"):
-        return
-    try:
-        import mux_shared
-    except ImportError:
         return
     path = mux_shared.notice_terminal()
     if not path or not path.startswith("/dev/"):
