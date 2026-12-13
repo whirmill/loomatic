@@ -8,7 +8,9 @@ when the primary's login check fails or an unexpired quota marker names the prim
 --fallback, and always says so. It is never identical to the primary, and a Pi fallback names one of
 PI_SUBSCRIPTIONS as its provider.
 Explicit --model and --effort win over the table and pin the primary (no automatic switch); an explicit
---kind must be the role's own.
+--kind must be the role's own. A role missing from the table is refused, except an EXPLICIT_ROLES one
+(coordinator: the role is the record's grant, not a harness), which then starts on explicit --kind, --model and
+--effort, all three, with no fallback (explicit_plan).
 
 A candidate role (CANDIDATE_ROLES: test-author) is an ordered list instead, [[roles.<role>]] tables, each a route
 with at most one fallback of its own. Its route is relative to the implementer's vendor (vendor()): `start` needs
@@ -42,6 +44,9 @@ PI_VENDORS = {"google-ai-ultra": "google", "openai-codex": "openai", "openai": "
 # (High), Claude Opus 5.5), compared in lowercase; a bare prefix names no model.
 AGY_VENDORS = (("gemini-", "google"), ("gemini ", "google"), ("claude-", "anthropic"), ("claude ", "anthropic"))
 CANDIDATE_FLAGS = ("--implementer", "--implementer-vendor", "--same-vendor-approved")
+# Roles whose grant is the role itself, not a harness: without [roles.<role>] in the table they start on the
+# explicit --kind, --model and --effort (issue #128); every other role refuses a missing route.
+EXPLICIT_ROLES = ("coordinator",)
 
 
 def vendor(kind: str | None, model: str | None) -> str | None:
@@ -118,9 +123,13 @@ class RoutePlan:
     mode: str  # "auto" (switch on a login failure or quota marker), "forced" (--fallback) or "off"
     off_reason: str | None = None  # why mode is off: --no-fallback, --resume, explicit flags, none declared
     vendors: Vendors | None = None  # a candidate role's vendor decision (CANDIDATE_ROLES)
+    routed: bool = True  # False: no [roles.<role>] in path, the harness is the explicit flags' (EXPLICIT_ROLES)
 
     def line(self, route: Route) -> str:
         """The route line `start` prints once, for the route it took."""
+        if not self.routed:
+            return (f"role {self.role}: {route.shown()} (explicit --kind, --model, --effort; no [roles.{self.role}] "
+                    f"route in {self.path})")
         pinned = f"; explicit --{', --'.join(self.explicit)}" if self.explicit and route is self.primary else ""
         which = " fallback" if route is self.fallback else ""
         return f"role {self.role}{which}: {route.shown()} (from {self.path}{pinned})"
@@ -355,8 +364,11 @@ def plan(args: argparse.Namespace, path: Path | None = None) -> RoutePlan | None
         raise LaneError("--fallback and --no-fallback are refused with --resume: a resumed session keeps its own "
                         "harness (pass the --kind/--model it ran on)")
     path = path or table_path()
-    routes = load_table(path)
+    # An EXPLICIT_ROLES role needs no table at all: without one it starts on the explicit flags (explicit_plan).
+    routes = {} if role in EXPLICIT_ROLES and not path.is_file() else load_table(path)
     entry = routes.get(role)
+    if entry is None and role in EXPLICIT_ROLES:
+        return explicit_plan(args, role, path, forced, forbidden, resume)
     if entry is None:
         raise LaneError(f"{path} has no [roles.{role}]: add it or pass --kind/--model/--effort (never another role's "
                         "route instead)")
@@ -383,6 +395,25 @@ def plan(args: argparse.Namespace, path: Path | None = None) -> RoutePlan | None
            else f"explicit --{', --'.join(explicit)} pin the primary" if explicit else None)
     mode = "forced" if forced else "off" if off else "auto"
     return RoutePlan(role, primary, route.fallback, explicit, path, mode, off, vendors)
+
+
+def explicit_plan(args: argparse.Namespace, role: str, path: Path, forced: bool, forbidden: bool,
+                  resume: str | None) -> RoutePlan:
+    """An EXPLICIT_ROLES role without [roles.<role>] in `path`: the role is a capability (its record's grant), the
+    harness the caller's --kind, --model and --effort, all three; no fallback. Refused without them, naming both
+    ways."""
+    missing = [f"--{name}" for name in FIELDS if getattr(args, name, None) is None]
+    lacks = f"{path} has no [roles.{role}]" if path.is_file() else f"{path} does not exist (no [roles.{role}])"
+    if missing:
+        raise LaneError(f"{lacks} and {', '.join(missing)} {'was' if len(missing) == 1 else 'were'} "
+                        f"not passed: add [roles.{role}] to it, or pass --kind, --model and --effort with "
+                        f"--role {role} (never another role's route instead)")
+    if forced:
+        raise LaneError(f"--fallback: {lacks}, so no fallback is declared: drop --fallback")
+    off = ("--no-fallback" if forbidden else "--resume keeps its harness" if resume is not None
+           else f"no [roles.{role}]: explicit --kind, --model, --effort")
+    primary = Route(role, args.kind, args.model, args.effort)
+    return RoutePlan(role, primary, None, FIELDS, path, "off", off, None, routed=False)
 
 
 def take(args: argparse.Namespace, route: Route) -> None:
