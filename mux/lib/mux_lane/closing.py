@@ -8,11 +8,12 @@ import time
 from collections.abc import Callable
 
 from . import autoprune, ctx, lane_jobs, ledger
-from .backend import LocalPanes, current_name, pane_backend
+from .backend import LocalPanes, current_name
 from .api import close_pane_id, herdr_session, lane_agent, pinned_herdr, wait_state
 from .api import panes as pane_rows
 from .config import CALL_S, SETTLED_UNTIL
 from .errors import LaneError
+from .ownership import live_owner
 from .remote import close_capabilities, machine, remote
 from .state import (
     identity_fields, lane_claim, log, prune_state, records_locked, same_identity, set_machine, start_record, state_path,
@@ -308,15 +309,9 @@ def close_refusal(name: str, snapshot: dict, caller: LocalPanes) -> str | None:
 
     The coordinator is judged on its own multiplexer (pane_backend): a Rex coordinator closing a lane a
     live Herdr coordinator started (or the reverse) is refused like any other caller."""
-    coordinator = snapshot.get("coordinator")
-    if not coordinator:
+    coordinator = live_owner(snapshot, caller)  # its coordinator pane gone: orphaned, anyone may release it
+    if coordinator is None:
         return None
-    backend = pane_backend(coordinator)
-    own = caller.own(backend)
-    if own and own.get("pane_id") == coordinator:
-        return None
-    if caller.alive(coordinator) is False:
-        return None  # its coordinator pane is gone: the lane is orphaned, anyone may release it
     return (f"{name}: started by coordinator pane {coordinator}, which is still open; close it from there, or "
             "pass --take-over")
 

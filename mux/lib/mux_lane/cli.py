@@ -23,6 +23,8 @@ from .texts import COMMAND_HELP, TOPICS, USAGE, tool_words
 # lane and coordinator at once): with no backend chosen (ctx.LAUNCHER_BACKEND None) they exit 2 before doing
 # anything. Every other command works from its lane's record, and stops the same way where it needs more.
 NEEDS_LAUNCHER_BACKEND = ("start", "suspend", "resume", "whoami")
+TAKE_OVER_HELP = ("make your pane this lane's coordinator first (another live coordinator's lane, which the "
+                  "lane_ownership guard warns about or refuses: lane help ownership)")
 
 
 class CommandParsers:
@@ -166,9 +168,11 @@ def build_parser() -> argparse.ArgumentParser:
     copier.add_argument("lane")
     copier.add_argument("source", type=Path, help="a file on this machine")
     copier.add_argument("--name", help="file name there (default: the source's)")
+    copier.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
     granter = commands.add_parser("allow", help="change a running lane's capabilities: +CAP or -CAP")
     granter.add_argument("lane")
     granter.add_argument("changes", nargs="+", metavar="+CAP|-CAP")
+    granter.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
     briefer = commands.add_parser("brief", help="write the lane's assignment: your task plus the standing lane rules")
     briefer.add_argument("lane")
     briefer.add_argument("--task", type=Path, required=True, metavar="FILE",
@@ -185,6 +189,7 @@ def build_parser() -> argparse.ArgumentParser:
     briefer.add_argument("--forge", metavar="TEXT", help="the Git and forge authority it carries")
     briefer.add_argument("--result", type=Path, metavar="PATH",
                          help="absolute result path on the lane's machine (default: a new one in its directory)")
+    briefer.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
     watcher = commands.add_parser("watch", help="wait on several lanes: the first fresh result, checkpoint, "
                                                 "blocked lane or gone pane of any of them")
     watcher.add_argument("lanes", nargs="+")
@@ -247,6 +252,7 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--new-result", action="store_true",
                                  help="allocate a new result file in the lane's directory on its machine, name it "
                                       "in the prompt and wait on it (excludes --until-file)")
+            command.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
         command.add_argument("--timeout-min", type=float, default=60, help="bound for the wait (default 60)")
         command.add_argument("--until-file", type=Path, metavar="PATH",
                              help="absolute path: end only at a final RESULT: line in PATH, at blocked or at the timeout"
@@ -278,6 +284,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command in ("start", "send", "wait", "close", "watch", "allow", "put", "brief", "suspend", "resume"):
             from .api import refuse_in_lane
             refuse_in_lane(args.command)
+        if args.command in ("send", "allow", "brief", "put"):
+            from .ownership import check
+            check(args.command, args.lane, take_over_lane=args.take_over)
         if args.command == "start":
             from .processes import async_list
             from .routing import plan as route_plan
@@ -407,7 +416,9 @@ def main() -> int:
     parser = build_parser()
     argv = sys.argv[1:]
     if argv[:1] == ["allow"] and len(argv) > 2 and "--" not in argv:
-        argv = [*argv[:2], "--", *argv[2:]]  # `-CAP` is a change, not an option
+        # `-CAP` is a change, not an option; --take-over stays one
+        rest = [word for word in argv[2:] if word != "--take-over"]
+        argv = [*argv[:2], *(["--take-over"] if len(rest) < len(argv) - 2 else []), "--", *rest]
     args = parser.parse_args(argv)
     if args.command == "help":
         return show_help(args.topic)
