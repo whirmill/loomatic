@@ -116,3 +116,10 @@ checks per area are listed in the harness runbooks. A real sync:
 ```sh
 python3 scripts/bootstrap.py install --yes --skip-dependency-install
 ```
+
+`python3 scripts/measure_hot_paths.py [--repeat N] [--warmup N] [--only NAME] [--json]` measures the Python hot
+paths for before/after performance work: the lane shims' git fast path against a guarded and a refused call, a
+`git push` with the pre-push guard, Engram recall by phase (interpreter, imports, git, core, CLI, hook) and
+`lane status`, with the median, p90 and git processes per run, in temporary homes and repositories only. It
+reports, never gates: no duration is a threshold. Engram's recall alone on larger stores:
+`scripts/measure_engram_recall.py` ([Engram memory](pi-engram-memory.md)).

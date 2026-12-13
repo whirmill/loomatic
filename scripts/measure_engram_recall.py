@@ -120,7 +120,9 @@ def leftovers(root: Path) -> list[str]:
 
 
 def recall(root: Path, repo: dict[str, Any]) -> dict[str, Any]:
-    return memory.locked_command(argparse.Namespace(command="recall", source="startup"), root, repo)
+    # Like engram_app.commands.command: git runs before the root lock, then the locked recall.
+    changed = memory.changed_files(repo)
+    return memory.locked_command(argparse.Namespace(command="recall", source="startup"), root, repo, changed)
 
 
 def measure(name: str, count: int, core: Path, runs: int, compare: bool) -> dict[str, Any]:
