@@ -7,6 +7,7 @@ import json
 import os
 import re
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -577,7 +578,7 @@ class HeavyFifoTests(unittest.TestCase):
         self.assertIn("lane", busy, busy)
         self.assertFalse(busy["lane"], busy)
         self.assertIn("project", busy, busy)
-        self.assertIn(busy["project"], (None, "", "plain-work"), busy)
+        self.assertIn(busy["project"], (None, ""), busy)
 
         text_proc = self.run_tool("status")
         self.assertEqual(text_proc.returncode, 0, text_proc.stderr)
@@ -631,6 +632,177 @@ class HeavyFifoTests(unittest.TestCase):
         helped = self.run_tool("--help")
         self.assertEqual(helped.returncode, 0, helped.stderr)
         self.assertIn("LANE_HEAVY_THREADS", helped.stdout)
+
+    def test_zero_wait_probe_never_queues_or_notifies_and_does_not_block_free_slot(self) -> None:
+        """A --wait-min 0 probe never creates a queue ticket or calls Herdr queued metadata, and another
+        --wait-min 0 probe arriving once a slot frees runs (exiting as its command) even while a prior
+        zero-wait probe was concurrently refused."""
+        waiting_dir = self.dir / "waiting"
+        release_holder = self.base / "release-holder"
+        herdr_log = self.base / "herdr-zero.log"
+        herdr_started = self.base / "herdr-started"
+        herdr_release = self.base / "herdr-release"
+        self.release_files.append(herdr_release)
+        fake_herdr_py = self.base / "bin" / "herdr-slow.py"
+        fake_herdr_py.parent.mkdir(parents=True, exist_ok=True)
+        fake_herdr_py.write_text(
+            "import os, sys, time\n"
+            "from pathlib import Path\n"
+            f"with open({str(herdr_log)!r}, 'a') as f:\n"
+            "    f.write('herdr ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+            f"Path({str(herdr_started)!r}).touch()\n"
+            "end = time.monotonic() + 3.0\n"
+            f"while not os.path.exists({str(herdr_release)!r}) and time.monotonic() < end:\n"
+            "    time.sleep(0.02)\n"
+        )
+        fake_herdr = self.base / "bin" / "herdr-slow"
+        fake_herdr.write_text(
+            f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -I -B {shlex.quote(str(fake_herdr_py))} \"$@\"\n"
+        )
+        fake_herdr.chmod(0o755)
+        herdr_env = {
+            "HERDR_PANE_ID": "w1:p1",
+            "HERDR_BIN_PATH": str(fake_herdr),
+            "HERDR_SOCKET_PATH": str(self.base / "herdr.sock"),
+        }
+
+        holder = self.hold(release_file=release_holder)
+        probe0_ran = self.base / "probe0-ran"
+        probe0 = subprocess.Popen(
+            [
+                sys.executable, "-B", str(TOOL), "--wait-min", "0", "--",
+                sys.executable, "-I", "-B", "-c", f"from pathlib import Path; Path({str(probe0_ran)!r}).touch()",
+            ],
+            env={**self.env, **herdr_env},
+            cwd=self.base,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.procs.append(probe0)
+
+        deadline = time.monotonic() + 10
+        while probe0.poll() is None and not herdr_started.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        tickets_during_probe0 = sorted(p.name for p in waiting_dir.glob("*.json")) if waiting_dir.is_dir() else []
+
+        release_holder.touch()
+        holder.wait(timeout=10)
+        probe1 = self.run_tool(
+            "--wait-min", "0", "--",
+            sys.executable, "-I", "-B", "-c", "print('probe1-ran'); raise SystemExit(7)",
+        )
+        herdr_release.touch()
+        _out0, err0 = probe0.communicate(timeout=10)
+
+        self.assertEqual(
+            probe0.returncode, 75, f"expected probe0 EX_TEMPFAIL (75), got {probe0.returncode}: {err0!r}"
+        )
+        self.assertFalse(probe0_ran.exists(), "probe0 ran while the only slot was busy")
+        self.assertEqual(
+            probe1.returncode, 7,
+            f"probe1 should run on the freed slot and exit as its command (7), got {probe1.returncode}: "
+            f"stdout={probe1.stdout!r} stderr={probe1.stderr!r}",
+        )
+        self.assertEqual(probe1.stdout, "probe1-ran\n")
+        self.assertEqual(tickets_during_probe0, [], f"--wait-min 0 created a queue ticket: {tickets_during_probe0}")
+        self.assertFalse(
+            waiting_dir.exists(),
+            f"--wait-min 0 created waiting directory: "
+            f"{[p.name for p in waiting_dir.iterdir()] if waiting_dir.is_dir() else ''}",
+        )
+        self.assertFalse(
+            herdr_log.exists(),
+            f"--wait-min 0 called Herdr queued notification: {herdr_log.read_text() if herdr_log.exists() else ''}",
+        )
+
+    def test_zero_wait_probe_never_emits_rex_queued_notice_or_ticket(self) -> None:
+        """On Rex, neither --wait-min 0 nor LANE_HEAVY_WAIT_MIN=0 emits OSC 7501 queued notices or creates a
+        waiting ticket."""
+        waiting_dir = self.dir / "waiting"
+        release_rex = self.base / "release-rex"
+        holder_rex = self.hold(release_file=release_rex)
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        rex_env = {"REX_BLOCK": "block:01-zero", "MUX_NOTICE_TTY": os.ttyname(slave)}
+        try:
+            probe_flag = self.run_tool("--wait-min", "0", "--", "true", **rex_env)
+            probe_env = self.run_tool("--", "true", LANE_HEAVY_WAIT_MIN="0", **rex_env)
+        finally:
+            release_rex.touch()
+            holder_rex.wait(timeout=10)
+
+        self.assertEqual(probe_flag.returncode, 75, probe_flag.stderr)
+        self.assertEqual(probe_env.returncode, 75, probe_env.stderr)
+        written = b""
+        while select.select([master], [], [], 0.2)[0]:
+            written += os.read(master, 4096)
+        self.assertEqual(written, b"", f"--wait-min 0 wrote Rex OSC 7501 queued notice: {written!r}")
+        self.assertFalse(waiting_dir.exists(), "--wait-min 0 / LANE_HEAVY_WAIT_MIN=0 created waiting directory")
+
+    def test_bare_repository_records_project_label_without_dot_git(self) -> None:
+        """Inside a bare Git repository (/x/beta.git or /x/beta.git/objects), the recorded project label is
+        the repository name without '.git' (while inside a normal repo's .git dir it stays the repo name)."""
+        bare = self.base / "bare" / "beta.git"
+        bare.parent.mkdir(parents=True, exist_ok=True)
+        git_env = {
+            **self.env,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "main", str(bare)],
+            cwd=self.base,
+            env=git_env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertTrue((bare / "HEAD").is_file())
+        self.assertTrue((bare / "objects").is_dir())
+        self.assertTrue((bare / "refs").is_dir())
+
+        normal_repo, _ = self.make_repo_and_worktree("alpha-repo", "wt-normal")
+
+        git_trap_log = self.base / "git-bare-status.log"
+        git_trap_dir = self.base / "git-trap-bare"
+        git_trap_dir.mkdir()
+        git_trap = git_trap_dir / "git"
+        git_trap.write_text(f"#!/bin/sh\necho \"git $*\" >> {shlex.quote(str(git_trap_log))}\nexit 99\n")
+        git_trap.chmod(0o755)
+        trap_path = f"{git_trap_dir}:{self.env['PATH']}"
+
+        cases = (
+            ("bare_root", bare, "beta"),
+            ("bare_objects", bare / "objects", "beta"),
+            ("normal_dot_git", normal_repo / ".git", "alpha-repo"),
+        )
+        for name, cwd, expected_project in cases:
+            with self.subTest(case=name, cwd=str(cwd)):
+                release = self.base / f"release-{name}"
+                holder = self.hold(cwd=cwd, release_file=release, HERDR_PANE_ID="w1:p5", LOOMATIC_LANE=f"lane-{name}")
+                try:
+                    report = self.status(PATH=trap_path)
+                    busy = report["slots"][0]
+                    self.assertEqual(busy.get("project"), expected_project, busy)
+                    text_proc = self.run_tool("status", PATH=trap_path)
+                    self.assertEqual(text_proc.returncode, 0, text_proc.stderr)
+                    slot_lines = [
+                        line for line in text_proc.stdout.splitlines()
+                        if re.search(rf"slot 1\s+pid {holder.pid}\b", line)
+                    ]
+                    self.assertEqual(len(slot_lines), 1, text_proc.stdout)
+                    self.assertIn(f"project {expected_project}", slot_lines[0])
+                finally:
+                    release.touch()
+                    holder.wait(timeout=10)
+        self.assertFalse(
+            git_trap_log.exists(),
+            f"status spawned git: {git_trap_log.read_text() if git_trap_log.exists() else ''}",
+        )
 
 
 if __name__ == "__main__":
