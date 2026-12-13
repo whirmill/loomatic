@@ -2295,7 +2295,7 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
         self.assertTrue(any(line.startswith("wt ") for line in ran), ran)
         self.assertTrue(any(line.startswith("git-ff-default ") for line in ran), ran)
 
-    def test_remote_write_ops_includes_watch_and_lanes_and_herdr_lanes_cannot_mutate_mirrors(self) -> None:
+    def test_remote_write_ops_includes_watch_and_lanes_and_lanes_on_herdr_cannot_mutate_mirrors(self) -> None:
         """Issue #130 review F3 (Herdr): `watch` and `lanes` (the ops that write `.mirror` records and
         `.remote-pid` files) are in REMOTE_WRITE_OPS and refused inside any lane with the same one-line root
         refusal and zero mutation; read-only remote ops stay allowed inside a lane and root callers work."""

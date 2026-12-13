@@ -28,6 +28,7 @@ import os
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1000,7 +1001,7 @@ class ModuleImportPycFallbackTest(unittest.TestCase):
 
     @staticmethod
     def _set_tree_readonly(root: Path, *, readonly: bool) -> None:
-        """Toggle read-only permissions (0555 dirs / 0444 files) on `root` without following symlinks."""
+        """Toggle write bits on `root` without following symlinks, preserving execute bits."""
         if not root.exists():
             return
         if readonly:
@@ -1008,19 +1009,19 @@ class ModuleImportPycFallbackTest(unittest.TestCase):
                 for fname in filenames:
                     entry = Path(dirpath) / fname
                     if not entry.is_symlink():
-                        entry.chmod(0o444)
+                        entry.chmod(stat.S_IMODE(entry.lstat().st_mode) & ~0o222)
                 dentry = Path(dirpath)
                 if not dentry.is_symlink():
-                    dentry.chmod(0o555)
+                    dentry.chmod(stat.S_IMODE(dentry.lstat().st_mode) & ~0o222)
         else:
             for dirpath, _dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
                 dentry = Path(dirpath)
                 if not dentry.is_symlink():
-                    dentry.chmod(0o755)
+                    dentry.chmod(stat.S_IMODE(dentry.lstat().st_mode) | 0o700)
                 for fname in filenames:
                     entry = Path(dirpath) / fname
                     if not entry.is_symlink():
-                        entry.chmod(0o644)
+                        entry.chmod(stat.S_IMODE(entry.lstat().st_mode) | 0o200)
 
     @staticmethod
     def _prefixed_pyc_path(source: Path, pycache_prefix: Path, *, optimization: int | str | None = None) -> Path:
