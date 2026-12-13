@@ -647,12 +647,12 @@ class ModuleImportPycFallbackTest(unittest.TestCase):
                 before_cache = bytecode_snapshot.snapshot(lib)
                 captured = self.base / f"runner-env-{mode}.json"
                 captured.unlink(missing_ok=True)
-                probe_cmd = (
-                    f"{shlex.quote(sys.executable)} -B -c "
-                    f"'import json, os, pathlib; pathlib.Path({str(captured)!r}).write_text("
-                    f"json.dumps({{\"shims\": os.environ.get(\"LOOMATIC_LANE_SHIMS\"), "
-                    f"\"count\": os.environ.get(\"GIT_CONFIG_COUNT\")}}))'"
+                probe_script = (
+                    f"import json, os, pathlib; pathlib.Path({str(captured)!r}).write_text("
+                    'json.dumps({"shims": os.environ.get("LOOMATIC_LANE_SHIMS"), '
+                    '"count": os.environ.get("GIT_CONFIG_COUNT")}))'
                 )
+                probe_cmd = shlex.join([sys.executable, "-B", "-c", probe_script])
                 env = {
                     "PATH": system_path(),
                     "HOME": str(self.home),
@@ -682,7 +682,7 @@ class ModuleImportPycFallbackTest(unittest.TestCase):
         ran = self.base / "runner-broken-ran"
         done = subprocess.run(
             [sys.executable, "-B", str(runner), "lane-x", "--generation", "g1", "--",
-             "/bin/sh", "-c", f"touch '{ran}'"],
+             "/bin/sh", "-c", f"touch {shlex.quote(str(ran))}"],
             capture_output=True, text=True,
             env={"PATH": system_path(), "HOME": str(self.home), "XDG_STATE_HOME": str(state),
                  "LOOMATIC_LANE": "lane-x", "LOOMATIC_LANE_ALLOW": "", "LANE_START_READY_S": "5",
