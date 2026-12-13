@@ -170,27 +170,38 @@ any harness, started by `lane start` in its own pane of Rex or Herdr and in its 
 written brief, a result file and a final `RESULT: done` or `RESULT: BLOCKED <reason>` line. Native subagents,
 agent teams, custom schedulers and API bridges are off. The coordinator keeps the user's authority: it decides
 what a lane may do, answers its questions or asks the user, verifies the result and integrates it. A lane
-never starts lanes of its own. Example: a coordinator in Claude Code can give a review to a Codex lane; the
-review runs in a pane you can watch, on Codex's own login, and its findings come back as a file the
-coordinator checks. One deliberate exception to doing coherent work yourself: the tests of a behavioral code
-change come from a separate test-author lane, even for a coordinator's own direct fix
-([principle 13](#13-independent-test-authoring)).
+never starts lanes of its own, with one exception: a *coordinator lane* (a sub-coordinator), started as such by a
+root coordinator (`lane start --role coordinator`), may start, brief, drive, wait on and close lanes of its own.
+That is one level: delegation nests at most one coordinator level, so a coordinator lane never starts another
+coordinator lane and its lanes never start any. Authority only narrows at each level: a coordinator lane's lanes
+get no capability it does not hold itself, and it drives only the lanes it started. Example: a coordinator in
+Claude Code can give a review to a Codex lane; the review runs in a pane you can watch, on Codex's own login, and
+its findings come back as a file the coordinator checks. One deliberate exception to doing coherent work
+yourself: the tests of a behavioral code change come from a separate test-author lane, even for a coordinator's
+own direct fix ([principle 13](#13-independent-test-authoring)).
 
 **Why.** A root session is the harness as you use it yourself: it owns its login, tools, instructions,
 memory and permissions, it does not inherit the coordinator's conversation, it runs in a pane you can look at,
 and it writes in a worktree no other writer touches ([three owners](orchestration.md#three-distinct-owners),
 [principle 10](#10-one-writer-per-worktree)). Any harness can take any lane, so a Claude Code coordinator can
 ask Codex for a review. Authority stays in one place: a lane's brief can only narrow what the user allowed,
-never widen it.
+never widen it. One coordinator lane per project lets one person steer several projects without one coordinator
+being flooded by the events of every lane, and without giving a delegate more than the owner wrote down; a
+coordinator lane is still a lane, so the lane authority guard checks its own merges and pushes like any other.
 
 **Rejected.** Native subagents and agent teams in every harness, custom schedulers and API bridges between
 harnesses (named in the contract). The written record keeps the rule and the reasons above, not a separate
 comparison with each native feature. Promoting a running lane to coordinator in place is refused too: a new
-root takes over instead ([promoting a lane](orchestration.md#promoting-a-lane-to-coordinator)).
+root takes over instead ([promoting a lane](orchestration.md#promoting-a-lane-to-coordinator)). For
+sub-coordinators: peer roots the owner opens and that relay the owner's decisions by message (unverifiable, and
+they run unguarded, outside every lane record), and more than two levels (each level adds latency and dilutes who
+answered what; one level covers a project per sub-coordinator).
 
 **Enforced.**
-- `contracts/common/orchestration.md`; its sentences "No native subagents", "custom schedulers" and
-  "delegation never broadens authority or nests" are invariants in `scripts/test_root_contracts.py`.
+- `contracts/common/orchestration.md`; its sentences "No native subagents", "custom schedulers", "never
+  broadens authority" and "nests at most one coordinator level" are invariants in
+  `scripts/test_root_contracts.py`, which also keeps the retired "delegation never broadens authority or nests"
+  out.
 - Claude Code: `claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
   (`enableWorkflows: false`) and the built-in Explore and Plan agents (`CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`);
   `scripts/test_claude_bootstrap.py` checks all three.
@@ -204,7 +215,17 @@ root takes over instead ([promoting a lane](orchestration.md#promoting-a-lane-to
   the hook on the swarm and workflow tools is not verified with a model run. agy fails a user hook open (see
   principle 6, "Still open"), so this hook is friction too.
 - `refuse_in_lane()` in `mux/lib/mux_lane/api.py`: `lane start`, `send`, `wait`, `close` and the other
-  coordinator commands refuse to run inside a lane.
+  coordinator commands refuse to run inside a lane, except a coordinator lane whose own record (found by its name
+  and its pane, its generation matching) holds `role = "coordinator"`, `orchestrate = true` and `depth = 1`
+  (`coordinator_grant()`); anything missing, unreadable or different refuses (fail closed). `suspend`, `resume`,
+  a real `prune` and `quota clear` stay a root's. `mux/lib/mux_lane/scope.py` limits a coordinator lane to the
+  lanes it started (`parent` and `coordinator` in their records, `--take-over` included), refuses its `start
+  --role coordinator` (`MAX_DEPTH = 2` in `mux/lib/mux_lane/config.py`) and any `--allow` or `lane allow`
+  beyond its own capabilities; `scripts/test_lane_sub_coordinator.py` checks each, on Rex and Herdr, local and
+  `--machine`.
+- Limits: records are files of the same user, so a session that edits its own record by hand defeats the grant,
+  as it does `allow` (principle 6, "Limits"); a remote coordinator lane's grant is its mirror there, trusted like
+  `allow`. They stop a confused delegate, not a hostile one.
 
 ## 6. Fail closed where a mistake is expensive
 
@@ -312,8 +333,9 @@ rent GPUs. They are not default components and spend money only when you start t
 - The harness templates `contracts/claude.md`, `contracts/codex.md`, `contracts/pi.md` and
   `contracts/antigravity.md` (first paragraph of each), and `contracts/common/orchestration.md` ("falls back
   or adds a paid run automatically", with the one exception "except `lane start --role` to a subscription
-  fallback the user declared in routing.toml, always reported"); their key phrases are invariants in
-  `scripts/test_root_contracts.py`, except Pi's "xhigh/max", which is contract text only.
+  fallback the user declared, always reported", the routing table being where it is declared); their key
+  phrases are invariants in `scripts/test_root_contracts.py`, except Pi's "xhigh/max", which is contract text
+  only.
 - Claude Code: `claude/.claude/settings.json` sets `fastMode: false`, `forceLoginMethod: "claudeai"`,
   `fallbackModel: []` and `maxEffortLevel: "high"`, and blanks `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL` and the Bedrock, Vertex and Foundry switches; `scripts/test_claude_bootstrap.py` checks

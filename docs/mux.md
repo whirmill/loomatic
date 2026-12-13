@@ -57,7 +57,7 @@ emulation that costs more than it gives.
 | Capability | Flag | Rex | Herdr | Why, and what would close it |
 |---|---|---|---|---|
 | Status of any program in the sidebar (jobs, services, waits as child records) | `program-status` | yes: OSC 7501 Program Activity, root and child records, also in the iOS app | no: agents only; approximated with tab labels, pane metadata (`$activity`, `$waits`) and notifications | Herdr shows lifecycle only for known agents: [upstream request](#herdr-upstream-request-program-status-for-non-agent-panes) |
-| A hook on a pane's state change (laneguard: a lane blocked or settled with no wait armed, a coordinator idle with unwatched lanes, a coordinator or service pane gone) | `pane-state-hook` | no: Rex runs no server hook on a block's state; the armed `lane wait`/`watch` cover lanes, `mux-service list` shows a service closed by hand (its runner records it); `mux-service closed` exits 69 | yes: the `laneguard` plugin, on pane events | a Rex server hook; the `lane guard` supervisor that emulated it (and its timer checks: `LANE_STALL_S`, the root notifier's fallback, the notice spool) is retired and removed (#141) |
+| A hook on a pane's state change (laneguard: a lane blocked or settled with no wait armed, a coordinator idle with unwatched lanes, a coordinator lane's for its own lanes too, a coordinator or service pane gone) | `pane-state-hook` | no: Rex runs no server hook on a block's state; the armed `lane wait`/`watch` cover lanes, `mux-service list` shows a service closed by hand (its runner records it); `mux-service closed` exits 69 | yes: the `laneguard` plugin, on pane events | a Rex server hook; the `lane guard` supervisor that emulated it (and its timer checks: `LANE_STALL_S`, the root notifier's fallback, the notice spool) is retired and removed (#141) |
 | Timer-based checks: stalled lane (`LANE_STALL_S`), fallback notice for an unhooked prompt | `timer-checks` | no (they lived in the retired Rex supervisor) | no: the plugin runs on pane events, with no timer | `lane wait`/`watch` and `lane read` still see a stalled lane; the harness hooks notify the user directly |
 | Local interface on Linux | `linux-local-ui` | no: Rex on Linux is a server, driven from the macOS or iOS app or the CLI | yes: full terminal UI | product scope of Rex |
 | Apps | `native-apps` | yes: native macOS app and iOS app | no: terminal UI (the Herdr desktop and mobile apps belong to herdr-core, a separate program) | product scope |
@@ -734,6 +734,10 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   [orchestration](orchestration.md#lane-ownership)). One writer per
   worktree and the lane budget count the live lanes of both, and the budget their live coordinators and
   mirrored lanes too ([lane start admission](orchestration.md#heavy-commands-and-machine-load)).
+- **Sub-coordinators.** A coordinator lane (`lane start --role coordinator`, from a root) is engine-level: its
+  grant (its own record, by name, pane and generation), its depth and scope, the status tree and `close --cascade`
+  work the same on Rex and Herdr, locally and with `--machine` (the mirror carries `depth`, `parent` and
+  `orchestrate`); [orchestration](orchestration.md#sub-coordinators-coordinator-lanes).
 - **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`mux/lib/mux_lane/guards.py`):
   `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`
   (proceed, one line, recorded in the lane history); `enforce` refuses with its way through, `off` is silent.
