@@ -170,7 +170,10 @@ class Listing:
 
 def file_uri(path: Path) -> str:
     """`path.as_uri()` for an absolute path, without the urllib.request import it costs on Python 3.13+:
-    every byte but unreserved ones and "/" percent-encoded, so a "?", "#" or "%" stays in the path."""
+    every byte but unreserved ones and "/" percent-encoded, so a "?", "#" or "%" stays in the path.
+    A relative path raises ValueError, as `as_uri()` does."""
+    if not path.is_absolute():
+        raise ValueError("relative path can't be expressed as a file URI")
     return "file://" + quote_from_bytes(os.fsencode(path), safe="/")
 
 
