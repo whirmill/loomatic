@@ -728,8 +728,9 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   `lane status` and `close` judge a Rex lane on Rex and a Herdr lane on Herdr, whichever backend runs them. A coordinator
   pane is judged on its own multiplexer by its ID (`block:…` is Rex), so a lane whose coordinator still
   lives is refused `close` to any other caller without `--take-over`, from either launcher, and `send`, `allow`,
-  `brief` and `put` go through the gated `lane_ownership` guard the same way
-  ([orchestration](orchestration.md#lane-ownership)). One writer per
+  `brief` and `put` go through the gated `lane_ownership` guard the same way, on Rex and Herdr alike (a
+  `--machine` lane's `send` is judged on its own machine too, from its mirror record;
+  [orchestration](orchestration.md#lane-ownership)). One writer per
   worktree and the lane budget count the live lanes of both.
 - **Close.** `rex block close`, checked gone; the record is released with its generation as on Herdr.
 - **Notices.** Rex has no notification call: what Herdr shows as a notification (a checkpoint, a refused

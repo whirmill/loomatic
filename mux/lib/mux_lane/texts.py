@@ -652,9 +652,17 @@ value warns and reads as warn).
   off       silent
   warn      proceeds, prints one line naming the owner, logs a `guard` event in `lane history`
   enforce   refuses (exit 1, nothing changed) naming the owner and --take-over
---take-over (any mode) first makes your own pane the lane's coordinator in its start record (the lane
-leaves the old pane's `status`), says so, and logs a `take-over` event; then the command runs. `close`
-keeps its own refusal and its --take-over, which releases the lane, whatever this guard's mode.""",
+--take-over (any mode) makes your own pane the lane's coordinator in its start record (the lane
+leaves the old pane's `status`), says so, and logs a `take-over` event; then the command runs. Each
+command judges only once its own arguments are valid: an invalid one changes no owner and logs
+nothing; `allow` on a --machine lane records its take-over only once that machine took the change.
+Only `send` takes a pane ID. On a --machine lane's own machine (its mirror record), `send` by name or
+pane ID is judged too: its coordinator is another machine's pane, taken as live (warn: one line and a
+`guard` event in that machine's history; enforce: refused, MUX_GUARD_LANE_OWNERSHIP=off the way
+through for one call); --take-over there is refused (the start record is on the coordinator's
+machine). A Herdr pane's REX_BLOCK inherited from the Rex terminal around it (HERDR_ENV=1, MUX_BACKEND
+not rex) is not your Rex block. `close` keeps its own refusal and its --take-over, which releases the
+lane, whatever this guard's mode.""",
 }
 DIALOG_RULE = ("answer it only within the assignment, else it goes to the user with your question tool, quoted with "
                "its options; never a blind Enter")
