@@ -329,10 +329,40 @@ class RegularFileLoader(importlib.machinery.SourceFileLoader):
     it reads the source or its pyc only when it is a regular file. A FIFO, device or directory planted at either is
     opened without blocking and refused (OSError) before any read: a refused pyc is skipped for the source, as the
     import system skips an unreadable one, and a refused source fails the load (fail closed). Read through the
-    descriptor it checked, so the file cannot be swapped in between (issue #130)."""
+    descriptor it checked, so the file cannot be swapped in between (issue #130). Only the source itself and a pyc of
+    it in __pycache__ beside it are read, none of them through a symbolic link (O_NOFOLLOW,
+    path_stats by lstat): a pyc elsewhere (a cache prefix) is refused for the source, and a linked source fails
+    (issue #130)."""
+
+    def path_stats(self, path: str) -> dict[str, float]:
+        # The source's own entry, never a link's target: a linked source fails its stat, so no pyc is checked
+        # against it and its read below fails the load.
+        status = os.lstat(path)
+        if not stat.S_ISREG(status.st_mode):
+            raise OSError(f"the lane authority guard reads regular files only, not {path}")
+        return {"mtime": status.st_mtime, "size": status.st_size}
 
     def get_data(self, path: str) -> bytes:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        folder, name = os.path.split(self.path)
+        parent, cached = os.path.split(path)
+        if path == self.path:
+            steps = [name]
+        elif (os.path.split(parent) == (folder, "__pycache__") and cached.startswith(name.rpartition(".")[0] + ".")
+              and cached.endswith(".pyc")):
+            steps = ["__pycache__", cached]
+        else:  # a pyc elsewhere (a cache prefix) or any other file: never read
+            raise OSError(f"the lane authority guard reads its own tree only, not {path}")
+        cloexec = getattr(os, "O_CLOEXEC", 0)
+        directory = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | cloexec)
+        try:
+            for step in steps[:-1]:
+                inner = os.open(step, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | cloexec,
+                                dir_fd=directory)
+                os.close(directory)
+                directory = inner
+            descriptor = os.open(steps[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | cloexec, dir_fd=directory)
+        finally:
+            os.close(directory)
         try:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise OSError(f"the lane authority guard reads regular files only, not {path}")
@@ -348,7 +378,8 @@ def lane_authority():
     """The lane authority guard beside this file (lane_authority.py: ~/.local/lib/mux or mux/lib), loaded by its
     path (another lane_authority on sys.path, such as ~/.local/lib/herdr's former-path shim, never counts) and read
     as regular files only (RegularFileLoader), from source when its pyc is unreadable or not a regular file;
-    sys.dont_write_bytecode and sys.pycache_prefix restored after."""
+    never from a caller's cache directory (sys.pycache_prefix cleared while it loads); sys.dont_write_bytecode and
+    sys.pycache_prefix restored after."""
     import importlib.util
     path = Path(__file__).resolve().parent / "lane_authority.py"
     loaded = sys.modules.get("_mux_lane_authority")
@@ -359,7 +390,9 @@ def lane_authority():
     if spec is None or spec.loader is None or not path.is_file():
         raise RuntimeError(f"the lane authority guard is missing ({path}): sync the mux component")
     bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    prefix = sys.pycache_prefix
+    # No caller's cache directory (PYTHONPYCACHEPREFIX, -X pycache_prefix): only the pyc beside the source counts,
+    # as under the guard hooks' -I (issue #130).
+    prefix, sys.pycache_prefix = sys.pycache_prefix, None
     try:
         try:
             return _exec_guard(spec)
