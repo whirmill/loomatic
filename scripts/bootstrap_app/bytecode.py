@@ -75,13 +75,28 @@ def pyc_bytes(source):
 
 
 def unchanged(pyc, fresh):
+    """Whether pyc is a regular file holding exactly fresh. One descriptor, opened without following a link and
+    without blocking (a FIFO or device swapped in), checked with fstat: a path swapped between checks never blocks
+    nor redirects the read."""
     try:
-        if not stat.S_ISREG(os.lstat(pyc).st_mode) or os.path.getsize(pyc) != len(fresh):
-            return False
-        with open(pyc, "rb") as handle:
-            return handle.read() == fresh
+        descriptor = os.open(pyc, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_NOCTTY", 0))
     except OSError:
         return False
+    try:
+        status = os.fstat(descriptor)
+        if not stat.S_ISREG(status.st_mode) or status.st_size != len(fresh):
+            return False
+        data = b""
+        while len(data) <= len(fresh):
+            chunk = os.read(descriptor, len(fresh) + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+        return data == fresh
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
 
 
 def write_atomic(pyc, data, mode):
@@ -173,24 +188,30 @@ class BytecodeMixin:
     def managed_python_trees(self) -> list[Path]:
         """The managed trees present in the home, never one reached through a link from the home (as hook Python's
         and the harness targets' checks: harness_config.hook_python_problem, safe_target) nor one that resolves
-        outside it or into the checkout."""
+        outside it or into the checkout. A tree that cannot be checked (an unreadable ancestor: Path.is_symlink
+        raises EACCES on Python 3.11-3.12) is skipped with a warning, never an aborted install."""
         home = self.home.resolve()
         trees: list[Path] = []
         for relative in MANAGED_PYTHON_TREES:
             tree = self.home / relative
-            current = self.home
-            link = None
-            for part in Path(relative).parts:
-                current /= part
-                if current.is_symlink():
-                    link = current
-                    break
-            if link is not None:
-                self.runner.log(f"WARNING: ~/{relative} is reached through a link ({link}); its bytecode is not compiled")
+            try:
+                current = self.home
+                link = None
+                for part in Path(relative).parts:
+                    current /= part
+                    if current.is_symlink():
+                        link = current
+                        break
+                if link is not None:
+                    self.runner.log(f"WARNING: ~/{relative} is reached through a link ({link}); "
+                                    "its bytecode is not compiled")
+                    continue
+                if not tree.is_dir():
+                    continue
+                resolved = tree.resolve()
+            except (OSError, RuntimeError) as error:
+                self.runner.log(f"WARNING: ~/{relative} cannot be checked ({error}); its bytecode is not compiled")
                 continue
-            if not tree.is_dir():
-                continue
-            resolved = tree.resolve()
             if not resolved.is_relative_to(home) or resolved.is_relative_to(self.repo_root.resolve()):
                 self.runner.log(f"WARNING: ~/{relative} resolves outside the home or into the checkout; "
                                 "its bytecode is not compiled")

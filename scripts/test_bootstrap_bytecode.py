@@ -7,6 +7,7 @@ bytecode into the repository checkout.
 from __future__ import annotations
 
 import contextlib
+import errno
 import importlib.util
 import io
 import json
@@ -19,6 +20,7 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import bytecode_snapshot
 from bootstrap import BootstrapApp, load_manifest
@@ -1087,6 +1089,313 @@ class BootstrapBytecodeTests(unittest.TestCase):
                     [],
                     f"[{target_rel}] guard run with -B wrote or rewrote bytecode during fallback",
                 )
+
+    def test_unchanged_uses_fd_nofollow_nonblock_and_fstat_against_swapped_fifo_and_link(self) -> None:
+        """Issue #119: COMPILER's unchanged() reads an existing pyc via os.open(O_RDONLY|O_NOFOLLOW|O_NONBLOCK)
+        and os.fstat (regular file, expected size) instead of os.path.getsize + path open(), so a swapped FIFO
+        or symlink never blocks or redirects it."""
+        from bootstrap_app import bytecode
+
+        def load_unchanged() -> Callable[[str, bytes], bool]:
+            ns: dict[str, object] = {}
+            with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(sys, "stdin", io.StringIO("[]")):
+                exec(compile(bytecode.COMPILER, "bootstrap_app.bytecode.COMPILER", "exec"), ns)
+            fn = ns.get("unchanged")
+            self.assertTrue(callable(fn), "bytecode.COMPILER did not define callable unchanged()")
+            return fn  # type: ignore[return-value]
+
+        fresh = b"checked-hash-pyc-payload-1234567890"
+        wrong_same_len = b"X" * len(fresh)
+
+        with self.subTest("regular-open-flags-fstat-and-fd-close"):
+            with tempfile.TemporaryDirectory() as raw:
+                pyc = Path(raw).resolve() / "mod.cpython-314.pyc"
+                pyc.write_bytes(fresh)
+
+                real_open = os.open
+                real_fstat = os.fstat
+                real_getsize = os.path.getsize
+                open_calls: list[tuple[str, int, int]] = []
+                fstat_fds: list[int] = []
+                getsize_calls: list[str] = []
+
+                def spy_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
+                    fd = real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+                    open_calls.append((os.fspath(path), flags, fd))  # type: ignore[arg-type]
+                    return fd
+
+                def spy_fstat(fd: int) -> os.stat_result:
+                    fstat_fds.append(fd)
+                    return real_fstat(fd)
+
+                def spy_getsize(path: object) -> int:
+                    getsize_calls.append(os.fspath(path))  # type: ignore[arg-type]
+                    return real_getsize(path)  # type: ignore[arg-type]
+
+                with (
+                    mock.patch.object(os, "open", side_effect=spy_open),
+                    mock.patch.object(os, "fstat", side_effect=spy_fstat),
+                    mock.patch.object(os.path, "getsize", side_effect=spy_getsize),
+                ):
+                    unchanged = load_unchanged()
+                    self.assertTrue(unchanged(str(pyc), fresh), "unchanged() should return True for matching regular pyc")
+
+                self.assertEqual(getsize_calls, [], f"unchanged() must not call os.path.getsize(): {getsize_calls}")
+                matching_opens = [(p, flags, fd) for p, flags, fd in open_calls if Path(p) == pyc]
+                self.assertTrue(matching_opens, f"unchanged() must open pyc via os.open(), saw: {open_calls}")
+                _path, flags, opened_fd = matching_opens[0]
+                self.assertEqual(
+                    flags & (os.O_WRONLY | os.O_RDWR),
+                    0,
+                    f"os.open flags must be O_RDONLY, got {flags:#x}",
+                )
+                self.assertNotEqual(
+                    flags & os.O_NOFOLLOW,
+                    0,
+                    f"os.open flags must include O_NOFOLLOW, got {flags:#x}",
+                )
+                self.assertNotEqual(
+                    flags & os.O_NONBLOCK,
+                    0,
+                    f"os.open flags must include O_NONBLOCK, got {flags:#x}",
+                )
+                self.assertIn(opened_fd, fstat_fds, f"unchanged() must call os.fstat() on opened fd {opened_fd}")
+                with self.assertRaises(OSError, msg="unchanged() leaked an open file descriptor"):
+                    real_fstat(opened_fd)
+
+                # Non-matching regular files and missing path return False and close any opened fd.
+                for label, payload in (
+                    ("longer", fresh + b"extra"),
+                    ("shorter", fresh[:-1]),
+                    ("same-len-diff-bytes", wrong_same_len),
+                ):
+                    pyc.write_bytes(payload)
+                    open_calls.clear()
+                    with mock.patch.object(os, "open", side_effect=spy_open):
+                        unchanged = load_unchanged()
+                        self.assertFalse(unchanged(str(pyc), fresh), f"expected False for {label}")
+                    for _p, _fl, fd in open_calls:
+                        with self.assertRaises(OSError, msg=f"leaked fd for {label}"):
+                            real_fstat(fd)
+
+                pyc.unlink()
+                unchanged = load_unchanged()
+                self.assertFalse(unchanged(str(pyc), fresh), "missing pyc must return False")
+
+        with self.subTest("direct-symlink-refused"):
+            with tempfile.TemporaryDirectory() as raw:
+                base = Path(raw).resolve()
+                target = base / "real.pyc"
+                target.write_bytes(fresh)
+                link = base / "mod.cpython-314.pyc"
+                link.symlink_to(target)
+                unchanged = load_unchanged()
+                self.assertFalse(unchanged(str(link), fresh), "direct symlink to matching pyc must return False")
+
+        with self.subTest("swapped-symlink-never-redirects"):
+            with tempfile.TemporaryDirectory() as raw:
+                base = Path(raw).resolve()
+                redirected = base / "redirected.pyc"
+                redirected.write_bytes(fresh)
+                pyc = base / "mod.cpython-314.pyc"
+                pyc.write_bytes(wrong_same_len)
+
+                real_lstat = os.lstat
+                real_getsize = os.path.getsize
+                swapped = False
+
+                def swap_to_link() -> None:
+                    nonlocal swapped
+                    if not swapped:
+                        swapped = True
+                        tmp_link = base / ".swap.link"
+                        tmp_link.symlink_to(redirected)
+                        os.replace(tmp_link, pyc)
+
+                def racing_lstat(path: object, *args: object, **kwargs: object) -> os.stat_result:
+                    result = real_lstat(path, *args, **kwargs)  # type: ignore[arg-type]
+                    if Path(os.fspath(path)) == pyc:  # type: ignore[arg-type]
+                        swap_to_link()
+                    return result
+
+                def racing_getsize(path: object) -> int:
+                    size = real_getsize(path)  # type: ignore[arg-type]
+                    if Path(os.fspath(path)) == pyc:  # type: ignore[arg-type]
+                        swap_to_link()
+                    return size
+
+                with (
+                    mock.patch.object(os, "lstat", side_effect=racing_lstat),
+                    mock.patch.object(os.path, "getsize", side_effect=racing_getsize),
+                ):
+                    unchanged = load_unchanged()
+                    result = unchanged(str(pyc), fresh)
+
+                self.assertFalse(
+                    result,
+                    "unchanged() followed a symlink swapped in between stat/getsize and open",
+                )
+
+        with self.subTest("direct-and-swapped-fifo-never-blocks"):
+            fifo_probe = r"""
+import contextlib, io, os, sys
+from pathlib import Path
+from unittest import mock
+
+scripts_dir, work_dir = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, str(scripts_dir))
+from bootstrap_app import bytecode
+
+def load_unchanged():
+    ns = {}
+    with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(sys, "stdin", io.StringIO("[]")):
+        exec(compile(bytecode.COMPILER, "bootstrap_app.bytecode.COMPILER", "exec"), ns)
+    return ns["unchanged"]
+
+fresh = b"checked-hash-pyc-payload-1234567890"
+wrong_same_len = b"X" * len(fresh)
+
+# 1) Direct FIFO at pyc path: must return False without blocking and without leaking an fd.
+direct_fifo = work_dir / "direct.cpython-314.pyc"
+os.mkfifo(direct_fifo)
+real_open = os.open
+real_fstat = os.fstat
+opened_fds = []
+
+def spy_open(path, flags, *args, **kwargs):
+    fd = real_open(path, flags, *args, **kwargs)
+    opened_fds.append(fd)
+    return fd
+
+with mock.patch.object(os, "open", side_effect=spy_open):
+    unchanged = load_unchanged()
+    res_direct = unchanged(str(direct_fifo), fresh)
+assert res_direct is False, f"expected False for direct FIFO, got {res_direct!r}"
+for fd in opened_fds:
+    try:
+        real_fstat(fd)
+    except OSError:
+        pass
+    else:
+        raise AssertionError(f"leaked open fd {fd} on direct FIFO")
+
+# 2) Regular file swapped to a FIFO right after getsize(): must return False without blocking.
+swapped_pyc = work_dir / "swapped.cpython-314.pyc"
+swapped_pyc.write_bytes(wrong_same_len)
+real_getsize = os.path.getsize
+swapped = False
+
+def racing_getsize(path):
+    global swapped
+    size = real_getsize(path)
+    if not swapped and Path(os.fspath(path)) == swapped_pyc:
+        swapped = True
+        os.unlink(swapped_pyc)
+        os.mkfifo(swapped_pyc)
+    return size
+
+with mock.patch.object(os.path, "getsize", side_effect=racing_getsize):
+    unchanged = load_unchanged()
+    res_swapped = unchanged(str(swapped_pyc), fresh)
+assert res_swapped is False, f"expected False for swapped FIFO, got {res_swapped!r}"
+"""
+            with tempfile.TemporaryDirectory() as raw:
+                try:
+                    proc = subprocess.run(
+                        [sys.executable, "-I", "-B", "-c", fifo_probe, str(REPO / "scripts"), raw],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    self.fail("unchanged() blocked on a direct or swapped FIFO (must open with O_NONBLOCK and fstat)")
+                self.assertEqual(
+                    proc.returncode,
+                    0,
+                    f"FIFO probe failed:\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}",
+                )
+
+    def test_managed_python_trees_skips_with_warning_on_eacces_from_is_symlink(self) -> None:
+        """Issue #119: managed_python_trees() treats an EACCES from Path.is_symlink() (Python 3.11-3.12 behavior
+        on an unreadable ancestor) as a skipped tree with a warning, never aborting compile_python_trees() or the
+        install, while remaining managed trees still compile."""
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            mux_dir = home / ".local/lib/mux"
+            engram_dir = home / ".local/share/agent-memory"
+            mux_dir.mkdir(parents=True)
+            engram_dir.mkdir(parents=True)
+            mux_py = mux_dir / "sample.py"
+            mux_py.write_text("VALUE = 1\n", encoding="utf-8")
+            (engram_dir / "tool.py").write_text("VALUE = 2\n", encoding="utf-8")
+
+            hook_link = home / HOOK_PYTHON
+            hook_link.parent.mkdir(parents=True, exist_ok=True)
+            hook_link.symlink_to(Path(sys.executable).resolve())
+
+            locked_share = home / ".local/share"
+            is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+            real_is_symlink = Path.is_symlink
+
+            def py311_is_symlink(self_path: Path) -> bool:
+                if self_path == engram_dir:
+                    raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self_path))
+                return real_is_symlink(self_path)
+
+            app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False)
+            if not is_root:
+                os.chmod(locked_share, 0o000)
+            try:
+                with mock.patch.object(Path, "is_symlink", py311_is_symlink):
+                    trees_log = io.StringIO()
+                    with contextlib.redirect_stdout(trees_log):
+                        try:
+                            trees = app.managed_python_trees()
+                        except PermissionError as exc:
+                            self.fail(
+                                f"managed_python_trees() raised PermissionError instead of skipping with warning: {exc}"
+                            )
+
+                    self.assertEqual(
+                        trees,
+                        [mux_dir],
+                        f"expected only accessible mux tree after EACCES on agent-memory, got: {trees}",
+                    )
+                    self.assertIn(
+                        "warn",
+                        trees_log.getvalue().lower(),
+                        f"expected warning when skipping EACCES tree:\n{trees_log.getvalue()}",
+                    )
+                    self.assertIn(
+                        "agent-memory",
+                        trees_log.getvalue(),
+                        f"expected warning to name skipped tree:\n{trees_log.getvalue()}",
+                    )
+
+                    compile_log = io.StringIO()
+                    with contextlib.redirect_stdout(compile_log):
+                        try:
+                            app.compile_python_trees()
+                        except PermissionError as exc:
+                            self.fail(f"compile_python_trees() aborted on EACCES from Path.is_symlink(): {exc}")
+
+                    self.assertIn(
+                        "warn",
+                        compile_log.getvalue().lower(),
+                        f"expected warning from compile_python_trees() on EACCES tree:\n{compile_log.getvalue()}",
+                    )
+            finally:
+                if not is_root:
+                    os.chmod(locked_share, 0o755)
+
+            _python, cache_tag, magic = recorded_python_info(home)
+            assert_checked_hash_pyc(mux_py, cache_tag, magic)
+            self.assertEqual(
+                list(engram_dir.rglob("*.pyc")),
+                [],
+                f"skipped EACCES tree must not be compiled: {list(engram_dir.rglob('*.pyc'))}",
+            )
 
 
 if __name__ == "__main__":
