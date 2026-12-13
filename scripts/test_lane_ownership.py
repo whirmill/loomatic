@@ -713,7 +713,7 @@ class RemoteHerdrLaneOwnershipTests(_OwnershipAssertionsMixin, unittest.TestCase
         self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
         return json.loads(shown.stdout)
 
-    def test_remote_herdr_lane_ownership_enforce_warn_take_over_and_orphan(self) -> None:
+    def test_remote_lane_ownership_on_herdr_enforce_warn_take_over_and_orphan(self) -> None:
         started = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2")
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         self.assertEqual(self.record("fix-x")["coordinator"], "w9:p1")
