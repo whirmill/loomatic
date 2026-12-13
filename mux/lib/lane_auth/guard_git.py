@@ -272,13 +272,43 @@ class GitRules:
             commit = self.run_git(cwd, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", environ=environ)
             if not commit:
                 continue
-            if not self.git_succeeds(cwd, "cat-file", "-e", f"{commit}:{POLICY_FILE}"):
-                return {}
-            text = self.run_git(cwd, "cat-file", "blob", f"{commit}:{POLICY_FILE}", environ=environ)
-            if text is None:
-                raise PolicyError(f"cannot read {POLICY_FILE} on {ref}")
-            return self.parse_policy(text, ref)
+            text = self.policy_blob(cwd, commit, ref, environ)
+            return {} if text is None else self.parse_policy(text, ref)
         return self.forge_config(cwd)
+
+    def policy_blob(self, cwd: str, commit: str, ref: str, environ: dict[str, str]) -> str | None:
+        """POLICY_FILE on `commit` with one git call (`cat-file --batch`, whose answer git never translates): None
+        when the commit has no such path (exactly `<spec> missing` and nothing after it); PolicyError (fail closed)
+        when git fails, answers anything but that file as a blob under a hexadecimal object name, or the file is not
+        UTF-8 text."""
+        spec = f"{commit}:{POLICY_FILE}"
+        unreadable = PolicyError(f"cannot read {POLICY_FILE} on {ref}")
+        try:
+            result = subprocess.run([self.git_program, "-C", cwd, *self.repo_options, "cat-file", "--batch"],
+                                    input=f"{spec}\n".encode(), capture_output=True, timeout=GIT_TIMEOUT,
+                                    check=False, env={**environ, **self.git_env})
+        except (OSError, subprocess.SubprocessError):
+            raise unreadable from None
+        if result.returncode != 0:
+            raise unreadable
+        header, newline, rest = result.stdout.partition(b"\n")
+        if not newline:
+            raise unreadable
+        if header == f"{spec} missing".encode():
+            if rest:
+                raise unreadable  # anything after the one answer git gives for one name: not git's answer
+            return None
+        fields = header.split(b" ")
+        if (len(fields) != 3 or not fields[0] or fields[0].strip(b"0123456789abcdef") or fields[1] != b"blob"
+                or not fields[2].isdigit()):
+            raise unreadable  # a tree, an ambiguous name or an answer the guard cannot read
+        size = int(fields[2])
+        if len(rest) != size + 1 or rest[size:] != b"\n":
+            raise unreadable
+        try:
+            return rest[:size].decode()
+        except UnicodeError as error:
+            raise PolicyError(f"{POLICY_FILE} on {ref} is not UTF-8 text") from error
 
     @staticmethod
     def policy_remote(config: dict) -> str:

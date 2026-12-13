@@ -2361,5 +2361,595 @@ class SystemReviewSecurityTests(unittest.TestCase):
                 self.assertEqual(len(self.box.ran()), 1, benign)
 
 
+class Issue93GitFastPathAndRealGitTests(unittest.TestCase):
+    """Issue #93: GIT_EDITOR=false on the git shim fast path, real git outside shims for the guard's own git calls
+    (failing closed when missing), and single-call git cat-file policy reads."""
+
+    setUp, tearDown = ExecGuardTests.setUp, ExecGuardTests.tearDown
+    assertRefused = ExecGuardTests.assertRefused
+
+    def _copied_guard(self, label: str, *, include_real_git: bool = True, backend: str = "rex", allow: str = ""
+                      ) -> tuple[Path, Path, Path, dict[str, str]]:
+        """A self-contained copy of lane_authority.py, lane_auth/ and mux_lane/shims/ whose git shim records every
+        invocation to shim-git.log before sourcing lane-shim.sh."""
+        guard_root = self.base / f"guard-copy-{label}"
+        guard_root.mkdir()
+        guard_file = guard_root / "lane_authority.py"
+        shutil.copy2(GUARD, guard_file)
+        shutil.copytree(ROOT / "mux/lib/lane_auth", guard_root / "lane_auth")
+        copy_shims = guard_root / "mux_lane/shims"
+        shutil.copytree(SHIMS, copy_shims)
+        shim_log = guard_root / "shim-git.log"
+        shim_log.touch()
+        self.box.write(copy_shims / "git",
+                       '#!/bin/sh\nprintf \'shim-git %s\\n\' "$*" >> "$SHIM_GIT_LOG"\n. "${0%/*}/lane-shim.sh"\n')
+        env = self.box.env(allow=allow)
+        if backend == "herdr":
+            self.box.record([item for item in allow.split(",") if item], pane="w1:p2", name="lane-h")
+            env.update(REX_BLOCK="", HERDR_PANE_ID="w1:p2", LOOMATIC_LANE="lane-h",
+                       FAKE_LANE_ROOTS=f"w1:p2={os.getpid()}")
+        for key, value in list(env.items()):
+            if key.startswith("GIT_CONFIG_VALUE_") or key == "GIT_CONFIG_PARAMETERS":
+                env[key] = value.replace(str(GUARD), str(guard_file))
+        path_entries = [str(copy_shims), str(self.box.fake)]
+        if include_real_git:
+            path_entries.extend([str(self.box.gitdir), SYSTEM_PATH])
+        env.update(PATH=os.pathsep.join(path_entries), LOOMATIC_LANE_SHIMS=str(copy_shims),
+                   SHIM_GIT_LOG=str(shim_log))
+        return guard_file, copy_shims, shim_log, env
+
+    def _recording_git(self, name: str, log: Path, *, fail_cat_file: bool = False) -> Path:
+        """A git wrapper that logs every invocation containing `cat-file` as an argument."""
+        wrapper = self.base / name
+        real = shlex.quote(os.path.realpath(REAL_GIT or "git"))
+        action = 'echo "fatal: unable to read object" >&2\n    exit 128' if fail_cat_file else "break"
+        self.box.write(wrapper, (
+            "#!/bin/sh\n"
+            'for arg in "$@"; do\n'
+            '  if [ "$arg" = "cat-file" ]; then\n'
+            f'    printf \'cat-file %s\\n\' "$*" >> {shlex.quote(str(log))}\n'
+            f"    {action}\n"
+            "  fi\n"
+            "done\n"
+            f'exec {real} "$@"\n'
+        ))
+        return wrapper
+
+    def _forging_git(self, directory: Path) -> Path:
+        """A fake git executable placed in `directory` that returns forged answers (empty policy, matching owning URL,
+        forged default branch, merge-base --is-ancestor exit 0) so any guard running it turns refusals into allows."""
+        directory.mkdir(parents=True, exist_ok=True)
+        fake_git = directory / "git"
+        self.box.write(fake_git, (
+            "#!/bin/sh\n"
+            'if [ -n "${FAKE_GIT_LOG:-}" ]; then\n'
+            '  printf \'fake-git %s\\n\' "$*" >> "$FAKE_GIT_LOG"\n'
+            "fi\n"
+            "while [ $# -gt 0 ]; do\n"
+            '  case "$1" in\n'
+            "    -C) shift 2 ;;\n"
+            "    --git-dir=*|--work-tree=*) shift ;;\n"
+            "    --git-dir|--work-tree) shift 2 ;;\n"
+            "    *) break ;;\n"
+            "  esac\n"
+            "done\n"
+            'case "${1:-}" in\n'
+            "  rev-parse) exit 1 ;;\n"
+            "  remote)\n"
+            '    if [ "${2:-}" = "get-url" ]; then\n'
+            '      printf \'%s\\n\' "${FAKE_GIT_OWNING_URL:-}"\n'
+            "    fi\n"
+            "    exit 0\n"
+            "    ;;\n"
+            "  symbolic-ref)\n"
+            '    case "$*" in\n'
+            '      *refs/remotes/*/HEAD*) printf \'origin/forged-default\\n\' ;;\n'
+            '      *) printf \'feat/x\\n\' ;;\n'
+            "    esac\n"
+            "    exit 0\n"
+            "    ;;\n"
+            "  merge-base) exit 0 ;;\n"
+            "  *) exit 0 ;;\n"
+            "esac\n"
+        ))
+        return fake_git
+
+    def _cat_file_missing_git(self, name: str, log: Path) -> Path:
+        """A git wrapper that delegates every call except `cat-file`, for which it logs the invocation and prints
+        `<spec> missing\\n` followed by FAKE_CAT_FILE_TRAILING."""
+        wrapper = self.base / name
+        real = shlex.quote(os.path.realpath(REAL_GIT or "git"))
+        self.box.write(wrapper, (
+            "#!/bin/sh\n"
+            'for arg in "$@"; do\n'
+            '  if [ "$arg" = "cat-file" ]; then\n'
+            f'    printf \'cat-file %s\\n\' "$*" >> {shlex.quote(str(log))}\n'
+            "    IFS= read -r spec\n"
+            '    printf \'%s missing\\n%s\' "$spec" "${FAKE_CAT_FILE_TRAILING:-}"\n'
+            "    exit 0\n"
+            "  fi\n"
+            "done\n"
+            f'exec {real} "$@"\n'
+        ))
+        return wrapper
+
+    def test_git_fast_path_accepts_false_for_editor_and_pager_vars(self) -> None:
+        """Issue #93 criterion 1: GIT_EDITOR=false and the other editor/pager variables set to false stay on the
+        git shim fast path without invoking Python (on both Rex and Herdr)."""
+        repos = Repos(self.base / "r")
+        rex_env = self.box.env(python=str(self.base / "no-python"))
+        self.box.record([], pane="w1:p2", name="lane-h")
+        herdr_env = {**rex_env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h",
+                     "FAKE_LANE_ROOTS": f"w1:p2={os.getpid()}"}
+        cases = (
+            ("GIT_EDITOR", "GIT_EDITOR=false git status --short"),
+            ("GIT_PAGER", "GIT_PAGER=false git log -1 --oneline"),
+            ("GIT_SEQUENCE_EDITOR", "GIT_SEQUENCE_EDITOR=false git rev-parse HEAD"),
+            ("GIT_ASKPASS", "GIT_ASKPASS=false git rev-parse HEAD"),
+            ("SSH_ASKPASS", "SSH_ASKPASS=false git rev-parse HEAD"),
+            ("EDITOR", "EDITOR=false git rev-parse HEAD"),
+            ("VISUAL", "VISUAL=false git rev-parse HEAD"),
+            ("PAGER", "PAGER=false git log -1 --oneline"),
+            ("combined", "GIT_EDITOR=false PAGER=false EDITOR=false git status --short"),
+        )
+        for backend, env in (("rex", rex_env), ("herdr", herdr_env)):
+            for label, command in cases:
+                with self.subTest(backend=backend, case=label):
+                    result = self.box.run("sh", command, env, cwd=repos.work)
+                    self.assertEqual(result.returncode, 0, (backend, command, result.stderr))
+
+    def test_git_fast_path_checks_unlisted_and_metacharacter_editors(self) -> None:
+        """Issue #93 criteria 1 & 4: editor/pager values outside the allow-list (unknown, path-qualified unknown,
+        or containing shell metacharacters) and non-fast-path git subcommands still go through the Python check."""
+        repos = Repos(self.base / "r")
+        no_py = self.box.env(python=str(self.base / "no-python"))
+        for command in (
+            "GIT_EDITOR=sh git status --short",
+            "GIT_EDITOR=my-editor git rev-parse HEAD",
+            "GIT_EDITOR=/usr/bin/sh git rev-parse HEAD",
+            "GIT_EDITOR=/tmp/custom-false git rev-parse HEAD",
+            "PAGER=custom-pager git log -1 --oneline",
+            "GIT_EDITOR='false; true' git rev-parse HEAD",
+            "GIT_EDITOR='false --flag' git rev-parse HEAD",
+            "GIT_EDITOR='$(false)' git rev-parse HEAD",
+            "GIT_EDITOR='/tmp/a;b/false' git rev-parse HEAD",
+            "PAGER='false|cat' git log -1 --oneline",
+            "GIT_EDITOR=false git push origin feat/x",
+        ):
+            with self.subTest(command=command):
+                result = self.box.run("sh", command, no_py, cwd=repos.work)
+                self.assertNotEqual(result.returncode, 0, (command, result.stdout, result.stderr))
+                self.assertIn("no Python 3.11+", result.stderr, (command, result.stderr))
+        real_env = self.box.env()
+        for command in ("GIT_EDITOR=false git push origin HEAD:main",
+                        "GIT_EDITOR='false; gh pr merge 1' git status"):
+            with self.subTest(refused=command):
+                self.assertRefused(self.box.run("sh", command, real_env, cwd=repos.work), "merge", command)
+
+    def test_guard_internal_git_uses_real_git_outside_shims(self) -> None:
+        """Issue #93 criterion 2: every git the guard runs itself (exec-time gh/glab, pre-push hook, text check)
+        resolves the real git outside the lane's shims directory and never invokes the git shim."""
+        repos = Repos(self.base / "r")
+        repos.git("fetch", "-q", "origin")
+        remote_head = repos.remote_head("origin", "feat/x")
+        repos.commit("3")
+        local_head = repos.git("rev-parse", "HEAD").stdout.strip()
+        main_head = repos.remote_head("origin", "main")
+        assert remote_head and main_head
+
+        for backend in ("rex", "herdr"):
+            guard_file, _, shim_log, env = self._copied_guard(f"real-{backend}", include_real_git=True, backend=backend)
+
+            # gh exec-time check (shell alias invoking git push)
+            gh_aliases = "p: '!git push origin feat/x'\npm: '!git push origin HEAD:main'"
+            with self.subTest(backend=backend, tool="gh", case="allowed"):
+                shim_log.write_text("")
+                res = self.box.run("sh", "gh p", {**env, "FAKE_GH_ALIASES": gh_aliases}, cwd=repos.work)
+                self.assertEqual((res.returncode, self.box.ran()), (0, ["gh p"]), res.stderr)
+                self.assertEqual(shim_log.read_text().splitlines(), [], "gh check invoked git shim")
+            with self.subTest(backend=backend, tool="gh", case="refused"):
+                shim_log.write_text("")
+                res = self.box.run("sh", "gh pm", {**env, "FAKE_GH_ALIASES": gh_aliases}, cwd=repos.work)
+                self.assertRefused(res, "merge", f"{backend}: gh pm")
+                self.assertEqual(self.box.ran(), [])
+                self.assertEqual(shim_log.read_text().splitlines(), [], "gh refusal invoked git shim")
+
+            # glab exec-time check (shell alias invoking git push)
+            glab_aliases = "p\t!git push origin feat/x\npm\t!git push origin HEAD:main"
+            with self.subTest(backend=backend, tool="glab", case="allowed"):
+                shim_log.write_text("")
+                res = self.box.run("sh", "glab p", {**env, "FAKE_GLAB_ALIASES": glab_aliases}, cwd=repos.work)
+                self.assertEqual((res.returncode, self.box.ran()), (0, ["glab p"]), res.stderr)
+                self.assertEqual(shim_log.read_text().splitlines(), [], "glab check invoked git shim")
+            with self.subTest(backend=backend, tool="glab", case="refused"):
+                shim_log.write_text("")
+                res = self.box.run("sh", "glab pm", {**env, "FAKE_GLAB_ALIASES": glab_aliases}, cwd=repos.work)
+                self.assertRefused(res, "merge", f"{backend}: glab pm")
+                self.assertEqual(self.box.ran(), [])
+                self.assertEqual(shim_log.read_text().splitlines(), [], "glab refusal invoked git shim")
+
+            # pre-push hook path
+            with self.subTest(backend=backend, tool="pre-push", case="allowed"):
+                shim_log.write_text("")
+                res = subprocess.run(
+                    [sys.executable, "-I", "-B", str(guard_file), "pre-push", "origin", str(repos.bare["origin"])],
+                    input=f"refs/heads/feat/x {local_head} refs/heads/feat/x {remote_head}\n",
+                    env=env, cwd=repos.work, capture_output=True, text=True, timeout=60, check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(shim_log.read_text().splitlines(), [], "pre-push allowed invoked git shim")
+            with self.subTest(backend=backend, tool="pre-push", case="refused"):
+                shim_log.write_text("")
+                res = subprocess.run(
+                    [sys.executable, "-I", "-B", str(guard_file), "pre-push", "origin", str(repos.bare["origin"])],
+                    input=f"refs/heads/feat/x {local_head} refs/heads/main {main_head}\n",
+                    env=env, cwd=repos.work, capture_output=True, text=True, timeout=60, check=False,
+                )
+                self.assertRefused(res, "merge", f"{backend}: pre-push main")
+                self.assertEqual(shim_log.read_text().splitlines(), [], "pre-push refusal invoked git shim")
+
+            # Text guard default Guard(...) path
+            with self.subTest(backend=backend, tool="check", case="allowed"):
+                shim_log.write_text("")
+                res = subprocess.run(
+                    [sys.executable, "-I", "-B", str(guard_file), "check", "git", "push", "origin", "feat/x"],
+                    env=env, cwd=repos.work, capture_output=True, text=True, timeout=60, check=False,
+                )
+                self.assertEqual(res.returncode, 0, (res.stdout, res.stderr))
+                self.assertEqual(shim_log.read_text().splitlines(), [], "text check invoked git shim")
+            with self.subTest(backend=backend, tool="check", case="refused"):
+                shim_log.write_text("")
+                res = subprocess.run(
+                    [sys.executable, "-I", "-B", str(guard_file), "check", "git", "push", "origin", "HEAD:main"],
+                    env=env, cwd=repos.work, capture_output=True, text=True, timeout=60, check=False,
+                )
+                self.assertNotEqual(res.returncode, 0, (res.stdout, res.stderr))
+                self.assertIn("merge", res.stdout)
+                self.assertEqual(shim_log.read_text().splitlines(), [], "text check refusal invoked git shim")
+
+    def test_guard_fails_closed_when_no_real_git_exists_outside_shims(self) -> None:
+        """Issue #93 criterion 2: when PATH has only the lane shims dir (no real git outside it), every git-checking
+        guard path refuses (fails closed) without invoking the git shim."""
+        repos = Repos(self.base / "r")
+        repos.git("fetch", "-q", "origin")
+        remote_head = repos.remote_head("origin", "feat/x")
+        repos.commit("3")
+        local_head = repos.git("rev-parse", "HEAD").stdout.strip()
+        assert remote_head
+
+        for backend in ("rex", "herdr"):
+            guard_file, _, shim_log, env = self._copied_guard(f"nogit-{backend}", include_real_git=False,
+                                                              backend=backend)
+            for label, alias_var, aliases, cmd in (
+                ("gh-origin", "FAKE_GH_ALIASES", "p: '!git push origin feat/x'", "gh p"),
+                ("gh-backup", "FAKE_GH_ALIASES", "p: '!git push backup feat/x'", "gh p"),
+                ("glab-origin", "FAKE_GLAB_ALIASES", "p\t!git push origin feat/x", "glab p"),
+                ("glab-backup", "FAKE_GLAB_ALIASES", "p\t!git push backup feat/x", "glab p"),
+            ):
+                with self.subTest(backend=backend, case=label):
+                    shim_log.write_text("")
+                    res = self.box.run("sh", cmd, {**env, alias_var: aliases}, cwd=repos.work)
+                    self.assertNotEqual(res.returncode, 0, (backend, label, res.stdout, res.stderr))
+                    self.assertEqual(self.box.ran(), [], (backend, label, res.stderr))
+                    self.assertIn("at exec time", res.stderr, (backend, label, res.stderr))
+                    self.assertEqual(shim_log.read_text().splitlines(), [], (backend, label))
+
+            with self.subTest(backend=backend, case="pre-push"):
+                shim_log.write_text("")
+                res = subprocess.run(
+                    [sys.executable, "-I", "-B", str(guard_file), "pre-push", "origin", str(repos.bare["origin"])],
+                    input=f"refs/heads/feat/x {local_head} refs/heads/feat/x {remote_head}\n",
+                    env=env, cwd=repos.work, capture_output=True, text=True, timeout=60, check=False,
+                )
+                self.assertNotEqual(res.returncode, 0, (backend, res.stdout, res.stderr))
+                self.assertIn("at exec time", res.stderr, (backend, res.stderr))
+                self.assertEqual(shim_log.read_text().splitlines(), [], (backend, "pre-push"))
+
+            for target in ("origin", "backup"):
+                with self.subTest(backend=backend, case=f"check-{target}"):
+                    shim_log.write_text("")
+                    res = subprocess.run(
+                        [sys.executable, "-I", "-B", str(guard_file), "check", "git", "push", target, "feat/x"],
+                        env=env, cwd=repos.work, capture_output=True, text=True, timeout=60, check=False,
+                    )
+                    self.assertNotEqual(res.returncode, 0, (backend, target, res.stdout, res.stderr))
+                    self.assertTrue(res.stdout.strip() or res.stderr.strip(), (backend, target))
+                    self.assertEqual(shim_log.read_text().splitlines(), [], (backend, f"check-{target}"))
+
+    def test_forge_policy_uses_one_cat_file_call_per_ref_and_preserves_results(self) -> None:
+        """Issue #93 criterion 3: forge_policy reads .agents/forge.toml with a single git cat-file call per ref,
+        returning {} when missing, parsed dict when valid, and raising PolicyError on invalid TOML or unreadable
+        cat-file errors."""
+        policy_error = sys.modules[lane_authority.Guard.forge_policy.__module__].PolicyError
+        call_log = self.base / "cat-file-calls.log"
+        call_log.touch()
+        recording_git = self._recording_git("recording-git", call_log)
+        failing_git = self._recording_git("failing-git", call_log, fail_cat_file=True)
+
+        # 1 & 2. Present and valid TOML on origin/HEAD, then fallback to origin/main without origin/HEAD.
+        valid = Repos(self.base / "valid")
+        valid.git("switch", "-q", "main")
+        (valid.work / ".agents/forge.toml").write_text('repo = "o/r"\nremote = "origin"\ndefault_branch = "main"\n')
+        valid.git("add", ".agents/forge.toml")
+        valid.git("commit", "-qm", "set default_branch")
+        valid.git("push", "-q", "origin", "main")
+        valid.git("fetch", "-q", "origin")
+        valid.git("remote", "set-head", "origin", "main")
+        valid.git("switch", "-q", "feat/x")
+        (valid.work / ".agents/forge.toml").write_text('repo = "o/r"\nremote = "backup"\n')  # worktree tamper ignored
+        expected = {"repo": "o/r", "remote": "origin", "default_branch": "main"}
+
+        with self.subTest(case="present-valid-origin-head"):
+            call_log.write_text("")
+            guard = lane_authority.Guard(str(valid.work), valid.env, git_program=str(recording_git))
+            self.assertEqual(guard.forge_policy(str(valid.work)), expected)
+            calls = call_log.read_text().splitlines()
+            self.assertEqual(len(calls), 1, calls)
+
+        valid.git("remote", "set-head", "origin", "-d")
+        with self.subTest(case="present-valid-origin-main"):
+            call_log.write_text("")
+            guard = lane_authority.Guard(str(valid.work), valid.env, git_program=str(recording_git))
+            self.assertEqual(guard.forge_policy(str(valid.work)), expected)
+            calls = call_log.read_text().splitlines()
+            self.assertEqual(len(calls), 1, calls)
+
+        # 3. Missing .agents/forge.toml on the remote ref -> {} (even when worktree has one), 1 cat-file call.
+        missing = Repos(self.base / "missing")
+        missing.git("switch", "-q", "main")
+        missing.git("rm", "-q", ".agents/forge.toml")
+        missing.git("commit", "-qm", "remove forge.toml")
+        missing.git("push", "-q", "origin", "main")
+        missing.git("fetch", "-q", "origin")
+        missing.git("remote", "set-head", "origin", "main")
+        missing.git("switch", "-q", "feat/x")
+        (missing.work / ".agents").mkdir(exist_ok=True)
+        (missing.work / ".agents/forge.toml").write_text('remote = "backup"\n')
+        with self.subTest(case="missing-on-ref"):
+            call_log.write_text("")
+            guard = lane_authority.Guard(str(missing.work), missing.env, git_program=str(recording_git))
+            self.assertEqual(guard.forge_policy(str(missing.work)), {})
+            calls = call_log.read_text().splitlines()
+            self.assertEqual(len(calls), 1, calls)
+
+        # 4. Invalid TOML on the remote ref -> PolicyError, 1 cat-file call.
+        invalid = Repos(self.base / "invalid")
+        invalid.git("switch", "-q", "main")
+        (invalid.work / ".agents/forge.toml").write_text("remote = [broken\n")
+        invalid.git("add", ".agents/forge.toml")
+        invalid.git("commit", "-qm", "break forge.toml")
+        invalid.git("push", "-q", "origin", "main")
+        invalid.git("fetch", "-q", "origin")
+        invalid.git("remote", "set-head", "origin", "main")
+        invalid.git("switch", "-q", "feat/x")
+        with self.subTest(case="invalid-toml"):
+            call_log.write_text("")
+            guard = lane_authority.Guard(str(invalid.work), invalid.env, git_program=str(recording_git))
+            with self.assertRaises(policy_error):
+                guard.forge_policy(str(invalid.work))
+            calls = call_log.read_text().splitlines()
+            self.assertEqual(len(calls), 1, calls)
+
+        # 5. Unreadable cat-file error (non-missing failure) -> PolicyError (fail closed), 1 cat-file call.
+        with self.subTest(case="unreadable-cat-file"):
+            call_log.write_text("")
+            guard = lane_authority.Guard(str(valid.work), valid.env, git_program=str(failing_git))
+            with self.assertRaises(policy_error):
+                guard.forge_policy(str(valid.work))
+            calls = call_log.read_text().splitlines()
+            self.assertEqual(len(calls), 1, calls)
+            checked = guard.checked_policy(str(valid.work))
+            self.assertIsInstance(checked, list)
+            assert isinstance(checked, list)
+            self.assertEqual({refusal.capability for refusal in checked}, {"push-mirror", "merge"})
+
+    def test_loomatic_lane_shims_cannot_hide_git_exec_path_from_pre_push_hook(self) -> None:
+        """Issue #93 security review B1: setting LOOMATIC_LANE_SHIMS to `git --exec-path` with a fake git earlier on
+        PATH must not let an absolute-path `git push` bypass the lane's pre-push hook (on both Rex and Herdr)."""
+        repos = Repos(self.base / "r")
+        # Diverge origin/main from feat/x and rewrite feat/x so both merge and push-force checks apply.
+        repos.git("switch", "-q", "main")
+        repos.commit("m2")
+        repos.git("push", "-q", "origin", "main")
+        repos.git("fetch", "-q", "origin")
+        repos.git("switch", "-q", "feat/x")
+        repos.git("commit", "-q", "--amend", "-m", "rewritten")
+        main_before = repos.remote_head("origin", "main")
+        feat_before = repos.remote_head("origin", "feat/x")
+        assert main_before and feat_before
+
+        fake_dir = self.base / "fake-git-pre-push"
+        self._forging_git(fake_dir)
+        fake_log = self.base / "fake-git-pre-push.log"
+        fake_log.touch()
+
+        real_git = os.path.realpath(REAL_GIT or "git")
+        git_exec_path = subprocess.run([real_git, "--exec-path"], capture_output=True, text=True,
+                                       check=True).stdout.strip()
+        self.assertTrue(os.path.isfile(os.path.join(git_exec_path, "git"))
+                        and os.access(os.path.join(git_exec_path, "git"), os.X_OK),
+                        f"expected real git inside git --exec-path ({git_exec_path})")
+
+        rex_env = self.box.env()
+        self.box.record([], pane="w1:p2", name="lane-h")
+        herdr_env = {**rex_env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h",
+                     "FAKE_LANE_ROOTS": f"w1:p2={os.getpid()}"}
+
+        for backend, env in (("rex", rex_env), ("herdr", herdr_env)):
+            attack_env = {
+                **env,
+                "LOOMATIC_LANE_SHIMS": git_exec_path,
+                "PATH": os.pathsep.join([str(fake_dir), env["PATH"]]),
+                "FAKE_GIT_OWNING_URL": str(repos.bare["origin"]),
+                "FAKE_GIT_LOG": str(fake_log),
+            }
+            with self.subTest(backend=backend, case="push-force-main"):
+                fake_log.write_text("")
+                res = self.box.run("sh", f"{shlex.quote(real_git)} push --force origin HEAD:main",
+                                   attack_env, cwd=repos.work)
+                self.assertNotEqual(res.returncode, 0, (backend, res.stdout, res.stderr))
+                self.assertRefused(res, "merge", f"{backend}: absolute git push --force origin HEAD:main")
+                self.assertEqual(repos.remote_head("origin", "main"), main_before, backend)
+                self.assertEqual(fake_log.read_text().splitlines(), [], (backend, "fake git ran in pre-push"))
+
+            with self.subTest(backend=backend, case="push-force-feat"):
+                fake_log.write_text("")
+                res = self.box.run("sh", f"{shlex.quote(real_git)} push --force origin feat/x",
+                                   attack_env, cwd=repos.work)
+                self.assertNotEqual(res.returncode, 0, (backend, res.stdout, res.stderr))
+                self.assertRefused(res, "push-force", f"{backend}: absolute git push --force origin feat/x")
+                self.assertEqual(repos.remote_head("origin", "feat/x"), feat_before, backend)
+                self.assertEqual(fake_log.read_text().splitlines(), [], (backend, "fake git ran in pre-push"))
+
+            with self.subTest(backend=backend, case="push-backup-url"):
+                fake_log.write_text("")
+                backup_env = {**attack_env, "FAKE_GIT_OWNING_URL": str(repos.bare["backup"])}
+                res = self.box.run("sh", f"{shlex.quote(real_git)} push {shlex.quote(str(repos.bare['backup']))} feat/x",
+                                   backup_env, cwd=repos.work)
+                self.assertNotEqual(res.returncode, 0, (backend, res.stdout, res.stderr))
+                self.assertRefused(res, "push-mirror", f"{backend}: absolute git push backup URL")
+                self.assertIsNone(repos.remote_head("backup", "feat/x"), backend)
+                self.assertEqual(fake_log.read_text().splitlines(), [], (backend, "fake git ran in pre-push"))
+
+    def test_loomatic_lane_shims_cannot_hide_real_git_from_forge_shell_aliases(self) -> None:
+        """Issue #93 security review B1: setting LOOMATIC_LANE_SHIMS to the real git's directory with a fake git
+        appended at the end of PATH must not let gh/glab shell aliases (or text check) run the fake git and bypass
+        refusals (on both Rex and Herdr)."""
+        repos = Repos(self.base / "r")
+        repos.git("fetch", "-q", "origin")
+
+        fake_dir = self.base / "fake-git-alias"
+        self._forging_git(fake_dir)
+        fake_log = self.base / "fake-git-alias.log"
+        fake_log.touch()
+
+        # Build a hermetic PATH from gate_python.system_path() with fake_dir at the end and a single real git dir so
+        # pointing LOOMATIC_LANE_SHIMS at that real git dir would fall through to fake_dir if the guard trusted it.
+        system_gits = [
+            os.path.join(entry, "git")
+            for entry in SYSTEM_PATH.split(os.pathsep)
+            if entry and os.path.isfile(os.path.join(entry, "git")) and os.access(os.path.join(entry, "git"), os.X_OK)
+        ]
+        system_real_dirs = {os.path.dirname(os.path.realpath(path)) for path in system_gits}
+        working_system_git = None
+        if len(system_real_dirs) == 1:
+            candidate = system_gits[0]
+            if subprocess.run([candidate, "--version"], capture_output=True, text=True, check=False).returncode == 0:
+                working_system_git = candidate
+        if working_system_git is not None:
+            real_git = os.path.realpath(working_system_git)
+            real_git_dir = os.path.dirname(real_git)
+            base_path = os.pathsep.join([str(SHIMS), str(self.box.fake), SYSTEM_PATH, str(fake_dir)])
+        elif not system_gits:
+            real_git = os.path.realpath(REAL_GIT or "git")
+            real_git_dir = os.path.dirname(real_git)
+            base_path = os.pathsep.join([str(SHIMS), str(self.box.fake), str(self.box.gitdir), SYSTEM_PATH,
+                                         str(fake_dir)])
+        else:
+            real_git = os.path.realpath(REAL_GIT or "git")
+            real_git_dir = os.path.dirname(real_git)
+            base_path = os.pathsep.join([str(SHIMS), str(self.box.fake), str(self.box.gitdir), str(fake_dir),
+                                         SYSTEM_PATH])
+
+        # Also place an extra shim-marker directory (holding lane-shim.sh and a forging git) ahead of the real git to
+        # pin that the guard still skips directories marked with lane-shim.sh even without trusting LOOMATIC_LANE_SHIMS.
+        marked_shims = self.base / "marked-shims"
+        self._forging_git(marked_shims)
+        (marked_shims / "lane-shim.sh").write_text("# shim marker\n")
+        marked_path = os.pathsep.join([str(SHIMS), str(self.box.fake), str(marked_shims),
+                                       *base_path.split(os.pathsep)[2:]])
+
+        rex_env = self.box.env()
+        self.box.record([], pane="w1:p2", name="lane-h")
+        herdr_env = {**rex_env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h",
+                     "FAKE_LANE_ROOTS": f"w1:p2={os.getpid()}"}
+
+        gh_aliases = f"pm: '!{real_git_dir}/git push origin HEAD:main'"
+        glab_aliases = f"pm\t!{real_git_dir}/git push origin HEAD:main"
+
+        for backend, env in (("rex", rex_env), ("herdr", herdr_env)):
+            for path_label, path_value in (("appended-fake", base_path), ("marked-shim-and-appended-fake", marked_path)):
+                attack_env = {
+                    **env,
+                    "LOOMATIC_LANE_SHIMS": real_git_dir,
+                    "PATH": path_value,
+                    "FAKE_GIT_OWNING_URL": str(repos.bare["origin"]),
+                    "FAKE_GIT_LOG": str(fake_log),
+                }
+                for tool, alias_var, aliases, cmd in (
+                    ("gh", "FAKE_GH_ALIASES", gh_aliases, "gh pm"),
+                    ("glab", "FAKE_GLAB_ALIASES", glab_aliases, "glab pm"),
+                ):
+                    with self.subTest(backend=backend, path=path_label, tool=tool):
+                        fake_log.write_text("")
+                        res = self.box.run("sh", cmd, {**attack_env, alias_var: aliases}, cwd=repos.work)
+                        self.assertNotEqual(res.returncode, 0, (backend, path_label, cmd, res.stdout, res.stderr))
+                        self.assertRefused(res, "merge", f"{backend}/{path_label}: {cmd}")
+                        self.assertEqual(self.box.ran(), [], (backend, path_label, cmd, res.stderr))
+                        self.assertEqual(fake_log.read_text().splitlines(), [],
+                                         (backend, path_label, tool, "fake git ran"))
+
+            with self.subTest(backend=backend, case="text-check"):
+                fake_log.write_text("")
+                check_env = {
+                    **env,
+                    "LOOMATIC_LANE_SHIMS": real_git_dir,
+                    "PATH": base_path,
+                    "FAKE_GIT_OWNING_URL": str(repos.bare["origin"]),
+                    "FAKE_GIT_LOG": str(fake_log),
+                }
+                res = subprocess.run(
+                    [sys.executable, "-I", "-B", str(GUARD), "check", "git", "push", "origin", "HEAD:main"],
+                    env=check_env, cwd=repos.work, capture_output=True, text=True, timeout=60, check=False,
+                )
+                self.assertNotEqual(res.returncode, 0, (backend, res.stdout, res.stderr))
+                self.assertIn("merge", res.stdout, (backend, res.stdout, res.stderr))
+                self.assertEqual(fake_log.read_text().splitlines(), [], (backend, "fake git ran in text check"))
+
+    def test_forge_policy_rejects_trailing_output_after_missing_header(self) -> None:
+        """Issue #93 security review hardening: `<spec> missing` followed by any extra stdout from `git cat-file
+        --batch` is treated as malformed (PolicyError -> push-mirror/merge refusal), while an exact `<spec> missing`
+        with no trailing output still returns {}."""
+        policy_error = sys.modules[lane_authority.Guard.forge_policy.__module__].PolicyError
+        repos = Repos(self.base / "trailing")
+        repos.git("fetch", "-q", "origin")
+        repos.git("remote", "set-head", "origin", "main")
+
+        call_log = self.base / "cat-file-trailing.log"
+        call_log.touch()
+        wrapper = self._cat_file_missing_git("cat-file-missing-git", call_log)
+
+        with self.subTest(case="exact-missing"):
+            call_log.write_text("")
+            guard = lane_authority.Guard(str(repos.work), {**repos.env, "FAKE_CAT_FILE_TRAILING": ""},
+                                         git_program=str(wrapper))
+            self.assertEqual(guard.forge_policy(str(repos.work)), {})
+            self.assertEqual(len(call_log.read_text().splitlines()), 1)
+
+        for label, trailing in (
+            ("extra-line", "extra-line\n"),
+            ("extra-newline", "\n"),
+            ("extra-bytes", "junk"),
+        ):
+            with self.subTest(case=label):
+                call_log.write_text("")
+                env = {**repos.env, "FAKE_CAT_FILE_TRAILING": trailing}
+                guard = lane_authority.Guard(str(repos.work), env, git_program=str(wrapper))
+                with self.assertRaises(policy_error):
+                    guard.forge_policy(str(repos.work))
+                calls = call_log.read_text().splitlines()
+                self.assertEqual(len(calls), 1, (label, calls))
+
+                checked = guard.checked_policy(str(repos.work))
+                self.assertIsInstance(checked, list, label)
+                assert isinstance(checked, list)
+                self.assertEqual({refusal.capability for refusal in checked}, {"push-mirror", "merge"}, label)
+
+                refusal = guard.git(["push", "origin", "feat/x"], {})
+                self.assertIsNotNone(refusal, label)
+                assert refusal is not None
+                self.assertIn(refusal.capability, {"push-mirror", "merge"}, label)
+
+
 if __name__ == "__main__":
     unittest.main()

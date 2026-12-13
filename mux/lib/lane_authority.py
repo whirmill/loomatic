@@ -233,7 +233,7 @@ try:
     _previous_lane_auth = _load_package()
     from lane_auth.base import (  # noqa: E402
         BACKGROUND, BACKGROUND_GUIDANCE, CAPABILITIES, DEFAULT_BACKGROUND_GUIDANCE, GIT_TIMEOUT, MAX_DEPTH,
-        PUSH_CAPABILITIES, Refusal, TOO_COMPLEX, UNBALANCED, Uncheckable,
+        PUSH_CAPABILITIES, NoRealGit, Refusal, TOO_COMPLEX, UNBALANCED, Uncheckable,
     )
     from lane_auth.lexer import (  # noqa: E402
         ANSI_C_ESCAPES, CASE_SEPARATORS, RESERVED, Simple, Word, _ansi_c, _arith_end, _lex, _matching, _plain,
@@ -272,8 +272,8 @@ try:
         lane_start_env, pane_argv, pane_root, process_ancestors, recorded_allow,
     )
     from lane_auth.exec_env import (  # noqa: E402
-        GUARD_FILE, GUARD_FLAGS, exec_guard_problem, git_config_count, git_config_key, lane_exec_env, lane_exec_setup,
-        service_env, shims_dir,
+        GUARD_FILE, GUARD_FLAGS, SHIM_MARKER, exec_guard_problem, git_config_count, git_config_key, lane_exec_env,
+        lane_exec_setup, real_program, service_env, shims_dir,
     )
     from lane_auth.guard_git import GitRules  # noqa: E402
     from lane_auth.guard_exec import ExecReadings, same_executable  # noqa: E402
