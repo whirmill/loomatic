@@ -26,6 +26,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+import pwd
+import shutil
 import signal
 import subprocess
 import sys
@@ -55,6 +57,12 @@ NO_AUTO_PRUNE = no_auto_prune()
 OTHER_HERDR_PANE = "w1:p99"
 OTHER_HERDR_SESSION = "other-session"
 OTHER_REX_BLOCK = "block:99-root2"
+REX_SHIM = ROOT / "rex/bin/rex"
+REX_APP_BIN = ("Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app"
+               "/Contents/MacOS/rex")
+# macOS dyld / CoreFoundation and Python may inject these runtime-only markers into a child process's
+# os.environ even when subprocess.run passes a fixed minimal env.
+OS_INJECTED_ENV_KEYS = frozenset({"__CF_USER_TEXT_ENCODING", "LC_CTYPE"})
 
 COORDINATOR_ROUTES = """[roles.coordinator]
 kind = "claude"
@@ -99,18 +107,34 @@ def write_config(config_root: Path, relative: str, text: str) -> Path:
     return path
 
 
-HERDR_PANE_PID_WRAPPER = r'''#!/usr/bin/env python3
-import json, os, sys
-from pathlib import Path
+def python_shebang() -> str:
+    """Direct realpath Python shebang (no spaces, avoids /usr/bin/python3 Apple CLT env injection under
+    minimal PATH=/usr/bin:/bin)."""
+    real = os.path.realpath(sys.executable)
+    if " " not in real and len(real) <= 100:
+        return f"#!{real}\n"
+    return "#!/usr/bin/env python3\n"
 
+
+def herdr_pane_pid_wrapper(pids_path: Path, probe_log: Path | None = None) -> str:
+    return (
+        python_shebang()
+        + "import json, os, sys\n"
+        + "from pathlib import Path\n"
+        + f"DEFAULT_PIDS = {str(pids_path)!r}\n"
+        + f"PROBE_LOG = {str(probe_log) if probe_log else ''!r}\n"
+        + r'''
 real = str(Path(__file__).with_name("herdr-real"))
 args = sys.argv[1:]
 rest = args
 while len(rest) >= 2 and rest[0] in ("--session", "--machine"):
     rest = rest[2:]
 if rest[:2] == ["pane", "process-info"]:
+    if PROBE_LOG:
+        with open(PROBE_LOG, "a") as fh:
+            fh.write(json.dumps({"argv": args, "env": dict(os.environ)}) + "\n")
     pane = rest[rest.index("--pane") + 1] if "--pane" in rest and rest.index("--pane") + 1 < len(rest) else None
-    pids_path = os.environ.get("FAKE_PANE_PIDS")
+    pids_path = os.environ.get("FAKE_PANE_PIDS") or DEFAULT_PIDS
     if pane and pids_path and Path(pids_path).exists():
         try:
             pids = json.loads(Path(pids_path).read_text())
@@ -125,13 +149,24 @@ if rest[:2] == ["pane", "process-info"]:
             sys.exit(1)
 os.execv(real, [real, *args])
 '''
+    )
 
-REX_LOCAL_ROUTE_WRAPPER = r'''#!/usr/bin/env python3
-import os, sys
-from pathlib import Path
 
+def rex_local_route_wrapper(state_path: Path, peer_state_path: Path | None = None,
+                            probe_log: Path | None = None) -> str:
+    return (
+        python_shebang()
+        + "import json, os, sys\n"
+        + "from pathlib import Path\n"
+        + f"DEFAULT_STATE = {str(state_path)!r}\n"
+        + f"PEER_STATE = {str(peer_state_path) if peer_state_path else ''!r}\n"
+        + f"PROBE_LOG = {str(probe_log) if probe_log else ''!r}\n"
+        + r'''
 real = str(Path(__file__).with_name("rex-real"))
 args = list(sys.argv[1:])
+if PROBE_LOG and "process" in args and "block" in args and "call" in args:
+    with open(PROBE_LOG, "a") as fh:
+        fh.write(json.dumps({"argv": args, "env": dict(os.environ)}) + "\n")
 # FAKE_REX reports endpoint "unix:///fake/rex/server.sock" from `whoami --json`, which guard_route()
 # records in `multiplexer.server`. pane_argv() passes `-S unix:///fake/rex/server.sock` on local process-tree
 # lookups, while FAKE_REX only accepts `-S box2`; strip only that exact local endpoint.
@@ -143,7 +178,88 @@ while i < len(args):
         continue
     cleaned.append(args[i])
     i += 1
-os.execv(real, [real, *cleaned])
+env = dict(os.environ)
+if "FAKE_REX_STATE" not in env:
+    target = DEFAULT_STATE
+    if PEER_STATE and "-b" in cleaned:
+        idx = cleaned.index("-b")
+        block = cleaned[idx + 1] if idx + 1 < len(cleaned) else ""
+        try:
+            peer_blocks = json.loads(Path(PEER_STATE).read_text()).get("blocks", {})
+        except (OSError, ValueError):
+            peer_blocks = {}
+        if block in peer_blocks:
+            target = PEER_STATE
+    env["FAKE_REX_STATE"] = target
+    if PEER_STATE:
+        env.setdefault("FAKE_REX_PEER_STATE", PEER_STATE)
+os.execve(sys.executable, [sys.executable, real, *cleaned], env)
+'''
+    )
+
+
+# Runs `mux_lane.api.bound_to_caller(record)` after registering its own PID as the pane/block root and
+# populating os.environ with caller-controlled variables (including DYLD_INSERT_LIBRARIES / LD_PRELOAD, set
+# after Python startup so the runner itself is never aborted by the dynamic linker before calling the binding).
+BOUND_TO_CALLER_PROBE_RUNNER = r'''
+import fcntl, json, os, sys
+from pathlib import Path
+
+mode = sys.argv[1]
+state_path = Path(sys.argv[2])
+pane_id = sys.argv[3]
+record = json.loads(sys.argv[4])
+poison = json.loads(sys.argv[5])
+lib_dir = sys.argv[6]
+lock_path = state_path.with_suffix(".lock")
+me = os.getpid()
+
+def swap_herdr(new_pid, expect=None):
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = json.loads(state_path.read_text()) if state_path.exists() else {}
+        old = data.get(pane_id)
+        if expect is not None and old != expect:
+            return old
+        if new_pid is None:
+            data.pop(pane_id, None)
+        else:
+            data[pane_id] = new_pid
+        tmp = state_path.with_name(f"{state_path.name}.{me}.tmp")
+        tmp.write_text(json.dumps(data))
+        os.replace(tmp, state_path)
+        return old
+
+def swap_rex(new_pid, expect=None):
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(state_path.read_text())
+        row = state.get("blocks", {}).get(pane_id)
+        if row is None:
+            return None
+        old = row.get("pid")
+        if expect is not None and old != expect:
+            return old
+        if new_pid is None:
+            row.pop("pid", None)
+        else:
+            row["pid"] = new_pid
+        tmp = state_path.with_name(f"{state_path.name}.{me}.tmp")
+        tmp.write_text(json.dumps(state))
+        os.replace(tmp, state_path)
+        return old
+
+swap = swap_herdr if mode == "herdr" else swap_rex
+sys.path.insert(0, lib_dir)
+from mux_lane import api  # noqa: E402
+
+prior = swap(me)
+try:
+    os.environ.update(poison)
+    bound = api.bound_to_caller(record)
+    print(json.dumps({"bound": bound, "pid": me}))
+finally:
+    swap(prior, expect=me)
 '''
 
 SSH_STRIP_LANE_ENV_WRAPPER = r'''#!/usr/bin/env python3
@@ -291,6 +407,55 @@ class _SubCoordAssertionsMixin:
         self.assertTrue(lines, f"{context}: refusal printed nothing")
         return combined
 
+    def assert_probe_env_fixed_minimal(self, entry: dict, *, backend: str, expected_server: str,
+                                       evil_home: Path, evil_bin: Path, context: str = "") -> None:
+        """R2-F2: the multiplexer probe must receive only the fixed minimal environment (plus the route's
+        server), never caller-supplied DYLD_*/LD_*/PYTHON*/BASH_ENV/ENV/HOME/XDG_*/PATH/REX_*/HERDR_*."""
+        seen = entry["env"]
+        argv = entry["argv"]
+        keys = sorted(seen)
+        forbidden_exact = (
+            "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
+            "PYTHONPATH", "PYTHONSTARTUP", "BASH_ENV", "ENV", "IFS", "CUSTOM_CALLER_VAR",
+        )
+        leaked_exact = [key for key in forbidden_exact if key in seen]
+        self.assertEqual(leaked_exact, [],
+                         f"{context}: caller vars leaked to {backend} probe (keys={keys!r})")
+        leaked_prefix = [
+            key for key in keys
+            if key.startswith(("DYLD_", "LD_", "PYTHON", "XDG_", "REX_", "LOOMATIC_LANE", "FAKE_"))
+        ]
+        self.assertEqual(leaked_prefix, [],
+                         f"{context}: caller-prefixed vars leaked to {backend} probe: {leaked_prefix!r}")
+        self.assertEqual(seen.get("PATH"), "/usr/bin:/bin",
+                         f"{context}: probe PATH must be fixed minimal, got {seen.get('PATH')!r}")
+        self.assertNotIn(str(evil_bin), seen.get("PATH", ""),
+                         f"{context}: caller PATH leaked: {seen.get('PATH')!r}")
+        self.assertEqual(seen.get("LC_ALL"), "C",
+                         f"{context}: probe LC_ALL must be C, got {seen.get('LC_ALL')!r}")
+        self.assertNotEqual(seen.get("HOME"), str(evil_home),
+                            f"{context}: caller HOME leaked: {seen.get('HOME')!r}")
+        if "HOME" in seen:
+            self.assertEqual(seen["HOME"], pwd.getpwuid(os.getuid()).pw_dir,
+                             f"{context}: HOME in probe must come from passwd, not caller: {seen.get('HOME')!r}")
+        allowed = {"PATH", "LC_ALL", "HOME"} | OS_INJECTED_ENV_KEYS
+        if backend == "herdr":
+            allowed.add("HERDR_SOCKET_PATH")
+            self.assertEqual(seen.get("HERDR_SOCKET_PATH"), expected_server,
+                             f"{context}: Herdr probe must pin route server, got {seen.get('HERDR_SOCKET_PATH')!r}")
+            herdr_keys = {k for k in keys if k.startswith("HERDR_")}
+            self.assertEqual(herdr_keys, {"HERDR_SOCKET_PATH"},
+                             f"{context}: unexpected HERDR_* vars reached probe: {herdr_keys!r}")
+        else:
+            herdr_keys = {k for k in keys if k.startswith("HERDR_")}
+            self.assertEqual(herdr_keys, set(), f"{context}: HERDR_* vars leaked to Rex probe: {herdr_keys!r}")
+            self.assertIn("-S", argv, f"{context}: Rex probe must pass -S <server>: {argv!r}")
+            self.assertEqual(argv[argv.index("-S") + 1], expected_server,
+                             f"{context}: Rex probe must pin route server: {argv!r}")
+        unexpected = set(keys) - allowed
+        self.assertEqual(unexpected, set(),
+                         f"{context}: unexpected caller env vars reached {backend} probe: {sorted(unexpected)}")
+
 
 class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
     """Local Herdr sub-coordinator lanes: records, fail-closed grant matrix, env hygiene, scope, status, close."""
@@ -298,9 +463,9 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
     def setUp(self) -> None:
         super().setUp()
         clean_lane_env(self.env)
-        wrap_executable(self.bin_dir, "herdr", "herdr-real", HERDR_PANE_PID_WRAPPER)
         self.pane_pids = self.base / "pane-pids.json"
         self.pane_pids.write_text("{}")
+        wrap_executable(self.bin_dir, "herdr", "herdr-real", herdr_pane_pid_wrapper(self.pane_pids))
         self.env["FAKE_PANE_PIDS"] = str(self.pane_pids)
         self.config_home = self.base / "config"
         self.env["XDG_CONFIG_HOME"] = str(self.config_home)
@@ -341,8 +506,8 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
         rex_dir = self.base / "rex-work"
         rex_dir.mkdir(exist_ok=True)
         write_fakes(rex_bin, {"rex": FAKE_REX, "claude": FAKE_AGENT, "ksh": FAKE_SHELL})
-        wrap_executable(rex_bin, "rex", "rex-real", REX_LOCAL_ROUTE_WRAPPER)
         rex_state = self.base / "rex-state.json"
+        wrap_executable(rex_bin, "rex", "rex-real", rex_local_route_wrapper(rex_state))
         rex_log = self.base / "rex-calls.jsonl"
         rex_log.touch()
         rex_state.write_text(json.dumps({
@@ -1136,13 +1301,91 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
         self.assertEqual((fields["lanes"], fields["coordinators"], fields["total"]), (2, 1, 3),
                          f"admission.count() double-counted live sub-coordinator: {fields!r}")
 
+    def test_herdr_process_probe_uses_fixed_minimal_env_and_real_sub_passes(self) -> None:
+        """R2-F2 (Herdr): caller env vars (DYLD_INSERT_LIBRARIES, LD_PRELOAD, LD_LIBRARY_PATH, PYTHONPATH,
+        BASH_ENV, ENV, HOME, XDG_*, PATH) never reach the Herdr process-info probe; the recording fake shows
+        only the fixed minimal env plus the recorded socket, and the real sub still passes."""
+        probe_log = self.base / "herdr-probe-env.jsonl"
+        (self.bin_dir / "herdr").write_text(herdr_pane_pid_wrapper(self.pane_pids, probe_log=probe_log))
+        (self.bin_dir / "herdr").chmod(0o755)
+
+        sub_rec, sub_env = self.start_sub("sub-a", "--allow", "merge")
+        expected_server = sub_rec["multiplexer"]["server"]
+        evil_home = self.base / "evil-home"
+        evil_home.mkdir()
+        evil_bin = self.base / "evil-bin"
+        evil_bin.mkdir()
+        evil_socket = str(self.base / "evil-herdr.sock")
+        self.assertNotEqual(expected_server, evil_socket)
+
+        cli_poison = {
+            **sub_env,
+            "LD_LIBRARY_PATH": "/tmp/evil-ld",
+            "DYLD_LIBRARY_PATH": "/tmp/evil-dyld",
+            "PYTHONPATH": "/tmp/evil-py",
+            "PYTHONSTARTUP": "/tmp/evil-start.py",
+            "BASH_ENV": "/tmp/evil-bash",
+            "ENV": "/tmp/evil-env",
+            "HOME": str(evil_home),
+            "XDG_DATA_HOME": str(evil_home / "xdg-data"),
+            "XDG_RUNTIME_DIR": str(evil_home / "xdg-runtime"),
+            "XDG_CACHE_HOME": str(evil_home / "xdg-cache"),
+            "PATH": os.pathsep.join([str(evil_bin), self.env["PATH"]]),
+            "HERDR_SOCKET_PATH": evil_socket,
+            "REX_SERVER": "unix:///evil/rex.sock",
+            "CUSTOM_CALLER_VAR": "must-not-leak",
+        }
+        with self.subTest("cli_real_sub"):
+            probe_log.write_text("")
+            started = self.run_in_pane(sub_rec["pane_id"], "start", "child-env", "--kind", "claude",
+                                       "--cwd", str(self.cwd), "--force", **cli_poison)
+            self.assertEqual(started.returncode, 0, f"real Herdr sub start failed:\n{started.stdout}{started.stderr}")
+            closed = self.run_in_pane(sub_rec["pane_id"], "close", "child-env", **cli_poison)
+            self.assertEqual(closed.returncode, 0, f"real Herdr sub close failed:\n{closed.stdout}{closed.stderr}")
+            entries = [json.loads(line) for line in probe_log.read_text().splitlines() if line.strip()]
+            sub_entries = [e for e in entries if sub_rec["pane_id"] in e["argv"]]
+            self.assertTrue(sub_entries, f"recording fake herdr recorded no process-info probe for {sub_rec['pane_id']}")
+            for entry in sub_entries:
+                self.assert_probe_env_fixed_minimal(
+                    entry, backend="herdr", expected_server=expected_server,
+                    evil_home=evil_home, evil_bin=evil_bin, context="herdr CLI real sub",
+                )
+
+        with self.subTest("bound_to_caller_with_linker_injection"):
+            probe_log.write_text("")
+            full_poison = {
+                **cli_poison,
+                "DYLD_INSERT_LIBRARIES": "/tmp/nonexistent-evil.dylib",
+                "LD_PRELOAD": "/tmp/nonexistent-evil.so",
+                "LD_AUDIT": "/tmp/nonexistent-audit.so",
+                "XDG_CONFIG_HOME": str(evil_home / "xdg-config"),
+                "XDG_STATE_HOME": str(self.base / "xdg"),
+                "HERDR_ENV": "1",
+            }
+            done = subprocess.run(
+                [sys.executable, "-B", "-c", BOUND_TO_CALLER_PROBE_RUNNER, "herdr", str(self.pane_pids),
+                 sub_rec["pane_id"], json.dumps(sub_rec), json.dumps(full_poison), str(ROOT / "mux/lib")],
+                env=self.env, capture_output=True, text=True, timeout=30, check=True,
+            )
+            outcome = json.loads(done.stdout)
+            self.assertTrue(outcome["bound"],
+                            "bound_to_caller failed when caller env set DYLD_INSERT_LIBRARIES/LD_PRELOAD "
+                            "(leaked linker env aborted or broke the Herdr probe)")
+            entries = [json.loads(line) for line in probe_log.read_text().splitlines() if line.strip()]
+            sub_entries = [e for e in entries if sub_rec["pane_id"] in e["argv"]]
+            self.assertTrue(sub_entries, "recording fake herdr saw no probe under bound_to_caller")
+            self.assert_probe_env_fixed_minimal(
+                sub_entries[-1], backend="herdr", expected_server=expected_server,
+                evil_home=evil_home, evil_bin=evil_bin, context="herdr bound_to_caller linker injection",
+            )
+
 
 class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
     """Local Rex sub-coordinator parity: records, depth, env hygiene, scope, status tree, cascade close, take-over."""
 
     def setUp(self) -> None:
         super().setUp()
-        wrap_executable(self.bin, "rex", "rex-real", REX_LOCAL_ROUTE_WRAPPER)
+        wrap_executable(self.bin, "rex", "rex-real", rex_local_route_wrapper(self.state))
         self.config_home = self.tmp / "config"
         write_config(self.config_home, "mux/routing.toml", COORDINATOR_ROUTES)
         self.task = self.tmp / "task.md"
@@ -1166,15 +1409,15 @@ class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
         herdr_bin.mkdir(exist_ok=True)
         (herdr_bin / "herdr").write_text(FAKE_HERDR_SERVER)
         (herdr_bin / "herdr").chmod(0o755)
-        wrap_executable(herdr_bin, "herdr", "herdr-real", HERDR_PANE_PID_WRAPPER)
+        pane_pids = self.tmp / "herdr-srv-pids.json"
+        pane_pids.write_text("{}")
+        wrap_executable(herdr_bin, "herdr", "herdr-real", herdr_pane_pid_wrapper(pane_pids))
         herdr_state = self.tmp / "herdr-srv-state.json"
         herdr_state.write_text(json.dumps({"panes": [{
             "pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1",
             "label": "coordinator", "agent_session": {"value": "own-session"},
         }]}))
         herdr_log = self.tmp / "herdr-srv-calls.log"
-        pane_pids = self.tmp / "herdr-srv-pids.json"
-        pane_pids.write_text("{}")
         herdr_env = {
             "PATH": system_path(herdr_bin, self.bin),
             "FAKE_STATE": str(herdr_state),
@@ -1569,6 +1812,175 @@ class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
         self.assertTrue((self.lanes / "sub-b.lane").exists(),
                         f"rex send --close-on-done closed sub-b while working child-w was live:\n{sent.stdout}{sent.stderr}")
 
+    def test_rex_shim_home_spoof_refused_and_real_sub_passes(self) -> None:
+        """R2-F1 (Rex): with Loomatic's rex/bin/rex shim ahead of the fake rex on PATH (as default macOS
+        installs run rex_route), an impersonating lane setting HOME to a directory holding a fake
+        .../Rex Server.app/Contents/MacOS/rex answering with the attacker's PID is still refused the
+        coordinator grant, record['multiplexer']['program'] resolves past the shim, and the real sub passes."""
+        shim_dir = self.tmp / "local-bin"
+        shim_dir.mkdir()
+        shutil.copy2(REX_SHIM, shim_dir / "rex")
+        (shim_dir / "rex").chmod(0o755)
+
+        shim_env = {
+            "PATH": system_path(shim_dir, self.bin),
+            "LANE_REX": "",
+            "REX_BIN_DIR": str(self.bin),
+        }
+        self.assertEqual(
+            self.lane("start", "sub-a", "--role", "coordinator", "--allow", "merge", "--cwd", str(self.cwd),
+                      "--force", FAKE_AGENT_MODE="idle", **shim_env).returncode,
+            0,
+        )
+        self.assertEqual(
+            self.lane("start", "plain-1", "--kind", "claude", "--cwd", str(self.cwd),
+                      "--force", FAKE_AGENT_MODE="idle", **shim_env).returncode,
+            0,
+        )
+        sub_rec = self.record("sub-a")
+        plain_rec = self.record("plain-1")
+
+        # Attacker plants a fake Rex bundled CLI under evil_home/Library/Application Support/.../rex that
+        # answers `block call process` with its parent's PID (the impersonating `lane` process itself).
+        evil_home = self.tmp / "evil-home"
+        evil_rex = evil_home / REX_APP_BIN
+        evil_rex.parent.mkdir(parents=True)
+        evil_rex.write_text(
+            '#!/bin/sh\n'
+            'printf \'{"child":{"pid":%s,"name":"sh"},"foreground":null,"last_exit":null}\\n\' "$PPID"\n'
+        )
+        evil_rex.chmod(0o755)
+
+        spoof_env = {
+            **shim_env,
+            "HOME": str(evil_home),
+            "XDG_STATE_HOME": str(self.state_home),
+            "REX_BLOCK": sub_rec["pane_id"],
+            "LOOMATIC_LANE": "sub-a",
+            "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
+            "LOOMATIC_LANE_ALLOW": "merge",
+        }
+        res = self.lane_in_block(plain_rec["pane_id"], "start", "evil-shim", "--kind", "claude",
+                                 "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **spoof_env)
+        self.assert_refused_one_line_root(res, "rex/bin/rex shim HOME spoof start")
+        self.assertFalse((self.lanes / "evil-shim.lane").exists(),
+                         "HOME spoof against rex/bin/rex shim bypassed coordinator_grant")
+
+        # rex_route must record the real rex binary, not Loomatic's shell shim.
+        recorded_prog = (sub_rec.get("multiplexer") or {}).get("program")
+        self.assertIsInstance(recorded_prog, str, sub_rec)
+        self.assertNotEqual(os.path.realpath(recorded_prog), os.path.realpath(shim_dir / "rex"),
+                            f"rex_route recorded the shell shim instead of the real rex binary: {sub_rec!r}")
+        self.assertEqual(os.path.realpath(recorded_prog), os.path.realpath(self.bin / "rex"),
+                         f"rex_route must resolve past rex/bin/rex to the real rex binary: {sub_rec!r}")
+
+        # The real sub still starts, drives and closes children with the shim ahead on PATH, while the
+        # HOME-spoofing plain lane is refused send/allow/close on the sub's child too.
+        sub_env = self.sub_env("sub-a", sub_rec, **shim_env)
+        started = self.lane_in_block(sub_rec["pane_id"], "start", "child-real", "--kind", "claude",
+                                     "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **sub_env)
+        self.assertEqual(started.returncode, 0, f"real Rex sub start failed:\n{started.stdout}{started.stderr}")
+        for label, argv in (
+            ("send", ("send", "child-real", "hi", "--no-wait")),
+            ("allow", ("allow", "child-real", "+merge")),
+            ("close", ("close", "child-real")),
+        ):
+            with self.subTest(spoof_on_child=label):
+                blocked = self.lane_in_block(plain_rec["pane_id"], *argv, **spoof_env)
+                self.assert_refused_one_line_root(blocked, f"rex shim HOME spoof {label}")
+        self.assertTrue((self.lanes / "child-real.lane").exists())
+        self.assertEqual(self.record("child-real")["allow"], [])
+
+        sent = self.lane_in_block(sub_rec["pane_id"], "send", "child-real", "ok", "--no-wait", **sub_env)
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        closed = self.lane_in_block(sub_rec["pane_id"], "close", "child-real", **sub_env)
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertFalse((self.lanes / "child-real.lane").exists())
+
+    def test_rex_process_probe_uses_fixed_minimal_env_and_real_sub_passes(self) -> None:
+        """R2-F2 (Rex): caller env vars (DYLD_INSERT_LIBRARIES, LD_PRELOAD, LD_LIBRARY_PATH, PYTHONPATH,
+        BASH_ENV, ENV, HOME, XDG_*, PATH) never reach the Rex process probe; the recording fake shows only
+        the fixed minimal env (with -S <server>), and the real sub still passes."""
+        probe_log = self.tmp / "rex-probe-env.jsonl"
+        (self.bin / "rex").write_text(rex_local_route_wrapper(self.state, probe_log=probe_log))
+        (self.bin / "rex").chmod(0o755)
+
+        self.assertEqual(
+            self.lane("start", "sub-a", "--role", "coordinator", "--allow", "merge", "--cwd", str(self.cwd),
+                      "--force", FAKE_AGENT_MODE="idle").returncode,
+            0,
+        )
+        sub_rec = self.record("sub-a")
+        sub_env = self.sub_env("sub-a", sub_rec)
+        expected_server = sub_rec["multiplexer"]["server"]
+        evil_home = self.tmp / "evil-home"
+        evil_home.mkdir()
+        evil_bin = self.tmp / "evil-bin"
+        evil_bin.mkdir()
+
+        cli_poison = {
+            **sub_env,
+            "LD_LIBRARY_PATH": "/tmp/evil-ld",
+            "DYLD_LIBRARY_PATH": "/tmp/evil-dyld",
+            "PYTHONPATH": "/tmp/evil-py",
+            "PYTHONSTARTUP": "/tmp/evil-start.py",
+            "BASH_ENV": "/tmp/evil-bash",
+            "ENV": "/tmp/evil-env",
+            "HOME": str(evil_home),
+            "XDG_DATA_HOME": str(evil_home / "xdg-data"),
+            "XDG_RUNTIME_DIR": str(evil_home / "xdg-runtime"),
+            "XDG_CACHE_HOME": str(evil_home / "xdg-cache"),
+            "PATH": system_path(evil_bin, self.bin),
+            "REX_SERVER": "unix:///evil/rex.sock",
+            "HERDR_SOCKET_PATH": str(evil_home / "evil.sock"),
+            "HERDR_PANE_ID": "w9:p9",
+            "CUSTOM_CALLER_VAR": "must-not-leak",
+        }
+        with self.subTest("cli_real_sub"):
+            probe_log.write_text("")
+            started = self.lane_in_block(sub_rec["pane_id"], "start", "child-env", "--kind", "claude",
+                                         "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **cli_poison)
+            self.assertEqual(started.returncode, 0, f"real Rex sub start failed:\n{started.stdout}{started.stderr}")
+            closed = self.lane_in_block(sub_rec["pane_id"], "close", "child-env", **cli_poison)
+            self.assertEqual(closed.returncode, 0, f"real Rex sub close failed:\n{closed.stdout}{closed.stderr}")
+            entries = [json.loads(line) for line in probe_log.read_text().splitlines() if line.strip()]
+            sub_entries = [e for e in entries if sub_rec["pane_id"] in e["argv"]]
+            self.assertTrue(sub_entries, f"recording fake rex recorded no process probe for {sub_rec['pane_id']}")
+            for entry in sub_entries:
+                self.assert_probe_env_fixed_minimal(
+                    entry, backend="rex", expected_server=expected_server,
+                    evil_home=evil_home, evil_bin=evil_bin, context="rex CLI real sub",
+                )
+
+        with self.subTest("bound_to_caller_with_linker_injection"):
+            probe_log.write_text("")
+            full_poison = {
+                **cli_poison,
+                "DYLD_INSERT_LIBRARIES": "/tmp/nonexistent-evil.dylib",
+                "LD_PRELOAD": "/tmp/nonexistent-evil.so",
+                "LD_AUDIT": "/tmp/nonexistent-audit.so",
+                "XDG_CONFIG_HOME": str(evil_home / "xdg-config"),
+                "XDG_STATE_HOME": str(self.state_home),
+                "REX_BIN_DIR": str(evil_bin),
+                "REX_APP": str(evil_home / "Evil.app"),
+            }
+            done = subprocess.run(
+                [sys.executable, "-B", "-c", BOUND_TO_CALLER_PROBE_RUNNER, "rex", str(self.state),
+                 sub_rec["pane_id"], json.dumps(sub_rec), json.dumps(full_poison), str(ROOT / "mux/lib")],
+                env=self.env(), capture_output=True, text=True, timeout=30, check=True,
+            )
+            outcome = json.loads(done.stdout)
+            self.assertTrue(outcome["bound"],
+                            "bound_to_caller failed when caller env set DYLD_INSERT_LIBRARIES/LD_PRELOAD "
+                            "(leaked linker env aborted or broke the Rex probe)")
+            entries = [json.loads(line) for line in probe_log.read_text().splitlines() if line.strip()]
+            sub_entries = [e for e in entries if sub_rec["pane_id"] in e["argv"]]
+            self.assertTrue(sub_entries, "recording fake rex saw no probe under bound_to_caller")
+            self.assert_probe_env_fixed_minimal(
+                sub_entries[-1], backend="rex", expected_server=expected_server,
+                evil_home=evil_home, evil_bin=evil_bin, context="rex bound_to_caller linker injection",
+            )
+
 
 class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase):
     """Remote `--machine` sub-coordinator on Herdr: mirror carries depth/parent/orchestrate and authorizes
@@ -1585,10 +1997,10 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
                            ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{TOOL}" "$@"\n')):
             (self.bin_dir / name).write_text(body)
             (self.bin_dir / name).chmod(0o755)
-        wrap_executable(self.bin_dir, "herdr", "herdr-real", HERDR_PANE_PID_WRAPPER)
-        wrap_executable(self.bin_dir, "ssh", "ssh-real", SSH_STRIP_LANE_ENV_WRAPPER)
         self.pane_pids = self.base / "pane-pids.json"
         self.pane_pids.write_text("{}")
+        wrap_executable(self.bin_dir, "herdr", "herdr-real", herdr_pane_pid_wrapper(self.pane_pids))
+        wrap_executable(self.bin_dir, "ssh", "ssh-real", SSH_STRIP_LANE_ENV_WRAPPER)
         self.calls = self.base / "calls.log"
         self.routes = self.base / "routes.log"
         self.state = self.base / "state"
@@ -1786,7 +2198,8 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        wrap_executable(self.bin, "rex", "rex-real", REX_LOCAL_ROUTE_WRAPPER)
+        self.peer_state = self.tmp / "rex-peer-state.json"
+        wrap_executable(self.bin, "rex", "rex-real", rex_local_route_wrapper(self.state, self.peer_state))
         for name, body in (("ssh", REX_FAKE_SSH), ("zsh", REX_FAKE_ZSH),
                            ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{HERDR_LANE}" "$@"\n')):
             (self.bin / name).write_text(body)
@@ -1796,7 +2209,6 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
         self.peer_lanes = self.peer_home / "lane"
         self.peer_dir = self.tmp / "peer"
         self.peer_dir.mkdir()
-        self.peer_state = self.tmp / "rex-peer-state.json"
         self.peer_log = self.tmp / "rex-peer-calls.jsonl"
         self.peer_log.touch()
         self.ssh_log = self.tmp / "ssh-calls.log"
@@ -1990,15 +2402,15 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
         herdr_bin.mkdir(exist_ok=True)
         (herdr_bin / "herdr").write_text(FAKE_HERDR_SERVER)
         (herdr_bin / "herdr").chmod(0o755)
-        wrap_executable(herdr_bin, "herdr", "herdr-real", HERDR_PANE_PID_WRAPPER)
+        pane_pids = self.tmp / "herdr-srv-pids.json"
+        pane_pids.write_text("{}")
+        wrap_executable(herdr_bin, "herdr", "herdr-real", herdr_pane_pid_wrapper(pane_pids))
         herdr_state = self.tmp / "herdr-srv-state.json"
         herdr_state.write_text(json.dumps({"panes": [{
             "pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1",
             "label": "coordinator", "agent_session": {"value": "own-session"},
         }]}))
         herdr_log = self.tmp / "herdr-srv-calls.log"
-        pane_pids = self.tmp / "herdr-srv-pids.json"
-        pane_pids.write_text("{}")
         dual_env = {
             "PATH": system_path(herdr_bin, self.bin),
             "FAKE_STATE": str(herdr_state),

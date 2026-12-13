@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import pwd
 import shlex
 import shutil
 import statistics
@@ -1201,6 +1202,267 @@ class FinalCheckFindingTests(unittest.TestCase):
         (lanes / "lane-n.lane").write_text(json.dumps({"pane_id": PANE, "allow": ["merge"], "multiplexer": None}))
         self.assertEqual(lane_authority.exec_lane({**spoof, "XDG_STATE_HOME": str(state),
                                                    "LOOMATIC_LANE": "lane-n"}), ("lane-n", set()))
+
+    def _python_shebang(self) -> str:
+        real = os.path.realpath(sys.executable)
+        if " " not in real and len(real) <= 100:
+            return f"#!{real}\n"
+        return "#!/usr/bin/env python3\n"
+
+    def _assert_fixed_probe_env(self, seen: dict[str, str], *, backend: str, expected_server: str,
+                                evil_home: Path, evil_bin: Path, allow_os_injected: bool, context: str) -> None:
+        keys = sorted(seen)
+        forbidden_exact = (
+            "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
+            "PYTHONPATH", "PYTHONSTARTUP", "BASH_ENV", "ENV", "IFS", "CUSTOM_CALLER_VAR",
+        )
+        leaked_exact = [key for key in forbidden_exact if key in seen]
+        self.assertEqual(leaked_exact, [],
+                         f"{context}: caller vars leaked to {backend} probe (keys={keys!r})")
+        leaked_prefix = [
+            key for key in keys
+            if key.startswith(("DYLD_", "LD_", "PYTHON", "XDG_", "REX_", "LOOMATIC_LANE", "FAKE_"))
+        ]
+        self.assertEqual(leaked_prefix, [],
+                         f"{context}: caller-prefixed vars leaked to {backend} probe: {leaked_prefix!r}")
+        self.assertEqual(seen.get("PATH"), "/usr/bin:/bin",
+                         f"{context}: probe PATH must be fixed minimal, got {seen.get('PATH')!r}")
+        self.assertNotIn(str(evil_bin), seen.get("PATH", ""),
+                         f"{context}: caller PATH leaked: {seen.get('PATH')!r}")
+        self.assertEqual(seen.get("LC_ALL"), "C",
+                         f"{context}: probe LC_ALL must be C, got {seen.get('LC_ALL')!r}")
+        self.assertNotEqual(seen.get("HOME"), str(evil_home),
+                            f"{context}: caller HOME leaked: {seen.get('HOME')!r}")
+        if "HOME" in seen:
+            self.assertEqual(seen["HOME"], pwd.getpwuid(os.getuid()).pw_dir,
+                             f"{context}: HOME in probe must come from passwd, not caller: {seen.get('HOME')!r}")
+        allowed = {"PATH", "LC_ALL", "HOME"} | ({"__CF_USER_TEXT_ENCODING", "LC_CTYPE"} if allow_os_injected else set())
+        if backend == "herdr":
+            allowed.add("HERDR_SOCKET_PATH")
+            self.assertEqual(seen.get("HERDR_SOCKET_PATH"), expected_server,
+                             f"{context}: Herdr probe must pin route server, got {seen.get('HERDR_SOCKET_PATH')!r}")
+            self.assertEqual({k for k in keys if k.startswith("HERDR_")}, {"HERDR_SOCKET_PATH"},
+                             f"{context}: unexpected HERDR_* vars leaked: {sorted(k for k in keys if k.startswith('HERDR_'))!r}")
+        else:
+            self.assertEqual({k for k in keys if k.startswith("HERDR_")}, set(),
+                             f"{context}: HERDR_* vars leaked to Rex probe: {sorted(k for k in keys if k.startswith('HERDR_'))!r}")
+        unexpected = set(keys) - allowed
+        self.assertEqual(unexpected, set(),
+                         f"{context}: unexpected caller env vars reached {backend} probe: {sorted(unexpected)}")
+
+    def test_r2_f1_rex_shim_and_home_spoof_cannot_fool_exec_lane(self) -> None:
+        """R2-F1: with Loomatic's rex/bin/rex shim ahead of the real rex on PATH (as rex_route records it),
+        setting HOME to a directory holding a fake .../Rex Server.app/Contents/MacOS/rex answering with the
+        attacker's PID cannot fool exec_lane, rex_route resolves past the shim, and the real lane still binds."""
+        shim_dir = self.base / "local-bin"
+        shim_dir.mkdir()
+        shutil.copy2(ROOT / "rex/bin/rex", shim_dir / "rex")
+        (shim_dir / "rex").chmod(0o755)
+
+        fake_rex_body = (
+            self._python_shebang()
+            + "import json, sys\n"
+            + f"ROOTS = {{'block:priv': 999999, 'block:self': {os.getpid()}}}\n"
+            + f"SERVER = {REX_SERVER!r}\n"
+            + r'''
+args = [w for w in sys.argv[1:] if w != "--autostart=false"]
+if args[:1] == ["-S"]:
+    args = args[2:]
+if args[:2] == ["whoami", "--json"]:
+    print(json.dumps({"endpoint": SERVER}))
+    sys.exit(0)
+if args[:3] == ["block", "call", "-b"] and len(args) == 5 and args[4] == "process":
+    pid = ROOTS.get(args[3])
+    if pid is not None:
+        print(json.dumps({"child": {"pid": pid}}))
+        sys.exit(0)
+    sys.exit(1)
+sys.exit(2)
+'''
+        )
+        real_dir = self.base / "real-rex-bin"
+        real_dir.mkdir()
+        self.box.write(real_dir / "rex", fake_rex_body)
+
+        evil_home = self.base / "evil-home"
+        evil_rex = evil_home / lane_authority.REX_APP_BIN
+        evil_rex.parent.mkdir(parents=True)
+        self.box.write(evil_rex, '#!/bin/sh\nprintf \'{"child":{"pid":%s}}\\n\' "$PPID"\n')
+
+        clean_home = self.base / "clean-home"
+        clean_home.mkdir()
+        home_with_app = self.base / "home-with-app"
+        app_rex = home_with_app / lane_authority.REX_APP_BIN
+        app_rex.parent.mkdir(parents=True)
+        self.box.write(app_rex, fake_rex_body)
+
+        route_path = f"{shim_dir}{os.pathsep}{real_dir}{os.pathsep}{SYSTEM_PATH}"
+
+        def resolve_route(extra_env: dict[str, str]) -> dict | None:
+            env = {"PATH": route_path, "LC_ALL": "C", **extra_env}
+            done = subprocess.run(
+                [sys.executable, "-B", "-c",
+                 f"import json, sys; sys.path.insert(0, {str(ROOT / 'mux/lib')!r}); "
+                 "from mux_lane.guard_route import rex_route; print(json.dumps(rex_route()))"],
+                env=env, capture_output=True, text=True, timeout=30, check=True,
+            )
+            return json.loads(done.stdout)
+
+        cases = (
+            ("rex_bin_dir", {"HOME": str(clean_home), "REX_BIN_DIR": str(real_dir)}, real_dir / "rex"),
+            ("home_rex_app_bin", {"HOME": str(home_with_app)}, app_rex),
+        )
+        for label, route_env, expected_bin in cases:
+            with self.subTest(case=label):
+                route = resolve_route(route_env)
+                self.assertIsInstance(route, dict, f"{label}: rex_route() returned {route!r}")
+                state = self.base / f"state-{label}"
+                lanes = state / "lane"
+                lanes.mkdir(parents=True)
+                (lanes / "priv.lane").write_text(json.dumps({
+                    "pane_id": "block:priv", "backend": "rex", "allow": ["merge"], "multiplexer": route,
+                }))
+                (lanes / "lane-self.lane").write_text(json.dumps({
+                    "pane_id": "block:self", "backend": "rex", "allow": ["merge"], "multiplexer": route,
+                }))
+                spoof = {
+                    "XDG_STATE_HOME": str(state), "HOME": str(evil_home), "PATH": route_path,
+                    "REX_BLOCK": "block:priv", "LOOMATIC_LANE": "priv",
+                }
+                self.assertEqual(lane_authority.exec_lane(spoof), ("priv", set()),
+                                 f"{label}: HOME spoof against rex/bin/rex shim fooled exec_lane (route={route!r})")
+                self.assertNotEqual(os.path.realpath(route["program"]), os.path.realpath(shim_dir / "rex"),
+                                    f"{label}: rex_route recorded the shell shim: {route!r}")
+                self.assertEqual(os.path.realpath(route["program"]), os.path.realpath(expected_bin),
+                                 f"{label}: rex_route did not resolve to the real rex binary: {route!r}")
+                self.assertEqual(
+                    lane_authority.exec_lane({**spoof, "REX_BLOCK": "block:self", "LOOMATIC_LANE": "lane-self"}),
+                    ("lane-self", {"merge"}),
+                    f"{label}: legitimate lane failed to bind after shim resolution",
+                )
+
+        with self.subTest(case="recorded_shim_direct"):
+            state = self.base / "state-direct-shim"
+            lanes = state / "lane"
+            lanes.mkdir(parents=True)
+            (lanes / "legacy-shim.lane").write_text(json.dumps({
+                "pane_id": "block:priv", "backend": "rex", "allow": ["merge"],
+                "multiplexer": {"program": str(shim_dir / "rex"), "server": REX_SERVER},
+            }))
+            spoof = {
+                "XDG_STATE_HOME": str(state), "HOME": str(evil_home), "PATH": route_path,
+                "REX_BLOCK": "block:priv", "LOOMATIC_LANE": "legacy-shim",
+            }
+            self.assertEqual(lane_authority.exec_lane(spoof), ("legacy-shim", set()),
+                             "caller HOME reached recorded rex/bin/rex shim and fooled exec_lane")
+
+    def test_r2_f2_multiplexer_probe_uses_fixed_minimal_env(self) -> None:
+        """R2-F2: caller env vars (DYLD_INSERT_LIBRARIES, LD_PRELOAD, LD_LIBRARY_PATH, PYTHONPATH, BASH_ENV,
+        ENV, HOME, XDG_*, PATH) never reach the multiplexer probe run by pane_argv/pane_root/exec_lane."""
+        probe_log = self.base / "probe-env.jsonl"
+        probe_dir = self.base / "probe-bin"
+        probe_dir.mkdir()
+        shebang = self._python_shebang()
+        self.box.write(
+            probe_dir / "rex",
+            shebang
+            + "import json, os, sys\n"
+            + f"LOG = {str(probe_log)!r}\n"
+            + f"PID = {os.getpid()}\n"
+            + r'''
+with open(LOG, "a") as fh:
+    fh.write(json.dumps({"backend": "rex", "argv": sys.argv[1:], "env": dict(os.environ)}) + "\n")
+print(json.dumps({"child": {"pid": PID}}))
+''',
+        )
+        self.box.write(
+            probe_dir / "herdr",
+            shebang
+            + "import json, os, sys\n"
+            + f"LOG = {str(probe_log)!r}\n"
+            + f"PID = {os.getpid()}\n"
+            + r'''
+with open(LOG, "a") as fh:
+    fh.write(json.dumps({"backend": "herdr", "argv": sys.argv[1:], "env": dict(os.environ)}) + "\n")
+print(json.dumps({"result": {"process_info": {"shell_pid": PID}}}))
+''',
+        )
+
+        evil_home = self.base / "evil-home"
+        evil_home.mkdir()
+        evil_bin = self.base / "evil-bin"
+        evil_bin.mkdir()
+        state = self.base / "state-r2-f2"
+        lanes = state / "lane"
+        lanes.mkdir(parents=True)
+
+        full_poison = {
+            "DYLD_INSERT_LIBRARIES": "/tmp/nonexistent-evil.dylib",
+            "DYLD_LIBRARY_PATH": "/tmp/evil-dyld",
+            "LD_PRELOAD": "/tmp/nonexistent-evil.so",
+            "LD_LIBRARY_PATH": "/tmp/evil-ld",
+            "LD_AUDIT": "/tmp/nonexistent-audit.so",
+            "PYTHONPATH": "/tmp/evil-py",
+            "PYTHONSTARTUP": "/tmp/evil-start.py",
+            "BASH_ENV": "/tmp/evil-bash",
+            "ENV": "/tmp/evil-env",
+            "HOME": str(evil_home),
+            "XDG_CONFIG_HOME": str(evil_home / "xdg-config"),
+            "XDG_STATE_HOME": str(state),
+            "XDG_DATA_HOME": str(evil_home / "xdg-data"),
+            "XDG_RUNTIME_DIR": str(evil_home / "xdg-runtime"),
+            "XDG_CACHE_HOME": str(evil_home / "xdg-cache"),
+            "PATH": f"{evil_bin}{os.pathsep}{SYSTEM_PATH}",
+            "REX_SERVER": "unix:///evil/rex.sock",
+            "REX_BLOCK": PANE,
+            "REX_BIN_DIR": str(evil_bin),
+            "REX_APP": str(evil_home / "Evil.app"),
+            "HERDR_SOCKET_PATH": str(evil_home / "evil-herdr.sock"),
+            "HERDR_PANE_ID": "w1:p2",
+            "HERDR_ENV": "1",
+            "LOOMATIC_LANE": "lane-x",
+            "CUSTOM_CALLER_VAR": "must-not-leak",
+        }
+        no_dyld_insert = {k: v for k, v in full_poison.items() if k != "DYLD_INSERT_LIBRARIES"}
+
+        specs = (
+            ("rex", {"pane_id": PANE, "backend": "rex", "allow": ["merge"],
+                     "multiplexer": {"program": str(probe_dir / "rex"), "server": REX_SERVER}}, REX_SERVER),
+            ("herdr", {"pane_id": "w1:p2", "backend": "herdr", "allow": ["merge"],
+                       "multiplexer": {"program": str(probe_dir / "herdr"), "server": HERDR_SOCKET}}, HERDR_SOCKET),
+        )
+        for backend, record, expected_server in specs:
+            with self.subTest(backend=backend, phase="pane_argv"):
+                call = lane_authority.pane_argv(record, full_poison)
+                self.assertIsNotNone(call, f"{backend}: pane_argv returned None")
+                argv, probe_env = call
+                if backend == "rex":
+                    self.assertIn("-S", argv)
+                    self.assertEqual(argv[argv.index("-S") + 1], expected_server)
+                self._assert_fixed_probe_env(
+                    probe_env, backend=backend, expected_server=expected_server,
+                    evil_home=evil_home, evil_bin=evil_bin, allow_os_injected=False,
+                    context=f"{backend} pane_argv",
+                )
+
+            (lanes / "lane-x.lane").write_text(json.dumps(record))
+            for phase, caller_env in (("exec_lane_caller_vars", no_dyld_insert),
+                                      ("exec_lane_linker_injection", full_poison)):
+                with self.subTest(backend=backend, phase=phase):
+                    probe_log.write_text("")
+                    bound = lane_authority.exec_lane(caller_env)
+                    self.assertEqual(bound, ("lane-x", {"merge"}),
+                                     f"{backend} {phase}: exec_lane failed to bind cleanly")
+                    entries = [json.loads(line) for line in probe_log.read_text().splitlines() if line.strip()]
+                    self.assertEqual(len(entries), 1, f"{backend} {phase}: expected 1 probe invocation, got {entries!r}")
+                    if backend == "rex":
+                        self.assertIn("-S", entries[0]["argv"])
+                        self.assertEqual(entries[0]["argv"][entries[0]["argv"].index("-S") + 1], expected_server)
+                    self._assert_fixed_probe_env(
+                        entries[0]["env"], backend=backend, expected_server=expected_server,
+                        evil_home=evil_home, evil_bin=evil_bin, allow_os_injected=True,
+                        context=f"{backend} {phase}",
+                    )
 
     def test_a_legacy_record_keeps_the_former_route(self) -> None:
         """A record written before records named their multiplexer (a lane open across the upgrade, a mirror an older peer wrote) has no
