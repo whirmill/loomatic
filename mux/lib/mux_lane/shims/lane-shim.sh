@@ -70,7 +70,7 @@ if [ "$_lane_name" = git ]; then
   for _lane_arg in "${GIT_PAGER-}" "${GIT_EDITOR-}" "${GIT_SEQUENCE_EDITOR-}" "${GIT_ASKPASS-}" "${SSH_ASKPASS-}" \
     "${EDITOR-}" "${VISUAL-}" "${PAGER-}"; do
     case ${_lane_arg##*/} in
-      "" | true | : | cat | less | more | vi | vim | nvim | nano) ;;
+      "" | true | false | : | cat | less | more | vi | vim | nvim | nano) ;;
       *) _lane_check=1 ;;
     esac
     case $_lane_arg in *[!A-Za-z0-9_./:-]*) _lane_check=1 ;; esac
