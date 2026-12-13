@@ -273,7 +273,7 @@ with that first line as its source form. A launcher (or a Herdr plugin) started 
 Python older than 3.11 anyway runs again on the link once, or stops with one line.
 
 None of them writes bytecode: the exec-time entry points (shims, `pre-push`, direnv) run
-`python -I -B`, while the hook commands run the guard and Engram without `-B`, and they
+`python -I -B`, while the hook commands run the guard (`-I`) and Engram without `-B`, and they
 and the launchers set `sys.dont_write_bytecode` before importing their modules. So once a
 real install has committed its configuration it compiles the installed Python trees
 (`~/.local/lib/mux`, `~/.local/share/agent-memory`) in place with that interpreter, as

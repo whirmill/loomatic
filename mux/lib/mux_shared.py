@@ -325,7 +325,8 @@ def lane_of_pane(env: Mapping[str, str]) -> str | None:
 
 def lane_authority():
     """The lane authority guard beside this file (lane_authority.py: ~/.local/lib/mux or mux/lib), loaded by its
-    path (another lane_authority on sys.path, such as ~/.local/lib/herdr's former-path shim, never counts)."""
+    path (another lane_authority on sys.path, such as ~/.local/lib/herdr's former-path shim, never counts), from
+    source when its pyc is unreadable; sys.dont_write_bytecode and sys.pycache_prefix restored after."""
     import importlib.util
     path = Path(__file__).resolve().parent / "lane_authority.py"
     loaded = sys.modules.get("_mux_lane_authority")
@@ -334,16 +335,32 @@ def lane_authority():
     spec = importlib.util.spec_from_file_location("_mux_lane_authority", path)
     if spec is None or spec.loader is None or not path.is_file():
         raise RuntimeError(f"the lane authority guard is missing ({path}): sync the mux component")
+    bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    prefix = sys.pycache_prefix
+    try:
+        try:
+            return _exec_guard(spec)
+        except (EOFError, ValueError, ImportError, TypeError):
+            # An unreadable lane_authority.<tag>.pyc (truncated: EOFError; bad data: ValueError; a non-code object:
+            # ImportError; an unhashable marshalled member: TypeError): once more from source, as the guard's entry
+            # loads its package (os.devnull is never a directory, so no pyc is read there; none is written). A
+            # second failure is raised (issue #118).
+            sys.pycache_prefix = os.devnull
+            return _exec_guard(spec)
+    finally:
+        sys.dont_write_bytecode, sys.pycache_prefix = bytecode, prefix
+
+
+def _exec_guard(spec):
+    """A fresh module of `spec` (lane_authority.py) executed under _mux_lane_authority, or no such module."""
+    import importlib.util
     module = importlib.util.module_from_spec(spec)
     sys.modules["_mux_lane_authority"] = module  # its dataclasses resolve their module there
-    bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
         spec.loader.exec_module(module)
-    except Exception:
+    except BaseException:
         sys.modules.pop("_mux_lane_authority", None)
         raise
-    finally:
-        sys.dont_write_bytecode = bytecode
     return module
 
 
