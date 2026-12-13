@@ -65,7 +65,7 @@ elif args[:2] == ["pane", "list"]:
 elif args[:2] == ["pane", "process-info"]:
     shell_pid = os.environ.get("FAKE_SHELL_PID")
     if shell_pid:
-        print(json.dumps({"result": {"shell_pid": int(shell_pid)}}))
+        print(json.dumps({"result": {"process_info": {"shell_pid": int(shell_pid)}}}))
     else:
         print(json.dumps({"result": {}}))
 else:
