@@ -550,8 +550,8 @@ name `start` gave it, else the start record here, else the mirror record a
 remote lane's machine keeps; a pane that is no lane is told so, exit 1), appends a timestamped JSON line to <lane>.checkpoints in the
 state directory there and shows the Herdr notification "Lane <lane>:
 checkpoint" there. --kind summary (the default: progress worth knowing,
-which `watch --coalesce-s` may batch), question (you need the coordinator's
-answer to go on) or alert (something failed or is at risk) is recorded with
+which `watch --coalesce-s` may batch), question (the coordinator must decide
+while you go on) or alert (something failed or is at risk) is recorded with
 it; a question or an alert wakes every watch at once. An armed `send` or `wait` (local, or watched on the lane's
 machine) then ends on a checkpoint recorded after the last send and prints
   Herdr lane <lane>: CHECKPOINT <text> (still <state>); re-arm: lane wait <lane> [...]

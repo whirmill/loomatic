@@ -201,7 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
     mark.add_argument("text", nargs="?", help="what the coordinator should know or decide (or --file)")
     mark.add_argument("--file", type=Path, metavar="PATH", dest="text_file", help="take the text from this file")
     mark.add_argument("--kind", choices=CHECKPOINT_KINDS, default=CHECKPOINT_KINDS[0],
-                      help="summary (default: news a watch may batch), question (you need an answer to go on) or "
+                      help="summary (default: news a watch may batch), question (the coordinator must decide; you go on) or "
                            "alert (something broke or is at risk): a question or an alert wakes every watch at once")
     stock = commands.add_parser("inventory", help="list this machine's lane directories: sizes, and which prune "
                                                   "may remove and why (read-only)")
