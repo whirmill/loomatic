@@ -6,7 +6,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
-CAPABILITIES = ("merge", "forge-ready", "forge-finish", "push-mirror", "push-force", "kube-production")
+CAPABILITIES = ("merge", "forge-ready", "forge-finish", "push-mirror", "delete-merged", "push-force",
+                "kube-production")
 PUSH_CAPABILITIES = ("push-mirror", "merge", "push-force")  # what the lane's pre-push check enforces
 GIT_TIMEOUT = 5
 

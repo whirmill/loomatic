@@ -23,6 +23,51 @@ class PolicyError(Exception):
     """The repository's forge policy cannot be read (not valid TOML): every push that needs it is refused."""
 
 
+def protected_branches(config: dict) -> set[str] | _Everything:
+    """The policy's `[authority] protected_branches`: never deleted with delete-merged. A malformed table or list
+    protects every branch (fail closed)."""
+    authority = config.get("authority", {})
+    names = authority.get("protected_branches", []) if isinstance(authority, dict) else None
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        return _Everything()
+    return set(names)
+
+
+class _Everything:
+    """A protected-branch set holding every name (a malformed policy)."""
+
+    def __contains__(self, item: object) -> bool:
+        return True
+
+
+def deleted_branches(push: Push) -> list[tuple[str, bool]] | None:
+    """The branches a push only deletes, as (name, written without refs/heads/): `--delete` with plain names, or
+    `:dst` refspecs. None when it forces anything else (--force, --force-with-lease, --force-if-includes, --mirror,
+    --prune, a +refspec), pushes every branch or tag, or deletes a ref that is no branch (refs/tags/..., HEAD)."""
+    if push.flags & {"--force", "--force-with-lease", "--force-if-includes", "--mirror", "--prune", "--all",
+                     "--branches", "--tags"}:
+        return None
+    if any(spec.startswith("+") for spec in push.refspecs):
+        return None
+    if "--delete" in push.flags:
+        if any(":" in spec for spec in push.refspecs):
+            return None
+        targets = list(push.refspecs)
+    else:
+        targets = [spec[1:] for spec in push.refspecs if spec.startswith(":")]
+    if not targets:
+        return None
+    deleted: list[tuple[str, bool]] = []
+    for target in targets:
+        if target.startswith("refs/heads/"):
+            deleted.append((target[len("refs/heads/"):], False))
+        elif target.startswith("refs/") or target in ("", "HEAD", "@") or target.startswith("-"):
+            return None
+        else:
+            deleted.append((target, True))
+    return deleted
+
+
 class GitRules:
     """Guard's git push rules (a mixin of Guard, whose __init__ sets the state they read)."""
 
@@ -125,16 +170,19 @@ class GitRules:
         if redirect:
             yield Refusal("push-mirror", f"git push -c {redirect}, which can send the push to another remote")
         repository = push.repository
+        config: dict | None = None
+        kind = owning = default = None
         if (cwd is None or not os.path.isdir(cwd)) and repository != ".":
             where = (f"in {self.unresolved or 'its git -C, --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE directory'}"
                      ", which the guard cannot resolve")
             yield Refusal("push-mirror", f"a git push {where} (it cannot tell the remote)")
             yield Refusal("merge", f"a git push {where} (it cannot tell the default branch)")
         elif cwd is not None and os.path.isdir(cwd):
-            config = self.checked_policy(cwd)
-            if isinstance(config, list):  # the policy cannot be read: fail closed
-                yield from config
+            checked = self.checked_policy(cwd)
+            if isinstance(checked, list):  # the policy cannot be read: fail closed
+                yield from checked
             else:
+                config = checked
                 owning = self.policy_remote(config)
                 if repository is None:
                     repository = self.default_push_remote(cwd)
@@ -146,7 +194,18 @@ class GitRules:
                     if self.pushes_branch(cwd, default, push.refspecs, push.flags):
                         yield Refusal("merge", f"git push to the default branch {default} of the owning remote {owning}")
         if push.force and repository != ".":
-            yield Refusal("push-force", f"a force push or branch deletion (git push {push.force})")
+            # Deleting branches of the owning remote that are all merged into its default branch needs delete-merged
+            # (push-force holds it too); any other force push or deletion, or one it cannot judge, push-force.
+            deleted = deleted_branches(push)
+            if (deleted and kind == "owning" and cwd is not None and config is not None and owning and default
+                    and all(self.merged_branch(cwd, owning, default, config, name, bare=bare)
+                            for name, bare in deleted)):
+                if "push-force" not in self.allowed:
+                    names = ", ".join(name for name, _ in deleted)
+                    yield Refusal("delete-merged", f"deleting {names}, merged into {owning}/{default} (git push "
+                                                   f"{push.force})")
+            else:
+                yield Refusal("push-force", f"a force push or branch deletion (git push {push.force})")
         skipping = "--no-verify" if push.no_verify else next(
             (f"-c {key}" for key in keys if key.startswith(("hook.", "include.", "includeif."))), None) or next(
             (f"{key}=..." for key in (env or {}) if key in GIT_CONFIG_ENV or key.startswith(GIT_CONFIG_ENV_PAIRS)), None)
@@ -179,23 +238,99 @@ class GitRules:
         if remote == "." and url in (None, "."):  # into this repository: local, like `git push .` on the command line
             return None
         refusals: list[Refusal] = []
-        config = self.checked_policy(cwd)
+        checked = self.checked_policy(cwd)
         target_url = url or remote
-        if isinstance(config, list):  # the policy cannot be read: fail closed
-            refusals.extend(config)
-        elif normalize(target_url) not in self.owning_urls(cwd, owning := self.policy_remote(config)):
+        config: dict | None = None
+        owning = default = None
+        if isinstance(checked, list):  # the policy cannot be read: fail closed
+            refusals.extend(checked)
+        elif normalize(target_url) not in self.owning_urls(cwd, owning := self.policy_remote(checked)):
             refusals.append(Refusal("push-mirror", f"git push to {target_url}, which is not a URL of the owning remote "
                                                    f"{owning}"))
         else:
+            config = checked
             default = self.default_branch(cwd, owning, config)
             if any(target == f"refs/heads/{default}" for _, _, target, _ in updates):
                 refusals.append(Refusal("merge", f"git push to the default branch {default} of the owning remote {owning}"))
         for _, local, target, old in updates:
             if ZERO_OID.match(local):
-                refusals.append(Refusal("push-force", f"deleting {target} on {remote}"))
+                # The remote's own tip (git's data) merged into the owning default branch: delete-merged.
+                if (config is not None and owning and default and target.startswith("refs/heads/")
+                        and self.merged_branch(cwd, owning, default, config, target[len("refs/heads/"):], tip=old)):
+                    if "push-force" not in self.allowed:
+                        refusals.append(Refusal("delete-merged", f"deleting {target} on {remote}, merged into "
+                                                                 f"{owning}/{default}"))
+                else:
+                    refusals.append(Refusal("push-force", f"deleting {target} on {remote}"))
             elif not ZERO_OID.match(old) and not self.git_succeeds(cwd, "merge-base", "--is-ancestor", old, local):
                 refusals.append(Refusal("push-force", f"a force push (not a fast-forward) of {target} on {remote}"))
         return next((refusal for refusal in refusals if refusal.capability not in self.allowed), None)
+
+    def merged_branch(self, cwd: str, owning: str, default: str, config: dict, branch: str, *,
+                      tip: str | None = None, bare: bool = False) -> bool:
+        """Whether deleting `branch` on the owning remote is a merged-branch deletion (delete-merged): not the default
+        branch, not in the policy's `[authority] protected_branches` (read from the owning default branch: a
+        malformed list protects every branch), a valid branch name, and its tip (`tip`: the remote's, as git hands
+        it to the pre-push hook; else refs/remotes/<owning>/<branch> as last fetched) an ancestor of
+        refs/remotes/<owning>/<default>. `bare`: written without refs/heads/, so a tag of that name here makes it
+        ambiguous. Anything it cannot establish (no such ref, no default ref, a git error): False (fail closed)."""
+        if not branch or branch == default or branch in protected_branches(config):
+            return False
+        if not self.git_succeeds(cwd, "check-ref-format", f"refs/heads/{branch}"):
+            return False
+        if bare and self.run_git(cwd, "rev-parse", "--verify", "-q", f"refs/tags/{branch}"):
+            return False
+        base = self.run_git(cwd, "rev-parse", "--verify", "-q", f"refs/remotes/{owning}/{default}^{{commit}}")
+        if not base:
+            return False
+        if tip is None:
+            tip = self.run_git(cwd, "rev-parse", "--verify", "-q", f"refs/remotes/{owning}/{branch}^{{commit}}")
+        if not tip or ZERO_OID.match(tip):
+            return False
+        return self.git_succeeds(cwd, "merge-base", "--is-ancestor", tip, base)
+
+    def remote_tip(self, cwd: str, owning: str, branch: str) -> str | None:
+        """refs/heads/<branch> on the owning remote now (`git ls-remote`, without this command's one-time settings,
+        no prompt, bounded): the tip a forge API deletion removes. None when it cannot be read or is not exactly
+        one ref."""
+        environ = {key: value for key, value in self.environ.items()
+                   if key not in ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT") and not key.startswith(GIT_CONFIG_ENV_PAIRS)}
+        try:
+            result = subprocess.run([self.git_program, "-C", cwd, *self.repo_options, "ls-remote", owning,
+                                     f"refs/heads/{branch}"], capture_output=True, text=True, timeout=GIT_TIMEOUT,
+                                    check=False, stdin=subprocess.DEVNULL,
+                                    env={**environ, **self.git_env, "GIT_TERMINAL_PROMPT": "0"})
+        except (OSError, subprocess.SubprocessError):
+            return None
+        lines = result.stdout.splitlines() if result.returncode == 0 else []
+        fields = lines[0].split("\t") if len(lines) == 1 else []
+        return fields[0] if len(fields) == 2 and fields[1] == f"refs/heads/{branch}" and fields[0] else None
+
+    def api_branch_deletion(self, deletion: tuple[bool, tuple[str, str] | None], what: str) -> Refusal | None:
+        """A forge API call that deletes a ref (forges.gh_api_ref_deletion, glab_api_branch_deletion), judged as
+        `git push --delete` is: delete-merged for a branch of the owning repository (the policy's `repo`, or glab's
+        :fullpath/:id) whose tip on the owning remote now is merged into its default branch, in a directory the guard
+        resolves; push-force for anything else (fail closed)."""
+        deleting, target = deletion
+        if not deleting:
+            return None
+        if target is not None and self.cwd and not self.unresolved and not self.remote and os.path.isdir(self.cwd):
+            project, branch = target
+            try:
+                config = self.forge_policy(self.cwd)
+            except PolicyError:
+                config = None
+            repo = config.get("repo") if config is not None else None
+            if config is not None and (project in (":fullpath", ":id")
+                                       or isinstance(repo, str) and repo.lower() == project.lower()):
+                owning = self.policy_remote(config)
+                default = self.default_branch(self.cwd, owning, config)
+                tip = self.remote_tip(self.cwd, owning, branch) if branch != default else None
+                if tip and self.merged_branch(self.cwd, owning, default, config, branch, tip=tip):
+                    if "push-force" in self.allowed:
+                        return None
+                    return Refusal("delete-merged", f"deleting {branch}, merged into {owning}/{default}, through {what}")
+        return Refusal("push-force", f"deleting a branch or ref through {what}")
 
     def owning_urls(self, cwd: str, owning: str) -> set[str]:
         """The owning remote's fetch and push URLs (insteadOf and pushInsteadOf applied) from the repository's and

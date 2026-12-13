@@ -17,7 +17,10 @@ from .wrappers import (
     MACOS_SH_TARGET, SHELL_CANDIDATE_BUDGET, UV_OPTIONS, _shell_scripts, _skip, _skip_options, shell_kind, unwrap,
 )
 from .kubeconfig import read_kubeconfigs
-from .forges import gh_api_merge, gh_words, glab_api_graphql_merge, glab_api_merge, glab_words
+from .forges import (
+    gh_api_merge, gh_api_ref_deletion, gh_words, glab_api_branch_deletion, glab_api_graphql_merge, glab_api_merge,
+    glab_words,
+)
 from .guard_git import GitRules
 from .guard_exec import ExecReadings
 from .exec_env import real_program
@@ -449,6 +452,8 @@ class Guard(GitRules, ExecReadings):
             return Refusal("merge", "gh pr merge")
         if positionals[:1] == ["api"] and gh_api_merge(args, positionals):
             return Refusal("merge", "a merge through gh api")
+        if positionals[:1] == ["api"]:
+            return self.api_branch_deletion(gh_api_ref_deletion(args, positionals), "gh api")
         return None
 
     def glab(self, args: list[str]) -> Refusal | None:
@@ -460,6 +465,8 @@ class Guard(GitRules, ExecReadings):
             return Refusal("merge", "glab mr merge")
         if words[:1] == ["api"] and (glab_api_merge(args) or glab_api_graphql_merge(args)):
             return Refusal("merge", "a merge through glab api")
+        if words[:1] == ["api"]:
+            return self.api_branch_deletion(glab_api_branch_deletion(args), "glab api")
         return None
 
     def forge(self, args: list[str]) -> Refusal | None:

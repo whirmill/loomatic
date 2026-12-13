@@ -67,15 +67,14 @@ def glab_words(args: list[str]) -> list[str]:
     return words
 
 
-def glab_api_merge(args: list[str]) -> bool:
-    """Whether a `glab api` argv may PUT on a merge request's merge endpoint, read with glab api's flag table
-    (GLAB_API_BOOLEAN, GLAB_API_VALUED): the method any -X/--method value names (pflag keeps the last; any PUT
-    counts), the endpoint the first argument after `api` (each argument, when a flag the table does not know may
-    have taken a value), its --placeholder names filled in and any other placeholder segment matching every name
-    (glab_merge_endpoint)."""
+def glab_api_parts(args: list[str]) -> tuple[list[str], dict[str, str], list[str], bool, set[str]]:
+    """A `glab api` argv read with glab api's flag table (GLAB_API_BOOLEAN, GLAB_API_VALUED): (every -X/--method
+    value, the --placeholder names given, the positionals, whether a flag the table does not know may have taken a
+    value, the flags named)."""
     methods: list[str] = []
     placeholders: dict[str, str] = {}
     positionals: list[str] = []
+    flags: set[str] = set()
     unknown = False
     index = 0
     while index < len(args):
@@ -105,13 +104,24 @@ def glab_api_merge(args: list[str]) -> bool:
                         value, index = (args[index], index + 1) if index < len(args) else ("", index)
                     pairs.append((name, value))
                     break
+                pairs.append((name, None))
                 unknown = unknown or name not in GLAB_API_BOOLEAN
         for name, value in pairs:
+            flags.add(name)
             if name in ("-X", "--method") and value is not None:
                 methods.append(value)
             elif name == "--placeholder" and value is not None and "=" in value:
                 key, _, filled = value.partition("=")
                 placeholders[key] = filled
+    return methods, placeholders, positionals, unknown, flags
+
+
+def glab_api_merge(args: list[str]) -> bool:
+    """Whether a `glab api` argv may PUT on a merge request's merge endpoint, read with glab api's flag table
+    (glab_api_parts): the method any -X/--method value names (pflag keeps the last; any PUT counts), the endpoint
+    the first argument after `api` (each argument, when a flag the table does not know may have taken a value), its
+    --placeholder names filled in and any other placeholder segment matching every name (glab_merge_endpoint)."""
+    methods, placeholders, positionals, unknown, _ = glab_api_parts(args)
     if "PUT" not in (method.strip().upper() for method in methods):
         return False
     if positionals[:1] != ["api"]:
@@ -326,3 +336,85 @@ def parse_gh_aliases(text: str) -> dict[str, str]:
         else:
             aliases[key.strip()] = _scalar(value)
     return aliases
+
+
+# Branch deletion through a forge's REST API (#116, delete-merged): judged as `git push --delete` is. A DELETE whose
+# path, percent-decoded, read as written or normalised, case-insensitively, names git/refs (GitHub) or
+# repository/branches, merged_branches or tags (GitLab) deletes a ref. Only one exact, plain path names the branch it
+# deletes (API_BRANCH_NAME, no `%`, `//`, `.`/`..` segment, query, placeholder or other host); any other such DELETE
+# is read as deleting a ref the guard cannot name (push-force).
+API_BRANCH_NAME = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
+GH_REF_DELETE = re.compile(r"/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/git/refs/heads/(.+)")
+GLAB_BRANCH_DELETE = re.compile(r"/?projects/([^/?#]+)/repository/branches/([^/?#]+)")
+GLAB_PROJECT_PLACEHOLDERS = (":fullpath", ":id")  # the current repository, filled in by glab
+
+
+def path_readings(endpoint: str) -> list[list[str]]:
+    """The lowercased segments of an API endpoint's path (a URL's path, no query or fragment), percent-decoded, as
+    written (empty segments dropped) and normalised (`.` and `..` resolved)."""
+    path = re.split(r"[?#]", endpoint, maxsplit=1)[0]
+    if "://" in path:
+        path = urllib.parse.urlsplit(path).path
+    decoded = urllib.parse.unquote(path).lower()
+    return [[part for part in decoded.split("/") if part],
+            [part for part in posixpath.normpath("/" + decoded).split("/") if part]]
+
+
+def names_pair(segments: list[str], first: str, seconds: tuple[str, ...]) -> bool:
+    return any(segments[at] == first and segments[at + 1] in seconds for at in range(len(segments) - 1))
+
+
+def branch_name(text: str) -> str | None:
+    """A branch name the guard reads with certainty (API_BRANCH_NAME, no `.`/`..` segment, no `.lock` end)."""
+    if not API_BRANCH_NAME.fullmatch(text) or any(part in (".", "..") for part in text.split("/")):
+        return None
+    return None if text.endswith(".lock") or ".." in text else text
+
+
+def gh_api_ref_deletion(args: list[str], positionals: list[str]) -> tuple[bool, tuple[str, str] | None]:
+    """Whether a `gh api` argv may DELETE a git ref (any -X/--method DELETE, and a word naming git/refs), and the
+    (owner/repo, branch) it deletes when its one endpoint is exactly repos/<owner>/<repo>/git/refs/heads/<branch>
+    (GH_REF_DELETE), else None (a ref the guard cannot name: a tag, an encoded, doubled or dotted path, a URL,
+    a {placeholder}, another --hostname)."""
+    methods = [gh_method(args) or ""]
+    methods += [word.partition("=")[2] for word in args if word.startswith("--method=")]
+    if "DELETE" not in (method.strip().upper() for method in methods):
+        return False, None
+    refs = [word for word in args[1:] if any(names_pair(segments, "git", ("refs",))
+                                             for segments in path_readings(word))]
+    if not refs:
+        return False, None
+    endpoint = positionals[1] if len(positionals) == 2 and positionals[0] == "api" else None
+    if endpoint is None or refs != [endpoint] or any(word == "--hostname" or word.startswith("--hostname=")
+                                                     for word in args):
+        return True, None
+    found = GH_REF_DELETE.fullmatch(endpoint)
+    if not found or any(mark in endpoint for mark in ("%", "//", "{", "}")):
+        return True, None
+    branch = branch_name(found.group(3))
+    return True, ((f"{found.group(1)}/{found.group(2)}", branch) if branch else None)
+
+
+def glab_api_branch_deletion(args: list[str]) -> tuple[bool, tuple[str, str] | None]:
+    """Whether a `glab api` argv may DELETE a branch or tag (any -X/--method DELETE, and a word naming
+    repository/branches, merged_branches or tags), and the (project, branch) it deletes when its one endpoint is
+    exactly projects/<project>/repository/branches/<branch> (GLAB_BRANCH_DELETE; the project percent-encoded or
+    :fullpath/:id, the branch percent-encoded), else None."""
+    methods, placeholders, positionals, unknown, flags = glab_api_parts(args)
+    if "DELETE" not in (method.strip().upper() for method in methods):
+        return False, None
+    refs = [word for word in args[1:] if any(names_pair(segments, "repository", ("branches", "merged_branches", "tags"))
+                                             for segments in path_readings(word))]
+    if not refs:
+        return False, None
+    endpoint = positionals[1] if len(positionals) == 2 and positionals[0] == "api" else None
+    if endpoint is None or unknown or placeholders or "--hostname" in flags or refs != [endpoint]:
+        return True, None
+    found = GLAB_BRANCH_DELETE.fullmatch(endpoint)
+    if not found:
+        return True, None
+    project = found.group(1) if found.group(1) in GLAB_PROJECT_PLACEHOLDERS else urllib.parse.unquote(found.group(1))
+    if "%" in project or "/" not in project and project not in GLAB_PROJECT_PLACEHOLDERS:
+        return True, None
+    branch = branch_name(urllib.parse.unquote(found.group(2)))
+    return True, ((project, branch) if branch else None)
