@@ -361,12 +361,13 @@ class InstallMixin:
         print(f"\nBootstrap completed.\n\nNext steps:\n{next_steps}\n")
 
     def record_hook_python(self) -> None:
-        """Point ~/HOOK_PYTHON at the interpreter running this install: every managed hook and launcher runs on it,
-        never on the python3 first on PATH (3.9 on macOS). Then the link an earlier sync kept at its former path
+        """Point ~/HOOK_PYTHON at the interpreter this run chose before its journal (hooks_python_target: the pinned
+        CPython, else the link's working target or the interpreter running this install, the default when no run
+        chose one): every managed hook and launcher runs on it, never on the python3 first on PATH (3.9 on macOS). Then the link an earlier sync kept at its former path
         (~/FORMER_HOOK_PYTHON) goes when it pointed at the same interpreter (retire_former_hook_python; anything
         else there is only named). Journaled with the configuration (configuration_rollback_paths); the doctor
         preflight (hook_python_problem) refused a conflict before anything was written."""
-        target = bootstrap_python()
+        target = getattr(self, "_hooks_python", None) or bootstrap_python()
         link = self.home / HOOK_PYTHON
         targets = {target, *([os.readlink(link)] if link.is_symlink() else [])}
         if self.runner.dry_run:
@@ -513,6 +514,10 @@ class InstallMixin:
         if deps_only:
             return installed
 
+        # The pinned CPython (python_pin.py), installed with uv when missing and verified, before the journal: uv's
+        # install is an external effect like a dependency's (a rollback restores the link, not that directory), and
+        # a download never runs with the configuration half-written. Any failure there only warns.
+        self._hooks_python = self.hooks_python_target()
         journal: ConfigurationJournal | None = None
         if not self.runner.dry_run:
             # Only the opt-in kit components may journal their explicit Pi files outside --home when
