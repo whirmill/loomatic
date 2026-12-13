@@ -240,9 +240,9 @@ _previous_lane_auth: dict[str, object] = {}
 try:
     try:
         _previous_lane_auth = _load_package()
-    except (EOFError, ValueError, ImportError):
+    except (EOFError, ValueError, ImportError, TypeError):
         # An unreadable pyc (a truncated body raises EOFError from marshal, bad data ValueError, a non-code object
-        # ImportError): load once more from source, the decision a run without a cache makes. os.devnull is never a
+        # ImportError, an unhashable member of a marshalled set or dict TypeError): load once more from source, the decision a run without a cache makes. os.devnull is never a
         # directory, so no pyc is read from that prefix (none is written: -B above); a second failure is raised.
         sys.pycache_prefix = os.devnull
         _previous_lane_auth = _load_package()
