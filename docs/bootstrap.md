@@ -229,6 +229,17 @@ as an injected message instead: memory never blocks a session). A Python launche
 (`lane`, `mux-*`, `herdr-*`, the Herdr plugins) started on a Python older than 3.11
 runs again on it once, or stops with one line.
 
+They all run with `-B` and never write bytecode, so once a real install has committed
+its configuration it compiles the installed Python trees (`~/.local/lib/mux`,
+`~/.local/share/agent-memory`) in place with that interpreter, as checked-hash pyc (the
+import checks the source hash; copies keep checkout mtimes), written through a
+temporary file renamed in place. Every install refreshes every tree present, since it
+records the interpreter again: a current pyc stays, anything else in those
+`__pycache__` directories (other Python versions, removed sources) is removed. A
+compile failure is a warning (that module runs from source); a rolled-back install
+compiles nothing; the checkout is never compiled. The lane authority guard loads its
+package from source when a pyc is unreadable, deciding as without one.
+
 If the link is missing or dangling (an interrupted first install, a Homebrew Python
 removed after an upgrade), a root session is never blocked (the lane guards act only
 inside a lane), and one command from the Loomatic checkout restores it:
