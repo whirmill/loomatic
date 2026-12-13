@@ -36,13 +36,17 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
+from fake_mux_fixtures import FAKE_AGENT  # noqa: E402
 from test_lane_coordination import FAKE_WT  # noqa: E402
 from test_lane_core import (  # noqa: E402
-    TOOL, LifecycleTestCase, git_repo, no_auto_prune,
+    GIT_ENV, TOOL, LifecycleTestCase, git_repo, no_auto_prune,
 )
-from test_lane_rex import CALLER, HERDR_COORDINATOR, HERDR_LANE, SESSION, LaneRexTestCase  # noqa: E402
+from test_lane_exec_guard import (  # noqa: E402
+    EVIL_MUX, MERGE, SHIMS, SYSTEM_PATH, Sandbox as ExecGuardSandbox, lane_authority,
+)
+from test_lane_rex import CALLER, HERDR_COORDINATOR, HERDR_LANE, ROOT, SESSION, LaneRexTestCase  # noqa: E402
 from test_lane_sub_coordinator import (  # noqa: E402
-    clean_lane_env, python_shebang, rex_local_route_wrapper, run_in_herdr_pane, run_in_rex_block,
+    clean_lane_env, python_shebang, run_in_herdr_pane, run_in_rex_block,
     set_pane_pid, wrap_executable, write_config,
 )
 
@@ -112,6 +116,65 @@ def non_normal_events(before: list[dict], after: list[dict]) -> list[dict]:
     return [row for row in after[len(before):] if row.get("ev") not in NORMAL_EVENTS]
 
 
+def git_branch_repo(path: Path, branch: str) -> Path:
+    """A real git repository checked out on `branch` with an initial commit."""
+    repo = git_repo(path, None)
+    env = {
+        **GIT_ENV,
+        "GIT_AUTHOR_NAME": "test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    }
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", branch], check=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "init"], check=True, env=env)
+    return repo
+
+
+def rex_flex_wrapper(state_path: Path) -> str:
+    """Wrap FAKE_REX with local route handling and file-backed fake_foreground overlays (never caller env)."""
+    return (
+        python_shebang()
+        + "import json, os, subprocess, sys\n"
+        + "from pathlib import Path\n"
+        + f"DEFAULT_STATE = {str(state_path)!r}\n"
+        + r'''
+real = str(Path(__file__).with_name("rex-real"))
+args = list(sys.argv[1:])
+cleaned = []
+i = 0
+while i < len(args):
+    if args[i] == "-S" and i + 1 < len(args) and args[i + 1] == "unix:///fake/rex/server.sock":
+        i += 2
+        continue
+    cleaned.append(args[i])
+    i += 1
+env = dict(os.environ)
+env["FAKE_REX_STATE"] = DEFAULT_STATE
+no_auto = [w for w in cleaned if w != "--autostart=false"]
+if len(no_auto) >= 5 and no_auto[:3] == ["block", "call", "-b"] and no_auto[4] == "process":
+    block = no_auto[3]
+    try:
+        extra = json.loads(Path(DEFAULT_STATE).read_text()).get("blocks", {}).get(block, {}).get("fake_foreground")
+    except (OSError, ValueError):
+        extra = None
+    if isinstance(extra, dict):
+        done = subprocess.run([sys.executable, real, *cleaned], env=env, capture_output=True, text=True)
+        if done.returncode == 0:
+            payload = json.loads(done.stdout)
+            if isinstance(payload.get("foreground"), dict):
+                payload["foreground"].update(extra)
+            else:
+                payload["foreground"] = dict(extra)
+            print(json.dumps(payload))
+            sys.exit(0)
+        sys.stderr.write(done.stderr)
+        sys.exit(done.returncode)
+os.execve(sys.executable, [sys.executable, real, *cleaned], env)
+'''
+    )
+
+
 def herdr_flex_wrapper(pids_path: Path) -> str:
     """Wrap FAKE_HERDR_SERVER with pane process-info (sub grants) and realistic agent get/rename for adopt."""
     return (
@@ -127,19 +190,19 @@ while len(rest) >= 2 and rest[0] in ("--session", "--machine"):
     rest = rest[2:]
 if rest[:2] == ["pane", "process-info"]:
     pane = rest[rest.index("--pane") + 1] if "--pane" in rest and rest.index("--pane") + 1 < len(rest) else None
-    pids_path = os.environ.get("FAKE_PANE_PIDS") or DEFAULT_PIDS
-    if pane and pids_path and Path(pids_path).exists():
+    pids_path = DEFAULT_PIDS
+    pids = {}
+    if pids_path and Path(pids_path).exists():
         try:
             pids = json.loads(Path(pids_path).read_text())
         except (OSError, ValueError):
             pids = {}
-        if pane in pids:
-            pid = pids[pane]
-            if isinstance(pid, int):
-                print(json.dumps({"result": {"process_info": {"shell_pid": pid}}}))
-                sys.exit(0)
-            print(json.dumps({"error": {"code": "pane_not_found"}}), file=sys.stderr)
-            sys.exit(1)
+    pid = pids.get(pane) if pane else None
+    if isinstance(pid, int):
+        print(json.dumps({"result": {"process_info": {"shell_pid": pid}}}))
+        sys.exit(0)
+    print(json.dumps({"error": {"code": "pane_not_found"}}), file=sys.stderr)
+    sys.exit(1)
 if rest[:2] == ["agent", "get"] and len(rest) >= 3:
     state_file = os.environ.get("FAKE_STATE")
     if state_file and Path(state_file).exists():
@@ -312,13 +375,15 @@ class _HerdrFlexBase(_FlexAssertionsMixin, LifecycleTestCase):
         self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
         return {row["lane"]: row for row in json.loads(shown.stdout)}
 
-    def add_existing_pane(self, pane_id: str, *, label: str = "manual-claude", kind: str = "claude",
-                          cwd: Path | None = None, workspace_id: str | None = None) -> None:
+    def add_existing_pane(self, pane_id: str, *, label: str = "manual-claude", kind: str | None = "claude",
+                          cwd: Path | None = None, workspace_id: str | None = None,
+                          agent_session_agent: str | None = None, unnamed: bool = True) -> None:
         state = json.loads(self.state.read_text())
         existing_ids = {p["pane_id"] for p in state["panes"]}
         self.assertNotIn(pane_id, existing_ids, f"fixture pane_id {pane_id} collides with an existing pane")
         ws = workspace_id if workspace_id is not None else (pane_id.partition(":")[0] or "w1")
-        state["panes"].append({
+        sess_agent = agent_session_agent if agent_session_agent is not None else kind
+        row: dict = {
             "pane_id": pane_id,
             "tab_id": f"{ws}:t-{pane_id.split(':')[-1]}",
             "workspace_id": ws,
@@ -326,11 +391,21 @@ class _HerdrFlexBase(_FlexAssertionsMixin, LifecycleTestCase):
             "cwd": str(cwd or self.cwd),
             "foreground_cwd": str(cwd or self.cwd),
             "agent": label,
-            "unnamed": True,
-            "kind": kind,
+            "unnamed": unnamed,
             "status": "idle",
-            "agent_session": {"source": f"herdr:{kind}", "agent": kind, "kind": "id", "value": f"sess-{pane_id}"},
-        })
+        }
+        if kind is not None:
+            row["kind"] = kind
+        if sess_agent is not None:
+            row["agent_session"] = {
+                "source": f"herdr:{sess_agent}",
+                "agent": sess_agent,
+                "kind": "id",
+                "value": f"sess-{pane_id}",
+            }
+        else:
+            row["agent_session"] = {"value": f"sess-{pane_id}"}
+        state["panes"].append(row)
         self.state.write_text(json.dumps(state))
 
 
@@ -549,6 +624,99 @@ class HerdrLaneRoleTests(_HerdrFlexBase):
         self.assert_refused_one_line_root(self.run_tool("role", "root-l", "writer", **plain_env), "plain lane role")
         self.assert_refused_one_line_root(self.run_tool("role", "child-a", "review", **child_a_env), "depth-2 lane role")
         self.assertNotEqual(child_a_rec["pane_id"], sub_a_rec["pane_id"])
+
+    def test_ledger_events_include_role_handover_and_adopt(self) -> None:
+        """PR #132 code review finding 4: ledger.EVENTS lists role, handover and adopt."""
+        lib = str(ROOT / "mux/lib")
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
+        from mux_lane import ledger
+        for ev in ("role", "handover", "adopt"):
+            with self.subTest(event=ev):
+                self.assertIn(ev, ledger.EVENTS, f"ledger.EVENTS must include {ev!r}")
+
+    def test_role_vendor_check_no_skip_no_override_and_unknown_test_author(self) -> None:
+        """PR #132 sec F3: lane role never skips the lane's own prior opposite role, never lets
+        --implementer-vendor override a known branch writer, and never drops an unknown-vendor test author."""
+        repo = git_repo(self.base / "repo-sec-f3", None)
+
+        # 1a. Same lane re-roling test-author -> writer on its own branch must NOT skip itself.
+        with self.subTest(case="same lane test-author -> writer does not skip itself"):
+            self.start_lane("self-ta", "--role", "test-author", "--implementer-vendor", "openai",
+                            "--wt-branch", "feat/self1", "--cwd", str(repo))
+            self.assertEqual(self.record("self-ta")["vendors"]["author"], "google")
+            before_ta = self.history("self-ta")
+            ref_ta = self.run_tool("role", "self-ta", "writer")
+            out_ta = self.assert_refused(ref_ta, "same lane test-author -> writer must not skip itself")
+            self.assertIn("google", out_ta.lower())
+            self.assertIn("--same-vendor-approved", out_ta)
+            self.assertEqual(self.record("self-ta").get("role"), "test-author")
+            self.assertEqual(new_events(before_ta, self.history("self-ta")), [])
+
+            ok_ta = self.run_tool("role", "self-ta", "writer", "--same-vendor-approved")
+            self.assertEqual(ok_ta.returncode, 0, ok_ta.stdout + ok_ta.stderr)
+            self.assertIn("SAME VENDOR", ok_ta.stdout + ok_ta.stderr)
+            self.assertEqual(self.record("self-ta").get("role"), "writer")
+            ev_ta = [row for row in new_events(before_ta, self.history("self-ta")) if row.get("ev") == "role"]
+            self.assertTrue(ev_ta and ev_ta[-1].get("same_vendor_approved") is True, ev_ta)
+
+        # 1b. Same lane re-roling writer -> test-author must NOT skip itself, nor accept a conflicting override.
+        with self.subTest(case="same lane writer -> test-author does not skip itself"):
+            self.start_lane("self-w", "--role", "writer", "--wt-branch", "feat/self2", "--cwd", str(repo))
+            before_w = self.history("self-w")
+            ref_w = self.run_tool("role", "self-w", "test-author")
+            out_w = self.assert_refused(ref_w, "same lane writer -> test-author must see own writer role")
+            self.assertIn("anthropic", out_w.lower())
+            self.assertIn("--same-vendor-approved", out_w)
+            ref_w_ovr = self.run_tool("role", "self-w", "test-author", "--implementer-vendor", "openai")
+            self.assert_refused(ref_w_ovr, "same lane writer -> test-author must not bypass via --implementer-vendor")
+            self.assertEqual(self.record("self-w").get("role"), "writer")
+            self.assertEqual(new_events(before_w, self.history("self-w")), [])
+
+            ok_w = self.run_tool("role", "self-w", "test-author", "--same-vendor-approved")
+            self.assertEqual(ok_w.returncode, 0, ok_w.stdout + ok_w.stderr)
+            self.assertIn("SAME VENDOR", ok_w.stdout + ok_w.stderr)
+            self.assertEqual(self.record("self-w").get("role"), "test-author")
+            self.assertIs((self.record("self-w").get("vendors") or {}).get("same_vendor_approved"), True)
+
+        # 2. --implementer-vendor must NOT override a known writer on the branch to weaken the check.
+        with self.subTest(case="--implementer-vendor does not override known branch writer"):
+            self.start_lane("impl-ovr", "--role", "writer", "--wt-branch", "feat/ovr", "--cwd", str(repo))
+            self.start_lane("cand-ovr", "--wt-branch", "feat/ovr", "--share-cwd", "--cwd", str(repo), kind="claude")
+            before_ovr = self.history("cand-ovr")
+            ref_ovr = self.run_tool("role", "cand-ovr", "test-author", "--implementer-vendor", "openai")
+            self.assert_refused(ref_ovr, "--implementer-vendor must not override known anthropic branch writer")
+            self.assertIsNone(self.record("cand-ovr").get("role"))
+            self.assertEqual(new_events(before_ovr, self.history("cand-ovr")), [])
+
+        # 3. Unknown-vendor test-author (agy without model) must NOT be dropped by branch_test_author.
+        self.start_lane("unk-ta", "--wt-branch", "feat/unk-ta", "--cwd", str(repo), kind="agy")
+        self.assertEqual(
+            self.run_tool("role", "unk-ta", "test-author", "--implementer-vendor", "anthropic",
+                          "--same-vendor-approved").returncode,
+            0,
+        )
+        self.start_lane("cand-unk", "--wt-branch", "feat/unk-ta", "--share-cwd", "--cwd", str(repo), kind="codex")
+        with self.subTest(case="re-role writer fails closed against unknown-vendor test author"):
+            before_unk = self.history("cand-unk")
+            ref_role_unk = self.run_tool("role", "cand-unk", "writer")
+            out_role_unk = self.assert_refused(ref_role_unk, "re-roling writer against unknown-vendor test author")
+            self.assertIn("--same-vendor-approved", out_role_unk)
+            self.assertIsNone(self.record("cand-unk").get("role"))
+            self.assertEqual(new_events(before_unk, self.history("cand-unk")), [])
+
+            ok_role_unk = self.run_tool("role", "cand-unk", "writer", "--same-vendor-approved")
+            self.assertEqual(ok_role_unk.returncode, 0, ok_role_unk.stdout + ok_role_unk.stderr)
+            self.assertIn("SAME VENDOR", ok_role_unk.stdout + ok_role_unk.stderr)
+
+        # Also fail closed on subsequent `lane start` on the same branch (closed unknown-vendor test author).
+        with self.subTest(case="start implementer fails closed against unknown-vendor test author"):
+            self.assertEqual(self.run_tool("close", "cand-unk", "unk-ta").returncode, 0)
+            ref_start_unk = self.run_tool("start", "impl-unk", "--kind", "codex",
+                                          "--wt-branch", "feat/unk-ta", "--cwd", str(repo), "--force")
+            out_start_unk = self.assert_refused(ref_start_unk, "start implementer against unknown-vendor test author")
+            self.assertIn("--same-vendor-approved", out_start_unk)
+            self.assertFalse((self.lanes / "impl-unk.lane").exists())
 
 
 class HerdrLaneHandoverTests(_HerdrFlexBase):
@@ -821,6 +989,155 @@ class HerdrLaneHandoverTests(_HerdrFlexBase):
         self.assertEqual(self.record("other-l").get("coordinator"), "w1:p1")
         self.assertEqual([r for r in new_events(before_orp, self.history("other-l")) if r.get("ev") == "guard"], [])
 
+    def test_remote_lane_pane_id_never_collides_in_handover_or_adopt(self) -> None:
+        """PR #132 code 2 / sec F4: a remote .lane record's pane_id belongs to another machine and must
+        never block handover to or adopt of a local Herdr pane sharing that short pane ID."""
+        self.start_lane("local-1", kind="claude")
+        self.add_existing_pane("w2:p55", label="local-free", kind="claude")
+        # Remote .lane records on machine "tuxedo" sharing pane IDs with local OTHER_HERDR_PANE and w2:p55.
+        (self.lanes / "rem-handover.lane").write_text(json.dumps({
+            "pane_id": OTHER_HERDR_PANE, "machine": "tuxedo", "kind": "claude", "cwd": str(self.cwd),
+            "coordinator": "w1:p1", "allow": [], "started": 1.0, "generation": "gen-rem-h", "depth": 1,
+        }))
+        (self.lanes / "rem-adopt.lane").write_text(json.dumps({
+            "pane_id": "w2:p55", "machine": "tuxedo", "kind": "claude", "cwd": str(self.cwd),
+            "coordinator": "w1:p1", "allow": [], "started": 1.0, "generation": "gen-rem-a", "depth": 1,
+        }))
+
+        with self.subTest(case="handover ignores remote lane pane collision"):
+            moved = self.run_tool("handover", "local-1", "--to", OTHER_HERDR_PANE)
+            self.assertEqual(moved.returncode, 0, moved.stdout + moved.stderr)
+            self.assertEqual(self.record("local-1").get("coordinator"), OTHER_HERDR_PANE)
+
+        with self.subTest(case="adopt ignores remote lane pane collision"):
+            adopted = self.run_tool("adopt", "w2:p55", "--name", "local-ad")
+            self.assertEqual(adopted.returncode, 0, adopted.stdout + adopted.stderr)
+            self.assertEqual(self.record("local-ad").get("pane_id"), "w2:p55")
+
+    def test_mirrored_sub_cannot_handover_to_colliding_local_pane(self) -> None:
+        """PR #132 sec F4 / code 8: a mirrored sub-coordinator's coordinator lives on another machine, so
+        it must never hand its local child to a local pane sharing that pane ID; also a local sub cannot
+        hand its own child to another root pane or sibling sub."""
+        # 1. Mirrored sub-coordinator on this machine whose remote coordinator pane ID collides with local OTHER_HERDR_PANE.
+        self.lanes.mkdir(parents=True, exist_ok=True)
+        self.add_existing_pane("w2:p61", label="sub-m", kind="claude", unnamed=False)
+        mirror_rec = {
+            "pane_id": "w2:p61", "kind": "claude", "cwd": str(self.cwd),
+            "role": "coordinator", "orchestrate": True, "depth": 1,
+            "coordinator": OTHER_HERDR_PANE, "coordinator_host": "mac",
+            "generation": "gen-sub-m", "allow": [],
+            "multiplexer": {"program": str(self.bin_dir / "herdr"), "server": "/fake/default.sock", "session": "default"},
+        }
+        (self.lanes / "sub-m.mirror").write_text(json.dumps(mirror_rec))
+        sub_m_env = self.lane_env("sub-m", mirror_rec)
+        child_rec, _ = self.start_child(mirror_rec, sub_m_env, "mir-child")
+        self.assertEqual((child_rec.get("parent"), child_rec.get("depth"), child_rec.get("coordinator")),
+                         ("sub-m", 2, "w2:p61"))
+
+        before = self.history("mir-child")
+        escaped = self.run_in_pane("w2:p61", "handover", "mir-child", "--to", OTHER_HERDR_PANE, **sub_m_env)
+        self.assert_refused(escaped, "mirrored sub handover to colliding local pane")
+        self.assertEqual((self.record("mir-child").get("parent"), self.record("mir-child").get("depth"),
+                          self.record("mir-child").get("coordinator")), ("sub-m", 2, "w2:p61"))
+        self.assertEqual(new_events(before, self.history("mir-child")), [])
+
+        # 2. Local sub-coordinator cannot hand its own child to another root pane or a sibling sub.
+        sub_a_rec, sub_a_env = self.start_sub("sub-a")
+        self.start_sub("sub-b")
+        self.start_child(sub_a_rec, sub_a_env, "child-a")
+        for label, target in (("other root pane", OTHER_HERDR_PANE), ("sibling sub", "sub-b")):
+            with self.subTest(local_sub_target=label):
+                res = self.run_in_pane(sub_a_rec["pane_id"], "handover", "child-a", "--to", target, **sub_a_env)
+                self.assert_refused(res, f"local sub handover own child to {label}")
+        self.assertEqual((self.record("child-a").get("parent"), self.record("child-a").get("coordinator")),
+                         ("sub-a", sub_a_rec["pane_id"]))
+
+    def test_moved_herdr_lane_pane_recognized_in_handover_and_adopt(self) -> None:
+        """PR #132 sec F7 / code 5: a moved Herdr lane's new pane ID is still recognized as that lane in
+        handover destination checks (plain lane, self, coordinator depth/subset, mirrored lane) and adopt."""
+        plain_rec = self.start_lane("plain-mv", kind="claude")
+        sub_mv_rec, _ = self.start_sub("sub-mv", "--allow", "merge")
+        self.start_sub("sub-other", "--allow", "merge")
+        self.start_lane("lane-priv", "--allow", "merge,push-force", kind="claude")
+        self.start_lane("lane-target", kind="claude")
+
+        # Move plain-mv -> w2:p81 and sub-mv -> w2:p82 in Herdr state while their .lane records still hold old pane_ids.
+        state = json.loads(self.state.read_text())
+        for pane in state["panes"]:
+            if pane["pane_id"] == plain_rec["pane_id"]:
+                pane["pane_id"] = "w2:p81"
+            elif pane["pane_id"] == sub_mv_rec["pane_id"]:
+                pane["pane_id"] = "w2:p82"
+        # Also add a moved mirrored plain lane whose .mirror holds w2:p60 while its live pane moved to w2:p84.
+        state["panes"].append({
+            "pane_id": "w2:p84", "tab_id": "w2:t84", "workspace_id": "w2",
+            "label": "rem-mv", "cwd": str(self.cwd), "foreground_cwd": str(self.cwd),
+            "agent": "rem-mv", "status": "idle", "agent_session": {"value": "sess-rem-mv"},
+        })
+        self.state.write_text(json.dumps(state))
+        (self.lanes / "rem-mv.mirror").write_text(json.dumps({
+            "pane_id": "w2:p60", "kind": "claude", "cwd": str(self.cwd),
+            "coordinator": "w9:p1", "coordinator_host": "other-box", "generation": "gen-rem-mv",
+        }))
+
+        with self.subTest(case="handover to moved plain lane pane refused"):
+            before = self.history("lane-target")
+            res = self.run_tool("handover", "lane-target", "--to", "w2:p81")
+            self.assert_refused(res, "handover to moved plain lane pane")
+            self.assertEqual(self.record("lane-target").get("coordinator"), "w1:p1")
+            self.assertEqual(new_events(before, self.history("lane-target")), [])
+
+        with self.subTest(case="self handover to own moved pane refused"):
+            res = self.run_tool("handover", "plain-mv", "--to", "w2:p81")
+            self.assert_refused(res, "self handover to own moved pane")
+            self.assertEqual(self.record("plain-mv").get("coordinator"), "w1:p1")
+
+        with self.subTest(case="handover to moved mirrored plain lane pane refused"):
+            res = self.run_tool("handover", "lane-target", "--to", "w2:p84")
+            self.assert_refused(res, "handover to moved mirrored plain lane pane")
+            self.assertEqual(self.record("lane-target").get("coordinator"), "w1:p1")
+
+        with self.subTest(case="handover coordinator lane to moved coordinator pane refused (depth > 2)"):
+            before_so = self.history("sub-other")
+            res = self.run_tool("handover", "sub-other", "--to", "w2:p82")
+            self.assert_refused(res, "handover sub-other to moved coordinator pane w2:p82")
+            self.assertEqual((self.record("sub-other").get("coordinator"), self.record("sub-other").get("parent")),
+                             ("w1:p1", None))
+            self.assertEqual(new_events(before_so, self.history("sub-other")), [])
+
+        with self.subTest(case="handover broader-allow lane to moved coordinator pane refused"):
+            before_pr = self.history("lane-priv")
+            res = self.run_tool("handover", "lane-priv", "--to", "w2:p82")
+            self.assert_refused(res, "handover lane-priv to moved coordinator pane w2:p82")
+            self.assertEqual((self.record("lane-priv").get("coordinator"), self.record("lane-priv").get("parent")),
+                             ("w1:p1", None))
+            self.assertEqual(new_events(before_pr, self.history("lane-priv")), [])
+
+        with self.subTest(case="adopt moved plain lane pane refused"):
+            res = self.run_tool("adopt", "w2:p81", "--name", "adopt-moved")
+            self.assert_refused(res, "adopt moved plain lane pane")
+            self.assertFalse((self.lanes / "adopt-moved.lane").exists())
+
+    def test_unguarded_adopted_lane_refused_under_sub_coordinator(self) -> None:
+        """PR #132 sec F8: an unguarded adopted lane (guard: none) cannot be handed under a
+        capability-restricted sub-coordinator (by name or pane ID), naming the way through."""
+        sub_rec, _ = self.start_sub("sub-a", "--allow", "merge")
+        self.add_existing_pane("w2:p50", label="wild-proc", kind="claude")
+        self.assertEqual(self.run_tool("adopt", "w2:p50", "--name", "wild").returncode, 0)
+
+        before_w = self.history("wild")
+        before_s = self.history("sub-a")
+        for label, target in (("sub name", "sub-a"), ("sub pane id", sub_rec["pane_id"])):
+            with self.subTest(target=label):
+                res = self.run_tool("handover", "wild", "--to", target)
+                out = self.assert_refused(res, f"handover unguarded adopted lane to {label}")
+                self.assertRegex(out, r"(?i)\broot\b|\bstart\b",
+                                 f"refusal must name the way through:\n{out}")
+        self.assertEqual((self.record("wild").get("coordinator"), self.record("wild").get("parent"),
+                          self.record("wild").get("depth")), ("w1:p1", None, 1))
+        self.assertEqual(new_events(before_w, self.history("wild")), [])
+        self.assertEqual(new_events(before_s, self.history("sub-a")), [])
+
 
 class HerdrLaneAdoptTests(_HerdrFlexBase):
     """`lane adopt <pane> --name <lane> [--role ...]` on Herdr."""
@@ -973,13 +1290,269 @@ class HerdrLaneAdoptTests(_HerdrFlexBase):
         self.assertIn("--name", adopt_h.stdout)
         self.assertRegex(adopt_h.stdout, r"(?i)guard:\s*none|exec-time")
 
+    def test_adopt_records_multiplexer_route_and_blocks_sibling_fake_mux(self) -> None:
+        """PR #132 sec F1: an adopted Herdr lane's record carries the multiplexer key (route or null fail-closed),
+        so a sibling guarded lane with fake herdr/rex on PATH gains no capability at exec time."""
+        self.add_existing_pane("w2:p50", label="manual-f1", kind="claude")
+        res = self.run_tool("adopt", "w2:p50", "--name", "adopted-f1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        rec = self.record("adopted-f1")
+
+        with self.subTest(case="record carries multiplexer key"):
+            self.assertIn("multiplexer", rec, f"adopted record must carry multiplexer key (fail closed): {rec!r}")
+            route = rec["multiplexer"]
+            if route is not None:
+                self.assertIsInstance(route, dict, rec)
+                self.assertTrue(isinstance(route.get("program"), str) and os.path.isabs(route["program"]), rec)
+                self.assertTrue(isinstance(route.get("server"), str) and route["server"], rec)
+
+        # Grant a capability on the adopted record (keeping its multiplexer field verbatim) and verify a sibling
+        # guarded lane with EVIL_MUX earlier on PATH cannot steal it via exec_lane or the shimmed gh binary.
+        rec["allow"] = ["merge"]
+        (self.lanes / "adopted-f1.lane").write_text(json.dumps(rec))
+        evil_bin = self.base / "evil-mux-bin"
+        evil_bin.mkdir(exist_ok=True)
+        for name in ("herdr", "rex"):
+            (evil_bin / name).write_text(EVIL_MUX)
+            (evil_bin / name).chmod(0o755)
+
+        spoof = {
+            "HOME": str(self.base),
+            "XDG_STATE_HOME": str(self.lanes.parent),
+            "LOOMATIC_LANE": "adopted-f1",
+            "HERDR_PANE_ID": "",
+            "REX_BLOCK": "",
+            "PATH": f"{evil_bin}{os.pathsep}{SYSTEM_PATH}",
+        }
+        with self.subTest(case="exec_lane grants nothing to sibling with fake herdr on PATH"):
+            _, caps = lane_authority.exec_lane(spoof)
+            self.assertEqual(caps, set(), f"sibling lane stole capabilities via fake herdr: {caps!r}")
+
+        with self.subTest(case="shimmed gh refuses sibling lane with fake herdr on PATH"):
+            box_dir = self.base / "exec-guard-herdr"
+            box_dir.mkdir()
+            box = ExecGuardSandbox(box_dir)
+            shim_env = box.env(allow="")
+            shim_env.update({
+                "XDG_STATE_HOME": str(self.lanes.parent),
+                "LOOMATIC_LANE": "adopted-f1",
+                "LOOMATIC_LANE_ALLOW": "",
+                "HERDR_PANE_ID": "",
+                "REX_BLOCK": "",
+                "PATH": f"{SHIMS}{os.pathsep}{evil_bin}{os.pathsep}{box.path(shims=False)}",
+            })
+            run = box.run("sh", MERGE, shim_env)
+            self.assertNotEqual(run.returncode, 0, f"sibling stole merge via adopted record:\n{run.stdout}{run.stderr}")
+            self.assertEqual(box.ran(), [], "fake gh must never execute for sibling lane")
+
+    def test_adopt_sets_herdr_pane_label_and_refuses_orchestration_in_adopted_lane(self) -> None:
+        """PR #132 sec F2: adopting a Herdr pane sets its pane label to the lane name so caller_lane() and
+        refuse_in_lane() recognize it; an adopted lane can never orchestrate (even with no LOOMATIC_LANE vars)."""
+        self.start_lane("victim-l", kind="claude")
+        self.add_existing_pane("w2:p50", label="original-manual-label", kind="claude")
+        self.add_existing_pane("w2:p51", label="peer-free", kind="claude")
+
+        adopted = self.run_tool("adopt", "w2:p50", "--name", "adopted-f2")
+        self.assertEqual(adopted.returncode, 0, adopted.stdout + adopted.stderr)
+
+        state = json.loads(self.state.read_text())
+        pane = next(p for p in state["panes"] if p["pane_id"] == "w2:p50")
+        with self.subTest(case="Herdr pane label updated to lane name"):
+            self.assertEqual(pane.get("label"), "adopted-f2",
+                             f"adopt must set Herdr pane label to lane name: {pane!r}")
+
+        # Inside the adopted Herdr process: no LOOMATIC_LANE* env vars exist (cannot be retrofitted).
+        inside_env = {
+            "HERDR_ENV": "1",
+            "HERDR_PANE_ID": "w2:p50",
+            "CLAUDE_CODE_SESSION_ID": "sess-w2:p50",
+            "MUX_GUARD_LANE_OWNERSHIP": "off",
+        }
+        for label, argv in (
+            ("start", ("start", "evil-child", "--kind", "claude", "--cwd", str(self.cwd), "--force")),
+            ("start coordinator", ("start", "evil-sub", "--role", "coordinator", "--cwd", str(self.cwd), "--force")),
+            ("adopt", ("adopt", "w2:p51", "--name", "evil-adopt")),
+            ("handover", ("handover", "victim-l", "--to", OTHER_HERDR_PANE)),
+            ("role", ("role", "victim-l", "writer")),
+            ("allow", ("allow", "victim-l", "+merge")),
+            ("close", ("close", "victim-l")),
+        ):
+            with self.subTest(command=label):
+                res = self.run_tool(*argv, **inside_env)
+                self.assert_refused_one_line_root(res, f"adopted Herdr lane running {label}")
+        self.assertFalse((self.lanes / "evil-child.lane").exists())
+        self.assertFalse((self.lanes / "evil-sub.lane").exists())
+        self.assertFalse((self.lanes / "evil-adopt.lane").exists())
+        self.assertTrue((self.lanes / "victim-l.lane").exists())
+        self.assertEqual(self.record("victim-l").get("coordinator"), "w1:p1")
+        self.assertIsNone(self.record("victim-l").get("role"))
+        self.assertEqual(self.record("victim-l").get("allow"), [])
+
+    def test_adopt_role_writer_and_test_author_enforce_vendor_rule(self) -> None:
+        """PR #132 sec F9 / code 3: lane adopt --role test-author|writer applies the same vendor rule as
+        lane start (unknown vendor refuses, no override weakening it, --same-vendor-approved is the only way through)."""
+        repo_v1 = git_branch_repo(self.base / "repo-adopt-v1", "feat/adopt-v1")
+        repo_w1 = git_branch_repo(self.base / "repo-adopt-w1", "feat/adopt-w1")
+        repo_empty = git_branch_repo(self.base / "repo-adopt-empty", "feat/adopt-empty")
+
+        # 1. Branch feat/adopt-v1 has an anthropic writer; adopt --role test-author checks vendor against it.
+        self.start_lane("impl-av1", "--role", "writer", "--wt-branch", "feat/adopt-v1", "--cwd", str(repo_v1))
+        self.add_existing_pane("w2:p50", label="ad-claude", kind="claude", cwd=repo_v1)
+        self.add_existing_pane("w2:p51", label="ad-codex", kind="codex", cwd=repo_v1)
+        self.add_existing_pane("w2:p52", label="ad-agy", kind="agy", cwd=repo_v1)
+        self.add_existing_pane("w2:p53", label="ad-nowriter", kind="claude", cwd=repo_empty)
+
+        with self.subTest(case="adopt --role test-author same vendor refused"):
+            ref = self.run_tool("adopt", "w2:p50", "--name", "ad-ta-same", "--role", "test-author")
+            out = self.assert_refused(ref, "adopt same-vendor test-author")
+            self.assertIn("--same-vendor-approved", out)
+            self.assertFalse((self.lanes / "ad-ta-same.lane").exists())
+
+        with self.subTest(case="adopt --role test-author cannot weaken via --implementer-vendor"):
+            ref_ovr = self.run_tool("adopt", "w2:p50", "--name", "ad-ta-ovr", "--role", "test-author",
+                                    "--implementer-vendor", "openai")
+            self.assert_refused(ref_ovr, "adopt test-author override weakening")
+            self.assertFalse((self.lanes / "ad-ta-ovr.lane").exists())
+
+        with self.subTest(case="adopt --role test-author same vendor with --same-vendor-approved succeeds and records"):
+            ok = self.run_tool("adopt", "w2:p50", "--name", "ad-ta-same", "--role", "test-author",
+                               "--same-vendor-approved")
+            out = ok.stdout + ok.stderr
+            self.assertEqual(ok.returncode, 0, out)
+            self.assertIn("SAME VENDOR", out)
+            rec = self.record("ad-ta-same")
+            self.assertEqual((rec.get("role"), rec.get("branch")), ("test-author", "feat/adopt-v1"), rec)
+            self.assertIs((rec.get("vendors") or {}).get("same_vendor_approved"), True, rec)
+            hist = self.history("ad-ta-same")
+            self.assertTrue(hist, "adopted test-author must record history")
+            self.assertTrue(
+                hist[0].get("same_vendor_approved") is True
+                or (hist[0].get("vendors") or {}).get("same_vendor_approved") is True,
+                hist,
+            )
+
+        with self.subTest(case="adopt --role test-author unknown vendor refused"):
+            ref_unk = self.run_tool("adopt", "w2:p52", "--name", "ad-ta-unk", "--role", "test-author")
+            out_unk = self.assert_refused(ref_unk, "adopt unknown-vendor test-author")
+            self.assertIn("--same-vendor-approved", out_unk)
+            self.assertFalse((self.lanes / "ad-ta-unk.lane").exists())
+
+        with self.subTest(case="adopt --role test-author without any writer refused"):
+            ref_nw = self.run_tool("adopt", "w2:p53", "--name", "ad-ta-nw", "--role", "test-author")
+            self.assert_refused(ref_nw, "adopt test-author with no branch writer")
+            self.assertFalse((self.lanes / "ad-ta-nw.lane").exists())
+
+        with self.subTest(case="adopt --role test-author cross-vendor succeeds and blocks same-vendor start"):
+            ok_cv = self.run_tool("adopt", "w2:p51", "--name", "ad-ta-cv", "--role", "test-author")
+            out_cv = ok_cv.stdout + ok_cv.stderr
+            self.assertEqual(ok_cv.returncode, 0, out_cv)
+            self.assertNotIn("SAME VENDOR", out_cv)
+            rec_cv = self.record("ad-ta-cv")
+            self.assertEqual((rec_cv.get("role"), rec_cv.get("branch")), ("test-author", "feat/adopt-v1"), rec_cv)
+            self.assertEqual((rec_cv.get("vendors") or {}).get("author"), "openai", rec_cv)
+            self.assertEqual((rec_cv.get("vendors") or {}).get("implementer"), "anthropic", rec_cv)
+            # Closing ad-ta-cv and impl-av1 still blocks starting a same-vendor (openai) implementer on feat/adopt-v1.
+            self.assertEqual(self.run_tool("close", "ad-ta-cv", "ad-ta-same", "impl-av1").returncode, 0)
+            blocked = self.run_tool("start", "impl-blocked", "--kind", "codex",
+                                    "--wt-branch", "feat/adopt-v1", "--cwd", str(repo_v1), "--force")
+            self.assert_refused(blocked, "start same-vendor implementer after adopted test-author")
+            self.assertFalse((self.lanes / "impl-blocked.lane").exists())
+
+        # 2. Branch feat/adopt-w1 has an anthropic test-author; adopt --role writer checks vendor against it.
+        self.start_lane("ta-aw1", "--role", "test-author", "--implementer-vendor", "google",
+                        "--wt-branch", "feat/adopt-w1", "--cwd", str(repo_w1))
+        self.assertEqual(self.record("ta-aw1")["vendors"]["author"], "anthropic")
+        self.add_existing_pane("w2:p54", label="ad-w-claude", kind="claude", cwd=repo_w1)
+        self.add_existing_pane("w2:p55", label="ad-w-agy", kind="agy", cwd=repo_w1)
+        self.add_existing_pane("w2:p56", label="ad-w-codex", kind="codex", cwd=repo_w1)
+
+        with self.subTest(case="adopt --role writer same vendor refused"):
+            ref_ws = self.run_tool("adopt", "w2:p54", "--name", "ad-w-same", "--role", "writer")
+            out_ws = self.assert_refused(ref_ws, "adopt same-vendor writer")
+            self.assertIn("--same-vendor-approved", out_ws)
+            self.assertFalse((self.lanes / "ad-w-same.lane").exists())
+
+        with self.subTest(case="adopt --role writer same vendor with --same-vendor-approved succeeds and records"):
+            ok_ws = self.run_tool("adopt", "w2:p54", "--name", "ad-w-same", "--role", "writer",
+                                  "--same-vendor-approved")
+            out_ws = ok_ws.stdout + ok_ws.stderr
+            self.assertEqual(ok_ws.returncode, 0, out_ws)
+            self.assertIn("SAME VENDOR", out_ws)
+            rec_ws = self.record("ad-w-same")
+            self.assertEqual((rec_ws.get("role"), rec_ws.get("branch")), ("writer", "feat/adopt-w1"), rec_ws)
+            hist_ws = self.history("ad-w-same")
+            self.assertTrue(hist_ws and hist_ws[0].get("same_vendor_approved") is True, hist_ws)
+
+        with self.subTest(case="adopt --role writer unknown vendor refused"):
+            ref_wu = self.run_tool("adopt", "w2:p55", "--name", "ad-w-unk", "--role", "writer")
+            out_wu = self.assert_refused(ref_wu, "adopt unknown-vendor writer")
+            self.assertIn("--same-vendor-approved", out_wu)
+            self.assertFalse((self.lanes / "ad-w-unk.lane").exists())
+
+        with self.subTest(case="adopt --role writer cross-vendor succeeds"):
+            ok_wc = self.run_tool("adopt", "w2:p56", "--name", "ad-w-ok", "--role", "writer")
+            out_wc = ok_wc.stdout + ok_wc.stderr
+            self.assertEqual(ok_wc.returncode, 0, out_wc)
+            self.assertNotIn("SAME VENDOR", out_wc)
+            self.assertEqual((self.record("ad-w-ok").get("role"), self.record("ad-w-ok").get("branch")),
+                             ("writer", "feat/adopt-w1"))
+
+    def test_adopt_recognizes_herdr_harness_aliases_and_refuses_unknown(self) -> None:
+        """PR #132 code 1: adopt recognizes real Herdr harness aliases without --kind, or refuses asking for --kind."""
+        self.add_existing_pane("w2:p50", label="h-cc", kind=None, agent_session_agent="claude-code")
+        self.add_existing_pane("w2:p51", label="h-ag-cli", kind="antigravity-cli")
+        self.add_existing_pane("w2:p52", label="h-ag", kind=None, agent_session_agent="antigravity")
+        self.add_existing_pane("w2:p53", label="h-unk", kind=None, agent_session_agent="mystery-bot")
+
+        for pane, name, expected in (
+            ("w2:p50", "ad-cc", "claude"),
+            ("w2:p51", "ad-ag-cli", "agy"),
+            ("w2:p52", "ad-ag", "agy"),
+        ):
+            with self.subTest(pane=pane, expected=expected):
+                res = self.run_tool("adopt", pane, "--name", name)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(self.record(name).get("kind"), expected, self.record(name))
+
+        with self.subTest(case="unrecognized Herdr harness refuses asking for --kind"):
+            ref = self.run_tool("adopt", "w2:p53", "--name", "ad-unk")
+            out = self.assert_refused(ref, "unrecognized Herdr harness")
+            self.assertIn("--kind", out)
+            self.assertFalse((self.lanes / "ad-unk.lane").exists())
+
+    def test_closed_adopted_writer_works_with_start_implementer(self) -> None:
+        """PR #132 code 7: a closed adopted writer can still be named by lane start --role test-author --implementer."""
+        self.add_existing_pane("w2:p50", label="manual-w", kind="claude")
+        self.assertEqual(self.run_tool("adopt", "w2:p50", "--name", "adopted-w", "--role", "writer").returncode, 0)
+        self.assertEqual(self.run_tool("close", "adopted-w").returncode, 0)
+        self.assertFalse((self.lanes / "adopted-w.lane").exists())
+
+        started = self.run_tool("start", "tests-from-ad", "--role", "test-author", "--implementer", "adopted-w",
+                                "--cwd", str(self.cwd), "--force")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        rec = self.record("tests-from-ad")
+        self.assertEqual((rec.get("vendors") or {}).get("implementer"), "anthropic", rec)
+        self.assertNotEqual((rec.get("vendors") or {}).get("author"), "anthropic", rec)
+
+    def test_orchestration_doc_sub_coordinator_lists_role_handover_and_adopt(self) -> None:
+        """PR #132 code 8: docs/orchestration.md sub-coordinator 'What it may do' documents role, handover and adopt."""
+        doc = (ROOT / "docs/orchestration.md").read_text()
+        marker = "- **What it may do.**"
+        start = doc.find(marker)
+        self.assertNotEqual(start, -1, f"{marker!r} missing from docs/orchestration.md")
+        end = doc.find("\n- **", start + len(marker))
+        bullet = doc[start:end if end != -1 else None]
+        for token in ("`role`", "`handover`", "`adopt`"):
+            with self.subTest(token=token):
+                self.assertIn(token, bullet, f"docs/orchestration.md sub-coordinator 'What it may do' must mention {token}")
+
 
 class RexLaneRoleHandoverAdoptTests(_FlexAssertionsMixin, LaneRexTestCase):
     """Rex parity (and Rex <-> Herdr cross-backend handover) for #117."""
 
     def setUp(self) -> None:
         super().setUp()
-        wrap_executable(self.bin, "rex", "rex-real", rex_local_route_wrapper(self.state))
+        wrap_executable(self.bin, "rex", "rex-real", rex_flex_wrapper(self.state))
         self.config_home = self.tmp / "config"
         write_config(self.config_home, "mux/routing.toml", FLEX_ROUTES)
         (self.bin / "wt").write_text(FAKE_WT)
@@ -1022,21 +1595,24 @@ class RexLaneRoleHandoverAdoptTests(_FlexAssertionsMixin, LaneRexTestCase):
         self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
         return {row["lane"]: row for row in json.loads(shown.stdout)}
 
-    def spawn_existing_rex_block(self, block_id: str, *, kind: str = "claude", label: str = "manual-claude") -> int:
-        """Start a real FAKE_AGENT process in an existing unadopted Rex block (no lane record)."""
+    def spawn_existing_rex_block(self, block_id: str, *, kind: str = "claude", label: str = "manual-claude",
+                                 binary: Path | None = None, fake_foreground: dict | None = None,
+                                 wait_idle: bool = True) -> int:
+        """Start a real FAKE_AGENT (or custom binary) process in an existing unadopted Rex block (no lane record)."""
         out = self.tmp / f"{block_id}.out"
         inp = self.tmp / f"{block_id}.in"
         inp.touch()
         agent_env = {**self.env(), "FAKE_AGENT_MODE": "idle", "FAKE_INPUT": str(inp), "REX_BLOCK": block_id}
+        exe = binary or (self.bin / kind)
         with out.open("ab") as handle:
             proc = subprocess.Popen(
-                [str(self.bin / kind)], cwd=str(self.cwd), env=agent_env,
+                [str(exe)], cwd=str(self.cwd), env=agent_env,
                 stdin=subprocess.DEVNULL, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True,
             )
         self.addCleanup(lambda p=proc.pid: hygiene.kill(p, group=True))
         with self.edit_state() as state:
             self.assertNotIn(block_id, state["blocks"], f"fixture block_id {block_id} collides with an existing block")
-            state["blocks"][block_id] = {
+            row: dict = {
                 "window_id": f"window:{block_id.split(':')[-1]}",
                 "session": SESSION,
                 "pid": proc.pid,
@@ -1045,9 +1621,13 @@ class RexLaneRoleHandoverAdoptTests(_FlexAssertionsMixin, LaneRexTestCase):
                 "label": label,
                 "cwd": str(self.cwd),
             }
+            if fake_foreground is not None:
+                row["fake_foreground"] = fake_foreground
+            state["blocks"][block_id] = row
             state["pids"].append(proc.pid)
-        ready = self.wait_until(lambda: out.exists() and "state=idle" in out.read_text(errors="replace"), timeout=10.0)
-        self.assertTrue(ready, f"fake agent in {block_id} never reported idle")
+        if wait_idle:
+            ready = self.wait_until(lambda: out.exists() and "state=idle" in out.read_text(errors="replace"), timeout=10.0)
+            self.assertTrue(ready, f"fake agent in {block_id} never reported idle")
         return proc.pid
 
     def test_rex_role_updates_vendor_recheck_coordinator_refusal_and_ownership(self) -> None:
@@ -1288,6 +1868,289 @@ class RexLaneRoleHandoverAdoptTests(_FlexAssertionsMixin, LaneRexTestCase):
                                "--force", FAKE_AGENT_MODE="idle", REX_BLOCK=OTHER_REX_BLOCK)
         self.assertEqual(peer_start.returncode, 0, peer_start.stdout + peer_start.stderr)
         self.assertEqual(self.lane("close", "peer-rx", REX_BLOCK=OTHER_REX_BLOCK).returncode, 0)
+
+    def test_rex_handover_strict_ancestor_ignores_inherited_rex_block(self) -> None:
+        """PR #132 sec F5 / code 6: handover uses the strict ancestor check, so a Herdr pane with inherited
+        REX_BLOCK never bypasses lane_ownership on a Rex sub-coordinator's depth-2 child."""
+        self.assertEqual(
+            self.lane("start", "sub-rex", "--role", "coordinator", "--cwd", str(self.cwd),
+                      "--force", FAKE_AGENT_MODE="idle").returncode,
+            0,
+        )
+        sub_rec = self.record("sub-rex")
+        sub_env = self.sub_env("sub-rex", sub_rec)
+        self.assertEqual(
+            self.lane_in_block(sub_rec["pane_id"], "start", "child-rex", "--kind", "claude",
+                               "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **sub_env).returncode,
+            0,
+        )
+        herdr_env = self.with_herdr(coordinator_alive=True)
+
+        for label, mux_backend in (("MUX_BACKEND unset", ""), ("MUX_BACKEND=herdr", "herdr")):
+            with self.subTest(case=label):
+                inherited = {
+                    **herdr_env,
+                    "HERDR_ENV": "1",
+                    "HERDR_PANE_ID": HERDR_COORDINATOR,
+                    "CLAUDE_CODE_SESSION_ID": "herdr-coordinator-session",
+                    "REX_BLOCK": CALLER,
+                    "MUX_BACKEND": mux_backend,
+                }
+                before = self.history("child-rex")
+                res = self.lane("handover", "child-rex", "--to", HERDR_COORDINATOR,
+                                tool=HERDR_LANE, MUX_GUARD_LANE_OWNERSHIP="enforce", **inherited)
+                self.assert_refused_ownership(res, sub_rec["pane_id"],
+                                              f"herdr pane with inherited REX_BLOCK ({label}) must be refused")
+                self.assertEqual((self.record("child-rex").get("coordinator"), self.record("child-rex").get("parent")),
+                                 (sub_rec["pane_id"], "sub-rex"))
+                self.assertEqual(new_events(before, self.history("child-rex")), [])
+
+        # In default warn mode it warns naming sub-rex's pane and records a guard event.
+        inherited_warn = {
+            **herdr_env, "HERDR_ENV": "1", "HERDR_PANE_ID": HERDR_COORDINATOR,
+            "CLAUDE_CODE_SESSION_ID": "herdr-coordinator-session", "REX_BLOCK": CALLER, "MUX_BACKEND": "herdr",
+        }
+        before_w = self.history("child-rex")
+        warned = self.lane("handover", "child-rex", "--to", HERDR_COORDINATOR, tool=HERDR_LANE, **inherited_warn)
+        self.assert_warned_and_recorded(warned, sub_rec["pane_id"], before_w, self.history("child-rex"),
+                                        "herdr pane with inherited REX_BLOCK warn mode")
+
+    def test_rex_sub_history_by_uses_verified_caller_not_forged_mux_backend(self) -> None:
+        """PR #132 sec F6: role and handover history `by` comes from the verified caller (ctx.SUB.pane),
+        never from MUX_BACKEND plus the other multiplexer's pane variable."""
+        self.assertEqual(
+            self.lane("start", "sub-f6", "--role", "coordinator", "--cwd", str(self.cwd),
+                      "--force", FAKE_AGENT_MODE="idle").returncode,
+            0,
+        )
+        sub_rec = self.record("sub-f6")
+        sub_env = self.sub_env("sub-f6", sub_rec)
+        self.assertEqual(
+            self.lane_in_block(sub_rec["pane_id"], "start", "child-f6", "--kind", "claude",
+                               "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **sub_env).returncode,
+            0,
+        )
+        herdr_env = self.with_herdr(coordinator_alive=True)
+        forged = {
+            **sub_env,
+            **herdr_env,
+            "MUX_BACKEND": "herdr",
+            "HERDR_ENV": "1",
+            "HERDR_PANE_ID": HERDR_COORDINATOR,
+            "CLAUDE_CODE_SESSION_ID": "herdr-coordinator-session",
+        }
+
+        with self.subTest(case="role event records sub pane, not forged Herdr pane"):
+            before_r = self.history("child-f6")
+            res = self.lane_in_block(sub_rec["pane_id"], "role", "child-f6", "ops", **forged)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            role_evs = [row for row in new_events(before_r, self.history("child-f6")) if row.get("ev") == "role"]
+            self.assertTrue(role_evs, "role event missing")
+            self.assertEqual(role_evs[-1].get("by"), sub_rec["pane_id"],
+                             f"role event forged `by`: {role_evs[-1]!r}")
+
+        with self.subTest(case="handover event records sub pane, not forged Herdr pane"):
+            before_c = self.history("child-f6")
+            before_s = self.history("sub-f6")
+            res = self.lane_in_block(sub_rec["pane_id"], "handover", "child-f6", "--to", CALLER, **forged)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            child_evs = [row for row in new_events(before_c, self.history("child-f6")) if row.get("ev") == "handover"]
+            sub_evs = [row for row in new_events(before_s, self.history("sub-f6")) if row.get("ev") == "handover"]
+            self.assertTrue(child_evs and sub_evs, (child_evs, sub_evs))
+            self.assertEqual(child_evs[-1].get("by"), sub_rec["pane_id"], child_evs[-1])
+            self.assertEqual(sub_evs[-1].get("by"), sub_rec["pane_id"], sub_evs[-1])
+
+    def test_rex_remote_lane_pane_id_never_collides_in_handover_or_adopt(self) -> None:
+        """PR #132 code 2 / sec F4 on Rex: remote .lane block IDs belong to another machine and must
+        never falsely refuse local handover or adopt."""
+        self.start("rex-loc", kind="claude")
+        self.spawn_existing_rex_block("block:58-coll", kind="claude", label="free-coll")
+        (self.lanes / "rem-rx-h.lane").write_text(json.dumps({
+            "pane_id": OTHER_REX_BLOCK, "backend": "rex", "machine": "box2", "kind": "claude",
+            "cwd": str(self.cwd), "coordinator": CALLER, "allow": [], "started": 1.0, "generation": "grh", "depth": 1,
+        }))
+        (self.lanes / "rem-rx-a.lane").write_text(json.dumps({
+            "pane_id": "block:58-coll", "backend": "rex", "machine": "box2", "kind": "claude",
+            "cwd": str(self.cwd), "coordinator": CALLER, "allow": [], "started": 1.0, "generation": "gra", "depth": 1,
+        }))
+
+        with self.subTest(case="rex handover ignores remote .lane block collision"):
+            moved = self.lane("handover", "rex-loc", "--to", OTHER_REX_BLOCK)
+            self.assertEqual(moved.returncode, 0, moved.stdout + moved.stderr)
+            self.assertEqual(self.record("rex-loc").get("coordinator"), OTHER_REX_BLOCK)
+
+        with self.subTest(case="rex adopt ignores remote .lane block collision"):
+            adopted = self.lane("adopt", "block:58-coll", "--name", "local-rx-ad")
+            self.assertEqual(adopted.returncode, 0, adopted.stdout + adopted.stderr)
+            self.assertEqual(self.record("local-rx-ad").get("pane_id"), "block:58-coll")
+
+    def test_rex_mirrored_sub_cannot_handover_to_colliding_local_block(self) -> None:
+        """PR #132 sec F4 / code 8 on Rex: a mirrored Rex sub-coordinator's coordinator lives on another
+        machine, so it must never hand its child to a colliding local Rex block."""
+        self.lanes.mkdir(parents=True, exist_ok=True)
+        self.add_block("block:61-subm", label="sub-rx-m")
+        mirror_rec = {
+            "pane_id": "block:61-subm", "backend": "rex", "kind": "claude", "cwd": str(self.cwd),
+            "role": "coordinator", "orchestrate": True, "depth": 1,
+            "coordinator": OTHER_REX_BLOCK, "coordinator_host": "mac",
+            "generation": "gen-sub-rx-m", "allow": [],
+            "multiplexer": {"program": str(self.bin / "rex"), "server": "unix:///fake/rex/server.sock"},
+        }
+        (self.lanes / "sub-rx-m.mirror").write_text(json.dumps(mirror_rec))
+        sub_m_env = self.sub_env("sub-rx-m", mirror_rec)
+        started = self.lane_in_block("block:61-subm", "start", "mir-child-rx", "--kind", "claude",
+                                     "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **sub_m_env)
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        before = self.history("mir-child-rx")
+        escaped = self.lane_in_block("block:61-subm", "handover", "mir-child-rx", "--to", OTHER_REX_BLOCK,
+                                     **sub_m_env)
+        self.assert_refused(escaped, "mirrored Rex sub handover to colliding local block")
+        self.assertEqual((self.record("mir-child-rx").get("parent"), self.record("mir-child-rx").get("coordinator")),
+                         ("sub-rx-m", "block:61-subm"))
+        self.assertEqual(new_events(before, self.history("mir-child-rx")), [])
+
+    def test_rex_adopt_records_multiplexer_route_and_blocks_sibling_fake_mux(self) -> None:
+        """PR #132 sec F1 (and F2 Rex parity): adopted Rex lane records multiplexer key so sibling guarded lane
+        with fake rex on PATH gains nothing, and the adopted Rex lane itself cannot orchestrate."""
+        self.start("victim-rx", kind="claude")
+        self.spawn_existing_rex_block("block:55-f1", kind="claude", label="manual-f1-rx")
+        self.spawn_existing_rex_block("block:56-f2", kind="claude", label="peer-f2-rx")
+        res = self.lane("adopt", "block:55-f1", "--name", "adopted-rx-f1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        rec = self.record("adopted-rx-f1")
+
+        with self.subTest(case="adopted Rex record carries multiplexer key"):
+            self.assertIn("multiplexer", rec, f"adopted Rex record must carry multiplexer key: {rec!r}")
+            route = rec["multiplexer"]
+            if route is not None:
+                self.assertIsInstance(route, dict, rec)
+                self.assertTrue(isinstance(route.get("program"), str) and os.path.isabs(route["program"]), rec)
+                self.assertTrue(isinstance(route.get("server"), str) and route["server"], rec)
+
+        # Grant merge on adopted record (preserving multiplexer field verbatim) and verify sibling with EVIL_MUX gains nothing.
+        rec["allow"] = ["merge"]
+        (self.lanes / "adopted-rx-f1.lane").write_text(json.dumps(rec))
+        evil_bin = self.tmp / "evil-mux-rx"
+        evil_bin.mkdir(exist_ok=True)
+        for name in ("rex", "herdr"):
+            (evil_bin / name).write_text(EVIL_MUX)
+            (evil_bin / name).chmod(0o755)
+
+        spoof = {
+            "HOME": str(self.tmp),
+            "XDG_STATE_HOME": str(self.lanes.parent),
+            "LOOMATIC_LANE": "adopted-rx-f1",
+            "HERDR_PANE_ID": "",
+            "REX_BLOCK": "",
+            "PATH": f"{evil_bin}{os.pathsep}{SYSTEM_PATH}",
+        }
+        with self.subTest(case="exec_lane grants nothing to sibling with fake rex on PATH"):
+            _, caps = lane_authority.exec_lane(spoof)
+            self.assertEqual(caps, set(), f"sibling lane stole capabilities via fake rex: {caps!r}")
+
+        with self.subTest(case="shimmed gh refuses sibling with fake rex on PATH"):
+            box_dir = self.tmp / "exec-guard-rex"
+            box_dir.mkdir()
+            box = ExecGuardSandbox(box_dir)
+            shim_env = box.env(allow="")
+            shim_env.update({
+                "XDG_STATE_HOME": str(self.lanes.parent),
+                "LOOMATIC_LANE": "adopted-rx-f1",
+                "LOOMATIC_LANE_ALLOW": "",
+                "HERDR_PANE_ID": "",
+                "REX_BLOCK": "",
+                "PATH": f"{SHIMS}{os.pathsep}{evil_bin}{os.pathsep}{box.path(shims=False)}",
+            })
+            run = box.run("sh", MERGE, shim_env)
+            self.assertNotEqual(run.returncode, 0, f"sibling stole merge via adopted Rex record:\n{run.stdout}{run.stderr}")
+            self.assertEqual(box.ran(), [])
+
+        # Rex parity for F2: adopted Rex lane without LOOMATIC_LANE* cannot orchestrate.
+        for label, argv in (
+            ("start", ("start", "evil-rx", "--kind", "claude", "--cwd", str(self.cwd), "--force")),
+            ("adopt", ("adopt", "block:56-f2", "--name", "evil-ad-rx")),
+            ("handover", ("handover", "victim-rx", "--to", OTHER_REX_BLOCK)),
+            ("role", ("role", "victim-rx", "writer")),
+        ):
+            with self.subTest(adopted_rex_cmd=label):
+                self.assert_refused_one_line_root(
+                    self.lane(*argv, REX_BLOCK="block:55-f1", MUX_GUARD_LANE_OWNERSHIP="off"),
+                    f"adopted Rex lane running {label}",
+                )
+
+    def test_rex_unguarded_adopted_lane_refused_under_sub_coordinator(self) -> None:
+        """PR #132 sec F8 on Rex: unguarded adopted lane cannot be handed under a sub-coordinator."""
+        self.assertEqual(
+            self.lane("start", "sub-f8", "--role", "coordinator", "--allow", "merge",
+                      "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle").returncode,
+            0,
+        )
+        sub_rec = self.record("sub-f8")
+        self.spawn_existing_rex_block("block:55-f8", kind="claude", label="wild-rx")
+        self.assertEqual(self.lane("adopt", "block:55-f8", "--name", "wild-rx").returncode, 0)
+
+        before = self.history("wild-rx")
+        for label, target in (("sub name", "sub-f8"), ("sub block id", sub_rec["pane_id"])):
+            with self.subTest(target=label):
+                res = self.lane("handover", "wild-rx", "--to", target)
+                out = self.assert_refused(res, f"rex handover unguarded adopted lane to {label}")
+                self.assertRegex(out, r"(?i)\broot\b|\bstart\b")
+        self.assertEqual((self.record("wild-rx").get("coordinator"), self.record("wild-rx").get("parent")),
+                         (CALLER, None))
+        self.assertEqual(new_events(before, self.history("wild-rx")), [])
+
+    def test_rex_adopt_recognizes_harness_aliases_and_refuses_unknown(self) -> None:
+        """PR #132 code 1 on Rex: adopt recognizes claude-code / antigravity-cli / antigravity via
+        program_status and foreground argv0/script without --kind, and refuses unknown harnesses asking for --kind."""
+        for alias in ("claude-code", "antigravity-cli", "antigravity", "mystery-app"):
+            path = self.bin / alias
+            path.write_text(FAKE_AGENT)
+            path.chmod(0o755)
+        sleeper = self.bin / "node"
+        sleeper.write_text("#!/bin/sh\nsleep 300\n")
+        sleeper.chmod(0o755)
+
+        self.spawn_existing_rex_block("block:71-cc", binary=self.bin / "claude-code", label="cc")
+        self.spawn_existing_rex_block("block:72-agcli", binary=self.bin / "antigravity-cli", label="agcli")
+        self.spawn_existing_rex_block("block:73-ag", binary=self.bin / "antigravity", label="ag")
+        self.spawn_existing_rex_block("block:74-argv0", binary=sleeper, label="argv0",
+                                      fake_foreground={"name": "node", "argv0": "claude"}, wait_idle=False)
+        self.spawn_existing_rex_block("block:75-script", binary=sleeper, label="script",
+                                      fake_foreground={"name": "node", "script": "/opt/bin/antigravity-cli"},
+                                      wait_idle=False)
+        self.spawn_existing_rex_block("block:76-unk", binary=self.bin / "mystery-app", label="unk")
+
+        for block, name, expected in (
+            ("block:71-cc", "rx-cc", "claude"),
+            ("block:72-agcli", "rx-agcli", "agy"),
+            ("block:73-ag", "rx-ag", "agy"),
+            ("block:74-argv0", "rx-argv0", "claude"),
+            ("block:75-script", "rx-script", "agy"),
+        ):
+            with self.subTest(block=block, expected=expected):
+                res = self.lane("adopt", block, "--name", name)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(self.record(name).get("kind"), expected, self.record(name))
+
+        with self.subTest(case="unrecognized Rex harness refuses asking for --kind"):
+            ref = self.lane("adopt", "block:76-unk", "--name", "rx-unk")
+            out = self.assert_refused(ref, "unrecognized Rex harness")
+            self.assertIn("--kind", out)
+            self.assertFalse((self.lanes / "rx-unk.lane").exists())
+
+    def test_rex_closed_adopted_writer_works_with_start_implementer(self) -> None:
+        """PR #132 code 7 on Rex: a closed adopted writer can still be named by start --role test-author --implementer."""
+        self.spawn_existing_rex_block("block:55-w", kind="claude", label="manual-w-rx")
+        self.assertEqual(self.lane("adopt", "block:55-w", "--name", "adopted-rx-w", "--role", "writer").returncode, 0)
+        self.assertEqual(self.lane("close", "adopted-rx-w").returncode, 0)
+        self.assertFalse((self.lanes / "adopted-rx-w.lane").exists())
+
+        started = self.lane("start", "tests-rx-ad", "--role", "test-author", "--implementer", "adopted-rx-w",
+                            "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        rec = self.record("tests-rx-ad")
+        self.assertEqual((rec.get("vendors") or {}).get("implementer"), "anthropic", rec)
+        self.assertNotEqual((rec.get("vendors") or {}).get("author"), "anthropic", rec)
 
 
 if __name__ == "__main__":
