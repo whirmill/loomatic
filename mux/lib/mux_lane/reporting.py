@@ -12,7 +12,7 @@ from pathlib import Path
 from . import ctx, lane_jobs, ledger
 from .acks import age, owed_line
 from .backend import LocalPanes, current_name, pane_backend
-from .api import caller_lane, heavy_report, lane_look, lane_screen, live_panes, mux_label, server_status_command
+from .api import caller_lane, coordinator_grant, heavy_report, lane_look, lane_screen, live_panes, mux_label, server_status_command
 from .checkpoints import checkpoint_news
 from .config import SCREEN_TAIL
 from .engine import SETTLED_STATES, Look, Verdict, judge, reported_of
@@ -21,6 +21,7 @@ from .jobs import Job, ProcessListing, own_job
 from .processes import running_wait
 from .remote import remote
 from .results import fallback_text, lane_result
+from .scope import is_child
 from .state import digest, lane_records, last_line, sent_marker, set_machine, state_path
 from .texts import engine
 
@@ -40,10 +41,14 @@ def status(args: argparse.Namespace) -> int:
     if ctx.LAUNCHER_BACKEND:
         here.live(ctx.LAUNCHER_BACKEND)
     mine = caller_lane(here)
+    # A coordinator lane (its record grants it) lists itself and its own lanes; any other lane only itself.
+    sub = coordinator_grant(mine, here)[0] if mine else None
     records = [(name, record, False) for name, record in lane_records()]
     if mine:
+        children = [row for row in records if sub is not None and is_child(sub.name, sub.pane, row[1])]
         records = [row for row in records if row[0] == mine and not row[1].get("machine")] or [
             (name, record, True) for name, record in lane_records(".mirror") if name == mine]
+        records += children
     # (machine label, "" here; multiplexer) -> live panes, None if unreachable
     panes: dict[tuple[str, str], set[str] | None] = {}
     heavy: dict[str, dict | None] = {}
@@ -61,6 +66,11 @@ def status(args: argparse.Namespace) -> int:
             if not ours and not ((orphaned or not coordinator) and workspace == own["workspace_id"]):
                 continue
         shown.append((name, record, mirror, coordinator, orphaned))
+    if not (args.all or mine or not own):  # the tree: the lanes of the caller's coordinator lanes too
+        shown += [(name, record, False, record.get("coordinator"), here.alive(record.get("coordinator")) is False)
+                  for name, record in lane_records() if name not in {row[0] for row in shown}
+                  and any(is_child(row[0], row[1].get("pane_id"), record) for row in shown if not row[1].get("machine"))]
+    shown = tree_order(shown)
     # One `status-batch` per lane machine: its heavy report and every shown lane's result, checkpoints
     # and job in one SSH call; None (a peer without the op) falls back to the per-lane calls.
     batches: dict[str, dict | None] = {}
@@ -136,7 +146,7 @@ def status(args: argparse.Namespace) -> int:
             marks.append("RESULT UNACKED")
             warnings.append(f"{owed_line(name, unacked)} (or {ctx.TOOL} ack {name}): until then {ctx.TOOL} watch "
                             "and wait on it refuse to arm")
-        if mine:
+        if mine and sub is None:
             warnings = []  # a lane never re-arms: the marks are enough for it
         busy = [slot for slot in (heavy[label] or {}).get("slots") or [] if slot.get("busy")]
         # Its mux-jobs, on its machine: read here, or in that machine's status-batch row.
@@ -149,6 +159,9 @@ def status(args: argparse.Namespace) -> int:
         rows.append({"lane": name, "machine": label or None, "pane_id": pane, "kind": record.get("kind"),
                      "branch": record.get("branch"),  # recorded by a --wt-branch start: no multiplexer call
                      "role": record.get("role"), "fallback": record.get("fallback"),  # the route start took
+                     # its place in the tree: 1 a root's lane, 2 a coordinator lane's (`parent`); none recorded: 1
+                     "depth": depth if type(depth := record.get("depth")) is int else 1,
+                     "parent": record.get("parent"),
                      "state": state, "coordinator": coordinator, "orphaned": orphaned,
                      "allow": record.get("allow") or [], "allow_changed": record.get("allow_changed"),
                      "own_job": str(job) if job else None,
@@ -185,6 +198,8 @@ def status(args: argparse.Namespace) -> int:
               + (f", own job {row['own_job']}" if row["own_job"] else "")
               + f"  wait {'armed' if row['wait_armed'] else 'none'}"
               + "".join(f"  [{mark}]" for mark in row["marks"]))
+        if row["parent"]:
+            print(f"  parent: {row['parent']} (depth {row['depth']})")
         if row["branch"]:
             print(f"  branch: {row['branch']}")
         if isinstance(row["fallback"], dict):
@@ -220,6 +235,22 @@ def status(args: argparse.Namespace) -> int:
     if flagged:
         print(f"warning: {len(flagged)} lane(s) need you: {', '.join(flagged)} (see each warning above)")
     return 0
+
+
+def tree_order(shown: list[tuple]) -> list[tuple]:
+    """Rows in order, each coordinator lane's own lanes right after it (scope.is_child)."""
+    placed: set[str] = set()
+    ordered: list[tuple] = []
+    for row in shown:
+        if row[0] in placed or any(is_child(other[0], other[1].get("pane_id"), row[1]) for other in shown):
+            continue
+        ordered.append(row)
+        placed.add(row[0])
+        for child in shown:
+            if child[0] not in placed and is_child(row[0], row[1].get("pane_id"), child[1]):
+                ordered.append(child)
+                placed.add(child[0])
+    return ordered + [row for row in shown if row[0] not in placed]
 
 
 def delivery(marker: dict, fresh: bool, result_file: str | None, situation: Verdict | None) -> tuple[bool, list[str]]:

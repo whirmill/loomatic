@@ -290,7 +290,8 @@ def quota_main(args: argparse.Namespace) -> int:
                 print(f"  error: {row['error']}")
         return 0
     from .api import refuse_in_lane
-    refuse_in_lane(f"quota {action}")
+    # A marker is a fact about a shared account: a coordinator lane may set one; clearing them is a root's.
+    refuse_in_lane(f"quota {action}", coordinator_ok=action == "mark")
     if action == "mark":
         if not args.target:
             raise LaneError("quota mark needs a role or a route key")

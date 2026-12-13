@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from typing import cast
 
 import herdr_shared
@@ -18,12 +19,13 @@ import mux_heavy
 import mux_shared
 
 from . import ctx
-from .backend import LocalPanes, chosen_name, current, current_name, record_backend
+from .backend import LocalPanes, chosen_name, current, current_name, pane_backend, record_backend
 from .backend_herdr import (  # noqa: F401  (Herdr's transport, re-exported for its callers)
     call_bound, herdr, herdr_argv, herdr_json, herdr_session, mirror_route, pane_run, pinned_herdr,
 )
+from .config import MAX_DEPTH, ORCHESTRATING_DEPTH
 from .errors import LaneError
-from .state import lane_records
+from .state import lane_records, state_path
 
 UNNAMED_LANE = "(unnamed)"  # a lane whose name is gone (lane_authority.UNNAMED_LANE)
 
@@ -170,8 +172,73 @@ def caller_lane(here: LocalPanes | None = None) -> str | None:
     return None
 
 
-def refuse_in_lane(command: str, *, env_only: bool = False, here: LocalPanes | None = None) -> None:
-    """A lane never orchestrates: start, send, wait, close and ack are its coordinator's. `env_only`: judge by
+@dataclass(frozen=True)
+class Sub:
+    """A coordinator lane (a sub-coordinator) the caller runs in, as its own record grants it: its name, its pane
+    (its lanes' `coordinator`), its capabilities (a ceiling for its lanes') and whether that record is a mirror
+    (a sub started from another machine)."""
+    name: str
+    pane: str
+    allow: tuple[str, ...]
+    mirror: bool
+
+
+def grant_record(lane: str) -> tuple[dict | None, bool, str | None]:
+    """The record that may grant lane `lane` orchestration on this machine: its start record when it runs here,
+    else its mirror (a lane started from another machine). (record, is mirror, None) or (None, False, why not)."""
+    try:
+        start = json.loads(state_path(lane, ".lane").read_text())
+    except FileNotFoundError:
+        start = None
+    except (OSError, ValueError):
+        return None, False, "its start record is unreadable"
+    if start is not None and not isinstance(start, dict):
+        return None, False, "its start record is unreadable"
+    if start is not None and not start.get("machine"):
+        return start, False, None
+    try:
+        mirror = json.loads(state_path(lane, ".mirror").read_text())
+    except FileNotFoundError:
+        return None, False, "it has no record here"
+    except (OSError, ValueError):
+        return None, False, "its mirror record is unreadable"
+    return (mirror, True, None) if isinstance(mirror, dict) else (None, False, "its mirror record is unreadable")
+
+
+def coordinator_grant(lane: str, here: LocalPanes | None = None) -> tuple[Sub | None, str]:
+    """Whether lane `lane` (the caller's) may orchestrate: (Sub, "") only when its own record here names
+    role coordinator, orchestrate true and depth 1, its pane is the caller's own and its generation the caller's
+    LOOMATIC_LANE_GENERATION; else (None, the first condition that failed). Fail closed: records, never the
+    environment, grant it (the generation only binds the caller to that record)."""
+    if lane == UNNAMED_LANE:
+        return None, "its name is gone"
+    record, mirror, error = grant_record(lane)
+    if record is None:
+        return None, str(error)
+    depth = record.get("depth")
+    if record.get("role") != "coordinator" or record.get("orchestrate") is not True:
+        if type(depth) is int and depth >= MAX_DEPTH:
+            return None, f"it is a lane of coordinator lane {record.get('parent') or '?'} (depth {depth}, max {MAX_DEPTH})"
+        return None, "it is not a coordinator lane"
+    if type(depth) is not int or depth != ORCHESTRATING_DEPTH:
+        return None, f"its record has depth {depth!r}, not {ORCHESTRATING_DEPTH}"
+    generation = mux_shared.lane_var("_GENERATION")
+    if not generation or record.get("generation") != generation:
+        return None, "its LOOMATIC_LANE_GENERATION does not match its record"
+    pane = record.get("pane_id")
+    own = (here or LocalPanes()).own(pane_backend(pane))
+    if not isinstance(pane, str) or not pane or not own or own.get("pane_id") != pane:
+        return None, "the caller's pane is not the one its record names"
+    allow = record.get("allow")
+    caps = tuple(cap for cap in allow if isinstance(cap, str)) if isinstance(allow, list) else ()
+    return Sub(lane, pane, caps, mirror), ""
+
+
+def refuse_in_lane(command: str, *, env_only: bool = False, here: LocalPanes | None = None,
+                   coordinator_ok: bool = False) -> Sub | None:
+    """Only a root coordinator orchestrates: start, send, wait, close and ack are a lane's coordinator's.
+    `coordinator_ok`: a coordinator lane (lane start --role coordinator, from a root) may run this command too,
+    when coordinator_grant says so; it is returned (also as ctx.SUB) and None for a root. `env_only`: judge by
     the lane variables alone (LOOMATIC_LANE, its _SHIMS, a lane started before the rename; no multiplexer call).
     `here`: the caller's panes, shared with a later check of the same command (ownership.judge)."""
     if env_only:
@@ -179,11 +246,19 @@ def refuse_in_lane(command: str, *, env_only: bool = False, here: LocalPanes | N
                                          else None)
     else:
         lane = caller_lane(here)
-    if lane:
-        raise LaneError(f"refused inside lane {lane}: a lane never starts, prompts, waits on, acknowledges or "
-                        f"closes lanes (delegation never nests). Put what you need in your result file (RESULT: BLOCKED "
-                        f"<question>) or record it with {ctx.TOOL} checkpoint; whoami, status and checkpoint "
-                        f"stay available.")
+    if not lane:
+        return None
+    why = "this command is a root coordinator's only"
+    if coordinator_ok and not env_only:
+        sub, why = coordinator_grant(lane, here)
+        if sub is not None:
+            ctx.SUB = sub
+            return sub
+    raise LaneError(f"refused inside lane {lane} ({why}): only a root coordinator, or a coordinator lane a root "
+                    f"started ({ctx.TOOL} start --role coordinator), starts, prompts, waits on, acknowledges or "
+                    "closes lanes; ask a root for it. Put what you need in your result file (RESULT: BLOCKED "
+                    f"<question>) or record it with {ctx.TOOL} checkpoint; whoami, status and checkpoint stay "
+                    "available.")
 
 
 def lane_screen(name: str) -> list[str] | None:

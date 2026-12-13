@@ -149,6 +149,9 @@ def take_over(command: str, lane: str, record: dict, own: dict) -> None:
         if not same_identity(data, record) or data.get("coordinator") != old:
             return False
         data["coordinator"] = new
+        if data.get("parent"):  # a coordinator lane's lane, now a root's own: depth 1 (still never orchestrates)
+            data.pop("parent")
+            data["depth"] = 1
         if own.get("workspace_id"):
             data["coordinator_workspace"] = own["workspace_id"]
         else:

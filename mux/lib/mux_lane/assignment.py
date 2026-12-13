@@ -21,7 +21,7 @@ from .remote import remote
 from .state import (
     lane_dir, log, put_local, set_machine, set_record_allow, state_path, update_record, use_lane_machine,
 )
-from .texts import STANDING_RULES, engine, tool_words
+from .texts import COORDINATOR_RULE, STANDING_RULES, engine, tool_words
 
 
 def read_lane(lane: str, lines: int | None) -> int:
@@ -110,7 +110,8 @@ def brief(args: argparse.Namespace) -> int:
               ("Checks to run", "; ".join(args.check or []) or None),
               ("Shared or rate-limited services", "; ".join(args.service or []) or None)]
     text = (f"# Assignment: lane {args.lane}\n\n" + "".join(f"- {name}: {value}\n" for name, value in fields if value)
-            + f"\n{task}\n\n## Standing rules\n\n" + tool_words(STANDING_RULES).format(result=result) + "\n")
+            + f"\n{task}\n\n## Standing rules\n\n" + tool_words(STANDING_RULES).format(result=result) + "\n"
+            + (tool_words(COORDINATOR_RULE) + "\n" if record.get("orchestrate") is True else ""))
     path, _ = put_data(args.lane, f"brief-{time.strftime('%Y%m%d-%H%M%S')}.md", text.encode())
     # One locked read-modify-write: an `allow` since the record was read above is kept, and one now waits.
     record = update_record(state_path(args.lane, ".lane"), lambda data: data.update(brief=path, brief_result=str(result)))
@@ -163,6 +164,9 @@ def allow(lane: str, changes: list[str], *, take_over: bool = False, here: Local
             raise LaneError(f"allow takes +CAP or -CAP, not {change!r} (known: {', '.join(CAPABILITIES)})")
         caps = caps | {cap} if sign == "+" else caps - {cap}
     new = sorted(caps, key=CAPABILITIES.index)
+    if ctx.SUB is not None:  # a coordinator lane adds only capabilities of its own
+        from .scope import check_sub_allow
+        check_sub_allow(ctx.SUB, lane, [cap for cap in new if cap not in old])
     drive = judge("allow", lane, take_over_lane=take_over, here=here)
     set_machine(record)
     if ctx.MACHINE:  # the guard there reads the mirror record: change it first, or nothing
