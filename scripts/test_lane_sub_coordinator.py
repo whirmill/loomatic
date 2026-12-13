@@ -23,12 +23,14 @@ Pins:
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -37,11 +39,15 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
+from fake_mux_fixtures import (  # noqa: E402
+    FAKE_AGENT, FAKE_HERDR_SERVER, FAKE_REX, FAKE_SHELL, write_fakes,
+)
+from gate_python import system_path  # noqa: E402
 from test_lane_core import TOOL, LifecycleTestCase, no_auto_prune  # noqa: E402
 from test_lane_machines import (  # noqa: E402
     FAKE_CLAUDE, FAKE_HERDR, FAKE_SSH as MACHINE_FAKE_SSH, FAKE_ZSH as MACHINE_FAKE_ZSH,
 )
-from test_lane_rex import CALLER, HERDR_LANE, LaneRexTestCase  # noqa: E402
+from test_lane_rex import CALLER, HERDR_LANE, ROOT, SESSION, LaneRexTestCase  # noqa: E402
 from test_lane_rex_remote import FAKE_SSH as REX_FAKE_SSH, FAKE_ZSH as REX_FAKE_ZSH  # noqa: E402
 
 NO_AUTO_PRUNE = no_auto_prune()
@@ -93,6 +99,177 @@ def write_config(config_root: Path, relative: str, text: str) -> Path:
     return path
 
 
+HERDR_PANE_PID_WRAPPER = r'''#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+real = str(Path(__file__).with_name("herdr-real"))
+args = sys.argv[1:]
+rest = args
+while len(rest) >= 2 and rest[0] in ("--session", "--machine"):
+    rest = rest[2:]
+if rest[:2] == ["pane", "process-info"]:
+    pane = rest[rest.index("--pane") + 1] if "--pane" in rest and rest.index("--pane") + 1 < len(rest) else None
+    pids_path = os.environ.get("FAKE_PANE_PIDS")
+    if pane and pids_path and Path(pids_path).exists():
+        try:
+            pids = json.loads(Path(pids_path).read_text())
+        except (OSError, ValueError):
+            pids = {}
+        if pane in pids:
+            pid = pids[pane]
+            if isinstance(pid, int):
+                print(json.dumps({"result": {"process_info": {"shell_pid": pid}}}))
+                sys.exit(0)
+            print(json.dumps({"error": {"code": "pane_not_found"}}), file=sys.stderr)
+            sys.exit(1)
+os.execv(real, [real, *args])
+'''
+
+REX_LOCAL_ROUTE_WRAPPER = r'''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+
+real = str(Path(__file__).with_name("rex-real"))
+args = list(sys.argv[1:])
+# FAKE_REX reports endpoint "unix:///fake/rex/server.sock" from `whoami --json`, which guard_route()
+# records in `multiplexer.server`. pane_argv() passes `-S unix:///fake/rex/server.sock` on local process-tree
+# lookups, while FAKE_REX only accepts `-S box2`; strip only that exact local endpoint.
+cleaned = []
+i = 0
+while i < len(args):
+    if args[i] == "-S" and i + 1 < len(args) and args[i + 1] == "unix:///fake/rex/server.sock":
+        i += 2
+        continue
+    cleaned.append(args[i])
+    i += 1
+os.execv(real, [real, *cleaned])
+'''
+
+SSH_STRIP_LANE_ENV_WRAPPER = r'''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+
+real = str(Path(__file__).with_name("ssh-real"))
+env = dict(os.environ)
+# Match real sshd: never forward local lane or multiplexer pane/session variables to the remote peer.
+for key in list(env):
+    if (key.startswith(("LOOMATIC_LANE", "DOTFILES_LANE"))
+            or key in ("REX_BLOCK", "HERDR_PANE_ID", "HERDR_ENV",
+                       "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID")):
+        env.pop(key, None)
+os.execve(real, [real, *sys.argv[1:]], env)
+'''
+
+# Runs `lane *argv` as a real child of a helper process whose PID is temporarily registered as the pane's
+# root process (Herdr FAKE_PANE_PIDS JSON or Rex state block["pid"]), then restores the prior PID in finally.
+IN_HERDR_PANE_RUNNER = r'''
+import fcntl, json, os, subprocess, sys
+from pathlib import Path
+
+pids_path = Path(sys.argv[1])
+pane_id = sys.argv[2]
+cmd = sys.argv[3:]
+lock_path = pids_path.with_suffix(".lock")
+me = os.getpid()
+
+def swap(new_pid, expect=None):
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = json.loads(pids_path.read_text()) if pids_path.exists() else {}
+        old = data.get(pane_id)
+        if expect is not None and old != expect:
+            return old
+        if new_pid is None:
+            data.pop(pane_id, None)
+        else:
+            data[pane_id] = new_pid
+        tmp = pids_path.with_name(f"{pids_path.name}.{me}.tmp")
+        tmp.write_text(json.dumps(data))
+        os.replace(tmp, pids_path)
+        return old
+
+prior = swap(me)
+try:
+    done = subprocess.run(cmd)
+    sys.exit(done.returncode)
+finally:
+    swap(prior, expect=me)
+'''
+
+IN_REX_BLOCK_RUNNER = r'''
+import fcntl, json, os, subprocess, sys
+from pathlib import Path
+
+state_path = Path(sys.argv[1])
+block_id = sys.argv[2]
+cmd = sys.argv[3:]
+lock_path = state_path.with_suffix(".lock")
+me = os.getpid()
+
+def swap(new_pid, expect=None):
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(state_path.read_text())
+        row = state.get("blocks", {}).get(block_id)
+        if row is None:
+            return None
+        old = row.get("pid")
+        if expect is not None and old != expect:
+            return old
+        if new_pid is None:
+            row.pop("pid", None)
+        else:
+            row["pid"] = new_pid
+        tmp = state_path.with_name(f"{state_path.name}.{me}.tmp")
+        tmp.write_text(json.dumps(state))
+        os.replace(tmp, state_path)
+        return old
+
+prior = swap(me)
+try:
+    done = subprocess.run(cmd)
+    sys.exit(done.returncode)
+finally:
+    swap(prior, expect=me)
+'''
+
+
+def wrap_executable(bin_dir: Path, name: str, real_name: str, wrapper_body: str) -> None:
+    target = bin_dir / name
+    real = bin_dir / real_name
+    target.rename(real)
+    target.write_text(wrapper_body)
+    target.chmod(0o755)
+
+
+def set_pane_pid(pids_path: Path, pane_id: str, pid: int | None) -> None:
+    data = json.loads(pids_path.read_text()) if pids_path.exists() else {}
+    if pid is None:
+        data[pane_id] = None
+    else:
+        data[pane_id] = pid
+    tmp = pids_path.with_name(f"{pids_path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, pids_path)
+
+
+def run_in_herdr_pane(pids_path: Path, pane_id: str, tool: Path, args: tuple[str, ...], env: dict[str, str],
+                      *, timeout: float = 60, stdin_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-c", IN_HERDR_PANE_RUNNER, str(pids_path), pane_id, sys.executable, str(tool), *args],
+        env=env, input=stdin_text, capture_output=True, text=True, timeout=timeout, start_new_session=True,
+    )
+
+
+def run_in_rex_block(state_path: Path, block_id: str, tool: Path, args: tuple[str, ...], env: dict[str, str],
+                     *, timeout: float = 90, stdin_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-c", IN_REX_BLOCK_RUNNER, str(state_path), block_id, sys.executable, str(tool), *args],
+        env=env, input=stdin_text, capture_output=True, text=True, timeout=timeout, start_new_session=True,
+    )
+
+
 class _SubCoordAssertionsMixin:
     """Shared assertions across Herdr, Rex and remote suites."""
 
@@ -121,6 +298,10 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
     def setUp(self) -> None:
         super().setUp()
         clean_lane_env(self.env)
+        wrap_executable(self.bin_dir, "herdr", "herdr-real", HERDR_PANE_PID_WRAPPER)
+        self.pane_pids = self.base / "pane-pids.json"
+        self.pane_pids.write_text("{}")
+        self.env["FAKE_PANE_PIDS"] = str(self.pane_pids)
         self.config_home = self.base / "config"
         self.env["XDG_CONFIG_HOME"] = str(self.config_home)
         self.env.pop("MUX_GUARD_LANE_OWNERSHIP", None)
@@ -136,6 +317,61 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
         self.task.write_text("## Objective\nDo work.\n\n## Acceptance\nTests pass.\n")
         self.payload = self.base / "note.txt"
         self.payload.write_text("payload\n")
+
+    def spawn_dummy_pid(self) -> int:
+        proc = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def stop() -> None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+
+        self.addCleanup(stop)
+        return proc.pid
+
+    def run_in_pane(self, pane_id: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return run_in_herdr_pane(self.pane_pids, pane_id, TOOL, args, {**self.env, **env})
+
+    def setup_fake_rex_beside_herdr(self) -> tuple[Path, Path, dict[str, str]]:
+        """A fake Rex server beside Herdr for cross-multiplexer sub-coordinator tests."""
+        rex_bin = self.base / "rex-bin"
+        rex_dir = self.base / "rex-work"
+        rex_dir.mkdir(exist_ok=True)
+        write_fakes(rex_bin, {"rex": FAKE_REX, "claude": FAKE_AGENT, "ksh": FAKE_SHELL})
+        wrap_executable(rex_bin, "rex", "rex-real", REX_LOCAL_ROUTE_WRAPPER)
+        rex_state = self.base / "rex-state.json"
+        rex_log = self.base / "rex-calls.jsonl"
+        rex_log.touch()
+        rex_state.write_text(json.dumps({
+            "session": SESSION, "serial": 0, "windows": [], "pids": [], "dir": str(rex_dir), "log": str(rex_log),
+            "blocks": {CALLER: {"window_id": "window:00", "session": SESSION, "label": "coordinator"}},
+        }))
+
+        def cleanup_rex() -> None:
+            if rex_state.exists():
+                pids = list(json.loads(rex_state.read_text()).get("pids", []))
+                harnesses = rex_dir / "harness.pids"
+                if harnesses.exists():
+                    pids += [int(line) for line in harnesses.read_text().split()]
+                for pid in pids:
+                    hygiene.kill(pid, group=True)
+            hygiene.kill_registered(hygiene.registry(), rex_dir)
+
+        self.addCleanup(cleanup_rex)
+        rex_env = {
+            "PATH": system_path(rex_bin, self.bin_dir),
+            "LANE_REX": str(rex_bin / "rex"),
+            "FAKE_REX_STATE": str(rex_state),
+            "SHELL": str(rex_bin / "ksh"),
+            "FAKE_AGENT_MODE": "idle",
+            "LANE_REX_QUIET_READY_S": "0.5",
+            "LANE_REX_PASTE_SETTLE_S": "0.05",
+            **hygiene.env(),
+        }
+        return rex_bin, rex_state, rex_env
 
     def lane_env(self, name: str, record: dict, **extra: str) -> dict[str, str]:
         """Environment simulating a command run from inside lane `name`'s own Herdr pane."""
@@ -154,6 +390,7 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
         res = self.run_tool("start", name, "--role", "coordinator", "--cwd", str(self.cwd), "--force", *extra, **env)
         self.assertEqual(res.returncode, 0, f"start sub {name} failed:\n{res.stdout}{res.stderr}")
         rec = self.record(name)
+        set_pane_pid(self.pane_pids, rec["pane_id"], os.getpid())
         return rec, self.lane_env(name, rec)
 
     def start_child(self, sub_env: dict[str, str], name: str, *extra: str, **env: str) -> tuple[dict, dict[str, str]]:
@@ -594,19 +831,332 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
         self.assert_refused_clean(non_anc, "non-ancestor root plain close of child")
         self.assertTrue((self.lanes / "child-nonanc.lane").exists())
 
+    def test_env_only_impersonation_refused_without_process_tree_binding(self) -> None:
+        """F1: a non-coordinator lane setting HERDR_PANE_ID, LOOMATIC_LANE and LOOMATIC_LANE_GENERATION to a
+        live sub's values is refused every coordinator command unless its process tree descends from the sub's
+        pane root; PATH/HERDR_SOCKET_PATH spoofing cannot bypass record['multiplexer']; the real sub passes."""
+        sub_rec, sub_env = self.start_sub("sub-a", "--allow", "merge")
+        plain = self.run_tool("start", "plain-1", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
+        plain_rec = self.record("plain-1")
+        child_rec, _ = self.start_child(sub_env, "child-1")
+
+        # Bind sub-a's pane root to a live non-ancestor process while the caller runs inside plain-1's tree.
+        sub_dummy_pid = self.spawn_dummy_pid()
+        set_pane_pid(self.pane_pids, sub_rec["pane_id"], sub_dummy_pid)
+        set_pane_pid(self.pane_pids, plain_rec["pane_id"], os.getpid())
+
+        # Copy sub-a's pane_id and generation from its readable record into plain-1's environment.
+        spoof_env = {
+            "CLAUDE_CODE_SESSION_ID": "",
+            "HERDR_PANE_ID": sub_rec["pane_id"],
+            "LOOMATIC_LANE": "sub-a",
+            "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
+            "LOOMATIC_LANE_ALLOW": "merge",
+        }
+        self.calls.unlink(missing_ok=True)
+        commands = (
+            ("start", ("start", "evil-1", "--kind", "claude", "--cwd", str(self.cwd), "--force")),
+            ("send", ("send", "child-1", "hi", "--no-wait")),
+            ("allow", ("allow", "child-1", "+merge")),
+            ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only")),
+            ("put", ("put", "child-1", str(self.payload), "--name", "stolen.txt")),
+            ("watch", ("watch", "child-1", "--foreground", "--timeout-min", "0.01")),
+            ("wait", ("wait", "child-1", "--foreground", "--timeout-min", "0.01")),
+            ("ack", ("ack", "child-1")),
+            ("close", ("close", "child-1")),
+        )
+        for label, argv in commands:
+            with self.subTest(impersonated=label):
+                res = self.run_tool(*argv, **spoof_env)
+                self.assert_refused_one_line_root(res, f"herdr env-only impersonation {label}")
+
+        self.assertFalse((self.lanes / "evil-1.lane").exists())
+        self.assertTrue((self.lanes / "child-1.lane").exists())
+        self.assertEqual(self.record("child-1")["allow"], [])
+        self.assertEqual(self.calls_of("tab create"), [])
+        self.assertEqual(self.calls_of("agent prompt"), [])
+        self.assertEqual(self.calls_of("pane close"), [])
+
+        # Rogue herdr on PATH + spoofed HERDR_SOCKET_PATH claiming caller's PID cannot bypass record['multiplexer'].
+        rogue_bin = self.base / "rogue-herdr-bin"
+        rogue_bin.mkdir()
+        (rogue_bin / "herdr").write_text(
+            f'#!/bin/sh\necho \'{{"result":{{"process_info":{{"shell_pid":{os.getpid()}}}}}}}\'\n'
+        )
+        (rogue_bin / "herdr").chmod(0o755)
+        rogue_res = self.run_tool(
+            "start", "evil-rogue", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+            **{**spoof_env, "PATH": os.pathsep.join([str(rogue_bin), self.env["PATH"]]),
+               "HERDR_SOCKET_PATH": str(self.base / "rogue.sock")},
+        )
+        self.assert_refused_one_line_root(rogue_res, "herdr PATH/socket spoof")
+        self.assertFalse((self.lanes / "evil-rogue.lane").exists())
+
+        # Failing pane process-info fails closed.
+        set_pane_pid(self.pane_pids, sub_rec["pane_id"], None)
+        no_root = self.run_tool("start", "evil-noroot", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                                **spoof_env)
+        self.assert_refused_one_line_root(no_root, "herdr missing pane_root")
+        set_pane_pid(self.pane_pids, sub_rec["pane_id"], sub_dummy_pid)
+
+        # The real sub (running inside a process tree whose ancestor IS sub-a's pane root) still passes.
+        res_file = self.cwd / "f1-child1-result.md"
+        res_file.write_text("RESULT: done\n")
+        for label, argv in (
+            ("start", ("start", "child-real", "--kind", "claude", "--cwd", str(self.cwd), "--force")),
+            ("put", ("put", "child-1", str(self.payload), "--name", "real.txt")),
+            ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only")),
+            ("allow", ("allow", "child-1", "+merge")),
+            ("send", ("send", "child-1", "hi", "--no-wait", "--until-file", str(res_file))),
+            ("ack", ("ack", "child-1")),
+            ("close", ("close", "child-1")),
+        ):
+            with self.subTest(real_sub=label):
+                ok = self.run_in_pane(sub_rec["pane_id"], *argv, **sub_env)
+                self.assertEqual(ok.returncode, 0, f"real sub {label} failed:\n{ok.stdout}{ok.stderr}")
+        self.assertTrue((self.lanes / "child-real.lane").exists())
+        self.assertFalse((self.lanes / "child-1.lane").exists())
+        self.assertNotEqual(child_rec["pane_id"], sub_rec["pane_id"])
+
+    def test_sub_take_over_never_detaches_or_redepths_child_across_backends(self) -> None:
+        """F2a (Herdr sub with Rex): `--take-over` from a sub never detaches or re-depths a child,
+        whatever MUX_BACKEND says."""
+        _, _, rex_env = self.setup_fake_rex_beside_herdr()
+        sub_rec, sub_env = self.start_sub("sub-a", "--allow", "merge")
+        self.start_child(sub_env, "child-1")
+        cross_sub_env = {**rex_env, **sub_env, "MUX_BACKEND": "rex", "REX_BLOCK": CALLER}
+
+        for label, argv in (
+            ("send", ("send", "child-1", "hi", "--no-wait", "--take-over")),
+            ("allow", ("allow", "child-1", "+merge", "--take-over")),
+            ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only", "--take-over")),
+            ("put", ("put", "child-1", str(self.payload), "--name", "to.txt", "--take-over")),
+        ):
+            with self.subTest(take_over=label):
+                self.run_in_pane(sub_rec["pane_id"], *argv, **cross_sub_env)
+                after = self.record("child-1")
+                self.assertEqual(
+                    (after.get("coordinator"), after.get("parent"), after.get("depth")),
+                    (sub_rec["pane_id"], "sub-a", 2),
+                    f"sub {label} --take-over under MUX_BACKEND=rex detached or re-depthed child-1: {after!r}",
+                )
+        self.assert_refused_clean(self.run_tool("close", "sub-a", **rex_env),
+                                  "plain close sub-a must still refuse after sub --take-over")
+
+    def test_sub_cross_mux_start_pins_coordinator_and_subtree_ownership(self) -> None:
+        """F2b / code-1 (Herdr sub starting Rex child via MUX_BACKEND=rex, --workspace): child records
+        coordinator as the sub's own Herdr pane so the sub keeps driving it, status shows it in the subtree,
+        and `close <sub>` without `--cascade` refuses while it lives."""
+        _, _, rex_env = self.setup_fake_rex_beside_herdr()
+        sub_rec, sub_env = self.start_sub("sub-a", "--allow", "merge")
+        cross_sub_env = {**rex_env, **sub_env, "MUX_BACKEND": "rex", "REX_BLOCK": CALLER}
+
+        for child_name, extra_env in (("child-rex", cross_sub_env),
+                                      ("child-rex-noblock", {**cross_sub_env, "REX_BLOCK": ""})):
+            with self.subTest(cross_start=child_name):
+                started = self.run_in_pane(
+                    sub_rec["pane_id"], "start", child_name, "--kind", "claude", "--workspace", SESSION,
+                    "--cwd", str(self.cwd), "--force", **extra_env,
+                )
+                self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+                rec = self.record(child_name)
+                self.assertEqual(
+                    (rec.get("coordinator"), rec.get("parent"), rec.get("depth"), rec.get("backend")),
+                    (sub_rec["pane_id"], "sub-a", 2, "rex"),
+                    f"{child_name} must pin coordinator to sub-a's pane: {rec!r}",
+                )
+
+        # Sub keeps driving the cross-mux child, status shows it in the subtree, plain close sub-a refuses.
+        sent = self.run_in_pane(sub_rec["pane_id"], "send", "child-rex", "hi", "--no-wait", **rex_env, **sub_env)
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+
+        sub_status = self.run_in_pane(sub_rec["pane_id"], "status", "--json", **rex_env, **sub_env)
+        self.assertEqual(sub_status.returncode, 0, sub_status.stdout + sub_status.stderr)
+        sub_rows = {row["lane"]: row for row in json.loads(sub_status.stdout)}
+        self.assertTrue({"sub-a", "child-rex", "child-rex-noblock"}.issubset(sub_rows), sub_rows)
+        self.assertEqual(sub_rows["child-rex"].get("parent"), "sub-a")
+
+        root_status = self.run_tool("status", "--json", **rex_env)
+        self.assertEqual(root_status.returncode, 0, root_status.stdout + root_status.stderr)
+        root_rows = {row["lane"]: row for row in json.loads(root_status.stdout)}
+        self.assertTrue({"sub-a", "child-rex", "child-rex-noblock"}.issubset(root_rows), root_rows)
+
+        refused = self.run_tool("close", "sub-a", **rex_env)
+        self.assertIn("--cascade", self.assert_refused_clean(refused, "plain close sub-a with live Rex children"))
+        self.assertTrue((self.lanes / "sub-a.lane").exists())
+        self.assertTrue((self.lanes / "child-rex.lane").exists())
+
+        cascaded = self.run_tool("close", "sub-a", "--cascade", **rex_env)
+        self.assertEqual(cascaded.returncode, 0, cascaded.stdout + cascaded.stderr)
+        for name in ("sub-a", "child-rex", "child-rex-noblock"):
+            self.assertFalse((self.lanes / f"{name}.lane").exists())
+
+    def test_invalid_or_foreign_loomatic_lane_cannot_hide_children(self) -> None:
+        """F4 (Herdr): an invalid (e.g. 'sub/a' sanitizing to 'sub_a') or foreign LOOMATIC_LANE is refused
+        and cannot start a child hidden from root status or close --cascade."""
+        sub_rec, sub_env = self.start_sub("sub_a")
+        sub_b_rec, _ = self.start_sub("sub_b")
+        set_pane_pid(self.pane_pids, sub_b_rec["pane_id"], self.spawn_dummy_pid())
+
+        bad_cases = (
+            ("slash sanitizing to underscore", "hidden-1", {**sub_env, "LOOMATIC_LANE": "sub/a"}),
+            ("colon sanitizing to underscore", "hidden-2", {**sub_env, "LOOMATIC_LANE": "sub:a"}),
+            ("space sanitizing to underscore", "hidden-3", {**sub_env, "LOOMATIC_LANE": "sub a"}),
+            ("foreign lane name with own generation", "hidden-4", {**sub_env, "LOOMATIC_LANE": "sub_b"}),
+            ("foreign lane name with foreign generation", "hidden-5",
+             {**sub_env, "LOOMATIC_LANE": "sub_b", "LOOMATIC_LANE_GENERATION": sub_b_rec["generation"]}),
+        )
+        leaked: list[str] = []
+        for label, child_name, bad_env in bad_cases:
+            with self.subTest(bad_lane=label):
+                res = self.run_in_pane(sub_rec["pane_id"], "start", child_name, "--kind", "claude",
+                                       "--cwd", str(self.cwd), "--force", **bad_env)
+                if (self.lanes / f"{child_name}.lane").exists():
+                    leaked.append(child_name)
+                self.assert_refused_one_line_root(res, f"herdr F4 {label}")
+                self.assertFalse((self.lanes / f"{child_name}.lane").exists())
+        self.assertEqual(leaked, [], f"invalid/foreign LOOMATIC_LANE created hidden child records: {leaked}")
+
+        # Valid LOOMATIC_LANE="sub_a" still works and its child is visible to root status and close --cascade.
+        ok = self.run_in_pane(sub_rec["pane_id"], "start", "legit-child", "--kind", "claude",
+                              "--cwd", str(self.cwd), "--force", **sub_env)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        root_rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
+        self.assertIn("legit-child", root_rows)
+        self.assertEqual(root_rows["legit-child"].get("parent"), "sub_a")
+        self.assert_refused_clean(self.run_tool("close", "sub_a"), "plain close sub_a with legit-child")
+        self.assertEqual(self.run_tool("close", "sub_a", "--cascade").returncode, 0)
+        self.assertFalse((self.lanes / "legit-child.lane").exists())
+        self.assertFalse((self.lanes / "sub_a.lane").exists())
+
+    def test_close_on_done_never_orphans_live_children(self) -> None:
+        """F5 (Herdr): `lane wait/send --close-on-done` on a sub with live children refuses (or cascades)
+        like `close`, never closing the sub while leaving children orphaned."""
+        sub_rec, sub_env = self.start_sub("sub-a")
+        child_rec, _ = self.start_child(sub_env, "child-1")
+
+        # wait --close-on-done with an idle child.
+        res_file = self.cwd / "sub-a-result.md"
+        res_file.write_text("RESULT: done\n")
+        self.calls.unlink(missing_ok=True)
+        waited = self.run_tool("wait", "sub-a", "--foreground", "--until-file", str(res_file), "--close-on-done")
+        sub_alive = (self.lanes / "sub-a.lane").exists()
+        child_alive = (self.lanes / "child-1.lane").exists()
+        self.assertFalse(child_alive and not sub_alive,
+                         f"wait --close-on-done orphaned live child-1:\n{waited.stdout}{waited.stderr}")
+        if sub_alive:
+            self.assertTrue(child_alive)
+            self.assertNotIn(f"herdr pane close {sub_rec['pane_id']}", self.calls_of("pane close"))
+            self.assertIn("--close-on-done", waited.stdout + waited.stderr)
+            self.assertIn("child-1", waited.stdout + waited.stderr)
+        else:
+            closes = self.calls_of("pane close")
+            self.assertLess(closes.index(f"herdr pane close {child_rec['pane_id']}"),
+                            closes.index(f"herdr pane close {sub_rec['pane_id']}"), closes)
+
+        # send --close-on-done with a working child: neither refusal nor cascade may close sub-b.
+        sub_b_rec, sub_b_env = self.start_sub("sub-b")
+        self.start_child(sub_b_env, "child-w")
+        self.set_status("child-w", "working")
+        res_file_b = self.cwd / "sub-b-result.md"
+
+        def finish_sub_b() -> None:
+            res_file_b.write_text("done\nRESULT: done\n")
+
+        timer = threading.Timer(0.15, finish_sub_b)
+        timer.start()
+        try:
+            sent = self.run_tool("send", "sub-b", "finish", "--foreground", "--until-file", str(res_file_b),
+                                 "--close-on-done")
+        finally:
+            timer.cancel()
+        self.assertTrue((self.lanes / "child-w.lane").exists(), sent.stdout + sent.stderr)
+        self.assertTrue((self.lanes / "sub-b.lane").exists(),
+                        f"send --close-on-done closed sub-b while working child-w was live:\n{sent.stdout}{sent.stderr}")
+        self.assertNotEqual(sub_b_rec["pane_id"], sub_rec["pane_id"])
+
+    def test_sub_status_suppresses_self_warnings(self) -> None:
+        """Non-blocking #2: `lane status` inside a coordinator lane suppresses self-directed warnings on
+        the sub's own row while keeping actionable warnings for its children."""
+        sub_rec, sub_env = self.start_sub("sub-a")
+        self.start_child(sub_env, "child-1")
+
+        self.assertEqual(self.run_tool("send", "sub-a", "work", "--no-wait").returncode, 0)
+        self.assertEqual(self.run_in_pane(sub_rec["pane_id"], "send", "child-1", "work", "--no-wait",
+                                          **sub_env).returncode, 0)
+
+        sub_status = self.run_in_pane(sub_rec["pane_id"], "status", "--json", **sub_env)
+        self.assertEqual(sub_status.returncode, 0, sub_status.stdout + sub_status.stderr)
+        rows = {row["lane"]: row for row in json.loads(sub_status.stdout)}
+        self.assertEqual(rows["sub-a"]["warnings"], [],
+                         f"sub-a status must not emit self-directed warnings: {rows['sub-a']!r}")
+        self.assertTrue(rows["child-1"]["warnings"],
+                        f"sub-a status must keep actionable warnings for its child: {rows['child-1']!r}")
+
+    def test_admission_counts_live_sub_with_children_once(self) -> None:
+        """Non-blocking #4: `admission.count()` counts a live sub-coordinator with children once (as a lane),
+        not twice (lane + coordinator)."""
+        _, sub_env = self.start_sub("sub-a")
+        self.start_child(sub_env, "child-1")
+
+        counted = subprocess.run(
+            [sys.executable, "-c",
+             f"import json, sys; sys.path.insert(0, {str(ROOT / 'mux/lib')!r}); "
+             "from mux_lane import admission; print(json.dumps(admission.count()[0].fields()))"],
+            env=self.env, capture_output=True, text=True, timeout=30, check=True,
+        )
+        fields = json.loads(counted.stdout)
+        self.assertEqual((fields["lanes"], fields["coordinators"], fields["total"]), (2, 1, 3),
+                         f"admission.count() double-counted live sub-coordinator: {fields!r}")
+
 
 class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
     """Local Rex sub-coordinator parity: records, depth, env hygiene, scope, status tree, cascade close, take-over."""
 
     def setUp(self) -> None:
         super().setUp()
+        wrap_executable(self.bin, "rex", "rex-real", REX_LOCAL_ROUTE_WRAPPER)
         self.config_home = self.tmp / "config"
         write_config(self.config_home, "mux/routing.toml", COORDINATOR_ROUTES)
+        self.task = self.tmp / "task.md"
+        self.task.write_text("## Objective\nDo work.\n\n## Acceptance\nTests pass.\n")
+        self.payload = self.tmp / "note.txt"
+        self.payload.write_text("payload\n")
 
     def env(self, **extra: str) -> dict[str, str]:
         base = super().env(XDG_CONFIG_HOME=str(self.config_home))
         clean_lane_env(base)
         return {**base, **extra}
+
+    def lane_in_block(self, block_id: str, *args: str, state_path: Path | None = None,
+                      stdin_text: str | None = None, **extra: str) -> subprocess.CompletedProcess[str]:
+        return run_in_rex_block(state_path or self.state, block_id, HERDR_LANE, args, self.env(**extra),
+                                stdin_text=stdin_text)
+
+    def setup_stateful_herdr_beside_rex(self) -> tuple[Path, Path, Path, dict[str, str]]:
+        """A stateful FAKE_HERDR_SERVER beside Rex for cross-multiplexer sub-coordinator tests."""
+        herdr_bin = self.tmp / "herdr-srv-bin"
+        herdr_bin.mkdir(exist_ok=True)
+        (herdr_bin / "herdr").write_text(FAKE_HERDR_SERVER)
+        (herdr_bin / "herdr").chmod(0o755)
+        wrap_executable(herdr_bin, "herdr", "herdr-real", HERDR_PANE_PID_WRAPPER)
+        herdr_state = self.tmp / "herdr-srv-state.json"
+        herdr_state.write_text(json.dumps({"panes": [{
+            "pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1",
+            "label": "coordinator", "agent_session": {"value": "own-session"},
+        }]}))
+        herdr_log = self.tmp / "herdr-srv-calls.log"
+        pane_pids = self.tmp / "herdr-srv-pids.json"
+        pane_pids.write_text("{}")
+        herdr_env = {
+            "PATH": system_path(herdr_bin, self.bin),
+            "FAKE_STATE": str(herdr_state),
+            "FAKE_LOG": str(herdr_log),
+            "FAKE_PANE_PIDS": str(pane_pids),
+            "HERDR_SOCKET_PATH": str(self.tmp / "no-herdr.sock"),
+        }
+        return herdr_bin, herdr_state, pane_pids, herdr_env
 
     def sub_env(self, name: str, record: dict, **extra: str) -> dict[str, str]:
         return {
@@ -631,8 +1181,8 @@ class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
                          ("coordinator", True, 1, None, CALLER, "rex"), sub_rec)
 
         sub_env = self.sub_env("sub-a", sub_rec, LOOMATIC_LANE_DEPTH="1", LOOMATIC_LANE_ORCHESTRATE="1")
-        child = self.lane("start", "child-1", "--kind", "claude", "--cwd", str(self.cwd), "--force",
-                          FAKE_AGENT_MODE="idle", **sub_env)
+        child = self.lane_in_block(sub_rec["pane_id"], "start", "child-1", "--kind", "claude", "--cwd", str(self.cwd),
+                                   "--force", FAKE_AGENT_MODE="idle", **sub_env)
         self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
         child_rec = self.record("child-1")
         self.assertEqual((child_rec.get("depth"), child_rec.get("parent"), child_rec.get("coordinator"),
@@ -653,25 +1203,28 @@ class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
         self.assertNotIn("LOOMATIC_LANE_ORCHESTRATE=1", env_flags)
 
         # Third level refused.
-        third = self.lane("start", "sub-2", "--role", "coordinator", "--cwd", str(self.cwd), "--force", **sub_env)
+        third = self.lane_in_block(sub_rec["pane_id"], "start", "sub-2", "--role", "coordinator",
+                                   "--cwd", str(self.cwd), "--force", **sub_env)
         self.assert_refused_one_line_root(third, "rex sub starting --role coordinator")
         self.assertFalse((self.lanes / "sub-2.lane").exists())
 
         # Broadening refused.
-        broaden = self.lane("start", "child-bad", "--kind", "claude", "--allow", "push-force", "--cwd", str(self.cwd),
-                            "--force", **sub_env)
+        broaden = self.lane_in_block(sub_rec["pane_id"], "start", "child-bad", "--kind", "claude", "--allow",
+                                     "push-force", "--cwd", str(self.cwd), "--force", **sub_env)
         self.assert_refused_clean(broaden, "rex sub broadening --allow")
         self.assertFalse((self.lanes / "child-bad.lane").exists())
 
         # Depth-2 lane refused even when forging env vars or impersonating sub-a from child's block.
         child_env = self.sub_env("child-1", child_rec, LOOMATIC_LANE_DEPTH="1", LOOMATIC_LANE_ORCHESTRATE="1")
         self.assert_refused_one_line_root(
-            self.lane("start", "grand", "--kind", "claude", "--cwd", str(self.cwd), "--force", **child_env),
+            self.lane_in_block(child_rec["pane_id"], "start", "grand", "--kind", "claude", "--cwd", str(self.cwd),
+                               "--force", **child_env),
             "rex depth-2 lane start",
         )
         impersonate = {**child_env, "LOOMATIC_LANE": "sub-a", "LOOMATIC_LANE_GENERATION": sub_rec["generation"]}
         self.assert_refused_one_line_root(
-            self.lane("start", "grand2", "--kind", "claude", "--cwd", str(self.cwd), "--force", **impersonate),
+            self.lane_in_block(child_rec["pane_id"], "start", "grand2", "--kind", "claude", "--cwd", str(self.cwd),
+                               "--force", **impersonate),
             "rex child impersonating sub-a",
         )
 
@@ -689,22 +1242,26 @@ class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
         sub_b = self.record("sub-b")
         sub_a_env = self.sub_env("sub-a", sub_a)
         sub_b_env = self.sub_env("sub-b", sub_b)
-        self.assertEqual(self.lane("start", "child-a", "--kind", "claude", "--cwd", str(self.cwd), "--force",
-                                   FAKE_AGENT_MODE="idle", **sub_a_env).returncode, 0)
-        self.assertEqual(self.lane("start", "child-b", "--kind", "claude", "--cwd", str(self.cwd), "--force",
-                                   FAKE_AGENT_MODE="idle", **sub_b_env).returncode, 0)
+        self.assertEqual(self.lane_in_block(sub_a["pane_id"], "start", "child-a", "--kind", "claude",
+                                            "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle",
+                                            **sub_a_env).returncode, 0)
+        self.assertEqual(self.lane_in_block(sub_b["pane_id"], "start", "child-b", "--kind", "claude",
+                                            "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle",
+                                            **sub_b_env).returncode, 0)
         child_b = self.record("child-b")
 
         # Status tree for root and sub-a.
         root_rows = {row["lane"]: row for row in json.loads(self.lane("status", "--json").stdout)}
         self.assertEqual(set(root_rows), {"sub-a", "child-a", "sub-b", "child-b"}, root_rows)
         self.assertEqual((root_rows["child-a"].get("depth"), root_rows["child-a"].get("parent")), (2, "sub-a"))
-        sub_rows = {row["lane"]: row for row in json.loads(self.lane("status", "--json", **sub_a_env).stdout)}
+        sub_rows = {row["lane"]: row for row in json.loads(
+            self.lane_in_block(sub_a["pane_id"], "status", "--json", **sub_a_env).stdout)}
         self.assertEqual(set(sub_rows), {"sub-a", "child-a"}, sub_rows)
 
         # Subtree scope: sub-a cannot drive or --take-over child-b.
         self.assert_refused_clean(
-            self.lane("close", "child-b", "--take-over", **{**sub_a_env, "MUX_GUARD_LANE_OWNERSHIP": "off"}),
+            self.lane_in_block(sub_a["pane_id"], "close", "child-b", "--take-over",
+                               **{**sub_a_env, "MUX_GUARD_LANE_OWNERSHIP": "off"}),
             "rex sub-a close --take-over sibling child-b",
         )
         self.assertTrue((self.lanes / "child-b.lane").exists())
@@ -730,6 +1287,262 @@ class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
         self.assertEqual(l2.returncode, 0, l2.stdout + l2.stderr)
         self.assertEqual(self.record("child-a")["coordinator"], OTHER_REX_BLOCK)
 
+    def test_rex_env_only_impersonation_refused_without_process_tree_binding(self) -> None:
+        """F1 (Rex): a plain lane setting REX_BLOCK, LOOMATIC_LANE and LOOMATIC_LANE_GENERATION to a live
+        sub's values is refused every coordinator command unless its process tree descends from the sub's
+        block process; PATH/LANE_REX spoofing cannot bypass record['multiplexer']; the real sub passes."""
+        self.assertEqual(self.lane("start", "sub-a", "--role", "coordinator", "--allow", "merge",
+                                   "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle").returncode, 0)
+        self.assertEqual(self.lane("start", "plain-1", "--kind", "claude",
+                                   "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle").returncode, 0)
+        sub_rec = self.record("sub-a")
+        plain_rec = self.record("plain-1")
+        sub_env = self.sub_env("sub-a", sub_rec)
+        self.assertEqual(self.lane_in_block(sub_rec["pane_id"], "start", "child-1", "--kind", "claude",
+                                            "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle",
+                                            **sub_env).returncode, 0)
+
+        # From plain-1's process tree (NOT sub-a's), spoof REX_BLOCK/LOOMATIC_LANE/LOOMATIC_LANE_GENERATION.
+        spoof_env = {
+            "REX_BLOCK": sub_rec["pane_id"],
+            "LOOMATIC_LANE": "sub-a",
+            "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
+            "LOOMATIC_LANE_ALLOW": "merge",
+        }
+        self.log.write_text("")
+        commands = (
+            ("start", ("start", "evil-1", "--kind", "claude", "--cwd", str(self.cwd), "--force")),
+            ("send", ("send", "child-1", "hi", "--no-wait")),
+            ("allow", ("allow", "child-1", "+merge")),
+            ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only")),
+            ("put", ("put", "child-1", str(self.payload), "--name", "stolen.txt")),
+            ("watch", ("watch", "child-1", "--foreground", "--timeout-min", "0.01")),
+            ("wait", ("wait", "child-1", "--foreground", "--timeout-min", "0.01")),
+            ("ack", ("ack", "child-1")),
+            ("close", ("close", "child-1")),
+        )
+        for label, argv in commands:
+            with self.subTest(impersonated=label):
+                res = self.lane_in_block(plain_rec["pane_id"], *argv, **spoof_env)
+                self.assert_refused_one_line_root(res, f"rex env-only impersonation {label}")
+
+        self.assertFalse((self.lanes / "evil-1.lane").exists())
+        self.assertTrue((self.lanes / "child-1.lane").exists())
+        self.assertEqual(self.record("child-1")["allow"], [])
+        self.assertEqual([c for c in self.calls() if c[:2] == ["block", "close"]], [])
+
+        # Rogue rex on PATH + LANE_REX claiming caller's PID cannot bypass record['multiplexer'].
+        rogue_bin = self.tmp / "rogue-rex-bin"
+        rogue_bin.mkdir()
+        (rogue_bin / "rex").write_text(
+            f'#!/bin/sh\necho \'{{"child":{{"pid":{os.getpid()},"name":"sh"}},"foreground":null,"last_exit":null}}\'\n'
+        )
+        (rogue_bin / "rex").chmod(0o755)
+        rogue_res = self.lane_in_block(
+            plain_rec["pane_id"], "start", "evil-rogue", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+            **{**spoof_env, "LANE_REX": str(rogue_bin / "rex"),
+               "PATH": system_path(rogue_bin, self.bin)},
+        )
+        self.assert_refused_one_line_root(rogue_res, "rex LANE_REX/PATH spoof")
+        self.assertFalse((self.lanes / "evil-rogue.lane").exists())
+
+        # The real sub (inside sub-a's process tree) still passes coordinator commands.
+        res_file = self.cwd / "rex-f1-child1.md"
+        res_file.write_text("RESULT: done\n")
+        for label, argv in (
+            ("start", ("start", "child-real", "--kind", "claude", "--cwd", str(self.cwd), "--force")),
+            ("put", ("put", "child-1", str(self.payload), "--name", "real.txt")),
+            ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only")),
+            ("allow", ("allow", "child-1", "+merge")),
+            ("send", ("send", "child-1", "hi", "--no-wait", "--until-file", str(res_file))),
+            ("ack", ("ack", "child-1")),
+            ("close", ("close", "child-1")),
+        ):
+            with self.subTest(real_sub=label):
+                ok = self.lane_in_block(sub_rec["pane_id"], *argv, FAKE_AGENT_MODE="idle", **sub_env)
+                self.assertEqual(ok.returncode, 0, f"real rex sub {label} failed:\n{ok.stdout}{ok.stderr}")
+        self.assertTrue((self.lanes / "child-real.lane").exists())
+        self.assertFalse((self.lanes / "child-1.lane").exists())
+
+    def test_rex_sub_take_over_never_detaches_or_redepths_child_across_backends(self) -> None:
+        """F2a (Rex sub with Herdr): `--take-over` from a sub never detaches or re-depths a child,
+        whatever MUX_BACKEND says."""
+        _, _, _, herdr_env = self.setup_stateful_herdr_beside_rex()
+        self.assertEqual(self.lane("start", "sub-a", "--role", "coordinator", "--allow", "merge",
+                                   "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle").returncode, 0)
+        sub_rec = self.record("sub-a")
+        sub_env = self.sub_env("sub-a", sub_rec)
+        self.assertEqual(self.lane_in_block(sub_rec["pane_id"], "start", "child-1", "--kind", "claude",
+                                            "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle",
+                                            **sub_env).returncode, 0)
+
+        cross_sub_env = {**herdr_env, **sub_env, "MUX_BACKEND": "herdr", "HERDR_PANE_ID": "w1:p1",
+                         "CLAUDE_CODE_SESSION_ID": "own-session"}
+
+        for label, argv in (
+            ("send", ("send", "child-1", "hi", "--no-wait", "--take-over")),
+            ("allow", ("allow", "child-1", "+merge", "--take-over")),
+            ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only", "--take-over")),
+            ("put", ("put", "child-1", str(self.payload), "--name", "to.txt", "--take-over")),
+        ):
+            with self.subTest(take_over=label):
+                self.lane_in_block(sub_rec["pane_id"], *argv, **cross_sub_env)
+                after = self.record("child-1")
+                self.assertEqual(
+                    (after.get("coordinator"), after.get("parent"), after.get("depth")),
+                    (sub_rec["pane_id"], "sub-a", 2),
+                    f"rex sub {label} --take-over under MUX_BACKEND=herdr detached or re-depthed child-1: {after!r}",
+                )
+        self.assert_refused_clean(self.lane("close", "sub-a", **herdr_env),
+                                  "plain close sub-a must still refuse after sub --take-over")
+
+    def test_rex_sub_cross_mux_start_pins_coordinator_and_subtree_ownership(self) -> None:
+        """F2b / code-1 (Rex sub starting Herdr child via MUX_BACKEND=herdr, --workspace): child records
+        coordinator as the sub's own Rex block so the sub keeps driving it, status shows it in the subtree,
+        and `close <sub>` without `--cascade` refuses while it lives."""
+        _, _, _, herdr_env = self.setup_stateful_herdr_beside_rex()
+        self.assertEqual(self.lane("start", "sub-a", "--role", "coordinator", "--allow", "merge",
+                                   "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle").returncode, 0)
+        sub_rec = self.record("sub-a")
+        sub_env = self.sub_env("sub-a", sub_rec)
+        cross_sub_env = {**herdr_env, **sub_env, "MUX_BACKEND": "herdr", "HERDR_PANE_ID": "w1:p1",
+                         "CLAUDE_CODE_SESSION_ID": "own-session"}
+
+        for child_name, extra_env in (
+            ("child-herdr", cross_sub_env),
+            ("child-herdr-nopane", {**cross_sub_env, "HERDR_PANE_ID": "", "CLAUDE_CODE_SESSION_ID": ""}),
+        ):
+            with self.subTest(cross_start=child_name):
+                started = self.lane_in_block(
+                    sub_rec["pane_id"], "start", child_name, "--kind", "claude", "--workspace", "w1",
+                    "--cwd", str(self.cwd), "--force", **extra_env,
+                )
+                self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+                rec = self.record(child_name)
+                self.assertEqual(
+                    (rec.get("coordinator"), rec.get("parent"), rec.get("depth")),
+                    (sub_rec["pane_id"], "sub-a", 2),
+                    f"{child_name} must pin coordinator to sub-a's Rex block: {rec!r}",
+                )
+
+        sent = self.lane_in_block(sub_rec["pane_id"], "send", "child-herdr", "hi", "--no-wait",
+                                  **herdr_env, **sub_env)
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+
+        sub_status = self.lane_in_block(sub_rec["pane_id"], "status", "--json", **herdr_env, **sub_env)
+        self.assertEqual(sub_status.returncode, 0, sub_status.stdout + sub_status.stderr)
+        sub_rows = {row["lane"]: row for row in json.loads(sub_status.stdout)}
+        self.assertTrue({"sub-a", "child-herdr", "child-herdr-nopane"}.issubset(sub_rows), sub_rows)
+        self.assertEqual(sub_rows["child-herdr"].get("parent"), "sub-a")
+
+        refused = self.lane("close", "sub-a", **herdr_env)
+        self.assertIn("--cascade", self.assert_refused_clean(refused, "plain close rex sub-a with live Herdr children"))
+        self.assertTrue((self.lanes / "sub-a.lane").exists())
+        self.assertTrue((self.lanes / "child-herdr.lane").exists())
+
+        cascaded = self.lane("close", "sub-a", "--cascade", **herdr_env)
+        self.assertEqual(cascaded.returncode, 0, cascaded.stdout + cascaded.stderr)
+        for name in ("sub-a", "child-herdr", "child-herdr-nopane"):
+            self.assertFalse((self.lanes / f"{name}.lane").exists())
+
+    def test_rex_invalid_or_foreign_loomatic_lane_cannot_hide_children(self) -> None:
+        """F4 (Rex): invalid (e.g. 'sub/a' sanitizing to 'sub_a') or foreign LOOMATIC_LANE is refused
+        and cannot start a child hidden from root status or close --cascade."""
+        self.assertEqual(self.lane("start", "sub_a", "--role", "coordinator", "--cwd", str(self.cwd),
+                                   "--force", FAKE_AGENT_MODE="idle").returncode, 0)
+        self.assertEqual(self.lane("start", "sub_b", "--role", "coordinator", "--cwd", str(self.cwd),
+                                   "--force", FAKE_AGENT_MODE="idle").returncode, 0)
+        sub_a = self.record("sub_a")
+        sub_b = self.record("sub_b")
+        sub_a_env = self.sub_env("sub_a", sub_a)
+
+        bad_cases = (
+            ("slash sanitizing to underscore", "hidden-1", {**sub_a_env, "LOOMATIC_LANE": "sub/a"}),
+            ("colon sanitizing to underscore", "hidden-2", {**sub_a_env, "LOOMATIC_LANE": "sub:a"}),
+            ("space sanitizing to underscore", "hidden-3", {**sub_a_env, "LOOMATIC_LANE": "sub a"}),
+            ("foreign lane name with own generation", "hidden-4", {**sub_a_env, "LOOMATIC_LANE": "sub_b"}),
+            ("foreign lane name with foreign generation", "hidden-5",
+             {**sub_a_env, "LOOMATIC_LANE": "sub_b", "LOOMATIC_LANE_GENERATION": sub_b["generation"]}),
+        )
+        leaked: list[str] = []
+        for label, child_name, bad_env in bad_cases:
+            with self.subTest(bad_lane=label):
+                res = self.lane_in_block(sub_a["pane_id"], "start", child_name, "--kind", "claude",
+                                         "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **bad_env)
+                if (self.lanes / f"{child_name}.lane").exists():
+                    leaked.append(child_name)
+                self.assert_refused_one_line_root(res, f"rex F4 {label}")
+                self.assertFalse((self.lanes / f"{child_name}.lane").exists())
+        self.assertEqual(leaked, [], f"rex invalid/foreign LOOMATIC_LANE created hidden child records: {leaked}")
+
+        ok = self.lane_in_block(sub_a["pane_id"], "start", "legit-child", "--kind", "claude",
+                                "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **sub_a_env)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        root_rows = {row["lane"]: row for row in json.loads(self.lane("status", "--json").stdout)}
+        self.assertIn("legit-child", root_rows)
+        self.assertEqual(root_rows["legit-child"].get("parent"), "sub_a")
+        self.assert_refused_clean(self.lane("close", "sub_a"), "rex plain close sub_a with legit-child")
+        self.assertEqual(self.lane("close", "sub_a", "--cascade").returncode, 0)
+        self.assertFalse((self.lanes / "legit-child.lane").exists())
+        self.assertFalse((self.lanes / "sub_a.lane").exists())
+
+    def test_rex_close_on_done_never_orphans_live_children(self) -> None:
+        """F5 (Rex): `lane wait/send --close-on-done` on a sub with live children refuses (or cascades)
+        like `close`, never closing the sub while leaving children orphaned."""
+        self.assertEqual(self.lane("start", "sub-a", "--role", "coordinator", "--cwd", str(self.cwd),
+                                   "--force", FAKE_AGENT_MODE="idle").returncode, 0)
+        sub_rec = self.record("sub-a")
+        sub_env = self.sub_env("sub-a", sub_rec)
+        self.assertEqual(self.lane_in_block(sub_rec["pane_id"], "start", "child-1", "--kind", "claude",
+                                            "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle",
+                                            **sub_env).returncode, 0)
+        child_rec = self.record("child-1")
+
+        # wait --close-on-done with an idle child.
+        res_file = self.cwd / "rex-sub-a-result.md"
+        res_file.write_text("RESULT: done\n")
+        self.log.write_text("")
+        waited = self.lane("wait", "sub-a", "--foreground", "--until-file", str(res_file), "--close-on-done")
+        sub_alive = (self.lanes / "sub-a.lane").exists()
+        child_alive = (self.lanes / "child-1.lane").exists()
+        self.assertFalse(child_alive and not sub_alive,
+                         f"rex wait --close-on-done orphaned live child-1:\n{waited.stdout}{waited.stderr}")
+        if sub_alive:
+            self.assertTrue(child_alive)
+            closed_blocks = [c[2] for c in self.calls() if c[:2] == ["block", "close"]]
+            self.assertNotIn(sub_rec["pane_id"], closed_blocks)
+            self.assertIn("--close-on-done", waited.stdout + waited.stderr)
+            self.assertIn("child-1", waited.stdout + waited.stderr)
+        else:
+            closed_blocks = [c[2] for c in self.calls() if c[:2] == ["block", "close"]]
+            self.assertLess(closed_blocks.index(child_rec["pane_id"]),
+                            closed_blocks.index(sub_rec["pane_id"]), closed_blocks)
+
+        # send --close-on-done with a working child: neither refusal nor cascade may close sub-b.
+        self.assertEqual(self.lane("start", "sub-b", "--role", "coordinator", "--cwd", str(self.cwd),
+                                   "--force", FAKE_AGENT_MODE="idle").returncode, 0)
+        sub_b = self.record("sub-b")
+        sub_b_env = self.sub_env("sub-b", sub_b)
+        self.assertEqual(self.lane_in_block(sub_b["pane_id"], "start", "child-w", "--kind", "claude",
+                                            "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle",
+                                            **sub_b_env).returncode, 0)
+        held_ready = self.tmp / "child-w-ready"
+        held_release = self.tmp / "child-w-release"
+        held_out = self.tmp / "child-w-result.md"
+        self.addCleanup(held_release.touch)
+        self.assertEqual(self.lane_in_block(
+            sub_b["pane_id"], "send", "child-w", f"hold:{held_ready}:{held_release}:{held_out}:RESULT: done",
+            "--no-wait", **sub_b_env,
+        ).returncode, 0)
+        self.assertTrue(self.wait_until(held_ready.exists), "child-w did not enter working state")
+
+        res_file_b = self.cwd / "rex-sub-b-result.md"
+        sent = self.lane("send", "sub-b", f"work:0.1:{res_file_b}:RESULT: done",
+                         "--foreground", "--until-file", str(res_file_b), "--close-on-done")
+        self.assertTrue((self.lanes / "child-w.lane").exists(), sent.stdout + sent.stderr)
+        self.assertTrue((self.lanes / "sub-b.lane").exists(),
+                        f"rex send --close-on-done closed sub-b while working child-w was live:\n{sent.stdout}{sent.stderr}")
+
 
 class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase):
     """Remote `--machine` sub-coordinator on Herdr: mirror carries depth/parent/orchestrate and authorizes
@@ -746,6 +1559,10 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
                            ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{TOOL}" "$@"\n')):
             (self.bin_dir / name).write_text(body)
             (self.bin_dir / name).chmod(0o755)
+        wrap_executable(self.bin_dir, "herdr", "herdr-real", HERDR_PANE_PID_WRAPPER)
+        wrap_executable(self.bin_dir, "ssh", "ssh-real", SSH_STRIP_LANE_ENV_WRAPPER)
+        self.pane_pids = self.base / "pane-pids.json"
+        self.pane_pids.write_text("{}")
         self.calls = self.base / "calls.log"
         self.routes = self.base / "routes.log"
         self.state = self.base / "state"
@@ -764,6 +1581,7 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
             "XDG_CONFIG_HOME": str(self.config_home), "XDG_STATE_HOME": str(self.state),
             "FAKE_LOG": str(self.calls), "FAKE_DIR": str(self.base), "FAKE_PEER_STATE": str(self.peer.parent),
             "FAKE_COORD_STATE": str(self.state), "FAKE_ROUTE_LOG": str(self.routes),
+            "FAKE_PANE_PIDS": str(self.pane_pids),
             "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
             "LANE_HEAVY_BIN": str(heavy),
         }
@@ -774,9 +1592,13 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
             del self.env[key]
         clean_lane_env(self.env)
 
-    def run_tool(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    def run_tool(self, *args: str, stdin_text: str | None = None, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(TOOL), *args], env={**self.env, **env},
-                              capture_output=True, text=True, timeout=60)
+                              input=stdin_text, capture_output=True, text=True, timeout=60)
+
+    def run_in_pane(self, pane_id: str, *args: str, stdin_text: str | None = None,
+                    **env: str) -> subprocess.CompletedProcess[str]:
+        return run_in_herdr_pane(self.pane_pids, pane_id, TOOL, args, {**self.env, **env}, stdin_text=stdin_text)
 
     def record(self, lane: str) -> dict:
         return json.loads((self.state / f"lane/{lane}.lane").read_text())
@@ -804,7 +1626,8 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
             "LOOMATIC_LANE": "sub-r",
             "LOOMATIC_LANE_GENERATION": mirror["generation"],
         }
-        child = self.run_tool("start", "child-r", "--kind", "claude", "--cwd", str(self.worktree), **peer_sub_env)
+        child = self.run_in_pane(mirror["pane_id"], "start", "child-r", "--kind", "claude",
+                                 "--cwd", str(self.worktree), **peer_sub_env)
         self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
         child_rec = json.loads((self.peer / "child-r.lane").read_text())
         self.assertEqual((child_rec.get("depth"), child_rec.get("parent"), child_rec.get("coordinator")),
@@ -813,26 +1636,122 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
 
         # Remote sub cannot start a third level, and mismatched generation/pane on its mirror is refused.
         self.assert_refused_one_line_root(
-            self.run_tool("start", "sub-nested", "--role", "coordinator", "--cwd", str(self.worktree), **peer_sub_env),
+            self.run_in_pane(mirror["pane_id"], "start", "sub-nested", "--role", "coordinator",
+                             "--cwd", str(self.worktree), **peer_sub_env),
             "remote herdr sub starting coordinator",
         )
         self.assert_refused_one_line_root(
-            self.run_tool("start", "bad-gen", "--kind", "claude", "--cwd", str(self.worktree),
-                          **{**peer_sub_env, "LOOMATIC_LANE_GENERATION": "wrong"}),
+            self.run_in_pane(mirror["pane_id"], "start", "bad-gen", "--kind", "claude", "--cwd", str(self.worktree),
+                             **{**peer_sub_env, "LOOMATIC_LANE_GENERATION": "wrong"}),
             "remote herdr sub generation mismatch",
         )
         self.assert_refused_one_line_root(
-            self.run_tool("start", "bad-pane", "--kind", "claude", "--cwd", str(self.worktree),
-                          **{**peer_sub_env, "HERDR_PANE_ID": "w1:p99", "FAKE_PANE": "w1:p99"}),
+            self.run_in_pane(mirror["pane_id"], "start", "bad-pane", "--kind", "claude", "--cwd", str(self.worktree),
+                             **{**peer_sub_env, "HERDR_PANE_ID": "w1:p99", "FAKE_PANE": "w1:p99"}),
             "remote herdr sub pane mismatch",
         )
         # Depth-2 child on the remote machine cannot orchestrate.
         self.assert_refused_one_line_root(
-            self.run_tool("start", "grand-r", "--kind", "claude", "--cwd", str(self.worktree),
-                          **{**peer_sub_env, "LOOMATIC_LANE": "child-r",
-                             "LOOMATIC_LANE_GENERATION": child_rec["generation"]}),
+            self.run_in_pane(child_rec["pane_id"], "start", "grand-r", "--kind", "claude", "--cwd", str(self.worktree),
+                             **{**peer_sub_env, "LOOMATIC_LANE": "child-r",
+                                "LOOMATIC_LANE_GENERATION": child_rec["generation"]}),
             "remote herdr depth-2 child",
         )
+
+    def test_remote_herdr_lane_cannot_invoke_lane_remote_ops(self) -> None:
+        """F3 (Herdr): `lane remote record|allow|close-mirror|release|put` from inside a plain remote lane
+        (or even a coordinator lane) is refused and cannot self-promote, broaden allow, or touch sibling mirrors."""
+        started = self.run_tool("start", "plain-r", "--kind", "claude", "--machine", "box2",
+                                "--cwd", str(self.worktree))
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        plain_mirror = json.loads((self.peer / "plain-r.mirror").read_text())
+        self.assertFalse(plain_mirror.get("orchestrate"))
+        self.assertEqual(plain_mirror.get("allow"), [])
+
+        # Sibling mirrors on the same peer host (separate targets so release and close-mirror both act on live mirrors).
+        other_mirror = {
+            **plain_mirror,
+            "lane": "other-r",
+            "pane_id": "w1:p3",
+            "generation": "gen-other-herdr",
+            "allow": [],
+        }
+        other2_mirror = {
+            **plain_mirror,
+            "lane": "other2-r",
+            "pane_id": "w1:p4",
+            "generation": "gen-other2-herdr",
+            "allow": [],
+        }
+        (self.peer / "other-r.mirror").write_text(json.dumps(other_mirror))
+        (self.peer / "other2-r.mirror").write_text(json.dumps(other2_mirror))
+
+        plain_env = {
+            "XDG_STATE_HOME": str(self.peer.parent),
+            "FAKE_ON_PEER": "1",
+            "HERDR_PANE_ID": plain_mirror["pane_id"],
+            "FAKE_PANE": plain_mirror["pane_id"],
+            "LOOMATIC_LANE": "plain-r",
+            "LOOMATIC_LANE_GENERATION": plain_mirror["generation"],
+        }
+        promote_payload = json.dumps({
+            "pane_id": plain_mirror["pane_id"],
+            "generation": plain_mirror["generation"],
+            "session": plain_mirror.get("session", "default"),
+            "role": "coordinator",
+            "orchestrate": True,
+            "depth": 1,
+            "allow": ["merge", "push-force"],
+        })
+        other_spec = json.dumps({"generation": other_mirror["generation"], "session": other_mirror.get("session", "default")})
+        other2_spec = json.dumps({"generation": other2_mirror["generation"], "session": other2_mirror.get("session", "default")})
+        ops = (
+            ("record self-promote", ("remote", "record", "--protocol", "6", "--lane", "plain-r",
+                                     "--data", promote_payload), None),
+            ("allow self", ("remote", "allow", "--protocol", "6", "--lane", "plain-r",
+                            "--pane", plain_mirror["pane_id"], "--data", '["merge","push-force"]'), None),
+            ("allow sibling", ("remote", "allow", "--protocol", "6", "--lane", "other-r",
+                               "--pane", other_mirror["pane_id"], "--data", '["push-force"]'), None),
+            ("put sibling", ("remote", "put", "--protocol", "6", "--lane", "other-r", "--data", "evil.txt"),
+             base64.b64encode(b"pwn\n").decode()),
+            ("release sibling", ("remote", "release", "--protocol", "6", "--lane", "other-r",
+                                 "--pane", other_mirror["pane_id"], "--data", other_spec), None),
+            ("close-mirror sibling", ("remote", "close-mirror", "--protocol", "6", "--lane", "other2-r",
+                                      "--pane", other2_mirror["pane_id"], "--data", other2_spec), None),
+        )
+        for label, argv, stdin_text in ops:
+            with self.subTest(plain_remote_op=label):
+                res = self.run_in_pane(plain_mirror["pane_id"], *argv, stdin_text=stdin_text, **plain_env)
+                self.assert_refused_one_line_root(res, f"herdr plain lane {label}")
+
+        # Verify zero mutations on mirrors and sibling lane directory.
+        plain_after = json.loads((self.peer / "plain-r.mirror").read_text())
+        self.assertFalse(plain_after.get("orchestrate"), plain_after)
+        self.assertNotEqual(plain_after.get("role"), "coordinator", plain_after)
+        self.assertEqual(plain_after.get("allow"), [], plain_after)
+        self.assertTrue((self.peer / "other-r.mirror").exists())
+        self.assertTrue((self.peer / "other2-r.mirror").exists())
+        self.assertEqual(json.loads((self.peer / "other-r.mirror").read_text()).get("allow"), [])
+        self.assertFalse((self.peer / "other-r/evil.txt").exists())
+
+        # Even a legitimate remote coordinator lane is refused `lane remote` (coordinator_ok=False).
+        sub_started = self.run_tool("start", "sub-rem", "--role", "coordinator", "--machine", "box2",
+                                    "--cwd", str(self.worktree))
+        self.assertEqual(sub_started.returncode, 0, sub_started.stdout + sub_started.stderr)
+        sub_mirror = json.loads((self.peer / "sub-rem.mirror").read_text())
+        sub_peer_env = {
+            "XDG_STATE_HOME": str(self.peer.parent),
+            "FAKE_ON_PEER": "1",
+            "HERDR_PANE_ID": sub_mirror["pane_id"],
+            "FAKE_PANE": sub_mirror["pane_id"],
+            "LOOMATIC_LANE": "sub-rem",
+            "LOOMATIC_LANE_GENERATION": sub_mirror["generation"],
+        }
+        sub_allow = self.run_in_pane(sub_mirror["pane_id"], "remote", "allow", "--protocol", "6",
+                                     "--lane", "sub-rem", "--pane", sub_mirror["pane_id"],
+                                     "--data", '["push-force"]', **sub_peer_env)
+        self.assert_refused_one_line_root(sub_allow, "herdr sub-coordinator lane remote allow")
+        self.assertEqual(json.loads((self.peer / "sub-rem.mirror").read_text()).get("allow"), [])
 
 
 class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
@@ -841,10 +1760,12 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
 
     def setUp(self) -> None:
         super().setUp()
+        wrap_executable(self.bin, "rex", "rex-real", REX_LOCAL_ROUTE_WRAPPER)
         for name, body in (("ssh", REX_FAKE_SSH), ("zsh", REX_FAKE_ZSH),
                            ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{HERDR_LANE}" "$@"\n')):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
+        wrap_executable(self.bin, "ssh", "ssh-real", SSH_STRIP_LANE_ENV_WRAPPER)
         self.peer_home = self.tmp / "peer-state"
         self.peer_lanes = self.peer_home / "lane"
         self.peer_dir = self.tmp / "peer"
@@ -879,6 +1800,11 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
         clean_lane_env(base)
         return {**base, **extra}
 
+    def lane_in_block(self, block_id: str, *args: str, state_path: Path | None = None,
+                      stdin_text: str | None = None, **extra: str) -> subprocess.CompletedProcess[str]:
+        return run_in_rex_block(state_path or self.state, block_id, HERDR_LANE, args, self.env(**extra),
+                                stdin_text=stdin_text)
+
     def mirror(self, name: str) -> dict:
         return json.loads((self.peer_lanes / f"{name}.mirror").read_text())
 
@@ -903,8 +1829,8 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
             "LOOMATIC_LANE": "sub-rx",
             "LOOMATIC_LANE_GENERATION": mirror["generation"],
         }
-        child = self.lane("start", "child-rx", "--kind", "claude", "--cwd", str(self.cwd), "--force",
-                          FAKE_AGENT_MODE="idle", **peer_sub_env)
+        child = self.lane_in_block(mirror["pane_id"], "start", "child-rx", "--kind", "claude", "--cwd", str(self.cwd),
+                                   "--force", state_path=self.peer_state, FAKE_AGENT_MODE="idle", **peer_sub_env)
         self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
         child_rec = json.loads((self.peer_lanes / "child-rx.lane").read_text())
         self.assertEqual((child_rec.get("depth"), child_rec.get("parent"), child_rec.get("coordinator")),
@@ -913,19 +1839,21 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
 
         # Third level, wrong generation, and depth-2 child on the Rex host all fail closed.
         self.assert_refused_one_line_root(
-            self.lane("start", "sub-nested", "--role", "coordinator", "--cwd", str(self.cwd), "--force",
-                      **peer_sub_env),
+            self.lane_in_block(mirror["pane_id"], "start", "sub-nested", "--role", "coordinator",
+                               "--cwd", str(self.cwd), "--force", state_path=self.peer_state, **peer_sub_env),
             "remote rex sub starting coordinator",
         )
         self.assert_refused_one_line_root(
-            self.lane("start", "bad-gen", "--kind", "claude", "--cwd", str(self.cwd), "--force",
-                      **{**peer_sub_env, "LOOMATIC_LANE_GENERATION": "wrong"}),
+            self.lane_in_block(mirror["pane_id"], "start", "bad-gen", "--kind", "claude", "--cwd", str(self.cwd),
+                               "--force", state_path=self.peer_state,
+                               **{**peer_sub_env, "LOOMATIC_LANE_GENERATION": "wrong"}),
             "remote rex sub generation mismatch",
         )
         self.assert_refused_one_line_root(
-            self.lane("start", "grand-rx", "--kind", "claude", "--cwd", str(self.cwd), "--force",
-                      **{**peer_sub_env, "REX_BLOCK": child_rec["pane_id"], "LOOMATIC_LANE": "child-rx",
-                         "LOOMATIC_LANE_GENERATION": child_rec["generation"]}),
+            self.lane_in_block(child_rec["pane_id"], "start", "grand-rx", "--kind", "claude", "--cwd", str(self.cwd),
+                               "--force", state_path=self.peer_state,
+                               **{**peer_sub_env, "REX_BLOCK": child_rec["pane_id"], "LOOMATIC_LANE": "child-rx",
+                                  "LOOMATIC_LANE_GENERATION": child_rec["generation"]}),
             "remote rex depth-2 child",
         )
 
@@ -941,8 +1869,8 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
             "LOOMATIC_LANE": "sub-loc",
             "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
         }
-        child = self.lane("start", "child-rem", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd),
-                          "--force", FAKE_AGENT_MODE="idle", **sub_env)
+        child = self.lane_in_block(sub_rec["pane_id"], "start", "child-rem", "--kind", "claude", "--machine", "box2",
+                                   "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **sub_env)
         self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
         child_rec = self.record("child-rem")
         child_mirror = self.mirror("child-rem")
@@ -950,6 +1878,167 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
             self.assertEqual(data.get("depth"), 2, f"{where}: {data!r}")
             self.assertEqual(data.get("parent"), "sub-loc", f"{where}: {data!r}")
             self.assertFalse(data.get("orchestrate"), f"{where}: {data!r}")
+
+    def test_remote_rex_lane_cannot_invoke_lane_remote_ops(self) -> None:
+        """F3 (Rex): `lane remote record|allow|close-mirror|release|put` from inside a remote Rex lane
+        (plain or coordinator) is refused and cannot self-promote, broaden allow, or touch sibling mirrors."""
+        self.assertEqual(self.lane("start", "plain-rx", "--kind", "claude", "--machine", "box2",
+                                   "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle").returncode, 0)
+        self.assertEqual(self.lane("start", "other-rx", "--kind", "claude", "--machine", "box2",
+                                   "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle").returncode, 0)
+        self.assertEqual(self.lane("start", "other2-rx", "--kind", "claude", "--machine", "box2",
+                                   "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle").returncode, 0)
+        plain_mirror = self.mirror("plain-rx")
+        other_mirror = self.mirror("other-rx")
+        other2_mirror = self.mirror("other2-rx")
+
+        plain_env = {
+            "XDG_STATE_HOME": str(self.peer_home),
+            "FAKE_ON_PEER": "1",
+            "REX_BLOCK": plain_mirror["pane_id"],
+            "LOOMATIC_LANE": "plain-rx",
+            "LOOMATIC_LANE_GENERATION": plain_mirror["generation"],
+        }
+        promote_payload = json.dumps({
+            "pane_id": plain_mirror["pane_id"],
+            "generation": plain_mirror["generation"],
+            "backend": "rex",
+            "role": "coordinator",
+            "orchestrate": True,
+            "depth": 1,
+            "allow": ["merge", "push-force"],
+        })
+        other_spec = json.dumps({"generation": other_mirror["generation"], "backend": "rex"})
+        other2_spec = json.dumps({"generation": other2_mirror["generation"], "backend": "rex"})
+        ops = (
+            ("record self-promote", ("remote", "record", "--protocol", "6", "--lane", "plain-rx",
+                                     "--data", promote_payload), None),
+            ("allow self", ("remote", "allow", "--protocol", "6", "--lane", "plain-rx",
+                            "--pane", plain_mirror["pane_id"], "--data", '["merge","push-force"]'), None),
+            ("allow sibling", ("remote", "allow", "--protocol", "6", "--lane", "other-rx",
+                               "--pane", other_mirror["pane_id"], "--data", '["push-force"]'), None),
+            ("put sibling", ("remote", "put", "--protocol", "6", "--lane", "other-rx", "--data", "evil.txt"),
+             base64.b64encode(b"pwn\n").decode()),
+            ("release sibling", ("remote", "release", "--protocol", "6", "--lane", "other-rx",
+                                 "--pane", other_mirror["pane_id"], "--data", other_spec), None),
+            ("close-mirror sibling", ("remote", "close-mirror", "--protocol", "6", "--lane", "other2-rx",
+                                      "--pane", other2_mirror["pane_id"], "--data", other2_spec), None),
+        )
+        for label, argv, stdin_text in ops:
+            with self.subTest(plain_remote_op=label):
+                res = self.lane_in_block(plain_mirror["pane_id"], *argv, state_path=self.peer_state,
+                                         stdin_text=stdin_text, **plain_env)
+                self.assert_refused_one_line_root(res, f"rex plain lane {label}")
+
+        plain_after = self.mirror("plain-rx")
+        self.assertFalse(plain_after.get("orchestrate"), plain_after)
+        self.assertNotEqual(plain_after.get("role"), "coordinator", plain_after)
+        self.assertEqual(plain_after.get("allow"), [], plain_after)
+        self.assertTrue((self.peer_lanes / "other-rx.mirror").exists())
+        self.assertTrue((self.peer_lanes / "other2-rx.mirror").exists())
+        self.assertEqual(self.mirror("other-rx").get("allow"), [])
+        self.assertFalse((self.peer_lanes / "other-rx/evil.txt").exists())
+
+        # Even a legitimate remote Rex sub-coordinator is refused `lane remote`.
+        self.assertEqual(self.lane("start", "sub-rx2", "--role", "coordinator", "--machine", "box2",
+                                   "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle").returncode, 0)
+        sub_mirror = self.mirror("sub-rx2")
+        sub_peer_env = {
+            "XDG_STATE_HOME": str(self.peer_home),
+            "FAKE_ON_PEER": "1",
+            "REX_BLOCK": sub_mirror["pane_id"],
+            "LOOMATIC_LANE": "sub-rx2",
+            "LOOMATIC_LANE_GENERATION": sub_mirror["generation"],
+        }
+        sub_allow = self.lane_in_block(sub_mirror["pane_id"], "remote", "allow", "--protocol", "6",
+                                       "--lane", "sub-rx2", "--pane", sub_mirror["pane_id"],
+                                       "--data", '["push-force"]', state_path=self.peer_state, **sub_peer_env)
+        self.assert_refused_one_line_root(sub_allow, "rex sub-coordinator lane remote allow")
+        self.assertEqual(self.mirror("sub-rx2").get("allow"), [])
+
+    def test_local_herdr_sub_starting_remote_rex_child_pins_coordinator(self) -> None:
+        """F2b (`--machine` across multiplexers): a local Herdr sub starting a remote Rex child
+        (`MUX_BACKEND=rex --machine box2`) pins coordinator to the sub's own Herdr pane so the sub drives it,
+        status shows it in the subtree, and plain `close <sub>` refuses while it lives."""
+        herdr_bin = self.tmp / "herdr-srv-bin"
+        herdr_bin.mkdir(exist_ok=True)
+        (herdr_bin / "herdr").write_text(FAKE_HERDR_SERVER)
+        (herdr_bin / "herdr").chmod(0o755)
+        wrap_executable(herdr_bin, "herdr", "herdr-real", HERDR_PANE_PID_WRAPPER)
+        herdr_state = self.tmp / "herdr-srv-state.json"
+        herdr_state.write_text(json.dumps({"panes": [{
+            "pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1",
+            "label": "coordinator", "agent_session": {"value": "own-session"},
+        }]}))
+        herdr_log = self.tmp / "herdr-srv-calls.log"
+        pane_pids = self.tmp / "herdr-srv-pids.json"
+        pane_pids.write_text("{}")
+        dual_env = {
+            "PATH": system_path(herdr_bin, self.bin),
+            "FAKE_STATE": str(herdr_state),
+            "FAKE_LOG": str(herdr_log),
+            "FAKE_PANE_PIDS": str(pane_pids),
+            "HERDR_SOCKET_PATH": str(self.tmp / "no-herdr.sock"),
+        }
+        herdr_root = {**dual_env, "MUX_BACKEND": "herdr", "HERDR_PANE_ID": "w1:p1",
+                      "CLAUDE_CODE_SESSION_ID": "own-session"}
+
+        sub = self.lane("start", "sub-h", "--role", "coordinator", "--cwd", str(self.cwd), "--force", **herdr_root)
+        self.assertEqual(sub.returncode, 0, sub.stdout + sub.stderr)
+        sub_rec = self.record("sub-h")
+        sub_h_env = {
+            **dual_env,
+            "CLAUDE_CODE_SESSION_ID": "",
+            "HERDR_PANE_ID": sub_rec["pane_id"],
+            "LOOMATIC_LANE": "sub-h",
+            "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
+        }
+
+        # Start remote Rex child on box2 both with inherited REX_BLOCK=CALLER and with REX_BLOCK unset.
+        for child_name, rex_block in (("child-rem-rex", CALLER), ("child-rem-rex2", "")):
+            with self.subTest(remote_cross_start=child_name):
+                started = run_in_herdr_pane(
+                    pane_pids, sub_rec["pane_id"], HERDR_LANE,
+                    ("start", child_name, "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd), "--force"),
+                    self.env(**{**sub_h_env, "MUX_BACKEND": "rex", "REX_BLOCK": rex_block,
+                                "FAKE_AGENT_MODE": "idle"}),
+                )
+                self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+                rec = self.record(child_name)
+                self.assertEqual(
+                    (rec.get("coordinator"), rec.get("parent"), rec.get("depth"), rec.get("machine"),
+                     rec.get("backend")),
+                    (sub_rec["pane_id"], "sub-h", 2, "box2", "rex"),
+                    f"{child_name} must pin coordinator to sub-h's Herdr pane: {rec!r}",
+                )
+
+        # Sub-h drives its remote Rex child, status shows it in subtree, plain close sub-h refuses.
+        sent = run_in_herdr_pane(
+            pane_pids, sub_rec["pane_id"], HERDR_LANE,
+            ("send", "child-rem-rex", "hi", "--no-wait"),
+            self.env(**{**sub_h_env, "MUX_BACKEND": "herdr"}),
+        )
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+
+        sub_status = run_in_herdr_pane(
+            pane_pids, sub_rec["pane_id"], HERDR_LANE,
+            ("status", "--json"),
+            self.env(**{**sub_h_env, "MUX_BACKEND": "herdr"}),
+        )
+        self.assertEqual(sub_status.returncode, 0, sub_status.stdout + sub_status.stderr)
+        sub_rows = {row["lane"]: row for row in json.loads(sub_status.stdout)}
+        self.assertTrue({"sub-h", "child-rem-rex", "child-rem-rex2"}.issubset(sub_rows), sub_rows)
+        self.assertEqual(sub_rows["child-rem-rex"].get("parent"), "sub-h")
+
+        refused = self.lane("close", "sub-h", **herdr_root)
+        self.assertIn("--cascade", self.assert_refused_clean(refused, "plain close sub-h with remote Rex children"))
+        self.assertTrue((self.lanes / "sub-h.lane").exists())
+        self.assertTrue((self.lanes / "child-rem-rex.lane").exists())
+
+        cascaded = self.lane("close", "sub-h", "--cascade", **herdr_root)
+        self.assertEqual(cascaded.returncode, 0, cascaded.stdout + cascaded.stderr)
+        for name in ("sub-h", "child-rem-rex", "child-rem-rex2"):
+            self.assertFalse((self.lanes / f"{name}.lane").exists())
 
 
 if __name__ == "__main__":
