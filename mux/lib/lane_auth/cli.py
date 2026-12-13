@@ -152,7 +152,9 @@ def pre_push_main(argv: list[str]) -> int:
     if refusal:
         lane, allowed = exec_lane(dict(os.environ))
         if allowed:
-            refusal = None if set(PUSH_CAPABILITIES) <= allowed else check(allowed)
+            # A refusal no capability satisfies (no real git, an internal error) stands, as in exec_main.
+            if refusal.capability is not None:
+                refusal = None if set(PUSH_CAPABILITIES) <= allowed else check(allowed)
         if refusal and (message := explain(lane, allowed, refusal, layer=EXEC_LAYER)):
             print(f"pre-push: {message}", file=sys.stderr)
             return 1
