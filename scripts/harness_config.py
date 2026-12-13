@@ -97,9 +97,13 @@ INSTALLED_LAUNCHER_LINE = r"\A#!(?:/\S*)?/" + re.escape(HOOK_PYTHON) + r"\n"
 
 def launcher_shebang(home: Path) -> bytes | None:
     """The first line (with its newline) an installed Python launcher gets: `#!<home>/HOOK_PYTHON`; None when that
-    path cannot be one (whitespace or a NUL in it, or longer than MAX_SHEBANG)."""
+    path cannot be one: a relative home (the kernel would resolve it against the caller's working directory), a
+    whitespace or control byte in it (any byte up to 0x20, or 0x7f: what INSTALLED_LAUNCHER_LINE's \\S excludes
+    and more), or longer than MAX_SHEBANG."""
+    if not home.is_absolute():
+        return None
     line = b"#!" + os.fsencode(home / HOOK_PYTHON)
-    if len(line) > MAX_SHEBANG or any(byte in b" \t\r\n\0" for byte in line):
+    if len(line) > MAX_SHEBANG or any(byte <= 0x20 or byte == 0x7F for byte in line):
         return None
     return line + b"\n"
 
@@ -111,15 +115,6 @@ def installed_launcher(content: bytes, home: Path) -> bytes:
     if shebang is None or not content.startswith(ENV_PYTHON_SHEBANG):
         return content
     return shebang + content[len(ENV_PYTHON_SHEBANG):]
-
-
-def launcher_source(content: bytes, home: Path) -> bytes:
-    """installed_launcher reversed: an installed launcher's bytes as its repository copy has them (what drift checks
-    compare with the source)."""
-    shebang = launcher_shebang(home)
-    if shebang is None or not content.startswith(shebang):
-        return content
-    return ENV_PYTHON_SHEBANG + content[len(shebang):]
 
 
 def hook_python_missing(home: Path) -> str:

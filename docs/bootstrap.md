@@ -216,23 +216,33 @@ launchers run on one known CPython instead: the minor version pinned in
 `uv python install` reads too. Every real install makes sure it is in
 `~/.local/share/loomatic/python`: an interpreter of the pinned minor already there is
 used as it is (no reinstall, no network), otherwise
-`uv python install <pin> --install-dir ~/.local/share/loomatic/python --no-bin --no-config`
-(uv from `~/.local/bin`, else `PATH`) installs it there, never in uv's own directory,
-`~/.local/bin` or the user's default Python. The interpreter must run, be exactly the
-pinned minor, at least 3.11, and import the standard-library modules the guard, Engram
-and the notifier use. Then, before it syncs any component, the install points
+`uv python install <pin> --install-dir ~/.local/share/loomatic/python --no-bin --no-config --no-cache`
+installs it there, never in uv's own directory, `~/.local/bin` or the user's default
+Python. That uv is the bootstrap-managed `~/.local/bin/uv` (a link into its pinned
+release under `~/.local/share/uv`), else the first `uv` in an absolute `PATH` entry, and
+it runs without any inherited `UV_*` variable (`UV_CONFIG_FILE` or
+`UV_PYTHON_DOWNLOADS_JSON_URL` would replace uv's bundled download checksums even with
+`--no-config`). Nothing there is run or installed into while a path segment from the
+home down to `~/.local/share/loomatic/python` is a link or not a directory, and an
+interpreter there counts only while it resolves inside that directory (uv's own
+minor-to-patch link does). The interpreter, run with `-I -B`, must print exactly the one
+line asked for (a fresh nonce, `cpython`, its version): CPython, exactly the pinned
+minor, at least 3.11, importing the standard-library modules the guard, Engram and the
+notifier use, within 10 seconds. Then, before it syncs any component, the install points
 `~/.local/lib/loomatic/python3` at it, atomically; its preflight refuses a file,
 directory or symlinked directory in the way before anything is written. No uv, a failed
-or timed-out download, or an interpreter that fails those checks is one warning, never a
-failed install: the link keeps its current target while that is a working Python 3.11+,
-else (a first install, a dangling link) it gets the interpreter running the install (a
-virtual environment's base interpreter; the `python3` on `PATH` instead when it is that
-same file, so Homebrew's `/opt/homebrew/bin/python3` follows brew upgrades).
+or timed-out download, an unreadable or linked directory, or no interpreter that passes
+those checks is one warning, never a failed install: the link keeps its current target
+while that passes the same checks (any minor from 3.11) and was not just rejected, else
+(a first install, a dangling or broken link) it gets the interpreter running the install
+(a virtual environment's base interpreter; the `python3` on `PATH` instead when it is
+that same file, so Homebrew's `/opt/homebrew/bin/python3` follows brew upgrades).
 `UV_PYTHON_DOWNLOADS=never` is honored the same way, with a plain line instead of the
 warning. A dry run only says which it would do. The installed CPython is like a
-dependency: a failed install restores the link, not that directory (a failed uv run
-removes what it created); a newer patch release comes only with a new pin or once the
-directory is removed. Moving the pin is a repository change: `.python-version` (CI
+dependency: a failed install restores the link, not that directory; a uv run that does
+not end with a verified interpreter (a failure, a timeout, a signal) removes what it
+created (the directory, or only the entries it added to one that was there); a newer
+patch release comes only with a new pin or once the directory is removed. Moving the pin is a repository change: `.python-version` (CI
 follows it) and a new install on each machine.
 The link earlier syncs kept at the former path `~/.local/lib/dotfiles/python3` is
 removed then (and `~/.local/lib/dotfiles` once empty) when it points at the same
@@ -249,7 +259,8 @@ the install copies into `~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`,
 it directly: their installed copy's first line is `#!<home>/.local/lib/loomatic/python3`
 (the link, not its target, so a new pin needs no new launcher) where the repository copy
 has `#!/usr/bin/env python3`, which keeps running from the checkout; a home whose link
-path cannot be a `#!` line (whitespace, over 127 bytes) keeps the env line. Shell
+path cannot be a `#!` line (whitespace or a control character, over 127 bytes) keeps the
+env line, and `--home` is made absolute first, so no launcher gets a relative `#!` line. Shell
 wrappers (`agent-memory`, `pi-memory`, the `rex` shim) are copied as they are and name
 the link themselves. The comparisons with the repository (a repeat install's backup
 decision, the machine report's digests, retired fingerprints) read an installed launcher
