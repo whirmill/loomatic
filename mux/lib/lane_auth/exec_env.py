@@ -23,6 +23,32 @@ def shims_dir() -> Path:
     return GUARD_FILE.parent / "mux_lane" / "shims"
 
 
+SHIM_MARKER = "lane-shim.sh"  # what lane-shim.sh skips a PATH directory for: it holds the shims
+
+
+def real_program(name: str, environ: dict[str, str]) -> str | None:
+    """The real NAME the guard runs itself (its own git calls), never a lane shim: the first executable file NAME on
+    environ's PATH (os.defpath when unset) outside the lane's shims, as lane-shim.sh resolves it (a directory holding
+    lane-shim.sh is skipped), and outside LOOMATIC_LANE_SHIMS and shims_dir(); a link resolving into a shims directory
+    is skipped too. Empty and relative PATH entries are skipped (the guard's own git never runs from wherever the
+    command runs). None when there is none: the caller refuses (fail closed)."""
+    shims = {os.path.realpath(path) for path in (str(shims_dir()), environ.get("LOOMATIC_LANE_SHIMS") or "") if path}
+
+    def shim_directory(directory: str) -> bool:
+        return os.path.realpath(directory) in shims or os.path.isfile(os.path.join(directory, SHIM_MARKER))
+
+    for entry in environ.get("PATH", os.defpath).split(os.pathsep):
+        if not entry or not os.path.isabs(entry) or shim_directory(entry):
+            continue
+        candidate = os.path.join(entry, name)
+        if not (os.path.isfile(candidate) and os.access(candidate, os.X_OK)):
+            continue
+        if shim_directory(os.path.dirname(os.path.realpath(candidate))):
+            continue
+        return candidate
+    return None
+
+
 # How every exec-time entry point runs the guard (the shims, the pre-push hook, direnv-child): isolated (-I: no
 # PYTHONPATH, PYTHONUSERBASE, PYTHONHOME or PYTHONSTARTUP, no user site, no script directory on sys.path, so no
 # sitecustomize or usercustomize of the caller's runs first) and without bytecode (-B). lane-shim.sh's fast path

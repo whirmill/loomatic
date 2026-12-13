@@ -7,7 +7,7 @@ import os
 import shlex
 import shutil
 
-from .base import BACKGROUND, MAX_DEPTH, Refusal, TOO_COMPLEX, Uncheckable
+from .base import BACKGROUND, MAX_DEPTH, NoRealGit, Refusal, TOO_COMPLEX, Uncheckable
 from .lexer import RESERVED, _lex, _plain
 from .words import (
     APPEND, ASSIGNMENT, ASSIGNMENT_NAME, Arithmetic, DECLARATIONS, Expanded, NAME, PYTHONS, UNKNOWN_VALUE, readings,
@@ -20,6 +20,7 @@ from .kubeconfig import read_kubeconfigs
 from .forges import gh_api_merge, gh_words, glab_api_graphql_merge, glab_api_merge, glab_words
 from .guard_git import GitRules
 from .guard_exec import ExecReadings
+from .exec_env import real_program
 
 
 class Guard(GitRules, ExecReadings):
@@ -27,12 +28,14 @@ class Guard(GitRules, ExecReadings):
     lane holding `allowed`; background_only: a coordinator's reading (only backgrounding `&` refuses)."""
 
     def __init__(self, cwd: str | None, environ: dict[str, str] | None = None,
-                 allowed: set[str] | None = None, *, git_program: str = "git",
+                 allowed: set[str] | None = None, *, git_program: str | None = None,
                  background_only: bool = False) -> None:
         # A coordinator's reading (no lane): only backgrounding `&` refuses, anywhere the guard can read it; no
         # capability is looked up (no git, gh or kubeconfig reads) and text it cannot read is skipped, not refused.
         self.background_only = background_only
-        self.git_program = git_program  # the exec-time check runs the real git, never its own shim
+        # The git the guard runs itself: the caller's (the git shim's real git), else resolved on first use outside
+        # the lane's shims (real_program), never a shim; none there refuses (NoRealGit, fail closed).
+        self._git_program = git_program
         self.gh_program: str | None = None  # the real gh, for its aliases (exec time only)
         self.glab_program: str | None = None  # the real glab, for its aliases (exec time only)
         self.environ = dict(os.environ if environ is None else environ)
@@ -49,6 +52,21 @@ class Guard(GitRules, ExecReadings):
         self.shells: dict[tuple[str, str, str | None], str | None] = {}
         self.repo_options: list[str] = []  # --git-dir/--work-tree of the git command being read
         self.git_env: dict[str, str] = {}  # its GIT_DIR/GIT_WORK_TREE prefix assignments
+
+    @property
+    def git_program(self) -> str:
+        """The real git for the guard's own git calls (see __init__); raises NoRealGit when there is none."""
+        if self._git_program is None:
+            found = real_program("git", self.environ)
+            if found is None:
+                raise NoRealGit("no real git outside the lane's shims on PATH, so the guard cannot read the "
+                                "repository")
+            self._git_program = found
+        return self._git_program
+
+    @git_program.setter
+    def git_program(self, value: str | None) -> None:
+        self._git_program = value
 
     # ---------------------------------------------------------------- entry
 

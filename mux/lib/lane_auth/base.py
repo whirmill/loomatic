@@ -45,6 +45,15 @@ class Uncheckable(Exception):
         self.what = what
 
 
+class NoRealGit(Exception):
+    """No real git outside the lane's shims for a check the guard runs itself: the check is refused (fail closed),
+    never skipped. Not an Uncheckable, so no reading that tolerates text it cannot read can swallow it."""
+
+    def __init__(self, what: str) -> None:
+        super().__init__(what)
+        self.what = what
+
+
 MAX_DEPTH = 8  # nested shell command lines (sh -c, eval, $(...)) the guard reads; deeper is refused
 TOO_COMPLEX = "too many nested shell readings"
 UNBALANCED = "unbalanced quotes or an unclosed substitution"
