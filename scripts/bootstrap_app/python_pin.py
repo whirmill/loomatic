@@ -16,12 +16,14 @@ standard-library modules the lane authority guard, Engram and the notifier use. 
 
 No uv, a failed or timed-out uv, an unreadable or linked directory, or no candidate that passes verification is one
 WARNING, never a failed install: the link keeps its current target while that passes the same verification (any
-minor >= MIN_PYTHON) and was not just rejected, else (a first install, a dangling or broken link) it gets the
-bootstrap's own interpreter, as before the pin. uv refusing downloads (UV_PYTHON_DOWNLOADS=never, the hermetic test
-suite's setting) is a decision, not a failure: one plain line, the same fallback. The installed CPython is uv's
+minor >= MIN_PYTHON), was not just rejected and, when spelled under the directory, resolves inside it with no linked
+segment, else (a first install, a dangling or broken link) it gets the bootstrap's own interpreter, as before the
+pin. uv refusing downloads (UV_PYTHON_DOWNLOADS=never, the hermetic test suite's setting) is a decision, not a
+failure: one plain line, the same fallback. The installed CPython is uv's
 external effect, like a dependency: a rolled-back install restores the link, not the directory; a uv run that does not
-end with a verified interpreter (a failure, a timeout, a signal) removes what it created: the directory when this run
-created it, else only the entries it added.
+end with a verified interpreter (a failure, a timeout, a signal) removes what it created, never through a link: the
+directory when this run created it, then each ancestor this run created while it is still empty (never recursively:
+another process's files under ~/.local/share stay), else only the entries it added.
 """
 from __future__ import annotations
 
@@ -167,17 +169,32 @@ class PythonPinMixin:
 
     def hooks_python_fallback(self, rejected: Collection[str] = ()) -> str:
         """The interpreter the link keeps without the pin: its current target while that is absolute, was not just
-        rejected and passes python_problem (any minor >= MIN_PYTHON), else the bootstrap's own (a first install, a
-        dangling or broken link)."""
+        rejected, is not reached through an unsafe pin directory (pin_path_refused) and passes python_problem (any
+        minor >= MIN_PYTHON), else the bootstrap's own (a first install, a dangling or broken link)."""
         link = self.home / HOOK_PYTHON
         if link.is_symlink():
             current = os.readlink(link)
             refused = {*rejected, *(os.path.realpath(path) for path in rejected)}
             if (os.path.isabs(current) and current not in refused and os.path.realpath(current) not in refused
+                    and not self.pin_path_refused(Path(current))
                     and os.path.isfile(current) and os.access(current, os.X_OK)
                     and python_problem(current, None, cwd=self.home) is None):
                 return current
         return bootstrap_python()
+
+    def pin_path_refused(self, target: Path) -> bool:
+        """Whether target, spelled under ~/PINNED_PYTHON_DIR, may not be kept or run: a segment from the home down to
+        the directory is a link or not a directory, or target does not resolve inside it (an escaping candidate
+        link, a missing target, a link loop). A target spelled elsewhere is not refused here."""
+        install_dir = self.home / PINNED_PYTHON_DIR
+        if not target.is_relative_to(install_dir):
+            return False
+        if unsafe_segment(install_dir, self.home) is not None:
+            return True
+        try:
+            return not target.resolve(strict=True).is_relative_to(install_dir.resolve(strict=True))
+        except (OSError, RuntimeError):
+            return True
 
     def hooks_python_target(self) -> str:
         """The interpreter this install records at ~/HOOK_PYTHON: the pinned CPython, installed with uv when it is
@@ -263,13 +280,26 @@ class PythonPinMixin:
         return self.pin_fallback(f"no verified CPython {pin} in {where} ({problem})", rejected=rejected)
 
     def remove_pin_leftovers(self, install_dir: Path, created: Path | None, before: set[str]) -> None:
-        """Undo a uv run that did not end with a verified interpreter: the topmost directory it created, else only
-        the entries it added to install_dir (never through a link)."""
-        if created is not None:
-            if created.is_dir() and not created.is_symlink():
-                shutil.rmtree(created, ignore_errors=True)
-            return
+        """Undo a uv run that did not end with a verified interpreter, never through a link (nothing at all while a
+        segment from the home down to install_dir is one): when this run created install_dir, remove it, then each
+        ancestor up to the topmost one this run created while it is still empty (rmdir: another process's files keep
+        it, and nothing above install_dir is ever removed recursively); else only the entries it added to
+        install_dir."""
         if unsafe_segment(install_dir, self.home) is not None:
+            return
+        if created is not None:
+            remove_path(install_dir)
+            current = install_dir.parent
+            while current != self.home and current.is_relative_to(created):
+                if unsafe_segment(current, self.home) is not None:
+                    return
+                try:
+                    current.rmdir()
+                except FileNotFoundError:
+                    pass
+                except OSError:  # not empty (another process wrote there) or not removable: keep it and above
+                    return
+                current = current.parent
             return
         try:
             added = set(os.listdir(install_dir)) - before

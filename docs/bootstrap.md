@@ -233,7 +233,9 @@ notifier use, within 10 seconds. Then, before it syncs any component, the instal
 directory or symlinked directory in the way before anything is written. No uv, a failed
 or timed-out download, an unreadable or linked directory, or no interpreter that passes
 those checks is one warning, never a failed install: the link keeps its current target
-while that passes the same checks (any minor from 3.11) and was not just rejected, else
+while that passes the same checks (any minor from 3.11), was not just rejected and, when
+it lies under `~/.local/share/loomatic/python`, resolves inside that directory with no
+linked segment (it is not run otherwise), else
 (a first install, a dangling or broken link) it gets the interpreter running the install
 (a virtual environment's base interpreter; the `python3` on `PATH` instead when it is
 that same file, so Homebrew's `/opt/homebrew/bin/python3` follows brew upgrades).
@@ -241,7 +243,9 @@ that same file, so Homebrew's `/opt/homebrew/bin/python3` follows brew upgrades)
 warning. A dry run only says which it would do. The installed CPython is like a
 dependency: a failed install restores the link, not that directory; a uv run that does
 not end with a verified interpreter (a failure, a timeout, a signal) removes what it
-created (the directory, or only the entries it added to one that was there); a newer
+created, never through a link: the directory and then each parent this run created
+while it is still empty (never recursively, so other programs' files under
+`~/.local/share` stay), or only the entries it added to one that was there; a newer
 patch release comes only with a new pin or once the directory is removed. Moving the pin is a repository change: `.python-version` (CI
 follows it) and a new install on each machine.
 The link earlier syncs kept at the former path `~/.local/lib/dotfiles/python3` is
