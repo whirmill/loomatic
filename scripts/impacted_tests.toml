@@ -98,7 +98,7 @@ roots = [
 "zsh/" = ["scripts/test_zsh_*.py", "scripts/test_toolkit_bootstrap.py"]
 # scripts/: a test file, a module some test imports or names, and these.
 "scripts/check_" = ["scripts/test_script_checks.py"]
-"scripts/measure_engram_recall.py" = ["scripts/test_measure_engram_recall.py"]
+"scripts/measure_engram_recall.py" = ["scripts/test_measure_engram_recall.py", "scripts/test_measure_hot_paths.py"]
 "scripts/measure_hot_paths.py" = ["scripts/test_measure_hot_paths.py"]
 "scripts/script_checks.py" = ["scripts/test_script_checks.py"]
 "scripts/test_" = []
