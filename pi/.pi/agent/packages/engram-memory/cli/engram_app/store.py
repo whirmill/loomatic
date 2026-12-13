@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote_from_bytes
 
 from .base import atomic_json, digest, plain, read_json
 from .binary import verified_binary
@@ -167,6 +168,12 @@ class Listing:
         return self._read[row["id"]]
 
 
+def file_uri(path: Path) -> str:
+    """`path.as_uri()` for an absolute path, without the urllib.request import it costs on Python 3.13+:
+    every byte but unreserved ones and "/" percent-encoded, so a "?", "#" or "%" stays in the path."""
+    return "file://" + quote_from_bytes(os.fsencode(path), safe="/")
+
+
 def metadata_rows(database: Path, info: dict[str, Any]) -> tuple[sqlite3.Connection, list[dict[str, Any]]] | None:
     """The store's rows (metadata columns only) and the open read-only connection, or None to fall back."""
     if not read_only_safe(database):
@@ -174,7 +181,7 @@ def metadata_rows(database: Path, info: dict[str, Any]) -> tuple[sqlite3.Connect
     connection = None
     try:
         # mode=ro: SQLite writes neither the database nor its journal/WAL, and cannot change the schema.
-        connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=READ_TIMEOUT)
+        connection = sqlite3.connect(file_uri(database) + "?mode=ro", uri=True, timeout=READ_TIMEOUT)
         if metadata_supported(connection):
             values = connection.execute(f"SELECT {', '.join(METADATA)} FROM observations WHERE project = ? "
                                         "ORDER BY id", (info["project"],)).fetchall()

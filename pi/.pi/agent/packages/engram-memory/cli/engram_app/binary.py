@@ -1,12 +1,9 @@
 """The pinned Engram binary."""
 from __future__ import annotations
 
-import io
 import os
 import platform
-import tarfile
 import tempfile
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +16,16 @@ ARCHIVES = {
     ("Linux", "aarch64"): ("linux_arm64", "3309e9c0bbb539d183fd5aa9f9a13cd7aa0e81ec2512b5bedefb8b2bdd35b3e5"),
     ("Linux", "x86_64"): ("linux_amd64", "715fda625556e46d65ddb4526bb7f88a3fee5339ca3c44ce44cc652f17fa57f1"),
 }
+
+
+def __getattr__(name: str) -> Any:
+    """`binary.urllib`, with urllib.request loaded, on first use only (PEP 562): the download's module
+    stays reachable here (tests replace urllib.request.urlopen through it) without every command paying
+    for urllib.request, ssl, http and email."""
+    if name == "urllib":
+        import urllib.request
+        return urllib
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def archive_spec() -> tuple[str, str]:
@@ -51,6 +58,11 @@ def install(root: Path) -> dict[str, Any]:
     plain(target)
     if target.exists():
         return verified_binary(root)[1]
+    # Only a download needs these (urllib.request brings ssl, http and email): not every command.
+    import io
+    import tarfile
+    import urllib.request
+
     name, sha = archive_spec()
     url = f"https://github.com/Gentleman-Programming/engram/releases/download/v{VERSION}/engram_{VERSION}_{name}.tar.gz"
     with urllib.request.urlopen(url, timeout=60) as response:
