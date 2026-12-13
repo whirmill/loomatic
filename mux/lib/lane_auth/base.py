@@ -65,3 +65,6 @@ BACKGROUND = "backgrounding with &"
 class Refusal:
     capability: str | None
     what: str
+    # Why a capability the lane holds does not hold here (a delegated grant's repository, the repository's
+    # `[authority] never_delegate`, a policy it cannot read: lane_auth/scope.py); None when that is not the reason.
+    scope: str | None = None

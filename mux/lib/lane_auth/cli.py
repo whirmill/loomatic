@@ -84,11 +84,13 @@ def direnv_child_main(argv: list[str]) -> int:
     return 0  # not reached
 
 
-def exec_check(name: str, real: str, args: list[str], allowed: set[str]) -> Refusal | None:
-    """The exec-time guard's refusal of one shimmed argv for a lane holding `allowed`."""
+def exec_check(name: str, real: str, args: list[str], allowed: set[str],
+               scope: tuple[str, ...] | None = None) -> Refusal | None:
+    """The exec-time guard's refusal of one shimmed argv for a lane holding `allowed` (where `scope` lets it)."""
     try:
         # git: the real git the shim found; any other name: the guard resolves its own outside the shims.
-        guard = Guard(os.getcwd(), dict(os.environ), allowed=allowed, git_program=real if name == "git" else None)
+        guard = Guard(os.getcwd(), dict(os.environ), allowed=allowed, git_program=real if name == "git" else None,
+                      scope=scope)
         if name == "git":
             return guard.exec_git(args)
         if name == "gh":
@@ -115,8 +117,8 @@ def exec_main(argv: list[str]) -> int:
     refusal = exec_check(name, real, args, set())
     if refusal:
         lane, allowed = exec_lane(dict(os.environ))
-        if allowed:
-            refusal = exec_check(name, real, args, allowed)
+        if allowed:  # where they hold: a delegated grant's scope (lanes.Capabilities)
+            refusal = exec_check(name, real, args, allowed, getattr(allowed, "scope", None))
         if refusal and (message := explain(lane, allowed, refusal, layer=EXEC_LAYER)):
             print(f"{name}: {message}", file=sys.stderr)
             return 1
@@ -139,9 +141,9 @@ def pre_push_main(argv: list[str]) -> int:
     if len(argv) < 1:
         return 0
 
-    def check(allowed: set[str]) -> Refusal | None:
+    def check(allowed: set[str], scope: tuple[str, ...] | None = None) -> Refusal | None:
         try:
-            return Guard(os.getcwd(), dict(os.environ), allowed=allowed).pre_push(
+            return Guard(os.getcwd(), dict(os.environ), allowed=allowed, scope=scope).pre_push(
                 os.getcwd(), argv[0], updates, argv[1] if len(argv) > 1 else None)
         except NoRealGit as error:  # fail closed
             return Refusal(None, error.what)
@@ -151,10 +153,12 @@ def pre_push_main(argv: list[str]) -> int:
     refusal = check(set())
     if refusal:
         lane, allowed = exec_lane(dict(os.environ))
+        scope = getattr(allowed, "scope", None)  # where they hold: a delegated grant's (lanes.Capabilities)
         if allowed:
-            # A refusal no capability satisfies (no real git, an internal error) stands, as in exec_main.
+            # A refusal no capability satisfies (no real git, an internal error) stands, as in exec_main; a lane with
+            # every push capability skips the check unless a delegated grant narrows where they hold.
             if refusal.capability is not None:
-                refusal = None if set(PUSH_CAPABILITIES) <= allowed else check(allowed)
+                refusal = None if set(PUSH_CAPABILITIES) <= allowed and scope is None else check(allowed, scope)
         if refusal and (message := explain(lane, allowed, refusal, layer=EXEC_LAYER)):
             print(f"pre-push: {message}", file=sys.stderr)
             return 1

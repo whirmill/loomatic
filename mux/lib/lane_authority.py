@@ -9,7 +9,8 @@ this machine (a start record <lane>.lane or a mirror <lane>.mirror, in
 ${XDG_STATE_HOME:-~/.local/state}/lane; the ones whose pane_id is HERDR_PANE_ID or
 REX_BLOCK, else the lane's own by name), as lane start wrote it or `lane allow
 <lane> +CAP|-CAP` changed it, held only while the delegated grant it names stands and its
-`expires` is ahead (lane_auth/grants.py); LOOMATIC_LANE_ALLOW only without such a record:
+`expires` is ahead (lane_auth/grants.py), and then only in a repository that grant and the repository's
+[authority] never_delegate allow (lane_auth/scope.py); LOOMATIC_LANE_ALLOW only without such a record:
 
   merge            gh pr merge, glab mr merge, gh api PUT .../pulls/N/merge, a GraphQL merge
                    through gh api or glab api, and git push to the owning remote's
@@ -20,16 +21,20 @@ REX_BLOCK, else the lane's own by name), as lane start wrote it or `lane allow
   push-mirror      git push to a remote other than the owning one (.agents/forge.toml
                    `remote`, else origin)
   delete-merged    deleting branches of the owning remote that are all merged: git push
-                   --delete/-d or :branch, gh api -X DELETE repos/O/R/git/refs/heads/B, glab api
-                   -X DELETE projects/P/repository/branches/B; each tip (refs/remotes/<owning>/B,
-                   git's own remote tip in the pre-push hook, `git ls-remote` for an API call)
-                   an ancestor of refs/remotes/<owning>/<default>, never the default branch nor
-                   one in forge.toml [authority] protected_branches; push-force holds it too
+                   --delete/-d or :branch only; each tip (refs/remotes/<owning>/B, git's own
+                   remote tip in the pre-push hook) an ancestor of refs/remotes/<owning>/<default>,
+                   never the default branch, HEAD nor one in [authority] protected_branches (read
+                   only from the owning remote's default branch as fetched: none fetched, none is
+                   merged); push-force holds it too
   push-force       any other force push or remote branch or tag deletion, to any remote, the
                    lane's own branch included: git push --force/-f, --force-with-lease,
                    --force-if-includes, --mirror, --prune, --delete/-d, a +refspec or a :ref
-                   deletion, and a ref DELETE through gh api or glab api, whenever the guard cannot
-                   establish it as a merged-branch deletion (fail closed)
+                   deletion whenever the guard cannot establish it as a merged-branch deletion
+                   (fail closed); and every ref deletion or rewrite through a forge API, never
+                   judged merged, under every capability set: gh api DELETE, PATCH or PUT on
+                   git/refs, glab api DELETE on repository/branches, merged_branches or tags
+                   (placeholders included), a GraphQL deleteRef, updateRef or updateRefs, or a
+                   graphql body the guard cannot read
   kube-production  kubectl or helm against a context or cluster whose name contains
                    "prod" (--context, --kube-context, --cluster, --kubeconfig,
                    KUBECONFIG, HELM_KUBECONTEXT or the kubeconfig's current-context)
@@ -86,8 +91,9 @@ and their cover:
   unquoted heredoc bodies ($(...) and backticks expanded)    covered at exec time by the gh shim
   outer $VAR of a nested -c script (bash -c 'X=$PATH gh ...')  read by the text guard (single quotes expand nothing)
   emulate sh -c CMD, X=pu; git ${X}sh, xargs, find -exec      covered at exec time by the shims
-  gh api -X DELETE .../git/refs/..., glab api -X DELETE        not matched by the hooks' keyword prefilter (no
-  .../repository/branches/... (no push or merge keyword)     keyword); covered at exec time by the gh and glab
+  gh api -X DELETE .../git/refs/..., glab api -X DELETE        matched by the hooks' forge API patterns
+  .../repository/branches/..., a GraphQL deleteRef           (*gh*api*, *glab*api*), an absolute-path gh or glab
+                                                              included; covered at exec time by the gh and glab
                                                               shims
   git aliases, shell aliases, an absolute-path git push       covered at exec time by the pre-push hook
                                                               (not with --no-verify: docs/orchestration-authority.md)
@@ -164,8 +170,9 @@ Two-tier prefilter (keywords and the backgrounding `&`): the Claude Code, Codex,
 Antigravity (`scripts/harness_config.py`) and Pi (`lane-authority.ts`) hooks apply a
 two-tier prefilter before spawning `python3` for this guard:
   1. Inside a lane only, a literal keyword fast path
-     (`*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*`, plus JSON-escaped
-     `*\\\\u0026*` in the Claude Code and Codex hooks) spawns `python3` directly.
+     (`*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*`, the forge API calls
+     `*gh*api*|*glab*api*`, plus JSON-escaped `*\\\\u0026*` in the Claude Code and Codex hooks) spawns
+     `python3` directly.
   2. In a lane and a coordinator alike, when the payload contains `&` (`*\\&*`, or `\\u0026` in
      Antigravity's Go `encoding/json` payloads, decoded with `sed` along with `\\u003c`/`\\u003e`
      first), a fast regex prefilter (`(^|[^&><|;])&([^&>]|$)`, via `grep -qE` in sh hooks or JS
@@ -319,19 +326,22 @@ try:
     )
     from lane_auth.forges import (  # noqa: E402
         GH_COMMANDS, GH_VALUED_LONG, GH_VALUED_SHORT, GLAB_API_BOOLEAN, GLAB_API_VALUED, GLAB_BOOLEAN_FLAGS,
-        GLAB_COMMANDS, GLAB_PLACEHOLDER, GRAPHQL_MERGES, api_fields, gh_api_merge, gh_merge_endpoint, gh_method,
-        gh_words, glab_api_graphql_merge, glab_api_merge, glab_merge_endpoint, glab_words, graphql_merge,
-        parse_gh_aliases, parse_glab_aliases,
+        GLAB_COMMANDS, GLAB_PLACEHOLDER, GLAB_REF_COLLECTIONS, GH_REF_WRITE_METHODS, GRAPHQL_MERGES,
+        GRAPHQL_REF_WRITES, api_fields, api_repository, flag_values, gh_api_merge, gh_api_ref_write,
+        gh_merge_endpoint, gh_method, gh_words, glab_api_graphql_merge, glab_api_merge, glab_api_ref_write,
+        glab_merge_endpoint, glab_words, graphql_merge, graphql_ref_write, names_pair, parse_gh_aliases,
+        parse_glab_aliases, path_readings,
     )
     from lane_auth.grants import (  # noqa: E402
         ANSWER_CLASS, DEFAULT_EXPIRY_DAYS, GRANT_ID, GRANTS_DIR, MAX_EXPIRY_DAYS, NEVER_GRANTABLE_CAPABILITIES,
         NEVER_GRANTABLE_CLASSES, grant_caps, grant_file, grant_problem, lane_state, never_class, read_grant,
-        record_allow, timestamp,
+        record_allow, record_scope, timestamp,
     )
     from lane_auth.lanes import (  # noqa: E402
-        FORMER_LANE_VAR, LANE_VAR, MUX_ENV_PREFIXES, MUX_ROUTE_KEY, MUX_TIMEOUT, REX_APP_BIN, UNNAMED_LANE,
-        env_allow, exec_lane, former_lane, in_lane, lane_allows, lane_name, lane_python, lane_records,
-        lane_start_env, pane_argv, pane_root, process_ancestors, process_chain, recorded_allow,
+        FORMER_LANE_VAR, LANE_VAR, MUX_ENV_PREFIXES, MUX_ROUTE_KEY, MUX_TIMEOUT, REX_APP_BIN, UNNAMED_LANE, Capabilities, Held,
+        env_allow, exec_lane, exec_lane_scope, former_lane, held_scope, in_lane, lane_allows, lane_grants,
+        lane_held, lane_name, lane_python, lane_records, lane_start_env, pane_argv, pane_root, process_ancestors,
+        process_chain, recorded_allow,
     )
     from lane_auth.exec_env import (  # noqa: E402
         GUARD_FILE, GUARD_FLAGS, SHIM_MARKER, exec_guard_problem, git_config_count, git_config_key, lane_exec_env,
@@ -339,6 +349,7 @@ try:
     )
     from lane_auth.guard_git import GitRules  # noqa: E402
     from lane_auth.guard_exec import ExecReadings, same_executable  # noqa: E402
+    from lane_auth.scope import GH_TARGET_VARS, GLAB_TARGET_VARS, GrantScope, never_delegated  # noqa: E402
     from lane_auth.guard import Guard  # noqa: E402
     from lane_auth.reasons import (  # noqa: E402
         COORDINATOR_LAYER, EXEC_LAYER, coordinator_reason, explain, guard_failure_reason, refusal_reason,

@@ -18,21 +18,24 @@ from .wrappers import (
 )
 from .kubeconfig import read_kubeconfigs
 from .forges import (
-    gh_api_merge, gh_api_ref_deletion, gh_words, glab_api_branch_deletion, glab_api_graphql_merge, glab_api_merge,
-    glab_words,
+    api_repository, flag_values, gh_api_merge, gh_api_ref_write, gh_words, glab_api_graphql_merge, glab_api_merge,
+    glab_api_ref_write, glab_words,
 )
 from .guard_git import GitRules
 from .guard_exec import ExecReadings
+from .scope import GH_TARGET_VARS, GLAB_TARGET_VARS, GrantScope
 from .exec_env import real_program
 
 
-class Guard(GitRules, ExecReadings):
+class Guard(GitRules, ExecReadings, GrantScope):
     """One reading of shell text (check) or of a real argv at exec time (exec_git, exec_gh, exec_glab) for a
-    lane holding `allowed`; background_only: a coordinator's reading (only backgrounding `&` refuses)."""
+    lane holding `allowed`, narrowed by `scope` (the repository of each delegated grant on its records, "*" for any;
+    None without one: lane_auth/scope.py); background_only: a coordinator's reading (only backgrounding `&`
+    refuses)."""
 
     def __init__(self, cwd: str | None, environ: dict[str, str] | None = None,
                  allowed: set[str] | None = None, *, git_program: str | None = None,
-                 background_only: bool = False) -> None:
+                 background_only: bool = False, scope: tuple[str, ...] | None = None) -> None:
         # A coordinator's reading (no lane): only backgrounding `&` refuses, anywhere the guard can read it; no
         # capability is looked up (no git, gh or kubeconfig reads) and text it cannot read is skipped, not refused.
         self.background_only = background_only
@@ -51,6 +54,7 @@ class Guard(GitRules, ExecReadings):
         self.single = False  # the top-level line is one simple command (Guard.direnv)
         self.in_direnv = 0  # direnv exec readings being checked (Guard.direnv)
         self.allowed = set(allowed) if allowed else set()
+        self.scope = scope
         self.budget = SHELL_CANDIDATE_BUDGET
         self.shells: dict[tuple[str, str, str | None], str | None] = {}
         self.repo_options: list[str] = []  # --git-dir/--work-tree of the git command being read
@@ -94,12 +98,13 @@ class Guard(GitRules, ExecReadings):
         return None
 
     def stops(self, refusal: Refusal | None) -> bool:
-        """Whether a refusal ends the check: one the lane does not hold, or (background_only) a backgrounding `&`."""
+        """Whether a refusal ends the check: one the lane does not hold, or not where the command runs (its scope), or
+        (background_only) a backgrounding `&`."""
         if refusal is None:
             return False
         if self.background_only:
             return refusal.capability is None and refusal.what == BACKGROUND
-        return refusal.capability is None or refusal.capability not in self.allowed
+        return refusal.capability is None or refusal.capability not in self.allowed or bool(refusal.scope)
 
     def check_simple(self, raw: list[str], depth: int) -> Refusal | None:
         """One lexed simple command, in both readings of its unquoted expansions (Guard.check)."""
@@ -428,9 +433,9 @@ class Guard(GitRules, ExecReadings):
         if self.background_only:  # a coordinator: no capability is checked
             return None
         if name == "gh":
-            return self.gh(args)
+            return self.gh(args, env)
         if name == "glab":
-            return self.glab(args)
+            return self.glab(args, env)
         if name == "forge-task":
             return self.forge(args)
         if PYTHONS.match(name):
@@ -446,28 +451,42 @@ class Guard(GitRules, ExecReadings):
 
     # ---------------------------------------------------------------- merge and forge-task
 
-    def gh(self, args: list[str]) -> Refusal | None:
+    def gh(self, args: list[str], env: dict[str, str] | None = None) -> Refusal | None:
+        """The capability a gh argv needs, as this lane meets it where it runs (scoped)."""
         positionals = [word for _, word in gh_words(args) if word is not None]
-        if positionals[:2] == ["pr", "merge"] or [word for word in args if not word.startswith("-")][:2] == ["pr", "merge"]:
-            return Refusal("merge", "gh pr merge")
-        if positionals[:1] == ["api"] and gh_api_merge(args, positionals):
-            return Refusal("merge", "a merge through gh api")
+        refusal: Refusal | None = None
+        target = self.named_target(flag_values(args, "-R", "--repo"), env, GH_TARGET_VARS)
         if positionals[:1] == ["api"]:
-            return self.api_branch_deletion(gh_api_ref_deletion(args, positionals), "gh api")
-        return None
+            named = api_repository(args, positionals, gitlab=False)
+            target = target if named is None else named if target is None or target == named else ""
+            if gh_api_ref_write(args, positionals):
+                return Refusal("push-force", "a ref deletion or update through gh api (never judged merged: "
+                                             "push-force)")
+        if positionals[:2] == ["pr", "merge"] or [word for word in args if not word.startswith("-")][:2] == ["pr", "merge"]:
+            refusal = Refusal("merge", "gh pr merge")
+        elif positionals[:1] == ["api"] and gh_api_merge(args, positionals):
+            refusal = Refusal("merge", "a merge through gh api")
+        return self.scoped(refusal, self.here(), target)
 
-    def glab(self, args: list[str]) -> Refusal | None:
+    def glab(self, args: list[str], env: dict[str, str] | None = None) -> Refusal | None:
+        """The capability a glab argv needs, as this lane meets it where it runs (scoped)."""
         words = glab_words(args)
         head = args[:args.index("--")] if "--" in args else args
         if "-h" in head or "--help" in head:
             return None  # cobra prints the command's help and runs nothing
-        if words[:1] == ["mr"] and words[1:2] in (["merge"], ["accept"]):
-            return Refusal("merge", "glab mr merge")
-        if words[:1] == ["api"] and (glab_api_merge(args) or glab_api_graphql_merge(args)):
-            return Refusal("merge", "a merge through glab api")
+        refusal: Refusal | None = None
+        target = self.named_target(flag_values(args, "-R", "--repo"), env, GLAB_TARGET_VARS)
         if words[:1] == ["api"]:
-            return self.api_branch_deletion(glab_api_branch_deletion(args), "glab api")
-        return None
+            named = api_repository(args, words, gitlab=True)
+            target = target if named is None else named if target is None or target == named else ""
+            if glab_api_ref_write(args):
+                return Refusal("push-force", "a branch or tag deletion through glab api (never judged merged: "
+                                             "push-force)")
+        if words[:1] == ["mr"] and words[1:2] in (["merge"], ["accept"]):
+            refusal = Refusal("merge", "glab mr merge")
+        elif words[:1] == ["api"] and (glab_api_merge(args) or glab_api_graphql_merge(args)):
+            refusal = Refusal("merge", "a merge through glab api")
+        return self.scoped(refusal, self.here(), target)
 
     def forge(self, args: list[str]) -> Refusal | None:
         index = 0
@@ -479,7 +498,9 @@ class Guard(GitRules, ExecReadings):
             head = rest[:rest.index("--")] if "--" in rest else rest
             if "-h" in head or "--help" in head:
                 return None  # argparse prints the subcommand's help and runs nothing
-            return Refusal(f"forge-{step}", f"forge-task {step}")
+            values = flag_values(args[:index], "-R", "--repo")
+            return self.scoped(Refusal(f"forge-{step}", f"forge-task {step}"), self.here(),
+                               (values[0] if len(set(values)) == 1 else "") if values else None)
         return None
 
     # ---------------------------------------------------------------- kubectl and helm

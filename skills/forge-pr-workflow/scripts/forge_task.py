@@ -50,9 +50,31 @@ def early_step(argv: list[str]) -> str | None:
     return None if "-h" in head or "--help" in head else step
 
 
+def early_repo(argv: list[str]) -> str | None:
+    """The -R/--repo value among forge-task's own options (before its step), as early_step reads them; "" when
+    given more than once with different values."""
+    values: list[str] = []
+    index = 0
+    while index < len(argv) and argv[index].startswith("-"):
+        word = argv[index]
+        if word in ("-R", "--repo"):
+            if index + 1 < len(argv):
+                values.append(argv[index + 1])
+            index += 2
+            continue
+        if word.startswith("--repo="):
+            values.append(word[len("--repo="):])
+        elif word.startswith("-R") and len(word) > 2:
+            values.append(word[2:].removeprefix("="))
+        index += 1
+    if not values:
+        return None
+    return values[0] if len(set(values)) == 1 else ""
+
+
 def main() -> int:
     step = early_step(sys.argv[1:])
-    if step and (refusal := lane_refusal(step, dict(os.environ))):
+    if step and (refusal := lane_refusal(step, dict(os.environ), repo=early_repo(sys.argv[1:]))):
         print(f"forge-task {step}: needs a human: {refusal}", file=sys.stderr)
         return 1
     raw = argparse.RawDescriptionHelpFormatter
@@ -94,7 +116,7 @@ def main() -> int:
     p.add_argument("--config-from-head", action="store_true",
                    help=f"only for a PR that changes {CONFIG}: use the policy at --head, not the default branch's")
     args = parser.parse_args()
-    refusal = lane_refusal(args.command, dict(os.environ))
+    refusal = lane_refusal(args.command, dict(os.environ), repo=args.repo)
     if refusal:
         print(f"forge-task {args.command}: needs a human: {refusal}", file=sys.stderr)
         return 1

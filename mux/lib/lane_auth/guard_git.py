@@ -43,7 +43,8 @@ class _Everything:
 def deleted_branches(push: Push) -> list[tuple[str, bool]] | None:
     """The branches a push only deletes, as (name, written without refs/heads/): `--delete` with plain names, or
     `:dst` refspecs. None when it forces anything else (--force, --force-with-lease, --force-if-includes, --mirror,
-    --prune, a +refspec), pushes every branch or tag, or deletes a ref that is no branch (refs/tags/..., HEAD)."""
+    --prune, a +refspec), pushes every branch or tag, or deletes a ref that is no branch (refs/tags/..., HEAD,
+    refs/heads/HEAD)."""
     if push.flags & {"--force", "--force-with-lease", "--force-if-includes", "--mirror", "--prune", "--all",
                      "--branches", "--tags"}:
         return None
@@ -59,12 +60,11 @@ def deleted_branches(push: Push) -> list[tuple[str, bool]] | None:
         return None
     deleted: list[tuple[str, bool]] = []
     for target in targets:
-        if target.startswith("refs/heads/"):
-            deleted.append((target[len("refs/heads/"):], False))
-        elif target.startswith("refs/") or target in ("", "HEAD", "@") or target.startswith("-"):
-            return None
-        else:
-            deleted.append((target, True))
+        bare = not target.startswith("refs/heads/")
+        name = target if bare else target[len("refs/heads/"):]
+        if (bare and target.startswith("refs/")) or name in ("", "HEAD", "@") or name.startswith("-"):
+            return None  # a ref that is no branch, or HEAD (never read through the symbolic <owning>/HEAD)
+        deleted.append((name, bare))
     return deleted
 
 
@@ -151,7 +151,8 @@ class GitRules:
         self.git_env = git_env
         try:
             for refusal in self.push_rules(cwd, configs, push, line):
-                if refusal.capability not in self.allowed:
+                refusal = self.scoped(refusal, cwd)  # in the repository the push runs in (lane_auth/scope.py)
+                if refusal and (refusal.capability not in self.allowed or refusal.scope):
                     return refusal
         finally:
             self.repo_options, self.git_env = saved
@@ -264,17 +265,28 @@ class GitRules:
                     refusals.append(Refusal("push-force", f"deleting {target} on {remote}"))
             elif not ZERO_OID.match(old) and not self.git_succeeds(cwd, "merge-base", "--is-ancestor", old, local):
                 refusals.append(Refusal("push-force", f"a force push (not a fast-forward) of {target} on {remote}"))
-        return next((refusal for refusal in refusals if refusal.capability not in self.allowed), None)
+        for refusal in refusals:
+            refusal = self.scoped(refusal, cwd)  # in the repository git pushes from (lane_auth/scope.py)
+            if refusal and (refusal.capability not in self.allowed or refusal.scope):
+                return refusal
+        return None
 
     def merged_branch(self, cwd: str, owning: str, default: str, config: dict, branch: str, *,
                       tip: str | None = None, bare: bool = False) -> bool:
         """Whether deleting `branch` on the owning remote is a merged-branch deletion (delete-merged): not the default
-        branch, not in the policy's `[authority] protected_branches` (read from the owning default branch: a
-        malformed list protects every branch), a valid branch name, and its tip (`tip`: the remote's, as git hands
-        it to the pre-push hook; else refs/remotes/<owning>/<branch> as last fetched) an ancestor of
+        branch nor HEAD, not in `[authority] protected_branches` of the authority policy (authority_policy: the
+        owning remote's default branch as fetched, never the worktree; none fetched or unreadable, or a malformed
+        list: every branch is protected), a valid branch name, and its tip (`tip`: the remote's, as git hands it to
+        the pre-push hook; else refs/remotes/<owning>/<branch> as last fetched) an ancestor of
         refs/remotes/<owning>/<default>. `bare`: written without refs/heads/, so a tag of that name here makes it
         ambiguous. Anything it cannot establish (no such ref, no default ref, a git error): False (fail closed)."""
-        if not branch or branch == default or branch in protected_branches(config):
+        if not branch or branch in (default, "HEAD", "@"):
+            return False
+        try:
+            authority = self.authority_policy(cwd)
+        except PolicyError:
+            return False
+        if authority is None or branch in protected_branches(authority):
             return False
         if not self.git_succeeds(cwd, "check-ref-format", f"refs/heads/{branch}"):
             return False
@@ -288,49 +300,6 @@ class GitRules:
         if not tip or ZERO_OID.match(tip):
             return False
         return self.git_succeeds(cwd, "merge-base", "--is-ancestor", tip, base)
-
-    def remote_tip(self, cwd: str, owning: str, branch: str) -> str | None:
-        """refs/heads/<branch> on the owning remote now (`git ls-remote`, without this command's one-time settings,
-        no prompt, bounded): the tip a forge API deletion removes. None when it cannot be read or is not exactly
-        one ref."""
-        environ = {key: value for key, value in self.environ.items()
-                   if key not in ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT") and not key.startswith(GIT_CONFIG_ENV_PAIRS)}
-        try:
-            result = subprocess.run([self.git_program, "-C", cwd, *self.repo_options, "ls-remote", owning,
-                                     f"refs/heads/{branch}"], capture_output=True, text=True, timeout=GIT_TIMEOUT,
-                                    check=False, stdin=subprocess.DEVNULL,
-                                    env={**environ, **self.git_env, "GIT_TERMINAL_PROMPT": "0"})
-        except (OSError, subprocess.SubprocessError):
-            return None
-        lines = result.stdout.splitlines() if result.returncode == 0 else []
-        fields = lines[0].split("\t") if len(lines) == 1 else []
-        return fields[0] if len(fields) == 2 and fields[1] == f"refs/heads/{branch}" and fields[0] else None
-
-    def api_branch_deletion(self, deletion: tuple[bool, tuple[str, str] | None], what: str) -> Refusal | None:
-        """A forge API call that deletes a ref (forges.gh_api_ref_deletion, glab_api_branch_deletion), judged as
-        `git push --delete` is: delete-merged for a branch of the owning repository (the policy's `repo`, or glab's
-        :fullpath/:id) whose tip on the owning remote now is merged into its default branch, in a directory the guard
-        resolves; push-force for anything else (fail closed)."""
-        deleting, target = deletion
-        if not deleting:
-            return None
-        if target is not None and self.cwd and not self.unresolved and not self.remote and os.path.isdir(self.cwd):
-            project, branch = target
-            try:
-                config = self.forge_policy(self.cwd)
-            except PolicyError:
-                config = None
-            repo = config.get("repo") if config is not None else None
-            if config is not None and (project in (":fullpath", ":id")
-                                       or isinstance(repo, str) and repo.lower() == project.lower()):
-                owning = self.policy_remote(config)
-                default = self.default_branch(self.cwd, owning, config)
-                tip = self.remote_tip(self.cwd, owning, branch) if branch != default else None
-                if tip and self.merged_branch(self.cwd, owning, default, config, branch, tip=tip):
-                    if "push-force" in self.allowed:
-                        return None
-                    return Refusal("delete-merged", f"deleting {branch}, merged into {owning}/{default}, through {what}")
-        return Refusal("push-force", f"deleting a branch or ref through {what}")
 
     def owning_urls(self, cwd: str, owning: str) -> set[str]:
         """The owning remote's fetch and push URLs (insteadOf and pushInsteadOf applied) from the repository's and
@@ -410,6 +379,35 @@ class GitRules:
             text = self.policy_blob(cwd, commit, ref, environ)
             return {} if text is None else self.parse_policy(text, ref)
         return self.forge_config(cwd)
+
+    def ref_policy(self, cwd: str, remote: str) -> dict | None:
+        """POLICY_FILE on refs/remotes/<remote>/HEAD, else <remote>/main, as last fetched ({} when that commit has
+        none); None when neither ref is here. PolicyError when it is not valid TOML or cannot be read."""
+        environ = {key: value for key, value in self.environ.items()
+                   if key not in ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT") and not key.startswith(GIT_CONFIG_ENV_PAIRS)}
+        for ref in (f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main"):
+            commit = self.run_git(cwd, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", environ=environ)
+            if commit:
+                text = self.policy_blob(cwd, commit, ref, environ)
+                return {} if text is None else self.parse_policy(text, ref)
+        return None
+
+    def authority_policy(self, cwd: str) -> dict | None:
+        """The repository's authority policy (`[authority]`: protected_branches, never_delegate,
+        owner_only_classes; its `repo`): .agents/forge.toml on the owning remote's default branch as last fetched,
+        never the worktree's file (PR #135 P1). Read from origin's default branch (POLICY_REFS), then, when that
+        names another owning remote, from that remote's own (refs/remotes/<remote>/HEAD, else main), which must name
+        itself. None when no such ref is fetched or the two disagree: delete-merged and any delegated grant then
+        hold nothing there (fail closed). PolicyError when the file read is not valid TOML."""
+        config = self.ref_policy(cwd, POLICY_REMOTE)
+        if config is None:
+            return None
+        owning = self.policy_remote(config)
+        if owning != POLICY_REMOTE:
+            config = self.ref_policy(cwd, owning)
+            if config is None or self.policy_remote(config) != owning:
+                return None
+        return config
 
     def policy_blob(self, cwd: str, commit: str, ref: str, environ: dict[str, str]) -> str | None:
         """POLICY_FILE on `commit` with one git call (`cat-file --batch`, whose answer git never translates): None

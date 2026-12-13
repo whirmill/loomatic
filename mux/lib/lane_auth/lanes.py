@@ -11,7 +11,25 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .grants import lane_state, record_allow
+from .grants import lane_state, record_allow, record_scope
+
+# A lane's capabilities on one record and where they hold: (allow, the record's grant scope: None without a grant,
+# else its repository or "*"; lane_auth/scope.py).
+Held = tuple[set[str], str | None]
+
+
+class Capabilities(set):
+    """A lane's capabilities (a set, equal to any set of the same names) with where a delegated grant lets them
+    hold: `scope`, the repository of each bound record's grant ("*" for any), None when no record names a grant
+    (lane_auth/scope.py). What exec_lane returns, so its callers keep one binding pass."""
+
+    scope: tuple[str, ...] | None = None
+
+    @classmethod
+    def held(cls, names: set[str], scope: tuple[str, ...] | None) -> Capabilities:
+        found = cls(names)
+        found.scope = scope
+        return found
 
 
 UNNAMED_LANE = "(unnamed)"
@@ -67,6 +85,12 @@ def lane_records(lane: str, environ: dict[str, str]) -> tuple[list[set[str]], li
     lane), a record that is both being in both; the start record of a local lane or the mirror of a lane started
     elsewhere, never a remote lane's start record. Each allow list as its delegated grant and expiry leave it
     (grants.record_allow: nothing once either stops standing)."""
+    by_pane, by_name = lane_held(lane, environ)
+    return [allow for allow, _ in by_pane], [allow for allow, _ in by_name]
+
+
+def lane_held(lane: str, environ: dict[str, str]) -> tuple[list[Held], list[Held]]:
+    """lane_records with each record's grant scope (grants.record_scope)."""
     panes = {environ.get("HERDR_PANE_ID"), environ.get("REX_BLOCK")} - {None, ""}  # a Herdr pane, a Rex block
     state = lane_state(environ)
     wanted = re.sub(r"[^A-Za-z0-9_.-]", "_", lane)
@@ -74,8 +98,8 @@ def lane_records(lane: str, environ: dict[str, str]) -> tuple[list[set[str]], li
         paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))
     except OSError:
         paths = []
-    by_pane: list[set[str]] = []
-    by_name: list[set[str]] = []
+    by_pane: list[Held] = []
+    by_name: list[Held] = []
     for path in paths:
         if not panes and path.stem != wanted:
             continue
@@ -86,12 +110,21 @@ def lane_records(lane: str, environ: dict[str, str]) -> tuple[list[set[str]], li
         if not isinstance(data, dict) or not isinstance(data.get("allow"), list) or (
                 path.suffix == ".lane" and data.get("machine")):
             continue  # unreadable, or a remote lane's start record (its pane lives on another machine)
-        allowed = record_allow(data, mirror=path.suffix == ".mirror", state=state)  # its grant and expiry
+        mirror = path.suffix == ".mirror"
+        allowed = record_allow(data, mirror=mirror, state=state)  # its grant and expiry
+        scope = record_scope(data, mirror=mirror, state=state)
         if data.get("pane_id") in panes:
-            by_pane.append(allowed)
+            by_pane.append((allowed, scope))
         if path.stem == wanted:
-            by_name.append(set(allowed))
+            by_name.append((set(allowed), scope))
     return by_pane, by_name
+
+
+def held_scope(held: list[Held]) -> tuple[str, ...] | None:
+    """The scope of what several records give together: the repository of each one carrying a grant; None when
+    none does."""
+    scopes = tuple(scope for _, scope in held if scope is not None)
+    return scopes or None
 
 
 def recorded_allow(lane: str, environ: dict[str, str]) -> set[str] | None:
@@ -103,6 +136,15 @@ def recorded_allow(lane: str, environ: dict[str, str]) -> set[str] | None:
     by_pane, by_name = lane_records(lane, environ)
     found = by_pane or by_name
     return set.intersection(*found) if found else None
+
+
+def lane_grants(environ: dict[str, str]) -> tuple[str | None, set[str], tuple[str, ...] | None]:
+    """lane_allows with the scope of the records it read (held_scope; None when the environment decides)."""
+    name, allowed = lane_allows(environ)
+    if not lane_name(environ):
+        return name, allowed, None
+    by_pane, by_name = lane_held(lane_name(environ), environ)
+    return name, allowed, held_scope(by_pane or by_name)
 
 
 def lane_allows(environ: dict[str, str]) -> tuple[str | None, set[str]]:
@@ -251,6 +293,13 @@ def pane_root(record: dict, environ: dict[str, str]) -> int | None:
 
 
 def exec_lane(environ: dict[str, str], *, root_of=pane_root, ancestors=process_ancestors) -> tuple[str, set[str]]:
+    """exec_lane_scope, its capabilities a Capabilities set carrying their scope."""
+    lane, allowed, scope = exec_lane_scope(environ, root_of=root_of, ancestors=ancestors)
+    return lane, Capabilities.held(allowed, scope)
+
+
+def exec_lane_scope(environ: dict[str, str], *, root_of=pane_root, ancestors=process_ancestors
+                    ) -> tuple[str, set[str], tuple[str, ...] | None]:
     """The lane and capabilities of the exec-time guard, which runs only where a lane put it (the shims
     first on PATH, the pre-push hook in GIT_CONFIG_COUNT): always a lane, whatever its environment now says.
 
@@ -263,7 +312,7 @@ def exec_lane(environ: dict[str, str], *, root_of=pane_root, ancestors=process_a
     record, never its authority, and a multiplexer on the caller's PATH or socket variables is never asked for a
     record that names its own. Several bound records give what all of them allow. No bound record
     (none found, a hidden state directory, a process outside its lane's process tree, no multiplexer answer):
-    no capability, never LOOMATIC_LANE_ALLOW."""
+    no capability, never LOOMATIC_LANE_ALLOW. With the scope of the bound records (held_scope)."""
     named = lane_name(environ)
     names = [named] if named else []
     panes = {environ.get("HERDR_PANE_ID"), environ.get("REX_BLOCK")} - {None, ""}
@@ -287,7 +336,7 @@ def exec_lane(environ: dict[str, str], *, root_of=pane_root, ancestors=process_a
             continue  # a remote lane's start record: its pane lives on another machine
         if data.get("pane_id") in panes or path.stem in stems:
             candidates.append((path.stem, data, path.suffix == ".mirror"))
-    bound: list[tuple[str, set[str]]] = []
+    bound: list[tuple[str, set[str], str | None]] = []
     lineage: set[int] | None = None
     roots: dict[object, int | None] = {}
     for stem, data, mirror in candidates:
@@ -298,9 +347,11 @@ def exec_lane(environ: dict[str, str], *, root_of=pane_root, ancestors=process_a
         if roots[pane] is None:
             continue
         lineage = ancestors() if lineage is None else lineage
-        if roots[pane] in lineage:
-            bound.append((stem, record_allow(data, mirror=mirror, state=state)))  # its grant and expiry
+        if roots[pane] in lineage:  # its grant and expiry, and where that grant holds
+            bound.append((stem, record_allow(data, mirror=mirror, state=state),
+                          record_scope(data, mirror=mirror, state=state)))
     if not bound:
-        return named or UNNAMED_LANE, set()
-    lane = next((stems[stem] for stem, _ in bound if stem in stems), bound[0][0])
-    return lane, set.intersection(*(allow for _, allow in bound))
+        return named or UNNAMED_LANE, set(), None
+    lane = next((stems[stem] for stem, _, _ in bound if stem in stems), bound[0][0])
+    return (lane, set.intersection(*(allow for _, allow, _ in bound)),
+            held_scope([(allow, scope) for _, allow, scope in bound]))

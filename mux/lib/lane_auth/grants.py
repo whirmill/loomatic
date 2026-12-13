@@ -11,7 +11,9 @@ only while both stand (record_allow): its `expires` a number in the future, and 
 readable, not revoked and not expired, the record's capabilities then cut to the grant's. A mirror (a lane started
 from another machine) whose grant record is not on this machine holds until its own `expires`; one present here
 that is revoked or expired stops it at once. Anything unreadable holds nothing (fail closed): never None, so the
-environment's LOOMATIC_LANE_ALLOW never stands in for a record that names a grant.
+environment's LOOMATIC_LANE_ALLOW never stands in for a record that names a grant. A never-grantable capability
+(push-force, kube-production) is never held through one. Where those capabilities hold, the grant's repository and the
+repository's `[authority] never_delegate`, is checked when the command runs (record_scope, lane_auth/scope.py).
 
 skills/forge-pr-workflow/scripts/forge/lanes.py mirrors record_allow (forge-task is installed on its own).
 """
@@ -120,11 +122,27 @@ def record_allow(data: dict, *, mirror: bool, state: Path, now: float | None = N
             return set()
     if "grant" not in data:
         return allowed
+    never = set(NEVER_GRANTABLE_CAPABILITIES)  # never held through a grant, whatever a record says
     grant, why = read_grant(state, data.get("grant"))
     if grant is None:
         # The grant lives with the root that wrote it: a lane started from another machine holds by its mirror's
         # own expiry (checked above, and required here).
-        return allowed if mirror and why == "missing" and "expires" in data else set()
+        return allowed - never if mirror and why == "missing" and "expires" in data else set()
     if grant_problem(grant, now) is not None:
         return set()
-    return allowed & grant_caps(grant)
+    return (allowed & grant_caps(grant)) - never
+
+
+def record_scope(data: dict, *, mirror: bool, state: Path) -> str | None:
+    """Where a lane record's grant-derived capabilities hold (lane_auth/scope.py): None for a record that names no
+    grant; else its grant's `repo` ("*", or the path of the one repository); "*" for a mirror whose grant record is
+    not on this machine (a grant bound to a path never reaches a lane on another machine: lane grant add and a
+    coordinator lane's delegation refuse it); "" (no repository) for a grant record that is unreadable or names a
+    repository that is no string."""
+    if "grant" not in data:
+        return None
+    grant, why = read_grant(state, data.get("grant"))
+    if grant is None:
+        return "*" if mirror and why == "missing" else ""
+    repo = grant.get("repo", "*")  # a grant naming no repository holds in any, as "*" (never_delegate still holds)
+    return repo if isinstance(repo, str) else ""

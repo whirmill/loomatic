@@ -10,7 +10,7 @@ from .base import (
     Uncheckable,
 )
 from .wrappers import SHELL_CANDIDATE_BUDGET
-from .lanes import in_lane, lane_allows
+from .lanes import in_lane, lane_grants
 from .guard import Guard
 
 
@@ -21,9 +21,9 @@ def refusal_reason(command: str, cwd: str | None, environ: dict[str, str] | None
         return None
     if not in_lane(environ):  # LOOMATIC_LANE, or a lane started before the rename (lanes.former_lane)
         return coordinator_reason(command, cwd, environ, harness=harness)
-    lane, allowed = lane_allows(environ)
+    lane, allowed, scope = lane_grants(environ)
     try:
-        refusal = Guard(cwd, environ, allowed=allowed).check(command)
+        refusal = Guard(cwd, environ, allowed=allowed, scope=scope).check(command)
     except (Uncheckable, NoRealGit) as error:
         refusal = Refusal(None, error.what)
     except Exception:  # noqa: BLE001 - fail closed: a command the guard cannot read is refused
@@ -78,6 +78,10 @@ def explain(lane: str, allowed: set[str], refusal: Refusal, *, harness: str | No
         return (f"Lane {lane} cannot background commands with `&` (untracked background jobs leak out of "
                 f"the shell and lose exit status). {guidance} Do not work around this with `nohup ... &` or "
                 f"subshells. {note}")
+    if refusal.capability in allowed and refusal.scope:
+        return (f"Lane {lane} holds the {refusal.capability} capability through a delegated grant, but not for "
+                f"{refusal.what} here: {refusal.scope}. Do not work around this: ask the coordinator, who runs the "
+                f"step itself. {note}")
     if refusal.capability in allowed:
         return None
     granted = ", ".join(sorted(allowed)) or "none"

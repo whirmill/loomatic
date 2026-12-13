@@ -177,7 +177,7 @@ class ExecReadings:
         """The real argv of a gh the lane's shim runs, a gh alias expanded as gh expands it (after gh's own
         flags, one word or two: `gh -R o/r mm`, `gh pr m`). What it cannot read it refuses."""
         refusal = self.gh(args)
-        if refusal and refusal.capability not in self.allowed:
+        if refusal and (refusal.capability not in self.allowed or refusal.scope):
             return refusal
         positions = [index for index, word in gh_words(args) if word is not None]
         aliases = self.gh_aliases() if positions else {}
@@ -213,7 +213,7 @@ class ExecReadings:
         command, whatever it starts with: `glab alias set -- -x 'mr merge'` makes `glab -x` one) expanded as glab
         expands it. What it cannot read it refuses."""
         refusal = self.glab(args)
-        if refusal and refusal.capability not in self.allowed:
+        if refusal and (refusal.capability not in self.allowed or refusal.scope):
             return refusal
         if not args or args[0] in GLAB_COMMANDS:
             return None  # glab expands an alias of any other first word, a dash-prefixed one included (-x, --help)

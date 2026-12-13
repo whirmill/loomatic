@@ -76,13 +76,17 @@ export function usablePython(python: string): boolean {
 /** Keyword prefilter: keep in step with scripts/harness_config.py and mux/lib/lane_authority.py
  * (`push` also holds `http-push`; `send-pack` pushes without a pre-push hook; `accept` is glab's `mr accept`). */
 export const LANE_PREFILTER = /push|send-pack|merge|accept|forge[\s\S]*task|kubectl|helm/;
+/** Forge API calls (gh api, glab api, by any path to the program), which may delete or rewrite a ref without any
+ * keyword above: scripts/harness_config.py LANE_API_PREFILTER_CASE. */
+export const LANE_API_PREFILTER = /gh[\s\S]*api|glab[\s\S]*api/;
 /** Background `&` candidate prefilter: skips `&&`, `2>&1`, `>&`, `<&`, `&>`, `|&`, `;&` without spawning python3. */
 export const BG_AMPERSAND_PREFILTER = /(^|[^&><|;])&([^&>]|$)/;
 
 /** Whether the guard must read the command: inside a lane, a capability keyword or a backgrounding `&` candidate;
  * for a coordinator (`lane` false), only the `&` candidate. */
 export function matchesPrefilter(command: string, lane = true): boolean {
-	return (lane && LANE_PREFILTER.test(command)) || (command.includes("&") && BG_AMPERSAND_PREFILTER.test(command));
+	return (lane && (LANE_PREFILTER.test(command) || LANE_API_PREFILTER.test(command))) ||
+		(command.includes("&") && BG_AMPERSAND_PREFILTER.test(command));
 }
 
 export interface LaneRefusalOptions {

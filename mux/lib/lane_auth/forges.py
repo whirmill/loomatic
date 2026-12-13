@@ -338,15 +338,17 @@ def parse_gh_aliases(text: str) -> dict[str, str]:
     return aliases
 
 
-# Branch deletion through a forge's REST API (#116, delete-merged): judged as `git push --delete` is. A DELETE whose
-# path, percent-decoded, read as written or normalised, case-insensitively, names git/refs (GitHub) or
-# repository/branches, merged_branches or tags (GitLab) deletes a ref. Only one exact, plain path names the branch it
-# deletes (API_BRANCH_NAME, no `%`, `//`, `.`/`..` segment, query, placeholder or other host); any other such DELETE
-# is read as deleting a ref the guard cannot name (push-force).
-API_BRANCH_NAME = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
-GH_REF_DELETE = re.compile(r"/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/git/refs/heads/(.+)")
-GLAB_BRANCH_DELETE = re.compile(r"/?projects/([^/?#]+)/repository/branches/([^/?#]+)")
-GLAB_PROJECT_PLACEHOLDERS = (":fullpath", ":id")  # the current repository, filled in by glab
+# Ref deletion or update through a forge's API (#116, PR #135 review): never judged merged. A `git push --delete` is
+# judged by the lane's pre-push hook on git's own remote tip, compared and swapped by the server; an API call has
+# neither (a host, a repository or a placeholder the guard does not resolve, no compare-and-swap), so any of these needs
+# push-force under every capability set: a gh api DELETE, PATCH or PUT whose path, percent-decoded, read as written or
+# normalised, case-insensitively, names git/refs; a glab api DELETE naming repository/branches, merged_branches or
+# tags (its --placeholder values filled in, any other placeholder segment matching any name); and a GraphQL ref
+# mutation (GRAPHQL_REF_WRITES) in a field, or a graphql request body the guard cannot read (--input, a field from a
+# file).
+GRAPHQL_REF_WRITES = re.compile(r"(?<![A-Za-z0-9_])(deleteRef|updateRef|updateRefs)(?![A-Za-z0-9_])")
+GH_REF_WRITE_METHODS = frozenset(("DELETE", "PATCH", "PUT"))
+GLAB_REF_COLLECTIONS = ("branches", "merged_branches", "tags")
 
 
 def path_readings(endpoint: str) -> list[list[str]]:
@@ -360,61 +362,105 @@ def path_readings(endpoint: str) -> list[list[str]]:
             [part for part in posixpath.normpath("/" + decoded).split("/") if part]]
 
 
-def names_pair(segments: list[str], first: str, seconds: tuple[str, ...]) -> bool:
-    return any(segments[at] == first and segments[at + 1] in seconds for at in range(len(segments) - 1))
+def names_pair(segments: list[str], first: str, seconds: tuple[str, ...], wild: re.Pattern[str] | None = None) -> bool:
+    """Whether `first` is followed by one of `seconds` among the segments; a segment matching `wild` (a glab
+    placeholder) matches any name."""
+    def matches(segment: str, names: tuple[str, ...]) -> bool:
+        return segment in names or bool(wild and wild.fullmatch(segment))
+    return any(matches(segments[at], (first,)) and matches(segments[at + 1], seconds)
+               for at in range(len(segments) - 1))
 
 
-def branch_name(text: str) -> str | None:
-    """A branch name the guard reads with certainty (API_BRANCH_NAME, no `.`/`..` segment, no `.lock` end)."""
-    if not API_BRANCH_NAME.fullmatch(text) or any(part in (".", "..") for part in text.split("/")):
-        return None
-    return None if text.endswith(".lock") or ".." in text else text
+def graphql_ref_write(endpoints: list[str], fields: list[str], has_input: bool) -> bool:
+    """Whether a `gh api` or `glab api` call may run a GraphQL ref mutation (GRAPHQL_REF_WRITES): a field naming
+    one, whatever the endpoint; or, on a graphql endpoint, a query the guard cannot read (a field from a file or
+    stdin, `query=@FILE`, or a body from --input): fail closed, as graphql_merge."""
+    if any(GRAPHQL_REF_WRITES.search(field) for field in fields):
+        return True
+    graphql = any(posixpath.basename(re.split(r"[?#]", endpoint, maxsplit=1)[0].rstrip("/")).lower() == "graphql"
+                  for endpoint in endpoints)
+    return graphql and (has_input or any(field.partition("=")[2].startswith("@") for field in fields))
 
 
-def gh_api_ref_deletion(args: list[str], positionals: list[str]) -> tuple[bool, tuple[str, str] | None]:
-    """Whether a `gh api` argv may DELETE a git ref (any -X/--method DELETE, and a word naming git/refs), and the
-    (owner/repo, branch) it deletes when its one endpoint is exactly repos/<owner>/<repo>/git/refs/heads/<branch>
-    (GH_REF_DELETE), else None (a ref the guard cannot name: a tag, an encoded, doubled or dotted path, a URL,
-    a {placeholder}, another --hostname)."""
+def gh_api_ref_write(args: list[str], positionals: list[str]) -> bool:
+    """Whether a `gh api` argv (positionals: its words as gh_words reads them) may delete or rewrite a git ref: a
+    DELETE, PATCH or PUT (any -X/--method value) with any word naming git/refs, or a GraphQL ref mutation
+    (graphql_ref_write)."""
     methods = [gh_method(args) or ""]
     methods += [word.partition("=")[2] for word in args if word.startswith("--method=")]
-    if "DELETE" not in (method.strip().upper() for method in methods):
-        return False, None
-    refs = [word for word in args[1:] if any(names_pair(segments, "git", ("refs",))
-                                             for segments in path_readings(word))]
-    if not refs:
-        return False, None
-    endpoint = positionals[1] if len(positionals) == 2 and positionals[0] == "api" else None
-    if endpoint is None or refs != [endpoint] or any(word == "--hostname" or word.startswith("--hostname=")
-                                                     for word in args):
-        return True, None
-    found = GH_REF_DELETE.fullmatch(endpoint)
-    if not found or any(mark in endpoint for mark in ("%", "//", "{", "}")):
-        return True, None
-    branch = branch_name(found.group(3))
-    return True, ((f"{found.group(1)}/{found.group(2)}", branch) if branch else None)
+    if GH_REF_WRITE_METHODS & {method.strip().upper() for method in methods} and any(
+            names_pair(segments, "git", ("refs",)) for word in args[1:] for segments in path_readings(word)):
+        return True
+    fields, has_input = api_fields(args, {f"-{letter}" for letter in GH_VALUED_SHORT}, GH_VALUED_LONG)
+    return graphql_ref_write(positionals[1:2], fields, has_input)
 
 
-def glab_api_branch_deletion(args: list[str]) -> tuple[bool, tuple[str, str] | None]:
-    """Whether a `glab api` argv may DELETE a branch or tag (any -X/--method DELETE, and a word naming
-    repository/branches, merged_branches or tags), and the (project, branch) it deletes when its one endpoint is
-    exactly projects/<project>/repository/branches/<branch> (GLAB_BRANCH_DELETE; the project percent-encoded or
-    :fullpath/:id, the branch percent-encoded), else None."""
-    methods, placeholders, positionals, unknown, flags = glab_api_parts(args)
-    if "DELETE" not in (method.strip().upper() for method in methods):
-        return False, None
-    refs = [word for word in args[1:] if any(names_pair(segments, "repository", ("branches", "merged_branches", "tags"))
-                                             for segments in path_readings(word))]
-    if not refs:
-        return False, None
-    endpoint = positionals[1] if len(positionals) == 2 and positionals[0] == "api" else None
-    if endpoint is None or unknown or placeholders or "--hostname" in flags or refs != [endpoint]:
-        return True, None
-    found = GLAB_BRANCH_DELETE.fullmatch(endpoint)
+def glab_api_ref_write(args: list[str]) -> bool:
+    """Whether a `glab api` argv may delete a branch or tag: a DELETE (any -X/--method value) with any word naming
+    repository/branches, merged_branches or tags once its --placeholder values are filled in (any other placeholder
+    segment matching any name: `projects/:id/repository/:x/main`), or a GraphQL ref mutation
+    (graphql_ref_write)."""
+    methods, placeholders, _, _, _ = glab_api_parts(args)
+    if "DELETE" in (method.strip().upper() for method in methods):
+        for word in args[1:]:
+            for name in sorted(placeholders, key=len, reverse=True):
+                word = re.sub(rf":{re.escape(name)}(?![A-Za-z0-9_])", lambda _: placeholders[name], word)
+            if any(names_pair(segments, "repository", GLAB_REF_COLLECTIONS, GLAB_PLACEHOLDER)
+                   for segments in path_readings(word)):
+                return True
+    fields, has_input = api_fields(args, {flag for flag in GLAB_API_VALUED if not flag.startswith("--")},
+                                   {flag for flag in GLAB_API_VALUED if flag.startswith("--")})
+    return graphql_ref_write(glab_words(args)[1:2], fields, has_input)
+
+
+def flag_values(args: list[str], short: str, long: str) -> list[str]:
+    """Every value of a valued flag (`-R V`, `-RV`, `--repo V`, `--repo=V`) up to `--`: the repository a gh, glab
+    or forge-task command names (lane_auth/scope.py). A short-flag cluster holding the letter after its first one
+    (`-dR V`, which the guard does not read with each tool's flag table) counts as "": a repository it cannot
+    read (fail closed)."""
+    values: list[str] = []
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word == "--":
+            break
+        if word in (short, long):
+            if index + 1 < len(args):
+                values.append(args[index + 1])
+            index += 2
+            continue
+        if word.startswith(long + "="):
+            values.append(word[len(long) + 1:])
+        elif word.startswith(short) and len(word) > len(short) and not word.startswith("--"):
+            values.append(word[len(short):].removeprefix("="))
+        elif word.startswith("-") and not word.startswith("--") and short[1:] in word[2:]:
+            values.append("")
+        index += 1
+    return values
+
+
+def api_repository(args: list[str], positionals: list[str], gitlab: bool) -> str | None:
+    """The repository a `gh api` or `glab api` endpoint names (repos/<owner>/<repo>/..., projects/<project>/...),
+    "" when it names one the guard cannot read (a URL, an encoded or doubled path, an unknown placeholder, a GraphQL
+    call: it may name any), None when it names the current one ({owner}/{repo}, :id, :fullpath) or none."""
+    endpoint = positionals[1] if len(positionals) > 1 else ""
+    if endpoint.rstrip("/").lower().endswith("graphql"):
+        return ""
+    path = re.split(r"[?#]", endpoint, maxsplit=1)[0]
+    if "://" in path or "//" in path.lstrip("/"):
+        return ""
+    if gitlab:
+        found = re.fullmatch(r"/?projects/([^/]+)(?:/.*)?", path)
+        if not found:
+            return None if not path.lstrip("/").startswith("projects") else ""
+        project = found.group(1)
+        if project in (":id", ":fullpath"):
+            return None
+        return "" if GLAB_PLACEHOLDER.search(project) else urllib.parse.unquote(project)
+    found = re.fullmatch(r"/?repos/([^/]+)/([^/]+)(?:/.*)?", path)
     if not found:
-        return True, None
-    project = found.group(1) if found.group(1) in GLAB_PROJECT_PLACEHOLDERS else urllib.parse.unquote(found.group(1))
-    if "%" in project or "/" not in project and project not in GLAB_PROJECT_PLACEHOLDERS:
-        return True, None
-    branch = branch_name(urllib.parse.unquote(found.group(2)))
-    return True, ((project, branch) if branch else None)
+        return None if not path.lstrip("/").startswith("repos") else ""
+    owner, repo = found.groups()
+    if (owner, repo) == ("{owner}", "{repo}") or (owner, repo) == (":owner", ":repo"):
+        return None
+    return "" if "%" in owner + repo or "{" in owner + repo else f"{owner}/{repo}"

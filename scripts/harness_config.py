@@ -50,6 +50,10 @@ AGY_PASS = '{"decision":"ask"}'
 # pre-push hook: named on its own (`*push*` already holds `http-push`; a pattern for it would never match).
 # `accept`: glab's `mr accept`, a merge the guard refuses (system review fable-b #13).
 LANE_PREFILTER_CASE = "*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*"
+# A forge API call (gh api, glab api, by any path to the program) names no keyword above, yet may delete or rewrite a
+# ref (push-force: a REST DELETE on git/refs or repository/branches, a GraphQL deleteRef; PR #135 review): its own
+# tier-1 patterns, behind LANE_PREFILTER_CASE in the hook commands (a sync before them: before_api).
+LANE_API_PREFILTER_CASE = "*gh*api*|*glab*api*"
 # The keywords as every sync before `accept` wrote them, frozen: never edit (before_accept, the frozen
 # pre_fail_closed_guard_command).
 FORMER_LANE_PREFILTER_CASE = "*push*|*send-pack*|*merge*|*forge*task*|*kubectl*|*helm*"
@@ -159,11 +163,19 @@ def legacy_hook_command(home: Path, command: str) -> str:
             .replace(str(home / HOOK_PYTHON), str(home / FORMER_HOOK_PYTHON)))
 
 
+def before_api(command: str) -> str:
+    """`command` (a managed hook command) as a sync before the keyword prefilter knew forge API calls
+    (LANE_API_PREFILTER_CASE, PR #135 review) wrote it: without those patterns, every other command unchanged. Every
+    earlier form lacks them."""
+    return command.replace(f"|{_lane_keywords(LANE_API_PREFILTER_CASE)}", "")
+
+
 def before_isolated(command: str) -> str:
     """`command` (a managed hook command) as a sync before the hook commands ran the lane guard isolated
     (GUARD_ISOLATED, issue #118) wrote it: the guard's run on HOOK_PYTHON without the flag (no other managed command
-    runs a script there with it), every other command unchanged. Every earlier form lacks the flag."""
-    return command.replace(f"/{HOOK_PYTHON}' {GUARD_ISOLATED} '", f"/{HOOK_PYTHON}' '")
+    runs a script there with it), every other command unchanged, and without the forge API patterns (before_api).
+    Every earlier form lacks the flag."""
+    return before_api(command).replace(f"/{HOOK_PYTHON}' {GUARD_ISOLATED} '", f"/{HOOK_PYTHON}' '")
 
 
 def before_accept(command: str) -> str:
@@ -178,15 +190,16 @@ def earlier_forms(home: Path) -> tuple[Callable[[str], str], ...]:
     """How each earlier sync wrote a managed hook command of this home: during the lane's rename
     (dual_lane_command), then, from that form, before the lane guard failed closed (before_fail_closed), before the
     lane's rename (former_lane_command: HOOK_PYTHON, DOTFILES_LANE alone), after the rename but before the prefilter
-    knew `accept` (before_accept), after it but before the guard ran isolated (before_isolated: the newest of them;
-    it and before_accept are listed here so the others keep their places) and before HOOK_PYTHON moved
-    (legacy_hook_command, the oldest, last). Sync drops every one, whatever the order."""
+    knew `accept` (before_accept), after it but before the guard ran isolated (before_isolated), after it but
+    before the prefilter knew forge API calls (before_api: the newest of them; it, before_isolated and before_accept
+    are listed here so the others keep their places) and before HOOK_PYTHON moved (legacy_hook_command, the oldest,
+    last). Sync drops every one, whatever the order."""
     before = before_fail_closed(home)
 
     def dual_before(command: str) -> str:
         return dual_lane_command(before(command))
     return (dual_lane_command, dual_before, lambda command: former_lane_command(dual_before(command)),
-            before_accept, before_isolated, lambda command: legacy_hook_command(home, dual_before(command)))
+            before_accept, before_isolated, before_api, lambda command: legacy_hook_command(home, dual_before(command)))
 
 
 def legacy_hooks(home: Path, managed: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -458,7 +471,8 @@ def lane_guard_command(home: Path, harness: str, guard: str = LANE_GUARD) -> str
                      f"{candidate.format(lane=lane, skip=ask)}; elif {lane}; then g; else {ask}; fi")
         return (f"g() {{ {run}; }}; lane={LANE_SET}; "
                 f"if p=$(cat); then :; elif {lane}; then {deny(unread)}; exit 0; else {ask}; exit 0; fi; "
-                f"case \"${{lane:+L}}:$p\" in {_lane_keywords(LANE_PREFILTER_CASE)}) g;; "
+                f"case \"${{lane:+L}}:$p\" in {_lane_keywords(LANE_PREFILTER_CASE)}|"
+                f"{_lane_keywords(LANE_API_PREFILTER_CASE)}) g;; "
                 f"*\\&*|*\\\\u0026*) {unescaped};; "
                 f"*) {ask};; esac")
 
@@ -473,7 +487,8 @@ def lane_guard_command(home: Path, harness: str, guard: str = LANE_GUARD) -> str
            f"[ -z \"$o\" ] || printf '%s\\n' \"$o\"; exit $r")
     return (f"g() {{ {run}; }}; lane={LANE_SET}; "
             f"p=$(cat) || {{ {lane} || exit 0; {refuse(unread)}; }}; "
-            f"case \"${{lane:+L}}:$p\" in {_lane_keywords(LANE_PREFILTER_CASE)}|L:*\\\\u0026*) g;; "
+            f"case \"${{lane:+L}}:$p\" in {_lane_keywords(LANE_PREFILTER_CASE)}|"
+            f"{_lane_keywords(LANE_API_PREFILTER_CASE)}|L:*\\\\u0026*) g;; "
             f"*\\&*) printf '%s\\n' \"$p\" | {grep}; {candidate.format(lane=lane, skip='exit 0')};; esac")
 
 
