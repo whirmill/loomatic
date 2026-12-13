@@ -71,7 +71,7 @@ def mirror_record(lane: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def moved_herdr_lane(target: str) -> tuple[str, dict, bool] | None:
+def moved_pane_lane(target: str) -> tuple[str, dict, bool] | None:
     """The lane whose agent sits in Herdr pane `target` now (a layout move changes a pane's ID; the agent keeps
     the lane's name): one Herdr call, only for a pane ID no record names."""
     try:
@@ -106,7 +106,7 @@ def lane_of(target: str, *, pane_ids: bool = False) -> tuple[str, dict, bool] | 
     found = found or next(((name, data, True) for name, data in lane_records(".mirror")
                            if data.get("pane_id") == target), None)
     if found is None and pane_backend(target) == "herdr":
-        found = moved_herdr_lane(target)
+        found = moved_pane_lane(target)
     return found
 
 
