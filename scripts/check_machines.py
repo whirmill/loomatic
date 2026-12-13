@@ -90,6 +90,7 @@ from mux_shared import normalize_remote, zsh_missing, zsh_missing_message  # noq
 from bootstrap_sync import is_excluded, is_transient_python_cache  # noqa: E402  the installer's own dir filters
 import bootstrap_backups  # noqa: E402
 from bootstrap_manifest import PINNED_COMPONENTS, pinned_components, recorded_components  # noqa: E402  which components a record shows
+from harness_config import ENV_PYTHON_SHEBANG, INSTALLED_LAUNCHER_LINE  # noqa: E402  installed launchers' first line
 import claude_config  # noqa: E402  the managed settings projection and its comparison, shipped to the probe
 import loomatic_paths  # noqa: E402  the install record's path
 import render_contracts  # noqa: E402  the root contracts render with a machine's profile
@@ -230,9 +231,15 @@ try:  # the first path that exists, even as a broken link (render_contracts.prof
 except (OSError, UnicodeDecodeError):
     profile = None
 digests = {}
+# A Python launcher in ~/.local/bin starts on the hooks' interpreter link where its source has the env line
+# (harness_config.installed_launcher): digested as its source has it.
+launcher_line = re.compile(SPEC["launcher_line"].encode())
 for path in SPEC["files"]:
     target = home / path
-    digests[path] = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else None
+    data = target.read_bytes() if target.is_file() else None
+    if data is not None and path.startswith(".local/bin/"):
+        data = launcher_line.sub(SPEC["env_shebang"].encode(), data, count=1)
+    digests[path] = hashlib.sha256(data).hexdigest() if data is not None else None
 secrets = None
 try:
     text = (home / ".config/zsh/secrets.zsh").read_text()
@@ -913,6 +920,7 @@ def probe(machine: Machine, ref: Reference) -> Machine:
     spec = {"pins": ref.pins, "presence": ref.presence, "files": sorted({item.path for item in ref.files}), "profiles": [render_contracts.PROFILE],
             "records": [loomatic_paths.INSTALL_RECORD], "record_keys": ["commit", "time", "components", "dependencies", PINNED_COMPONENTS], "overlay_manifest": OVERLAY_MANIFEST, "signing": list(SIGNING), "origin": ref.origin,
             "socks": list(machine.socks), "claude": ref.claude,
+            "launcher_line": INSTALLED_LAUNCHER_LINE, "env_shebang": ENV_PYTHON_SHEBANG.decode(),
             "sshd_config_root": os.environ.get("MACHINE_REPORT_SSHD_CONFIG_ROOT"),
             "probe_platform": os.environ.get("MACHINE_REPORT_TEST_PLATFORM")}
     script = (f"from __future__ import annotations\nSPEC = {json.dumps(spec)!r}\nimport json as _json\n"

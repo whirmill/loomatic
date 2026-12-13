@@ -12,7 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from harness_config import Write, json_write, merge_hooks, pending, read_json, read_settings, safe_target
+from harness_config import (Write, installed_launcher, json_write, merge_hooks, pending, read_json, read_settings,
+                            safe_target)
 
 CONFIG_SOURCE = "worktrunk/.config/worktrunk/config.toml"
 CONFIG_TARGET = ".config/worktrunk/config.toml"
@@ -84,7 +85,10 @@ def plan(repo: Path, home: Path, *, preflight: bool = False) -> list[Write]:
         source = repo / relative
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"Missing or symlinked Worktrunk source file: {source}")
-        desired.append(Write(home / target, source.read_bytes(), mode))
+        content = source.read_bytes()
+        # wt-hydrate starts on the hooks' interpreter link, as the other launchers in ~/.local/bin.
+        desired.append(Write(home / target, installed_launcher(content, home) if target == HYDRATE_TARGET else content,
+                             mode))
 
     settings_path = home / CLAUDE_SETTINGS
     settings = read_settings(settings_path)

@@ -17,6 +17,7 @@ import contextlib
 import copy
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -76,6 +77,44 @@ HOOK_PYTHON = ".local/lib/loomatic/python3"
 # a second group, and retire_former_hook_python removes the link an earlier sync kept there.
 FORMER_HOOK_PYTHON = ".local/lib/dotfiles/python3"
 MIN_PYTHON = (3, 11)
+# The CPython HOOK_PYTHON names (issue #96): the repository's one pin (PYTHON_PIN_FILE, one `3.<minor>` line, which CI's
+# `uv python install` reads too), installed by each install with uv into PINNED_PYTHON_DIR (never uv's own directory,
+# ~/.local/bin or the user's default Python) and recorded once verified (bootstrap_app/python_pin.py). Without it (no
+# uv, offline, a failed verification) the link keeps its valid target, else the bootstrap's own interpreter.
+PYTHON_PIN_FILE = ".python-version"
+PINNED_PYTHON_DIR = ".local/share/loomatic/python"
+# A Python launcher installed into ~/.local/bin whose repository copy starts with ENV_PYTHON_SHEBANG gets
+# launcher_shebang(home) instead: it starts on HOOK_PYTHON directly (the link, never its target, so a new pin needs
+# no new launcher), not on the python3 first on PATH and then again on the link. Only the first line differs; the
+# repository copy keeps running from the checkout. A home whose link path cannot be a #! line keeps the env line.
+ENV_PYTHON_SHEBANG = b"#!/usr/bin/env python3\n"
+# Linux before 5.1 reads only the first 128 bytes of a script for its #! line (BINPRM_BUF_SIZE).
+MAX_SHEBANG = 127
+# The first line launcher_shebang gives in any home (a regular expression, anchored at the start of the file): what
+# checks that do not know the installing home's spelling (the machine report's probe, retired fingerprints) undo.
+INSTALLED_LAUNCHER_LINE = r"\A#!(?:/\S*)?/" + re.escape(HOOK_PYTHON) + r"\n"
+
+
+def launcher_shebang(home: Path) -> bytes | None:
+    """The first line (with its newline) an installed Python launcher gets: `#!<home>/HOOK_PYTHON`; None when that
+    path cannot be one: a relative home (the kernel would resolve it against the caller's working directory), a
+    whitespace or control byte in it (any byte up to 0x20, or 0x7f: what INSTALLED_LAUNCHER_LINE's \\S excludes
+    and more), or longer than MAX_SHEBANG."""
+    if not home.is_absolute():
+        return None
+    line = b"#!" + os.fsencode(home / HOOK_PYTHON)
+    if len(line) > MAX_SHEBANG or any(byte <= 0x20 or byte == 0x7F for byte in line):
+        return None
+    return line + b"\n"
+
+
+def installed_launcher(content: bytes, home: Path) -> bytes:
+    """A launcher's bytes as installed into <home>/.local/bin: launcher_shebang(home) for ENV_PYTHON_SHEBANG; any
+    other file as it is."""
+    shebang = launcher_shebang(home)
+    if shebang is None or not content.startswith(ENV_PYTHON_SHEBANG):
+        return content
+    return shebang + content[len(ENV_PYTHON_SHEBANG):]
 
 
 def hook_python_missing(home: Path) -> str:

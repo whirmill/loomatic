@@ -9,7 +9,7 @@ Herdr. Rex and Herdr are peers: inside a session that session decides, outside o
 | Neutral | Herdr backend | Rex backend |
 |---|---|---|
 | `lane` | the lane engine (`mux_lane`) in-process | the lane engine in-process too: [lane on Rex](#lane-on-rex) |
-| `lane-heavy` | `mux_heavy` in-process | `mux_heavy` in-process too: its slots are shared by Herdr and Rex lanes |
+| `lane-heavy` | `mux_heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `mux_heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots and one first-come, first-served queue for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#heavy-commands-and-machine-load)) |
 | `mux-layout` | `herdr-layout` | `mux_rex.layout`: both thin adapters (`HerdrLayout`, `RexLayout`) over `mux_layout_plan`, the planner and the commands' lifecycle |
 | `mux-service` | `herdr-service` | `mux_rex.service`: both thin adapters over `mux_service.core`, which holds the lifecycle |
 | `mux-job` | `herdr-job` (`mux_herdr.job`) | `mux_rex.job`: both over `mux_job.core`, [mux-job](#mux-job) |
@@ -731,7 +731,12 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   `brief` and `put` go through the gated `lane_ownership` guard the same way, on Rex and Herdr alike (a
   `--machine` lane's `send` is judged on its own machine too, from its mirror record;
   [orchestration](orchestration.md#lane-ownership)). One writer per
-  worktree and the lane budget count the live lanes of both.
+  worktree and the lane budget count the live lanes of both, and the budget their live coordinators and
+  mirrored lanes too ([lane start admission](orchestration.md#heavy-commands-and-machine-load)).
+- **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`mux/lib/mux_lane/guards.py`):
+  `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`
+  (proceed, one line, recorded in the lane history); `enforce` refuses with its way through, `off` is silent.
+  The same on both backends; `lane_admission` and `lane_ownership` use it.
 - **Close.** `rex block close`, checked gone; the record is released with its generation as on Herdr.
 - **Notices.** Rex has no notification call: what Herdr shows as a notification (a checkpoint, a refused
   async wait, a Codex thread a wait could not wake) is an OSC 9 notification on the caller's terminal, and a

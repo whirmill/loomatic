@@ -31,7 +31,15 @@ LANE_HEAVY_MAX sets the number of slots (default max(2, round(cores / 4))); set
 it in the shell environment so every lane sees the same value.
 
 Without a free slot it waits, polling every 2 s (LANE_HEAVY_POLL_S), up to
---wait-min minutes (LANE_HEAVY_WAIT_MIN, default 30; 0 tries once). When the
+--wait-min minutes (LANE_HEAVY_WAIT_MIN, default 30; 0 tries once). Waiters are
+served first come, first served (FIFO), whatever their polling interval: a
+command that waits takes a ticket in the queue (waiting/<pid>.json, numbered in
+arrival order) and takes a free slot only when no live waiter ahead of it still
+needs one, and a new command, even with --wait-min 0, never takes a slot ahead
+of a command already waiting. A waiter holds flock(2) on its own ticket, so one
+that dies, even by SIGKILL, leaves the queue at once for the commands behind
+it; the next waiter removes its ticket. Fairness refuses nothing new: the queue
+only orders the commands that would have waited anyway. When the
 wait expires the command does not run: lane-heavy names the holders and exits
 75 (EX_TEMPFAIL). While it waits, the Herdr pane it runs in (HERDR_PANE_ID)
 shows "heavy: queued" in the sidebar (`herdr pane report-metadata`), and a Rex
@@ -39,9 +47,13 @@ block (REX_BLOCK) shows it as an OSC 7501 child record (lane-heavy-<pid>) on
 its terminal; display only, best effort, cleared when it gets a slot or gives
 up.
 
-`status` lists busy slots (slot, PID, its Herdr pane or Rex block, cwd, command, time held), the
-commands waiting for one, the load average against the core count and the setup
-lane budget (about cores / 1.5 lanes while lanes install and typecheck). It only
+`status` lists busy slots (slot, PID, its Herdr pane or Rex block, its lane and
+project, cwd, command, time held), the commands waiting for one in queue order
+(with the same labels), the load average against the core count, the setup lane
+budget (about cores / 1.5 lanes while lanes install and typecheck) and the live
+count `lane start` holds against it (--json: "live"): this machine's live lanes
+(starts in flight included), their distinct live coordinators and the lanes
+mirrored here from other machines, on Rex and Herdr alike. It only
 observes: it takes no lock, removes nothing and does not run Spotlight checks
 (use `doctor` for Spotlight). A slot is busy while the heavy process its record
 names lives; a record or a waiting marker left by a process killed before its
@@ -54,9 +66,21 @@ this machine (set it in ~/.config/zsh/secrets.zsh: login shells, and so
 and an invalid value is ignored with a note. `status` says where the budget
 comes from (--json: lane_budget_source, the variable it was read from, or "default";
 lane_budget_note for an ignored value). `lane start` refuses a machine
-whose lanes reach it.
+whose lanes reach it, and warns (its lane_admission guard) when the live count
+does.
 
-A command run in a slot gets LANE_HEAVY_SLOT (worktrunk's hydrate script reads it).
+Slots and waiters record their lane (LOOMATIC_LANE, else the lane whose record
+names the Herdr pane or Rex block) and their project, the name of the Git
+repository holding the current directory (the main repository for a worktree;
+empty outside one); `status` reads them from the records and never runs git.
+
+A command run in a slot gets LANE_HEAVY_SLOT (worktrunk's hydrate script reads it)
+and LANE_HEAVY_THREADS = max(1, cores // LANE_HEAVY_MAX), the share of the cores
+one slot stands for: an opt-in hint for build and test runners that take a
+thread count (e.g. `pytest -n "${LANE_HEAVY_THREADS:-auto}"`, `make
+-j"$LANE_HEAVY_THREADS"`); lane-heavy sets no runner variable itself
+(OMP_NUM_THREADS, RAYON_NUM_THREADS, MAKEFLAGS stay the caller's). A nested
+lane-heavy keeps both.
 
 `doctor` is a read-only check of the volume holding each PATH (default: the
 current directory; worktrees are siblings of the repository, on its volume): on
@@ -75,9 +99,11 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
+import mux_shared
 from mux_shared import read_json, write_json
 
 EX_USAGE, EX_TEMPFAIL = 2, 75
@@ -96,6 +122,8 @@ class HeavyError(Exception):
 ENV_PREFIX = "LANE_HEAVY_"  # every setting's one name: LANE_HEAVY_<X>
 LANE_BUDGET_SOURCE = ENV_PREFIX + "LANE_BUDGET"  # lane_budget_info's override
 SLOT_ENV = "LANE_HEAVY_SLOT"  # what a command run in a slot gets (worktrunk's hydrate script reads it)
+THREADS_ENV = "LANE_HEAVY_THREADS"  # its opt-in share of the cores: max(1, cores // max_slots)
+QUEUE_LOCK = "queue.lock"  # serializes taking a ticket and every queue decision (held for a moment, never by status)
 
 
 def heavy_env(suffix: str) -> tuple[str, str] | None:
@@ -202,9 +230,47 @@ def holder_pane() -> str | None:
     return os.environ.get("HERDR_PANE_ID") or os.environ.get("REX_BLOCK") or None
 
 
+def git_project(start: str) -> str | None:
+    """The name of the Git repository holding start, read from the files (no git process): the directory holding
+    the common .git directory (a worktree's main repository), a bare repository's name without ".git" (from inside
+    it or from a worktree of it); None outside one. Stops below GIT_CEILING_DIRECTORIES as git does (absolute
+    entries only)."""
+    ceilings = {os.path.realpath(entry) for entry in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
+                if entry and os.path.isabs(entry)}  # git ignores relative entries
+    current = Path(os.path.realpath(start))
+    while True:
+        dot_git = current / ".git"
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            if dot_git.is_dir():
+                return current.name or None
+            if dot_git.is_file():
+                text = dot_git.read_text().strip()
+                if text.startswith("gitdir:"):
+                    gitdir = (current / text.removeprefix("gitdir:").strip()).resolve()
+                    common = gitdir
+                    commondir = gitdir / "commondir"
+                    if commondir.is_file():
+                        common = (gitdir / commondir.read_text().strip()).resolve()
+                    if common.name == ".git":
+                        return common.parent.name or None
+                    return common.name.removesuffix(".git") or None
+            if (current / "HEAD").is_file() and (current / "objects").is_dir() and (current / "refs").is_dir():
+                if current.name == ".git":  # inside /repo/.git itself
+                    return current.parent.name or None
+                return current.name.removesuffix(".git") or None  # a bare repository
+        if current.parent == current or str(current.parent) in ceilings:
+            return None
+        current = current.parent
+
+
 def describe(command: list[str]) -> dict:
-    return {"pid": os.getpid(), "pane": holder_pane(), "cwd": os.getcwd(),
-            "command": shlex.join(command), "started": time.time()}
+    cwd = os.getcwd()
+    try:
+        lane = mux_shared.lane_caller()
+    except Exception:  # noqa: BLE001 - a label is display only; it never stops the command
+        lane = None
+    return {"pid": os.getpid(), "pane": holder_pane(), "lane": lane or None, "project": git_project(cwd),
+            "cwd": cwd, "command": shlex.join(command), "started": time.time()}
 
 
 def try_lock(path: Path) -> int | None:
@@ -219,14 +285,6 @@ def try_lock(path: Path) -> int | None:
         os.close(fd)
         return None
     return fd
-
-
-def acquire(directory: Path, total: int) -> tuple[int, int] | None:
-    for slot in range(1, total + 1):
-        fd = try_lock(directory / f"slot-{slot}.lock")
-        if fd is not None:
-            return slot, fd
-    return None
 
 
 def elapsed(info: dict) -> int | None:
@@ -261,26 +319,128 @@ def slots(directory: Path) -> list[dict]:
     return rows
 
 
+def ticket(info: dict) -> int | None:
+    """A marker's place in the queue (its "seq"), None for a marker without one (an older lane-heavy's)."""
+    seq = info.get("seq")
+    return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
+
+
+def queue_order(info: dict) -> tuple:
+    """Sort key: arrival order (the ticket), markers without one after, by start time."""
+    seq = ticket(info)
+    started = info.get("started")
+    return (seq is None, seq or 0, started if isinstance(started, (int, float)) else 0.0)
+
+
 def waiters(directory: Path) -> tuple[list[dict], list[dict]]:
-    """(live waiters, stale markers): read only; markers of dead waiters are pruned by the next one (prune_waiting)."""
+    """(live waiters, stale markers) in queue order: read only (no lock, so liveness is the PID's); markers of dead
+    waiters are pruned by the next one (prune_waiting)."""
     live, stale = [], []
-    for path in sorted((directory / "waiting").glob("*.json")) if (directory / "waiting").is_dir() else []:
+    infos = []
+    for path in (directory / "waiting").glob("*.json") if (directory / "waiting").is_dir() else []:
         info = read_json(path)
-        if info is None:
-            continue
+        if info is not None:
+            infos.append(info)
+    for info in sorted(infos, key=queue_order):
         (live if alive(info.get("pid")) else stale).append({**info, "elapsed_s": elapsed(info)})
     return live, stale
 
 
-def prune_waiting(waiting: Path) -> None:
-    """Remove the markers of waiters that died without their cleanup (SIGKILL); the waiting path owns them.
+def ticket_held(path: Path) -> bool:
+    """Whether a live waiter still holds the flock on its ticket (the kernel drops it when the waiter dies, even by
+    SIGKILL, and a recycled PID cannot hold it). Called under the queue lock only."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    return False
 
-    A marker is named after its writer's PID, so a recycled PID whose new process waits is alive, not removed."""
+
+def prune_waiting(waiting: Path) -> list[dict]:
+    """Remove the markers of waiters that died without their cleanup (SIGKILL); the waiting path owns them.
+    The live tickets that remain, in queue order (this process's own excluded): the waiters ahead of a newcomer.
+
+    A ticket (a marker with a "seq") is live while its waiter holds its flock; a marker without one (an older
+    lane-heavy's, which polls outside the queue and so is never waited for) while its PID lives, so a recycled
+    PID whose new process waits is alive, not removed."""
+    live = []
     for path in waiting.glob("*.json"):
-        info = read_json(path) or {}
-        if info.get("pid") != os.getpid() and not alive(info.get("pid")):
-            with contextlib.suppress(OSError):
-                path.unlink()
+        info = read_json(path)
+        if info is None or info.get("pid") == os.getpid():
+            continue
+        if ticket(info) is None:
+            if alive(info.get("pid")):
+                continue
+        elif ticket_held(path):
+            live.append(info)
+            continue
+        with contextlib.suppress(OSError):
+            path.unlink()
+    return sorted(live, key=queue_order)
+
+
+@contextlib.contextmanager
+def queue_lock(directory: Path):
+    """Hold the queue lock (blocking; every holder keeps it a moment, and the kernel drops a dead one's)."""
+    path = directory / QUEUE_LOCK
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as error:
+        raise HeavyError(f"cannot open the queue lock {path}: {error.strerror}{SANDBOX_HINT}") from None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # releases the lock
+
+
+def take_turn(directory: Path, total: int, ahead: int) -> tuple[tuple[int, int] | None, int]:
+    """(a slot and its locked fd when this command's turn has come, the number of busy slots seen).
+
+    Its turn has come when the free slots outnumber the live waiters ahead of it: each of them takes one first.
+    Called under the queue lock, so every queued lane-heavy decides in turn; the probed slots it does not keep are
+    let go at once."""
+    free: list[tuple[int, int]] = []
+    busy = 0
+    for slot in range(1, total + 1):
+        fd = try_lock(directory / f"slot-{slot}.lock")
+        if fd is None:
+            busy += 1
+            continue
+        free.append((slot, fd))
+        if len(free) > ahead:
+            break
+    held = free.pop(0) if len(free) > ahead else None
+    for _slot, fd in free:
+        os.close(fd)
+    return held, busy
+
+
+def write_ticket(marker: Path, info: dict) -> int:
+    """Write the ticket atomically (a temporary file, then os.replace, no fsync) already holding its flock, so no
+    queue reader ever sees it unheld; the fd keeps the lock until it is closed."""
+    fd, scratch = tempfile.mkstemp(dir=marker.parent, prefix=f".{marker.name}.", suffix=".tmp")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        data = memoryview(json.dumps(info).encode())
+        while data:
+            data = data[os.write(fd, data):]
+        os.fchmod(fd, 0o644)
+        os.replace(scratch, marker)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(scratch)
+        os.close(fd)
+        raise
+    return fd
 
 
 def duration(seconds: float | None) -> str:
@@ -294,8 +454,10 @@ def duration(seconds: float | None) -> str:
 def holder_line(row: dict) -> str:
     command = row.get("command") or "?"
     command = command if len(command) <= 80 else command[:77] + "..."
+    labels = "".join(f"{name} {value}  " for name in ("lane", "project")
+                     if isinstance(value := row.get(name), str) and value)
     return (f"pid {row.get('pid', '?')}  {duration(row.get('elapsed_s'))}  {row.get('pane') or '-'}  "
-            f"{row.get('cwd') or '?'}  {command}")
+            f"{labels}{row.get('cwd') or '?'}  {command}")
 
 
 def run(argv: list[str]) -> int:
@@ -323,39 +485,63 @@ def run(argv: list[str]) -> int:
     poll = env_number("POLL_S", 2, minimum=0.01)
     niceness = int(env_number("NICE", 10, minimum=0, integer=True))
     held = os.environ.get(SLOT_ENV)
-    if held:
-        return execute(argv, None, held, 0, None)  # already inside a slot
+    if held:  # already inside a slot: its LANE_HEAVY_THREADS stays (set when an older lane-heavy left it out)
+        threads = os.environ.get(THREADS_ENV) or str(max(1, cores() // max_slots()))
+        return execute(argv, None, held, 0, None, threads)
     total = max_slots()
+    threads = str(max(1, cores() // total))
     directory = slot_dir(create=True)
-    held = acquire(directory, total)
-    if held is None:
-        waiting = directory / "waiting"
-        marker = waiting / f"{os.getpid()}.json"
-        try:
-            waiting.mkdir(exist_ok=True, mode=0o700)
-            prune_waiting(waiting)
-            write_json(marker, describe(argv), fsync=False)
-        except OSError as error:
-            raise HeavyError(f"cannot write in the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
-        print(f"lane-heavy: no free slot ({total} busy); waiting up to {wait_min:g} min for one "
-              f"(lane-heavy status shows who holds them)", file=sys.stderr, flush=True)
-        deadline = time.monotonic() + wait_min * 60
-        show_queued(f"heavy: queued ({total} slots busy)")
-        try:
-            while held is None and time.monotonic() < deadline:
-                time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
-                held = acquire(directory, total)
+    waiting = directory / "waiting"
+    marker = waiting / f"{os.getpid()}.json"
+    ticket_fd: int | None = None
+    seq = 0
+    try:
+        with queue_lock(directory):
+            queue = prune_waiting(waiting) if waiting.is_dir() else []
+            held, busy = take_turn(directory, total, len(queue))
+            if held is None and wait_min > 0:  # 0 tries once: no ticket, no notice, no wait
+                waiting.mkdir(exist_ok=True, mode=0o700)
+                seq = max((ticket(info) or 0 for info in queue), default=0) + 1
+                ticket_fd = write_ticket(marker, {**describe(argv), "seq": seq})
+    except OSError as error:
+        raise HeavyError(f"cannot write in the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
+    ahead = len(queue)
+    if held is None and wait_min > 0:
+        shown = False
+        try:  # from the moment the ticket is held: a broken stderr or Ctrl-C below still leaves nothing behind
+            queued = f", {ahead} waiting ahead" if ahead else ""
+            print(f"lane-heavy: no free slot ({busy} busy{queued}); waiting up to {wait_min:g} min for one, first "
+                  f"come, first served (lane-heavy status shows who holds them)", file=sys.stderr, flush=True)
+            deadline = time.monotonic() + wait_min * 60
+            shown = True
+            show_queued(f"heavy: queued ({total} slots busy)")
+            try:
+                while held is None and time.monotonic() < deadline:
+                    time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
+                    with queue_lock(directory):
+                        ahead = sum(1 for info in prune_waiting(waiting) if (ticket(info) or 0) < seq)
+                        # with as many waiters ahead as slots its turn cannot have come: no slot probing
+                        held = take_turn(directory, total, ahead)[0] if ahead < total else None
+                        if held is not None:  # leave the queue while still deciding, so the next waiter counts right
+                            with contextlib.suppress(OSError):
+                                marker.unlink()
+            except OSError as error:
+                raise HeavyError(f"cannot use the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
         finally:
             with contextlib.suppress(OSError):
                 marker.unlink()
-            show_queued(None)
-        if held is None:
-            busy = [row for row in slots(directory) if row["busy"]]
-            holders = "".join(f"\n  slot {row['slot']}: {holder_line(row)}" for row in busy)
-            print(f"lane-heavy: no free slot after {wait_min:g} min ({total} busy); the command did not run: "
-                  f"{shlex.join(argv)}{holders}\nRetry later, wait longer (--wait-min N, LANE_HEAVY_WAIT_MIN) "
-                  f"or check who holds them: lane-heavy status", file=sys.stderr)
-            return EX_TEMPFAIL
+            if ticket_fd is not None:
+                os.close(ticket_fd)  # after the unlink: a ticket on disk is never unheld while its waiter lives
+            if shown:
+                show_queued(None)
+    if held is None:
+        rows = [row for row in slots(directory) if row["busy"]]
+        holders = "".join(f"\n  slot {row['slot']}: {holder_line(row)}" for row in rows)
+        queued = f", {ahead} waiting ahead" if ahead else ""
+        print(f"lane-heavy: no free slot after {wait_min:g} min ({len(rows)} busy{queued}); the command did not "
+              f"run: {shlex.join(argv)}{holders}\nRetry later, wait longer (--wait-min N, LANE_HEAVY_WAIT_MIN) "
+              f"or check who holds them: lane-heavy status", file=sys.stderr)
+        return EX_TEMPFAIL
     slot, fd = held
     info = directory / f"slot-{slot}.json"
     try:
@@ -364,7 +550,7 @@ def run(argv: list[str]) -> int:
         os.close(fd)
         raise HeavyError(f"cannot write in the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
     try:
-        return execute(argv, fd, str(slot), niceness, info)
+        return execute(argv, fd, str(slot), niceness, info, threads)
     finally:
         with contextlib.suppress(OSError):
             info.unlink()
@@ -377,10 +563,6 @@ def rex_queued(title: str | None) -> None:
     harness's own root record stays) written to the block's terminal (mux_shared.notice_terminal, a terminal device
     this user owns); display only, silent on any failure."""
     if os.environ.get("HERDR_ENV") == "1" or not os.environ.get("REX_BLOCK"):
-        return
-    try:
-        import mux_shared
-    except ImportError:
         return
     path = mux_shared.notice_terminal()
     if not path or not path.startswith("/dev/"):
@@ -419,7 +601,7 @@ def show_queued(title: str | None) -> None:
                         "--source", "lane-heavy", *change], capture_output=True, timeout=5)
 
 
-def execute(argv: list[str], fd: int | None, slot: str, niceness: int, info: Path | None) -> int:
+def execute(argv: list[str], fd: int | None, slot: str, niceness: int, info: Path | None, threads: str) -> int:
     if niceness:
         with contextlib.suppress(OSError):
             os.nice(niceness)
@@ -440,7 +622,7 @@ def execute(argv: list[str], fd: int | None, slot: str, niceness: int, info: Pat
     if pending:  # stopped before the command started
         return 128 + pending[0]
     try:
-        child = subprocess.Popen(argv, env={**os.environ, SLOT_ENV: slot})
+        child = subprocess.Popen(argv, env={**os.environ, SLOT_ENV: slot, THREADS_ENV: threads})
     except FileNotFoundError:
         print(f"lane-heavy: {argv[0]}: command not found", file=sys.stderr)
         return 127
@@ -524,8 +706,19 @@ def doctor(paths: list[str]) -> int:
     return warned
 
 
-def status_report() -> dict:
-    """In-process slot, waiter, load and lane-budget report (no Spotlight / df / mdutil calls)."""
+def live_count() -> dict | None:
+    """This machine's live lanes, their live coordinators and the lanes mirrored here (mux_lane.admission, what
+    `lane start` counts against the lane budget); None when the lane engine is not beside this file."""
+    try:
+        from mux_lane.admission import report_fields
+    except ImportError:
+        return None
+    return report_fields()
+
+
+def status_report(*, live: bool = False) -> dict:
+    """In-process slot, waiter, load and lane-budget report (no Spotlight / df / mdutil calls); `live` adds the
+    live count (live_count: asks this machine's multiplexers)."""
     directory, source = slot_dir(create=False), state_dir()[1]
     rows, (queue, stale_queue) = slots(directory), waiters(directory)
     load = list(os.getloadavg())
@@ -534,11 +727,11 @@ def status_report() -> dict:
             "stale_waiting": stale_queue,
             "load": [round(value, 2) for value in load], "cores": cores(), "lane_budget": budget,
             "lane_budget_source": budget_source, **({"lane_budget_note": budget_note} if budget_note else {}),
-            "spotlight": None}
+            **({"live": live_count()} if live else {}), "spotlight": None}
 
 
 def status(as_json: bool) -> int:
-    report = status_report()
+    report = status_report(live=True)
     if as_json:
         print(json.dumps(report, indent=2))
         return 0
@@ -571,6 +764,14 @@ def status(as_json: bool) -> int:
           f"setup budget about {report['lane_budget']} lanes ({origin}){over}")
     if budget_note:
         print(f"lane budget: {budget_note}")
+    counted = report.get("live")
+    if isinstance(counted, dict):
+        total = counted["lanes"] + counted["coordinators"] + counted["mirrors"]
+        print(f"live: {counted['lanes']} lane(s) + {counted['coordinators']} coordinator(s) + {counted['mirrors']} "
+              f"mirrored lane(s) = {total} against the lane budget {report['lane_budget']} (what lane start counts)")
+    else:
+        print("live: not counted (the lane engine is unavailable here; a multiplexer that cannot be asked counts "
+              "no live pane)")
     return 0
 
 
