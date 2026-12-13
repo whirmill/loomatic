@@ -46,7 +46,7 @@ from test_lane_rex_remote import FAKE_SSH as REX_FAKE_SSH, FAKE_ZSH as REX_FAKE_
 
 NO_AUTO_PRUNE = no_auto_prune()
 
-OTHER_HERDR_PANE = "w1:p9"
+OTHER_HERDR_PANE = "w1:p99"
 OTHER_HERDR_SESSION = "other-session"
 OTHER_REX_BLOCK = "block:99-root2"
 
@@ -127,7 +127,7 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
         write_config(self.config_home, "mux/routing.toml", COORDINATOR_ROUTES)
         state = json.loads(self.state.read_text())
         state["panes"].append({
-            "pane_id": OTHER_HERDR_PANE, "tab_id": "w1:t9", "workspace_id": "w1",
+            "pane_id": OTHER_HERDR_PANE, "tab_id": "w1:t99", "workspace_id": "w1",
             "label": "other-root", "agent_session": {"value": OTHER_HERDR_SESSION},
         })
         self.state.write_text(json.dumps(state))
