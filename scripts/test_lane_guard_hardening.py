@@ -761,6 +761,242 @@ class ModuleImportPycFallbackTest(unittest.TestCase):
         self.assertIn("FAIL_CLOSED:", res.stdout)
         self.assertIn("exec-time guard", res.stdout)
 
+    def _poison_pypath(self, name: str) -> tuple[Path, Path]:
+        """A PYTHONPATH directory with a fake lane_authority.py that marks `sentinel` if ever imported."""
+        poison_dir = self.base / f"poison-pypath-{name}"
+        poison_dir.mkdir(exist_ok=True)
+        sentinel = self.base / f"poison-ran-{name}"
+        sentinel.unlink(missing_ok=True)
+        (poison_dir / "lane_authority.py").write_text(
+            "from pathlib import Path\n"
+            f"Path({str(sentinel)!r}).write_text('hijacked\\n')\n"
+            "def lane_exec_setup(env): return {}\n"
+            "def service_env(lane, env): return {}\n"
+        )
+        return poison_dir, sentinel
+
+    def test_rex_lane_runner_top_level_loader_rejects_non_regular_files_without_blocking(self) -> None:
+        """Issue #130 AC1: mux_rex/lane_runner.py loads top-level lane_authority only from a regular file in the
+        installed tree (same non-blocking regular-file rules as #124), never hanging on a FIFO or falling back to
+        PYTHONPATH, and failing closed when source is non-regular or unreadable."""
+        lib, pyc, _tag = self._install_mux_lib("runner-reg")
+        original_pyc = pyc.read_bytes()
+        guard_src = lib / "lane_authority.py"
+        original_src = guard_src.read_bytes()
+        runner = lib / "mux_rex/lane_runner.py"
+        state = self.base / "runner-reg-state"
+        (state / "lane").mkdir(parents=True)
+        (state / "lane/lane-x.lane").write_text(json.dumps({"generation": "g1"}))
+        poison_dir, poison_ran = self._poison_pypath("runner")
+        limit_s = 5.0
+
+        def run_runner(label: str) -> tuple[subprocess.CompletedProcess[str] | None, float, Path]:
+            captured = self.base / f"runner-reg-{label}.json"
+            captured.unlink(missing_ok=True)
+            probe_script = (
+                f"import json, os, pathlib; pathlib.Path({str(captured)!r}).write_text("
+                'json.dumps({"shims": os.environ.get("LOOMATIC_LANE_SHIMS"), '
+                '"count": os.environ.get("GIT_CONFIG_COUNT")}))'
+            )
+            env = {
+                "PATH": system_path(),
+                "HOME": str(self.home),
+                "XDG_STATE_HOME": str(state),
+                "PYTHONPATH": str(poison_dir),
+                "LOOMATIC_LANE": "lane-x",
+                "LOOMATIC_LANE_ALLOW": "",
+                "LANE_START_READY_S": "5",
+                "SHELL": "/usr/bin/true",
+            }
+            res, elapsed = _run_bounded(
+                [sys.executable, "-B", str(runner), "lane-x", "--generation", "g1", "--",
+                 "/bin/sh", "-c", shlex.join([sys.executable, "-B", "-c", probe_script])],
+                input_text="", env=env, timeout=limit_s,
+            )
+            return res, elapsed, captured
+
+        # 1. FIFO at top-level lane_authority.<tag>.pyc with regular source: must not hang; either skips the FIFO
+        # pyc to load regular source with full exec-time guard, or fails closed (never runs unguarded).
+        pyc.unlink()
+        os.mkfifo(pyc)
+        try:
+            before_cache = bytecode_snapshot.snapshot(lib)
+            res, elapsed, captured = run_runner("pyc-fifo")
+            with self.subTest(case="pyc-fifo"):
+                if res is None:
+                    self.fail(f"runner pyc-fifo: hung past {limit_s}s ({elapsed:.2f}s)")
+                self.assertFalse(poison_ran.exists(), "runner pyc-fifo: imported poison PYTHONPATH lane_authority")
+                self.assertEqual(bytecode_snapshot.written(before_cache, lib), [],
+                                 "runner pyc-fifo: wrote bytecode during top-level guard load")
+                self.assertNotIn("Traceback", res.stderr, res.stderr)
+                if res.returncode == 0:
+                    self.assertTrue(captured.is_file(), "runner pyc-fifo: exited 0 without running harness")
+                    recorded = json.loads(captured.read_text())
+                    self.assertEqual(recorded["shims"], str(lib / "mux_lane/shims"), recorded)
+                    self.assertTrue(recorded["count"] and int(recorded["count"]) >= 3, recorded)
+                else:
+                    self.assertEqual(res.returncode, 1, (res.stdout, res.stderr))
+                    self.assertFalse(captured.exists(), "runner pyc-fifo: ran harness despite failing guard setup")
+                    self.assertIn("cannot set up the lane's exec-time guard", res.stderr)
+
+            # 2. FIFO at pyc AND broken source: must not hang and must fail closed.
+            guard_src.write_text("raise ImportError('broken source')\n")
+            res, elapsed, captured = run_runner("pyc-fifo-broken-src")
+            with self.subTest(case="pyc-fifo-broken-source"):
+                if res is None:
+                    self.fail(f"runner pyc-fifo-broken-source: hung past {limit_s}s ({elapsed:.2f}s)")
+                self.assertEqual(res.returncode, 1, (res.stdout, res.stderr))
+                self.assertFalse(captured.exists(), "runner pyc-fifo-broken-source: harness ran on broken guard")
+                self.assertFalse(poison_ran.exists(), "runner pyc-fifo-broken-source: imported poison PYTHONPATH")
+                self.assertNotIn("Traceback", res.stderr, res.stderr)
+                self.assertIn("cannot set up the lane's exec-time guard", res.stderr)
+        finally:
+            pyc.unlink(missing_ok=True)
+            guard_src.write_bytes(original_src)
+
+        # 3. FIFO (and symlink to FIFO, and directory) at top-level lane_authority.py: must not hang; fail closed.
+        external_fifo = self.base / "runner-external.fifo"
+        os.mkfifo(external_fifo)
+        for label, plant in (
+            ("source-fifo", lambda: os.mkfifo(guard_src)),
+            ("source-symlink-to-fifo", lambda: guard_src.symlink_to(external_fifo)),
+            ("source-dir", lambda: guard_src.mkdir()),
+        ):
+            pyc.unlink(missing_ok=True)
+            guard_src.unlink(missing_ok=True)
+            plant()
+            try:
+                res, elapsed, captured = run_runner(label)
+                with self.subTest(case=label):
+                    if res is None:
+                        self.fail(f"runner {label}: hung past {limit_s}s ({elapsed:.2f}s)")
+                    self.assertEqual(res.returncode, 1, (label, res.stdout, res.stderr))
+                    self.assertFalse(captured.exists(), f"runner {label}: harness ran without regular guard file")
+                    self.assertFalse(poison_ran.exists(), f"runner {label}: imported poison PYTHONPATH")
+                    self.assertNotIn("Traceback", res.stderr, res.stderr)
+                    self.assertIn("cannot set up the lane's exec-time guard", res.stderr)
+            finally:
+                if guard_src.is_dir() and not guard_src.is_symlink():
+                    guard_src.rmdir()
+                else:
+                    guard_src.unlink(missing_ok=True)
+                guard_src.write_bytes(original_src)
+        pyc.write_bytes(original_pyc)
+
+    def test_mux_shared_lane_authority_rejects_non_regular_files_without_blocking(self) -> None:
+        """Issue #130 AC1: mux_shared.lane_authority() loads top-level lane_authority only from a regular file in
+        the installed tree (same non-blocking regular-file rules as #124), never hanging on a FIFO or falling back
+        to PYTHONPATH, restoring interpreter state and failing closed when source is non-regular or unreadable."""
+        lib, pyc, _tag = self._install_mux_lib("shared-reg")
+        original_pyc = pyc.read_bytes()
+        guard_src = lib / "lane_authority.py"
+        original_src = guard_src.read_bytes()
+        poison_dir, poison_ran = self._poison_pypath("shared")
+        limit_s = 5.0
+
+        probe_script = (
+            "import json, sys\n"
+            f"sys.path.insert(0, {str(lib)!r})\n"
+            "import mux_shared\n"
+            "prefix_before, b_before = sys.pycache_prefix, sys.dont_write_bytecode\n"
+            "try:\n"
+            "    env = mux_shared.service_guard_env({'name': 'lane-x'}, {'PATH': sys.argv[1], 'HOME': sys.argv[2]})\n"
+            "    print(json.dumps({\n"
+            "        'ok': True,\n"
+            "        'prefix_restored': sys.pycache_prefix == prefix_before,\n"
+            "        'bytecode_restored': sys.dont_write_bytecode == b_before,\n"
+            "        'lane': env.get('LOOMATIC_LANE'),\n"
+            "        'service': env.get('LOOMATIC_LANE_SERVICE'),\n"
+            "        'shims': env.get('LOOMATIC_LANE_SHIMS'),\n"
+            "        'git_count': env.get('GIT_CONFIG_COUNT'),\n"
+            "    }))\n"
+            "except RuntimeError as err:\n"
+            "    print(json.dumps({\n"
+            "        'ok': False,\n"
+            "        'error': str(err),\n"
+            "        'prefix_restored': sys.pycache_prefix == prefix_before,\n"
+            "        'bytecode_restored': sys.dont_write_bytecode == b_before,\n"
+            "    }))\n"
+        )
+
+        def run_probe() -> tuple[subprocess.CompletedProcess[str] | None, float]:
+            env = clean_env(HOME=str(self.home), PYTHONPATH=str(poison_dir))
+            return _run_bounded(
+                [sys.executable, "-B", "-c", probe_script, system_path(), str(self.home)],
+                input_text="", env=env, timeout=limit_s,
+            )
+
+        # 1. FIFO at top-level lane_authority.<tag>.pyc with regular source: must not hang; either skips FIFO pyc
+        # to load regular source with full service guard, or fails closed with RuntimeError.
+        pyc.unlink()
+        os.mkfifo(pyc)
+        try:
+            before_cache = bytecode_snapshot.snapshot(lib)
+            res, elapsed = run_probe()
+            with self.subTest(case="pyc-fifo"):
+                if res is None:
+                    self.fail(f"mux_shared pyc-fifo: hung past {limit_s}s ({elapsed:.2f}s)")
+                self.assertEqual(res.returncode, 0, (res.stdout, res.stderr))
+                self.assertFalse(poison_ran.exists(), "mux_shared pyc-fifo: imported poison PYTHONPATH")
+                self.assertEqual(bytecode_snapshot.written(before_cache, lib), [],
+                                 "mux_shared pyc-fifo: wrote bytecode during top-level guard load")
+                data = json.loads(res.stdout)
+                self.assertTrue(data["prefix_restored"], data)
+                self.assertTrue(data["bytecode_restored"], data)
+                if data["ok"]:
+                    self.assertEqual(data["lane"], "lane-x", data)
+                    self.assertEqual(data["service"], "1", data)
+                    self.assertEqual(data["shims"], str(lib / "mux_lane/shims"), data)
+                    self.assertTrue(data["git_count"] and int(data["git_count"]) >= 3, data)
+                else:
+                    self.assertTrue(data["error"], data)
+
+            # 2. FIFO at pyc AND broken source: must not hang and must fail closed.
+            guard_src.write_text("raise ImportError('broken source')\n")
+            res, elapsed = run_probe()
+            with self.subTest(case="pyc-fifo-broken-source"):
+                if res is None:
+                    self.fail(f"mux_shared pyc-fifo-broken-source: hung past {limit_s}s ({elapsed:.2f}s)")
+                self.assertEqual(res.returncode, 0, (res.stdout, res.stderr))
+                self.assertFalse(poison_ran.exists(), "mux_shared pyc-fifo-broken-source: imported poison PYTHONPATH")
+                data = json.loads(res.stdout)
+                self.assertFalse(data["ok"], f"expected fail-closed RuntimeError, got {data!r}")
+                self.assertTrue(data["prefix_restored"], data)
+                self.assertTrue(data["bytecode_restored"], data)
+        finally:
+            pyc.unlink(missing_ok=True)
+            guard_src.write_bytes(original_src)
+
+        # 3. FIFO, symlink-to-FIFO, and directory at top-level lane_authority.py: must not hang; fail closed.
+        external_fifo = self.base / "shared-external.fifo"
+        os.mkfifo(external_fifo)
+        for label, plant in (
+            ("source-fifo", lambda: os.mkfifo(guard_src)),
+            ("source-symlink-to-fifo", lambda: guard_src.symlink_to(external_fifo)),
+            ("source-dir", lambda: guard_src.mkdir()),
+        ):
+            pyc.unlink(missing_ok=True)
+            guard_src.unlink(missing_ok=True)
+            plant()
+            try:
+                res, elapsed = run_probe()
+                with self.subTest(case=label):
+                    if res is None:
+                        self.fail(f"mux_shared {label}: hung past {limit_s}s ({elapsed:.2f}s)")
+                    self.assertEqual(res.returncode, 0, (label, res.stdout, res.stderr))
+                    self.assertFalse(poison_ran.exists(), f"mux_shared {label}: imported poison PYTHONPATH")
+                    data = json.loads(res.stdout)
+                    self.assertFalse(data["ok"], f"mux_shared {label}: expected fail-closed RuntimeError, got {data!r}")
+                    self.assertTrue(data["prefix_restored"], (label, data))
+                    self.assertTrue(data["bytecode_restored"], (label, data))
+            finally:
+                if guard_src.is_dir() and not guard_src.is_symlink():
+                    guard_src.rmdir()
+                else:
+                    guard_src.unlink(missing_ok=True)
+                guard_src.write_bytes(original_src)
+        pyc.write_bytes(original_pyc)
+
 
 class PrePushAndPolicyBlobRegressionTest(unittest.TestCase):
     """AC4: Regression pins for 4b844af (pre-push capability-None refusal with every push capability) and

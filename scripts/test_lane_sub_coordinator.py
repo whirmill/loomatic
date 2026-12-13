@@ -27,6 +27,7 @@ import base64
 import json
 import os
 import pwd
+import shlex
 import shutil
 import signal
 import subprocess
@@ -45,7 +46,7 @@ from fake_mux_fixtures import (  # noqa: E402
     FAKE_AGENT, FAKE_HERDR_SERVER, FAKE_REX, FAKE_SHELL, write_fakes,
 )
 from gate_python import system_path  # noqa: E402
-from test_lane_core import TOOL, LifecycleTestCase, no_auto_prune  # noqa: E402
+from test_lane_core import TOOL, LifecycleTestCase, lane_module, no_auto_prune  # noqa: E402
 from test_lane_machines import (  # noqa: E402
     FAKE_CLAUDE, FAKE_HERDR, FAKE_SSH as MACHINE_FAKE_SSH, FAKE_ZSH as MACHINE_FAKE_ZSH,
 )
@@ -2191,6 +2192,109 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
         self.assert_refused_one_line_root(sub_allow, "herdr sub-coordinator lane remote allow")
         self.assertEqual(json.loads((self.peer / "sub-rem.mirror").read_text()).get("allow"), [])
 
+    def _install_worktree_fresh_sentinels(self, bin_dir: Path, sentinel_log: Path, wt_out: Path) -> None:
+        """Install fake `wt` and `git-ff-default` tools that record every invocation to `sentinel_log`."""
+        wt_script = (
+            "#!/bin/sh\n"
+            f"printf 'wt %s\\n' \"$*\" >> {shlex.quote(str(sentinel_log))}\n"
+            f"printf '{{\"path\": \"%s\", \"action\": \"created\", \"branch\": \"ok\"}}\\n' {shlex.quote(str(wt_out))}\n"
+        )
+        ff_script = (
+            "#!/bin/sh\n"
+            f"printf 'git-ff-default %s\\n' \"$*\" >> {shlex.quote(str(sentinel_log))}\n"
+            "printf 'fast-forwarded\\n'\n"
+        )
+        for name, body in (("wt", wt_script), ("git-ff-default", ff_script)):
+            target = bin_dir / name
+            target.write_text(body)
+            target.chmod(0o755)
+
+    def _init_tiny_repo(self, path: Path) -> Path:
+        path.mkdir(parents=True, exist_ok=True)
+        git_env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        subprocess.run(["git", "-C", str(path), "init", "-q", "-b", "main"], check=True, env=git_env)
+        (path / "README").write_text("hi\n")
+        subprocess.run(["git", "-C", str(path), "add", "README"], check=True, env=git_env)
+        subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", "init"], check=True, env=git_env)
+        return path
+
+    def test_remote_write_ops_includes_worktree_and_fresh_and_herdr_lane_cannot_invoke_them(self) -> None:
+        """Issue #130 AC3 (Herdr): `worktree` and `fresh` are in REMOTE_WRITE_OPS and refused inside any lane
+        (plain, coordinator, shims-only, or former DOTFILES_LANE) with zero mutation, while a root caller works."""
+        remote_ops = lane_module("remote_ops")
+        with self.subTest(check="REMOTE_WRITE_OPS"):
+            self.assertTrue({"worktree", "fresh"} <= remote_ops.REMOTE_WRITE_OPS,
+                            f"worktree/fresh missing from REMOTE_WRITE_OPS: {sorted(remote_ops.REMOTE_WRITE_OPS)}")
+
+        repo = self._init_tiny_repo(self.base / "wt-repo")
+        wt_out = self.base / "wt-created"
+        sentinel_log = self.base / "wt-fresh-sentinel.log"
+        sentinel_log.write_text("")
+        self._install_worktree_fresh_sentinels(self.bin_dir, sentinel_log, wt_out)
+
+        started = self.run_tool("start", "plain-wf", "--kind", "claude", "--machine", "box2", "--cwd", str(repo))
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        plain_mirror = json.loads((self.peer / "plain-wf.mirror").read_text())
+
+        sub_started = self.run_tool("start", "sub-wf", "--role", "coordinator", "--machine", "box2", "--cwd", str(repo))
+        self.assertEqual(sub_started.returncode, 0, sub_started.stdout + sub_started.stderr)
+        sub_mirror = json.loads((self.peer / "sub-wf.mirror").read_text())
+
+        # Start itself invokes fresh main on box2 as root; clear the sentinel before testing lane refusals.
+        sentinel_log.write_text("")
+
+        lane_contexts = (
+            ("plain lane", plain_mirror["pane_id"], {
+                "XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1",
+                "HERDR_PANE_ID": plain_mirror["pane_id"], "FAKE_PANE": plain_mirror["pane_id"],
+                "LOOMATIC_LANE": "plain-wf", "LOOMATIC_LANE_GENERATION": plain_mirror["generation"],
+            }),
+            ("coordinator lane", sub_mirror["pane_id"], {
+                "XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1",
+                "HERDR_PANE_ID": sub_mirror["pane_id"], "FAKE_PANE": sub_mirror["pane_id"],
+                "LOOMATIC_LANE": "sub-wf", "LOOMATIC_LANE_GENERATION": sub_mirror["generation"],
+            }),
+            ("shims-only unnamed lane", plain_mirror["pane_id"], {
+                "XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1",
+                "LOOMATIC_LANE": "", "LOOMATIC_LANE_SHIMS": "/fake/shims",
+            }),
+            ("former DOTFILES_LANE", plain_mirror["pane_id"], {
+                "XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1",
+                "LOOMATIC_LANE": "", "DOTFILES_LANE": "old-lane",
+            }),
+        )
+        ops = (
+            ("worktree", ("remote", "worktree", "--protocol", "6", "--cwd", str(repo),
+                          "--data", json.dumps({"branch": "lane-evil"}))),
+            ("fresh", ("remote", "fresh", "--protocol", "6", "--cwd", str(repo), "--data", "[]")),
+        )
+        for ctx_label, pane_id, env_extra in lane_contexts:
+            for op_name, argv in ops:
+                with self.subTest(context=ctx_label, op=op_name):
+                    res = self.run_in_pane(pane_id, *argv, **env_extra)
+                    line = self.assert_refused_one_line_root(res, f"herdr {ctx_label} remote {op_name}")
+                    self.assertEqual(res.stdout, "", f"{ctx_label} remote {op_name}: unexpected stdout {res.stdout!r}")
+                    self.assertIn("RESULT: BLOCKED", line)
+                    self.assertIn("checkpoint", line)
+
+        with self.subTest(check="zero-mutation"):
+            self.assertEqual(sentinel_log.read_text().splitlines(), [],
+                             f"mutating tool ran despite lane refusal: {sentinel_log.read_text()!r}")
+
+        # Positive control: a root caller (no lane variables) runs both remote ops normally.
+        sentinel_log.write_text("")
+        root_wt = self.run_tool("remote", "worktree", "--protocol", "6", "--cwd", str(repo),
+                                "--data", json.dumps({"branch": "root-ok"}))
+        self.assertEqual(root_wt.returncode, 0, root_wt.stdout + root_wt.stderr)
+        self.assertEqual(json.loads(root_wt.stdout).get("path"), str(wt_out))
+        root_fresh = self.run_tool("remote", "fresh", "--protocol", "6", "--cwd", str(repo), "--data", "[]")
+        self.assertEqual(root_fresh.returncode, 0, root_fresh.stdout + root_fresh.stderr)
+        self.assertIn("fast-forwarded", json.loads(root_fresh.stdout).get("line", ""))
+        ran = sentinel_log.read_text().splitlines()
+        self.assertTrue(any(line.startswith("wt ") for line in ran), ran)
+        self.assertTrue(any(line.startswith("git-ff-default ") for line in ran), ran)
+
 
 class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
     """Remote `--machine` sub-coordinator on a Rex host: mirror carries depth/parent/orchestrate and
@@ -2393,6 +2497,68 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
                                        "--data", '["push-force"]', state_path=self.peer_state, **sub_peer_env)
         self.assert_refused_one_line_root(sub_allow, "rex sub-coordinator lane remote allow")
         self.assertEqual(self.mirror("sub-rx2").get("allow"), [])
+
+    def test_remote_rex_lane_cannot_invoke_remote_worktree_or_fresh(self) -> None:
+        """Issue #130 AC3 (Rex): `lane remote worktree` and `lane remote fresh` are refused inside a remote Rex
+        lane (plain or coordinator) with the same way through and zero mutation."""
+        repo = self.tmp / "rex-wt-repo"
+        repo.mkdir()
+        git_env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True, env=git_env)
+        (repo / "README").write_text("hi\n")
+        subprocess.run(["git", "-C", str(repo), "add", "README"], check=True, env=git_env)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True, env=git_env)
+
+        sentinel_log = self.tmp / "rex-wt-fresh-sentinel.log"
+        sentinel_log.write_text("")
+        wt_out = self.tmp / "rex-wt-created"
+        for name, body in (
+            ("wt", f"#!/bin/sh\nprintf 'wt %s\\n' \"$*\" >> {shlex.quote(str(sentinel_log))}\n"
+                   f"printf '{{\"path\": \"%s\", \"action\": \"created\", \"branch\": \"ok\"}}\\n' {shlex.quote(str(wt_out))}\n"),
+            ("git-ff-default", f"#!/bin/sh\nprintf 'git-ff-default %s\\n' \"$*\" >> {shlex.quote(str(sentinel_log))}\n"
+                               "printf 'fast-forwarded\\n'\n"),
+        ):
+            target = self.bin / name
+            target.write_text(body)
+            target.chmod(0o755)
+
+        self.assertEqual(self.lane("start", "plain-rx-wf", "--kind", "claude", "--machine", "box2",
+                                   "--cwd", str(repo), FAKE_AGENT_MODE="idle").returncode, 0)
+        self.assertEqual(self.lane("start", "sub-rx-wf", "--role", "coordinator", "--machine", "box2",
+                                   "--cwd", str(repo), FAKE_AGENT_MODE="idle").returncode, 0)
+        plain_mirror = self.mirror("plain-rx-wf")
+        sub_mirror = self.mirror("sub-rx-wf")
+        sentinel_log.write_text("")
+
+        contexts = (
+            ("plain rex lane", plain_mirror["pane_id"], {
+                "XDG_STATE_HOME": str(self.peer_home), "FAKE_ON_PEER": "1",
+                "REX_BLOCK": plain_mirror["pane_id"],
+                "LOOMATIC_LANE": "plain-rx-wf", "LOOMATIC_LANE_GENERATION": plain_mirror["generation"],
+            }),
+            ("rex coordinator lane", sub_mirror["pane_id"], {
+                "XDG_STATE_HOME": str(self.peer_home), "FAKE_ON_PEER": "1",
+                "REX_BLOCK": sub_mirror["pane_id"],
+                "LOOMATIC_LANE": "sub-rx-wf", "LOOMATIC_LANE_GENERATION": sub_mirror["generation"],
+            }),
+        )
+        ops = (
+            ("worktree", ("remote", "worktree", "--protocol", "6", "--cwd", str(repo),
+                          "--data", json.dumps({"branch": "rex-evil"}))),
+            ("fresh", ("remote", "fresh", "--protocol", "6", "--cwd", str(repo), "--data", "[]")),
+        )
+        for ctx_label, block_id, env_extra in contexts:
+            for op_name, argv in ops:
+                with self.subTest(context=ctx_label, op=op_name):
+                    res = self.lane_in_block(block_id, *argv, state_path=self.peer_state, **env_extra)
+                    line = self.assert_refused_one_line_root(res, f"{ctx_label} remote {op_name}")
+                    self.assertEqual(res.stdout, "", f"{ctx_label} remote {op_name}: unexpected stdout {res.stdout!r}")
+                    self.assertIn("RESULT: BLOCKED", line)
+                    self.assertIn("checkpoint", line)
+
+        self.assertEqual(sentinel_log.read_text().splitlines(), [],
+                         f"mutating tool ran despite rex lane refusal: {sentinel_log.read_text()!r}")
 
     def test_local_herdr_sub_starting_remote_rex_child_pins_coordinator(self) -> None:
         """F2b (`--machine` across multiplexers): a local Herdr sub starting a remote Rex child
