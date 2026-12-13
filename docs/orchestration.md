@@ -614,8 +614,9 @@ nests at most one coordinator level and never broadens authority
   drives a lane it did not start, whatever the `lane_ownership` mode, and never
   passes `--take-over` (refused, its own lanes included). `suspend`, `resume`, a
   real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
-  write records or lane files, create a worktree or fast-forward a checkout
-  (`worktree`, `fresh`) stay a root's.
+  write records or lane files (`watch` and `lanes` included: they record a
+  result file and marker in a mirror and a `.remote-pid`), create a worktree or
+  fast-forward a checkout (`worktree`, `fresh`) stay a root's.
 - **What grants it.** Its own record and the caller's process tree, never the
   environment: `refuse_in_lane()` lets it through only when `LOOMATIC_LANE` is a
   valid lane name, the record found by that name (its start record here, else
