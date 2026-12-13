@@ -226,13 +226,15 @@ def told(lane: str, kind: str, send_time: float, *, via: str, pid: int | None = 
     return 0
 
 
-def tell(lane: str, kind: str, send_time: float, **options: Any) -> None:
-    """told() now, or once the coordinator has the outcome when this wait or watch stages (ctx.TOLD)."""
+def tell(lane: str, kind: str, send_time: float, **options: Any) -> dict | None:
+    """told() now, or once the coordinator has the outcome when this wait or watch stages (ctx.TOLD). Staged:
+    the event's fields, which the caller may still complete before the flush (a watch's `held_s`); else None."""
     options.setdefault("by", coordinator_pane())
     if ctx.TOLD is None:
         told(lane, kind, send_time, **options)
-    else:
-        ctx.TOLD.append(("told", lane, kind, send_time, options))
+        return None
+    ctx.TOLD.append(("told", lane, kind, send_time, options))
+    return options
 
 
 def note(lane: str, ev: str, **fields: Any) -> None:
