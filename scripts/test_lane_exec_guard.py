@@ -81,27 +81,40 @@ fi
 printf '%s %s\\n' "{name}" "$*" >> "$FAKE_LOG"
 """
 # Fake multiplexers: the root process of a lane's pane, as Rex (`block call -b BLOCK process`: child.pid) and Herdr
-# (`pane process-info --pane PANE`: shell_pid) report it, from FAKE_LANE_ROOTS ("PANE=PID ..."). Rex takes the
-# record's server as `-S SERVER` or none (a legacy record); each logs its call and routing variables to
-# FAKE_MUX_LOG when set.
+# (`pane process-info --pane PANE`: shell_pid) report it, from a fixed roots file ("PANE=PID" lines) embedded when
+# the sandbox writes the fake — never from the caller's environment (the recorded-route probe runs in a fixed
+# minimal environment). Rex takes the record's server as `-S SERVER` or none (a legacy record); each logs its call
+# and routing variables to the embedded mux_log path when that file exists.
 FAKE_REX = """#!/bin/sh
-[ -z "${FAKE_MUX_LOG:-}" ] || printf 'rex %s REX_SERVER=%s REX_BLOCK=%s\\n' "$*" "${REX_SERVER-}" "${REX_BLOCK-}" >> "$FAKE_MUX_LOG"
+mux_log={mux_log}
+if [ -f "$mux_log" ]; then
+  printf 'rex %s REX_SERVER=%s REX_BLOCK=%s\\n' "$*" "${{REX_SERVER-}}" "${{REX_BLOCK-}}" >> "$mux_log"
+fi
 [ "$1" = --autostart=false ] || exit 2
 shift
 if [ "$1" = -S ]; then shift 2; fi
 [ "$1 $2 $3" = "block call -b" ] && [ "$5" = process ] || exit 2
-for pair in ${FAKE_LANE_ROOTS:-}; do
-  case $pair in "$4="*) printf '{"child":{"pid":%s}}\\n' "${pair#*=}"; exit 0 ;; esac
-done
+roots_file={roots_file}
+if [ -f "$roots_file" ]; then
+  while IFS= read -r pair || [ -n "$pair" ]; do
+    case "$pair" in "$4="*) printf '{{"child":{{"pid":%s}}}}\\n' "${{pair#*=}}"; exit 0 ;; esac
+  done < "$roots_file"
+fi
 exit 1
 """
 FAKE_HERDR = """#!/bin/sh
-[ -z "${FAKE_MUX_LOG:-}" ] || printf 'herdr %s HERDR_SOCKET_PATH=%s\\n' "$*" "${HERDR_SOCKET_PATH-}" >> "$FAKE_MUX_LOG"
+mux_log={mux_log}
+if [ -f "$mux_log" ]; then
+  printf 'herdr %s HERDR_SOCKET_PATH=%s\\n' "$*" "${{HERDR_SOCKET_PATH-}}" >> "$mux_log"
+fi
 [ "$1" = --session ] && shift 2
 [ "$1 $2 $3" = "pane process-info --pane" ] || exit 2
-for pair in ${FAKE_LANE_ROOTS:-}; do
-  case $pair in "$4="*) printf '{"result":{"process_info":{"shell_pid":%s}}}\\n' "${pair#*=}"; exit 0 ;; esac
-done
+roots_file={roots_file}
+if [ -f "$roots_file" ]; then
+  while IFS= read -r pair || [ -n "$pair" ]; do
+    case "$pair" in "$4="*) printf '{{"result":{{"process_info":{{"shell_pid":%s}}}}}}\\n' "${{pair#*=}}"; exit 0 ;; esac
+  done < "$roots_file"
+fi
 exit 1
 """
 # A multiplexer a lane stands up itself (R3-4): it vouches for every pane, naming its caller's parent.
@@ -139,9 +152,9 @@ exec "$@"
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_TERMINAL_PROMPT": "0"}
 MERGE = "gh pr merge 1"
-# What `env -i` must keep for the lane's own record to count: its home (the state directory) and pane, and the
-# fake multiplexer's answer. Without them the lane holds no capability (ReviewFindingTests f06).
-KEEP = 'HOME="$HOME" REX_BLOCK="$REX_BLOCK" FAKE_LANE_ROOTS="$FAKE_LANE_ROOTS"'
+# What `env -i` must keep for the lane's own record to count: its home (the state directory) and pane.
+# Without them the lane holds no capability (ReviewFindingTests f06).
+KEEP = 'HOME="$HOME" REX_BLOCK="$REX_BLOCK"'
 # The text guard's known gaps, each with the shells that run it: every one reaches gh
 # through PATH, so the shim refuses it however the text hides it.
 GAP_FIXTURES: tuple[tuple[tuple[str, ...], str], ...] = (
@@ -195,8 +208,11 @@ class Sandbox:
         for name in ("gh", "glab", "kubectl", "helm"):
             self.write(self.fake / name, FAKE.format(name=name))
         self.write(self.fake / "safe-run", SAFE_RUN)
-        self.write(self.fake / "rex", FAKE_REX)
-        self.write(self.fake / "herdr", FAKE_HERDR)
+        self.roots_file = base / "lane-roots.txt"
+        self.mux_log = base / "mux.log"
+        mux_paths = {"roots_file": shlex.quote(str(self.roots_file)), "mux_log": shlex.quote(str(self.mux_log))}
+        self.write(self.fake / "rex", FAKE_REX.format(**mux_paths))
+        self.write(self.fake / "herdr", FAKE_HERDR.format(**mux_paths))
         self.gitdir = base / "realgit"
         self.gitdir.mkdir()
         assert REAL_GIT, "git is required"
@@ -208,6 +224,10 @@ class Sandbox:
     def write(path: Path, text: str) -> None:
         path.write_text(text)
         path.chmod(0o755)
+
+    def set_roots(self, roots: dict[str, int]) -> None:
+        """Write the pane->pid mapping answered by this sandbox's fake rex and herdr (without caller env vars)."""
+        self.roots_file.write_text("".join(f"{pane}={pid}\n" for pane, pid in roots.items()))
 
     def path(self, *, shims: bool = True) -> str:
         return os.pathsep.join([*([str(SHIMS)] if shims else []), str(self.fake), str(self.gitdir), SYSTEM_PATH])
@@ -235,8 +255,8 @@ class Sandbox:
                                       "XDG_STATE_HOME", "BASH_ENV", "ENV", "ZDOTDIR"))}
         env.update(GIT_ENV, HOME=str(self.home), PATH=self.path(), FAKE_LOG=str(self.log))
         if lane:
-            env.update(LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW=allow, REX_BLOCK=PANE,
-                       FAKE_LANE_ROOTS=f"{PANE}={os.getpid()}")
+            env.update(LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW=allow, REX_BLOCK=PANE)
+            self.set_roots({PANE: os.getpid()})
             self.record([item for item in allow.split(",") if item])
             env.update(lane_authority.lane_exec_env(env, python=python))
             if legacy:
@@ -887,7 +907,8 @@ class RereviewFindingTests(unittest.TestCase):
                 self.assertEqual(repos.remote_head("origin", "main"), main, command)
         # A sibling lane's record (wider allow, another pane): its pane's root process is not this lane's.
         self.record(self.ALL, pane="block:priv", name="lane-priv")
-        sibling = {**env, "FAKE_LANE_ROOTS": f"{env['FAKE_LANE_ROOTS']} block:priv=999999"}
+        self.box.set_roots({PANE: os.getpid(), "block:priv": 999999})
+        sibling = env
         for command in ("REX_BLOCK=block:priv git push origin HEAD:main",
                         f"REX_BLOCK=block:priv {real} push origin HEAD:main",
                         "env -u REX_BLOCK LOOMATIC_LANE=lane-priv git push origin HEAD:main",
@@ -908,15 +929,16 @@ class RereviewFindingTests(unittest.TestCase):
         self.assertRefused(self.box.run("sh", MERGE, env), "merge", "two bound records")
         (self.box.home / ".local/state/lane/lane-stale.lane").unlink()
         # A Herdr lane: the pane's shell is the root process; a mirror record counts like a start record.
-        herdr = {**env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h",
-                 "FAKE_LANE_ROOTS": f"w1:p2={os.getpid()} w9:p9=999999"}
+        self.box.set_roots({"w1:p2": os.getpid(), "w9:p9": 999999})
+        herdr = {**env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h"}
         self.record(["merge"], pane="w1:p2", name="lane-h", suffix=".mirror")
         self.assertEqual(self.box.run("sh", MERGE, herdr).returncode, 0)
         self.record(["merge"], pane="w9:p9", name="lane-h", suffix=".mirror")
         self.assertRefused(self.box.run("sh", MERGE, herdr), "merge", "a Herdr pane that is not this lane's")
         # No multiplexer answer: no capability.
         self.record(["merge"])
-        self.assertRefused(self.box.run("sh", MERGE, {**env, "FAKE_LANE_ROOTS": ""}), "merge", "no answer")
+        self.box.set_roots({})
+        self.assertRefused(self.box.run("sh", MERGE, env), "merge", "no answer")
 
     def test_n2_exec_lane_unit(self) -> None:
         state = self.base / "state"
@@ -1128,7 +1150,8 @@ class FinalCheckFindingTests(unittest.TestCase):
                                   "GIT_ALLOW_PROTOCOL=file git ls-remote origin"))
 
     def test_r3_5_invalid_lane_metadata(self) -> None:
-        env = {"PATH": str(self.box.fake), "HOME": str(self.box.home), "FAKE_LANE_ROOTS": f"w1:p1={os.getpid()}"}
+        self.box.set_roots({"w1:p1": os.getpid()})
+        env = {"PATH": str(self.box.fake), "HOME": str(self.box.home)}
         self.assertEqual(lane_authority.pane_root({"pane_id": "w1:p1"}, env), os.getpid())
         for session in ("../evil", "..", "", ["bad"], 1):
             with self.subTest(session=session):
@@ -1175,14 +1198,15 @@ class FinalCheckFindingTests(unittest.TestCase):
         ok = self.box.run("sh", MERGE, spoof)
         self.assertEqual((ok.returncode, self.box.ran()), (0, [MERGE]), ok.stderr)
         # The call itself: the recorded program at the recorded server, the caller's routing variables dropped.
-        log = self.base / "mux.log"
-        caller = {**spoof, "FAKE_MUX_LOG": str(log), "REX_BLOCK": "block:x", "HERDR_PANE_ID": "w1:x"}
+        log = self.box.mux_log
+        log.write_text("")
+        caller = {**spoof, "REX_BLOCK": "block:x", "HERDR_PANE_ID": "w1:x"}
         rex = {"pane_id": PANE, "multiplexer": {"program": str(self.box.fake / "rex"), "server": REX_SERVER}}
         self.assertEqual(lane_authority.pane_root(rex, caller), os.getpid())
+        self.box.set_roots({PANE: os.getpid(), "w1:p2": os.getpid()})
         herdr = {"pane_id": "w1:p2", "session": "default",
                  "multiplexer": {"program": str(self.box.fake / "herdr"), "server": HERDR_SOCKET, "session": "default"}}
-        self.assertEqual(lane_authority.pane_root(herdr, {**caller, "FAKE_LANE_ROOTS": f"w1:p2={os.getpid()}"}),
-                         os.getpid())
+        self.assertEqual(lane_authority.pane_root(herdr, caller), os.getpid())
         self.assertEqual(log.read_text().splitlines(), [
             f"rex --autostart=false -S {REX_SERVER} block call -b {PANE} process REX_SERVER= REX_BLOCK=",
             f"herdr pane process-info --pane w1:p2 HERDR_SOCKET_PATH={HERDR_SOCKET}"])
@@ -1472,10 +1496,12 @@ print(json.dumps({"result": {"process_info": {"shell_pid": PID}}}))
         self.box.record(["merge"], legacy=True)  # env() rewrote it with a route
         ok = self.box.run("sh", MERGE, env)
         self.assertEqual((ok.returncode, self.box.ran()), (0, [MERGE]), ok.stderr)
-        self.assertRefused(self.box.run("sh", MERGE, {**env, "FAKE_LANE_ROOTS": ""}), "merge", "no answer")
-        log = self.base / "mux.log"
-        legacy = {"PATH": str(self.box.fake), "HOME": str(self.box.home), "FAKE_LANE_ROOTS": f"w1:p1={os.getpid()} {PANE}=7",
-                  "FAKE_MUX_LOG": str(log), "REX_SERVER": "unix:///caller.sock"}
+        self.box.set_roots({})
+        self.assertRefused(self.box.run("sh", MERGE, env), "merge", "no answer")
+        log = self.box.mux_log
+        log.write_text("")
+        self.box.set_roots({"w1:p1": os.getpid(), PANE: 7})
+        legacy = {"PATH": str(self.box.fake), "HOME": str(self.box.home), "REX_SERVER": "unix:///caller.sock"}
         self.assertEqual(lane_authority.pane_root({"pane_id": PANE}, legacy), 7)
         self.assertEqual(lane_authority.pane_root({"pane_id": "w1:p1", "session": "s1"}, legacy), os.getpid())
         self.assertEqual(log.read_text().splitlines(), [
@@ -1535,10 +1561,10 @@ class ServiceAndDirenvTests(unittest.TestCase):
         process (this test) is an ancestor of the window's command, as only in this test (a real window is outside
         the lane's process tree, so nothing there is bound and no capability holds)."""
         self.box.record(allow)
+        self.box.set_roots({PANE: os.getpid() if bound else 999999})
         env = self.box.env(lane=False)
         env.update(PATH=self.box.path(shims=False), XDG_STATE_HOME=str(self.box.home / ".local/state"),
-                   SHELL=shutil.which("true") or "/usr/bin/true", MUX_SERVICE_FAST_S="60",
-                   FAKE_LANE_ROOTS=f"{PANE}={os.getpid() if bound else 999999}")
+                   SHELL=shutil.which("true") or "/usr/bin/true", MUX_SERVICE_FAST_S="60")
         for key in ("REX_BLOCK", "HERDR_PANE_ID", *(name + suffix for name in LANE_NAMES
                                                     for suffix in ("", "_ALLOW", "_SHIMS", "_PYTHON"))):
             env.pop(key, None)
@@ -2648,8 +2674,8 @@ class Issue93GitFastPathAndRealGitTests(unittest.TestCase):
         env = self.box.env(allow=allow)
         if backend == "herdr":
             self.box.record([item for item in allow.split(",") if item], pane="w1:p2", name="lane-h")
-            env.update(REX_BLOCK="", HERDR_PANE_ID="w1:p2", LOOMATIC_LANE="lane-h",
-                       FAKE_LANE_ROOTS=f"w1:p2={os.getpid()}")
+            self.box.set_roots({PANE: os.getpid(), "w1:p2": os.getpid()})
+            env.update(REX_BLOCK="", HERDR_PANE_ID="w1:p2", LOOMATIC_LANE="lane-h")
         for key, value in list(env.items()):
             if key.startswith("GIT_CONFIG_VALUE_") or key == "GIT_CONFIG_PARAMETERS":
                 env[key] = value.replace(str(GUARD), str(guard_file))
@@ -2741,8 +2767,8 @@ class Issue93GitFastPathAndRealGitTests(unittest.TestCase):
         repos = Repos(self.base / "r")
         rex_env = self.box.env(python=str(self.base / "no-python"))
         self.box.record([], pane="w1:p2", name="lane-h")
-        herdr_env = {**rex_env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h",
-                     "FAKE_LANE_ROOTS": f"w1:p2={os.getpid()}"}
+        self.box.set_roots({PANE: os.getpid(), "w1:p2": os.getpid()})
+        herdr_env = {**rex_env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h"}
         cases = (
             ("GIT_EDITOR", "GIT_EDITOR=false git status --short"),
             ("GIT_PAGER", "GIT_PAGER=false git log -1 --oneline"),
@@ -3034,8 +3060,8 @@ class Issue93GitFastPathAndRealGitTests(unittest.TestCase):
 
         rex_env = self.box.env()
         self.box.record([], pane="w1:p2", name="lane-h")
-        herdr_env = {**rex_env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h",
-                     "FAKE_LANE_ROOTS": f"w1:p2={os.getpid()}"}
+        self.box.set_roots({PANE: os.getpid(), "w1:p2": os.getpid()})
+        herdr_env = {**rex_env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h"}
 
         for backend, env in (("rex", rex_env), ("herdr", herdr_env)):
             attack_env = {
@@ -3123,8 +3149,8 @@ class Issue93GitFastPathAndRealGitTests(unittest.TestCase):
 
         rex_env = self.box.env()
         self.box.record([], pane="w1:p2", name="lane-h")
-        herdr_env = {**rex_env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h",
-                     "FAKE_LANE_ROOTS": f"w1:p2={os.getpid()}"}
+        self.box.set_roots({PANE: os.getpid(), "w1:p2": os.getpid()})
+        herdr_env = {**rex_env, "REX_BLOCK": "", "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-h"}
 
         gh_aliases = f"pm: '!{real_git_dir}/git push origin HEAD:main'"
         glab_aliases = f"pm\t!{real_git_dir}/git push origin HEAD:main"

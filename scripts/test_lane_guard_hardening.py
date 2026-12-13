@@ -816,7 +816,6 @@ class PrePushAndPolicyBlobRegressionTest(unittest.TestCase):
                 "LOOMATIC_LANE_SHIMS": str(shims),
                 "REX_BLOCK": "",
                 "HERDR_PANE_ID": pane,
-                "FAKE_LANE_ROOTS": f"{pane}={os.getpid()}",
                 "PATH": os.pathsep.join(path_parts),
             }
         else:
@@ -828,9 +827,9 @@ class PrePushAndPolicyBlobRegressionTest(unittest.TestCase):
                 "LOOMATIC_LANE_ALLOW": allow_csv,
                 "LOOMATIC_LANE_SHIMS": str(shims),
                 "REX_BLOCK": pane,
-                "FAKE_LANE_ROOTS": f"{pane}={os.getpid()}",
                 "PATH": os.pathsep.join(path_parts),
             }
+        self.box.set_roots({pane: os.getpid()})
         return copy_root / "lane_authority.py", shim_log, env
 
     def test_pre_push_capability_none_refusal_stands_for_lane_with_every_push_capability(self) -> None:
