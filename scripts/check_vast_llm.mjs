@@ -32,7 +32,7 @@ try {
   globalThis.fetch = () => {throw new Error('Network forbidden in Vast check');};
   execFileSync('python3', [path.join(repo, 'scripts/bootstrap.py'), 'install', '--yes',
     '--home', home, '--packages', 'vast-llm', '--dependencies', 'none', '--skip-dependency-install'],
-  {env: {...process.env, VAST_LLM_PORT: '18081'}, stdio: ['ignore', 'pipe', 'pipe']});
+  {env: {...process.env, VAST_LLM_PORT: '18081', UV_PYTHON_DOWNLOADS: 'never'}, stdio: ['ignore', 'pipe', 'pipe']});
   const settings = JSON.parse(fs.readFileSync(path.join(process.env.PI_CODING_AGENT_DIR, 'settings.json'), 'utf8'));
   assert.ok(settings.packages.includes('./packages/pi-vast'), 'installing the component enables the package');
   const {ReadOnlyAuthStorage} = await import(pathToFileURL(path.join(sdkPath, 'dist/core/auth-storage.js')));

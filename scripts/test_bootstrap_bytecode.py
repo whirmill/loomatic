@@ -59,8 +59,13 @@ except bootstrap.BootstrapError as error:
 
 
 def clean_env(home: Path, **extra: str) -> dict[str, str]:
-    """Minimal hermetic environment: temporary HOME, gate_python PATH, no leaked PYTHON*/XDG*/LOOMATIC* vars."""
-    return {"HOME": str(home), "PATH": system_path(home / ".local/bin"), **extra}
+    """Minimal hermetic environment: temporary HOME, gate_python PATH, offline uv, no leaked PYTHON*/XDG*/LOOMATIC* vars."""
+    return {
+        "HOME": str(home),
+        "PATH": system_path(home / ".local/bin"),
+        "UV_PYTHON_DOWNLOADS": "never",
+        **extra,
+    }
 
 
 def run_bootstrap_cli(

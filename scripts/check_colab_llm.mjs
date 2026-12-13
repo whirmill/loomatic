@@ -33,7 +33,7 @@ try {
   globalThis.fetch = () => {throw new Error('Network forbidden in Colab check');};
   execFileSync('python3', [path.join(repo, 'scripts/bootstrap.py'), 'install', '--yes',
     '--home', home, '--packages', 'colab-llm', '--dependencies', 'none', '--skip-dependency-install'],
-  {env: {...process.env, COLAB_LLM_PORT: '18000'}, stdio: ['ignore', 'pipe', 'pipe']});
+  {env: {...process.env, COLAB_LLM_PORT: '18000', UV_PYTHON_DOWNLOADS: 'never'}, stdio: ['ignore', 'pipe', 'pipe']});
   const {ReadOnlyAuthStorage} = await import(pathToFileURL(path.join(sdkPath, 'dist/core/auth-storage.js')));
   const runtime = await sdk.ModelRuntime.create({
     credentials: new ReadOnlyAuthStorage(path.join(home, 'absent-auth.json')),

@@ -28,7 +28,7 @@ let network=0;
 try {
  const home=path.join(base,'home');
  const agent=path.join(home,'.pi/agent');
- const env={...process.env,HOME:home,PI_CODING_AGENT_DIR:agent,OPENROUTER_API_KEY:'',ANTHROPIC_API_KEY:'',ZAI_API_KEY:'',PYTHONDONTWRITEBYTECODE:'1',LOOMATIC_HERDR_AGENT_SETUP:'0'}; // never the real Herdr CLI's integrations
+ const env={...process.env,HOME:home,PI_CODING_AGENT_DIR:agent,OPENROUTER_API_KEY:'',ANTHROPIC_API_KEY:'',ZAI_API_KEY:'',PYTHONDONTWRITEBYTECODE:'1',LOOMATIC_HERDR_AGENT_SETUP:'0',UV_PYTHON_DOWNLOADS:'never'}; // never the real Herdr CLI's integrations, never a CPython download
  execFileSync('python3',[path.join(repo,'scripts/bootstrap.py'),'install','--yes','--packages','pi,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
  // No host npm cache/dependency is needed: --skip-dependency-install syncs pi-render's files, not its node_modules.
  const memory=path.join(agent,'packages/engram-memory');
