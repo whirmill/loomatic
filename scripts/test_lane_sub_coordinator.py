@@ -1050,30 +1050,56 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
             self.assertNotIn(f"herdr pane close {sub_rec['pane_id']}", self.calls_of("pane close"))
             self.assertIn("--close-on-done", waited.stdout + waited.stderr)
             self.assertIn("child-1", waited.stdout + waited.stderr)
+            self.assertIn("--cascade", waited.stdout + waited.stderr)
         else:
             closes = self.calls_of("pane close")
             self.assertLess(closes.index(f"herdr pane close {child_rec['pane_id']}"),
                             closes.index(f"herdr pane close {sub_rec['pane_id']}"), closes)
 
-        # send --close-on-done with a working child: neither refusal nor cascade may close sub-b.
+        # send --close-on-done with a working child: write the result only after the send marker exists
+        # so the send contract sees a fresh result, then verify close-on-done refuses and never orphans.
         sub_b_rec, sub_b_env = self.start_sub("sub-b")
         self.start_child(sub_b_env, "child-w")
         self.set_status("child-w", "working")
         res_file_b = self.cwd / "sub-b-result.md"
+        sent_marker = self.lanes / "sub-b.sent"
+        stop = threading.Event()
 
         def finish_sub_b() -> None:
-            res_file_b.write_text("done\nRESULT: done\n")
+            while not stop.is_set():
+                if sent_marker.exists():
+                    try:
+                        marker_time = float(json.loads(sent_marker.read_text()).get("time") or 0)
+                    except (OSError, ValueError):
+                        stop.wait(0.02)
+                        continue
+                    tmp_res = res_file_b.with_suffix(".tmp")
+                    tmp_res.write_text("done\nRESULT: done\n")
+                    mtime = max(time.time(), marker_time + 1.0)
+                    os.utime(tmp_res, (mtime, mtime))
+                    os.replace(tmp_res, res_file_b)
+                    return
+                stop.wait(0.02)
 
-        timer = threading.Timer(0.15, finish_sub_b)
-        timer.start()
+        self.calls.unlink(missing_ok=True)
+        writer = threading.Thread(target=finish_sub_b, daemon=True)
+        writer.start()
         try:
             sent = self.run_tool("send", "sub-b", "finish", "--foreground", "--until-file", str(res_file_b),
                                  "--close-on-done")
         finally:
-            timer.cancel()
-        self.assertTrue((self.lanes / "child-w.lane").exists(), sent.stdout + sent.stderr)
+            stop.set()
+            writer.join(timeout=5)
+        sent_out = sent.stdout + sent.stderr
+        self.assertEqual(sent.returncode, 0, sent_out)
+        self.assertIn("ends with 'RESULT: done'", sent_out)
+        self.assertIn("--close-on-done", sent_out)
+        self.assertIn("child-w", sent_out)
+        self.assertIn("--cascade", sent_out)
+        self.assertNotIn(f"herdr pane close {sub_b_rec['pane_id']}", self.calls_of("pane close"))
+        self.assertTrue((self.lanes / "child-w.lane").exists(), sent_out)
         self.assertTrue((self.lanes / "sub-b.lane").exists(),
-                        f"send --close-on-done closed sub-b while working child-w was live:\n{sent.stdout}{sent.stderr}")
+                        f"send --close-on-done closed sub-b while working child-w was live:\n{sent_out}")
         self.assertNotEqual(sub_b_rec["pane_id"], sub_rec["pane_id"])
 
     def test_sub_status_suppresses_self_warnings(self) -> None:
@@ -1658,7 +1684,7 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
             "remote herdr depth-2 child",
         )
 
-    def test_remote_herdr_lane_cannot_invoke_lane_remote_ops(self) -> None:
+    def test_remote_lane_on_herdr_cannot_invoke_lane_remote_ops(self) -> None:
         """F3 (Herdr): `lane remote record|allow|close-mirror|release|put` from inside a plain remote lane
         (or even a coordinator lane) is refused and cannot self-promote, broaden allow, or touch sibling mirrors."""
         started = self.run_tool("start", "plain-r", "--kind", "claude", "--machine", "box2",
