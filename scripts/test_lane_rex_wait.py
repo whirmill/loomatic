@@ -92,12 +92,35 @@ class LaneRexWaitTest(LaneRexTestCase):
     def test_an_event_stream_that_carries_nothing_falls_back_to_polling(self) -> None:
         self.start("lane-v")
         result = self.tmp / "result.md"
+        working, gate = self.tmp / "lane-v.working", self.tmp / "lane-v.gate"
+        log = self.lanes / "lane-v.log"
         began = time.monotonic()
-        done = self.lane("send", "lane-v", f"work:0.4:{result}:RESULT: done", "--until-file", str(result),
-                         "--timeout-min", "1", FAKE_REX_EVENTS_HANG="1")
-        self.assertIn("RESULT: done", done.stdout, done.stderr)
+        # Hold the result behind a gate until the wait logs the hanging-stream fallback so the fake
+        # cannot finish during submit() and short-circuit file_wait() (#126).
+        waiting = subprocess.Popen(
+            [sys.executable, str(LANE), "send", "lane-v",
+             f"hold:{working}:{gate}:{result}:RESULT: done", "--until-file", str(result), "--timeout-min", "1"],
+            env=self.env(FAKE_REX_EVENTS_HANG="1", LANE_REX_STREAM_READY_S="0.6"),
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+        )
+        self.addCleanup(lambda: [stream.close() for stream in (waiting.stdout, waiting.stderr) if stream])
+        self.addCleanup(hygiene.end_group, waiting)
+        self.wait_until(
+            lambda: waiting.poll() is not None or (log.exists() and "no Rex events" in log.read_text()),
+            timeout=20,
+        )
+        logged = log.read_text() if log.exists() else ""
+        if "no Rex events" not in logged:
+            detail = "".join(waiting.communicate(timeout=5)) if waiting.poll() is not None else ""
+            self.assertIn("no Rex events", logged, detail)
+        gate.touch()
+        out, err = waiting.communicate(timeout=40)
+        self.assertEqual(waiting.returncode, 0, out + err)
+        self.assertIn("RESULT: done", out, err)
         self.assertLess(time.monotonic() - began, 40)
-        self.assertIn("no Rex events", (self.lanes / "lane-v.log").read_text())
+        logged = log.read_text()
+        self.assertIn("no Rex events", logged)
+        self.assertIn("rex events carried nothing", logged)
 
     def test_an_event_stream_that_ends_mid_wait_falls_back_to_polling(self) -> None:
         self.start("lane-u")
