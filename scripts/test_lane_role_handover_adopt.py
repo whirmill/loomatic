@@ -691,12 +691,12 @@ class HerdrLaneRoleTests(_HerdrFlexBase):
 
         # 3. Unknown-vendor test-author (agy without model) must NOT be dropped by branch_test_author.
         self.start_lane("unk-ta", "--wt-branch", "feat/unk-ta", "--cwd", str(repo), kind="agy")
+        self.start_lane("cand-unk", "--wt-branch", "feat/unk-ta", "--share-cwd", "--cwd", str(repo), kind="codex")
         self.assertEqual(
             self.run_tool("role", "unk-ta", "test-author", "--implementer-vendor", "anthropic",
                           "--same-vendor-approved").returncode,
             0,
         )
-        self.start_lane("cand-unk", "--wt-branch", "feat/unk-ta", "--share-cwd", "--cwd", str(repo), kind="codex")
         with self.subTest(case="re-role writer fails closed against unknown-vendor test author"):
             before_unk = self.history("cand-unk")
             ref_role_unk = self.run_tool("role", "cand-unk", "writer")
@@ -1052,7 +1052,7 @@ class HerdrLaneHandoverTests(_HerdrFlexBase):
         self.assertEqual((self.record("child-a").get("parent"), self.record("child-a").get("coordinator")),
                          ("sub-a", sub_a_rec["pane_id"]))
 
-    def test_moved_herdr_lane_pane_recognized_in_handover_and_adopt(self) -> None:
+    def test_moved_lane_pane_recognized_in_handover_and_adopt(self) -> None:
         """PR #132 sec F7 / code 5: a moved Herdr lane's new pane ID is still recognized as that lane in
         handover destination checks (plain lane, self, coordinator depth/subset, mirrored lane) and adopt."""
         plain_rec = self.start_lane("plain-mv", kind="claude")
