@@ -313,12 +313,15 @@ class _HerdrFlexBase(_FlexAssertionsMixin, LifecycleTestCase):
         return {row["lane"]: row for row in json.loads(shown.stdout)}
 
     def add_existing_pane(self, pane_id: str, *, label: str = "manual-claude", kind: str = "claude",
-                          cwd: Path | None = None, workspace_id: str | None = "w1") -> None:
+                          cwd: Path | None = None, workspace_id: str | None = None) -> None:
         state = json.loads(self.state.read_text())
+        existing_ids = {p["pane_id"] for p in state["panes"]}
+        self.assertNotIn(pane_id, existing_ids, f"fixture pane_id {pane_id} collides with an existing pane")
+        ws = workspace_id if workspace_id is not None else (pane_id.partition(":")[0] or "w1")
         state["panes"].append({
             "pane_id": pane_id,
-            "tab_id": f"{workspace_id or 'w1'}:t-{pane_id.split(':')[-1]}",
-            "workspace_id": workspace_id,
+            "tab_id": f"{ws}:t-{pane_id.split(':')[-1]}",
+            "workspace_id": ws,
             "label": label,
             "cwd": str(cwd or self.cwd),
             "foreground_cwd": str(cwd or self.cwd),
@@ -824,17 +827,17 @@ class HerdrLaneAdoptTests(_HerdrFlexBase):
 
     def test_adopt_existing_session_without_restart_guard_none_and_peer_roots(self) -> None:
         self.start_lane("normal-1", kind="claude")
-        self.add_existing_pane("w1:p5", label="manual-1", kind="claude")
-        self.add_existing_pane("w1:p6", label="manual-2", kind="claude")
+        self.add_existing_pane("w2:p50", label="manual-1", kind="claude")
+        self.add_existing_pane("w2:p60", label="manual-2", kind="claude")
         self.calls.unlink(missing_ok=True)
 
-        adopted1 = self.run_tool("adopt", "w1:p5", "--name", "adopted-a")
+        adopted1 = self.run_tool("adopt", "w2:p50", "--name", "adopted-a")
         out1 = adopted1.stdout + adopted1.stderr
         self.assertEqual(adopted1.returncode, 0, out1)
         self.assertRegex(out1, r"(?i)guard:\s*none", f"adopt output must state guard: none:\n{out1}")
         self.assertRegex(out1, r"(?i)exec-time|retrofit", f"adopt output must explain exec-time guard cannot be retrofitted:\n{out1}")
 
-        adopted2 = self.run_tool("adopt", "w1:p6", "--name", "adopted-r", "--role", "review")
+        adopted2 = self.run_tool("adopt", "w2:p60", "--name", "adopted-r", "--role", "review")
         self.assertEqual(adopted2.returncode, 0, adopted2.stdout + adopted2.stderr)
 
         # Must NOT restart the harness or create/close tabs/panes.
@@ -847,13 +850,13 @@ class HerdrLaneAdoptTests(_HerdrFlexBase):
         rec1 = self.record("adopted-a")
         self.assertEqual((rec1.get("pane_id"), rec1.get("coordinator"), rec1.get("guard"),
                           rec1.get("depth"), rec1.get("role")),
-                         ("w1:p5", "w1:p1", "none", 1, None), rec1)
+                         ("w2:p50", "w1:p1", "none", 1, None), rec1)
         self.assertFalse(rec1.get("orchestrate"))
 
         rec2 = self.record("adopted-r")
         self.assertEqual((rec2.get("pane_id"), rec2.get("coordinator"), rec2.get("guard"),
                           rec2.get("depth"), rec2.get("role")),
-                         ("w1:p6", "w1:p1", "none", 1, "review"), rec2)
+                         ("w2:p60", "w1:p1", "none", 1, "review"), rec2)
 
         # `guard: none` visible in `lane status` (--json and text).
         rows = self.status_rows()
@@ -893,13 +896,13 @@ class HerdrLaneAdoptTests(_HerdrFlexBase):
         existing_rec = self.start_lane("existing-1", kind="claude")
         sub_rec, sub_env = self.start_sub("sub-a")
         child_rec, child_env = self.start_child(sub_rec, sub_env, "child-1")
-        self.add_existing_pane("w1:p5", label="free-1")
-        self.add_existing_pane("w1:p6", label="mirrored-1")
-        self.add_existing_pane("w1:p7", label="free-2")
+        self.add_existing_pane("w2:p50", label="free-1")
+        self.add_existing_pane("w2:p60", label="mirrored-1")
+        self.add_existing_pane("w2:p70", label="free-2")
 
-        # Write a mirror record naming w1:p6.
+        # Write a mirror record naming w2:p60.
         (self.lanes / "remote-m.mirror").write_text(json.dumps({
-            "pane_id": "w1:p6", "kind": "claude", "cwd": str(self.cwd),
+            "pane_id": "w2:p60", "kind": "claude", "cwd": str(self.cwd),
             "coordinator": "w9:p1", "coordinator_host": "other-box", "generation": "gen-m",
         }))
 
@@ -909,21 +912,21 @@ class HerdrLaneAdoptTests(_HerdrFlexBase):
         self.assertFalse((self.lanes / "dup-pane.lane").exists())
 
         # 2. Pane already belonging to a mirror record -> refused.
-        ref_mirror = self.run_tool("adopt", "w1:p6", "--name", "dup-mirror")
+        ref_mirror = self.run_tool("adopt", "w2:p60", "--name", "dup-mirror")
         self.assert_refused(ref_mirror, "adopt pane already belonging to a mirror")
         self.assertFalse((self.lanes / "dup-mirror.lane").exists())
 
         # 3. Adopting an already-adopted pane a second time -> refused.
-        self.assertEqual(self.run_tool("adopt", "w1:p5", "--name", "first-adopt").returncode, 0)
-        ref_again = self.run_tool("adopt", "w1:p5", "--name", "second-adopt")
+        self.assertEqual(self.run_tool("adopt", "w2:p50", "--name", "first-adopt").returncode, 0)
+        ref_again = self.run_tool("adopt", "w2:p50", "--name", "second-adopt")
         self.assert_refused(ref_again, "adopt already-adopted pane twice")
         self.assertFalse((self.lanes / "second-adopt.lane").exists())
 
         # 4. Duplicate --name (lane or mirror), invalid --name, dead pane, caller's own pane -> refused.
         for label, argv in (
-            ("duplicate lane name", ("adopt", "w1:p7", "--name", "existing-1")),
-            ("duplicate mirror name", ("adopt", "w1:p7", "--name", "remote-m")),
-            ("invalid lane name", ("adopt", "w1:p7", "--name", "BAD/NAME")),
+            ("duplicate lane name", ("adopt", "w2:p70", "--name", "existing-1")),
+            ("duplicate mirror name", ("adopt", "w2:p70", "--name", "remote-m")),
+            ("invalid lane name", ("adopt", "w2:p70", "--name", "BAD/NAME")),
             ("dead pane", ("adopt", "w1:p999", "--name", "ghost-adopt")),
             ("caller own pane", ("adopt", "w1:p1", "--name", "self-adopt")),
         ):
@@ -933,7 +936,7 @@ class HerdrLaneAdoptTests(_HerdrFlexBase):
             self.assertFalse((self.lanes / f"{absent}.lane").exists())
 
         # 5. `--role coordinator` refused on adopt (Decision #4).
-        ref_coord = self.run_tool("adopt", "w1:p7", "--name", "coord-adopt", "--role", "coordinator")
+        ref_coord = self.run_tool("adopt", "w2:p70", "--name", "coord-adopt", "--role", "coordinator")
         out_coord = self.assert_refused(ref_coord, "adopt --role coordinator")
         self.assertIn("coordinator", out_coord.lower())
         self.assertFalse((self.lanes / "coord-adopt.lane").exists())
@@ -941,9 +944,9 @@ class HerdrLaneAdoptTests(_HerdrFlexBase):
         # 6. Root-only (Decision #4): refused inside plain lane, valid depth-1 sub-coordinator, and depth-2 child.
         plain_env = self.lane_env("existing-1", existing_rec)
         for label, res in (
-            ("plain lane adopt", self.run_tool("adopt", "w1:p7", "--name", "from-plain", **plain_env)),
-            ("sub-coordinator adopt", self.run_in_pane(sub_rec["pane_id"], "adopt", "w1:p7", "--name", "from-sub", **sub_env)),
-            ("depth-2 lane adopt", self.run_tool("adopt", "w1:p7", "--name", "from-child", **child_env)),
+            ("plain lane adopt", self.run_tool("adopt", "w2:p70", "--name", "from-plain", **plain_env)),
+            ("sub-coordinator adopt", self.run_in_pane(sub_rec["pane_id"], "adopt", "w2:p70", "--name", "from-sub", **sub_env)),
+            ("depth-2 lane adopt", self.run_tool("adopt", "w2:p70", "--name", "from-child", **child_env)),
         ):
             with self.subTest(caller=label):
                 self.assert_refused_one_line_root(res, label)
@@ -1032,6 +1035,7 @@ class RexLaneRoleHandoverAdoptTests(_FlexAssertionsMixin, LaneRexTestCase):
             )
         self.addCleanup(lambda p=proc.pid: hygiene.kill(p, group=True))
         with self.edit_state() as state:
+            self.assertNotIn(block_id, state["blocks"], f"fixture block_id {block_id} collides with an existing block")
             state["blocks"][block_id] = {
                 "window_id": f"window:{block_id.split(':')[-1]}",
                 "session": SESSION,
