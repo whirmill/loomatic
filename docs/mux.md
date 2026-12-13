@@ -74,6 +74,9 @@ Not gaps; listed so nobody "fixes" them:
   labels lane windows.
 - **Layout pickers:** Herdr prefix keys and popups; Rex's command palette action (`init.lua`).
 - **`mux-job run --notify`:** a no-op on Herdr, where jobs always notify.
+- **`lane adopt`:** the harness of an adopted session comes from Herdr's agent (`agent get`, its kind) or Rex's
+  program status (its app), else `--kind`; the session takes the lane's name as Herdr's agent name (`agent rename`,
+  how Herdr finds a lane) or as the Rex block's label (the block ID is the identity).
 - **Session ids for `lane suspend`:** Herdr records `agent_session` for all four harnesses; on Rex, Claude and
   Pi report a resume record and Codex and agy are captured by `lane_session.py` hooks.
 - **App install:** both apps come from their vendors' Homebrew casks with `--adopt` (an app installed by hand

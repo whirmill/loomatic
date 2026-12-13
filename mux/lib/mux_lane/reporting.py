@@ -162,6 +162,8 @@ def status(args: argparse.Namespace) -> int:
                      # its place in the tree: 1 a root's lane, 2 a coordinator lane's (`parent`); none recorded: 1
                      "depth": depth if type(depth := record.get("depth")) is int else 1,
                      "parent": record.get("parent"),
+                     # "none": an adopted session (`lane adopt`), with no exec-time guard in its process tree
+                     "guard": record.get("guard"),
                      "state": state, "coordinator": coordinator, "orphaned": orphaned,
                      "allow": record.get("allow") or [], "allow_changed": record.get("allow_changed"),
                      "own_job": str(job) if job else None,
@@ -200,6 +202,8 @@ def status(args: argparse.Namespace) -> int:
               + "".join(f"  [{mark}]" for mark in row["marks"]))
         if row["parent"]:
             print(f"  parent: {row['parent']} (depth {row['depth']})")
+        if row["guard"] == "none":
+            print(f"  guard: none (adopted with {ctx.TOOL} adopt: no exec-time guard in its pane)")
         if row["branch"]:
             print(f"  branch: {row['branch']}")
         if isinstance(row["fallback"], dict):
@@ -456,6 +460,20 @@ def event_line(row: dict) -> str:
         where = f" on {row.get('owner_host') or 'another machine'}" if row.get("mirror") else ""
         parts.append(f"{row.get('guard')} {row.get('mode')}: {row.get('command')} on coordinator {row.get('owner')}"
                      f"{where}'s lane")
+    elif ev == "adopt":
+        parts.append(f"pane {row.get('pane')} {row.get('kind') or ''}".rstrip()
+                     + (f" in {row['cwd']}" if row.get("cwd") else "")
+                     + (f", role {row['role']}" if row.get("role") else "")
+                     + f", coordinator {row.get('coordinator')}, guard: {row.get('guard') or 'none'} (not restarted)")
+    elif ev == "role":
+        parts.append(f"{row.get('previous') or '(none)'} -> {row.get('role')}"
+                     + (" (SAME VENDOR, owner-approved)" if row.get("same_vendor_approved") else ""))
+    elif ev == "handover":
+        before = f" (under {row['parent']})" if row.get("parent") else ""
+        after = f" (under {row['to_parent']})" if row.get("to_parent") else ""
+        parts.append((f"{row.get('side')} lane {row.get('moved')}: " if row.get("side") else "")
+                     + f"coordinator {row.get('owner') or '(none)'}{before} -> {row.get('to')}{after}"
+                     + (" (--take-over)" if row.get("take_over") else ""))
     elif ev == "take-over":
         parts.append(f"{row.get('command')} --take-over: coordinator {row.get('owner') or '(none)'} -> {row.get('to')}")
     elif ev == "send-failed":

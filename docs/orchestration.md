@@ -655,9 +655,10 @@ nests at most one coordinator level and never broadens authority
   --cascade` do not see them from here: close them through the sub, or on that
   machine. `lane suspend`/`resume` do not know sub-coordinators yet: suspending a
   sub together with its lanes treats its pane as a lane and a coordinator, and
-  `resume` keeps no `parent` or `depth`; close or wait out a sub's lanes first. A sub's own workspace,
-  shares (lanes and heavy slots per sub) and handover (`--adopt`) are not part of
-  this first level (#116, #117).
+  `resume` keeps no `parent` or `depth`; close or wait out a sub's lanes first. A sub's own workspace
+  and shares (lanes and heavy slots per sub) are not part of this first level
+  (#116); moving lanes between a root and its subs is `lane handover`
+  ([below](#re-role-hand-over-and-adopt-lane-role-lane-handover-lane-adopt)).
 
 ## Promoting a lane to coordinator
 
@@ -669,7 +670,7 @@ What stays refused, and why:
 
 - **Orchestration from a lane.** `lane` refuses `start`,
   `brief`, `send`, `wait`, `watch`, `allow`, `put`, `close`, `suspend`,
-  `resume`, `ack`, a quota change and a real `prune` inside a lane (`refuse_in_lane()` in
+  `resume`, `ack`, `role`, `handover`, `adopt`, a quota change and a real `prune` inside a lane (`refuse_in_lane()` in
   `mux/lib/mux_lane/api.py`): the caller is a lane when `LOOMATIC_LANE` is
   set or when its own pane or block matches a lane's start record. `start`
   exports `LOOMATIC_LANE` into the lane's pane or block, so it stays in the
@@ -760,6 +761,42 @@ taken as the caller's Rex block by this guard. `lane close` keeps its own
 refusal and `--take-over` whatever the mode. Every gated guard reads its mode
 the same way (`mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then
 `[guards] <key>`, else warn; an invalid value warns and reads as warn).
+
+### Re-role, hand over and adopt (`lane role`, `lane handover`, `lane adopt`)
+
+Exploratory work changes plans; each move is one explicit command, recorded in
+`lane history` and shown by `lane status`, with no notification side channel
+(`lane <command> --help` has the rules).
+
+- **`lane role <lane> ROLE`** changes the recorded role only (routing metadata;
+  the harness runs on). To `writer` on a branch with a test author, or to
+  `test-author` (implementer: the branch's latest writer lane, else
+  `--implementer-vendor`), the vendor rule of `start` holds: the same or an
+  unknown vendor is refused unless `--same-vendor-approved`, then printed
+  (`SAME VENDOR`) and recorded, and a later start on that branch is checked
+  against the re-roled test author. It never grants or removes coordinator
+  status: a coordinator lane's grant is bound at `lane start --role
+  coordinator`.
+- **`lane handover <lane> --to PANE|LANE`** moves a lane to another live pane
+  or block (Rex or Herdr, either way across them) or under a live coordinator
+  lane, in one step: coordinator, `parent` and `depth` change, and the lane's
+  history and each coordinator lane involved record it. A root moves a lane of
+  its own tree directly (as `close` treats an ancestor); another live
+  coordinator's lane goes through `lane_ownership` (enforce refuses naming
+  `--take-over`); an orphan is anyone's. The #115 rules hold at the
+  destination: a coordinator lane never goes under another, a lane under one
+  stays within its capabilities, and a coordinator lane hands its own lanes back
+  up to its coordinator only. A wait the old coordinator armed stays its own:
+  the new one re-arms (`lane watch`).
+- **`lane adopt <pane> --name NAME [--role ROLE]`** records a harness session
+  already running in a pane or block as the caller's lane, without restarting
+  it (its Herdr agent or Rex block takes the lane's name). The exec-time guard
+  cannot be retrofitted into a running process, so the record says `guard:
+  none`, which `status` and `history` show: no capability holds in that pane,
+  and, without LOOMATIC_LANE, its own `lane` calls are refused only where its
+  pane carries the lane's label (`caller_lane`). A
+  root's only; never `--role coordinator`; a pane that is a lane's, a mirror's
+  or a coordinator's is refused. Peer roots the owner opened stay roots.
 
 ### Break-glass multiplexer handoff (`mux handoff`)
 

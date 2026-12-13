@@ -199,16 +199,17 @@ def routed_check(args: argparse.Namespace) -> dict:
     return answer
 
 
-def branch_test_author(branch: str) -> tuple[str, str] | None:
-    """(vendor, lane) of the latest test-author lane started here on `branch` (--wt-branch): its start record, else
-    its start events (a closed lane's, until pruned); None when there is none."""
+def branch_test_author(branch: str, skip: str | None = None) -> tuple[str, str] | None:
+    """(vendor, lane) of the latest test-author lane here on `branch` (--wt-branch): its start record, else its
+    start events and `lane role` events (a closed lane's, until pruned); None when there is none. `skip`: a lane
+    not counted (`lane role` re-checking that lane itself)."""
     found: tuple[float, str, str] | None = None
 
     def consider(lane: str, row: dict, when: object) -> None:
         nonlocal found
         vendors = row.get("vendors")
-        if (row.get("role") in CANDIDATE_ROLES and row.get("branch") == branch and isinstance(vendors, dict)
-                and isinstance(vendors.get("author"), str)):
+        if (lane != skip and row.get("role") in CANDIDATE_ROLES and row.get("branch") == branch
+                and isinstance(vendors, dict) and isinstance(vendors.get("author"), str)):
             stamp = when if isinstance(when, (int, float)) else 0.0
             if found is None or stamp >= found[0]:
                 found = (float(stamp), vendors["author"], lane)
@@ -217,7 +218,7 @@ def branch_test_author(branch: str) -> tuple[str, str] | None:
     for path in sorted(state_dir().glob("*.events")):
         lane = path.name.removesuffix(".events")
         for row in ledger.events(lane):
-            if row.get("ev") == "start":
+            if row.get("ev") in ("start", "role"):  # a lane re-roled to test-author records its pair
                 consider(lane, row, row.get("started", row.get("t")))
     return (found[1], found[2]) if found else None
 

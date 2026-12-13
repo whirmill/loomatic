@@ -128,8 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     end.add_argument("--cascade", action="store_true",
                      help="a coordinator lane: close its own lanes first (else refused while it has any), then it; "
                           "one that does not close leaves it open")
-    pause = commands.add_parser("suspend", help="settle, snapshot and close lanes, then stop their coordinators, "
-                                                "for maintenance (dry run without --yes)")
+    pause = commands.add_parser("suspend", help="stop lanes and coordinators for maintenance (a dry run)")
     pause.add_argument("names", nargs="*", metavar="NAME")
     pause.add_argument("--all", action="store_true", help="every lane recorded here")
     pause.add_argument("--yes", action="store_true", help="suspend (default: print the plan only)")
@@ -161,7 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
     shown.add_argument("--file", type=Path, metavar="PATH", help="another file there (default: the recorded one)")
     shown.add_argument("--lines", type=int, default=RESULT_LINES, metavar="N",
                        help=f"last N lines (default {RESULT_LINES})")
-    acker = commands.add_parser("ack", help="acknowledge a lane's delivered result: watch and wait arm again")
+    acker = commands.add_parser("ack", help="acknowledge a delivered result: watch and wait arm again")
     acker.add_argument("lanes", nargs="+")
     past = commands.add_parser("history", help="print what you were told about a lane: its event log")
     past.add_argument("lane")
@@ -177,7 +176,7 @@ def build_parser() -> argparse.ArgumentParser:
     granter.add_argument("lane")
     granter.add_argument("changes", nargs="+", metavar="+CAP|-CAP")
     granter.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
-    briefer = commands.add_parser("brief", help="write the lane's assignment: your task plus the standing lane rules")
+    briefer = commands.add_parser("brief", help="write the lane's assignment: your task and the lane rules")
     briefer.add_argument("lane")
     briefer.add_argument("--task", type=Path, required=True, metavar="FILE",
                          help="your text, with sections headed Objective and Acceptance (a path on this machine)")
@@ -194,8 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
     briefer.add_argument("--result", type=Path, metavar="PATH",
                          help="absolute result path on the lane's machine (default: a new one in its directory)")
     briefer.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
-    watcher = commands.add_parser("watch", help="wait on several lanes: the first fresh result, checkpoint, "
-                                                "blocked lane or gone pane of any of them")
+    watcher = commands.add_parser("watch", help="wait on several lanes: the first news of any of them")
     watcher.add_argument("lanes", nargs="+")
     watcher.add_argument("--timeout-min", type=float, default=60, help="bound (default 60)")
     watcher.add_argument("--coalesce-s", type=float, metavar="N",
@@ -205,32 +203,51 @@ def build_parser() -> argparse.ArgumentParser:
     watch_mode = watcher.add_mutually_exclusive_group()
     watch_mode.add_argument("--foreground", action="store_true", help="wait here (implied in Claude Code)")
     watch_mode.add_argument("--thread", help="Codex thread to wake (default CODEX_THREAD_ID)")
-    mark = commands.add_parser("checkpoint", help="from a lane's own pane: record a checkpoint that wakes its "
-                                                  "coordinator's armed wait without settling it")
+    mark = commands.add_parser("checkpoint", help="from a lane's pane: wake its coordinator, not settling")
     mark.add_argument("text", nargs="?", help="what the coordinator should know or decide (or --file)")
     mark.add_argument("--file", type=Path, metavar="PATH", dest="text_file", help="take the text from this file")
     mark.add_argument("--kind", choices=CHECKPOINT_KINDS, default=CHECKPOINT_KINDS[0],
                       help="summary (default: news a watch may batch), question (the coordinator must decide; you go on) or "
                            "alert (something broke or is at risk): a question or an alert wakes every watch at once")
-    stock = commands.add_parser("inventory", help="list this machine's lane directories: sizes, and which prune "
-                                                  "may remove and why (read-only)")
+    stock = commands.add_parser("inventory", help="list this machine's lane directories (read-only)")
     stock.add_argument("--days", type=float, default=PRUNE_DAYS, metavar="N",
                        help=f"a directory with a file newer than N days is kept (default {PRUNE_DAYS:g})")
     stock.add_argument("--json", action="store_true", help="print the rows as JSON")
-    pruner = commands.add_parser("prune", help="remove this machine's released lane directories (with release "
-                                               "evidence, nothing newer than --days)")
+    pruner = commands.add_parser("prune", help="remove this machine's released lane directories")
     pruner.add_argument("--days", type=float, default=PRUNE_DAYS, metavar="N",
                         help=f"keep a directory with a file newer than N days (default {PRUNE_DAYS:g})")
     pruner.add_argument("--dry-run", action="store_true", help="only list what it would remove and why")
     pruner.add_argument("--json", action="store_true", help="print the rows as JSON")
-    quotas = commands.add_parser("quota", help="list the quota markers that move start --role to a fallback; "
-                                               "mark or clear one")
+    quotas = commands.add_parser("quota", help="list, mark or clear start --role's quota markers")
     quotas.add_argument("action", nargs="?", choices=("list", "mark", "clear"), help="default: list (read-only)")
     quotas.add_argument("target", nargs="?", metavar="ROLE|KEY",
                         help="a role (its primary route in the routing table) or a key <kind>[/<model>]; "
                              "clear without one clears every marker")
     quotas.add_argument("--hours", type=float, metavar="N", help="mark: how long (default LANE_QUOTA_HOURS, 2)")
     quotas.add_argument("--json", action="store_true", help="list: print the markers as JSON")
+    rerole = commands.add_parser("role", help="change a running lane's recorded role")
+    rerole.add_argument("lane")
+    rerole.add_argument("role", metavar="ROLE", help=f"one of {', '.join(role for role in ROLES if role != 'coordinator')} "
+                                                     "(never coordinator, to or from)")
+    rerole.add_argument("--same-vendor-approved", action="store_true",
+                        help="the owner approved a writer or test author of the vendor its branch's test author or "
+                             "implementer has (record it in the PR); refused otherwise")
+    rerole.add_argument("--implementer-vendor", choices=VENDORS,
+                        help="to test-author: the implementer's vendor, when no writer lane on its branch tells it")
+    rerole.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
+    mover = commands.add_parser("handover", help="move a lane to another coordinator pane or coordinator lane")
+    mover.add_argument("lane")
+    mover.add_argument("--to", required=True, metavar="PANE|LANE",
+                       help="a live pane or block ID (Rex or Herdr), or a live coordinator lane's name")
+    mover.add_argument("--take-over", action="store_true",
+                       help="another live coordinator's lane, which the lane_ownership guard refuses in enforce: "
+                            "move it anyway (lane help ownership)")
+    adopter = commands.add_parser("adopt", help="record a running session in a pane as your lane (guard: none)")
+    adopter.add_argument("pane", help="a live pane or block ID with a harness session in it")
+    adopter.add_argument("--name", required=True, help="lane name, as start's")
+    adopter.add_argument("--role", metavar="ROLE", help="its recorded role (never coordinator)")
+    adopter.add_argument("--kind", metavar="KIND",
+                         help=f"its harness ({', '.join(sorted(ACCESS))}) when its multiplexer does not tell it")
     topic = commands.add_parser("help", help="what several commands share, by topic")
     topic.add_argument("topic", nargs="?", choices=[*TOPICS, "all"])
     # Internal: what a coordinator runs over SSH on a lane's machine (see remote()).
@@ -292,16 +309,17 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if ctx.LAUNCHER_BACKEND is None and args.command in NEEDS_LAUNCHER_BACKEND:
             from .backend import no_choice
             raise LaneError(no_choice(), 2)
-        if args.command in ("start", "send", "wait", "close", "watch", "allow", "put", "brief", "suspend", "resume"):
+        if args.command in ("start", "send", "wait", "close", "watch", "allow", "put", "brief", "suspend", "resume",
+                            "role", "handover", "adopt"):
             from .api import refuse_in_lane
             from .backend import LocalPanes
             # The caller's panes, asked once for both checks: the ownership guard (ownership.judge) runs in each
             # driving command once its own arguments are valid.
             args.here = LocalPanes()
             # A coordinator lane (its record's grant) orchestrates its own lanes; suspend and resume act on every
-            # lane of the machine: a root's only.
+            # lane of the machine, and adopt makes a root's lane: a root's only.
             sub = refuse_in_lane(args.command, here=args.here,
-                                 coordinator_ok=args.command not in ("suspend", "resume"))
+                                 coordinator_ok=args.command not in ("suspend", "resume", "adopt"))
             if sub is not None:
                 from .scope import check_scope, check_sub_start, check_sub_take_over
                 check_sub_take_over(sub, getattr(args, "take_over", False))
@@ -417,6 +435,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command == "allow":
             from .assignment import allow
             return allow(args.lane, args.changes, take_over=args.take_over, here=args.here)
+        if args.command in ("role", "handover", "adopt"):
+            from .assignment import adopt_main, handover_main, role_main
+            return {"role": role_main, "handover": handover_main, "adopt": adopt_main}[args.command](args)
         if args.command == "watch":
             from .watching import watch_main
             return watch_main(args, parser)

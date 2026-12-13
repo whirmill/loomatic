@@ -1,4 +1,30 @@
-"""What a coordinator hands a lane: briefs, files, capabilities; reading its screen."""
+"""What a coordinator hands a lane: briefs, files, capabilities; reading its screen; its role, its coordinator
+(`role`, `handover`) and a running session recorded as a lane (`adopt`).
+
+`lane role`, `lane handover` and `lane adopt`: change a running lane's role, move it to another coordinator, or
+record a session already running in a pane as a lane, each explicit, recorded in `lane history` and shown by
+`lane status`.
+
+`role` changes the recorded role only (routing metadata; the harness keeps running as it is). A writer or
+test-author role is checked against the lane's branch as `start` checks it (starting.same_vendor_branch,
+routing's candidate pick): the same vendor, or one that cannot be told, is refused unless --same-vendor-approved,
+then printed (SAME VENDOR) and recorded. It never grants or removes coordinator status: a coordinator lane's grant
+is bound at its start (api.coordinator_grant), so to or from `coordinator` is refused, naming `start --role
+coordinator`.
+
+`handover` moves a lane to another live coordinator pane or block (Rex or Herdr, judged on its own multiplexer) or
+under a live coordinator lane (a sub-coordinator, by name): its record's coordinator, parent and depth change, in
+one step. A root moving a lane of its own tree (its own, or one of its coordinator lane's) does so directly, as
+`close` does (closing.ancestor); any other root goes through the gated lane_ownership guard (ownership.judge). A
+coordinator lane moves only its own lanes (scope.check_scope), and only back up to its own coordinator. The
+#115 rules hold at the destination: a coordinator lane never goes under another, and a lane under a coordinator
+lane holds no capability beyond that lane's own.
+
+`adopt` records a live harness session in a pane the caller names as a root's lane, without restarting it: the
+exec-time guard (the lane's shims, its pre-push hook, its LOOMATIC_LANE variables) is set only when `start` runs a
+harness and cannot be retrofitted into a running process, so the record says `guard: none`, shown by status and
+history.
+"""
 from __future__ import annotations
 
 import argparse
@@ -6,23 +32,30 @@ import base64
 import contextlib
 import json
 import re
+import secrets
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
-from . import ctx
-from .api import screen_text
-from .backend import LocalPanes
-from .config import CAPABILITIES, LANE_NAME, PUT_MAX, PUT_NAME
+from . import ctx, ledger
+from .api import recorded_lane, screen_text
+from .backend import LocalPanes, named, pane_backend
+from .closing import ancestor
+from .config import (
+    ACCESS, CANDIDATE_ROLES, CAPABILITIES, LANE_NAME, MAX_DEPTH, ORCHESTRATING_DEPTH, PUT_MAX, PUT_NAME, ROLES, VENDORS,
+)
 from .errors import LaneError
-from .ownership import judge
+from .ownership import Drive, caller_pane, judge, live_owner, mirror_record
 from .remote import remote
+from .routing import vendor
 from .state import (
-    lane_dir, log, put_local, set_machine, set_record_allow, state_path, update_record, use_lane_machine,
+    identity_fields, lane_dir, lane_records, log, put_local, records_locked, same_identity, set_machine,
+    set_record_allow, start_record, state_dir, state_path, update_record, use_lane_machine, write_json,
 )
 from .texts import COORDINATOR_RULE, STANDING_RULES, engine, tool_words
-
 
 def read_lane(lane: str, lines: int | None) -> int:
     """`lane read`: the lane's recent screen, read on the lane's machine."""
@@ -182,4 +215,463 @@ def allow(lane: str, changes: list[str], *, take_over: bool = False, here: Local
         drive.apply()
     print(f"{lane}: capabilities {','.join(old) or 'none'} -> {','.join(new) or 'none'}; its lane authority guard "
           "applies them from its next command (LOOMATIC_LANE_ALLOW in its pane keeps the start value)")
+    return 0
+
+
+SAME_VENDOR = "SAME VENDOR, owner-approved (--same-vendor-approved): record the approval in the PR"
+NO_GUARD = ("guard: none: the exec-time guard (the lane's shims, its pre-push hook, its LOOMATIC_LANE variables) "
+            "is set only when `{tool} start` runs a harness and cannot be retrofitted into a running process; "
+            "no capability is enforced in that pane")
+IMPLEMENTER = "writer"  # the role a test author's implementer runs as (`start --role writer`)
+
+
+def lane_snapshot(lane: str) -> dict:
+    """The lane's start record here, or a LaneError naming why there is none (nothing changed)."""
+    if not LANE_NAME.fullmatch(lane):
+        raise LaneError(f"{lane!r} is not a lane name; nothing was changed")
+    record = start_record(lane)
+    if record is None:
+        raise LaneError(f"{lane}: no start record here ({ctx.TOOL} status --all lists them); nothing was changed")
+    if not record or not isinstance(record.get("pane_id"), str):
+        raise LaneError(f"{lane}: its start record is empty or unreadable (a start still running?); nothing was "
+                        "changed")
+    return record
+
+
+def by_pane(here: LocalPanes) -> str | None:
+    """The caller's pane for the history (`by`): its own pane, else its pane variable."""
+    return (caller_pane(here, None) or {}).get("pane_id") or ledger.coordinator_pane()
+
+
+# role ----------------------------------------------------------------------------------------------------------
+
+
+def branch_role_rows(branch: str, role: str, skip: str) -> list[tuple[float, str, dict]]:
+    """(time, lane, row) of every record here and every start or role event naming `role` on `branch`, other than
+    lane `skip`'s."""
+    rows: list[tuple[float, str, dict]] = []
+
+    def consider(lane: str, row: dict, when: object) -> None:
+        if lane != skip and row.get("role") == role and row.get("branch") == branch:
+            rows.append((float(when) if isinstance(when, (int, float)) else 0.0, lane, row))
+    for lane, record in lane_records():
+        consider(lane, record, record.get("started"))
+    for path in sorted(state_dir().glob("*.events")):
+        lane = path.name.removesuffix(".events")
+        for row in ledger.events(lane):
+            if row.get("ev") in ("start", "role"):
+                consider(lane, row, row.get("started", row.get("t")))
+    return sorted(rows, key=lambda item: item[0])
+
+
+def branch_implementer(branch: str, skip: str) -> tuple[str | None, str] | None:
+    """(vendor, source) of the latest writer lane on `branch` here (its record, else its events); None for none."""
+    rows = branch_role_rows(branch, IMPLEMENTER, skip)
+    if not rows:
+        return None
+    _, lane, row = rows[-1]
+    kind, model = row.get("kind"), row.get("model")
+    route = " / ".join(value for value in (kind, model) if isinstance(value, str) and value)
+    return vendor(kind if isinstance(kind, str) else None, model if isinstance(model, str) else None), \
+        f"lane {lane}: {route or 'no route recorded'}"
+
+
+def vendor_check(lane: str, record: dict, role: str, approved: bool,
+                 implementer: str | None) -> tuple[dict | None, bool]:
+    """The writer/test-author vendor rule for a re-role, before anything changes: (the `vendors` a test-author
+    record carries, None for any other role; whether the owner's approval was used). Raises on a refusal."""
+    kind, model = record.get("kind"), record.get("model")
+    own = vendor(kind if isinstance(kind, str) else None, model if isinstance(model, str) else None)
+    route = " / ".join(value for value in (kind, model) if isinstance(value, str) and value) or "no route recorded"
+    branch = record.get("branch") if isinstance(record.get("branch"), str) else None
+    approval = ("pass --same-vendor-approved once the owner approved it (record it in the PR)")
+    if role in CANDIDATE_ROLES:
+        if implementer:
+            pair, source = implementer, "--implementer-vendor"
+        else:
+            found = branch_implementer(branch, lane) if branch else None
+            if found is None:
+                where = f"on branch {branch}" if branch else "(it has no recorded branch)"
+                raise LaneError(f"{lane}: no {IMPLEMENTER} lane recorded here {where} gives the implementer's vendor "
+                                f"a {role} must differ from: pass --implementer-vendor {'|'.join(VENDORS)}; nothing "
+                                "was changed")
+            pair, source = found
+            if pair is None:
+                raise LaneError(f"{lane}: cannot tell the implementer's vendor ({source}): pass --implementer-vendor "
+                                f"{'|'.join(VENDORS)}; nothing was changed")
+        conflict = own is None or own == pair
+        if conflict and not approved:
+            what = (f"the vendor of its route {route} cannot be told" if own is None
+                    else f"its route {route} is of the implementer's vendor {pair} ({source})")
+            raise LaneError(f"{lane}: a {role} is of another vendor than its implementer, and {what}: re-role "
+                            f"another lane, or {approval}; nothing was changed")
+        return {"implementer": pair, "author": own, "source": source,
+                **({"same_vendor_approved": True} if conflict else {})}, conflict
+    if role != IMPLEMENTER or not branch:
+        return None, False
+    from .starting import branch_test_author  # start's own rule, on the branch's test author
+    found = branch_test_author(branch, skip=lane)
+    if found is None:
+        return None, False
+    author, tests = found
+    if own is not None and own != author:
+        return None, False
+    if not approved:
+        what = (f"the vendor of its route {route} cannot be told" if own is None
+                else f"its route {route} is of that vendor")
+        raise LaneError(f"{lane}: branch {branch} has test author {tests} of vendor {author}, and {what}: an "
+                        f"implementer is of another vendor than its test author; re-role another lane, or {approval}; "
+                        "nothing was changed")
+    return None, True
+
+
+def check_role_change(lane: str, record: dict, role: str) -> None:
+    """Coordinator status is never granted nor removed in place; an unknown role is refused."""
+    if role not in ROLES:
+        raise LaneError(f"{role!r} is not a role (known: {', '.join(ROLES)}); nothing was changed")
+    if role == "coordinator":
+        raise LaneError(f"{lane}: {ctx.TOOL} role never grants coordinator status (a coordinator lane's grant is bound "
+                        f"when it starts): start one with {ctx.TOOL} start <name> --role coordinator; nothing was "
+                        "changed")
+    if record.get("role") == "coordinator" or record.get("orchestrate") is True:
+        raise LaneError(f"{lane}: a coordinator lane keeps its role: {ctx.TOOL} role never removes coordinator "
+                        f"status; close it and {ctx.TOOL} start the lane you need (a coordinator lane only with "
+                        f"{ctx.TOOL} start --role coordinator); nothing was changed")
+
+
+def role_main(args: argparse.Namespace) -> int:
+    lane, role = args.lane, args.role
+    if role not in ROLES:
+        raise LaneError(f"{role!r} is not a role (known: {', '.join(ROLES)}); nothing was changed")
+    record = lane_snapshot(lane)
+    check_role_change(lane, record, role)
+    old = record.get("role")
+    if args.implementer_vendor and role not in CANDIDATE_ROLES:
+        raise LaneError(f"--implementer-vendor goes with role {'|'.join(CANDIDATE_ROLES)}; nothing was changed")
+    if role == old:
+        print(f"{ctx.TOOL} role: {lane}: already role {role}; nothing changed")
+        return 0
+    vendors, approved = vendor_check(lane, record, role, args.same_vendor_approved, args.implementer_vendor)
+    here = args.here
+    drive = judge("role", lane, take_over_lane=args.take_over, here=here)
+    if drive is not None:
+        drive.apply()
+        record = start_record(lane) or record
+
+    def change(data: dict) -> bool:
+        if not same_identity(data, record) or data.get("role") != old:
+            return False
+        data["role"] = role
+        if vendors is not None:
+            data["vendors"] = vendors
+        else:
+            data.pop("vendors", None)  # a test author's vendor pair, no longer its role
+        return True
+
+    with records_locked():
+        if update_record(state_path(lane, ".lane"), change) is None:
+            raise LaneError(f"{lane}: its start record changed or is gone; its role was not changed")
+        ledger.append(lane, "role", role=role, previous=old, kind=record.get("kind"), model=record.get("model"),
+                      branch=record.get("branch"), vendors=vendors, same_vendor_approved=approved or None,
+                      started=time.time(), by=by_pane(here))
+    log(state_path(lane, ".log"), f"role {old or 'none'} -> {role}" + (" (same vendor, owner-approved)" if approved
+                                                                        else ""))
+    print(f"{ctx.TOOL} role: {lane}: role {old or '(none)'} -> {role}")
+    if vendors is not None:
+        print(f"VENDORS: role {role}: implementer {vendors['implementer']} ({vendors['source']}) -> {role} "
+              f"{vendors['author'] or 'unknown'}" + (f" {SAME_VENDOR}" if approved else ""))
+    elif approved:
+        print(f"VENDORS: role {role}: {lane} shares its branch's test author vendor: {SAME_VENDOR}")
+    return 0
+
+
+# handover ------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Destination:
+    """Where a handover moves a lane: the coordinator pane, its workspace and, under a coordinator lane, that lane
+    (its name and capabilities)."""
+    pane: str
+    workspace: str | None
+    parent: str | None = None
+    allow: tuple[str, ...] = ()
+
+
+def pane_row(pane: str) -> dict:
+    """The live pane's row on its own multiplexer: its workspace (Herdr workspace, Rex session) and tab."""
+    if pane_backend(pane) == "rex":
+        from .backend_rex import rex_json  # only once the pane is a Rex block
+        info = rex_json("block", "inspect", pane, "--json", local=True)
+        row = info.get("block") or {}
+        return {"pane_id": pane, "tab_id": row.get("window_id"), "workspace_id": info.get("session_id"),
+                "label": row.get("label")}
+    return next((row for row in named("herdr").panes(local=True) if row.get("pane_id") == pane), {})
+
+
+def coordinator_lane(name: str, here: LocalPanes) -> Destination:
+    """A live coordinator lane here, as a handover destination (#115: depth 1, its grant recorded)."""
+    record = start_record(name)
+    if not record:
+        raise LaneError(f"{name}: no lane of that name here; --to takes a live pane or block ID, or a coordinator "
+                        "lane's name (no keyword: name the pane); nothing was changed")
+    if (record.get("role") != "coordinator" or record.get("orchestrate") is not True
+            or record.get("depth") != ORCHESTRATING_DEPTH):
+        raise LaneError(f"{name}: not a coordinator lane (only a root's lane started with {ctx.TOOL} start --role "
+                        "coordinator takes lanes); nothing was changed")
+    if record.get("machine"):
+        raise LaneError(f"{name}: a coordinator lane on {record['machine']}: its lanes are started there; nothing "
+                        "was changed")
+    pane = record.get("pane_id")
+    if not isinstance(pane, str) or here.alive(pane) is not True:
+        raise LaneError(f"{name}: its pane {pane} is not live here; nothing was changed")
+    allow = record.get("allow")
+    caps = tuple(cap for cap in allow if isinstance(cap, str)) if isinstance(allow, list) else ()
+    workspace = record.get("workspace_id")
+    return Destination(pane, workspace if isinstance(workspace, str) and workspace else None, name, caps)
+
+
+def destination(target: str, lane: str, here: LocalPanes) -> Destination:
+    """--to: a coordinator lane's name, else a live pane or block ID that is no lane's own."""
+    if LANE_NAME.fullmatch(target):
+        if target == lane:
+            raise LaneError(f"{lane}: a lane never coordinates itself; nothing was changed")
+        return coordinator_lane(target, here)
+    alive = here.alive(target)
+    if alive is not True:
+        why = "cannot be asked" if alive is None else "is not a live pane or block"
+        raise LaneError(f"{target}: {why} on {pane_backend(target).capitalize()} here; nothing was changed")
+    if (owner := recorded_lane(target)) is not None:
+        record = start_record(owner) or {}
+        if record.get("role") == "coordinator" and record.get("orchestrate") is True and not record.get("machine"):
+            return coordinator_lane(owner, here)
+        raise LaneError(f"{target}: the pane of lane {owner}, which never coordinates (only a root or a coordinator "
+                        "lane does); nothing was changed")
+    try:
+        row = pane_row(target)
+    except LaneError as error:
+        raise LaneError(f"{target}: cannot read its pane ({error}); nothing was changed") from None
+    workspace = row.get("workspace_id")
+    return Destination(target, workspace if isinstance(workspace, str) and workspace else None)
+
+
+def check_destination(lane: str, record: dict, dest: Destination) -> None:
+    """#115 at the destination: a coordinator lane never goes under another; a lane under one stays within its
+    capabilities."""
+    if dest.parent is None:
+        return
+    if record.get("orchestrate") is True or record.get("role") == "coordinator":
+        raise LaneError(f"{lane}: a coordinator lane never moves under another (max depth {MAX_DEPTH}: delegation "
+                        "nests at most one coordinator level); hand it to a root's pane; nothing was changed")
+    allow = record.get("allow")
+    beyond = [cap for cap in allow if cap not in dest.allow] if isinstance(allow, list) else []
+    if beyond:
+        raise LaneError(f"{lane}: {','.join(beyond)} is beyond coordinator lane {dest.parent}'s own capabilities "
+                        f"({','.join(dest.allow) or 'none'}): delegation never broadens authority; {ctx.TOOL} allow "
+                        f"{lane} -CAP first, or grant {dest.parent} more; nothing was changed")
+
+
+def check_sub_handover(lane: str, dest: Destination) -> None:
+    """A coordinator lane hands its own lanes back up to its own coordinator only."""
+    sub = ctx.SUB
+    if sub is None:
+        return
+    record = (mirror_record(sub.name) if sub.mirror else start_record(sub.name)) or {}
+    above = record.get("coordinator")
+    if dest.parent is not None or dest.pane != above:
+        raise LaneError(f"{lane}: coordinator lane {sub.name} hands its lanes back up to its own coordinator "
+                        f"({above or 'unknown'}) only; a root moves them anywhere else; nothing was changed")
+
+
+def handover_main(args: argparse.Namespace) -> int:
+    lane, here = args.lane, args.here
+    record = lane_snapshot(lane)
+    dest = destination(args.to, lane, here)
+    check_destination(lane, record, dest)
+    check_sub_handover(lane, dest)
+    old, old_parent = record.get("coordinator"), record.get("parent")
+    if dest.pane == old and dest.parent == old_parent:
+        print(f"{ctx.TOOL} handover: {lane}: {dest.pane} is already its coordinator; nothing changed")
+        return 0
+    drive: Drive | None = None
+    if ctx.SUB is None:
+        owner = live_owner(record, here, strict=True)
+        # A root's own tree (its lane, or its coordinator lane's): moved directly, as close does.
+        if owner is not None and not ancestor(record, owner, here):
+            drive = judge("handover", lane, take_over_lane=args.take_over, here=here)
+    took_over = drive is not None and drive.new is not None
+    if drive is not None and not took_over:
+        drive.apply()  # warn: one line and a guard event; the handover itself replaces the coordinator
+    by = by_pane(here)
+
+    def change(data: dict) -> bool:
+        if not same_identity(data, record) or data.get("coordinator") != old or data.get("parent") != old_parent:
+            return False
+        data["coordinator"] = dest.pane
+        if dest.parent is not None:
+            data["parent"], data["depth"] = dest.parent, MAX_DEPTH
+        else:
+            data.pop("parent", None)
+            data["depth"] = ORCHESTRATING_DEPTH
+        if dest.workspace:
+            data["coordinator_workspace"] = dest.workspace
+        else:
+            data.pop("coordinator_workspace", None)  # the old coordinator's: never kept for the new one
+        return True
+
+    with records_locked():  # the record and every history naming the move, in one order for every writer
+        if update_record(state_path(lane, ".lane"), change) is None:
+            raise LaneError(f"{lane}: its start record changed or is gone; nothing was handed over")
+        # The lane's own history (no side), then each coordinator lane involved: released, received.
+        for where, side in ((lane, None), (old_parent, "released"), (dest.parent, "received")):
+            if isinstance(where, str) and where:
+                ledger.append(where, "handover", side=side, moved=lane, owner=old, to=dest.pane, parent=old_parent,
+                              to_parent=dest.parent, take_over=took_over or None, by=by)
+    above = f" (lane of coordinator lane {dest.parent}, depth {MAX_DEPTH})" if dest.parent else ""
+    before = f" (lane of coordinator lane {old_parent})" if old_parent else ""
+    log(state_path(lane, ".log"), f"handover: coordinator {old or 'none'}{before} -> {dest.pane}{above}")
+    print(f"{ctx.TOOL} handover: {lane}: coordinator {old or '(none)'}{before} -> {dest.pane}{above}"
+          + (" (--take-over)" if took_over else ""))
+    return 0
+
+
+# adopt ---------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Session:
+    """What a pane's multiplexer says about the harness session running there."""
+    kind: str | None
+    cwd: str | None
+    tab: str | None
+    workspace: str | None
+    agent_name: str | None = None
+
+
+def herdr_session_in(pane: str) -> Session:
+    from .backend_herdr import herdr_json  # only for a Herdr pane
+    try:
+        agent = herdr_json("agent", "get", pane, local=True).get("agent") or {}
+    except LaneError as error:
+        raise LaneError(f"{pane}: no harness session there that Herdr reports ({error}); nothing was changed") from None
+    if agent.get("pane_id") not in (None, pane):
+        raise LaneError(f"{pane}: Herdr reports its agent in pane {agent.get('pane_id')}; nothing was changed")
+    session = agent.get("agent_session")
+    kind = agent.get("kind") or (session.get("agent") if isinstance(session, dict) else None)
+    row = pane_row(pane)
+    cwd = row.get("foreground_cwd") or row.get("cwd")
+    name = agent.get("name")
+    return Session(kind if isinstance(kind, str) else None, cwd if isinstance(cwd, str) else None,
+                   row.get("tab_id"), row.get("workspace_id"), name if isinstance(name, str) and name else None)
+
+
+def rex_session_in(block: str) -> Session:
+    from .backend_rex import rex_json, root_status  # only for a Rex block
+    try:
+        process = rex_json("block", "call", "-b", block, "process", local=True)
+        row = pane_row(block)
+    except LaneError as error:
+        raise LaneError(f"{block}: cannot read it on Rex ({error}); nothing was changed") from None
+    front = process.get("foreground")
+    kind = name if isinstance(front, dict) and (name := front.get("name")) in ACCESS else None
+    with contextlib.suppress(LaneError):  # the app its harness reports its status as (Rex's program status)
+        found = root_status(rex_json("block", "call", "-b", block, "program_status", local=True)) or {}
+        kind = next((app for app in (found.get("effective_app"), found.get("app")) if app in ACCESS), kind)
+    cwd = None
+    with contextlib.suppress(LaneError):
+        url = rex_json("block", "call", "-b", block, "pwd", local=True).get("pwd")
+        if isinstance(url, str) and url.startswith("file://"):
+            cwd = unquote(urlparse(url).path) or None
+    return Session(kind, cwd, row.get("tab_id"), row.get("workspace_id"))
+
+
+def name_session(name: str, pane: str) -> None:
+    """Give the pane's session the lane's name, as `start` names its own: Herdr finds a lane's agent by it; a Rex
+    block's label is the lane's (the block ID is its identity)."""
+    if pane_backend(pane) == "rex":
+        from .backend_rex import rex_run
+        rex_run("block", "rename", pane, name, local=True)
+        return
+    from .backend_herdr import herdr_json
+    herdr_json("agent", "rename", pane, name, local=True)
+
+
+def adopt_refusal(name: str, pane: str) -> str | None:
+    """Why the name or the pane cannot become a lane here (under records_locked)."""
+    if start_record(name) is not None:
+        return f"{name}: a lane of that name is recorded here"
+    if state_path(name, ".mirror").exists():
+        return f"{name}: a lane of that name, started from another machine, runs here"
+    if (owner := recorded_lane(pane)) is not None:
+        return f"{pane}: already the pane of lane {owner}"
+    coordinated = sorted(lane for lane, data in lane_records() if data.get("coordinator") == pane)
+    if coordinated:
+        return f"{pane}: the coordinator of lane(s) {', '.join(coordinated)}: a lane never coordinates"
+    return None
+
+
+def adopt_main(args: argparse.Namespace) -> int:
+    name, pane, role = args.name, args.pane, args.role
+    if not LANE_NAME.fullmatch(name):
+        raise LaneError(f"--name {name!r}: a lane name matches [a-z][a-z0-9_-]{{0,31}}; nothing was changed")
+    if role is not None:
+        if role == "coordinator":
+            raise LaneError(f"--role coordinator: a coordinator lane's grant is bound to the process tree its start "
+                            f"creates, which an adopted session lacks: start one with {ctx.TOOL} start <name> --role "
+                            "coordinator; nothing was changed")
+        if role not in ROLES:
+            raise LaneError(f"--role {role!r} is not a role (known: {', '.join(ROLES)}); nothing was changed")
+    if args.kind is not None and args.kind not in ACCESS:
+        raise LaneError(f"--kind {args.kind!r}: one of {', '.join(sorted(ACCESS))}; nothing was changed")
+    here: LocalPanes = args.here
+    backend = pane_backend(pane)
+    own = caller_pane(here, backend)
+    if own is None:
+        raise LaneError("adopt needs your own pane (its coordinator), and none was found on Rex or Herdr here; "
+                        "nothing was changed")
+    mine = {pane_id for item in (here.own("rex"), here.own("herdr")) if item and (pane_id := item.get("pane_id"))}
+    if pane in mine or pane == own["pane_id"]:
+        raise LaneError(f"{pane}: your own pane; a coordinator never becomes its own lane; nothing was changed")
+    alive = here.alive(pane)
+    if alive is not True:
+        why = "cannot be asked" if alive is None else "is not a live pane or block"
+        raise LaneError(f"{pane}: {why} on {backend.capitalize()} here; nothing was changed")
+    with records_locked():
+        if refusal := adopt_refusal(name, pane):
+            raise LaneError(f"{refusal}; nothing was changed")
+    session = rex_session_in(pane) if backend == "rex" else herdr_session_in(pane)
+    if session.agent_name and session.agent_name != name:
+        raise LaneError(f"{pane}: its agent is named {session.agent_name}; nothing was changed")
+    kind = args.kind or session.kind
+    if kind not in ACCESS:
+        raise LaneError(f"{pane}: cannot tell its harness ({backend.capitalize()} reports "
+                        f"{session.kind or 'none'}): pass --kind {'|'.join(sorted(ACCESS))}; nothing was changed")
+    data = {"pane_id": pane, "tab_id": session.tab, "workspace_id": session.workspace, "kind": kind,
+            "cwd": session.cwd, "coordinator": own["pane_id"],
+            "coordinator_workspace": own.get("workspace_id"), "allow": [], "started": time.time(),
+            "generation": secrets.token_hex(8), **({"role": role} if role else {}), "depth": ORCHESTRATING_DEPTH,
+            # Never started by `start`: no exec-time guard in its process tree (status and history show it).
+            "guard": "none", "adopted": True, **({"backend": backend} if backend != "herdr" else {})}
+    record = state_path(name, ".lane")
+    record.parent.mkdir(parents=True, exist_ok=True)
+    with records_locked():
+        if refusal := adopt_refusal(name, pane):
+            raise LaneError(f"{refusal}; nothing was changed")
+        write_json(record, data)
+    try:
+        name_session(name, pane)
+    except LaneError as error:
+        with records_locked():
+            if same_identity(start_record(name), data):
+                record.unlink(missing_ok=True)
+        raise LaneError(f"{name}: cannot name the session in {pane} ({error}); nothing was adopted") from None
+    with records_locked():
+        state_path(name, ".sent").unlink(missing_ok=True)  # an earlier lane of that name's send marker is stale
+        ledger.append(name, "adopt", pane=pane, coordinator=own["pane_id"], kind=kind, cwd=session.cwd, role=role,
+                      guard="none", backend=backend, by=own["pane_id"], **identity_fields(data))
+    log(state_path(name, ".log"), f"adopted pane {pane} kind={kind} (guard: none)")
+    print(f"adopted {name}: pane {pane}, {kind}" + (f" in {session.cwd}" if session.cwd else "")
+          + (f", role {role}" if role else "") + f", coordinator {own['pane_id']} (not restarted)")
+    print(NO_GUARD.format(tool=ctx.TOOL))
+    print(f"next: {ctx.TOOL} brief {name} and {ctx.TOOL} send {name} --brief, as for a started lane", file=sys.stderr)
     return 0

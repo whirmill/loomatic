@@ -355,7 +355,7 @@ def holds(cache: HoldsCache | None = None, resolver: PathResolver | None = None)
 
 def reused(name: str, proof: dict) -> str:
     """Why the name was used again since its release, from its event log here ("" when it was not)."""
-    starts = [row for row in ledger.events(name) if row.get("ev") == "start"]
+    starts = [row for row in ledger.events(name) if row.get("ev") in ("start", "adopt")]
     if not starts:
         return ""
     last = starts[-1]
@@ -366,7 +366,7 @@ def reused(name: str, proof: dict) -> str:
         later = generation != proof["generation"]
     else:
         later = type(when) in (int, float) and when > proof["released_at"]
-    return f"name reused since its release (a later start, generation {last.get('generation') or '?'})" if later else ""
+    return f"name reused since its release (a later start or adopt, generation {last.get('generation') or '?'})" if later else ""
 
 
 def judge(name: str, path: Path, found: Holds) -> Entry:

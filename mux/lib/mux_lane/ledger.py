@@ -324,7 +324,7 @@ def closed_lane(lane: str) -> bool:
     for raw in reversed(chunk.splitlines()):
         with contextlib.suppress(ValueError, UnicodeDecodeError):
             entry = json.loads(raw)
-            if isinstance(entry, dict) and entry.get("ev") in ("close", "start"):
+            if isinstance(entry, dict) and entry.get("ev") in ("close", "start", "adopt"):
                 return entry["ev"] == "close"
     return False
 
@@ -576,6 +576,7 @@ def events(lane: str) -> list[dict]:
 
 
 def since_start(rows: list[dict]) -> list[dict]:
-    """The events of the lane's current incarnation: from its last `start` on (all of them without one)."""
-    starts = [index for index, row in enumerate(rows) if row.get("ev") == "start"]
+    """The events of the lane's current incarnation: from its last `start` (or `adopt`) on (all of them without
+    one)."""
+    starts = [index for index, row in enumerate(rows) if row.get("ev") in ("start", "adopt")]
     return rows[starts[-1]:] if starts else rows

@@ -41,6 +41,9 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
   lane history <lane> [--all] [--json] [--lines N]
   lane put    <lane> <local-file> [--name NAME] [--take-over]
   lane allow  <lane> +CAP|-CAP... [--take-over]
+  lane role   <lane> ROLE [--same-vendor-approved] [--implementer-vendor V] [--take-over]
+  lane handover <lane> --to PANE|LANE [--take-over]
+  lane adopt  <pane> --name NAME [--role ROLE] [--kind KIND]
   lane brief  <lane> --task FILE (--writes WHAT... | --read-only) [--branch B] [--skill S]... [--check C]...
                     [--service RULE]... [--forge TEXT] [--result PATH] [--take-over]
   lane inventory [--days N] [--json]
@@ -414,6 +417,38 @@ lane's environment keeps from the start; a record counts only when it names the
 lane's own pane (HERDR_PANE_ID). Friction against mistakes, not a security
 boundary, like the guard. Another live coordinator's lane: `lane help ownership`
 (--take-over; `-CAP` stays a change).""",
+    "role": """`role <lane> ROLE` changes a running lane's recorded role: its start record, a `role` event
+in `lane history` (old and new role) and `status`; the harness runs on as it is (its model
+and route do not change). To writer on a --wt-branch with a test author, or to test-author
+(the implementer: the branch's latest writer lane, else --implementer-vendor), the vendor
+rule of `start` holds: the same vendor, or one that cannot be told, is refused unless
+--same-vendor-approved, then printed (SAME VENDOR) and recorded; a test author's vendor pair
+is recorded as `start --role test-author` records it, and a later start on its branch is
+checked against it. Never to or from coordinator: a coordinator lane's grant is bound when
+it starts (`start --role coordinator`). Another live coordinator's lane: `lane help
+ownership` (--take-over); a coordinator lane re-roles only its own lanes.""",
+    "handover": """`handover <lane> --to PANE|LANE` moves a lane to another coordinator in one step: a live
+pane or block ID (Rex or Herdr, judged on its own multiplexer; not a lane's own pane), or a
+live coordinator lane by name (no keyword: name it). Its start record's coordinator, parent
+and depth change; the output names the lane and both coordinators; a `handover` event goes
+to the lane's history and to each coordinator lane's involved; `status` then lists it under
+its new coordinator. A root moves a lane of its own tree (its own, or its coordinator lane's)
+directly; another live coordinator's lane goes through the lane_ownership guard (`lane help
+ownership`: enforce refuses naming --take-over); an orphan is anyone's. Under a coordinator
+lane the lane is depth 2 and keeps no capability beyond that lane's; a coordinator lane never
+moves under another. A coordinator lane hands its own lanes back up to its own coordinator
+only. It sends nothing: a wait the old coordinator armed stays its own (re-arm from the new
+one). A --machine lane's mirror there keeps its old coordinator, as after --take-over.""",
+    "adopt": """`adopt <pane> --name NAME [--role ROLE]` records a harness session already running in a
+live pane or block (not yours, not a lane's, not a coordinator's) as your lane, without
+restarting it: its agent (Herdr) or block (Rex) takes the lane's name, its harness comes from
+the multiplexer (else --kind), and an `adopt` event starts its history. The exec-time guard
+(the lane's shims, its pre-push hook, its LOOMATIC_LANE variables) is set only when `start`
+runs a harness and cannot be retrofitted into a running process: the record says
+guard: none, shown by `status` and `history`, and no capability holds in that pane. A root's
+only (refused inside any lane, coordinator lanes included); never --role coordinator. Then
+`brief`, `send`, `role`, `handover` and `close` work on it as on a started lane (close closes
+its pane). Peer roots the owner opened stay roots: adopt only what you mean to drive.""",
     "brief": """`brief <lane>` writes the lane's assignment: your --task file (a section headed
 Objective and one headed Acceptance, plus context, evidence and constraints)
 between the fields below and the standing rules every lane gets beyond its root
@@ -698,7 +733,8 @@ through for one call); --take-over there is refused (the start record is on the 
 machine). A Herdr pane's REX_BLOCK inherited from the Rex terminal around it (HERDR_ENV=1, MUX_BACKEND
 not rex) is not your Rex block. `close` keeps its own refusal and its --take-over, which releases the
 lane, whatever this guard's mode. A coordinator lane (`start --help`, --role coordinator) drives only the
-lanes it started, --take-over included, whatever this guard's mode.""",
+lanes it started, --take-over included, whatever this guard's mode. `role` and `handover` are judged
+too (`lane role --help`, `lane handover --help`).""",
 }
 DIALOG_RULE = ("answer it only within the assignment, else it goes to the user with your question tool, quoted with "
                "its options; never a blind Enter")
