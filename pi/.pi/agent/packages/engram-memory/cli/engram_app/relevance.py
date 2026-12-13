@@ -40,15 +40,40 @@ def read_git(worktree: str, *args: str, deadline: float | None = None) -> list[s
     return [item for item in result.stdout.decode(errors="replace").split("\0") if item]
 
 
-def default_branch(worktree: str, deadline: float | None = None) -> str | None:
-    """origin's HEAD, else origin/main, origin/master, main or master: the first that resolves."""
-    head = read_git(worktree, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", deadline=deadline)
-    candidates = [head[0].strip()] if head else []
-    candidates += ["refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"]
-    for name in candidates:
+FALLBACK_BRANCHES = ("refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master")
+
+
+def first_commit(worktree: str, names: list[str], deadline: float | None = None) -> str | None:
+    """The first of `names` that resolves to a commit."""
+    for name in names:
         if read_git(worktree, "rev-parse", "--verify", "--quiet", name + "^{commit}", deadline=deadline):
             return name
     return None
+
+
+def default_branch(worktree: str, deadline: float | None = None) -> str | None:
+    """origin's HEAD, else origin/main, origin/master, main or master: the first that resolves."""
+    head = read_git(worktree, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", deadline=deadline)
+    return first_commit(worktree, ([head[0].strip()] if head else []) + list(FALLBACK_BRANCHES), deadline)
+
+
+def branch_changes(worktree: str, repo: dict[str, Any], deadline: float) -> list[str] | None:
+    """`git diff --name-only -z base...HEAD` against the default branch; None without one or on failure.
+    A repository(recall=True) already knows origin/HEAD's target (`origin_head`): the diff against it
+    runs at once and doubles as the check that it names a commit; when it fails, the base is decided
+    as default_branch decides it."""
+    if "origin_head" not in repo:
+        base = default_branch(worktree, deadline)
+    else:
+        head = repo["origin_head"]
+        if head:
+            found = read_git(worktree, "diff", "--name-only", "-z", f"{head}...HEAD", deadline=deadline)
+            if found is not None:
+                return found
+        base = first_commit(worktree, ([head] if head else []) + list(FALLBACK_BRANCHES), deadline)
+        if head and base == head:
+            return None  # its diff just failed
+    return read_git(worktree, "diff", "--name-only", "-z", f"{base}...HEAD", deadline=deadline) if base else None
 
 
 def changed_files(repo: dict[str, Any] | None) -> list[str]:
@@ -56,17 +81,16 @@ def changed_files(repo: dict[str, Any] | None) -> list[str]:
     ones: repository-relative, at most CHANGED_LIMIT, empty on any Git trouble. All its
     git calls share GIT_TIMEOUT seconds."""
     worktree = repo.get("worktree") if repo else None
-    if not worktree:
+    if not repo or not worktree:
         return []
-    calls: list[tuple[str, ...]] = [("diff", "--name-only", "-z", "HEAD"),
-                                    ("ls-files", "-z", "--others", "--exclude-standard", "--directory")]
+    calls: list[tuple[str, ...] | None] = [None,  # the branch's own changes
+                                           ("diff", "--name-only", "-z", "HEAD"),
+                                           ("ls-files", "-z", "--others", "--exclude-standard", "--directory")]
     deadline = time.monotonic() + GIT_TIMEOUT
-    base = default_branch(worktree, deadline)
-    if base:
-        calls.insert(0, ("diff", "--name-only", "-z", f"{base}...HEAD"))
     found: dict[str, None] = {}
     for call in calls:
-        for path in read_git(worktree, *call, deadline=deadline) or []:
+        paths = branch_changes(worktree, repo, deadline) if call is None else read_git(worktree, *call, deadline=deadline)
+        for path in paths or []:
             found.setdefault(path.strip(), None)
             if len(found) >= CHANGED_LIMIT:
                 return list(found)

@@ -16,7 +16,6 @@ import os
 import sqlite3
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # no __pycache__ in the repository or the installed copies
@@ -125,10 +124,14 @@ def main() -> int:
         print(result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False))
         # An incomplete outcome (a rekey whose copy did not sync) is not a success for scripts.
         return 2 if isinstance(result, dict) and result.get("incomplete") else 0
-    except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError, tarfile.TarError):
+    except Exception as error:
+        # tarfile is imported only by install, the one command that can raise its errors.
+        tar = sys.modules.get("tarfile")
+        if not isinstance(error, (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError,
+                                  *((tar.TarError,) if tar else ()))):
+            raise
         # Known validation failures are safe to explain; subprocess/SQLite/file errors
         # may contain payloads or secrets. The command-specific validation raises ValueError.
-        error = sys.exc_info()[1]
         message = str(error) if type(error) is ValueError else "Operation failed; details suppressed. Check status before retrying writes."
         print(json.dumps({"error": message}), file=sys.stderr)
         return 1

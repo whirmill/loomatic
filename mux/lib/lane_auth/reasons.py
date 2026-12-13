@@ -6,7 +6,8 @@ from __future__ import annotations
 import os
 
 from .base import (
-    BACKGROUND, BACKGROUND_GUIDANCE, DEFAULT_BACKGROUND_GUIDANCE, MAX_DEPTH, Refusal, TOO_COMPLEX, Uncheckable,
+    BACKGROUND, BACKGROUND_GUIDANCE, DEFAULT_BACKGROUND_GUIDANCE, MAX_DEPTH, NoRealGit, Refusal, TOO_COMPLEX,
+    Uncheckable,
 )
 from .wrappers import SHELL_CANDIDATE_BUDGET
 from .lanes import in_lane, lane_allows
@@ -23,7 +24,7 @@ def refusal_reason(command: str, cwd: str | None, environ: dict[str, str] | None
     lane, allowed = lane_allows(environ)
     try:
         refusal = Guard(cwd, environ, allowed=allowed).check(command)
-    except Uncheckable as error:
+    except (Uncheckable, NoRealGit) as error:
         refusal = Refusal(None, error.what)
     except Exception:  # noqa: BLE001 - fail closed: a command the guard cannot read is refused
         refusal = Refusal(None, "an internal error of the guard while reading it")

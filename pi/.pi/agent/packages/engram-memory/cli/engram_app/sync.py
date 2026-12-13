@@ -157,10 +157,12 @@ def throttle_path(root: Path, key: str) -> Path:
     return root / "sync-throttle" / (re.sub(r"[^a-z0-9._-]+", "_", key.lower()) + ".stamp")
 
 
-def throttle_key(root: Path, cwd: Path) -> str:
+def throttle_key(root: Path, cwd: Path, repo: dict[str, Any] | None = None) -> str:
     """What a sync started from cwd covers, as sync() decides it: the project's origin store, or only the
     personal store (a repository whose memory stays local). The identity fields match base.repository,
-    without its slower worktree and status calls."""
+    without its slower worktree and status calls; `repo`: cwd's base.repository, already known."""
+    if repo is not None:
+        return store_info(root, repo, "project")["origin"] or PERSONAL_SYNC
     common = Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir") or "").resolve()
     repo = {"id": digest(str(common).encode()),
             "origin": normalize_remote(git(cwd, "config", "--get", "remote.origin.url", optional=True))}
@@ -326,7 +328,7 @@ def sync_locked(root: Path, info: dict[str, Any] | None, personal_info: dict[str
     write_sync_state(root, personal)
 
 
-def start_background_sync(root: Path, cwd: Path) -> None:
+def start_background_sync(root: Path, cwd: Path, repo: dict[str, Any] | None = None) -> None:
     """Start `sync --background` detached when configured and not started for this project (or, from a
     repository whose memory stays local, for the personal store) in the last minute; another project's
     sync never holds it back (PI_ENGRAM_SYNC=manual turns this off: `agent-memory sync` only)."""
@@ -337,7 +339,7 @@ def start_background_sync(root: Path, cwd: Path) -> None:
         plain(legacy)
         if legacy.is_file():
             legacy.unlink()
-        stamp = throttle_path(root, throttle_key(root, cwd))
+        stamp = throttle_path(root, throttle_key(root, cwd, repo))
         plain(stamp)
         if stamp.exists() and time.time() - stamp.stat().st_mtime < SYNC_INTERVAL:
             return

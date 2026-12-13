@@ -72,17 +72,58 @@ def normalize_remote(url: str | None) -> str | None:
             and "." not in name.split("/") else None)
 
 
-def repository(cwd: Path) -> dict[str, Any]:
-    common = Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir") or "").resolve()
-    worktree = git(cwd, "rev-parse", "--show-toplevel")
+# One rev-parse for the common dir, the worktree, the HEAD commit, origin's HEAD and the branch.
+# --symbolic-full-name prints the glob's match as the ref origin/HEAD points to (none if it does not
+# exist or dangles); --abbrev-ref=loose shortens HEAD as `symbolic-ref --short` does ("HEAD" when
+# detached). It fails outside a worktree and on an unborn branch (then: one call per value).
+HEAD_QUERY = ("rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "HEAD",
+              "--symbolic-full-name", "--glob=refs/remotes/origin/HEA[D]", "--abbrev-ref=loose", "HEAD")
+ORIGIN_HEAD = "refs/remotes/origin/HEAD"
+
+
+def head_query(cwd: Path) -> tuple[str, str, str, str | None, str | None] | None:
+    """(common dir, worktree, commit, origin/HEAD's target, branch) from one git call, or None to ask
+    one value at a time (an unborn branch, no worktree, output that does not parse)."""
+    lines = (git(cwd, *HEAD_QUERY, optional=True) or "").split("\n")
+    # A path with a newline would shift the lines: then the values come one call at a time.
+    if (len(lines) not in (4, 5) or not lines[0].startswith("/") or not lines[1].startswith("/")
+            or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", lines[2])):
+        return None
+    target = lines[3] if len(lines) == 5 else None
+    if target is not None and not target.startswith("refs/"):
+        return None
+    # A non-symbolic origin/HEAD names itself: no default-branch hint, as `symbolic-ref` gives none.
+    return (lines[0], lines[1], lines[2], None if target == ORIGIN_HEAD else target,
+            None if lines[-1] == "HEAD" else lines[-1])
+
+
+def repository(cwd: Path, *, recall: bool = False) -> dict[str, Any]:
+    """The current repository's identity and state. `recall`: what recall reads, without the dirty
+    check (a `git status` that only save records) and with `origin_head`, origin/HEAD's target (None
+    when there is none), which relevance.changed_files takes as the default branch."""
+    batch = head_query(cwd)
+    if batch:
+        common_dir, worktree, commit, origin_head, branch = batch
+    else:
+        common_dir = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir") or ""
+        worktree = git(cwd, "rev-parse", "--show-toplevel") or ""
+        commit = git(cwd, "rev-parse", "--verify", "HEAD", optional=True)
+        branch = git(cwd, "symbolic-ref", "--quiet", "--short", "HEAD", optional=True)
+        origin_head = None
+    common = Path(common_dir).resolve()
     trees = git(cwd, "worktree", "list", "--porcelain", "-z") or ""
-    return {"id": digest(str(common).encode()), "common_dir": str(common), "worktree": worktree,
+    repo = {"id": digest(str(common).encode()), "common_dir": str(common), "worktree": worktree,
             "origin": normalize_remote(git(cwd, "config", "--get", "remote.origin.url", optional=True)),
             "name": Path(worktree or "").name,
             "worktrees": [field[9:] for field in trees.split("\0") if field.startswith("worktree ")],
-            "commit": git(cwd, "rev-parse", "--verify", "HEAD", optional=True),
-            "branch": git(cwd, "symbolic-ref", "--quiet", "--short", "HEAD", optional=True),
-            "dirty": bool(git(cwd, "status", "--porcelain", "--untracked-files=no"))}
+            "commit": commit, "branch": branch}
+    if recall:
+        # Without a batch (an unborn branch) changed_files resolves the default branch itself.
+        if batch:
+            repo["origin_head"] = origin_head
+    else:
+        repo["dirty"] = bool(git(cwd, "status", "--porcelain", "--untracked-files=no"))
+    return repo
 
 
 def memory_root() -> Path:
@@ -90,6 +131,24 @@ def memory_root() -> Path:
     if not value or not Path(value).is_absolute():
         raise ValueError("PI_ENGRAM_HOME must be a nonempty absolute path")
     return Path(os.path.abspath(value))
+
+
+def git_marked(directory: Path) -> bool:
+    """Whether Git could find a repository from `directory`: it or a parent holds a `.git` entry (a
+    checkout) or a `HEAD` (a bare repository or Git metadata directory, which Git requires besides
+    objects/ and refs/). False is certain, so the git call that decides is skipped; an entry that
+    cannot be checked counts as present. Git walks up the physical path, so the resolved one is walked."""
+    physical = directory.resolve()
+    for candidate in (physical, *physical.parents):
+        for name in (".git", "HEAD"):
+            try:
+                os.lstat(candidate / name)
+                return True
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError:
+                return True
+    return False
 
 
 def check_root(root: Path, repo: dict[str, Any] | None = None) -> None:
@@ -103,7 +162,7 @@ def check_root(root: Path, repo: dict[str, Any] | None = None) -> None:
         parent = parent.parent
     # --show-toplevel fails inside .git/bare repositories, so it is not a
     # sufficient negative test for external storage.
-    if git(parent, "rev-parse", "--absolute-git-dir", optional=True):
+    if git_marked(parent) and git(parent, "rev-parse", "--absolute-git-dir", optional=True):
         raise ValueError("Memory storage must be outside every Git checkout and metadata directory")
     if root.exists() and (not root.is_dir() or not (root / "memory.json").exists()
                           or read_json(root / "memory.json") != MARKER):

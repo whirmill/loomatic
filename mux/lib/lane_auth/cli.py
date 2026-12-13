@@ -9,7 +9,7 @@ import shlex
 import signal
 import sys
 
-from .base import PUSH_CAPABILITIES, Refusal, Uncheckable
+from .base import NoRealGit, PUSH_CAPABILITIES, Refusal, Uncheckable
 from .git_args import SHIMMED, SHIM_NAMES
 from .lanes import exec_lane, in_lane, lane_start_env
 from .exec_env import GUARD_FILE, GUARD_FLAGS, lane_exec_env, lane_exec_setup
@@ -87,7 +87,8 @@ def direnv_child_main(argv: list[str]) -> int:
 def exec_check(name: str, real: str, args: list[str], allowed: set[str]) -> Refusal | None:
     """The exec-time guard's refusal of one shimmed argv for a lane holding `allowed`."""
     try:
-        guard = Guard(os.getcwd(), dict(os.environ), allowed=allowed, git_program=real if name == "git" else "git")
+        # git: the real git the shim found; any other name: the guard resolves its own outside the shims.
+        guard = Guard(os.getcwd(), dict(os.environ), allowed=allowed, git_program=real if name == "git" else None)
         if name == "git":
             return guard.exec_git(args)
         if name == "gh":
@@ -97,7 +98,7 @@ def exec_check(name: str, real: str, args: list[str], allowed: set[str]) -> Refu
             guard.glab_program = real
             return guard.exec_glab(args)
         return guard.kube(name, args, {})
-    except Uncheckable as error:  # fail closed, as the text guard does
+    except (Uncheckable, NoRealGit) as error:  # fail closed, as the text guard does
         return Refusal(None, error.what)
     except Exception:  # noqa: BLE001 - fail closed
         return Refusal(None, "an internal error of the exec-time guard")
@@ -142,6 +143,8 @@ def pre_push_main(argv: list[str]) -> int:
         try:
             return Guard(os.getcwd(), dict(os.environ), allowed=allowed).pre_push(
                 os.getcwd(), argv[0], updates, argv[1] if len(argv) > 1 else None)
+        except NoRealGit as error:  # fail closed
+            return Refusal(None, error.what)
         except Exception:  # noqa: BLE001 - fail closed
             return Refusal(None, "an internal error of the lane's pre-push check")
 
@@ -149,7 +152,9 @@ def pre_push_main(argv: list[str]) -> int:
     if refusal:
         lane, allowed = exec_lane(dict(os.environ))
         if allowed:
-            refusal = None if set(PUSH_CAPABILITIES) <= allowed else check(allowed)
+            # A refusal no capability satisfies (no real git, an internal error) stands, as in exec_main.
+            if refusal.capability is not None:
+                refusal = None if set(PUSH_CAPABILITIES) <= allowed else check(allowed)
         if refusal and (message := explain(lane, allowed, refusal, layer=EXEC_LAYER)):
             print(f"pre-push: {message}", file=sys.stderr)
             return 1
