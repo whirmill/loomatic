@@ -615,7 +615,14 @@ nests at most one coordinator level and never broadens authority
   process tree, as the exec-time guard binds a lane: the multiplexer the record
   names (its `multiplexer` route: absolute program and server, never the
   caller's `PATH`, `LANE_REX`, `REX_*`/`HERDR_*` or `MUX_BACKEND`) reports the
-  pane's root process as an ancestor of the caller. Anything missing,
+  pane's root process as an ancestor of the caller. That probe runs in a fixed
+  environment (`PATH=/usr/bin:/bin`, `LC_ALL=C`, the route's Herdr socket, and
+  `HOME` from the password database), never the caller's: no caller `HOME`,
+  `XDG_*`, dynamic-linker (`DYLD_*`, `LD_*`), `PYTHON*`, `BASH_ENV`, `ENV` or
+  `IFS` reaches it. Lane start records the Rex CLI itself, resolved past
+  Loomatic's `~/.local/bin/rex` shim (`rex/bin/rex`, which picks its CLI from
+  variables) in the shim's own order; none found records a null route, which
+  grants nothing. Anything missing,
   unreadable, unanswered or different refuses, in one line naming the way
   through (a root): another lane copying a sub's pane ID, name and generation
   into its environment is refused.
