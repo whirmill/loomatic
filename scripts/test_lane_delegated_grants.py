@@ -63,7 +63,7 @@ from test_lane_rex_remote import FAKE_SSH as REX_FAKE_SSH, FAKE_ZSH as REX_FAKE_
 from test_lane_sub_coordinator import (  # noqa: E402
     COORDINATOR_ROUTES, OTHER_HERDR_PANE, OTHER_HERDR_SESSION, OTHER_REX_BLOCK,
     SSH_STRIP_LANE_ENV_WRAPPER, _SubCoordAssertionsMixin, clean_lane_env,
-    herdr_pane_pid_wrapper, rex_local_route_wrapper, run_in_herdr_pane, run_in_rex_block,
+    herdr_pane_pid_wrapper, python_shebang, rex_local_route_wrapper, run_in_herdr_pane, run_in_rex_block,
     set_pane_pid, wrap_executable, write_config,
 )
 
@@ -814,6 +814,100 @@ class RexDelegatedGrantsTests(_GrantTestHelpers, LaneRexTestCase):
                              "rex close sub must revoke its active grants")
 
 
+def herdr_local_panes_wrapper(pids_path: Path, local_panes_path: Path) -> str:
+    """Wrap `FAKE_HERDR` so local `pane process-info` and local `pane list`/`tab create`/`pane close`
+    read and update file-backed state (never caller env), while `--machine` and peer calls pass through."""
+    lock_path = local_panes_path.with_suffix(".lock")
+    return (
+        python_shebang()
+        + "import fcntl, json, os, subprocess, sys\n"
+        + "from pathlib import Path\n"
+        + f"PIDS_PATH = Path({str(pids_path)!r})\n"
+        + f"LOCAL_PANES_PATH = Path({str(local_panes_path)!r})\n"
+        + f"LOCK_PATH = Path({str(lock_path)!r})\n"
+        + r'''
+real = str(Path(__file__).with_name("herdr-real"))
+args = sys.argv[1:]
+rest = args
+machine = None
+session = "default"
+while len(rest) >= 2 and rest[0] in ("--session", "--machine"):
+    if rest[0] == "--machine":
+        machine = rest[1]
+    else:
+        session = rest[1]
+    rest = rest[2:]
+if rest[:2] == ["pane", "process-info"]:
+    pane = rest[rest.index("--pane") + 1] if "--pane" in rest and rest.index("--pane") + 1 < len(rest) else None
+    pids = {}
+    if pane and PIDS_PATH.exists():
+        try:
+            pids = json.loads(PIDS_PATH.read_text())
+        except (OSError, ValueError):
+            pids = {}
+    if pane in pids and isinstance(pids[pane], int):
+        print(json.dumps({"result": {"process_info": {"shell_pid": pids[pane]}}}))
+        sys.exit(0)
+    print(json.dumps({"error": {"code": "pane_not_found"}}), file=sys.stderr)
+    sys.exit(1)
+is_local = machine is None and not os.environ.get("FAKE_ON_PEER")
+if is_local and rest[:2] == ["pane", "list"]:
+    if fake_log := os.environ.get("FAKE_LOG"):
+        with open(fake_log, "a") as fh:
+            fh.write(f"local: herdr {' '.join(rest)}\n")
+    if route_log := os.environ.get("FAKE_ROUTE_LOG"):
+        with open(route_log, "a") as fh:
+            fh.write(f"local/{session}: {' '.join(rest)}\n")
+    with LOCK_PATH.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        panes = json.loads(LOCAL_PANES_PATH.read_text()) if LOCAL_PANES_PATH.exists() else []
+    print(json.dumps({"result": {"panes": panes}}))
+    sys.exit(0)
+if is_local and rest[:2] == ["tab", "create"]:
+    done = subprocess.run([real, *args], capture_output=True, text=True)
+    if done.returncode == 0:
+        try:
+            payload = json.loads(done.stdout)
+            pane_id = payload.get("result", {}).get("root_pane", {}).get("pane_id")
+        except ValueError:
+            pane_id = None
+        ws = rest[rest.index("--workspace") + 1] if "--workspace" in rest and rest.index("--workspace") + 1 < len(rest) else "w9"
+        if isinstance(pane_id, str) and pane_id:
+            with LOCK_PATH.open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                panes = json.loads(LOCAL_PANES_PATH.read_text()) if LOCAL_PANES_PATH.exists() else []
+                if not any(row.get("pane_id") == pane_id for row in panes):
+                    panes.append({"pane_id": pane_id, "workspace_id": ws, "agent_session": None, "label": None})
+                    tmp = LOCAL_PANES_PATH.with_name(f"{LOCAL_PANES_PATH.name}.{os.getpid()}.tmp")
+                    tmp.write_text(json.dumps(panes))
+                    os.replace(tmp, LOCAL_PANES_PATH)
+    sys.stdout.write(done.stdout)
+    sys.stderr.write(done.stderr)
+    sys.exit(done.returncode)
+if is_local and rest[:2] == ["pane", "close"]:
+    done = subprocess.run([real, *args], capture_output=True, text=True)
+    if done.returncode == 0:
+        pane_id = None
+        if "--pane" in rest and rest.index("--pane") + 1 < len(rest):
+            pane_id = rest[rest.index("--pane") + 1]
+        elif len(rest) >= 3 and not rest[2].startswith("-"):
+            pane_id = rest[2]
+        if pane_id:
+            with LOCK_PATH.open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                panes = json.loads(LOCAL_PANES_PATH.read_text()) if LOCAL_PANES_PATH.exists() else []
+                panes = [row for row in panes if row.get("pane_id") != pane_id]
+                tmp = LOCAL_PANES_PATH.with_name(f"{LOCAL_PANES_PATH.name}.{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(panes))
+                os.replace(tmp, LOCAL_PANES_PATH)
+    sys.stdout.write(done.stdout)
+    sys.stderr.write(done.stderr)
+    sys.exit(done.returncode)
+os.execv(real, [real, *args])
+'''
+    )
+
+
 class RemoteHerdrDelegatedGrantsTests(_GrantTestHelpers, unittest.TestCase):
     """Remote Herdr `--machine` grant mirror propagation, revoke cascade, and unreachable mirror reporting."""
 
@@ -830,7 +924,12 @@ class RemoteHerdrDelegatedGrantsTests(_GrantTestHelpers, unittest.TestCase):
             (self.bin_dir / name).chmod(0o755)
         self.pane_pids = self.base / "pane-pids.json"
         self.pane_pids.write_text("{}")
-        wrap_executable(self.bin_dir, "herdr", "herdr-real", herdr_pane_pid_wrapper(self.pane_pids))
+        self.local_panes = self.base / "local-panes.json"
+        self.local_panes.write_text(json.dumps([
+            {"pane_id": "w9:p1", "workspace_id": "w9", "agent_session": None, "label": None},
+        ]))
+        wrap_executable(self.bin_dir, "herdr", "herdr-real",
+                        herdr_local_panes_wrapper(self.pane_pids, self.local_panes))
         wrap_executable(self.bin_dir, "ssh", "ssh-real", SSH_STRIP_LANE_ENV_WRAPPER)
         self.calls = self.base / "calls.log"
         self.routes = self.base / "routes.log"
@@ -851,7 +950,6 @@ class RemoteHerdrDelegatedGrantsTests(_GrantTestHelpers, unittest.TestCase):
             "XDG_CONFIG_HOME": str(self.config_home), "XDG_STATE_HOME": str(self.state),
             "FAKE_LOG": str(self.calls), "FAKE_DIR": str(self.base), "FAKE_PEER_STATE": str(self.peer.parent),
             "FAKE_COORD_STATE": str(self.state), "FAKE_ROUTE_LOG": str(self.routes),
-            "FAKE_PANE_PIDS": str(self.pane_pids),
             "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
             "LANE_HEAVY_BIN": str(heavy),
         }
@@ -891,7 +989,7 @@ class RemoteHerdrDelegatedGrantsTests(_GrantTestHelpers, unittest.TestCase):
         g1_id, _, _ = self.extract_new_grant(before, g1_res, "herdr grant add for local sub")
         sub_rec = self.record("sub-loc")
         sub_env = {
-            "HERDR_PANE_ID": sub_rec["pane_id"], "FAKE_PANE": sub_rec["pane_id"],
+            "HERDR_PANE_ID": sub_rec["pane_id"],
             "LOOMATIC_LANE": "sub-loc", "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
         }
         child_rem = self.run_in_pane(
