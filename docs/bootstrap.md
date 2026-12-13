@@ -235,7 +235,8 @@ or timed-out download, an unreadable or linked directory, or no interpreter that
 those checks is one warning, never a failed install: the link keeps its current target
 while that passes the same checks (any minor from 3.11), was not just rejected and, when
 it lies under `~/.local/share/loomatic/python`, resolves inside that directory with no
-linked segment (it is not run otherwise), else
+linked segment (it is not run otherwise; when it is the interpreter running the install,
+those checks are answered in process, without running it again), else
 (a first install, a dangling or broken link) it gets the interpreter running the install
 (a virtual environment's base interpreter; the `python3` on `PATH` instead when it is
 that same file, so Homebrew's `/opt/homebrew/bin/python3` follows brew upgrades).

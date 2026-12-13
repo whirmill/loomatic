@@ -27,11 +27,13 @@ another process's files under ~/.local/share stay), else only the entries it add
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import secrets
 import shutil
 import subprocess
+import sys
 from collections.abc import Collection
 from pathlib import Path
 
@@ -125,6 +127,31 @@ def python_problem(python: Path | str, pin: str | None, *, cwd: Path) -> str | N
     return None
 
 
+def running_python_problem() -> str | None:
+    """python_problem (no pin) for the interpreter running the bootstrap, answered in process without spawning it:
+    its implementation and version are known here, and each REQUIRED_MODULES module must be found."""
+    python = sys.executable
+    if sys.implementation.name != "cpython":
+        return f"{python} is {sys.implementation.name}, not CPython"
+    version = tuple(sys.version_info[:2])
+    if version < MIN_PYTHON:
+        return f"{python} is Python {version[0]}.{version[1]}, older than {MIN_PYTHON[0]}.{MIN_PYTHON[1]}"
+    for name in REQUIRED_MODULES:
+        try:
+            found = importlib.util.find_spec(name) is not None
+        except (ImportError, ValueError):
+            found = False
+        if not found:
+            return f"{python} lacks the {name} module"
+    return None
+
+
+def is_running_python(python: str) -> bool:
+    """Whether python resolves to the same file as the interpreter running the bootstrap."""
+    running = {os.path.realpath(path) for path in (sys.executable, bootstrap_python()) if path}
+    return os.path.realpath(python) in running
+
+
 def created_by(path: Path, home: Path) -> Path | None:
     """The topmost directory of path (itself included) that does not exist yet below home; None when it exists."""
     missing = [part for part in (*reversed(path.parents), path)
@@ -170,7 +197,8 @@ class PythonPinMixin:
     def hooks_python_fallback(self, rejected: Collection[str] = ()) -> str:
         """The interpreter the link keeps without the pin: its current target while that is absolute, was not just
         rejected, is not reached through an unsafe pin directory (pin_path_refused) and passes python_problem (any
-        minor >= MIN_PYTHON), else the bootstrap's own (a first install, a dangling or broken link)."""
+        minor >= MIN_PYTHON; checked in process, without a subprocess, when it resolves to the interpreter running
+        the bootstrap), else the bootstrap's own (a first install, a dangling or broken link)."""
         link = self.home / HOOK_PYTHON
         if link.is_symlink():
             current = os.readlink(link)
@@ -178,7 +206,8 @@ class PythonPinMixin:
             if (os.path.isabs(current) and current not in refused and os.path.realpath(current) not in refused
                     and not self.pin_path_refused(Path(current))
                     and os.path.isfile(current) and os.access(current, os.X_OK)
-                    and python_problem(current, None, cwd=self.home) is None):
+                    and (running_python_problem() if is_running_python(current)
+                         else python_problem(current, None, cwd=self.home)) is None):
                 return current
         return bootstrap_python()
 
