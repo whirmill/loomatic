@@ -590,11 +590,17 @@ nests at most one coordinator level and never broadens authority
 - **Start.** Only from a root: `lane start <sub> --role coordinator --cwd ...
   [--allow CAPS] [--machine M]`, routed by `[roles.coordinator]` in the
   routing table like any role. Without that route (or without a table) it
-  starts on explicit `--kind`, `--model` and `--effort`, all three, with no
+  starts on explicit `--kind`, `--model` and `--effort`, all three (an empty or
+  blank one counts as missing, refused naming the flag), with no
   fallback: the role is the grant, the harness your choice; with the route an
-  explicit `--kind` must still be the route's. Its start record (and its mirror on `--machine`)
+  explicit `--kind` must still be the route's. A quota failure of such a lane
+  never suggests `--fallback`: its recovery says to close it and start the work
+  on another route, or wait for the reset. Its start record (and its mirror on `--machine`)
   holds `role = "coordinator"`, `orchestrate = true` and `depth = 1`; every
-  other lane a root starts holds `depth = 1` and no `orchestrate`. Brief it like
+  other lane a root starts holds `depth = 1` and no `orchestrate`. When this
+  machine (or the peer, for a mirror) cannot find its multiplexer, the record
+  holds a null route, its grant fails closed and the start warns that it cannot
+  orchestrate, `--allow` or not. Brief it like
   any lane: its project, the authority it holds (its `--allow` and what it may
   answer for you) and how it reports (checkpoints, its result file).
 - **What it may do.** From its own pane it runs `start`, `brief`, `put`,
@@ -608,7 +614,8 @@ nests at most one coordinator level and never broadens authority
   drives a lane it did not start, whatever the `lane_ownership` mode, and never
   passes `--take-over` (refused, its own lanes included). `suspend`, `resume`, a
   real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
-  write records or lane files stay a root's.
+  write records or lane files, create a worktree or fast-forward a checkout
+  (`worktree`, `fresh`) stay a root's.
 - **What grants it.** Its own record and the caller's process tree, never the
   environment: `refuse_in_lane()` lets it through only when `LOOMATIC_LANE` is a
   valid lane name, the record found by that name (its start record here, else
@@ -618,9 +625,9 @@ nests at most one coordinator level and never broadens authority
   process tree, as the exec-time guard binds a lane: the multiplexer the record
   names (its `multiplexer` route: absolute program and server, never the
   caller's `PATH`, `LANE_REX`, `REX_*`/`HERDR_*` or `MUX_BACKEND`) reports the
-  pane's root process as an ancestor of the caller. That probe runs in a fixed
+  pane's root process as an ancestor of the caller. That probe runs in `/` and in a fixed
   environment (`PATH=/usr/bin:/bin`, `LC_ALL=C`, the route's Herdr socket, and
-  `HOME` from the password database), never the caller's: no caller `HOME`,
+  `HOME` from the password database), never the caller's cwd or environment: no caller `HOME`,
   `XDG_*`, dynamic-linker (`DYLD_*`, `LD_*`), `PYTHON*`, `BASH_ENV`, `ENV` or
   `IFS` reaches it. Lane start records the Rex CLI itself, resolved past
   Loomatic's `~/.local/bin/rex` shim (`rex/bin/rex`, which picks its CLI from
