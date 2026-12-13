@@ -59,7 +59,9 @@ the saved machines, Rex hosts and Herdr machines (this machine's backend first),
 `[post_merge]` command there and here, never fatal; `--help` lists every step). `$FT` drops gh's agent
 hint (`gh event listen`) from the gh output it passes through. In a delegated lane
 (`LOOMATIC_LANE`), `ready` and `finish` refuse unless the lane was granted
-`forge-ready`/`forge-finish`; ask the coordinator instead of working around it.
+`forge-ready`/`forge-finish` (under a delegated grant, only while it stands);
+ask the coordinator instead of working around it. Deleting a merged branch
+needs `delete-merged`; any other deletion, `push-force`.
 
 ## GitLab
 

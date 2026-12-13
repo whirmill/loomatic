@@ -559,9 +559,16 @@ parser's coverage and its accepted gaps are in [orchestration-authority.md](orch
   and at exec time only a record bound to the caller's process tree through its multiplexer).
 - `merge`: merging a pull or merge request and pushing to the owning remote's default branch; `forge-ready` and
   `forge-finish`: `forge-task ready` and `finish`; `push-mirror`: pushing to a remote other than the owning one;
-  `push-force`: a force push or a remote branch deletion, to any remote; `kube-production`: `kubectl` or `helm`
-  against a context or cluster whose name contains `prod`. A push that would skip the lane's pre-push check needs
-  every push capability.
+  `delete-merged`: deleting a branch of the owning remote whose tip is an ancestor of its default branch and that
+  is neither the default branch nor in `[authority] protected_branches` (`git push --delete`/`-d`, `:branch`, and
+  `gh api -X DELETE .../git/refs/heads/<b>` or `glab api -X DELETE .../repository/branches/<b>` judged the same
+  way, the API's tip read from the owning remote); `push-force`: any other force push or remote branch or tag
+  deletion, to any remote (it holds `delete-merged` too); `kube-production`: `kubectl` or `helm` against a
+  context or cluster whose name contains `prod`. A deletion the guard cannot establish as merged (no default or
+  branch ref, an unreadable policy, an API path it cannot name) needs `push-force`. A push that would skip the
+  lane's pre-push check needs every push capability.
+- A record that names a [delegated grant](#delegated-grants) or an expiry holds its capabilities only while that
+  grant stands and that expiry is ahead, in the text guard, the exec-time guard and forge-task alike.
 - Backgrounding `&` is refused everywhere, coordinators included, with per-harness guidance (`mux-job`,
   `mux-service`, the harness's wait). Outside a lane that is the only rule: no capability is checked, and text
   the guard cannot read is allowed. Inside a lane, what it cannot read it refuses.
@@ -601,7 +608,10 @@ nests at most one coordinator level and never broadens authority
   never orchestrates, on whichever multiplexer or machine it runs (its
   `coordinator` is the sub's own pane, never one the caller's variables name).
   It never starts another coordinator lane (`MAX_DEPTH = 2`), never grants a
-  capability it does not hold itself (`start --allow`, `lane allow`), never
+  capability it does not hold itself (`start --allow`, `lane allow`), nor a
+  never-grantable one (`push-force`, `kube-production`), nor one beyond its
+  [delegated grant](#delegated-grants) or its lane's repository's
+  `[authority] never_delegate`, never
   drives a lane it did not start, whatever the `lane_ownership` mode, and never
   passes `--take-over` (refused, its own lanes included). `suspend`, `resume`, a
   real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
@@ -642,6 +652,8 @@ nests at most one coordinator level and never broadens authority
   closes them as their ancestor, without `--take-over`) or you take them over.
   `send`/`wait --close-on-done` on a sub that still owns lanes leaves it open
   the same way and names them; close it with `lane close <sub> --cascade`.
+- **Delegated grants.** What the owner lets a sub decide is a [grant](#delegated-grants), a record the
+  root writes right after the owner's answer, never a relayed message or a memory.
 - **Out of quota or crash.** At either level `--take-over` adopts: a root takes
   over a sub (it keeps its grant and its lanes) or a sub's lane (which becomes
   the root's own, `depth = 1`, no `parent`). A crashed sub's lanes are orphans,
@@ -658,6 +670,49 @@ nests at most one coordinator level and never broadens authority
   `resume` keeps no `parent` or `depth`; close or wait out a sub's lanes first. A sub's own workspace,
   shares (lanes and heavy slots per sub) and handover (`--adopt`) are not part of
   this first level (#116, #117).
+
+### Delegated grants
+
+A grant (#103, #116) records what the owner, asked through the root's question tool with the exact scope
+shown, lets a coordinator lane hold and answer for a while. Only the depth-0 root whose pane is the sub's
+recorded coordinator writes or revokes one (never a lane, a sub included), and only right after that answer,
+quoted verbatim:
+
+```sh
+lane grant add <sub> --repo <path|*> --cap merge --cap delete-merged [--answers scope ...] \
+  [--expires 14d|YYYY-MM-DD] --quote "<the owner's answer, verbatim>"
+lane grant list | show <id> | revoke <id>
+```
+
+- **Record.** `${XDG_STATE_HOME:-~/.local/state}/lane/grants/<id>.json` on the root's machine, never in a
+  repository: its capabilities and answer classes, the repository (`*` or a path), issue and expiry times, the
+  quote, its subject (the sub's name, generation, pane, coordinator, machine) and issuer, and `revoked_at`.
+  `grant add` sets the sub's `allow` to the grant's and stamps `grant` and `expires` on its record (its mirror
+  first, on another machine). The expiry is mandatory: 14 days by default, at most 90.
+- **Never grantable**, fixed in code: `push-force`, `kube-production` and any capability the lane engine does
+  not know; the answer classes `credentials`, `login`, `billing`, `paid-usage`, `delete-unmerged`,
+  `production-data`, `funds`, `settings-access` and `principle-change`. A repository narrows further with
+  `[authority] never_delegate` (capabilities) and `owner_only_classes` (classes) in `.agents/forge.toml`, read
+  from its owning default branch (a worktree edit changes nothing; invalid TOML delegates nothing there). A grant
+  on `*` is narrowed in each repository its sub's lanes start in; one on a path holds only in that repository
+  (its worktrees included) and never for a lane on another machine.
+- **Subset chain.** `allow ⊆ sub.allow ⊆ grant`: the sub passes on only what its record and its active grant
+  both hold (`start --allow`, `lane allow`), and the lanes it starts carry the same `grant` and `expires`; a root
+  widens the sub only within the grant, and narrowing the sub narrows what it may pass on.
+- **Enforcement.** The text guard, the exec-time guard (shims and pre-push hook) and forge-task hold a record
+  naming a grant only while the grant's record here is present, readable, not revoked and not expired, and
+  never beyond its capabilities; a record whose `expires` is past or unreadable holds nothing. Either way the
+  result is no capability, never the environment's `LOOMATIC_LANE_ALLOW`. A mirror on another machine (where
+  the grant's record is not) holds until its own `expires`, or until a revocation reaches it.
+- **Answers.** The root answers by `lane send <sub>` citing the grant ID; the sub verifies it with
+  `lane grant show <id>`, which fails closed unless the grant is active and names that sub's own start (name,
+  generation, pane) and coordinator, and the caller runs in the sub's own pane.
+- **Revocation.** `lane grant revoke <id>` marks it revoked (kept for audit) and empties `allow` on every lane
+  record carrying it, their mirrors on other machines included; an unreachable mirror is reported (exit 1) and
+  holds until its expiry. `lane close <sub>` revokes the sub's active grants.
+- **Limits.** Records are files of the same user, as with `allow`: friction and an audit trail, not a sandbox.
+  A sub on another machine cannot pass a grant on (the grant's record is not on its machine, so its lanes would
+  hold nothing); the repository narrowing of a lane started on another machine is not read at start.
 
 ## Promoting a lane to coordinator
 

@@ -775,7 +775,8 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   remote path, over SSH to the host's `lane remote`: preflight (login and cwd checked there; it
   also names the host's Python, lane runner and harness), the mirror record (`"backend": "rex"`, which
   the runner there waits for and the authority guard reads), waits and watches (followed on the host's
-  own `rex events`), read, result, put, allow and the guarded close with release evidence. A peer whose
+  own `rex events`), read, result, put, allow (with a [delegated grant](orchestration.md#delegated-grants)'s
+  `grant` and `expires` too, as on Herdr) and the guarded close with release evidence. A peer whose
   `lane remote version` lacks `rex_mirror` is refused (sync the mux component there), and one
   whose preflight `rex` record lacks `guard_checked` (a lane runner that would start the harness without the lane's
   exec-time guard) is refused before anything is created (sync the mux component there).
