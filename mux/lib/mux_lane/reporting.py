@@ -146,8 +146,8 @@ def status(args: argparse.Namespace) -> int:
             marks.append("RESULT UNACKED")
             warnings.append(f"{owed_line(name, unacked)} (or {ctx.TOOL} ack {name}): until then {ctx.TOOL} watch "
                             "and wait on it refuse to arm")
-        if mine and sub is None:
-            warnings = []  # a lane never re-arms: the marks are enough for it
+        if mine and (sub is None or name == mine):
+            warnings = []  # a lane never re-arms, nor waits on itself: the marks are enough for it
         busy = [slot for slot in (heavy[label] or {}).get("slots") or [] if slot.get("busy")]
         # Its mux-jobs, on its machine: read here, or in that machine's status-batch row.
         jobs: list | None = None

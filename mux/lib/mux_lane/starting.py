@@ -479,6 +479,11 @@ def start(args: argparse.Namespace) -> int:
         coordinator_workspace = args.workspace
     if adopted := getattr(args, "for_coordinator", None):  # `lane resume`: the resumed coordinator, not the caller
         coordinator, coordinator_workspace = adopted
+    if ctx.SUB is not None:
+        # A coordinator lane's lane: its coordinator is the sub's own pane (its grant bound the caller to it), on
+        # whichever multiplexer the lane runs, never a pane the caller's variables name on the other one.
+        coordinator = ctx.SUB.pane
+        coordinator_workspace = ctx.SUB.workspace or (None if args.machine else args.workspace)
     with pinned_herdr(session, target=target) if args.machine and not rex else contextlib.nullcontext():
         return start_on_route(args, record, cwd, login, coordinator, coordinator_workspace, heavy)
 

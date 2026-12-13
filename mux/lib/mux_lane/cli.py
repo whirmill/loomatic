@@ -303,7 +303,8 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             sub = refuse_in_lane(args.command, here=args.here,
                                  coordinator_ok=args.command not in ("suspend", "resume"))
             if sub is not None:
-                from .scope import check_scope, check_sub_start
+                from .scope import check_scope, check_sub_start, check_sub_take_over
+                check_sub_take_over(sub, getattr(args, "take_over", False))
                 if args.command == "start":
                     check_sub_start(sub, args)
                 else:
@@ -377,7 +378,11 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             from .assignment import read_lane
             return read_lane(args.lane, args.lines)
         if args.command == "remote":
-            from .remote_ops import remote_main
+            from .remote_ops import REMOTE_WRITE_OPS, remote_main
+            if args.op in REMOTE_WRITE_OPS:  # a coordinator's, over SSH: never a lane's (its own or another mirror)
+                from .api import refuse_in_lane
+                # By the lane variables alone: SSH forwards none, and a peer call asks no multiplexer for it.
+                refuse_in_lane(f"remote {args.op}", env_only=True)
             return remote_main(args)
         if args.command == "result":
             if args.lines <= 0:

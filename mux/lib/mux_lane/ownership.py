@@ -139,7 +139,10 @@ class Drive:
 
 
 def take_over(command: str, lane: str, record: dict, own: dict) -> None:
-    """Make the caller's pane (`own`) the lane's coordinator in its start record, report it and record it."""
+    """Make the caller's pane (`own`) the lane's coordinator in its start record, report it and record it. Never
+    from inside a coordinator lane (ctx.SUB; scope.check_sub_take_over refuses it first): fail closed."""
+    if ctx.SUB is not None:
+        raise LaneError(f"{lane}: --take-over is refused inside coordinator lane {ctx.SUB.name}; nothing was changed")
     old = record.get("coordinator")
     new = own["pane_id"]
     if new == old:

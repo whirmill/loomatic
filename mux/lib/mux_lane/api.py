@@ -11,19 +11,21 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
 import herdr_shared
 import mux_heavy
 import mux_shared
+from lane_auth.lanes import MUX_ROUTE_KEY, pane_root, process_ancestors
 
 from . import ctx
 from .backend import LocalPanes, chosen_name, current, current_name, pane_backend, record_backend
 from .backend_herdr import (  # noqa: F401  (Herdr's transport, re-exported for its callers)
     call_bound, herdr, herdr_argv, herdr_json, herdr_session, mirror_route, pane_run, pinned_herdr,
 )
-from .config import MAX_DEPTH, ORCHESTRATING_DEPTH
+from .config import LANE_NAME, MAX_DEPTH, ORCHESTRATING_DEPTH
 from .errors import LaneError
 from .state import lane_records, state_path
 
@@ -175,12 +177,13 @@ def caller_lane(here: LocalPanes | None = None) -> str | None:
 @dataclass(frozen=True)
 class Sub:
     """A coordinator lane (a sub-coordinator) the caller runs in, as its own record grants it: its name, its pane
-    (its lanes' `coordinator`), its capabilities (a ceiling for its lanes') and whether that record is a mirror
-    (a sub started from another machine)."""
+    (its lanes' `coordinator`), its capabilities (a ceiling for its lanes'), whether that record is a mirror
+    (a sub started from another machine) and its pane's workspace (its lanes' `coordinator_workspace`)."""
     name: str
     pane: str
     allow: tuple[str, ...]
     mirror: bool
+    workspace: str | None = None
 
 
 def grant_record(lane: str) -> tuple[dict | None, bool, str | None]:
@@ -205,13 +208,32 @@ def grant_record(lane: str) -> tuple[dict | None, bool, str | None]:
     return (mirror, True, None) if isinstance(mirror, dict) else (None, False, "its mirror record is unreadable")
 
 
-def coordinator_grant(lane: str, here: LocalPanes | None = None) -> tuple[Sub | None, str]:
-    """Whether lane `lane` (the caller's) may orchestrate: (Sub, "") only when its own record here names
-    role coordinator, orchestrate true and depth 1, its pane is the caller's own and its generation the caller's
-    LOOMATIC_LANE_GENERATION; else (None, the first condition that failed). Fail closed: records, never the
-    environment, grant it (the generation only binds the caller to that record)."""
+def bound_to_caller(record: dict, *, root_of: Callable[[dict, dict[str, str]], int | None] = pane_root,
+                    ancestors: Callable[[], set[int]] = process_ancestors) -> bool:
+    """Whether the caller runs inside the record's own pane, as the exec-time guard binds a lane (lane_auth.lanes
+    exec_lane): the multiplexer running that pane, asked only through the route the record names (its absolute
+    program and server, never the caller's PATH, LANE_REX, REX_*/HERDR_* or MUX_BACKEND), reports that pane's root
+    process as this process or one of its ancestors. A record without a route, or no answer: not bound (fail
+    closed); a process can leave its pane's tree, never join another's."""
+    if not isinstance(record.get(MUX_ROUTE_KEY), dict):
+        return False
+    root = root_of(record, dict(os.environ))
+    return root is not None and root in ancestors()
+
+
+def coordinator_grant(lane: str, here: LocalPanes | None = None, *,
+                      root_of: Callable[[dict, dict[str, str]], int | None] = pane_root,
+                      ancestors: Callable[[], set[int]] = process_ancestors) -> tuple[Sub | None, str]:
+    """Whether lane `lane` (the caller's) may orchestrate: (Sub, "") only when `lane` is a valid lane name, its own
+    record here names role coordinator, orchestrate true and depth 1, its generation is the caller's
+    LOOMATIC_LANE_GENERATION, its pane is the caller's own and the caller runs inside that pane's process tree
+    (bound_to_caller, through the record's own multiplexer route); else (None, the first condition that failed).
+    Fail closed: records and the process tree, never the environment, grant it (the variables only pick the record
+    to try). `root_of`/`ancestors`: bound_to_caller's seams."""
     if lane == UNNAMED_LANE:
         return None, "its name is gone"
+    if not isinstance(lane, str) or not LANE_NAME.fullmatch(lane):
+        return None, "LOOMATIC_LANE is not a valid lane name"
     record, mirror, error = grant_record(lane)
     if record is None:
         return None, str(error)
@@ -226,12 +248,17 @@ def coordinator_grant(lane: str, here: LocalPanes | None = None) -> tuple[Sub | 
     if not generation or record.get("generation") != generation:
         return None, "its LOOMATIC_LANE_GENERATION does not match its record"
     pane = record.get("pane_id")
+    if not isinstance(pane, str) or not pane:
+        return None, "its record names no pane"
     own = (here or LocalPanes()).own(pane_backend(pane))
-    if not isinstance(pane, str) or not pane or not own or own.get("pane_id") != pane:
+    if not own or own.get("pane_id") != pane:
         return None, "the caller's pane is not the one its record names"
+    if not bound_to_caller(record, root_of=root_of, ancestors=ancestors):
+        return None, "the caller does not run inside its record's pane (process tree, through its recorded multiplexer)"
     allow = record.get("allow")
     caps = tuple(cap for cap in allow if isinstance(cap, str)) if isinstance(allow, list) else ()
-    return Sub(lane, pane, caps, mirror), ""
+    workspace = record.get("workspace_id")
+    return Sub(lane, pane, caps, mirror, workspace if isinstance(workspace, str) and workspace else None), ""
 
 
 def refuse_in_lane(command: str, *, env_only: bool = False, here: LocalPanes | None = None,
