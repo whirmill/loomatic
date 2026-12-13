@@ -19,11 +19,14 @@ Contract pinned here (hermetic: temporary homes, fake `uv` on PATH, no network):
 - `--dry-run` changes nothing in a fresh or seeded home.
 - Hardening (PR #102 review findings): `uv` runs with `UV_*` stripped while keeping `--no-config`,
   `--install-dir`, `--no-bin` (and `UV_PYTHON_DOWNLOADS=never` still skips `uv`); fallback verifies an existing
-  `HOOK_PYTHON` target; symlinked install dirs/ancestors and escaping candidate symlinks are rejected while uv's
-  internal minor->patch link is allowed; failed post-install verification removes a newly created install dir;
-  post-install checks all candidates; unreadable install dirs warn and fall back; relative `--home` never writes
-  relative shebangs and VT/FF in home keeps the env line; unmanaged `~/.local/bin/uv` is not preferred over PATH;
-  verification rejects spoofed/noisy stdout and runs with `-I -B`.
+  `HOOK_PYTHON` target and refuses (without executing) targets reached through a symlinked install dir/ancestor
+  or an escaping candidate symlink; symlinked install dirs/ancestors and escaping candidate symlinks are rejected
+  while uv's internal minor->patch link is allowed; failed pin installs (uv non-zero, timeout, or verification
+  failure) remove only `~/.local/share/loomatic/python` and empty ancestors created by that run, preserving
+  sibling files under `~/.local/share/`, pre-existing ancestors, and anything outside `$HOME` even if an ancestor
+  is swapped for a symlink during `uv`; post-install checks all candidates; unreadable install dirs warn and fall
+  back; relative `--home` never writes relative shebangs and VT/FF in home keeps the env line; unmanaged
+  `~/.local/bin/uv` is not preferred over PATH; verification rejects spoofed/noisy stdout and runs with `-I -B`.
 """
 from __future__ import annotations
 
@@ -188,6 +191,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 WRAPPER_TEMPLATE = {wrapper_template!r}
@@ -382,16 +386,41 @@ def main() -> int:
         values = {{**g_values, **s_values}}
         flags = g_flags | s_flags
         if action == "install":
-            if os.environ.get("FAKE_UV_INSTALL_FAIL") == "1":
-                print("error: fake uv python install failed", file=sys.stderr)
-                return 1
             install_dir = resolve_install_dir(values)
             if install_dir is None:
                 install_dir = Path(os.environ["FAKE_UV_GLOBAL_DIR"])
+            touch_file = os.environ.get("FAKE_UV_TOUCH_FILE", "")
+            if touch_file:
+                touch_path = Path(touch_file)
+                touch_path.parent.mkdir(parents=True, exist_ok=True)
+                touch_path.write_text("other-app-data\\n", encoding="utf-8")
+            if os.environ.get("FAKE_UV_PARTIAL_DIR") == "1":
+                partial = install_dir / "partial-download" / "tmp.part"
+                partial.parent.mkdir(parents=True, exist_ok=True)
+                partial.write_text("partial\\n", encoding="utf-8")
+            swap_path_raw = os.environ.get("FAKE_UV_SWAP_PATH", "")
+            swap_target_raw = os.environ.get("FAKE_UV_SWAP_TARGET", "")
+            if swap_path_raw and swap_target_raw:
+                swap_path = Path(swap_path_raw)
+                if os.path.lexists(swap_path):
+                    if swap_path.is_dir() and not swap_path.is_symlink():
+                        shutil.rmtree(swap_path)
+                    else:
+                        swap_path.unlink()
+                swap_path.parent.mkdir(parents=True, exist_ok=True)
+                swap_path.symlink_to(swap_target_raw)
+            sleep_raw = os.environ.get("FAKE_UV_SLEEP_S", "")
+            if sleep_raw:
+                time.sleep(float(sleep_raw))
+            if os.environ.get("FAKE_UV_INSTALL_FAIL") == "1":
+                print("error: fake uv python install failed", file=sys.stderr)
+                return 1
             pin = (positionals[0] if positionals else os.environ.get("UV_PYTHON")
                    or os.environ.get("FAKE_UV_DEFAULT_PIN", "3.14"))
             pin = pin.removeprefix("cpython-")
             mode = os.environ.get("FAKE_UV_MODE", "real")
+            if mode == "noop":
+                return 0
             try:
                 if mode == "broken-and-good":
                     broken_target = install_dir / f"cpython-{{pin}}-aaa-broken" / "bin" / f"python{{pin}}"
@@ -1526,6 +1555,364 @@ class PinHardeningTests(BootstrapPinBase):
                 {"I", "B"} <= flags,
                 f"Expected verification to pass `-I` and `-B` before `-c`, got flags {sorted(flags)!r} in {invocations[0]!r}",
             )
+
+    def test_failed_pin_install_cleanup_preserves_sibling_files_and_preexisting_ancestors(self) -> None:
+        # Case A: fake uv fails (non-zero exit) on a fresh home while another process writes ~/.local/share/other-app/data.db.
+        with self.subTest("uv-nonzero-preserves-sibling-in-local-share"):
+            home_a = self.base / "home-cleanup-fail"
+            home_a.mkdir()
+            other_a = home_a / ".local/share/other-app/data.db"
+            self.clear_uv_log()
+            res_a = self.run_bootstrap_install(
+                home=home_a,
+                components="mux",
+                uv_install_fail=True,
+                extra_env={
+                    "FAKE_UV_PARTIAL_DIR": "1",
+                    "FAKE_UV_TOUCH_FILE": str(other_a),
+                },
+            )
+            self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
+            self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke fake uv")
+            self.assert_warning_logged(res_a, "failed uv install on fresh home with sibling file")
+            self.assertFalse(
+                os.path.lexists(home_a / LOOMATIC_PYTHON_DIR),
+                "Failed uv install must remove newly created ~/.local/share/loomatic/python",
+            )
+            self.assertFalse(
+                os.path.lexists(home_a / ".local/share/loomatic"),
+                "Failed uv install must remove empty ~/.local/share/loomatic created by this run",
+            )
+            self.assertTrue(
+                other_a.is_file(),
+                f"Cleanup deleted unrelated sibling file {other_a} written under ~/.local/share/",
+            )
+            self.assertEqual(other_a.read_text(encoding="utf-8"), "other-app-data\n")
+            fallback_a = self.assert_hook_python_not_dangling(home_a)
+            self.assertTrue(os.path.samefile(fallback_a, sys.executable))
+
+        # Case B: fake uv exits 0 with a broken interpreter (verification fails) on a fresh home with a sibling file.
+        with self.subTest("verification-failure-preserves-sibling-in-local-share"):
+            home_b = self.base / "home-cleanup-verify-fail"
+            home_b.mkdir()
+            other_b = home_b / ".local/share/other-app/data.db"
+            self.clear_uv_log()
+            res_b = self.run_bootstrap_install(
+                home=home_b,
+                components="mux",
+                uv_mode="broken",
+                extra_env={"FAKE_UV_TOUCH_FILE": str(other_b)},
+            )
+            self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
+            self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke fake uv")
+            self.assert_warning_logged(res_b, "verification failure on fresh home with sibling file")
+            self.assertFalse(
+                os.path.lexists(home_b / LOOMATIC_PYTHON_DIR),
+                "Verification failure must remove newly created ~/.local/share/loomatic/python",
+            )
+            self.assertFalse(
+                os.path.lexists(home_b / ".local/share/loomatic"),
+                "Verification failure must remove empty ~/.local/share/loomatic created by this run",
+            )
+            self.assertTrue(
+                other_b.is_file(),
+                f"Cleanup deleted unrelated sibling file {other_b} written under ~/.local/share/",
+            )
+            self.assertEqual(other_b.read_text(encoding="utf-8"), "other-app-data\n")
+            fallback_b = self.assert_hook_python_not_dangling(home_b)
+            self.assertTrue(os.path.samefile(fallback_b, sys.executable))
+
+        # Case C: fake uv times out on a fresh home while another process writes ~/.local/share/other-app/data.db.
+        with self.subTest("uv-timeout-preserves-sibling-in-local-share"):
+            home_c = self.base / "home-cleanup-timeout"
+            home_c.mkdir()
+            other_c = home_c / ".local/share/other-app/data.db"
+            self.clear_uv_log()
+            env_c = self.install_env(
+                home=home_c,
+                with_uv=True,
+                extra={
+                    "FAKE_UV_PARTIAL_DIR": "1",
+                    "FAKE_UV_TOUCH_FILE": str(other_c),
+                    "FAKE_UV_SLEEP_S": "10",
+                },
+            )
+            driver = (
+                "import sys; "
+                f"sys.path.insert(0, {str(REPO / 'scripts')!r}); "
+                "import bootstrap_app.python_pin as pp; "
+                "pp.UV_INSTALL_TIMEOUT_S = 1.5; "
+                "import bootstrap; "
+                f"sys.exit(bootstrap.main(['install', '--yes', '--skip-dependency-install', "
+                f"'--home', {str(home_c)!r}, '--components', 'mux']))"
+            )
+            res_c = subprocess.run(
+                [sys.executable, "-c", driver],
+                capture_output=True, text=True, env=env_c, timeout=60, cwd=REPO,
+            )
+            self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
+            self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke fake uv before timeout")
+            self.assert_warning_logged(res_c, "uv timeout on fresh home with sibling file")
+            self.assertFalse(
+                os.path.lexists(home_c / LOOMATIC_PYTHON_DIR),
+                "Timed-out uv install must remove newly created ~/.local/share/loomatic/python",
+            )
+            self.assertFalse(
+                os.path.lexists(home_c / ".local/share/loomatic"),
+                "Timed-out uv install must remove empty ~/.local/share/loomatic created by this run",
+            )
+            self.assertTrue(
+                other_c.is_file(),
+                f"Cleanup on timeout deleted unrelated sibling file {other_c} written under ~/.local/share/",
+            )
+            self.assertEqual(other_c.read_text(encoding="utf-8"), "other-app-data\n")
+            fallback_c = self.assert_hook_python_not_dangling(home_c)
+            self.assertTrue(os.path.samefile(fallback_c, sys.executable))
+
+        # Case D: pre-existing empty ancestors (~/.local/share or ~/.local/share/loomatic) are not removed.
+        with self.subTest("preexisting-empty-local-share-preserved"):
+            home_d = self.base / "home-cleanup-preexisting-share"
+            (home_d / ".local/share").mkdir(parents=True)
+            self.clear_uv_log()
+            res_d = self.run_bootstrap_install(
+                home=home_d,
+                components="mux",
+                uv_install_fail=True,
+                extra_env={"FAKE_UV_PARTIAL_DIR": "1"},
+            )
+            self.assertEqual(res_d.returncode, 0, res_d.stderr + res_d.stdout[-2000:])
+            self.assertFalse(os.path.lexists(home_d / LOOMATIC_PYTHON_DIR))
+            self.assertFalse(os.path.lexists(home_d / ".local/share/loomatic"))
+            self.assertTrue(
+                (home_d / ".local/share").is_dir() and not (home_d / ".local/share").is_symlink(),
+                "Pre-existing empty ~/.local/share must not be removed by failed pin cleanup",
+            )
+
+        with self.subTest("preexisting-empty-loomatic-dir-preserved"):
+            home_e = self.base / "home-cleanup-preexisting-loomatic"
+            (home_e / ".local/share/loomatic").mkdir(parents=True)
+            self.clear_uv_log()
+            res_e = self.run_bootstrap_install(
+                home=home_e,
+                components="mux",
+                uv_install_fail=True,
+                extra_env={"FAKE_UV_PARTIAL_DIR": "1"},
+            )
+            self.assertEqual(res_e.returncode, 0, res_e.stderr + res_e.stdout[-2000:])
+            self.assertFalse(os.path.lexists(home_e / LOOMATIC_PYTHON_DIR))
+            self.assertTrue(
+                (home_e / ".local/share/loomatic").is_dir()
+                and not (home_e / ".local/share/loomatic").is_symlink(),
+                "Pre-existing empty ~/.local/share/loomatic must not be removed by failed pin cleanup",
+            )
+
+    def test_failed_pin_install_cleanup_never_deletes_outside_home_through_swapped_ancestor_symlink(self) -> None:
+        # Case A: ~/.local/share/loomatic exists before uv, is swapped for a symlink to an outside directory
+        # during fake uv, and fake uv exits non-zero. Cleanup must remove nothing outside $HOME.
+        with self.subTest("swapped-ancestor-on-uv-failure"):
+            home_a = self.base / "home-swap-fail"
+            (home_a / ".local/share/loomatic").mkdir(parents=True)
+            outside_a = self.base / "outside-swap-fail"
+            precious_a = outside_a / "python" / "precious.txt"
+            precious_a.parent.mkdir(parents=True)
+            precious_a.write_text("do-not-delete\n", encoding="utf-8")
+            keep_a = outside_a / "keep.txt"
+            keep_a.write_text("keep\n", encoding="utf-8")
+            self.clear_uv_log()
+
+            res_a = self.run_bootstrap_install(
+                home=home_a,
+                components="mux",
+                uv_install_fail=True,
+                extra_env={
+                    "FAKE_UV_SWAP_PATH": str(home_a / ".local/share/loomatic"),
+                    "FAKE_UV_SWAP_TARGET": str(outside_a),
+                },
+            )
+            self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
+            self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke fake uv")
+            self.assert_warning_logged(res_a, "failed uv install after ancestor symlink swap")
+            self.assertTrue(
+                precious_a.is_file(),
+                f"Cleanup followed swapped ancestor symlink and deleted {precious_a} outside $HOME",
+            )
+            self.assertEqual(precious_a.read_text(encoding="utf-8"), "do-not-delete\n")
+            self.assertTrue(keep_a.is_file(), f"Cleanup deleted {keep_a} outside $HOME")
+            fallback_a = self.assert_hook_python_not_dangling(home_a)
+            self.assertTrue(os.path.samefile(fallback_a, sys.executable))
+
+        # Case B: ~/.local/share/loomatic is swapped for a symlink to an outside directory containing a working
+        # interpreter and fake uv exits 0. Post-install must reject it without executing or deleting outside $HOME.
+        with self.subTest("swapped-ancestor-on-uv-zero-exit"):
+            home_b = self.base / "home-swap-zero"
+            (home_b / ".local/share/loomatic").mkdir(parents=True)
+            outside_b = self.base / "outside-swap-zero"
+            precious_b = outside_b / "python" / "precious.txt"
+            precious_b.parent.mkdir(parents=True)
+            precious_b.write_text("do-not-delete\n", encoding="utf-8")
+            exec_marker = self.base / "swapped-outside-executed.marker"
+            self._write_fake_python(
+                outside_b / "python" / f"cpython-{self.pin}-test" / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(exec_marker)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            self.clear_uv_log()
+
+            res_b = self.run_bootstrap_install(
+                home=home_b,
+                components="mux",
+                uv_mode="noop",
+                extra_env={
+                    "FAKE_UV_SWAP_PATH": str(home_b / ".local/share/loomatic"),
+                    "FAKE_UV_SWAP_TARGET": str(outside_b),
+                },
+            )
+            self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
+            self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke fake uv")
+            self.assert_warning_logged(res_b, "uv exit 0 after ancestor symlink swap")
+            self.assertFalse(exec_marker.exists(), "Swapped outside interpreter must never be executed")
+            self.assertTrue(
+                precious_b.is_file(),
+                f"Cleanup followed swapped ancestor symlink and deleted {precious_b} outside $HOME",
+            )
+            self.assertEqual(precious_b.read_text(encoding="utf-8"), "do-not-delete\n")
+            fallback_b = self.assert_hook_python_not_dangling(home_b)
+            self.assertTrue(os.path.samefile(fallback_b, sys.executable))
+
+    def test_fallback_refuses_and_does_not_execute_hook_python_through_unsafe_pin_path(self) -> None:
+        # Case A: HOOK_PYTHON points through a symlinked ~/.local/share/loomatic/python.
+        with self.subTest("symlinked-install-dir"):
+            home_a = self.base / "home-fallback-symlink-dir"
+            home_a.mkdir()
+            outside_a = self.base / "outside-fallback-dir"
+            marker_a = self.base / "fallback-symlink-dir.marker"
+            self._write_fake_python(
+                outside_a / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(marker_a)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            py_dir_a = home_a / LOOMATIC_PYTHON_DIR
+            py_dir_a.parent.mkdir(parents=True, exist_ok=True)
+            py_dir_a.symlink_to(outside_a)
+            hook_a = home_a / HOOK_PYTHON
+            hook_a.parent.mkdir(parents=True, exist_ok=True)
+            hook_a.symlink_to(py_dir_a / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}")
+            self.clear_uv_log()
+
+            res_a = self.run_bootstrap_install(home=home_a, components="mux", with_uv=True)
+            self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
+            self.assert_warning_logged(res_a, "HOOK_PYTHON through symlinked install dir")
+            self.assertFalse(
+                marker_a.exists(),
+                "Fallback must not execute HOOK_PYTHON when reached through a symlinked install dir",
+            )
+            fixed_a = self.assert_hook_python_not_dangling(home_a)
+            self.assertFalse(
+                Path(os.readlink(fixed_a)).is_relative_to(py_dir_a),
+                f"Fallback kept HOOK_PYTHON pointing through symlinked install dir: {os.readlink(fixed_a)}",
+            )
+            self.assertTrue(os.path.samefile(fixed_a, sys.executable))
+
+        # Case B: HOOK_PYTHON points through a symlinked ancestor (~/.local/share/loomatic).
+        with self.subTest("symlinked-ancestor"):
+            home_b = self.base / "home-fallback-symlink-ancestor"
+            home_b.mkdir()
+            outside_b = self.base / "outside-fallback-ancestor"
+            marker_b = self.base / "fallback-symlink-ancestor.marker"
+            self._write_fake_python(
+                outside_b / "python" / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(marker_b)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            (home_b / ".local/share").mkdir(parents=True, exist_ok=True)
+            (home_b / ".local/share/loomatic").symlink_to(outside_b)
+            py_dir_b = home_b / LOOMATIC_PYTHON_DIR
+            hook_b = home_b / HOOK_PYTHON
+            hook_b.parent.mkdir(parents=True, exist_ok=True)
+            hook_b.symlink_to(py_dir_b / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}")
+            self.clear_uv_log()
+
+            res_b = self.run_bootstrap_install(home=home_b, components="mux", with_uv=True)
+            self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "uv must not run when ancestor is a symlink")
+            self.assert_warning_logged(res_b, "HOOK_PYTHON through symlinked ancestor")
+            self.assertFalse(
+                marker_b.exists(),
+                "Fallback must not execute HOOK_PYTHON when reached through a symlinked ancestor",
+            )
+            fixed_b = self.assert_hook_python_not_dangling(home_b)
+            self.assertFalse(
+                Path(os.readlink(fixed_b)).is_relative_to(py_dir_b),
+                f"Fallback kept HOOK_PYTHON pointing through symlinked ancestor: {os.readlink(fixed_b)}",
+            )
+            self.assertTrue(os.path.samefile(fixed_b, sys.executable))
+
+        # Case C: HOOK_PYTHON points through an escaping candidate directory symlink inside install_dir.
+        with self.subTest("escaping-candidate-dir-symlink"):
+            home_c = self.base / "home-fallback-escape-cand"
+            py_dir_c = home_c / LOOMATIC_PYTHON_DIR
+            py_dir_c.mkdir(parents=True)
+            outside_c = self.base / "outside-fallback-escape-cand"
+            marker_c = self.base / "fallback-escape-cand.marker"
+            self._write_fake_python(
+                outside_c / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(marker_c)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            esc_entry = py_dir_c / f"cpython-{self.pin}-escape"
+            esc_entry.symlink_to(outside_c)
+            hook_c = home_c / HOOK_PYTHON
+            hook_c.parent.mkdir(parents=True, exist_ok=True)
+            hook_c.symlink_to(esc_entry / "bin" / f"python{self.pin}")
+            self.clear_uv_log()
+
+            res_c = self.run_bootstrap_install(home=home_c, components="mux", uv_install_fail=True)
+            self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
+            self.assert_warning_logged(res_c, "HOOK_PYTHON through escaping candidate dir symlink")
+            self.assertFalse(
+                marker_c.exists(),
+                "Fallback must not execute HOOK_PYTHON pointing through an escaping candidate symlink",
+            )
+            fixed_c = self.assert_hook_python_not_dangling(home_c)
+            self.assertFalse(
+                Path(os.readlink(fixed_c)).is_relative_to(py_dir_c),
+                f"Fallback kept HOOK_PYTHON pointing through escaping candidate symlink: {os.readlink(fixed_c)}",
+            )
+            self.assertTrue(os.path.samefile(fixed_c, sys.executable))
+
+        # Case D: HOOK_PYTHON points to an escaping binary symlink inside a real candidate directory (downloads=never).
+        with self.subTest("escaping-candidate-binary-symlink"):
+            home_d = self.base / "home-fallback-escape-bin"
+            py_dir_d = home_d / LOOMATIC_PYTHON_DIR
+            real_bin_dir = py_dir_d / f"cpython-{self.pin}-real" / "bin"
+            real_bin_dir.mkdir(parents=True)
+            outside_d = self.base / "outside-fallback-escape-bin"
+            marker_d = self.base / "fallback-escape-bin.marker"
+            outside_py = self._write_fake_python(
+                outside_d / f"python{self.pin}",
+                preamble=f"    open({str(marker_d)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            esc_bin = real_bin_dir / f"python{self.pin}"
+            esc_bin.symlink_to(outside_py)
+            hook_d = home_d / HOOK_PYTHON
+            hook_d.parent.mkdir(parents=True, exist_ok=True)
+            hook_d.symlink_to(esc_bin)
+            self.clear_uv_log()
+
+            res_d = self.run_bootstrap_install(
+                home=home_d,
+                components="mux",
+                extra_env={"UV_PYTHON_DOWNLOADS": "never"},
+            )
+            self.assertEqual(res_d.returncode, 0, res_d.stderr + res_d.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "UV_PYTHON_DOWNLOADS=never must not invoke uv")
+            self.assertFalse(
+                marker_d.exists(),
+                "Fallback must not execute HOOK_PYTHON when candidate binary symlinks outside install_dir",
+            )
+            fixed_d = self.assert_hook_python_not_dangling(home_d)
+            self.assertFalse(
+                Path(os.readlink(fixed_d)).is_relative_to(py_dir_d),
+                f"Fallback kept HOOK_PYTHON pointing through escaping binary symlink: {os.readlink(fixed_d)}",
+            )
+            self.assertTrue(os.path.samefile(fixed_d, sys.executable))
 
 
 if __name__ == "__main__":
