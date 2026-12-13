@@ -91,7 +91,8 @@ ENV_PYTHON_SHEBANG = b"#!/usr/bin/env python3\n"
 # Linux before 5.1 reads only the first 128 bytes of a script for its #! line (BINPRM_BUF_SIZE).
 MAX_SHEBANG = 127
 # The first line launcher_shebang gives in any home (a regular expression, anchored at the start of the file): what
-# checks that do not know the installing home's spelling (the machine report's probe, retired fingerprints) undo.
+# checks that do not know the installing home's spelling (retired fingerprints) undo. The machine report's probe knows
+# the probed home and undoes only its own link path, as spelled and as resolved (check_machines.PROBE).
 INSTALLED_LAUNCHER_LINE = r"\A#!(?:/\S*)?/" + re.escape(HOOK_PYTHON) + r"\n"
 
 

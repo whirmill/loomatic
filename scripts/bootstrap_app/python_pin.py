@@ -214,16 +214,29 @@ class PythonPinMixin:
     def pin_path_refused(self, target: Path) -> bool:
         """Whether target, spelled under ~/PINNED_PYTHON_DIR, may not be kept or run: a segment from the home down to
         the directory is a link or not a directory, or target does not resolve inside it (an escaping candidate
-        link, a missing target, a link loop). A target spelled elsewhere is not refused here."""
-        install_dir = self.home / PINNED_PYTHON_DIR
-        if not target.is_relative_to(install_dir):
-            return False
-        if unsafe_segment(install_dir, self.home) is not None:
-            return True
+        link, a missing target, a link loop). The target is normalized first (os.path.normpath: a `..` segment) and
+        checked under the home as spelled and as resolved (another spelling of a linked home). A target spelled
+        elsewhere is not refused here."""
+        normalized = Path(os.path.normpath(target))
+        homes = [self.home]
         try:
-            return not target.resolve(strict=True).is_relative_to(install_dir.resolve(strict=True))
+            resolved_home = self.home.resolve()
         except (OSError, RuntimeError):
             return True
+        if resolved_home != self.home:
+            homes.append(resolved_home)
+        for home in homes:
+            install_dir = home / PINNED_PYTHON_DIR
+            if not normalized.is_relative_to(install_dir):
+                continue
+            try:
+                if unsafe_segment(install_dir, home) is not None:
+                    return True
+                # The spelling as given, as the kernel follows it: normpath may have dropped a linked segment.
+                return not target.resolve(strict=True).is_relative_to(install_dir.resolve(strict=True))
+            except (OSError, RuntimeError):
+                return True
+        return False
 
     def hooks_python_target(self) -> str:
         """The interpreter this install records at ~/HOOK_PYTHON: the pinned CPython, installed with uv when it is
