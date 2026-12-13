@@ -115,8 +115,9 @@ the PR record: forge-pr-workflow.
   --no-wait` only submits.
 - Several lanes: `send --no-wait` to each, then one `lane watch <a> <b> ...`
   (one background command; Pi has no watch: one `lane_wait` per lane), no
-  wait per lane or watcher of your own. A re-arm replaces your own watch; on a
-  partial overlap, run the printed union command.
+  wait per lane or own watcher; it batches summaries 30 s
+  (`--coalesce-s N`, 0 off). A re-arm replaces your watch; on a partial
+  overlap, run the union it prints.
 - Never end a turn with a working lane and no armed wait; never wake yourself
   with a prompt (`herdr agent prompt`, `rex send`) on your own pane; never a second watch or polling
   loop on the same thing (a CI watch may run beside a lane wait).

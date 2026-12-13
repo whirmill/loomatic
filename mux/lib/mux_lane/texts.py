@@ -258,8 +258,8 @@ notice (`help until-file`). failed, settled, quiet and the notice come once per
 send (until the lane is seen working again). Exit 4 when only checkpoints or job
 notices, like a wait.
 
-Batching: --coalesce-s N (default LANE_WATCH_COALESCE_S, else 1; a finite
-number >= 0, kept in the re-arm) holds summary checkpoints (`checkpoint
+Batching: --coalesce-s N (default LANE_WATCH_COALESCE_S, else 30 s over two or
+more lanes and 1 s over one; a finite number >= 0, kept in the re-arm) holds summary checkpoints (`checkpoint
 --kind summary`, the default) up to N s from the first wake that found them
 and reports them together, every lane still followed meanwhile; a question or
 alert checkpoint, a result, a blocked, failed, gone, settled or quiet lane and
