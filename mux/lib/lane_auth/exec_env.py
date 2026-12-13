@@ -29,10 +29,13 @@ SHIM_MARKER = "lane-shim.sh"  # what lane-shim.sh skips a PATH directory for: it
 def real_program(name: str, environ: dict[str, str]) -> str | None:
     """The real NAME the guard runs itself (its own git calls), never a lane shim: the first executable file NAME on
     environ's PATH (os.defpath when unset) outside the lane's shims, as lane-shim.sh resolves it (a directory holding
-    lane-shim.sh is skipped), and outside LOOMATIC_LANE_SHIMS and shims_dir(); a link resolving into a shims directory
-    is skipped too. Empty and relative PATH entries are skipped (the guard's own git never runs from wherever the
-    command runs). None when there is none: the caller refuses (fail closed)."""
-    shims = {os.path.realpath(path) for path in (str(shims_dir()), environ.get("LOOMATIC_LANE_SHIMS") or "") if path}
+    lane-shim.sh is skipped), and outside shims_dir(); a link resolving into a shims directory is skipped too. Empty
+    and relative PATH entries are skipped (the guard's own git never runs from wherever the command runs). Which
+    directories are shims is never read from the environment (LOOMATIC_LANE_SHIMS or any other variable a lane sets):
+    only shims_dir(), derived from the guard's own file, and the SHIM_MARKER every shim directory holds count, so a
+    lane cannot make the guard skip the real NAME (git's exec path, the system's bin) for a forged one later on PATH.
+    None when there is none: the caller refuses (fail closed)."""
+    shims = {os.path.realpath(shims_dir())}
 
     def shim_directory(directory: str) -> bool:
         return os.path.realpath(directory) in shims or os.path.isfile(os.path.join(directory, SHIM_MARKER))
