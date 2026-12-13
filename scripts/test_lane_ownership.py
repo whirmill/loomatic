@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_lane_core import TOOL, LifecycleTestCase, no_auto_prune  # noqa: E402
+from test_lane_core import TOOL, LifecycleTestCase, lane_events, no_auto_prune  # noqa: E402
 from test_lane_machines import (  # noqa: E402
     FAKE_CLAUDE, FAKE_HERDR, FAKE_SSH as MACHINE_FAKE_SSH, FAKE_ZSH as MACHINE_FAKE_ZSH,
 )
@@ -64,6 +64,30 @@ class _OwnershipAssertionsMixin:
         self.assertEqual(len(lines), 1, f"{context}: refusal must be one line:\n{combined}")
         self.assertIn(owner, lines[0], f"{context}: refusal must name owning coordinator {owner}:\n{combined}")
         self.assertIn("--take-over", lines[0], f"{context}: refusal must name --take-over:\n{combined}")
+
+    def assert_refused_mirror_ownership(self, result: subprocess.CompletedProcess[str], owner: str,
+                                        context: str = "") -> None:
+        combined = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, f"{context}: expected non-zero refusal, got 0:\n{combined}")
+        lines = non_empty_lines(result)
+        self.assertEqual(len(lines), 1, f"{context}: mirror refusal must be one line:\n{combined}")
+        self.assertIn(owner, lines[0], f"{context}: mirror refusal must name remote coordinator {owner}:\n{combined}")
+        self.assertRegex(lines[0], r"MUX_GUARD_LANE_OWNERSHIP=off|--take-over",
+                         f"{context}: mirror refusal must name an explicit way through:\n{combined}")
+
+    def assert_no_ownership_side_effect(self, result: subprocess.CompletedProcess[str], expected_owner: str,
+                                        record: dict, before: list[dict], after: list[dict],
+                                        context: str = "") -> None:
+        combined = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, f"{context}: expected invalid command to fail, got 0:\n{combined}")
+        self.assertEqual(record.get("coordinator"), expected_owner,
+                         f"{context}: failed command must not change coordinator from {expected_owner}: {record!r}")
+        self.assertEqual(guard_events(before, after), [],
+                         f"{context}: failed command must not record guard/take-over events: {after[len(before):]!r}")
+        self.assertNotIn("took over", combined.lower(), f"{context}: failed command must not report take-over:\n{combined}")
+        self.assertNotIn("lane_ownership", combined, f"{context}: failed command must not emit guard warning:\n{combined}")
+        self.assertNotIn("MUX_GUARD_LANE_OWNERSHIP", combined,
+                         f"{context}: failed command must not emit guard warning:\n{combined}")
 
     def assert_warned_and_recorded(self, result: subprocess.CompletedProcess[str], owner: str,
                                    before: list[dict], after: list[dict], context: str = "") -> None:
@@ -357,6 +381,147 @@ class HerdrLaneOwnershipTests(_OwnershipAssertionsMixin, LifecycleTestCase):
             self.assertNotIn("enforce", (res.stdout + res.stderr).lower(), label)
         self.assertEqual(guard_events(before, self.history("lane-orp")), [])
 
+    def test_invalid_invocations_do_not_mutate_ownership_or_record_guard_events(self) -> None:
+        self.start_as_other("lane-inv")
+        bad_task = self.base / "bad-task.md"
+        bad_task.write_text("Notes without required sections.\n")
+        missing_file = self.base / "no-such-file.txt"
+
+        cases: list[tuple[str, tuple[str, ...], dict[str, str]]] = [
+            ("send missing prompt", ("send", "lane-inv"), {}),
+            ("send missing wait mode", ("send", "lane-inv", "hello"),
+             {"CLAUDE_CODE_SESSION_ID": "", "CODEX_THREAD_ID": "", "HERDR_PANE_ID": "w1:p1"}),
+            ("allow invalid capability", ("allow", "lane-inv", "+bogus"), {}),
+            ("put unreadable file", ("put", "lane-inv", str(missing_file)), {}),
+            ("brief missing task sections", ("brief", "lane-inv", "--task", str(bad_task), "--read-only"), {}),
+            ("brief relative result path",
+             ("brief", "lane-inv", "--task", str(self.task), "--read-only", "--result", "relative.md"), {}),
+        ]
+        # Default warn mode: invalid invocations record no guard event and print no ownership warning.
+        for label, argv, extra in cases:
+            before = self.history("lane-inv")
+            res = self.run_tool(*argv, **extra)
+            self.assert_no_ownership_side_effect(
+                res, OTHER_HERDR_PANE, self.record("lane-inv"), before, self.history("lane-inv"),
+                f"herdr warn {label}",
+            )
+        # With --take-over (enforce and warn): invalid invocations never transfer ownership or log take-over.
+        for mode in ("warn", "enforce"):
+            for label, argv, extra in cases:
+                before = self.history("lane-inv")
+                res = self.run_tool(*argv, "--take-over", MUX_GUARD_LANE_OWNERSHIP=mode, **extra)
+                self.assert_no_ownership_side_effect(
+                    res, OTHER_HERDR_PANE, self.record("lane-inv"), before, self.history("lane-inv"),
+                    f"herdr {mode} --take-over {label}",
+                )
+
+    def test_pane_id_resolved_only_by_send_not_allow_brief_or_put(self) -> None:
+        record = self.start_as_other("lane-pid")
+        pane_id = record["pane_id"]
+
+        for label, argv in (
+            ("allow by pane id", ("allow", pane_id, "+merge")),
+            ("brief by pane id", ("brief", pane_id, "--task", str(self.task), "--read-only")),
+            ("put by pane id", ("put", pane_id, str(self.payload), "--name", "by-id.txt")),
+        ):
+            for extra_args, tag in (((), "warn"), (("--take-over",), "take-over")):
+                before = self.history("lane-pid")
+                res = self.run_tool(*argv, *extra_args)
+                self.assert_no_ownership_side_effect(
+                    res, OTHER_HERDR_PANE, self.record("lane-pid"), before, self.history("lane-pid"),
+                    f"herdr {tag} {label}",
+                )
+
+        # send still resolves a pane ID to its lane in warn mode (as well as enforce).
+        before = self.history("lane-pid")
+        warned = self.run_tool("send", pane_id, "hello-by-id", "--no-wait")
+        self.assert_warned_and_recorded(warned, OTHER_HERDR_PANE, before, self.history("lane-pid"),
+                                        "herdr warn send by pane id")
+
+    def test_send_brief_take_over_validates_brief_first_and_names_new_coordinator(self) -> None:
+        self.start_as_other("lane-sb")
+        # Before any brief exists, send --brief fails validation with no ownership mutation or guard event.
+        for extra_args, tag in (((), "warn"), (("--take-over",), "take-over")):
+            before = self.history("lane-sb")
+            res = self.run_tool("send", "lane-sb", "--brief", "--no-wait", *extra_args)
+            self.assert_no_ownership_side_effect(
+                res, OTHER_HERDR_PANE, self.record("lane-sb"), before, self.history("lane-sb"),
+                f"herdr send --brief without brief ({tag})",
+            )
+
+        # Once a brief exists, send --brief --take-over transfers ownership and names the new coordinator in kickoff.
+        owner_env = {"CLAUDE_CODE_SESSION_ID": OTHER_HERDR_SESSION, "HERDR_PANE_ID": OTHER_HERDR_PANE}
+        briefed = self.run_tool("brief", "lane-sb", "--task", str(self.task), "--read-only", **owner_env)
+        self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
+        self.calls.unlink(missing_ok=True)
+
+        before = self.history("lane-sb")
+        sent = self.run_tool("send", "lane-sb", "--brief", "--no-wait", "--take-over",
+                             MUX_GUARD_LANE_OWNERSHIP="enforce")
+        self.assert_took_over(sent, OTHER_HERDR_PANE, "w1:p1", self.record("lane-sb"),
+                              before, self.history("lane-sb"), "herdr send --brief --take-over")
+        prompts = self.calls_of("agent prompt")
+        self.assertEqual(len(prompts), 1, prompts)
+        self.assertIn("coordinator pane w1:p1", prompts[0],
+                      f"kickoff prompt after --take-over must name new coordinator w1:p1:\n{prompts[0]}")
+        self.assertNotIn(OTHER_HERDR_PANE, prompts[0],
+                         f"kickoff prompt after --take-over must not name old coordinator:\n{prompts[0]}")
+
+    def test_take_over_clears_stale_coordinator_workspace_when_caller_has_none(self) -> None:
+        state = json.loads(self.state.read_text())
+        state["panes"].append({
+            "pane_id": "w1:p8", "tab_id": "w1:t8", "workspace_id": None,
+            "label": "no-ws", "agent_session": {"value": "no-ws-session"},
+        })
+        self.state.write_text(json.dumps(state))
+        rec = self.start_as_other("lane-ws")
+        self.assertEqual(rec.get("coordinator_workspace"), "w1")
+
+        before = self.history("lane-ws")
+        taken = self.run_tool("put", "lane-ws", str(self.payload), "--name", "taken.txt", "--take-over",
+                              CLAUDE_CODE_SESSION_ID="no-ws-session", HERDR_PANE_ID="w1:p8",
+                              MUX_GUARD_LANE_OWNERSHIP="enforce")
+        updated = self.record("lane-ws")
+        self.assert_took_over(taken, OTHER_HERDR_PANE, "w1:p8", updated, before, self.history("lane-ws"),
+                              "take-over by caller without workspace_id")
+        self.assertFalse(updated.get("coordinator_workspace"),
+                         f"stale coordinator_workspace must be cleared when new coordinator has none: {updated!r}")
+
+    def test_warn_guard_event_records_resolved_caller_not_stale_herdr_pane_id(self) -> None:
+        self.start_as_other("lane-by")
+        before = self.history("lane-by")
+        # Caller is w1:p1 (via CLAUDE_CODE_SESSION_ID="own-session"), inheriting stale HERDR_PANE_ID=w1:p9 (owner).
+        warned = self.run_tool("put", "lane-by", str(self.payload), "--name", "stale-env.txt",
+                               HERDR_PANE_ID=OTHER_HERDR_PANE)
+        after = self.history("lane-by")
+        self.assert_warned_and_recorded(warned, OTHER_HERDR_PANE, before, after,
+                                        "herdr warn with inherited stale HERDR_PANE_ID")
+        added = guard_events(before, after)
+        self.assertEqual(added[-1].get("by"), "w1:p1",
+                         f"guard event must record resolved caller w1:p1, not stale HERDR_PANE_ID: {added!r}")
+
+    def test_moved_pane_id_still_judged_on_send(self) -> None:
+        record = self.start_as_other("lane-mv")
+        old_pane = record["pane_id"]
+        moved_pane = "w2:p5"
+        state = json.loads(self.state.read_text())
+        for pane in state["panes"]:
+            if pane["pane_id"] == old_pane:
+                pane["pane_id"] = moved_pane
+        self.state.write_text(json.dumps(state))
+        self.calls.unlink(missing_ok=True)
+
+        self.assert_refused_ownership(
+            self.run_tool("send", moved_pane, "blocked-moved", "--no-wait", MUX_GUARD_LANE_OWNERSHIP="enforce"),
+            OTHER_HERDR_PANE, "herdr enforce send to moved pane id",
+        )
+        self.assertEqual(self.calls_of("agent prompt"), [])
+
+        before = self.history("lane-mv")
+        warned = self.run_tool("send", moved_pane, "warn-moved", "--no-wait")
+        self.assert_warned_and_recorded(warned, OTHER_HERDR_PANE, before, self.history("lane-mv"),
+                                        "herdr warn send to moved pane id")
+
 
 class RexLaneOwnershipTests(_OwnershipAssertionsMixin, LaneRexTestCase):
     """Ownership guard on local Rex lanes and cross-backend (Rex <-> Herdr)."""
@@ -543,6 +708,51 @@ class RexLaneOwnershipTests(_OwnershipAssertionsMixin, LaneRexTestCase):
         self.assert_took_over(taken_h, CALLER, HERDR_COORDINATOR, self.record("rex-l"),
                               before, self.history("rex-l"), "herdr --take-over of rex lane")
 
+    def test_rex_invalid_invocations_and_block_id_on_allow_brief_put_make_no_change(self) -> None:
+        record = self.start("lane-inv")
+        block_id = record["pane_id"]
+        bad_task = self.tmp / "bad-rex-task.md"
+        bad_task.write_text("No required headings here.\n")
+        missing_file = self.tmp / "no-such-rex-file.txt"
+
+        cases = (
+            ("send missing prompt", ("send", "lane-inv")),
+            ("allow invalid capability", ("allow", "lane-inv", "+bogus")),
+            ("put unreadable file", ("put", "lane-inv", str(missing_file))),
+            ("brief missing task sections", ("brief", "lane-inv", "--task", str(bad_task), "--read-only")),
+            ("allow by block id", ("allow", block_id, "+merge")),
+            ("brief by block id", ("brief", block_id, "--task", str(self.task), "--read-only")),
+            ("put by block id", ("put", block_id, str(self.payload), "--name", "by-id.txt")),
+        )
+        for label, argv in cases:
+            for extra_args, tag in (((), "warn"), (("--take-over",), "take-over")):
+                before = self.history("lane-inv")
+                res = self.lane(*argv, *extra_args, REX_BLOCK=OTHER_REX_BLOCK)
+                self.assert_no_ownership_side_effect(
+                    res, CALLER, self.record("lane-inv"), before, self.history("lane-inv"),
+                    f"rex {tag} {label}",
+                )
+
+        # send still resolves a block ID to its lane in warn mode.
+        before = self.history("lane-inv")
+        warned = self.lane("send", block_id, "hello-by-block", "--no-wait", REX_BLOCK=OTHER_REX_BLOCK)
+        self.assert_warned_and_recorded(warned, CALLER, before, self.history("lane-inv"),
+                                        "rex warn send by block id")
+
+    def test_herdr_caller_with_inherited_rex_block_still_judged_on_rex_lane(self) -> None:
+        self.start("rex-inh")
+        herdr_alive = self.with_herdr(coordinator_alive=True)
+        # Herdr launched from Rex inherits the parent Rex coordinator's REX_BLOCK alongside HERDR_ENV=1.
+        inherited = {
+            **herdr_alive, "MUX_BACKEND": "herdr", "HERDR_ENV": "1", "REX_BLOCK": CALLER,
+            "HERDR_PANE_ID": HERDR_COORDINATOR, "CLAUDE_CODE_SESSION_ID": "herdr-coordinator-session",
+        }
+        self.assert_refused_ownership(
+            self.lane("send", "rex-inh", "nope", "--no-wait", tool=HERDR_LANE,
+                      MUX_GUARD_LANE_OWNERSHIP="enforce", **inherited),
+            CALLER, "herdr caller with inherited REX_BLOCK must not bypass rex lane ownership",
+        )
+
 
 class RemoteRexLaneOwnershipTests(_OwnershipAssertionsMixin, LaneRexTestCase):
     """Remote Rex lanes (--machine box2): ownership judged on the coordinator's machine."""
@@ -596,6 +806,83 @@ class RemoteRexLaneOwnershipTests(_OwnershipAssertionsMixin, LaneRexTestCase):
         shown = self.lane("history", lane, "--json")
         self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
         return json.loads(shown.stdout)
+
+    def peer_calls(self) -> list[list[str]]:
+        return [[w for w in json.loads(line) if w != "--autostart=false"]
+                for line in self.peer_log.read_text().splitlines()]
+
+    def test_remote_rex_unreachable_allow_take_over_makes_no_change(self) -> None:
+        started = self.lane("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd),
+                            "--machine", "box2", FAKE_AGENT_MODE="idle")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+
+        before = self.history("lane-r")
+        down = self.lane("allow", "lane-r", "+merge", "--take-over",
+                         REX_BLOCK=OTHER_REX_BLOCK, FAKE_SSH_DOWN="1", MUX_GUARD_LANE_OWNERSHIP="enforce")
+        self.assert_no_ownership_side_effect(down, CALLER, self.record("lane-r"), before, self.history("lane-r"),
+                                             "remote rex allow --take-over when peer is unreachable")
+        self.assertEqual(self.record("lane-r")["allow"], [])
+
+    def test_peer_machine_judges_mirrored_rex_lane_on_send(self) -> None:
+        started = self.lane("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd),
+                            "--machine", "box2", FAKE_AGENT_MODE="idle")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        mirror = self.mirror("lane-r")
+        peer_block = mirror["pane_id"]
+        peer_data = json.loads(self.peer_state.read_text())
+        peer_session = peer_data["sessions"][0]["session_id"]
+        peer_data["blocks"]["block:p99"] = {"window_id": "window:p99", "session": peer_session, "label": "peer-root"}
+        # Also test a peer block whose ID collides with the remote coordinator's block ID.
+        peer_data["blocks"][CALLER] = {"window_id": "window:p98", "session": peer_session, "label": "peer-collide"}
+        self.peer_state.write_text(json.dumps(peer_data))
+
+        peer_config = self.tmp / "peer-config"
+        peer_env = {
+            "FAKE_REX_STATE": str(self.peer_state),
+            "XDG_STATE_HOME": str(self.peer_home),
+            "XDG_CONFIG_HOME": str(peer_config),
+            "REX_BLOCK": "block:p99",
+        }
+
+        # Enforce mode refuses send by lane name, by block ID, and even with a colliding local block ID.
+        before_calls = len(self.peer_calls())
+        for label, target, block in (
+            ("peer rex enforce send by name", "lane-r", "block:p99"),
+            ("peer rex enforce send by block id", peer_block, "block:p99"),
+            ("peer rex enforce send with colliding block id", "lane-r", CALLER),
+        ):
+            self.assert_refused_mirror_ownership(
+                self.lane("send", target, "hijack", "--no-wait",
+                          MUX_GUARD_LANE_OWNERSHIP="enforce", **{**peer_env, "REX_BLOCK": block}),
+                CALLER, label,
+            )
+        self.assertFalse([c for c in self.peer_calls()[before_calls:] if c[:3] == ["api", "call", "block.event"]])
+        self.assertFalse((self.peer_lanes / "lane-r.sent").exists())
+
+        # --take-over cannot mutate a peer mirror record.
+        before_events = lane_events(self.peer_lanes, "lane-r")
+        refused_to = self.lane("send", "lane-r", "takeover", "--no-wait", "--take-over",
+                               MUX_GUARD_LANE_OWNERSHIP="enforce", **peer_env)
+        self.assertNotEqual(refused_to.returncode, 0, refused_to.stdout + refused_to.stderr)
+        self.assertEqual(self.mirror("lane-r").get("coordinator"), CALLER)
+        self.assertEqual(guard_events(before_events, lane_events(self.peer_lanes, "lane-r")), [])
+        self.assertFalse([c for c in self.peer_calls()[before_calls:] if c[:3] == ["api", "call", "block.event"]])
+
+        # Default warn mode proceeds, prints one warn line, and records a guard event on both name and block ID.
+        for label, target in (
+            ("peer rex warn send by name", "lane-r"),
+            ("peer rex warn send by block id", peer_block),
+        ):
+            before_events = lane_events(self.peer_lanes, "lane-r")
+            warned = self.lane("send", target, f"warn-{target}", "--no-wait", **peer_env)
+            self.assert_warned_and_recorded(warned, CALLER, before_events,
+                                            lane_events(self.peer_lanes, "lane-r"), label)
+
+        # Off mode proceeds silently without recording a guard event.
+        before_events = lane_events(self.peer_lanes, "lane-r")
+        off = self.lane("send", "lane-r", "peer-off", "--no-wait", MUX_GUARD_LANE_OWNERSHIP="off", **peer_env)
+        self.assert_silent_off(off, CALLER, before_events, lane_events(self.peer_lanes, "lane-r"),
+                               context="peer rex off send")
 
     def test_remote_rex_lane_ownership_enforce_warn_take_over_and_orphan(self) -> None:
         started = self.lane("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd),
@@ -755,6 +1042,79 @@ class RemoteHerdrLaneOwnershipTests(_OwnershipAssertionsMixin, unittest.TestCase
                             HERDR_PANE_ID="w9:p3", MUX_GUARD_LANE_OWNERSHIP="enforce")
         self.assertEqual(orp.returncode, 0, orp.stdout + orp.stderr)
         self.assertTrue((self.peer / "fix-x/orp.txt").exists())
+
+    def test_remote_unreachable_allow_take_over_on_herdr_makes_no_change(self) -> None:
+        started = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+
+        before = self.history("fix-x")
+        down = self.run_tool("allow", "fix-x", "+merge", "--take-over",
+                             HERDR_PANE_ID="w9:p2", FAKE_SSH_DOWN="1", MUX_GUARD_LANE_OWNERSHIP="enforce")
+        self.assert_no_ownership_side_effect(down, "w9:p1", self.record("fix-x"), before, self.history("fix-x"),
+                                             "remote herdr allow --take-over when peer is unreachable")
+        self.assertEqual(self.record("fix-x")["allow"], [])
+
+    def test_peer_machine_judges_mirrored_lane_on_herdr_send(self) -> None:
+        started = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        mirror = json.loads((self.peer / "fix-x.mirror").read_text())
+        peer_pane = mirror["pane_id"]
+        peer_panes = self.base / "peer-panes.json"
+        peer_panes.write_text(json.dumps([
+            {"pane_id": peer_pane, "workspace_id": "w1", "agent_session": None, "label": "fix-x"},
+            {"pane_id": "w1:p9", "workspace_id": "w1", "agent_session": None, "label": "peer-root"},
+            {"pane_id": "w9:p1", "workspace_id": "w9", "agent_session": None, "label": "peer-collide"},
+        ]))
+        peer_env = {
+            "XDG_STATE_HOME": str(self.peer.parent),
+            "XDG_CONFIG_HOME": str(self.base / "peer-config"),
+            "FAKE_LOCAL_PANES": str(peer_panes),
+            "HERDR_ENV": "1",
+            "REX_BLOCK": "",
+        }
+        calls_before = self.calls.read_text()
+
+        # Enforce mode refuses send by lane name, by pane ID, and even with a colliding local pane ID.
+        for label, target, pane in (
+            ("peer herdr enforce send by name", "fix-x", "w1:p9"),
+            ("peer herdr enforce send by pane id", peer_pane, "w1:p9"),
+            ("peer herdr enforce send with colliding pane id", "fix-x", "w9:p1"),
+        ):
+            self.assert_refused_mirror_ownership(
+                self.run_tool("send", target, "hijack", "--no-wait",
+                              HERDR_PANE_ID=pane, MUX_GUARD_LANE_OWNERSHIP="enforce", **peer_env),
+                "w9:p1", label,
+            )
+        new_calls = self.calls.read_text()[len(calls_before):]
+        self.assertNotIn("agent prompt", new_calls, f"enforced mirror refusal must not submit:\n{new_calls}")
+        self.assertFalse((self.peer / "fix-x.sent").exists())
+
+        # --take-over cannot mutate a peer mirror record.
+        before_events = lane_events(self.peer, "fix-x")
+        refused_to = self.run_tool("send", "fix-x", "takeover", "--no-wait", "--take-over",
+                                   HERDR_PANE_ID="w1:p9", MUX_GUARD_LANE_OWNERSHIP="enforce", **peer_env)
+        self.assertNotEqual(refused_to.returncode, 0, refused_to.stdout + refused_to.stderr)
+        self.assertEqual(json.loads((self.peer / "fix-x.mirror").read_text()).get("coordinator"), "w9:p1")
+        self.assertEqual(guard_events(before_events, lane_events(self.peer, "fix-x")), [])
+        self.assertNotIn("agent prompt", self.calls.read_text()[len(calls_before):])
+
+        # Default warn mode proceeds, prints one warn line, and records a guard event on both name and pane ID.
+        for label, target in (
+            ("peer herdr warn send by name", "fix-x"),
+            ("peer herdr warn send by pane id", peer_pane),
+        ):
+            before_events = lane_events(self.peer, "fix-x")
+            warned = self.run_tool("send", target, f"warn-{target}", "--no-wait",
+                                   HERDR_PANE_ID="w1:p9", **peer_env)
+            self.assert_warned_and_recorded(warned, "w9:p1", before_events,
+                                            lane_events(self.peer, "fix-x"), label)
+
+        # Off mode proceeds silently without recording a guard event.
+        before_events = lane_events(self.peer, "fix-x")
+        off = self.run_tool("send", "fix-x", "peer-off", "--no-wait",
+                            HERDR_PANE_ID="w1:p9", MUX_GUARD_LANE_OWNERSHIP="off", **peer_env)
+        self.assert_silent_off(off, "w9:p1", before_events, lane_events(self.peer, "fix-x"),
+                               context="peer herdr off send")
 
 
 def setUpModule() -> None:
