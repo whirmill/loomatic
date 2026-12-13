@@ -109,7 +109,7 @@ def write_config(config_root: Path, relative: str, text: str) -> Path:
 
 def python_shebang() -> str:
     """Direct realpath Python shebang (no spaces, avoids /usr/bin/python3 Apple CLT env injection under
-    minimal PATH=/usr/bin:/bin)."""
+    the probe's minimal system PATH)."""
     real = os.path.realpath(sys.executable)
     if " " not in real and len(real) <= 100:
         return f"#!{real}\n"
@@ -427,7 +427,7 @@ class _SubCoordAssertionsMixin:
         ]
         self.assertEqual(leaked_prefix, [],
                          f"{context}: caller-prefixed vars leaked to {backend} probe: {leaked_prefix!r}")
-        self.assertEqual(seen.get("PATH"), "/usr/bin:/bin",
+        self.assertEqual(seen.get("PATH"), "/usr/bin:/bin",  # gate-python: expected probe PATH, never run
                          f"{context}: probe PATH must be fixed minimal, got {seen.get('PATH')!r}")
         self.assertNotIn(str(evil_bin), seen.get("PATH", ""),
                          f"{context}: caller PATH leaked: {seen.get('PATH')!r}")

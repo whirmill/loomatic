@@ -1249,7 +1249,7 @@ class FinalCheckFindingTests(unittest.TestCase):
         ]
         self.assertEqual(leaked_prefix, [],
                          f"{context}: caller-prefixed vars leaked to {backend} probe: {leaked_prefix!r}")
-        self.assertEqual(seen.get("PATH"), "/usr/bin:/bin",
+        self.assertEqual(seen.get("PATH"), "/usr/bin:/bin",  # gate-python: expected probe PATH, never run
                          f"{context}: probe PATH must be fixed minimal, got {seen.get('PATH')!r}")
         self.assertNotIn(str(evil_bin), seen.get("PATH", ""),
                          f"{context}: caller PATH leaked: {seen.get('PATH')!r}")
