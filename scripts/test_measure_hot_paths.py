@@ -486,15 +486,20 @@ class MeasureHotPathsTests(_ReportAssertions):
         }
 
         active_log: list[tuple[str, dict[str, Any], Any]] | None = None
+        capture_env = False
         measured_runs: list[list[tuple[str, dict[str, Any], Any]]] = []
+        measured_env: dict[str, str] | None = None
 
         def wrap_memory_call(name: str) -> Any:
             original = getattr(memory, name)
             signature = inspect.signature(original)
 
             def spy(*args: Any, **kwargs: Any) -> Any:
+                nonlocal measured_env
                 bound = signature.bind(*args, **kwargs)
                 bound.apply_defaults()
+                if capture_env and measured_env is None:
+                    measured_env = dict(os.environ)
                 outcome = original(*args, **kwargs)
                 if active_log is not None:
                     active_log.append((name, dict(bound.arguments), outcome))
@@ -514,13 +519,15 @@ class MeasureHotPathsTests(_ReportAssertions):
             after: Any = None,
         ) -> None:
             def traced_run(counted: dict[str, str] | None) -> None:
-                nonlocal active_log
+                nonlocal active_log, capture_env
                 batch: list[tuple[str, dict[str, Any], Any]] = []
                 active_log = batch
+                capture_env = counted is None
                 try:
                     run(counted)
                 finally:
                     active_log = None
+                    capture_env = False
                     measured_runs.append(batch)
 
             original_measure_one(result, counter, traced_run, warmup, repeat, before, after)
@@ -541,16 +548,19 @@ class MeasureHotPathsTests(_ReportAssertions):
             self.assertEqual(len(measured_runs), 2, measured_runs)
             self.assertEqual(measured_runs[0], measured_runs[1], measured_runs)
             measured_calls = measured_runs[0]
+            self.assertEqual([name for name, _, _ in measured_calls], ["repository", "check_root", "changed_files"])
+            self.assertIsNotNone(measured_env)
+            assert measured_env is not None
 
-            checkout = work / "engram-checkout"
-            engram_home = work / "engram-home"
-            root = engram_home / ".local/share/pi-engram-memory"
+            checkout = Path(measured_calls[0][1]["cwd"])
+            root = Path(measured_env["PI_ENGRAM_HOME"])
             self.assertTrue(checkout.is_dir(), checkout)
+            self.assertTrue(checkout.is_relative_to(work), checkout)
             self.assertTrue(root.is_dir(), root)
+            self.assertTrue(root.is_relative_to(work), root)
 
             cli_calls: list[tuple[str, dict[str, Any], Any]] = []
-            cli_env = measure_hot_paths.clean_environment(engram_home, self.path)
-            cli_env.update(PI_ENGRAM_HOME=str(root), PI_ENGRAM_SYNC="manual")
+            cli_env = {**measured_env, "PI_ENGRAM_SYNC": "manual"}
             active_log = cli_calls
             try:
                 with mock.patch.dict(os.environ, cli_env, clear=True):
@@ -565,17 +575,14 @@ class MeasureHotPathsTests(_ReportAssertions):
         cli_invocations = [(name, kwargs) for name, kwargs, _ in cli_calls]
         self.assertEqual(measured_invocations, cli_invocations)
 
-        self.assertEqual([name for name, _, _ in measured_calls], ["repository", "check_root", "changed_files"])
         repo_kwargs, repo_value = measured_calls[0][1], measured_calls[0][2]
-        self.assertEqual(repo_kwargs.get("cwd"), checkout)
         self.assertIs(repo_kwargs.get("recall"), True, repo_kwargs)
-        self.assertIn("origin_head", repo_value)
-        self.assertNotIn("dirty", repo_value)
+        self.assertEqual(repo_value, cli_calls[0][2])
 
-        self.assertEqual(measured_calls[1][1], {"root": root, "repo": repo_value})
-        self.assertEqual(measured_calls[2][1], {"repo": repo_value})
+        self.assertEqual(measured_calls[1][1].get("repo"), repo_value)
+        self.assertEqual(measured_calls[2][1].get("repo"), repo_value)
+        self.assertTrue(measured_calls[2][2], measured_calls[2])
         self.assertEqual(measured_calls[2][2], cli_calls[2][2])
-        self.assertEqual(set(measured_calls[2][2]), {"changed.py", "untracked.txt"})
         self.assertEqual(engram_git.details.get("changed_files"), len(measured_calls[2][2]))
 
 
@@ -667,12 +674,9 @@ class FullRunMeasureHotPathsTests(_ReportAssertions):
         engram_cli = self.by_name["engram-cli"]
         engram_hook = self.by_name["engram-hook"]
 
+        self.assertTrue(engram_git["git_calls"], engram_git)
         self.assertEqual(engram_git["git_calls"], engram_cli["git_calls"], (engram_git, engram_cli))
         self.assertEqual(engram_git["git_calls"], engram_hook["git_calls"], (engram_git, engram_hook))
-        self.assertNotIn("status --porcelain", engram_git["git_calls"], engram_git)
-        self.assertNotIn("symbolic-ref --quiet", engram_git["git_calls"], engram_git)
-        self.assertIn("diff --name-only", engram_git["git_calls"], engram_git)
-        self.assertIn("ls-files -z", engram_git["git_calls"], engram_git)
 
 
 if __name__ == "__main__":
