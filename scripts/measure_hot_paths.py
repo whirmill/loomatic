@@ -11,7 +11,7 @@ Measurements (--only NAME, repeatable; default: all):
 
   git-direct         git rev-parse HEAD with no lane shims on PATH (the baseline)
   git-shim-fast      the same through the lane's git shim: its pure-shell fast path, no Python
-  git-shim-guarded   the same with GIT_EDITOR=false, which sends the shim to the Python exec check (allowed)
+  git-shim-guarded   the same with GIT_EDITOR=ed (not on the shim's plain-editor list), which sends the shim to the Python exec check (allowed)
   git-shim-refused   git push to a non-owning remote through the shim: refused by the exec check (exit 1)
   push-direct        a full git push to a local bare remote, outside a lane
   push-lane          the same push inside the lane: exec check plus the config-based pre-push guard
@@ -70,7 +70,7 @@ GIT_IDENTITY = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GI
 MEASUREMENTS: dict[str, tuple[str, str]] = {
     "git-direct": ("lane", "git rev-parse HEAD, no lane shims on PATH"),
     "git-shim-fast": ("lane", "git rev-parse HEAD through the lane shim's shell fast path"),
-    "git-shim-guarded": ("lane", "GIT_EDITOR=false git rev-parse HEAD through the shim's Python exec check (allowed)"),
+    "git-shim-guarded": ("lane", "GIT_EDITOR=ed git rev-parse HEAD through the shim's Python exec check (allowed)"),
     "git-shim-refused": ("lane", "git push to a non-owning remote, refused by the shim's exec check"),
     "push-direct": ("lane", "git push of one new commit to a local bare remote, outside a lane"),
     "push-lane": ("lane", "the same push in the lane: exec check plus the pre-push guard"),
@@ -261,7 +261,7 @@ def lane_group(selected: list[str], base: Path, warmup: int, repeat: int, result
     plans: dict[str, tuple[Callable[[dict[str, str] | None], None], Step | None, Step | None]] = {
         "git-direct": (git(plain_env, "rev-parse", "HEAD"), None, None),
         "git-shim-fast": (git(lane_env, "rev-parse", "HEAD"), None, None),
-        "git-shim-guarded": (git(lane_env, "rev-parse", "HEAD", GIT_EDITOR="false"), None, None),
+        "git-shim-guarded": (git(lane_env, "rev-parse", "HEAD", GIT_EDITOR="ed"), None, None),
         "git-shim-refused": (git(lane_env, "push", "-q", "backup", "feat/x", code=1,
                                  expect="lacks the push-mirror capability"), None, None),
         "push-direct": (git(plain_env, *push_origin), new_commit, landed),
@@ -273,7 +273,7 @@ def lane_group(selected: list[str], base: Path, warmup: int, repeat: int, result
         run, before, after = plans[name]
         measure_one(results[name], counter, run, warmup, repeat, before, after)
     if "git-shim-guarded" in results:
-        results["git-shim-guarded"].details["why_guarded"] = "GIT_EDITOR=false is not a plain editor"
+        results["git-shim-guarded"].details["why_guarded"] = "GIT_EDITOR=ed is not on the shim's plain-editor list"
 
 
 # ---------------------------------------------------------------- Engram
