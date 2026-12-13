@@ -229,16 +229,24 @@ as an injected message instead: memory never blocks a session). A Python launche
 (`lane`, `mux-*`, `herdr-*`, the Herdr plugins) started on a Python older than 3.11
 runs again on it once, or stops with one line.
 
-They all run with `-B` and never write bytecode, so once a real install has committed
-its configuration it compiles the installed Python trees (`~/.local/lib/mux`,
-`~/.local/share/agent-memory`) in place with that interpreter, as checked-hash pyc (the
-import checks the source hash; copies keep checkout mtimes), written through a
-temporary file renamed in place. Every install refreshes every tree present, since it
-records the interpreter again: a current pyc stays, anything else in those
-`__pycache__` directories (other Python versions, removed sources) is removed. A
-compile failure is a warning (that module runs from source); a rolled-back install
-compiles nothing; the checkout is never compiled. The lane authority guard loads its
-package from source when a pyc is unreadable, deciding as without one.
+None of them writes bytecode: the exec-time entry points (shims, `pre-push`, direnv) run
+`python -I -B`, while the hook commands run the guard and Engram without `-B`, and they
+and the launchers set `sys.dont_write_bytecode` before importing their modules. So once a
+real install has committed its configuration it compiles the installed Python trees
+(`~/.local/lib/mux`, `~/.local/share/agent-memory`) in place with that interpreter, as
+checked-hash pyc (the import checks the source hash; copies keep checkout mtimes),
+written through a temporary file renamed in place. Every install compiles every source
+of every tree present again, since it records the interpreter again, and rewrites a pyc
+only when the fresh bytes differ: an existing pyc is never trusted or loaded (its header
+covers the source, not the body). Anything else in those `__pycache__` directories
+(other Python versions, removed sources) is removed, and the delete-mode directory swaps
+drop them without a backup (they are not the user's). Nothing is compiled through a
+link: a tree reached through a linked segment from the home, and a directory whose
+`__pycache__` is a link or not a directory that cannot be removed, are skipped with a
+warning. A compile failure or an unreadable `__pycache__` is a warning (that module runs
+from source, the other directories are still compiled); a rolled-back install compiles
+nothing; the checkout is never compiled. The lane authority guard loads its package from
+source when a pyc is unreadable, deciding as without one.
 
 If the link is missing or dangling (an interrupted first install, a Homebrew Python
 removed after an upgrade), a root session is never blocked (the lane guards act only
