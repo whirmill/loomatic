@@ -74,22 +74,28 @@ def normalize_remote(url: str | None) -> str | None:
 
 # One rev-parse for the common dir, the worktree, the HEAD commit, origin's HEAD and the branch.
 # --symbolic-full-name prints the glob's match as the ref origin/HEAD points to (none if it does not
-# exist or dangles); --abbrev-ref=loose shortens HEAD as `symbolic-ref --short` does ("HEAD" when
-# detached). It fails outside a worktree and on an unborn branch (then: one call per value).
+# exist or dangles); --is-inside-work-tree prints a fixed "true" separator; --abbrev-ref=loose
+# shortens HEAD as `symbolic-ref --short` does ("HEAD" when detached). An ambiguous HEAD (a
+# refs/heads/HEAD or refs/HEAD) makes --abbrev-ref print nothing, so the separator ends the output
+# and the glob's line is never read as the branch. It fails outside a worktree and on an unborn
+# branch (then: one call per value).
 HEAD_QUERY = ("rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "HEAD",
-              "--symbolic-full-name", "--glob=refs/remotes/origin/HEA[D]", "--abbrev-ref=loose", "HEAD")
+              "--symbolic-full-name", "--glob=refs/remotes/origin/HEA[D]", "--is-inside-work-tree",
+              "--abbrev-ref=loose", "HEAD")
+HEAD_SEPARATOR = "true"
 ORIGIN_HEAD = "refs/remotes/origin/HEAD"
 
 
 def head_query(cwd: Path) -> tuple[str, str, str, str | None, str | None] | None:
     """(common dir, worktree, commit, origin/HEAD's target, branch) from one git call, or None to ask
-    one value at a time (an unborn branch, no worktree, output that does not parse)."""
+    one value at a time (an unborn branch, no worktree, an ambiguous HEAD, output that does not parse)."""
     lines = (git(cwd, *HEAD_QUERY, optional=True) or "").split("\n")
-    # A path with a newline would shift the lines: then the values come one call at a time.
-    if (len(lines) not in (4, 5) or not lines[0].startswith("/") or not lines[1].startswith("/")
-            or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", lines[2])):
+    # A path with a newline would shift the lines, and a missing branch line (an ambiguous HEAD) moves
+    # the separator to the end: then the values come one call at a time.
+    if (len(lines) not in (5, 6) or lines[-2] != HEAD_SEPARATOR or not lines[0].startswith("/")
+            or not lines[1].startswith("/") or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", lines[2])):
         return None
-    target = lines[3] if len(lines) == 5 else None
+    target = lines[3] if len(lines) == 6 else None
     if target is not None and not target.startswith("refs/"):
         return None
     # A non-symbolic origin/HEAD names itself: no default-branch hint, as `symbolic-ref` gives none.

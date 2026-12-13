@@ -126,9 +126,10 @@ def main() -> int:
         return 2 if isinstance(result, dict) and result.get("incomplete") else 0
     except Exception as error:
         # tarfile is imported only by install, the one command that can raise its errors.
-        tar = sys.modules.get("tarfile")
+        # A stub or negative sys.modules entry may lack TarError (or set it to None).
+        tar_error = getattr(sys.modules.get("tarfile"), "TarError", None)
         if not isinstance(error, (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError,
-                                  *((tar.TarError,) if tar else ()))):
+                                  *((tar_error,) if isinstance(tar_error, type) else ()))):
             raise
         # Known validation failures are safe to explain; subprocess/SQLite/file errors
         # may contain payloads or secrets. The command-specific validation raises ValueError.
