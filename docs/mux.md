@@ -724,7 +724,12 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   `lane status` and `close` judge a Rex lane on Rex and a Herdr lane on Herdr, whichever backend runs them. A coordinator
   pane is judged on its own multiplexer by its ID (`block:…` is Rex), so a lane whose coordinator still
   lives is refused to any other caller without `--take-over`, from either launcher. One writer per
-  worktree and the lane budget count the live lanes of both.
+  worktree and the lane budget count the live lanes of both, and the budget their live coordinators and
+  mirrored lanes too ([lane start admission](orchestration.md#heavy-commands-and-machine-load)).
+- **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`mux/lib/mux_lane/guards.py`):
+  `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`
+  (proceed, one line, recorded in the lane history); `enforce` refuses with its way through, `off` is silent.
+  The same on both backends; `lane_admission` is the first.
 - **Close.** `rex block close`, checked gone; the record is released with its generation as on Herdr.
 - **Notices.** Rex has no notification call: what Herdr shows as a notification (a checkpoint, a refused
   async wait, a Codex thread a wait could not wake) is an OSC 9 notification on the caller's terminal, and a

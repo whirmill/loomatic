@@ -370,7 +370,30 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   `int(cores / 1.5)`, or `LANE_HEAVY_LANE_BUDGET` (a whole number, at least 1)
   when the machine sets it; `status` says which (`--json`:
   `lane_budget_source`), and an invalid value is ignored with a note
-  (`lane_budget_note`) rather than failing `status` or `lane start`.
+  (`lane_budget_note`) rather than failing `status` or `lane start`. It also shows the live count
+  `lane start` holds against that budget (`--json`: `live`), Rex and Herdr alike.
+- **Lane start admission** (#105). The budget counts what loads the machine: its live lanes (starts in
+  flight included), each distinct live coordinator pane owning one (a lane whose coordinator is gone
+  counts no coordinator; no live lane, no coordinator) and the live lanes mirrored there from other
+  machines (`.mirror` records, a Herdr one in the session it names; their coordinators run elsewhere). With
+  one coordinator and no mirrors, enforced, a budget B admits B - 1 lanes, one fewer than before: the
+  coordinator itself counts. The check and the start's in-flight entry hold the target machine's lock
+  (`.admission/` in the lane state directory; one lock per machine, so starts to different machines never wait
+  on each other), so N concurrent starts against K free places admit at most K. Each attempt has its own entry
+  (`<lane>.<pid>.<token>.json`, flock-ed while it runs: a start killed even with SIGKILL stops counting, and the
+  next start sweeps its entry); a second concurrent start of the same name is refused as a duplicate and never
+  removes the first one's. The count lists each multiplexer once (a Herdr session, the Rex server's
+  sessions), every call within one 20 s deadline: a missing, down or wedged server counts no live pane and is
+  not asked again, so it never holds the lock past the 120 s other starts wait. A refusal's hint (the idle
+  or done lanes to close) is asked after the lock is released. The lanes alone at the
+  budget, or the load above the cores, are refused as before; the wider count is the gated
+  `lane_admission` guard: `warn` by default (the start proceeds, prints one line naming the refusal and how
+  to enforce it, and records an `admission` event in the lane history), `enforce` refuses, `off` is
+  silent. Set `[guards] lane_admission` in `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml`, or
+  `MUX_GUARD_LANE_ADMISSION` for one call. `--force` passes any budget refusal and is recorded the same
+  way. A start on another machine reads that machine's count from its preflight report, plus its own
+  lanes there the report does not show as mirrors yet (starts still in flight, and those that finished
+  since the preflight).
   `lane status` shows the slot a lane's pane holds under that lane and
   the busy count at the end.
 

@@ -69,12 +69,13 @@ def live_panes(local: bool = False) -> set[str]:
     return {item["pane_id"] for item in panes(local)}
 
 
-def live_lanes(label: str | None, skip: str) -> list[tuple[str, dict]]:
+def live_lanes(label: str | None, skip: str, here: LocalPanes | None = None) -> list[tuple[str, dict]]:
     """The start records here of the other live lanes on machine `label` (None: this one).
 
     A remote machine's lanes are asked there, those of the multiplexer being started on (a Herdr machine's,
     or a Rex host's); this machine's are each asked on the multiplexer their record names (a Herdr lane counts
-    when a Rex lane starts, and the reverse). A multiplexer that cannot be asked counts as having no live lane."""
+    when a Rex lane starts, and the reverse), on `here` when the caller already listed them. A multiplexer that
+    cannot be asked counts as having no live lane."""
     records = [(lane, record) for lane, record in lane_records() if lane != skip and record.get("machine") == label]
     if label:
         records = [row for row in records if (record_backend(row[1]) or "herdr") == current_name()]
@@ -85,7 +86,7 @@ def live_lanes(label: str | None, skip: str) -> list[tuple[str, dict]]:
         except LaneError:
             return []
         return [row for row in records if row[1].get("pane_id") in found]
-    here = LocalPanes()
+    here = here or LocalPanes()
     return [row for row in records if row[1].get("pane_id") in (here.live(record_backend(row[1]) or "herdr") or ())]
 
 
@@ -204,9 +205,10 @@ def project_workspace(label: str | None, cwd: str, lane: str) -> tuple[str, dict
     return workspace, {"tab": created["tab"], "root_pane": created["root_pane"]} if created else None
 
 
-def heavy_report() -> dict | None:
+def heavy_report(*, live: bool = False) -> dict | None:
     """Slot, load and lane-budget report: in-process via mux_heavy, or subprocess when LANE_HEAVY_BIN is set
-    (mux_heavy.heavy_env).
+    (mux_heavy.heavy_env). `live`: with this machine's live count (`live`, mux_heavy.live_count), as
+    `lane-heavy status --json` always reports it.
 
     Returns None when the report fails (for example, LANE_HEAVY_DIR_REQUIRED without LANE_HEAVY_DIR or a
     failing LANE_HEAVY_BIN): in-process, any exception degrades to None, as a failing subprocess did.
@@ -220,7 +222,7 @@ def heavy_report() -> dict | None:
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
     try:
-        return mux_heavy.status_report()
+        return mux_heavy.status_report(live=live)
     except Exception:  # noqa: BLE001 - the report is advisory; lane status and start must never fail on it
         return None
 
