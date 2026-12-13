@@ -15,10 +15,11 @@ Measurements (--only NAME, repeatable; default: all):
   git-shim-refused   git push to a non-owning remote through the shim: refused by the exec check (exit 1)
   push-direct        a full git push to a local bare remote, outside a lane
   push-lane          the same push inside the lane: exec check plus the config-based pre-push guard
-  pre-push-hook      the lane's pre-push hook command alone (lane_authority.py pre-push)
+  pre-push-hook      the lane's pre-push hook command alone (lane_authority.py pre-push) on a pending update, with
+                     the PATH git gives a hook (its exec-path first, ahead of the lane shims)
   engram-interpreter interpreter start (python -c pass)
   engram-imports     interpreter start plus importing the agent-memory CLI (engram_memory)
-  engram-git         the recall's git calls in process (repository() and changed_files())
+  engram-git         the recall's git calls in process (repository(), check_root() and changed_files())
   engram-core        the recall's locked core call in process (locked_command, root lock included)
   engram-cli         agent-memory recall through its launcher (a whole CLI run)
   engram-hook        agent-memory-hook on a SessionStart payload (the hook plus the CLI it starts)
@@ -26,7 +27,10 @@ Measurements (--only NAME, repeatable; default: all):
 
 Each measurement reports the median and p90 wall time of --repeat runs after --warmup unrecorded runs, and
 the git processes one run starts through PATH (counted in one extra run, outside the timings, by a
-`git` wrapper placed ahead of the real one; git's own internal helpers do not go through PATH). A
+`git` wrapper placed ahead of the real one; git's own internal helpers are not counted). A hook git runs
+finds git through the exec-path git puts first on its PATH: push-lane's counting run alone points
+GIT_EXEC_PATH at a copy of it whose `git` is a counting wrapper that skips git's own helper calls, so the
+pre-push guard's git calls are counted too. A
 measurement whose prerequisite is missing is reported as skipped with the reason; one whose command does
 not behave as expected is reported as an error (exit 1). Nothing here compares a duration to a threshold.
 """
@@ -63,6 +67,9 @@ COUNT_LOG = "HOT_PATH_GIT_LOG"  # not GIT_*: Engram's git helper drops those
 SCRUBBED_PREFIXES = ("LOOMATIC_", "DOTFILES_", "GIT_", "REX_", "HERDR_", "LANE_", "MUX_", "PI_ENGRAM", "XDG_",
                      "CLAUDE_", "CODEX_", "ANTIGRAVITY_", "PYTHON", "KUBECONFIG", "HELM_", "BASH_ENV", "ENV",
                      "ZDOTDIR")
+# Exact keys the lane shim reads as git's editor, pager or askpass: a caller's value off its plain list (e.g.
+# PAGER="less -FRX") would send git-shim-fast to the Python exec check.
+SCRUBBED_KEYS = ("EDITOR", "VISUAL", "PAGER", "SSH_ASKPASS")
 GIT_IDENTITY = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "bench",
                 "GIT_AUTHOR_EMAIL": "bench@example.invalid", "GIT_COMMITTER_NAME": "bench",
                 "GIT_COMMITTER_EMAIL": "bench@example.invalid", "GIT_TERMINAL_PROMPT": "0"}
@@ -73,11 +80,11 @@ MEASUREMENTS: dict[str, tuple[str, str]] = {
     "git-shim-guarded": ("lane", "GIT_EDITOR=ed git rev-parse HEAD through the shim's Python exec check (allowed)"),
     "git-shim-refused": ("lane", "git push to a non-owning remote, refused by the shim's exec check"),
     "push-direct": ("lane", "git push of one new commit to a local bare remote, outside a lane"),
-    "push-lane": ("lane", "the same push in the lane: exec check plus the pre-push guard"),
-    "pre-push-hook": ("lane", "the lane's pre-push hook command alone"),
+    "push-lane": ("lane", "the same push in the lane: exec check plus the pre-push guard (its git calls counted)"),
+    "pre-push-hook": ("lane", "the lane's pre-push hook command alone, on a pending update, with a hook's PATH"),
     "engram-interpreter": ("engram", "interpreter start: python -c pass"),
     "engram-imports": ("engram", "interpreter start plus import engram_memory"),
-    "engram-git": ("engram", "recall's git calls in process: repository() and changed_files()"),
+    "engram-git": ("engram", "recall's git calls in process: repository(), check_root() and changed_files()"),
     "engram-core": ("engram", "recall's locked core call in process: locked_command()"),
     "engram-cli": ("engram", "agent-memory recall through its launcher"),
     "engram-hook": ("engram", "agent-memory-hook SessionStart (hook plus the CLI it starts)"),
@@ -121,7 +128,8 @@ def percentile(values: list[float], pct: int) -> float:
 
 def clean_environment(home: Path, path: str) -> dict[str, str]:
     """os.environ without anything that routes to real lanes, multiplexers, Git hooks or Engram stores."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith(SCRUBBED_PREFIXES)}
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(SCRUBBED_PREFIXES) and key not in SCRUBBED_KEYS}
     env.update(HOME=str(home), PATH=path, XDG_STATE_HOME=str(home / ".local/state"),
                XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local/share"),
                XDG_CACHE_HOME=str(home / ".cache"))
@@ -132,12 +140,15 @@ class GitCounter:
     """A `git` wrapper on PATH that logs each argv and execs the real git."""
 
     def __init__(self, base: Path, real_git: str) -> None:
+        self.base = base
+        self.real_git = real_git
         self.dir = base / "count-git"
         self.dir.mkdir()
         self.log = base / "git-calls.log"
         wrapper = self.dir / "git"
         wrapper.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "${COUNT_LOG}"\nexec {shlex.quote(real_git)} "$@"\n')
         wrapper.chmod(0o755)
+        self.exec_dir: Path | None = None
 
     def env(self, env: dict[str, str], before: str) -> dict[str, str]:
         """ENV with the wrapper just ahead of the PATH entry `before` (the real git's directory)."""
@@ -145,6 +156,28 @@ class GitCounter:
         index = entries.index(before)
         return {**env, "PATH": os.pathsep.join([*entries[:index], str(self.dir), *entries[index:]]),
                 COUNT_LOG: str(self.log)}
+
+    def exec_path_env(self, env: dict[str, str]) -> dict[str, str]:
+        """ENV for a counting run whose git hooks' git calls are counted as well: GIT_EXEC_PATH is a copy of the real
+        exec-path (every entry an absolute symlink, so git-remote-* and the other helpers still resolve) whose `git`
+        is the counting wrapper; git puts it first on a hook's PATH. Never used for a timed run."""
+        if self.exec_dir is None:
+            real = subprocess.run([self.real_git, "--exec-path"], capture_output=True, text=True, check=True,
+                                  env={key: value for key, value in env.items() if key != "GIT_EXEC_PATH"}
+                                  ).stdout.strip()
+            self.exec_dir = self.base / "count-exec-path"
+            self.exec_dir.mkdir()
+            for entry in Path(real).iterdir():
+                if entry.name != "git":
+                    (self.exec_dir / entry.name).symlink_to(os.path.realpath(entry))
+            # Called by git itself (a helper such as pack-objects, whose parent is git): not counted, as in the
+            # other runs; called by a hook (its parent the hook's program): counted.
+            wrapper = self.exec_dir / "git"
+            wrapper.write_text(f'#!/bin/sh\n_parent=$(ps -o comm= -p "$PPID" 2>/dev/null)\n'
+                               f'case "${{_parent##*/}}" in git|git-*) ;; *) printf \'%s\\n\' "$*" >> "${COUNT_LOG}" ;; esac\n'
+                               f'exec {shlex.quote(self.real_git)} "$@"\n')
+            wrapper.chmod(0o755)
+        return {**env, "GIT_EXEC_PATH": str(self.exec_dir)}
 
     def count(self, run: Callable[[], None]) -> tuple[int, list[str]]:
         self.log.write_text("")
@@ -226,12 +259,15 @@ def lane_group(selected: list[str], base: Path, warmup: int, repeat: int, result
     plain_env = box.env(lane=False, PATH=box.path(shims=False))
     work = repos.work
 
-    def git(env: dict[str, str], *args: str, code: int = 0, expect: str | None = None, **extra: str
-            ) -> Callable[[dict[str, str] | None], None]:
+    def git(env: dict[str, str], *args: str, code: int = 0, expect: str | None = None, hooks: bool = False,
+            **extra: str) -> Callable[[dict[str, str] | None], None]:
+        """hooks: the counting run also counts the git calls of the hooks git runs (counter.exec_path_env)."""
         def run(counted: dict[str, str] | None) -> None:
             chosen = {**env, **extra}
             if counted is not None:
                 chosen = counter.env(chosen, real_dir)
+                if hooks:
+                    chosen = counter.exec_path_env(chosen)
             run_checked(["git", *args], chosen, work, code=code, expect=expect)
         return run
 
@@ -247,13 +283,22 @@ def lane_group(selected: list[str], base: Path, warmup: int, repeat: int, result
     update = {"line": ""}
 
     def pending_update() -> None:
-        """The ref update git would hand the hook: the local commit not pushed yet, over origin's."""
+        """The ref update git would hand the hook: a local commit not pushed yet (made now, untimed, when the pushes
+        measured before left none), over origin's."""
         local = repos.git("rev-parse", "HEAD").stdout.strip()
         remote = repos.remote_head("origin", "feat/x") or "0" * 40
+        if local == remote:
+            new_commit()
+            local = repos.git("rev-parse", "HEAD").stdout.strip()
         update["line"] = f"refs/heads/feat/x {local} refs/heads/feat/x {remote}\n"
 
+    # The PATH git gives a hook: its exec-path ahead of the pusher's PATH (the lane shims), so the hook's own git
+    # calls reach the real git directly, not through the shim.
+    exec_path = run_checked([str(box.gitdir / "git"), "--exec-path"], plain_env, work).stdout.strip()
+    hook_env = {**lane_env, "PATH": os.pathsep.join([exec_path, lane_env["PATH"]])}
+
     def hook(counted: dict[str, str] | None) -> None:
-        env = counter.env(lane_env, real_dir) if counted is not None else lane_env
+        env = counter.env(hook_env, exec_path) if counted is not None else hook_env
         run_checked([sys.executable, "-I", "-B", str(GUARD), "pre-push", "origin", str(repos.bare["origin"])], env,
                     work, stdin=update["line"])
 
@@ -265,10 +310,9 @@ def lane_group(selected: list[str], base: Path, warmup: int, repeat: int, result
         "git-shim-refused": (git(lane_env, "push", "-q", "backup", "feat/x", code=1,
                                  expect="lacks the push-mirror capability"), None, None),
         "push-direct": (git(plain_env, *push_origin), new_commit, landed),
-        "push-lane": (git(lane_env, *push_origin), new_commit, landed),
+        "push-lane": (git(lane_env, *push_origin, hooks=True), new_commit, landed),
         "pre-push-hook": (hook, pending_update, None),
     }
-    new_commit()  # the hook alone sees an update to check
     for name in selected:
         run, before, after = plans[name]
         measure_one(results[name], counter, run, warmup, repeat, before, after)
@@ -353,6 +397,7 @@ def engram_group(selected: list[str], base: Path, warmup: int, repeat: int, resu
     def git_phase() -> None:
         nonlocal changed
         found = memory.repository(checkout)
+        memory.check_root(root, found)  # the recall's root check: one git call (engram_app.commands.execute)
         changed = memory.changed_files(found)
 
     def core_phase() -> None:
