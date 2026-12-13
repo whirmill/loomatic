@@ -22,7 +22,7 @@ BUDGET = 6400  # always-loaded context per harness
 INVARIANTS = (
     # orchestration and questions (principle 5)
     "`REX_BLOCK`", "`HERDR_ENV=1`", "load the orchestration skill", "No native subagents", "custom schedulers",
-    "delegation never broadens authority or nests", "falls back or adds a paid run automatically",
+    "nests at most one coordinator level", "never broadens authority", "falls back or adds a paid run automatically",
     "except `lane start --role` to a subscription fallback", "always reported",
     "Questions go back to the coordinator", "Declined or deferred is not approval", "`RESULT: BLOCKED <reason>`",
     # independent test authoring (principle 13)
@@ -104,6 +104,10 @@ class RootContractTests(unittest.TestCase):
         self.assertNotIn("CLM", flat(TARGETS["pi"].read_text()))
         # The contract does not treat Claude Code's 1M context window as a gated variant.
         self.assertNotIn("1M", flat(TARGETS["claude"].read_text()))
+        # Retired wording stays out: delegation now allows one sub-coordinator level (#115).
+        for harness, target in TARGETS.items():
+            with self.subTest(harness=harness, retired="never nests"):
+                self.assertNotIn("delegation never broadens authority or nests", flat(target.read_text()))
 
     def test_the_default_render_names_no_personal_value(self) -> None:
         bilingual = parse_profile(BILINGUAL)

@@ -1,0 +1,956 @@
+#!/usr/bin/env python3
+"""Issue #115: sub-coordinator lanes, one level deep (#103 phase 1).
+
+Pins:
+- `lane start <name> --role coordinator` from a depth-0 root records role=coordinator, orchestrate=true, depth=1
+  in the start record (and mirror for `--machine`), and children started by a sub record depth=2, parent=<sub>,
+  coordinator=<sub pane> and never orchestrate.
+- `refuse_in_lane` fail-closed grant matrix: only an exact depth-1 coordinator record matching caller name,
+  pane_id and LOOMATIC_LANE_GENERATION with role=="coordinator", orchestrate is True, depth==1 may orchestrate;
+  every missing/forged field, depth-2 lane, ordinary lane, third-level `start --role coordinator` and root-only
+  command (suspend, resume, real prune, quota clear) is refused in one line naming the way through (a root).
+- Inherited environment cannot forge depth or leak a sub's LOOMATIC_LANE* grant into its child pane.
+- Delegation never broadens capabilities (`start --allow` and `lane allow` must stay a subset of the sub's allow).
+- Subtree scope: a sub drives only its own children; sibling subs' and root's lanes are refused even with
+  `--take-over` and even when `lane_ownership = off`.
+- `lane status` shows the tree (sub and its lanes) for both root and sub (text and --json), while a depth-2 lane
+  sees only itself.
+- `lane close <sub>` refuses while it has live children unless `--cascade` (closes children first, never closing
+  the sub if a child fails to close) or the owner takes over the children; ancestor close and out-of-quota
+  `--take-over` work at both levels (root -> sub, root -> child).
+- Rex and Herdr parity, locally and with `--machine` (mirror records carry depth/parent and authorize a remote
+  sub on its machine).
+"""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import fake_rex_hygiene as hygiene  # noqa: E402
+from test_lane_core import TOOL, LifecycleTestCase, no_auto_prune  # noqa: E402
+from test_lane_machines import (  # noqa: E402
+    FAKE_CLAUDE, FAKE_HERDR, FAKE_SSH as MACHINE_FAKE_SSH, FAKE_ZSH as MACHINE_FAKE_ZSH,
+)
+from test_lane_rex import CALLER, HERDR_LANE, LaneRexTestCase  # noqa: E402
+from test_lane_rex_remote import FAKE_SSH as REX_FAKE_SSH, FAKE_ZSH as REX_FAKE_ZSH  # noqa: E402
+
+NO_AUTO_PRUNE = no_auto_prune()
+
+OTHER_HERDR_PANE = "w1:p9"
+OTHER_HERDR_SESSION = "other-session"
+OTHER_REX_BLOCK = "block:99-root2"
+
+COORDINATOR_ROUTES = """[roles.coordinator]
+kind = "claude"
+model = "claude-opus-5-5"
+effort = "high"
+
+[roles.writer]
+kind = "claude"
+model = "claude-opus-5-5"
+effort = "high"
+
+[roles.ops]
+kind = "codex"
+effort = "medium"
+"""
+
+
+def setUpModule() -> None:
+    NO_AUTO_PRUNE.start()
+    hygiene.install()
+
+
+def tearDownModule() -> None:
+    NO_AUTO_PRUNE.stop()
+
+
+def non_empty_lines(result: subprocess.CompletedProcess[str]) -> list[str]:
+    return [line for line in (result.stdout + "\n" + result.stderr).splitlines() if line.strip()]
+
+
+def clean_lane_env(env: dict[str, str]) -> None:
+    """Drop outer lane/session variables so tests stay hermetic even when invoked from inside a real lane."""
+    for key in list(env):
+        if key.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_")):
+            env.pop(key, None)
+
+
+def write_config(config_root: Path, relative: str, text: str) -> Path:
+    path = config_root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+class _SubCoordAssertionsMixin:
+    """Shared assertions across Herdr, Rex and remote suites."""
+
+    def assert_refused_one_line_root(self, result: subprocess.CompletedProcess[str], context: str = "") -> str:
+        combined = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, f"{context}: expected non-zero refusal, got 0:\n{combined}")
+        lines = non_empty_lines(result)
+        self.assertEqual(len(lines), 1, f"{context}: refusal must be one line:\n{combined}")
+        self.assertRegex(lines[0], r"(?i)\broot\b",
+                         f"{context}: refusal must name the way through (start from a root):\n{lines[0]}")
+        self.assertNotIn("delegation never nests", lines[0].lower(),
+                         f"{context}: retired wording 'delegation never nests' must not appear:\n{lines[0]}")
+        return lines[0]
+
+    def assert_refused_clean(self, result: subprocess.CompletedProcess[str], context: str = "") -> str:
+        combined = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, f"{context}: expected refusal, got 0:\n{combined}")
+        lines = non_empty_lines(result)
+        self.assertTrue(lines, f"{context}: refusal printed nothing")
+        return combined
+
+
+class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
+    """Local Herdr sub-coordinator lanes: records, fail-closed grant matrix, env hygiene, scope, status, close."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        clean_lane_env(self.env)
+        self.config_home = self.base / "config"
+        self.env["XDG_CONFIG_HOME"] = str(self.config_home)
+        self.env.pop("MUX_GUARD_LANE_OWNERSHIP", None)
+        write_config(self.config_home, "mux/routing.toml", COORDINATOR_ROUTES)
+        state = json.loads(self.state.read_text())
+        state["panes"].append({
+            "pane_id": OTHER_HERDR_PANE, "tab_id": "w1:t9", "workspace_id": "w1",
+            "label": "other-root", "agent_session": {"value": OTHER_HERDR_SESSION},
+        })
+        self.state.write_text(json.dumps(state))
+        self.lanes = self.base / "xdg/lane"
+        self.task = self.base / "task.md"
+        self.task.write_text("## Objective\nDo work.\n\n## Acceptance\nTests pass.\n")
+        self.payload = self.base / "note.txt"
+        self.payload.write_text("payload\n")
+
+    def lane_env(self, name: str, record: dict, **extra: str) -> dict[str, str]:
+        """Environment simulating a command run from inside lane `name`'s own Herdr pane."""
+        env = {
+            "CLAUDE_CODE_SESSION_ID": "",
+            "HERDR_PANE_ID": str(record["pane_id"]),
+            "LOOMATIC_LANE": name,
+            "LOOMATIC_LANE_GENERATION": str(record.get("generation", "")),
+            "LOOMATIC_LANE_ALLOW": ",".join(record.get("allow") or []),
+            **({"LOOMATIC_LANE_DEPTH": str(record["depth"])} if "depth" in record else {}),
+            **({"LOOMATIC_LANE_PARENT": str(record["parent"])} if record.get("parent") else {}),
+        }
+        return {**env, **extra}
+
+    def start_sub(self, name: str, *extra: str, **env: str) -> tuple[dict, dict[str, str]]:
+        res = self.run_tool("start", name, "--role", "coordinator", "--cwd", str(self.cwd), "--force", *extra, **env)
+        self.assertEqual(res.returncode, 0, f"start sub {name} failed:\n{res.stdout}{res.stderr}")
+        rec = self.record(name)
+        return rec, self.lane_env(name, rec)
+
+    def start_child(self, sub_env: dict[str, str], name: str, *extra: str, **env: str) -> tuple[dict, dict[str, str]]:
+        res = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), "--force", *extra,
+                            **{**sub_env, **env})
+        self.assertEqual(res.returncode, 0, f"start child {name} failed:\n{res.stdout}{res.stderr}")
+        rec = self.record(name)
+        return rec, self.lane_env(name, rec)
+
+    def test_start_coordinator_and_child_records_depth_parent_and_drives_child(self) -> None:
+        """Depth-0 root starts coordinator lane (depth=1, orchestrate=true); sub starts children (depth=2,
+        parent=<sub>, coordinator=<sub pane>, never orchestrate) and drives them end to end."""
+        plain = self.run_tool("start", "plain-1", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
+        plain_rec = self.record("plain-1")
+        self.assertEqual(plain_rec.get("depth"), 1, f"ordinary root lane should record depth=1: {plain_rec!r}")
+        self.assertFalse(plain_rec.get("orchestrate"), f"ordinary lane must not orchestrate: {plain_rec!r}")
+        self.assertIsNone(plain_rec.get("parent"), f"depth-1 lane must have no parent: {plain_rec!r}")
+
+        sub_rec, sub_env = self.start_sub("sub-a")
+        self.assertEqual(sub_rec.get("role"), "coordinator", sub_rec)
+        self.assertIs(sub_rec.get("orchestrate"), True, sub_rec)
+        self.assertEqual(sub_rec.get("depth"), 1, sub_rec)
+        self.assertIsNone(sub_rec.get("parent"), sub_rec)
+        self.assertEqual(sub_rec.get("coordinator"), "w1:p1", sub_rec)
+
+        child_rec, _ = self.start_child(sub_env, "child-1")
+        self.assertEqual(child_rec.get("depth"), 2, child_rec)
+        self.assertEqual(child_rec.get("parent"), "sub-a", child_rec)
+        self.assertEqual(child_rec.get("coordinator"), sub_rec["pane_id"], child_rec)
+        self.assertFalse(child_rec.get("orchestrate"), child_rec)
+
+        # Starting a child by --role writer also records depth=2 and parent=sub-a.
+        roled = self.run_tool("start", "child-2", "--role", "writer", "--cwd", str(self.cwd), "--force", **sub_env)
+        self.assertEqual(roled.returncode, 0, roled.stdout + roled.stderr)
+        child2_rec = self.record("child-2")
+        self.assertEqual((child2_rec.get("depth"), child2_rec.get("parent"), child2_rec.get("role")),
+                         (2, "sub-a", "writer"), child2_rec)
+        self.assertFalse(child2_rec.get("orchestrate"), child2_rec)
+
+        # Sub drives its own child through put, brief, send, wait, ack, close.
+        self.assertEqual(self.run_tool("put", "child-1", str(self.payload), "--name", "p.txt", **sub_env).returncode, 0)
+        briefed = self.run_tool("brief", "child-1", "--task", str(self.task), "--read-only", **sub_env)
+        self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
+        res_file = self.cwd / "child1-result.md"
+        res_file.write_text("RESULT: done\n")
+        sent = self.run_tool("send", "child-1", "work", "--no-wait", "--until-file", str(res_file), **sub_env)
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        res_file.write_text("done now\nRESULT: done\n")
+        future = time.time() + 5
+        os.utime(res_file, (future, future))
+        waited = self.run_tool("wait", "child-1", "--foreground", "--until-file", str(res_file), **sub_env)
+        self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
+        acked = self.run_tool("ack", "child-1", **sub_env)
+        self.assertEqual(acked.returncode, 0, acked.stdout + acked.stderr)
+        closed = self.run_tool("close", "child-1", **sub_env)
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertFalse((self.lanes / "child-1.lane").exists())
+
+    def test_third_level_and_depth2_orchestration_refused_fail_closed(self) -> None:
+        """A sub cannot start another coordinator (max depth 2); a depth-2 lane is refused on every
+        orchestration command, including when LOOMATIC_LANE is unset inside its pane."""
+        sub_rec, sub_env = self.start_sub("sub-a")
+        child_rec, child_env = self.start_child(sub_env, "child-1")
+        self.calls.unlink(missing_ok=True)
+
+        # Third level: sub starting --role coordinator must fail closed in one line naming a root.
+        third = self.run_tool("start", "sub-nested", "--role", "coordinator", "--cwd", str(self.cwd), "--force",
+                              **sub_env)
+        self.assert_refused_one_line_root(third, "sub starting --role coordinator")
+        self.assertEqual(self.calls_of("tab create"), [])
+        self.assertFalse((self.lanes / "sub-nested.lane").exists())
+
+        # Depth-2 lane refused on every orchestration command.
+        commands = (
+            ("start", ("start", "grand", "--kind", "claude", "--cwd", str(self.cwd), "--force")),
+            ("send", ("send", "sub-a", "hi", "--no-wait")),
+            ("wait", ("wait", "sub-a", "--foreground", "--timeout-min", "0.01")),
+            ("watch", ("watch", "sub-a", "--foreground", "--timeout-min", "0.01")),
+            ("brief", ("brief", "sub-a", "--task", str(self.task), "--read-only")),
+            ("put", ("put", "sub-a", str(self.payload))),
+            ("allow", ("allow", "sub-a", "+merge")),
+            ("ack", ("ack", "sub-a")),
+            ("close", ("close", "sub-a")),
+            ("quota mark", ("quota", "mark", "writer")),
+        )
+        for label, argv in commands:
+            with self.subTest(command=label):
+                res = self.run_tool(*argv, **child_env)
+                self.assert_refused_one_line_root(res, f"depth-2 {label}")
+        self.assertEqual(self.calls_of("tab create"), [])
+        self.assertEqual(self.calls_of("agent prompt"), [])
+        self.assertEqual(self.calls_of("pane close"), [])
+        self.assertTrue((self.lanes / "sub-a.lane").exists())
+
+        # Unsetting LOOMATIC_LANE inside child-1's pane still refuses (caller_lane pane lookup).
+        stripped = {"CLAUDE_CODE_SESSION_ID": "", "HERDR_PANE_ID": child_rec["pane_id"]}
+        for label, argv in (("start", ("start", "grand2", "--kind", "claude", "--cwd", str(self.cwd), "--force")),
+                            ("ack", ("ack", "sub-a"))):
+            with self.subTest(stripped=label):
+                res = self.run_tool(*argv, **stripped)
+                self.assert_refused_one_line_root(res, f"depth-2 stripped env {label}")
+
+    def test_refuse_in_lane_grant_predicate_matrix_fail_closed(self) -> None:
+        """Every single condition of the depth-1 coordinator grant is required; dropping any one refuses.
+        Root-only commands (suspend, resume, real prune, quota clear) remain refused for valid subs."""
+        sub_rec, sub_env = self.start_sub("sub-a")
+        plain = self.run_tool("start", "plain-1", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
+        plain_rec = self.record("plain-1")
+
+        # Ordinary depth-1 lane without grant is refused in one line naming a root.
+        plain_env = self.lane_env("plain-1", plain_rec)
+        self.assert_refused_one_line_root(
+            self.run_tool("start", "nope-plain", "--kind", "claude", "--cwd", str(self.cwd), "--force", **plain_env),
+            "ordinary depth-1 lane",
+        )
+
+        # Each tampered record or mismatched env predicate must independently refuse.
+        sub_path = self.lanes / "sub-a.lane"
+        original_text = sub_path.read_text()
+
+        def try_start(env_override: dict[str, str], mutated: dict | str | None, label: str) -> None:
+            try:
+                if mutated is None:
+                    sub_path.unlink(missing_ok=True)
+                elif isinstance(mutated, str):
+                    sub_path.write_text(mutated)
+                else:
+                    sub_path.write_text(json.dumps(mutated))
+                self.calls.unlink(missing_ok=True)
+                res = self.run_tool("start", "nope-x", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                                    **env_override)
+                self.assert_refused_one_line_root(res, label)
+                self.assertEqual(self.calls_of("tab create"), [], f"{label}: must create no tab")
+                self.assertFalse((self.lanes / "nope-x.lane").exists(), f"{label}: must write no record")
+            finally:
+                sub_path.write_text(original_text)
+
+        mutations = (
+            ("orchestrate missing", {k: v for k, v in sub_rec.items() if k != "orchestrate"}, sub_env),
+            ("orchestrate false", {**sub_rec, "orchestrate": False}, sub_env),
+            ("orchestrate non-bool string", {**sub_rec, "orchestrate": "true"}, sub_env),
+            ("role not coordinator", {**sub_rec, "role": "writer"}, sub_env),
+            ("role missing", {k: v for k, v in sub_rec.items() if k != "role"}, sub_env),
+            ("depth 2", {**sub_rec, "depth": 2}, sub_env),
+            ("depth 0", {**sub_rec, "depth": 0}, sub_env),
+            ("depth missing", {k: v for k, v in sub_rec.items() if k != "depth"}, sub_env),
+            ("generation mismatch", sub_rec, {**sub_env, "LOOMATIC_LANE_GENERATION": "0000000000000000"}),
+            ("generation unset", sub_rec, {**sub_env, "LOOMATIC_LANE_GENERATION": ""}),
+            ("pane mismatch (impersonation from plain-1)", sub_rec,
+             {**sub_env, "HERDR_PANE_ID": plain_rec["pane_id"]}),
+            ("record unreadable JSON", "{not-json", sub_env),
+            ("record missing", None, sub_env),
+            ("UNNAMED_LANE via shims", sub_rec,
+             {"CLAUDE_CODE_SESSION_ID": "", "HERDR_PANE_ID": "w1:p1", "LOOMATIC_LANE_SHIMS": "/tmp/shims"}),
+            ("UNNAMED_LANE via former DOTFILES_LANE", sub_rec,
+             {"CLAUDE_CODE_SESSION_ID": "", "HERDR_PANE_ID": "w1:p1", "DOTFILES_LANE": "sub-a"}),
+        )
+        for label, mutated, env_override in mutations:
+            with self.subTest(predicate=label):
+                try_start(env_override, mutated, label)
+
+        # Root-only commands stay refused even for a valid depth-1 sub-coordinator.
+        for label, argv in (("suspend", ("suspend", "--all")),
+                            ("resume", ("resume",)),
+                            ("prune", ("prune",)),
+                            ("quota clear", ("quota", "clear"))):
+            with self.subTest(root_only=label):
+                res = self.run_tool(*argv, **sub_env)
+                self.assert_refused_one_line_root(res, f"sub root-only {label}")
+
+        # Allowed non-root-only operations for a valid sub: quota mark and read-only prune --dry-run.
+        marked = self.run_tool("quota", "mark", "writer", **sub_env)
+        self.assertEqual(marked.returncode, 0, marked.stdout + marked.stderr)
+        dry = self.run_tool("prune", "--dry-run", **sub_env)
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+
+    def test_inherited_env_cannot_forge_depth_or_leak_grant_into_child(self) -> None:
+        """A child pane started from a sub never inherits the sub's LOOMATIC_LANE* grant; records, not env,
+        are authoritative."""
+        sub_rec, sub_env = self.start_sub("sub-a", "--allow", "merge")
+        poisoned_sub_env = {**sub_env, "LOOMATIC_LANE_DEPTH": "1", "LOOMATIC_LANE_ORCHESTRATE": "1"}
+        child_rec, child_env = self.start_child(poisoned_sub_env, "child-1")
+
+        # Check the Herdr tab creation and pane export for child-1: no parent name, no parent allow, no depth-1 grant.
+        child_pane = next(p for p in self.panes() if p["pane_id"] == child_rec["pane_id"])
+        self.assertEqual(child_pane["env"].get("LOOMATIC_LANE"), "child-1")
+        export_line = child_pane["typed"][0].partition(";")[0]
+        self.assertIn("LOOMATIC_LANE=child-1", export_line)
+        self.assertIn("LOOMATIC_LANE_ALLOW= ", export_line + " ")
+        self.assertIn(f"LOOMATIC_LANE_GENERATION={child_rec['generation']}", export_line)
+        self.assertNotIn("LOOMATIC_LANE=sub-a", export_line)
+        self.assertNotIn("LOOMATIC_LANE_ALLOW=merge", export_line)
+        self.assertNotIn(f"LOOMATIC_LANE_GENERATION={sub_rec['generation']}", export_line)
+        self.assertNotIn("LOOMATIC_LANE_DEPTH=1", export_line)
+        self.assertNotIn("LOOMATIC_LANE_ORCHESTRATE", export_line)
+
+        # Inside child-1's pane, forging env vars to claim depth=1 or impersonate sub-a must fail closed.
+        forged_own = {**child_env, "LOOMATIC_LANE_DEPTH": "1", "LOOMATIC_LANE_ORCHESTRATE": "1"}
+        self.assert_refused_one_line_root(
+            self.run_tool("start", "forged-1", "--kind", "claude", "--cwd", str(self.cwd), "--force", **forged_own),
+            "child forging LOOMATIC_LANE_DEPTH=1",
+        )
+        impersonate_sub = {
+            **child_env,
+            "LOOMATIC_LANE": "sub-a",
+            "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
+            "LOOMATIC_LANE_DEPTH": "1",
+            "LOOMATIC_LANE_ORCHESTRATE": "1",
+        }
+        self.assert_refused_one_line_root(
+            self.run_tool("start", "forged-2", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                          **impersonate_sub),
+            "child impersonating sub-a env from child pane",
+        )
+        self.assertFalse((self.lanes / "forged-1.lane").exists())
+        self.assertFalse((self.lanes / "forged-2.lane").exists())
+
+    def test_sub_coordinator_cannot_broaden_capabilities(self) -> None:
+        """Delegation never broadens authority: a sub's `start --allow` and `lane allow` must be a subset
+        of the sub's own capabilities."""
+        _, sub_env = self.start_sub("sub-a", "--allow", "merge,forge-ready")
+        _, empty_env = self.start_sub("sub-empty")
+
+        # Subset allowed on start.
+        child_rec, _ = self.start_child(sub_env, "child-ok", "--allow", "merge")
+        self.assertEqual(child_rec.get("allow"), ["merge"])
+
+        # Broadening on start refused with zero side effects.
+        self.calls.unlink(missing_ok=True)
+        for name, allow_arg, env in (
+            ("child-bad1", "push-force", sub_env),
+            ("child-bad2", "merge,forge-finish", sub_env),
+            ("child-bad3", "merge", empty_env),
+        ):
+            with self.subTest(start_broaden=name):
+                res = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), "--allow", allow_arg,
+                                    "--force", **env)
+                self.assert_refused_clean(res, f"broaden on start {name}")
+                self.assertFalse((self.lanes / f"{name}.lane").exists())
+        self.assertEqual(self.calls_of("tab create"), [])
+
+        # `lane allow` within sub's capabilities succeeds; broadening is refused.
+        add_ok = self.run_tool("allow", "child-ok", "+forge-ready", **sub_env)
+        self.assertEqual(add_ok.returncode, 0, add_ok.stdout + add_ok.stderr)
+        self.assertEqual(self.record("child-ok")["allow"], ["merge", "forge-ready"])
+        drop_ok = self.run_tool("allow", "child-ok", "-merge", **sub_env)
+        self.assertEqual(drop_ok.returncode, 0, drop_ok.stdout + drop_ok.stderr)
+        self.assertEqual(self.record("child-ok")["allow"], ["forge-ready"])
+
+        for cap in ("+push-force", "+forge-finish"):
+            with self.subTest(allow_broaden=cap):
+                res = self.run_tool("allow", "child-ok", cap, **sub_env)
+                self.assert_refused_clean(res, f"broaden via allow {cap}")
+                self.assertEqual(self.record("child-ok")["allow"], ["forge-ready"])
+
+    def test_subtree_scope_and_bounded_take_over(self) -> None:
+        """A sub may only operate on its own children; sibling subs' lanes and root lanes are refused
+        even with --take-over and even when lane_ownership is off."""
+        _, sub_a_env = self.start_sub("sub-a", "--allow", "merge")
+        _, sub_b_env = self.start_sub("sub-b", "--allow", "merge")
+        root_lane = self.run_tool("start", "root-lane", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        self.assertEqual(root_lane.returncode, 0, root_lane.stdout + root_lane.stderr)
+        child_a_rec, _ = self.start_child(sub_a_env, "child-a")
+        child_b_rec, _ = self.start_child(sub_b_env, "child-b")
+
+        off_sub_a = {**sub_a_env, "MUX_GUARD_LANE_OWNERSHIP": "off"}
+        self.calls.unlink(missing_ok=True)
+        for target in ("child-b", "sub-b", "root-lane"):
+            for label, argv in (
+                ("send", ("send", target, "hi", "--no-wait")),
+                ("send --take-over", ("send", target, "hi", "--no-wait", "--take-over")),
+                ("wait", ("wait", target, "--foreground", "--timeout-min", "0.01")),
+                ("watch", ("watch", target, "--foreground", "--timeout-min", "0.01")),
+                ("brief", ("brief", target, "--task", str(self.task), "--read-only")),
+                ("put", ("put", target, str(self.payload))),
+                ("allow", ("allow", target, "+merge")),
+                ("allow --take-over", ("allow", target, "+merge", "--take-over")),
+                ("ack", ("ack", target)),
+                ("close", ("close", target)),
+                ("close --take-over", ("close", target, "--take-over")),
+            ):
+                with self.subTest(target=target, command=label):
+                    res = self.run_tool(*argv, **off_sub_a)
+                    self.assert_refused_clean(res, f"sub-a {label} on {target}")
+        self.assertEqual(self.calls_of("agent prompt"), [])
+        self.assertEqual(self.calls_of("pane close"), [])
+        self.assertEqual(self.record("child-b")["coordinator"], child_b_rec["coordinator"])
+        self.assertEqual(self.record("root-lane")["coordinator"], "w1:p1")
+        self.assertEqual(self.record("child-a")["coordinator"], child_a_rec["coordinator"])
+
+    def test_status_shows_tree_for_root_and_sub(self) -> None:
+        """`lane status` shows the tree (sub and its lanes) for root and for the sub itself; a depth-2 lane
+        sees only itself; another root's tree is hidden without --all."""
+        root_lane = self.run_tool("start", "root-lane", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        self.assertEqual(root_lane.returncode, 0, root_lane.stdout + root_lane.stderr)
+        _, sub_a_env = self.start_sub("sub-a")
+        _, sub_b_env = self.start_sub("sub-b")
+        _, child_a1_env = self.start_child(sub_a_env, "child-a1")
+        self.start_child(sub_a_env, "child-a2")
+        self.start_child(sub_b_env, "child-b1")
+
+        # Another root's sub and child (not in w1:p1's default status).
+        other_root_env = {"CLAUDE_CODE_SESSION_ID": OTHER_HERDR_SESSION, "HERDR_PANE_ID": OTHER_HERDR_PANE}
+        _, other_sub_env = self.start_sub("other-sub", **other_root_env)
+        self.start_child(other_sub_env, "other-child")
+
+        # Sub-a sees itself and its own children only.
+        sub_json = self.run_tool("status", "--json", **sub_a_env)
+        self.assertEqual(sub_json.returncode, 0, sub_json.stdout + sub_json.stderr)
+        sub_rows = {row["lane"]: row for row in json.loads(sub_json.stdout)}
+        self.assertEqual(set(sub_rows), {"sub-a", "child-a1", "child-a2"}, sub_rows)
+        self.assertEqual((sub_rows["sub-a"].get("depth"), sub_rows["sub-a"].get("role")), (1, "coordinator"))
+        self.assertEqual((sub_rows["child-a1"].get("depth"), sub_rows["child-a1"].get("parent")), (2, "sub-a"))
+        self.assertEqual((sub_rows["child-a2"].get("depth"), sub_rows["child-a2"].get("parent")), (2, "sub-a"))
+        sub_text = self.run_tool("status", **sub_a_env).stdout
+        for name in ("sub-a", "child-a1", "child-a2"):
+            self.assertIn(name, sub_text)
+        for hidden in ("root-lane", "sub-b", "child-b1", "other-sub", "other-child"):
+            self.assertNotIn(hidden, sub_text)
+
+        # Depth-2 lane sees only itself.
+        child_json = self.run_tool("status", "--json", **child_a1_env)
+        self.assertEqual(child_json.returncode, 0, child_json.stdout + child_json.stderr)
+        self.assertEqual([row["lane"] for row in json.loads(child_json.stdout)], ["child-a1"])
+
+        # Main root's default status shows its tree (subs and their children), excluding other-root's tree.
+        root_json = self.run_tool("status", "--json")
+        self.assertEqual(root_json.returncode, 0, root_json.stdout + root_json.stderr)
+        root_rows = {row["lane"]: row for row in json.loads(root_json.stdout)}
+        self.assertEqual(set(root_rows), {"root-lane", "sub-a", "child-a1", "child-a2", "sub-b", "child-b1"},
+                         root_rows)
+        self.assertEqual((root_rows["child-a1"].get("depth"), root_rows["child-a1"].get("parent")), (2, "sub-a"))
+        self.assertEqual((root_rows["child-b1"].get("depth"), root_rows["child-b1"].get("parent")), (2, "sub-b"))
+
+        root_text = self.run_tool("status").stdout
+        for name in ("root-lane", "sub-a", "child-a1", "child-a2", "sub-b", "child-b1"):
+            self.assertIn(name, root_text)
+        for hidden in ("other-sub", "other-child"):
+            self.assertNotIn(hidden, root_text)
+        self.assertLess(root_text.index("sub-a"), root_text.index("child-a1"), root_text)
+        self.assertLess(root_text.index("sub-a"), root_text.index("child-a2"), root_text)
+        self.assertLess(root_text.index("sub-b"), root_text.index("child-b1"), root_text)
+
+        # `--all` includes every tree.
+        all_rows = {row["lane"] for row in json.loads(self.run_tool("status", "--all", "--json").stdout)}
+        self.assertTrue({"other-sub", "other-child"}.issubset(all_rows), all_rows)
+
+    def test_close_sub_refuses_with_live_children_cascade_and_owner_take_over(self) -> None:
+        """`lane close <sub>` refuses while it has live children unless `--cascade` (closes children first,
+        aborting parent close if a child fails) or the owner takes over the children."""
+        sub_rec, sub_env = self.start_sub("sub-a")
+        c1_rec, _ = self.start_child(sub_env, "child-1")
+        c2_rec, _ = self.start_child(sub_env, "child-2")
+        self.calls.unlink(missing_ok=True)
+
+        # Plain close refused while children live, naming --cascade and leaving everything open.
+        refused = self.run_tool("close", "sub-a")
+        combined = self.assert_refused_clean(refused, "close sub with live children")
+        self.assertIn("--cascade", combined)
+        self.assertEqual(self.calls_of("pane close"), [])
+        for name in ("sub-a", "child-1", "child-2"):
+            self.assertTrue((self.lanes / f"{name}.lane").exists())
+
+        # --cascade while a child is still working must fail and leave sub-a open.
+        self.set_status("child-1", "working")
+        partial = self.run_tool("close", "sub-a", "--cascade")
+        self.assertNotEqual(partial.returncode, 0, partial.stdout + partial.stderr)
+        self.assertTrue((self.lanes / "child-1.lane").exists())
+        self.assertTrue((self.lanes / "sub-a.lane").exists(), "sub-a must stay open when a child fails to close")
+
+        # Once all children are idle, --cascade closes children first, then sub-a.
+        self.set_status("child-1", "idle")
+        self.calls.unlink(missing_ok=True)
+        cascaded = self.run_tool("close", "sub-a", "--cascade")
+        self.assertEqual(cascaded.returncode, 0, cascaded.stdout + cascaded.stderr)
+        closes = self.calls_of("pane close")
+        self.assertIn(f"herdr pane close {sub_rec['pane_id']}", closes)
+        self.assertIn(f"herdr pane close {c1_rec['pane_id']}", closes)
+        self.assertLess(closes.index(f"herdr pane close {c1_rec['pane_id']}"),
+                        closes.index(f"herdr pane close {sub_rec['pane_id']}"), closes)
+        if f"herdr pane close {c2_rec['pane_id']}" in closes:
+            self.assertLess(closes.index(f"herdr pane close {c2_rec['pane_id']}"),
+                            closes.index(f"herdr pane close {sub_rec['pane_id']}"), closes)
+        for name in ("sub-a", "child-1", "child-2"):
+            self.assertFalse((self.lanes / f"{name}.lane").exists())
+
+        # Owner takes over the sub's child -> plain `lane close <sub>` succeeds and leaves the adopted child alive.
+        _, sub_b_env = self.start_sub("sub-b")
+        self.start_child(sub_b_env, "child-keep")
+        taken = self.run_tool("send", "child-keep", "adopted", "--no-wait", "--take-over")
+        self.assertEqual(taken.returncode, 0, taken.stdout + taken.stderr)
+        self.assertEqual(self.record("child-keep")["coordinator"], "w1:p1")
+        closed_b = self.run_tool("close", "sub-b")
+        self.assertEqual(closed_b.returncode, 0, closed_b.stdout + closed_b.stderr)
+        self.assertFalse((self.lanes / "sub-b.lane").exists())
+        self.assertTrue((self.lanes / "child-keep.lane").exists())
+
+    def test_out_of_quota_take_over_and_ancestor_close_at_both_levels(self) -> None:
+        """Out-of-quota adoption (--take-over) works at both levels (root -> sub, root -> child) even under
+        lane_ownership = enforce, and an ancestor root may close its sub's child."""
+        write_config(self.config_home, "mux/config.toml", 'backend = "herdr"\n\n[guards]\nlane_ownership = "enforce"\n')
+        sub_rec, sub_env = self.start_sub("sub-a")
+        child_rec, _ = self.start_child(sub_env, "child-a")
+        other_root = {"CLAUDE_CODE_SESSION_ID": OTHER_HERDR_SESSION, "HERDR_PANE_ID": OTHER_HERDR_PANE}
+
+        # Level 1: root 2 cannot drive sub-a without --take-over, adopts it with --take-over.
+        blocked_l1 = self.run_tool("send", "sub-a", "ping", "--no-wait", **other_root)
+        self.assert_refused_clean(blocked_l1, "root 2 send sub-a without take-over")
+        adopt_l1 = self.run_tool("send", "sub-a", "adopted", "--no-wait", "--take-over", **other_root)
+        self.assertEqual(adopt_l1.returncode, 0, adopt_l1.stdout + adopt_l1.stderr)
+        sub_after = self.record("sub-a")
+        self.assertEqual(sub_after["coordinator"], OTHER_HERDR_PANE)
+        self.assertEqual((sub_after.get("role"), sub_after.get("orchestrate"), sub_after.get("depth")),
+                         ("coordinator", True, 1))
+        # sub-a still owns child-a and can drive it.
+        self.assertEqual(self.record("child-a")["coordinator"], sub_rec["pane_id"])
+        self.assertEqual(self.run_tool("send", "child-a", "still mine", "--no-wait", **sub_env).returncode, 0)
+
+        # Level 2: root 2 cannot drive child-a without --take-over, adopts it with --take-over.
+        blocked_l2 = self.run_tool("send", "child-a", "ping", "--no-wait", **other_root)
+        self.assert_refused_clean(blocked_l2, "root 2 send child-a without take-over")
+        adopt_l2 = self.run_tool("send", "child-a", "adopted", "--no-wait", "--take-over", **other_root)
+        self.assertEqual(adopt_l2.returncode, 0, adopt_l2.stdout + adopt_l2.stderr)
+        self.assertEqual(self.record("child-a")["coordinator"], OTHER_HERDR_PANE)
+        self.assertEqual(self.run_tool("close", "child-a", **other_root).returncode, 0)
+        self.assertFalse((self.lanes / "child-a.lane").exists())
+        self.assertNotEqual(child_rec["pane_id"], sub_rec["pane_id"])
+
+        # Ancestor close: root 2 (now sub-a's coordinator) can close sub-a's child directly; non-ancestor root 1 cannot.
+        self.start_child(sub_env, "child-anc")
+        self.start_child(sub_env, "child-nonanc")
+        anc_close = self.run_tool("close", "child-anc", **other_root)
+        self.assertEqual(anc_close.returncode, 0, anc_close.stdout + anc_close.stderr)
+        self.assertFalse((self.lanes / "child-anc.lane").exists())
+        non_anc = self.run_tool("close", "child-nonanc")  # root 1 is no longer sub-a's coordinator
+        self.assert_refused_clean(non_anc, "non-ancestor root plain close of child")
+        self.assertTrue((self.lanes / "child-nonanc.lane").exists())
+
+
+class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
+    """Local Rex sub-coordinator parity: records, depth, env hygiene, scope, status tree, cascade close, take-over."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.config_home = self.tmp / "config"
+        write_config(self.config_home, "mux/routing.toml", COORDINATOR_ROUTES)
+
+    def env(self, **extra: str) -> dict[str, str]:
+        base = super().env(XDG_CONFIG_HOME=str(self.config_home))
+        clean_lane_env(base)
+        return {**base, **extra}
+
+    def sub_env(self, name: str, record: dict, **extra: str) -> dict[str, str]:
+        return {
+            "REX_BLOCK": str(record["pane_id"]),
+            "LOOMATIC_LANE": name,
+            "LOOMATIC_LANE_GENERATION": str(record.get("generation", "")),
+            "LOOMATIC_LANE_ALLOW": ",".join(record.get("allow") or []),
+            **({"LOOMATIC_LANE_DEPTH": str(record["depth"])} if "depth" in record else {}),
+            **({"LOOMATIC_LANE_PARENT": str(record["parent"])} if record.get("parent") else {}),
+            **extra,
+        }
+
+    def test_rex_sub_coordinator_records_depth_env_hygiene_and_refusals(self) -> None:
+        """On Rex, sub-coordinator records depth=1/orchestrate=true, starts depth-2 child with clean
+        LOOMATIC_LANE* env, refuses 3rd level, broadening, depth-2 orchestration and env forgery."""
+        started = self.lane("start", "sub-a", "--role", "coordinator", "--allow", "merge", "--cwd", str(self.cwd),
+                            "--force", FAKE_AGENT_MODE="idle")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        sub_rec = self.record("sub-a")
+        self.assertEqual((sub_rec.get("role"), sub_rec.get("orchestrate"), sub_rec.get("depth"),
+                          sub_rec.get("parent"), sub_rec.get("coordinator"), sub_rec.get("backend")),
+                         ("coordinator", True, 1, None, CALLER, "rex"), sub_rec)
+
+        sub_env = self.sub_env("sub-a", sub_rec, LOOMATIC_LANE_DEPTH="1", LOOMATIC_LANE_ORCHESTRATE="1")
+        child = self.lane("start", "child-1", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                          FAKE_AGENT_MODE="idle", **sub_env)
+        self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+        child_rec = self.record("child-1")
+        self.assertEqual((child_rec.get("depth"), child_rec.get("parent"), child_rec.get("coordinator"),
+                          child_rec.get("backend")),
+                         (2, "sub-a", sub_rec["pane_id"], "rex"), child_rec)
+        self.assertFalse(child_rec.get("orchestrate"), child_rec)
+
+        # Child harness env carries only child-1's identity and empty allow, never sub-a's grant/allow.
+        seen = self.agent_env(child_rec["pane_id"])
+        self.assertEqual(seen["LOOMATIC_LANE"], "child-1")
+        self.assertEqual(seen["LOOMATIC_LANE_ALLOW"], "")
+        self.assertEqual(seen["LOOMATIC_LANE_GENERATION"], child_rec["generation"])
+        self.assertNotEqual(seen["LOOMATIC_LANE_GENERATION"], sub_rec["generation"])
+        window_calls = [call for call in self.calls() if call[:2] == ["window", "new"] and "child-1" in call]
+        self.assertTrue(window_calls, self.calls())
+        env_flags = [window_calls[-1][i + 1] for i, w in enumerate(window_calls[-1][:-1]) if w == "--env"]
+        self.assertNotIn("LOOMATIC_LANE_DEPTH=1", env_flags)
+        self.assertNotIn("LOOMATIC_LANE_ORCHESTRATE=1", env_flags)
+
+        # Third level refused.
+        third = self.lane("start", "sub-2", "--role", "coordinator", "--cwd", str(self.cwd), "--force", **sub_env)
+        self.assert_refused_one_line_root(third, "rex sub starting --role coordinator")
+        self.assertFalse((self.lanes / "sub-2.lane").exists())
+
+        # Broadening refused.
+        broaden = self.lane("start", "child-bad", "--kind", "claude", "--allow", "push-force", "--cwd", str(self.cwd),
+                            "--force", **sub_env)
+        self.assert_refused_clean(broaden, "rex sub broadening --allow")
+        self.assertFalse((self.lanes / "child-bad.lane").exists())
+
+        # Depth-2 lane refused even when forging env vars or impersonating sub-a from child's block.
+        child_env = self.sub_env("child-1", child_rec, LOOMATIC_LANE_DEPTH="1", LOOMATIC_LANE_ORCHESTRATE="1")
+        self.assert_refused_one_line_root(
+            self.lane("start", "grand", "--kind", "claude", "--cwd", str(self.cwd), "--force", **child_env),
+            "rex depth-2 lane start",
+        )
+        impersonate = {**child_env, "LOOMATIC_LANE": "sub-a", "LOOMATIC_LANE_GENERATION": sub_rec["generation"]}
+        self.assert_refused_one_line_root(
+            self.lane("start", "grand2", "--kind", "claude", "--cwd", str(self.cwd), "--force", **impersonate),
+            "rex child impersonating sub-a",
+        )
+
+    def test_rex_status_tree_scope_cascade_close_and_take_over(self) -> None:
+        """On Rex: status tree, subtree isolation, cascade close ordering and two-level --take-over."""
+        with self.edit_state() as state:
+            state["blocks"][OTHER_REX_BLOCK] = {"window_id": "window:99", "session": state["session"], "label": "root2"}
+        write_config(self.config_home, "mux/config.toml", 'backend = "rex"\n\n[guards]\nlane_ownership = "enforce"\n')
+
+        self.assertEqual(self.lane("start", "sub-a", "--role", "coordinator", "--cwd", str(self.cwd), "--force",
+                                   FAKE_AGENT_MODE="idle").returncode, 0)
+        self.assertEqual(self.lane("start", "sub-b", "--role", "coordinator", "--cwd", str(self.cwd), "--force",
+                                   FAKE_AGENT_MODE="idle").returncode, 0)
+        sub_a = self.record("sub-a")
+        sub_b = self.record("sub-b")
+        sub_a_env = self.sub_env("sub-a", sub_a)
+        sub_b_env = self.sub_env("sub-b", sub_b)
+        self.assertEqual(self.lane("start", "child-a", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                                   FAKE_AGENT_MODE="idle", **sub_a_env).returncode, 0)
+        self.assertEqual(self.lane("start", "child-b", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                                   FAKE_AGENT_MODE="idle", **sub_b_env).returncode, 0)
+        child_b = self.record("child-b")
+
+        # Status tree for root and sub-a.
+        root_rows = {row["lane"]: row for row in json.loads(self.lane("status", "--json").stdout)}
+        self.assertEqual(set(root_rows), {"sub-a", "child-a", "sub-b", "child-b"}, root_rows)
+        self.assertEqual((root_rows["child-a"].get("depth"), root_rows["child-a"].get("parent")), (2, "sub-a"))
+        sub_rows = {row["lane"]: row for row in json.loads(self.lane("status", "--json", **sub_a_env).stdout)}
+        self.assertEqual(set(sub_rows), {"sub-a", "child-a"}, sub_rows)
+
+        # Subtree scope: sub-a cannot drive or --take-over child-b.
+        self.assert_refused_clean(
+            self.lane("close", "child-b", "--take-over", **{**sub_a_env, "MUX_GUARD_LANE_OWNERSHIP": "off"}),
+            "rex sub-a close --take-over sibling child-b",
+        )
+        self.assertTrue((self.lanes / "child-b.lane").exists())
+
+        # Plain close sub-b refuses while child-b is live; --cascade closes child-b before sub-b.
+        refused = self.lane("close", "sub-b")
+        self.assertIn("--cascade", self.assert_refused_clean(refused, "rex plain close sub-b"))
+        self.log.write_text("")
+        cascaded = self.lane("close", "sub-b", "--cascade")
+        self.assertEqual(cascaded.returncode, 0, cascaded.stdout + cascaded.stderr)
+        closed_blocks = [call[2] for call in self.calls() if call[:2] == ["block", "close"]]
+        self.assertIn(child_b["pane_id"], closed_blocks)
+        self.assertIn(sub_b["pane_id"], closed_blocks)
+        self.assertLess(closed_blocks.index(child_b["pane_id"]), closed_blocks.index(sub_b["pane_id"]), closed_blocks)
+        self.assertFalse((self.lanes / "child-b.lane").exists())
+        self.assertFalse((self.lanes / "sub-b.lane").exists())
+
+        # Two-level --take-over by root2.
+        l1 = self.lane("send", "sub-a", "adopted", "--no-wait", "--take-over", REX_BLOCK=OTHER_REX_BLOCK)
+        self.assertEqual(l1.returncode, 0, l1.stdout + l1.stderr)
+        self.assertEqual(self.record("sub-a")["coordinator"], OTHER_REX_BLOCK)
+        l2 = self.lane("send", "child-a", "adopted", "--no-wait", "--take-over", REX_BLOCK=OTHER_REX_BLOCK)
+        self.assertEqual(l2.returncode, 0, l2.stdout + l2.stderr)
+        self.assertEqual(self.record("child-a")["coordinator"], OTHER_REX_BLOCK)
+
+
+class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase):
+    """Remote `--machine` sub-coordinator on Herdr: mirror carries depth/parent/orchestrate and authorizes
+    the sub on its machine."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        self.bin_dir = self.base / "bin"
+        self.bin_dir.mkdir()
+        for name, body in (("herdr", FAKE_HERDR), ("ssh", MACHINE_FAKE_SSH), ("zsh", MACHINE_FAKE_ZSH),
+                           ("claude", FAKE_CLAUDE),
+                           ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{TOOL}" "$@"\n')):
+            (self.bin_dir / name).write_text(body)
+            (self.bin_dir / name).chmod(0o755)
+        self.calls = self.base / "calls.log"
+        self.routes = self.base / "routes.log"
+        self.state = self.base / "state"
+        self.peer = self.base / "peer-state/lane"
+        self.worktree = self.base / "remote-worktree"
+        self.worktree.mkdir()
+        self.config_home = self.base / "config"
+        write_config(self.config_home, "mux/routing.toml", COORDINATOR_ROUTES)
+        heavy = self.base / "heavy-status.py"
+        heavy.write_text('import json, os\nprint(json.dumps({"max": 4, "slots": [], "cores": 16, "lane_budget": 10, '
+                         '"load": [float(os.environ.get("FAKE_LOAD", "0.5"))] * 3}))\n')
+        path = os.pathsep.join([str(self.bin_dir), *(d for d in os.environ["PATH"].split(os.pathsep)
+                                                     if d and not (Path(d) / "git-ff-default").exists())])
+        self.env = {
+            **os.environ, "MUX_BACKEND": "herdr", "PATH": path, "HOME": str(self.base / "home"),
+            "XDG_CONFIG_HOME": str(self.config_home), "XDG_STATE_HOME": str(self.state),
+            "FAKE_LOG": str(self.calls), "FAKE_DIR": str(self.base), "FAKE_PEER_STATE": str(self.peer.parent),
+            "FAKE_COORD_STATE": str(self.state), "FAKE_ROUTE_LOG": str(self.routes),
+            "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
+            "LANE_HEAVY_BIN": str(heavy),
+        }
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "FAKE_SSH_DOWN", "FAKE_REMOTE_PROTOCOL",
+                    "CLAUDE_CONFIG_DIR", "MUX_GUARD_LANE_OWNERSHIP"):
+            self.env.pop(key, None)
+        for key in [k for k in self.env if k.startswith("LANE_HEAVY_") and k != "LANE_HEAVY_BIN"]:
+            del self.env[key]
+        clean_lane_env(self.env)
+
+    def run_tool(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(TOOL), *args], env={**self.env, **env},
+                              capture_output=True, text=True, timeout=60)
+
+    def record(self, lane: str) -> dict:
+        return json.loads((self.state / f"lane/{lane}.lane").read_text())
+
+    def test_remote_herdr_sub_mirror_records_and_authorizes_children(self) -> None:
+        """Starting a remote Herdr sub writes role=coordinator, orchestrate=true, depth=1 in both start
+        record and mirror; on the remote machine the sub starts depth-2 children via its mirror grant."""
+        started = self.run_tool("start", "sub-r", "--role", "coordinator", "--machine", "box2",
+                                "--cwd", str(self.worktree))
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        rec = self.record("sub-r")
+        mirror = json.loads((self.peer / "sub-r.mirror").read_text())
+        for where, data in (("start record", rec), ("mirror", mirror)):
+            self.assertEqual(data.get("role"), "coordinator", f"{where}: {data!r}")
+            self.assertIs(data.get("orchestrate"), True, f"{where}: {data!r}")
+            self.assertEqual(data.get("depth"), 1, f"{where}: {data!r}")
+            self.assertIsNone(data.get("parent"), f"{where}: {data!r}")
+
+        # On the remote machine (only sub-r.mirror exists there, no sub-r.lane): sub-r starts child-r.
+        peer_sub_env = {
+            "XDG_STATE_HOME": str(self.peer.parent),
+            "FAKE_ON_PEER": "1",
+            "HERDR_PANE_ID": mirror["pane_id"],
+            "FAKE_PANE": mirror["pane_id"],
+            "LOOMATIC_LANE": "sub-r",
+            "LOOMATIC_LANE_GENERATION": mirror["generation"],
+        }
+        child = self.run_tool("start", "child-r", "--kind", "claude", "--cwd", str(self.worktree), **peer_sub_env)
+        self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+        child_rec = json.loads((self.peer / "child-r.lane").read_text())
+        self.assertEqual((child_rec.get("depth"), child_rec.get("parent"), child_rec.get("coordinator")),
+                         (2, "sub-r", mirror["pane_id"]), child_rec)
+        self.assertFalse(child_rec.get("orchestrate"), child_rec)
+
+        # Remote sub cannot start a third level, and mismatched generation/pane on its mirror is refused.
+        self.assert_refused_one_line_root(
+            self.run_tool("start", "sub-nested", "--role", "coordinator", "--cwd", str(self.worktree), **peer_sub_env),
+            "remote herdr sub starting coordinator",
+        )
+        self.assert_refused_one_line_root(
+            self.run_tool("start", "bad-gen", "--kind", "claude", "--cwd", str(self.worktree),
+                          **{**peer_sub_env, "LOOMATIC_LANE_GENERATION": "wrong"}),
+            "remote herdr sub generation mismatch",
+        )
+        self.assert_refused_one_line_root(
+            self.run_tool("start", "bad-pane", "--kind", "claude", "--cwd", str(self.worktree),
+                          **{**peer_sub_env, "HERDR_PANE_ID": "w1:p99", "FAKE_PANE": "w1:p99"}),
+            "remote herdr sub pane mismatch",
+        )
+        # Depth-2 child on the remote machine cannot orchestrate.
+        self.assert_refused_one_line_root(
+            self.run_tool("start", "grand-r", "--kind", "claude", "--cwd", str(self.worktree),
+                          **{**peer_sub_env, "LOOMATIC_LANE": "child-r",
+                             "LOOMATIC_LANE_GENERATION": child_rec["generation"]}),
+            "remote herdr depth-2 child",
+        )
+
+
+class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
+    """Remote `--machine` sub-coordinator on a Rex host: mirror carries depth/parent/orchestrate and
+    authorizes depth-2 children on the Rex host."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name, body in (("ssh", REX_FAKE_SSH), ("zsh", REX_FAKE_ZSH),
+                           ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{HERDR_LANE}" "$@"\n')):
+            (self.bin / name).write_text(body)
+            (self.bin / name).chmod(0o755)
+        self.peer_home = self.tmp / "peer-state"
+        self.peer_lanes = self.peer_home / "lane"
+        self.peer_dir = self.tmp / "peer"
+        self.peer_dir.mkdir()
+        self.peer_state = self.tmp / "rex-peer-state.json"
+        self.peer_log = self.tmp / "rex-peer-calls.jsonl"
+        self.peer_log.touch()
+        self.ssh_log = self.tmp / "ssh-calls.log"
+        self.peer_state.write_text(json.dumps({
+            "session": None, "sessions": [], "prefix": "p", "serial": 0, "windows": [], "pids": [],
+            "dir": str(self.peer_dir), "log": str(self.peer_log), "blocks": {},
+        }))
+        self.config_home = self.tmp / "config"
+        write_config(self.config_home, "mux/routing.toml", COORDINATOR_ROUTES)
+
+    def kill_spawned(self) -> None:
+        super().kill_spawned()
+        if self.peer_state.exists():
+            for pid in json.loads(self.peer_state.read_text()).get("pids", []):
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+
+    def env(self, **extra: str) -> dict[str, str]:
+        base = super().env(
+            FAKE_REX_PEER_STATE=str(self.peer_state),
+            FAKE_PEER_XDG=str(self.peer_home),
+            FAKE_SSH_LOG=str(self.ssh_log),
+            XDG_CONFIG_HOME=str(self.config_home),
+        )
+        clean_lane_env(base)
+        return {**base, **extra}
+
+    def mirror(self, name: str) -> dict:
+        return json.loads((self.peer_lanes / f"{name}.mirror").read_text())
+
+    def test_remote_rex_sub_mirror_records_and_authorizes_children(self) -> None:
+        """Starting a remote Rex sub writes role=coordinator, orchestrate=true, depth=1 in both start
+        record and mirror; on the Rex host the sub starts a depth-2 child and cannot start a 3rd level."""
+        started = self.lane("start", "sub-rx", "--role", "coordinator", "--machine", "box2", "--cwd", str(self.cwd),
+                            FAKE_AGENT_MODE="idle")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        rec = self.record("sub-rx")
+        mirror = self.mirror("sub-rx")
+        for where, data in (("start record", rec), ("mirror", mirror)):
+            self.assertEqual(data.get("role"), "coordinator", f"{where}: {data!r}")
+            self.assertIs(data.get("orchestrate"), True, f"{where}: {data!r}")
+            self.assertEqual(data.get("depth"), 1, f"{where}: {data!r}")
+            self.assertIsNone(data.get("parent"), f"{where}: {data!r}")
+
+        peer_sub_env = {
+            "XDG_STATE_HOME": str(self.peer_home),
+            "FAKE_ON_PEER": "1",
+            "REX_BLOCK": mirror["pane_id"],
+            "LOOMATIC_LANE": "sub-rx",
+            "LOOMATIC_LANE_GENERATION": mirror["generation"],
+        }
+        child = self.lane("start", "child-rx", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                          FAKE_AGENT_MODE="idle", **peer_sub_env)
+        self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+        child_rec = json.loads((self.peer_lanes / "child-rx.lane").read_text())
+        self.assertEqual((child_rec.get("depth"), child_rec.get("parent"), child_rec.get("coordinator")),
+                         (2, "sub-rx", mirror["pane_id"]), child_rec)
+        self.assertFalse(child_rec.get("orchestrate"), child_rec)
+
+        # Third level, wrong generation, and depth-2 child on the Rex host all fail closed.
+        self.assert_refused_one_line_root(
+            self.lane("start", "sub-nested", "--role", "coordinator", "--cwd", str(self.cwd), "--force",
+                      **peer_sub_env),
+            "remote rex sub starting coordinator",
+        )
+        self.assert_refused_one_line_root(
+            self.lane("start", "bad-gen", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                      **{**peer_sub_env, "LOOMATIC_LANE_GENERATION": "wrong"}),
+            "remote rex sub generation mismatch",
+        )
+        self.assert_refused_one_line_root(
+            self.lane("start", "grand-rx", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                      **{**peer_sub_env, "REX_BLOCK": child_rec["pane_id"], "LOOMATIC_LANE": "child-rx",
+                         "LOOMATIC_LANE_GENERATION": child_rec["generation"]}),
+            "remote rex depth-2 child",
+        )
+
+    def test_local_sub_starting_remote_child_mirrors_depth_and_parent(self) -> None:
+        """A local Rex sub starting a remote child with `--machine box2` records depth=2 and parent=<sub>
+        in both the local start record and the remote mirror."""
+        sub = self.lane("start", "sub-loc", "--role", "coordinator", "--cwd", str(self.cwd), "--force",
+                        FAKE_AGENT_MODE="idle")
+        self.assertEqual(sub.returncode, 0, sub.stdout + sub.stderr)
+        sub_rec = self.record("sub-loc")
+        sub_env = {
+            "REX_BLOCK": sub_rec["pane_id"],
+            "LOOMATIC_LANE": "sub-loc",
+            "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
+        }
+        child = self.lane("start", "child-rem", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd),
+                          "--force", FAKE_AGENT_MODE="idle", **sub_env)
+        self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+        child_rec = self.record("child-rem")
+        child_mirror = self.mirror("child-rem")
+        for where, data in (("start record", child_rec), ("mirror", child_mirror)):
+            self.assertEqual(data.get("depth"), 2, f"{where}: {data!r}")
+            self.assertEqual(data.get("parent"), "sub-loc", f"{where}: {data!r}")
+            self.assertFalse(data.get("orchestrate"), f"{where}: {data!r}")
+
+
+if __name__ == "__main__":
+    unittest.main()
