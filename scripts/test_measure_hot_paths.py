@@ -6,6 +6,8 @@ git subprocess counts, and HOME/XDG/__pycache__ isolation. No timing thresholds.
 """
 from __future__ import annotations
 
+import argparse
+import inspect
 import json
 import os
 import re
@@ -17,9 +19,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.dont_write_bytecode = True
 
+import measure_engram_recall
+import measure_hot_paths
 from gate_python import system_path
 from test_pi_engram_memory import FIXTURE_CORE
 
@@ -471,6 +476,115 @@ class MeasureHotPathsTests(_ReportAssertions):
                 f"pre-push-hook received a no-op update (local == remote == {old}) after push-direct/push-lane",
             )
 
+    def test_engram_git_phase_matches_cli_recall_repository_path(self) -> None:
+        memory = measure_engram_recall.memory
+        work = self.base / "engram-group"
+        work.mkdir()
+        core = write_fixture_core(self.base)
+        results = {
+            "engram-git": measure_hot_paths.Result("engram-git", measure_hot_paths.MEASUREMENTS["engram-git"][1])
+        }
+
+        active_log: list[tuple[str, dict[str, Any], Any]] | None = None
+        capture_env = False
+        measured_runs: list[list[tuple[str, dict[str, Any], Any]]] = []
+        measured_env: dict[str, str] | None = None
+
+        def wrap_memory_call(name: str) -> Any:
+            original = getattr(memory, name)
+            signature = inspect.signature(original)
+
+            def spy(*args: Any, **kwargs: Any) -> Any:
+                nonlocal measured_env
+                bound = signature.bind(*args, **kwargs)
+                bound.apply_defaults()
+                if capture_env and measured_env is None:
+                    measured_env = dict(os.environ)
+                outcome = original(*args, **kwargs)
+                if active_log is not None:
+                    active_log.append((name, dict(bound.arguments), outcome))
+                return outcome
+
+            return spy
+
+        original_measure_one = measure_hot_paths.measure_one
+
+        def spy_measure_one(
+            result: measure_hot_paths.Result,
+            counter: measure_hot_paths.GitCounter | None,
+            run: Any,
+            warmup: int,
+            repeat: int,
+            before: Any = None,
+            after: Any = None,
+        ) -> None:
+            def traced_run(counted: dict[str, str] | None) -> None:
+                nonlocal active_log, capture_env
+                batch: list[tuple[str, dict[str, Any], Any]] = []
+                active_log = batch
+                capture_env = counted is None
+                try:
+                    run(counted)
+                finally:
+                    active_log = None
+                    capture_env = False
+                    measured_runs.append(batch)
+
+            original_measure_one(result, counter, traced_run, warmup, repeat, before, after)
+
+        with (
+            memory.patched("repository", wrap_memory_call("repository")),
+            memory.patched("check_root", wrap_memory_call("check_root")),
+            memory.patched("changed_files", wrap_memory_call("changed_files")),
+            mock.patch.object(measure_hot_paths, "measure_one", spy_measure_one),
+            mock.patch.dict(os.environ, self.make_env(), clear=True),
+        ):
+            measure_hot_paths.engram_group(
+                ["engram-git"], work, warmup=0, repeat=1, results=results, core=core, notes=5
+            )
+
+            engram_git = results["engram-git"]
+            self.assertEqual(engram_git.status, "ok", engram_git)
+            self.assertEqual(len(measured_runs), 2, measured_runs)
+            self.assertEqual(measured_runs[0], measured_runs[1], measured_runs)
+            measured_calls = measured_runs[0]
+            self.assertEqual([name for name, _, _ in measured_calls], ["repository", "check_root", "changed_files"])
+            self.assertIsNotNone(measured_env)
+            assert measured_env is not None
+
+            checkout = Path(measured_calls[0][1]["cwd"])
+            root = Path(measured_env["PI_ENGRAM_HOME"])
+            self.assertTrue(checkout.is_dir(), checkout)
+            self.assertTrue(checkout.is_relative_to(work), checkout)
+            self.assertTrue(root.is_dir(), root)
+            self.assertTrue(root.is_relative_to(work), root)
+
+            cli_calls: list[tuple[str, dict[str, Any], Any]] = []
+            cli_env = {**measured_env, "PI_ENGRAM_SYNC": "manual"}
+            active_log = cli_calls
+            try:
+                with mock.patch.dict(os.environ, cli_env, clear=True):
+                    cli_result = memory.execute(argparse.Namespace(command="recall", source="startup"), checkout)
+            finally:
+                active_log = None
+
+        self.assertIsInstance(cli_result, dict, cli_result)
+        self.assertIs(cli_result.get("enabled"), True, cli_result)
+
+        measured_invocations = [(name, kwargs) for name, kwargs, _ in measured_calls]
+        cli_invocations = [(name, kwargs) for name, kwargs, _ in cli_calls]
+        self.assertEqual(measured_invocations, cli_invocations)
+
+        repo_kwargs, repo_value = measured_calls[0][1], measured_calls[0][2]
+        self.assertIs(repo_kwargs.get("recall"), True, repo_kwargs)
+        self.assertEqual(repo_value, cli_calls[0][2])
+
+        self.assertEqual(measured_calls[1][1].get("repo"), repo_value)
+        self.assertEqual(measured_calls[2][1].get("repo"), repo_value)
+        self.assertTrue(measured_calls[2][2], measured_calls[2])
+        self.assertEqual(measured_calls[2][2], cli_calls[2][2])
+        self.assertEqual(engram_git.details.get("changed_files"), len(measured_calls[2][2]))
+
 
 class FullRunMeasureHotPathsTests(_ReportAssertions):
     """One shared full run (all 14 measurements, no --only) covering full-run status and count invariants."""
@@ -554,6 +668,15 @@ class FullRunMeasureHotPathsTests(_ReportAssertions):
             engram_cli["git_processes"],
             (engram_git, engram_cli),
         )
+
+    def test_engram_git_matches_cli_and_hook_recall_git_calls(self) -> None:
+        engram_git = self.by_name["engram-git"]
+        engram_cli = self.by_name["engram-cli"]
+        engram_hook = self.by_name["engram-hook"]
+
+        self.assertTrue(engram_git["git_calls"], engram_git)
+        self.assertEqual(engram_git["git_calls"], engram_cli["git_calls"], (engram_git, engram_cli))
+        self.assertEqual(engram_git["git_calls"], engram_hook["git_calls"], (engram_git, engram_hook))
 
 
 if __name__ == "__main__":
