@@ -85,7 +85,7 @@ def take_over(command: str, lane: str, record: dict, caller: LocalPanes) -> None
           "now its coordinator", file=sys.stderr, flush=True)
 
 
-def check(command: str, target: str, *, take_over_lane: bool = False) -> None:
+def check(command: str, target: str, *, take_over_lane: bool = False, here: LocalPanes | None = None) -> None:
     """The `lane_ownership` guard of a command that drives the lane `target` (a lane name, or a pane ID for
     send); raises LaneError when enforced, before anything is read on or sent to the lane's machine."""
     mode = guard_mode(GUARD)
@@ -95,7 +95,7 @@ def check(command: str, target: str, *, take_over_lane: bool = False) -> None:
     if found is None:
         return
     lane, record = found
-    caller = LocalPanes()
+    caller = here or LocalPanes()
     if take_over_lane:
         take_over(command, lane, record, caller)
         return

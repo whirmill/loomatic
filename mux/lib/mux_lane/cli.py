@@ -283,10 +283,12 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             raise LaneError(no_choice(), 2)
         if args.command in ("start", "send", "wait", "close", "watch", "allow", "put", "brief", "suspend", "resume"):
             from .api import refuse_in_lane
-            refuse_in_lane(args.command)
-        if args.command in ("send", "allow", "brief", "put"):
-            from .ownership import check
-            check(args.command, args.lane, take_over_lane=args.take_over)
+            from .backend import LocalPanes
+            here = LocalPanes()  # the caller's panes, asked once for both checks
+            refuse_in_lane(args.command, here=here)
+            if args.command in ("send", "allow", "brief", "put"):
+                from .ownership import check
+                check(args.command, args.lane, take_over_lane=args.take_over, here=here)
         if args.command == "start":
             from .processes import async_list
             from .routing import plan as route_plan

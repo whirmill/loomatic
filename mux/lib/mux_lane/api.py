@@ -169,14 +169,15 @@ def caller_lane(here: LocalPanes | None = None) -> str | None:
     return None
 
 
-def refuse_in_lane(command: str, *, env_only: bool = False) -> None:
+def refuse_in_lane(command: str, *, env_only: bool = False, here: LocalPanes | None = None) -> None:
     """A lane never orchestrates: start, send, wait, close and ack are its coordinator's. `env_only`: judge by
-    the lane variables alone (LOOMATIC_LANE, its _SHIMS, a lane started before the rename; no multiplexer call)."""
+    the lane variables alone (LOOMATIC_LANE, its _SHIMS, a lane started before the rename; no multiplexer call).
+    `here`: the caller's panes, shared with a later check of the same command (ownership.check)."""
     if env_only:
         lane = mux_shared.lane_var() or (UNNAMED_LANE if mux_shared.in_lane_env() or mux_shared.lane_var("_SHIMS")
                                          else None)
     else:
-        lane = caller_lane()
+        lane = caller_lane(here)
     if lane:
         raise LaneError(f"refused inside lane {lane}: a lane never starts, prompts, waits on, acknowledges or "
                         f"closes lanes (delegation never nests). Put what you need in your result file (RESULT: BLOCKED "
