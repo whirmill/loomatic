@@ -41,6 +41,7 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
   lane history <lane> [--all] [--json] [--lines N]
   lane put    <lane> <local-file> [--name NAME] [--take-over]
   lane allow  <lane> +CAP|-CAP... [--take-over]
+  lane grant  add <sub> --repo P|* --cap C... --quote T | list | show <id> | revoke <id>
   lane brief  <lane> --task FILE (--writes WHAT... | --read-only) [--branch B] [--skill S]... [--check C]...
                     [--service RULE]... [--forge TEXT] [--result PATH] [--take-over]
   lane inventory [--days N] [--json]
@@ -414,6 +415,38 @@ lane's environment keeps from the start; a record counts only when it names the
 lane's own pane (HERDR_PANE_ID). Friction against mistakes, not a security
 boundary, like the guard. Another live coordinator's lane: `lane help ownership`
 (--take-over; `-CAP` stays a change).""",
+    "grant": """`grant` records delegated authority (#103): what the owner answered, as a record, never a
+relayed message or a memory. Only a root (never a lane, a coordinator lane included) whose pane is
+<sub>'s recorded coordinator writes or revokes one, right after the owner's explicit answer to its
+question tool showing the exact scope; --quote keeps that answer verbatim.
+
+`grant add <sub> --repo PATH|* --cap CAP... [--answers CLASS...] [--expires <N>d|YYYY-MM-DD]
+--quote TEXT` writes <state dir>/grants/<id>.json on this machine (never in a repository), prints
+its ID, and sets <sub>'s capabilities to the grant's, stamping `grant` and `expires` on its record
+(its mirror first, on another machine). <sub> is a live coordinator lane (start --role coordinator).
+The expiry is mandatory: 14 days by default, at most 90 (`never` is refused). Never granted, fixed in
+code: push-force, kube-production and any unknown capability; the answer classes credentials, login,
+billing, paid-usage, delete-unmerged, production-data, funds, settings-access and
+principle-change. A repository narrows it with [authority] never_delegate (capabilities) and
+owner_only_classes in .agents/forge.toml on its owning default branch (a worktree edit changes
+nothing; invalid TOML delegates nothing there); `--repo *` is narrowed in each repository its
+lanes work in, a path holds only in that repository (its worktrees included, never a lane on another
+machine).
+
+Then `allow <= sub.allow <= grant`: the sub passes on (start --allow, `allow`) only what its record
+and its active grant both hold, its lanes' records carry the same `grant` and `expires`, and a root
+widens the sub only within the grant. The lane authority guard, its exec-time shims and pre-push
+hook and forge-task hold a record that names a grant or an expiry only while the grant's record here
+stands (present, readable, not revoked, not expired) and the record's expiry is ahead; a mirror on
+another machine holds until its own expiry, or until a revocation reaches it.
+
+Answers flow down by `send <sub>` citing the grant ID; the sub verifies it with `grant show <id>`,
+which fails closed unless the grant is active and names its own start (lane, generation, pane) and
+coordinator. `grant list` lists yours (inside a coordinator lane, its own); `grant revoke <id>` marks it
+revoked (kept for audit) and strips the capabilities of every lane record carrying it, their mirrors
+included (an unreachable one is reported, exit 1, and holds until its expiry); `close <sub>` revokes the
+sub's active grants. A sub on another machine verifies by its mirror's expiry and cannot pass a grant on
+(the grant's record is not there).""",
     "brief": """`brief <lane>` writes the lane's assignment: your --task file (a section headed
 Objective and one headed Acceptance, plus context, evidence and constraints)
 between the fields below and the standing rules every lane gets beyond its root

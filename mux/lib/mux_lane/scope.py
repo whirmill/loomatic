@@ -15,6 +15,7 @@ from . import ctx
 from .api import Sub
 from .config import MAX_DEPTH
 from .errors import LaneError
+from .grants import check_delegation
 from .ownership import lane_of
 from .state import lane_records
 
@@ -54,10 +55,16 @@ def check_sub_start(sub: Sub, args: argparse.Namespace) -> None:
                         f"start {args.name} from a root coordinator")
 
 
-def check_sub_allow(sub: Sub, lane: str, caps: Iterable[str]) -> None:
-    """Capabilities a coordinator lane grants its lane are its own (its record's), never more."""
+def check_sub_allow(sub: Sub, lane: str, caps: Iterable[str], *, cwd: str | None = None,
+                    remote: bool = False) -> dict:
+    """Capabilities a coordinator lane grants its lane are its own (its record's), never more, never a
+    never-grantable one, within its delegated grant while that stands and never one the lane's repository keeps
+    (mux_lane/grants.py check_delegation). Returns the grant fields the lane's record carries."""
+    caps = list(caps)
     beyond = [cap for cap in caps if cap not in sub.allow]
     if beyond:
         raise LaneError(f"{lane}: {','.join(beyond)} is beyond coordinator lane {sub.name}'s own capabilities "
                         f"({','.join(sub.allow) or 'none'}): delegation never broadens authority; a root grants it "
-                        f"({ctx.TOOL} allow {sub.name} +CAP first)")
+                        f"({ctx.TOOL} grant add {sub.name} ... after the owner's answer, or {ctx.TOOL} allow "
+                        f"{sub.name} +CAP)")
+    return check_delegation(sub, lane, caps, cwd=cwd, remote=remote)

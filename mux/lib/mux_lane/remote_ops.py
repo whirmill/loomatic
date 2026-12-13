@@ -15,6 +15,8 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+from lane_auth.grants import GRANT_ID, timestamp
+
 from . import autoprune, ctx, lane_jobs
 from .api import (
     heavy_report, herdr_json, herdr_session, lane_agent, mirror_route, pinned_herdr, screen_text, shell_pid,
@@ -24,7 +26,7 @@ from .backend import lane_backend, pane_backend, record_backend, using
 from .checkouts import fresh_main, git_origin, make_worktree
 from .checkpoints import checkpoint_news
 from .closing import close_pane, wait_to_close
-from .config import LANE_NAME, PUT_MAX, REMOTE_PROTOCOL
+from .config import LANE_NAME, PUT_MAX, REMOTE_PROTOCOL, RESERVED_NAMES
 from .errors import LaneError, LoginFailed
 from .guard_route import ROUTE_KEY, guard_route
 from .jobs import job_in, own_job
@@ -126,7 +128,7 @@ def remote_op(args: argparse.Namespace) -> dict:
             mark_seen(args.lane, path)
             answer = {"ok": True}
         elif args.op == "dir":
-            if not LANE_NAME.fullmatch(args.lane or ""):
+            if not LANE_NAME.fullmatch(args.lane or "") or args.lane in RESERVED_NAMES:
                 raise LaneError("dir needs --lane <name>")
             lane_dir(args.lane).mkdir(parents=True, exist_ok=True)
             answer = {"dir": str(lane_dir(args.lane))}
@@ -135,8 +137,10 @@ def remote_op(args: argparse.Namespace) -> dict:
             target, replaced = put_local(args.lane or "", args.data or "", base64.b64decode(payload, validate=True))
             answer = {"file": str(target), "replaced": replaced}
         elif args.op == "allow":  # the mirror's capabilities, for the lane authority guard here
+            # --marker: the delegated grant fields the mirror carries from now on ({grant, expires}; an older
+            # coordinator sends none).
             answer = {"ok": True, "changed": set_record_allow(state_path(args.lane, ".mirror"), args.pane,
-                                                              json.loads(args.data or "[]"))}
+                                                              json.loads(args.data or "[]"), grant_fields(marker))}
         elif args.op == "worktree":
             spec = json.loads(args.data or "{}")
             answer = make_worktree(str(Path(args.cwd).expanduser()), spec.get("branch") or "", spec.get("base"))
@@ -187,6 +191,19 @@ def remote_op(args: argparse.Namespace) -> dict:
         # missing cwd, a missing CLI or a timeout. A coordinator that predates it ignores the field.
         answer = {"ok": False, "error": str(error), **({"reason": "login"} if isinstance(error, LoginFailed) else {})}
     return answer
+
+
+def grant_fields(marker: object) -> dict:
+    """The delegated grant fields an `allow` op carries (--marker): a grant ID and a numeric expiry, else none.
+    LaneError for malformed ones (the mirror is left as it is)."""
+    if not isinstance(marker, dict):
+        return {}
+    fields = {key: marker[key] for key in ("grant", "expires") if key in marker}
+    if "grant" in fields and not (isinstance(fields["grant"], str) and GRANT_ID.fullmatch(fields["grant"])):
+        raise LaneError("allow: invalid grant ID")
+    if "expires" in fields and timestamp(fields["expires"]) is None:
+        raise LaneError("allow: invalid expiry")
+    return fields
 
 
 def version_fields() -> dict:

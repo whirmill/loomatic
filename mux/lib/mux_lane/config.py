@@ -72,7 +72,8 @@ REMOTE_WATCH_SLACK_S = 90  # the remote watch ends at its own timeout; this cove
 REMOTE_SEEN_TIMEOUT_S = lane_env_float("REMOTE_SEEN_TIMEOUT_S", 15)
 # What a lane may do beyond its default, from `start --allow`; exported as LOOMATIC_LANE_ALLOW
 # for the harness hooks that enforce it.
-CAPABILITIES = ("merge", "forge-ready", "forge-finish", "push-mirror", "push-force", "kube-production")
+CAPABILITIES = ("merge", "forge-ready", "forge-finish", "push-mirror", "delete-merged", "push-force",
+                "kube-production")
 PRUNE_DAYS = lane_env_float("PRUNE_DAYS", 14)  # state of released lanes older than this goes
 REMOTE_BACKSTOP_S = 10  # a remote watch notices a vanished coordinator this often
 RESULT_TEXT_MAX = 1_000_000
@@ -112,6 +113,9 @@ CODEX_TRUST = TrustDialog(re.compile(r"^Folder access$"), re.compile(r"^Trust th
                           re.compile(r"^enter continue · esc back\b"), "›")
 
 LANE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+# Names of the state directory's own entries, never a lane's (its directory would be theirs): grants/ holds the
+# delegated grant records (mux_lane/grants.py).
+RESERVED_NAMES = ("grants",)
 # A checkpoint ends a wait without settling it: this exit code (foreground) and a CHECKPOINT outcome.
 CHECKPOINT_EXIT = 4
 CHECKPOINT_PATTERN = "^CHECKPOINT"

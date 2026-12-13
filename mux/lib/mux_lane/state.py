@@ -21,7 +21,7 @@ import mux_shared
 from mux_shared import read_json, replace_file, write_json
 
 from . import ctx
-from .config import LANE_NAME, LOCK_TIMEOUT_S, PRUNE_DAYS, PUT_MAX, PUT_NAME
+from .config import LANE_NAME, LOCK_TIMEOUT_S, PRUNE_DAYS, PUT_MAX, PUT_NAME, RESERVED_NAMES
 from .errors import LaneError, StateLockBusy
 
 
@@ -428,8 +428,8 @@ def last_line(path: Path) -> str:
 
 def put_local(lane: str, name: str, data: bytes) -> tuple[Path, bool]:
     """Write `data` as <lane dir>/<name> on this machine (atomically): (its path, whether it replaced one)."""
-    if not LANE_NAME.fullmatch(lane):
-        raise LaneError(f"put needs a lane name ({LANE_NAME.pattern}), not {lane!r}")
+    if not LANE_NAME.fullmatch(lane) or lane in RESERVED_NAMES:
+        raise LaneError(f"put needs a lane name ({LANE_NAME.pattern}, not {', '.join(RESERVED_NAMES)}), not {lane!r}")
     if not PUT_NAME.fullmatch(name):
         raise LaneError(f"put: the file name {name!r} must match {PUT_NAME.pattern} (no directories)")
     if len(data) > PUT_MAX:
@@ -442,8 +442,9 @@ def put_local(lane: str, name: str, data: bytes) -> tuple[Path, bool]:
     return target, replaced
 
 
-def set_record_allow(path: Path, pane: str | None, caps: list[str]) -> bool:
-    """Set a start or mirror record's capabilities (`allow`), when it names `pane`; keep a short history.
+def set_record_allow(path: Path, pane: str | None, caps: list[str], grant: dict | None = None) -> bool:
+    """Set a start or mirror record's capabilities (`allow`), when it names `pane`; keep a short history. `grant`:
+    the delegated grant fields the record carries from now on (`grant`, `expires`: mux_lane/grants.py).
     One update_record: a concurrent `brief` or `send` neither loses this change nor has its own lost."""
     def change(data: dict) -> bool:
         if pane and data.get("pane_id") != pane:
@@ -452,6 +453,7 @@ def set_record_allow(path: Path, pane: str | None, caps: list[str]) -> bool:
         history = [item for item in data.get("allow_history") or [] if isinstance(item, dict)][-19:]
         data.update(allow=list(caps), allow_changed=now,
                     allow_history=[*history, {"time": now, "from": list(data.get("allow") or []), "to": list(caps)}])
+        data.update({key: value for key, value in (grant or {}).items() if key in ("grant", "expires")})
         return True
     return update_record(path, change) is not None
 

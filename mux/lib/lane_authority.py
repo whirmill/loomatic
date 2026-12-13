@@ -8,7 +8,8 @@ a shell command is refused unless the lane holds the capability it needs: the `a
 this machine (a start record <lane>.lane or a mirror <lane>.mirror, in
 ${XDG_STATE_HOME:-~/.local/state}/lane; the ones whose pane_id is HERDR_PANE_ID or
 REX_BLOCK, else the lane's own by name), as lane start wrote it or `lane allow
-<lane> +CAP|-CAP` changed it; LOOMATIC_LANE_ALLOW only without such a record:
+<lane> +CAP|-CAP` changed it, held only while the delegated grant it names stands and its
+`expires` is ahead (lane_auth/grants.py); LOOMATIC_LANE_ALLOW only without such a record:
 
   merge            gh pr merge, glab mr merge, gh api PUT .../pulls/N/merge, a GraphQL merge
                    through gh api or glab api, and git push to the owning remote's
@@ -18,9 +19,17 @@ REX_BLOCK, else the lane's own by name), as lane start wrote it or `lane allow
   forge-finish     forge-task finish (forge_task.py finish)
   push-mirror      git push to a remote other than the owning one (.agents/forge.toml
                    `remote`, else origin)
-  push-force       a force push or a remote branch deletion, to any remote, the lane's own
-                   branch included: git push --force/-f, --force-with-lease, --force-if-includes,
-                   --mirror, --prune, --delete/-d, a +refspec or a :ref deletion
+  delete-merged    deleting branches of the owning remote that are all merged: git push
+                   --delete/-d or :branch, gh api -X DELETE repos/O/R/git/refs/heads/B, glab api
+                   -X DELETE projects/P/repository/branches/B; each tip (refs/remotes/<owning>/B,
+                   git's own remote tip in the pre-push hook, `git ls-remote` for an API call)
+                   an ancestor of refs/remotes/<owning>/<default>, never the default branch nor
+                   one in forge.toml [authority] protected_branches; push-force holds it too
+  push-force       any other force push or remote branch or tag deletion, to any remote, the
+                   lane's own branch included: git push --force/-f, --force-with-lease,
+                   --force-if-includes, --mirror, --prune, --delete/-d, a +refspec or a :ref
+                   deletion, and a ref DELETE through gh api or glab api, whenever the guard cannot
+                   establish it as a merged-branch deletion (fail closed)
   kube-production  kubectl or helm against a context or cluster whose name contains
                    "prod" (--context, --kube-context, --cluster, --kubeconfig,
                    KUBECONFIG, HELM_KUBECONTEXT or the kubeconfig's current-context)
@@ -77,6 +86,9 @@ and their cover:
   unquoted heredoc bodies ($(...) and backticks expanded)    covered at exec time by the gh shim
   outer $VAR of a nested -c script (bash -c 'X=$PATH gh ...')  read by the text guard (single quotes expand nothing)
   emulate sh -c CMD, X=pu; git ${X}sh, xargs, find -exec      covered at exec time by the shims
+  gh api -X DELETE .../git/refs/..., glab api -X DELETE        not matched by the hooks' keyword prefilter (no
+  .../repository/branches/... (no push or merge keyword)     keyword); covered at exec time by the gh and glab
+                                                              shims
   git aliases, shell aliases, an absolute-path git push       covered at exec time by the pre-push hook
                                                               (not with --no-verify: docs/orchestration-authority.md)
   an absolute-path gh, kubectl or helm, a replaced PATH      not covered at exec time (the text guard
@@ -311,10 +323,15 @@ try:
         gh_words, glab_api_graphql_merge, glab_api_merge, glab_merge_endpoint, glab_words, graphql_merge,
         parse_gh_aliases, parse_glab_aliases,
     )
+    from lane_auth.grants import (  # noqa: E402
+        ANSWER_CLASS, DEFAULT_EXPIRY_DAYS, GRANT_ID, GRANTS_DIR, MAX_EXPIRY_DAYS, NEVER_GRANTABLE_CAPABILITIES,
+        NEVER_GRANTABLE_CLASSES, grant_caps, grant_file, grant_problem, lane_state, never_class, read_grant,
+        record_allow, timestamp,
+    )
     from lane_auth.lanes import (  # noqa: E402
         FORMER_LANE_VAR, LANE_VAR, MUX_ENV_PREFIXES, MUX_ROUTE_KEY, MUX_TIMEOUT, REX_APP_BIN, UNNAMED_LANE,
         env_allow, exec_lane, former_lane, in_lane, lane_allows, lane_name, lane_python, lane_records,
-        lane_start_env, pane_argv, pane_root, process_ancestors, recorded_allow,
+        lane_start_env, pane_argv, pane_root, process_ancestors, process_chain, recorded_allow,
     )
     from lane_auth.exec_env import (  # noqa: E402
         GUARD_FILE, GUARD_FLAGS, SHIM_MARKER, exec_guard_problem, git_config_count, git_config_key, lane_exec_env,

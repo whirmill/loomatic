@@ -9,6 +9,7 @@ Modules, each importing only the ones before it:
   git_args    git push options and refspecs, git configuration and the command lines git runs
   kubeconfig  the YAML the guard reads (gh's alias scalars, kubeconfigs)
   forges      gh and glab argvs, merge endpoints and alias lists
+  grants      delegated authority grants: their records, the never-grantable set, a record's grant and expiry
   lanes       the lane's capabilities from its records, and the record bound to the caller (exec_lane)
   exec_env    the lane's exec-time environment (shims, pre-push hook) for a harness or a service
   guard_git   Guard's git push rules (GitRules)

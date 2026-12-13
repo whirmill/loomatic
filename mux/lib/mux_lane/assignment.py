@@ -16,6 +16,7 @@ from .api import screen_text
 from .backend import LocalPanes
 from .config import CAPABILITIES, LANE_NAME, PUT_MAX, PUT_NAME
 from .errors import LaneError
+from .grants import check_widening
 from .ownership import judge
 from .remote import remote
 from .state import (
@@ -164,18 +165,23 @@ def allow(lane: str, changes: list[str], *, take_over: bool = False, here: Local
             raise LaneError(f"allow takes +CAP or -CAP, not {change!r} (known: {', '.join(CAPABILITIES)})")
         caps = caps | {cap} if sign == "+" else caps - {cap}
     new = sorted(caps, key=CAPABILITIES.index)
-    if ctx.SUB is not None:  # a coordinator lane adds only capabilities of its own
+    added = [cap for cap in new if cap not in old]
+    fields: dict = {}
+    if ctx.SUB is not None:  # a coordinator lane adds only capabilities it may pass on (its own, within its grant)
         from .scope import check_sub_allow
-        check_sub_allow(ctx.SUB, lane, [cap for cap in new if cap not in old])
+        fields = check_sub_allow(ctx.SUB, lane, added, cwd=record.get("cwd"), remote=bool(record.get("machine")))
+        fields = fields if new and added else {}
+    else:  # a root widens a lane under a grant (a coordinator lane or its lanes) only within that grant
+        check_widening(lane, record, added)
     drive = judge("allow", lane, take_over_lane=take_over, here=here)
     set_machine(record)
     if ctx.MACHINE:  # the guard there reads the mirror record: change it first, or nothing
         answer = remote("allow", "--lane", lane, "--pane", str(record.get("pane_id")), "--data", json.dumps(new),
-                        timeout=60)
+                        *(["--marker", json.dumps(fields)] if fields else []), timeout=60)
         if not answer.get("changed"):
             raise LaneError(f"the mirror record of {lane} on {ctx.MACHINE['label']} is missing or names another pane: "
                             "its guard would not see the change; nothing was changed")
-    if not set_record_allow(path, record.get("pane_id"), new):
+    if not set_record_allow(path, record.get("pane_id"), new, fields):
         raise LaneError(f"{lane}: its start record could not be updated")
     log(state_path(lane, ".log"), f"allow {','.join(old) or 'none'} -> {','.join(new) or 'none'}")
     if drive:

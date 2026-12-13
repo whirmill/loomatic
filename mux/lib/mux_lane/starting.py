@@ -634,6 +634,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # grant to orchestrate, `orchestrate`, only with role coordinator), a coordinator lane's is depth 2,
                 # its `parent` named, and never orchestrates (api.coordinator_grant reads these, scope.py too).
                 **lane_depth(role),
+                # A coordinator lane's delegated grant its capabilities come from, and their expiry (grants.py):
+                # the guards hold them only while both stand.
+                **getattr(args, "grant_fields", {}),
                 # The role's primary it switched from and why (routed_check): shown by status, history, result.
                 **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),
                 # A candidate role's vendor pair (routing.Vendors.record): `--implementer <this lane>` reads `kind`

@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from . import ctx
-from .config import ACCESS, CAPABILITIES, ROLES, VENDORS, CHECKPOINT_KINDS, CHECKPOINT_PATTERN, CLOSE_WAIT_MIN, LANE_NAME, PRUNE_DAYS, RESULT_LINES
+from .config import ACCESS, CAPABILITIES, RESERVED_NAMES, ROLES, VENDORS, CHECKPOINT_KINDS, CHECKPOINT_PATTERN, CLOSE_WAIT_MIN, LANE_NAME, PRUNE_DAYS, RESULT_LINES
 from .errors import LaneError
 from .texts import COMMAND_HELP, TOPICS, USAGE, tool_words
 
@@ -177,6 +177,28 @@ def build_parser() -> argparse.ArgumentParser:
     granter.add_argument("lane")
     granter.add_argument("changes", nargs="+", metavar="+CAP|-CAP")
     granter.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
+    granter = commands.add_parser("grant", help="a coordinator lane's delegated grants")
+    actions = granter.add_subparsers(dest="grant_command", required=True, metavar="<action>")
+    adder = actions.add_parser("add", help="record the owner's answer as a grant to a coordinator lane you started")
+    adder.add_argument("sub", help="a live coordinator lane whose recorded coordinator is your pane")
+    adder.add_argument("--repo", metavar="PATH|*", help="the repository it holds in (its .agents/forge.toml "
+                                                        "[authority] narrows it), or '*' (narrowed where it is used)")
+    adder.add_argument("--cap", action="append", metavar="CAP",
+                       help="a capability it carries (repeatable): " + ", ".join(
+                           cap for cap in CAPABILITIES if cap not in ("push-force", "kube-production")))
+    adder.add_argument("--answers", action="append", metavar="CLASS",
+                       help="a class of the owner's questions it answers (repeatable), never credentials, login, "
+                            "billing, paid-usage, delete-unmerged, production-data, funds, settings-access or "
+                            "principle-change")
+    adder.add_argument("--expires", metavar="<N>d|YYYY-MM-DD", help="default 14d, at most 90d")
+    adder.add_argument("--quote", help="the owner's verbatim answer to your question (required)")
+    lister = actions.add_parser("list", help="your grants (inside a coordinator lane: its own)")
+    lister.add_argument("--json", action="store_true", help="print the records as JSON")
+    shower = actions.add_parser("show", help="print a grant; inside its coordinator lane, verify it (fail closed)")
+    shower.add_argument("id")
+    shower.add_argument("--json", action="store_true", help="print the record as JSON")
+    revoker = actions.add_parser("revoke", help="revoke a grant and strip it from every lane carrying it")
+    revoker.add_argument("id")
     briefer = commands.add_parser("brief", help="write the lane's assignment: your task plus the standing lane rules")
     briefer.add_argument("lane")
     briefer.add_argument("--task", type=Path, required=True, metavar="FILE",
@@ -322,6 +344,8 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
                       file=sys.stderr, flush=True)
             if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", args.name):
                 parser.error("the name must match [a-z][a-z0-9_-]{0,31}")
+            if args.name in RESERVED_NAMES:
+                parser.error(f"{args.name} is reserved (the state directory's own {args.name}/)")
             if args.kind is None and args.role is None:
                 parser.error("--kind or --role is required")
             # Before anything is checked or created; start takes its route (the primary or the fallback) and
@@ -334,7 +358,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             args.allow = sorted(set(args.allow), key=CAPABILITIES.index)
             if ctx.SUB is not None:  # delegation never broadens authority: a lane's capabilities within its sub's
                 from .scope import check_sub_allow
-                check_sub_allow(ctx.SUB, args.name, args.allow)
+                fields = check_sub_allow(ctx.SUB, args.name, args.allow, cwd=None if args.machine else args.cwd,
+                                         remote=bool(args.machine))
+                args.grant_fields = fields if args.allow else {}
             if args.resume is not None and not valid_session(args.resume):
                 parser.error("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, "
                              "not starting with -")
@@ -417,6 +443,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command == "allow":
             from .assignment import allow
             return allow(args.lane, args.changes, take_over=args.take_over, here=args.here)
+        if args.command == "grant":
+            from .grants import grant_main
+            return grant_main(args)
         if args.command == "watch":
             from .watching import watch_main
             return watch_main(args, parser)

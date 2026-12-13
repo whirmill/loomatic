@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import math
 import re
+import time
 from pathlib import Path
 
 LANE_STEPS = {"ready": "forge-ready", "finish": "forge-finish"}
@@ -47,6 +49,49 @@ def lane_refusal(command: str, environ: dict[str, str]) -> str | None:
             f"{command} itself or grants it with lane allow {lane} +{capability}")
 
 
+GRANTS_DIR = "grants"  # lane_auth.grants.GRANTS_DIR
+GRANT_ID = re.compile(r"G-[A-Za-z0-9][A-Za-z0-9-]{0,63}")  # lane_auth.grants.GRANT_ID
+
+
+def timestamp(value: object) -> float | None:
+    """A record's Unix time: a finite int or float, never a bool or a string (lane_auth.grants.timestamp)."""
+    if type(value) not in (int, float):
+        return None
+    number = float(value)  # type: ignore[arg-type]
+    return number if math.isfinite(number) else None
+
+
+def record_allow(data: dict, *, mirror: bool, state: Path, now: float | None = None) -> set[str]:
+    """What a lane record's `allow` grants now, as the lane authority guard reads it (mirror of record_allow in
+    mux/lib/lane_auth/grants.py): nothing when its `expires` is not a number in the future, or when the grant it
+    names has no record here that stands (present, readable, not revoked, not expired; a mirror's grant with no
+    record here holds until the mirror's own `expires`); with an active grant, only what the grant carries too."""
+    now = time.time() if now is None else now
+    allowed = {str(item) for item in data.get("allow") or []}
+    if "expires" in data:
+        expires = timestamp(data.get("expires"))
+        if expires is None or expires <= now:
+            return set()
+    if "grant" not in data:
+        return allowed
+    grant_id = data.get("grant")
+    if not isinstance(grant_id, str) or not GRANT_ID.fullmatch(grant_id):
+        return set()
+    try:
+        grant = json.loads((state / GRANTS_DIR / f"{grant_id}.json").read_text())
+    except FileNotFoundError:
+        return allowed if mirror and "expires" in data else set()
+    except (OSError, UnicodeError, ValueError):
+        return set()
+    if not isinstance(grant, dict) or grant.get("id") not in (None, grant_id) or grant.get("revoked_at") is not None:
+        return set()
+    expires = timestamp(grant.get("expires_at"))
+    caps = grant.get("capabilities")
+    if expires is None or expires <= now or not isinstance(caps, list):
+        return set()
+    return allowed & {cap for cap in caps if isinstance(cap, str)}
+
+
 def lane_records(lane: str, environ: dict[str, str]) -> tuple[list[set[str]], list[set[str]]]:
     """The allow lists of the lane's records on this machine, as (by pane, by name): the records naming the
     caller's HERDR_PANE_ID or REX_BLOCK, and the lane's own record by name, a record that is both being in both
@@ -73,10 +118,11 @@ def lane_records(lane: str, environ: dict[str, str]) -> tuple[list[set[str]], li
         if not isinstance(data, dict) or not isinstance(data.get("allow"), list) or (
                 path.suffix == ".lane" and data.get("machine")):
             continue  # unreadable, or a remote lane's start record (its pane lives on another machine)
+        allowed = record_allow(data, mirror=path.suffix == ".mirror", state=state)  # its grant and expiry
         if data.get("pane_id") in panes:
-            by_pane.append({str(item) for item in data["allow"]})
+            by_pane.append(allowed)
         if path.stem == wanted:
-            by_name.append({str(item) for item in data["allow"]})
+            by_name.append(set(allowed))
     return by_pane, by_name
 
 

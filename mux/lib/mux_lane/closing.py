@@ -9,6 +9,7 @@ from collections.abc import Callable
 
 from . import autoprune, ctx, lane_jobs, ledger
 from .backend import LocalPanes, current_name, pane_backend
+from .grants import revoke_subject
 from .api import close_pane_id, herdr_session, lane_agent, pinned_herdr, wait_state
 from .api import panes as pane_rows
 from .config import CALL_S, SETTLED_UNTIL
@@ -278,6 +279,9 @@ def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released
                 state_path(name, ".lane").unlink()
             except FileNotFoundError:
                 return True, f"{name}: its start record is already gone; no further release performed"
+            if snapshot.get("orchestrate") is True:  # a coordinator lane's delegated grants end with it
+                if revoked := revoke_subject(name, snapshot.get("generation"), "its lane closed"):
+                    note += f" (grants revoked: {', '.join(revoked)})"
         if verified and not snapshot.get("starting"):
             try:
                 write_json(state_path(name, ".released"), {"v": 1, "lane": name, "generation": snapshot["generation"],

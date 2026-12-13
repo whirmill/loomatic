@@ -16,7 +16,8 @@ It never forces, resets, rebases or changes repository settings.
 Inside a delegated lane (LOOMATIC_LANE, set by lane start),
 `ready` and `finish` refuse unless the lane holds `forge-ready` or `forge-finish`
 (LOOMATIC_LANE_ALLOW, or the lane record's `allow` once `lane allow` changed it):
-the coordinator runs them or grants them.
+the coordinator runs them or grants them. A lane record that names a delegated grant or an expiry holds its
+capabilities only while that grant stands and that expiry is ahead (forge/lanes.py record_allow).
 """
 from __future__ import annotations
 
@@ -36,7 +37,24 @@ from forge.pulls import ready  # noqa: E402
 from forge.texts import HELP  # noqa: E402
 
 
+def early_step(argv: list[str]) -> str | None:
+    """The step a lane must hold a capability for, read before argparse checks the step's own arguments (a lane
+    without the capability is refused first, whatever else is wrong): the first word after forge-task's own
+    options (-R/--repo VALUE), None with -h/--help after it (argparse prints help and runs nothing)."""
+    index = 0
+    while index < len(argv) and argv[index].startswith("-"):
+        index += 2 if argv[index] in ("-R", "--repo") else 1
+    step = argv[index] if index < len(argv) else None
+    rest = argv[index + 1:]
+    head = rest[:rest.index("--")] if "--" in rest else rest
+    return None if "-h" in head or "--help" in head else step
+
+
 def main() -> int:
+    step = early_step(sys.argv[1:])
+    if step and (refusal := lane_refusal(step, dict(os.environ))):
+        print(f"forge-task {step}: needs a human: {refusal}", file=sys.stderr)
+        return 1
     raw = argparse.RawDescriptionHelpFormatter
     parser = argparse.ArgumentParser(prog="forge-task", formatter_class=raw,
                                      description="\n\n".join([__doc__.strip(), *HELP.values()]))

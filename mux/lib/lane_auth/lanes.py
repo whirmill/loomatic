@@ -11,6 +11,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .grants import lane_state, record_allow
+
 
 UNNAMED_LANE = "(unnamed)"
 LANE_VAR = "LOOMATIC_LANE"  # every lane variable: LOOMATIC_LANE<suffix> (mux_shared.LANE_VAR)
@@ -63,9 +65,10 @@ def lane_records(lane: str, environ: dict[str, str]) -> tuple[list[set[str]], li
     """The allow lists of the lane's records on this machine, as (by pane, by name): the records naming the
     caller's pane (HERDR_PANE_ID, or REX_BLOCK for a Rex lane), and the lane's own record by name (its stem is the
     lane), a record that is both being in both; the start record of a local lane or the mirror of a lane started
-    elsewhere, never a remote lane's start record."""
+    elsewhere, never a remote lane's start record. Each allow list as its delegated grant and expiry leave it
+    (grants.record_allow: nothing once either stops standing)."""
     panes = {environ.get("HERDR_PANE_ID"), environ.get("REX_BLOCK")} - {None, ""}  # a Herdr pane, a Rex block
-    state = Path(environ.get("XDG_STATE_HOME") or Path(environ.get("HOME") or Path.home()) / ".local/state") / "lane"
+    state = lane_state(environ)
     wanted = re.sub(r"[^A-Za-z0-9_.-]", "_", lane)
     try:
         paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))
@@ -83,10 +86,11 @@ def lane_records(lane: str, environ: dict[str, str]) -> tuple[list[set[str]], li
         if not isinstance(data, dict) or not isinstance(data.get("allow"), list) or (
                 path.suffix == ".lane" and data.get("machine")):
             continue  # unreadable, or a remote lane's start record (its pane lives on another machine)
+        allowed = record_allow(data, mirror=path.suffix == ".mirror", state=state)  # its grant and expiry
         if data.get("pane_id") in panes:
-            by_pane.append({str(item) for item in data["allow"]})
+            by_pane.append(allowed)
         if path.stem == wanted:
-            by_name.append({str(item) for item in data["allow"]})
+            by_name.append(set(allowed))
     return by_pane, by_name
 
 
@@ -124,16 +128,21 @@ MUX_TIMEOUT = 10
 def process_ancestors() -> set[int]:
     """This process and its ancestors (pids): /proc on Linux, else one `ps` listing (macOS). What a process cannot
     change: an unprivileged process can leave its ancestry (setsid, a double fork) but never join another's."""
-    pids: set[int] = set()
+    return set(process_chain())
+
+
+def process_chain() -> list[int]:
+    """This process and its ancestors, nearest first (process_ancestors in order)."""
+    chain: list[int] = []
     pid = os.getpid()
     if os.path.exists(f"/proc/{pid}/stat"):
-        while pid > 1 and pid not in pids:
-            pids.add(pid)
+        while pid > 1 and pid not in chain:
+            chain.append(pid)
             try:
                 pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
             except (OSError, ValueError, IndexError):
                 break
-        return pids
+        return chain
     parents: dict[int, int] = {}
     try:
         listing = subprocess.run(["/bin/ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True,
@@ -144,10 +153,10 @@ def process_ancestors() -> set[int]:
         fields = line.split()
         if len(fields) == 2 and fields[0].isdigit() and fields[1].isdigit():
             parents[int(fields[0])] = int(fields[1])
-    while pid > 1 and pid not in pids:
-        pids.add(pid)
+    while pid > 1 and pid not in chain:
+        chain.append(pid)
         pid = parents.get(pid, 0)
-    return pids
+    return chain
 
 
 MUX_ROUTE_KEY = "multiplexer"  # the record's route to its multiplexer (mux_lane/guard_route.py)
@@ -258,13 +267,13 @@ def exec_lane(environ: dict[str, str], *, root_of=pane_root, ancestors=process_a
     named = lane_name(environ)
     names = [named] if named else []
     panes = {environ.get("HERDR_PANE_ID"), environ.get("REX_BLOCK")} - {None, ""}
-    state = Path(environ.get("XDG_STATE_HOME") or Path(environ.get("HOME") or Path.home()) / ".local/state") / "lane"
+    state = lane_state(environ)
     stems = {re.sub(r"[^A-Za-z0-9_.-]", "_", name): name for name in names}
     try:
         paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))
     except OSError:
         paths = []
-    candidates: list[tuple[str, dict]] = []
+    candidates: list[tuple[str, dict, bool]] = []
     for path in paths:
         try:
             data = json.loads(path.read_text())
@@ -277,11 +286,11 @@ def exec_lane(environ: dict[str, str], *, root_of=pane_root, ancestors=process_a
         if path.suffix == ".lane" and data.get("machine"):
             continue  # a remote lane's start record: its pane lives on another machine
         if data.get("pane_id") in panes or path.stem in stems:
-            candidates.append((path.stem, data))
+            candidates.append((path.stem, data, path.suffix == ".mirror"))
     bound: list[tuple[str, set[str]]] = []
     lineage: set[int] | None = None
     roots: dict[object, int | None] = {}
-    for stem, data in candidates:
+    for stem, data, mirror in candidates:
         pane = (data.get("pane_id"), data.get("session"), data.get("backend"),
                 json.dumps(data.get(MUX_ROUTE_KEY), sort_keys=True) if MUX_ROUTE_KEY in data else None)
         if pane not in roots:
@@ -290,7 +299,7 @@ def exec_lane(environ: dict[str, str], *, root_of=pane_root, ancestors=process_a
             continue
         lineage = ancestors() if lineage is None else lineage
         if roots[pane] in lineage:
-            bound.append((stem, {str(item) for item in data["allow"]}))
+            bound.append((stem, record_allow(data, mirror=mirror, state=state)))  # its grant and expiry
     if not bound:
         return named or UNNAMED_LANE, set()
     lane = next((stems[stem] for stem, _ in bound if stem in stems), bound[0][0])
