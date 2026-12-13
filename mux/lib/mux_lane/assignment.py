@@ -17,7 +17,7 @@ from .backend import LocalPanes
 from .config import CAPABILITIES, LANE_NAME, PUT_MAX, PUT_NAME
 from .errors import LaneError
 from .grants import check_widening
-from .ownership import judge
+from .ownership import detached_fields, judge
 from .remote import remote
 from .state import (
     lane_dir, log, put_local, set_machine, set_record_allow, state_path, update_record, use_lane_machine,
@@ -167,13 +167,22 @@ def allow(lane: str, changes: list[str], *, take_over: bool = False, here: Local
     new = sorted(caps, key=CAPABILITIES.index)
     added = [cap for cap in new if cap not in old]
     fields: dict = {}
-    if ctx.SUB is not None:  # a coordinator lane adds only capabilities it may pass on (its own, within its grant)
+    if ctx.SUB is not None and added:
+        # A coordinator lane adds only what it may pass on now (its own, within its grant), and its lane's whole new
+        # set is judged so (PR #135 review F6): the fields re-stamped (its current grant and expiry) never cover a
+        # capability it kept from an earlier, narrowed or expired one. A removal alone only narrows: nothing re-stamped.
         from .scope import check_sub_allow
-        fields = check_sub_allow(ctx.SUB, lane, added, cwd=record.get("cwd"), remote=bool(record.get("machine")))
-        fields = fields if new and added else {}
-    else:  # a root widens a lane under a grant (a coordinator lane or its lanes) only within that grant
-        check_widening(lane, record, added)
+        fields = check_sub_allow(ctx.SUB, lane, new, cwd=record.get("cwd"), remote=bool(record.get("machine")))
+        fields = fields if new else {}
     drive = judge("allow", lane, take_over_lane=take_over, here=here)
+    if ctx.SUB is None and drive is not None and drive.new is not None and record.get("parent"):
+        # A root taking over a coordinator lane's lane (allow --take-over): it leaves that lane's grant first
+        # (ownership.detached_fields: what still holds, nothing resurrected), then takes what the root adds.
+        held, detached = detached_fields(record)
+        new = [cap for cap in new if cap in held or cap in added]
+        fields = detached if not record.get("machine") else {}  # a mirror keeps its own expiry there
+    elif ctx.SUB is None:  # a root widens a lane under a grant (a coordinator lane or its lanes) only within it
+        check_widening(lane, record, added)
     set_machine(record)
     if ctx.MACHINE:  # the guard there reads the mirror record: change it first, or nothing
         answer = remote("allow", "--lane", lane, "--pane", str(record.get("pane_id")), "--data", json.dumps(new),

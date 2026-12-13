@@ -120,8 +120,8 @@ name on the target server, and creates the record exclusively, so of two starts
 of one name the second stops; a failed start removes only what it created.
 
 Every lane's pane exports LOOMATIC_LANE=<name> and LOOMATIC_LANE_ALLOW=<caps>
-(from --allow: merge, forge-ready, forge-finish, push-mirror, push-force,
-kube-production; unknown ones are refused) before the root starts, so the
+(from --allow: merge, forge-ready, forge-finish, push-mirror, delete-merged,
+push-force, kube-production; unknown ones are refused) before the root starts, so the
 harness inherits them, and the record keeps the caps. Harness hooks key on them,
 and so does the exec-time guard: the lane's git, gh, kubectl and helm
 shims first on PATH (LOOMATIC_LANE_SHIMS) and its git pre-push hook
@@ -419,7 +419,9 @@ boundary, like the guard. Another live coordinator's lane: `lane help ownership`
     "grant": """`grant` records delegated authority (#103): what the owner answered, as a record, never a
 relayed message or a memory. Only a root (never a lane, a coordinator lane included) whose pane is
 <sub>'s recorded coordinator writes or revokes one, right after the owner's explicit answer to its
-question tool showing the exact scope; --quote keeps that answer verbatim.
+question tool showing the exact scope; --quote keeps that answer verbatim. The caller is read from its
+processes: it must run inside that root's pane (its multiplexer asked through a recorded route), and a
+process inside any lane's pane is that lane whatever its environment says.
 
 `grant add <sub> --repo PATH|* --cap CAP... [--answers CLASS...] [--expires <N>d|YYYY-MM-DD]
 --quote TEXT` writes <state dir>/grants/<id>.json on this machine (never in a repository), prints
@@ -429,24 +431,27 @@ The expiry is mandatory: 14 days by default, at most 90 (`never` is refused). Ne
 code: push-force, kube-production and any unknown capability; the answer classes credentials, login,
 billing, paid-usage, delete-unmerged, production-data, funds, settings-access and
 principle-change. A repository narrows it with [authority] never_delegate (capabilities) and
-owner_only_classes in .agents/forge.toml on its owning default branch (a worktree edit changes
-nothing; invalid TOML delegates nothing there); `--repo *` is narrowed in each repository its
-lanes work in, a path holds only in that repository (its worktrees included, never a lane on another
-machine).
+owner_only_classes in .agents/forge.toml on its owning remote's default branch as fetched (a
+worktree edit changes nothing; none fetched, invalid TOML or no repository: nothing is delegated
+there); `--repo *` is narrowed in each repository, a path holds only in that repository (its
+worktrees included) and is refused for a sub on another machine. A later grant to the same sub
+replaces its capabilities; an earlier one stays active for the lanes carrying it.
 
 Then `allow <= sub.allow <= grant`: the sub passes on (start --allow, `allow`) only what its record
-and its active grant both hold, its lanes' records carry the same `grant` and `expires`, and a root
-widens the sub only within the grant. The lane authority guard, its exec-time shims and pre-push
-hook and forge-task hold a record that names a grant or an expiry only while the grant's record here
-stands (present, readable, not revoked, not expired) and the record's expiry is ahead; a mirror on
-another machine holds until its own expiry, or until a revocation reaches it.
+and its active grant both hold (`allow` judges a lane's whole new set), its lanes' records carry the
+same `grant` and `expires`, and a root widens the sub only within the grant. The lane authority
+guard, its exec-time shims and pre-push hook and forge-task hold a record that names a grant or an
+expiry only while the grant's record here stands (present, readable, not revoked, not expired) and
+the record's expiry is ahead, and only in the repository the command acts on when the grant and
+that repository's [authority] never_delegate allow it; a mirror on another machine holds until its
+own expiry, or until a revocation reaches it.
 
 Answers flow down by `send <sub>` citing the grant ID; the sub verifies it with `grant show <id>`,
 which fails closed unless the grant is active and names its own start (lane, generation, pane) and
-coordinator. `grant list` lists yours (inside a coordinator lane, its own); `grant revoke <id>` marks it
-revoked (kept for audit) and strips the capabilities of every lane record carrying it, their mirrors
-included (an unreachable one is reported, exit 1, and holds until its expiry); `close <sub>` revokes the
-sub's active grants. A sub on another machine verifies by its mirror's expiry and cannot pass a grant on
+the root that owned it then. `grant list` lists yours (inside a coordinator lane, its start's own);
+`grant revoke <id>` marks it revoked (kept for audit) and strips the capabilities of every lane record
+carrying it, their mirrors included (an unreachable one is reported, exit 1, and holds until its
+expiry); `close <sub>` revokes the sub's active grants, its holders' mirrors included. A sub on another machine verifies by its mirror's expiry and cannot pass a grant on
 (the grant's record is not there).""",
     "brief": """`brief <lane>` writes the lane's assignment: your --task file (a section headed
 Objective and one headed Acceptance, plus context, evidence and constraints)

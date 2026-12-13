@@ -444,7 +444,8 @@ def put_local(lane: str, name: str, data: bytes) -> tuple[Path, bool]:
 
 def set_record_allow(path: Path, pane: str | None, caps: list[str], grant: dict | None = None) -> bool:
     """Set a start or mirror record's capabilities (`allow`), when it names `pane`; keep a short history. `grant`:
-    the delegated grant fields the record carries from now on (`grant`, `expires`: mux_lane/grants.py).
+    the delegated grant fields the record carries from now on (`grant`, `expires`: mux_lane/grants.py; None removes
+    one, as a root's take-over of a coordinator lane's lane detaches it: ownership.detached_fields).
     One update_record: a concurrent `brief` or `send` neither loses this change nor has its own lost."""
     def change(data: dict) -> bool:
         if pane and data.get("pane_id") != pane:
@@ -453,7 +454,12 @@ def set_record_allow(path: Path, pane: str | None, caps: list[str], grant: dict 
         history = [item for item in data.get("allow_history") or [] if isinstance(item, dict)][-19:]
         data.update(allow=list(caps), allow_changed=now,
                     allow_history=[*history, {"time": now, "from": list(data.get("allow") or []), "to": list(caps)}])
-        data.update({key: value for key, value in (grant or {}).items() if key in ("grant", "expires")})
+        for key, value in (grant or {}).items():
+            if key in ("grant", "expires"):
+                if value is None:
+                    data.pop(key, None)
+                else:
+                    data[key] = value
         return True
     return update_record(path, change) is not None
 

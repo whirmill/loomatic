@@ -8,7 +8,12 @@ sub's recorded coordinator, right after the owner's explicit answer to the quest
 and how the guards read it). Its expiry is mandatory: 14 days by default, at most 90.
 
 `grant add` sets the sub's capabilities to the grant's and stamps `grant` and `expires` on its record (its mirror
-first, for a sub on another machine). From then on `allow <= sub.allow <= grant`: the sub passes on only what its
+first, for a sub on another machine): the latest grant replaces the sub's capabilities, while an earlier one stays
+active for the lanes already carrying it (each lane record names one grant and is cut to it) until it expires or is
+revoked. A grant bound to a repository path is never written for a sub on another machine (`--repo '*'` there).
+Only the depth-0 root that owns the sub writes or revokes one: the caller's process must run inside that root's
+pane (the multiplexer asked through a recorded route, in a fixed environment), and a process inside any recorded
+lane's pane is that lane, whatever its environment says (caller_identity). From then on `allow <= sub.allow <= grant`: the sub passes on only what its
 record and its active grant both hold (start --allow, `allow`), its lanes' records carry the same `grant` and
 `expires`, a root widens the sub only within the grant, and the never-grantable set (lane_auth.grants: push-force,
 kube-production, unknown capabilities; credentials, logins, billing, paid usage, unmerged deletions, production data,
@@ -26,7 +31,6 @@ import math
 import os
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 import time
@@ -36,15 +40,17 @@ from lane_auth.grants import (
     ANSWER_CLASS, DEFAULT_EXPIRY_DAYS, GRANTS_DIR, MAX_EXPIRY_DAYS, NEVER_GRANTABLE_CAPABILITIES, grant_caps,
     grant_file, grant_problem, never_class, read_grant, timestamp,
 )
+from lane_auth.exec_env import real_program
 from lane_auth.guard_git import GitRules, PolicyError
-from lane_auth.lanes import pane_root, process_chain
+from lane_auth.lanes import MUX_ROUTE_KEY, pane_root, process_chain
 from mux_shared import write_json
 
 from . import ctx
 from .api import caller_lane, coordinator_grant, grant_record, refuse_in_lane
-from .backend import LocalPanes, pane_backend
+from .backend import LocalPanes, pane_backend, record_backend
 from .config import CAPABILITIES, ORCHESTRATING_DEPTH
 from .errors import LaneError
+from .guard_route import guard_route
 from .ownership import caller_pane
 from .remote import remote
 from .state import lane_records, log, set_machine, set_record_allow, start_record, state_dir, state_path
@@ -131,47 +137,68 @@ def parse_expiry(text: str | None, now: float) -> float:
     return expires
 
 
+# Where the git that judges a delegation is found: system directories only, never the caller's PATH (a lane could put
+# a git of its own first), and run without any GIT_* variable of the caller's (GIT_DIR would name another repository
+# than --cwd or --repo; PR #135 review F4).
+TRUSTED_GIT_PATH = os.pathsep.join(("/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"))
+
+
+def trusted_git() -> str:
+    found = real_program("git", {"PATH": TRUSTED_GIT_PATH})
+    if not found:
+        raise LaneError(f"no git in {TRUSTED_GIT_PATH}: the repository cannot be read, so nothing is delegated")
+    return found
+
+
+def git_environ() -> dict[str, str]:
+    """This process's environment without any GIT_* variable: a repository is read as its own directory says."""
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+
 def git_dir(path: Path) -> str | None:
-    """The repository's common git directory (shared by its worktrees), resolved; None outside a repository."""
+    """The repository's common git directory (shared by its worktrees), resolved; None outside a repository (or
+    without a trusted git)."""
     try:
-        done = subprocess.run(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                              capture_output=True, text=True, timeout=10, check=False, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+        done = subprocess.run([trusted_git(), "-C", str(path), "rev-parse", "--path-format=absolute",
+                               "--git-common-dir"], capture_output=True, text=True, timeout=10, check=False,
+                              stdin=subprocess.DEVNULL, env=git_environ())
+    except (OSError, subprocess.SubprocessError, LaneError):
         return None
     out = done.stdout.strip()
     return os.path.realpath(out) if done.returncode == 0 and out else None
 
 
 class PolicyReader(GitRules):
-    """The guard's reading of a repository's forge policy (GitRules.forge_policy: .agents/forge.toml on the owning
-    default branch as last fetched), without the rest of the guard."""
+    """The guard's reading of a repository's authority policy (GitRules.authority_policy: .agents/forge.toml on the
+    owning remote's default branch as last fetched, never the worktree's), without the rest of the guard: the trusted
+    git, no GIT_* variable."""
 
     def __init__(self) -> None:
-        self.environ = dict(os.environ)
-        found = shutil.which("git")
-        if not found:
-            raise LaneError("no git on PATH: the repository's forge policy cannot be read, so nothing is delegated")
-        self.git_program = found
+        self.environ = git_environ()
+        self.git_program = trusted_git()
         self.repo_options: list[str] = []
         self.git_env: dict[str, str] = {}
 
 
 def repo_authority(path: Path) -> tuple[set[str], set[str]]:
     """The repository's `[authority] never_delegate` (capabilities) and `owner_only_classes` (answer classes), from
-    .agents/forge.toml on its owning default branch as last fetched (the guard's reading: a worktree edit changes
-    nothing); a directory outside a repository declares none. Invalid TOML or a malformed table: LaneError (fail
-    closed: nothing is delegated there)."""
+    .agents/forge.toml on its owning remote's default branch as last fetched (GitRules.authority_policy: a worktree
+    edit changes nothing). LaneError (fail closed: nothing is delegated there) outside a repository, when no such
+    branch is fetched, or for invalid TOML or a malformed table."""
 
     if not path.is_dir():
         raise LaneError(f"{path} is not a directory on this machine")
     if git_dir(path) is None:
-        return set(), set()
+        raise LaneError(f"{path} is no repository: its [authority] cannot be read, so nothing is delegated there")
     try:
-        config = PolicyReader().forge_policy(str(path))
+        config = PolicyReader().authority_policy(str(path))
     except PolicyError as error:
         raise LaneError(f"{path}: {error}: nothing is delegated there until it reads") from None
     except Exception as error:  # noqa: BLE001 - fail closed: a policy that cannot be read delegates nothing
         raise LaneError(f"{path}: its forge policy cannot be read ({error}): nothing is delegated there") from None
+    if config is None:
+        raise LaneError(f"{path}: its authority policy is not fetched (no refs/remotes/origin/HEAD or main, or the "
+                        "owning remote's): nothing is delegated there until it is (git fetch)")
     authority = config.get("authority", {})
     if not isinstance(authority, dict):
         raise LaneError(f"{path}: [authority] in .agents/forge.toml is not a table: nothing is delegated there")
@@ -220,6 +247,78 @@ def caller_root_pane(prefer: object) -> str | None:
 
 def refuse_lane(command: str) -> None:
     refuse_in_lane(command)  # any lane, a coordinator lane included: a root's only
+    if bound := process_lane():
+        raise LaneError(f"refused inside lane {bound} (the caller runs in its pane, whatever its environment says): "
+                        f"{command} is the owning root's only")
+
+
+def lane_roots() -> dict[str, tuple[str, int | None]]:
+    """Every lane pane on this machine: pane -> (its lane, its root process as the multiplexer running it reports it,
+    asked through the record's own route: pane_root). Local start records and mirrors."""
+    rows = [(name, record) for name, record in lane_records(".lane") if not record.get("machine")]
+    rows += lane_records(".mirror")
+    roots: dict[str, tuple[str, int | None]] = {}
+    for name, record in rows:
+        pane = record.get("pane_id")
+        if isinstance(pane, str) and pane and pane not in roots:
+            roots[pane] = (name, pane_root(record, dict(os.environ)))
+    return roots
+
+
+def process_lane(roots: dict[str, tuple[str, int | None]] | None = None) -> str | None:
+    """The lane whose pane the caller's process runs in, whatever its environment says: the lane pane whose root
+    process is its nearest ancestor (each record's own multiplexer route); None outside every lane's pane."""
+    chain = process_chain()
+    found = [(chain.index(root), name) for name, root in (roots or lane_roots()).values() if root in chain]
+    return min(found)[1] if found else None
+
+
+def root_routes(backend: str, subject: dict | None) -> list[dict]:
+    """The recorded routes to the local multiplexer `backend` (the #115 binding's): the subject's start record's,
+    then any other local lane's on that multiplexer; when none is recorded, the one this process resolves now."""
+    routes: list[dict] = []
+    rows = [subject] if subject else []
+    rows += [record for _, record in lane_records(".lane")]
+    for record in rows:
+        route = record.get(MUX_ROUTE_KEY)
+        if (not record.get("machine") and (record_backend(record) or "herdr") == backend and isinstance(route, dict)
+                and route not in routes):
+            routes.append(route)
+    if not routes and (fresh := guard_route(backend)):
+        routes.append(fresh)
+    return routes
+
+
+def in_root_pane(pane: str, subject: dict | None) -> bool:
+    """Whether the caller's process runs inside root pane `pane`: the multiplexer running it, asked through a
+    recorded route (root_routes) in the fixed probe environment, reports its root process as one of the caller's
+    ancestors. A process can leave its pane's tree, never join another's."""
+    backend = pane_backend(pane)
+    chain = set(process_chain())
+    for route in root_routes(backend, subject):
+        probe = {"pane_id": pane, "backend": backend, MUX_ROUTE_KEY: route}
+        if (root := pane_root(probe, dict(os.environ))) is not None and root in chain:
+            return True
+    return False
+
+
+def caller_identity(command: str, owners: list[str], subject: dict | None) -> str:
+    """The owning root's pane the caller runs in, for `grant add`/`grant revoke`: refused inside any lane (its
+    environment, or its process inside a lane's pane: refuse_lane); the caller's own pane (its environment) one of
+    `owners`, the first that matches, and the caller's process inside that pane (in_root_pane). LaneError
+    otherwise."""
+    refuse_lane(command)
+    for owner in owners:
+        caller = caller_root_pane(owner)
+        if caller == owner:
+            if not in_root_pane(owner, subject):
+                raise LaneError(f"{command}: the caller does not run inside root pane {owner} (process tree, through "
+                                "its recorded multiplexer): only the root that owns a coordinator lane grants or "
+                                "revokes its authority")
+            return owner
+    caller = caller_root_pane(owners[0] if owners else None)
+    raise LaneError(f"{command}: only the root that owns the coordinator lane ({', '.join(owners) or 'none'}) does "
+                    f"this, not your pane ({caller or 'unknown'})")
 
 
 # ---------------------------------------------------------------- the sub's record and its mirror
@@ -243,23 +342,32 @@ def stamp_record(lane: str, record: dict, caps: list[str], fields: dict) -> str 
     return None
 
 
-def strip_holders(grant_id: str, *, remote_too: bool = True) -> tuple[list[str], list[str]]:
-    """Every lane record here carrying `grant_id`: its capabilities emptied (its mirror first, on another machine).
-    Returns (lanes stripped, problems: the mirrors that could not be reached, named by machine)."""
+def strip_holders(grant_id: str, *, remote_too: bool | str = True) -> tuple[list[str], list[str]]:
+    """Every lane record here carrying `grant_id`: its capabilities emptied (its mirror first, on another machine;
+    remote_too False: this machine's records only, "only": the lanes on another machine only). Returns (lanes
+    stripped, problems: the mirrors that could not be reached, named by machine)."""
     stripped: list[str] = []
     problems: list[str] = []
-    for lane, record in lane_records(".lane"):
-        if record.get("grant") != grant_id:
-            continue
-        if record.get("machine") and remote_too and (why := stamp_record(lane, record, [], {})):
-            problems.append(f"{lane} ({why})")  # its mirror keeps them until its expiry; this machine's copy not
-        if set_record_allow(state_path(lane, ".lane"), None, []):
-            stripped.append(lane)
-        log(state_path(lane, ".log"), f"grant {grant_id} revoked: capabilities -> none")
-    for lane, record in lane_records(".mirror"):
-        if record.get("grant") == grant_id and set_record_allow(state_path(lane, ".mirror"), None, []):
-            stripped.append(lane)
-    set_machine({})
+    try:
+        for lane, record in lane_records(".lane"):
+            if record.get("grant") != grant_id or (remote_too == "only" and not record.get("machine")):
+                continue
+            if record.get("machine") and remote_too:
+                if why := stamp_record(lane, record, [], {}):  # its mirror first, then this machine's record
+                    problems.append(f"{lane} ({why})")  # its mirror keeps them until its expiry; this copy not
+                else:
+                    stripped.append(lane)
+                    log(state_path(lane, ".log"), f"grant {grant_id} revoked: capabilities -> none")
+                    continue
+            if set_record_allow(state_path(lane, ".lane"), None, []):
+                stripped.append(lane)
+            log(state_path(lane, ".log"), f"grant {grant_id} revoked: capabilities -> none")
+        for lane, record in lane_records(".mirror"):
+            if remote_too != "only" and record.get("grant") == grant_id and set_record_allow(
+                    state_path(lane, ".mirror"), None, []):
+                stripped.append(lane)
+    finally:
+        set_machine({})
     return stripped, problems
 
 
@@ -273,8 +381,9 @@ def revoke(grant: dict, reason: str) -> dict:
 
 def revoke_subject(lane: str, generation: object, reason: str) -> list[str]:
     """`close` of a coordinator lane: revoke its active grants (bound to that start, its generation) and strip the
-    records still carrying them here (no remote call: close already handled the lane's machine). Best-effort: a
-    grant that cannot be written stays as it is and is reported."""
+    records here still carrying them (this machine's: no remote call under the records lock; strip_remote_holders
+    then reaches the lanes on other machines). Best-effort: a grant that cannot be written stays as it is and is
+    reported."""
     notes = []
     for grant in all_grants():
         if subject_lane(grant) != lane or subject_field(grant, "generation") != generation:
@@ -288,6 +397,20 @@ def revoke_subject(lane: str, generation: object, reason: str) -> list[str]:
         except OSError as error:
             notes.append(f"{grant.get('id')} (could not be revoked: {error})")
     return notes
+
+
+def strip_remote_holders(grant_ids: list[str]) -> list[str]:
+    """After close revoked them (revoke_subject, outside the records lock): the mirrors on other machines of the lanes
+    still carrying these grants, stripped; the ones that could not be reached, named (they hold until their own
+    expiry). ctx.MACHINE and ctx.BACKEND are kept as they were."""
+    saved = ctx.MACHINE, ctx.BACKEND
+    problems: list[str] = []
+    try:
+        for grant_id in grant_ids:
+            problems += strip_holders(grant_id, remote_too="only")[1]
+    finally:
+        ctx.MACHINE, ctx.BACKEND = saved
+    return problems
 
 
 # ---------------------------------------------------------------- delegation by a coordinator lane
@@ -340,14 +463,17 @@ def check_delegation(sub, lane: str, caps: list[str], *, cwd: str | None, remote
         raise LaneError(f"{lane}: {','.join(beyond)} is beyond what coordinator lane {sub.name} may pass on ({held}"
                         f"{'; its grant ' + str(grant.get('id')) if grant else ''}): delegation never broadens "
                         f"authority; a root grants it ({ctx.TOOL} grant add {sub.name} ... after the owner's answer)")
+    where = Path(cwd).expanduser() if cwd else None
     if grant is not None and grant.get("repo") != "*":
         bound = grant.get("repo")
-        if remote or not cwd or not isinstance(bound, str) or git_dir(Path(cwd)) != git_dir(Path(bound)) \
-                or git_dir(Path(cwd)) is None:
+        if remote or where is None or not isinstance(bound, str) or git_dir(where) is None \
+                or git_dir(where) != git_dir(Path(bound)):
             raise LaneError(f"{lane}: grant {grant.get('id')} holds only in the repository {bound}, and {cwd} "
                             f"{'is on another machine' if remote else 'is not that repository'}")
-    if not remote and cwd:
-        never, _ = repo_authority(Path(cwd))
+    if not remote:  # on another machine its guard judges the repository when the lane runs a command there
+        if where is None:
+            raise LaneError(f"{lane}: no --cwd, so its repository's [authority] cannot be read: nothing is delegated")
+        never, _ = repo_authority(where)
         if blocked := [cap for cap in caps if cap in never]:
             raise LaneError(f"{lane}: {','.join(blocked)} is never delegated in {cwd} ([authority] never_delegate "
                             "of its .agents/forge.toml)")
@@ -399,6 +525,12 @@ def grant_add(args: argparse.Namespace) -> int:
     if not repo_text:
         raise LaneError("--repo PATH (the repository it holds in) or --repo '*' is required")
     repo = "*"
+    sub = args.sub
+    record = start_record(sub)
+    if repo_text != "*" and record and record.get("machine"):
+        raise LaneError(f"--repo {repo_text}: {sub} runs on {record.get('machine')}, and a grant bound to a repository "
+                        "path holds only on this machine; use --repo '*' for a coordinator lane on another machine "
+                        "(its repository's [authority] still holds there)")
     if repo_text != "*":
         path = Path(repo_text).expanduser()
         if not path.is_dir() or git_dir(path) is None:
@@ -410,8 +542,6 @@ def grant_add(args: argparse.Namespace) -> int:
             raise LaneError(f"--answers {','.join(blocked)}: the owner's only in {repo_text} ([authority] "
                             "owner_only_classes)")
         repo = str(path.resolve())
-    sub = args.sub
-    record = start_record(sub)
     if not record:
         raise LaneError(f"{sub}: no start record here: a grant names a live coordinator lane this root started")
     if (record.get("role") != "coordinator" or record.get("orchestrate") is not True
@@ -423,17 +553,14 @@ def grant_add(args: argparse.Namespace) -> int:
     pane, generation, coordinator = record.get("pane_id"), record.get("generation"), record.get("coordinator")
     if not all(isinstance(value, str) and value for value in (pane, generation, coordinator)):
         raise LaneError(f"{sub}: its record names no pane, generation or coordinator")
-    caller = caller_root_pane(coordinator)
-    if caller != coordinator:
-        raise LaneError(f"{sub}: its coordinator is {coordinator}, not your pane ({caller or 'unknown'}): only the "
-                        "root that owns a coordinator lane grants it authority")
+    caller = caller_identity("grant add", [coordinator], record)
     grant_id = f"G-{time.strftime('%Y%m%d', time.gmtime(now))}-{secrets.token_hex(4)}"
     grant = {
         "v": 1, "id": grant_id, "issued_at": now, "expires_at": expires, "capabilities": caps,
         "answer_classes": classes, "repo": repo, "quote": quote,
         "subject": {"lane": sub, "generation": generation, "pane_id": pane, "coordinator": coordinator,
                     "machine": record.get("machine")},
-        "issuer": {"pane_id": caller, "backend": record.get("backend") or "herdr"},
+        "issuer": {"pane_id": caller, "backend": pane_backend(caller)},
         "revoked_at": None,
     }
     path = write_grant(grant)
@@ -457,11 +584,13 @@ def grant_revoke(args: argparse.Namespace) -> int:
         raise LaneError(f"{args.id}: no grant here ({why})")
     sub = subject_lane(grant)
     record = start_record(sub) if sub else None
-    owners = {issuer_pane(grant), *([record.get("coordinator")] if record else [])} - {None, ""}
-    caller = caller_root_pane(next(iter(owners), None))
-    if caller is None or caller not in owners:
-        raise LaneError(f"{args.id}: only the root that wrote it or owns {sub} revokes it (your pane: "
-                        f"{caller or 'unknown'})")
+    if record and subject_field(grant, "generation") != record.get("generation"):
+        record = None  # another start of that lane: its coordinator does not own this grant
+    owners: list[str] = []
+    for owner in (record.get("coordinator") if record else None, issuer_pane(grant)):  # its owner first
+        if isinstance(owner, str) and owner and owner not in owners:
+            owners.append(owner)
+    caller_identity("grant revoke", owners, record)
     grant = revoke(grant, "revoked")
     stripped, problems = strip_holders(str(grant["id"]))
     print(f"{grant['id']}: revoked at {iso(grant.get('revoked_at'))}; capabilities stripped from "
@@ -492,10 +621,15 @@ def describe(grant: dict, now: float) -> list[str]:
 
 
 def caller_sub():
-    """(None, None) for a root; (Sub, its record) for a bound coordinator lane; LaneError for any other lane."""
+    """(None, None) for a root; (Sub, its record) for a bound coordinator lane; LaneError for any other lane, and for
+    a process inside a lane's pane whose environment names no lane or another one (process_lane)."""
 
     here = LocalPanes()
     lane = caller_lane(here)
+    bound = process_lane()
+    if bound and bound != lane:
+        raise LaneError(f"refused inside lane {bound} (the caller runs in its pane, whatever its environment says): "
+                        "grants are shown to their coordinator lane and the root that wrote them")
     if not lane:
         return None, None
     sub, why = coordinator_grant(lane, here)
@@ -531,7 +665,9 @@ def nested_elsewhere(sub_pane: str) -> bool:
 
 def verify_for_sub(grant: dict, sub, record: dict) -> str | None:
     """Why coordinator lane `sub` may not rely on `grant`, or None: active, its subject this sub's own start (lane,
-    generation, pane) and its issuer the sub's recorded coordinator."""
+    generation, pane) and its issuer the root that owned the sub when it was written (the subject's coordinator
+    then; a root that took the sub over since keeps it standing until it expires or is revoked, as the guard and the
+    sub's delegation do)."""
     if problem := grant_problem(grant):
         return problem
     if subject_lane(grant) != sub.name:
@@ -540,8 +676,8 @@ def verify_for_sub(grant: dict, sub, record: dict) -> str | None:
         return "it names another start of this lane"
     if subject_field(grant, "pane_id") != sub.pane:
         return "it names another pane"
-    if issuer_pane(grant) != record.get("coordinator"):
-        return "its issuer is not this lane's coordinator"
+    if issuer_pane(grant) != subject_field(grant, "coordinator") or not issuer_pane(grant):
+        return "its issuer is not the root that owned this lane when it was written"
     return None
 
 
@@ -562,10 +698,12 @@ def grant_show(args: argparse.Namespace) -> int:
 
 
 def grant_list(args: argparse.Namespace) -> int:
-    sub, _ = caller_sub()
+    sub, record = caller_sub()
     now = time.time()
-    rows = [grant for grant in all_grants() if sub is None or (subject_lane(grant) == sub.name
-                                                                and subject_field(grant, "pane_id") == sub.pane)]
+    sub_record = record or {}
+    rows = [grant for grant in all_grants() if sub is None or (
+        subject_lane(grant) == sub.name and subject_field(grant, "pane_id") == sub.pane
+        and subject_field(grant, "generation") == sub_record.get("generation"))]
     if args.json:
         print(json.dumps([{**grant, "status": status_of(grant, now)} for grant in rows]))
         return 0

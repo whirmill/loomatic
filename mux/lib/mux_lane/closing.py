@@ -9,7 +9,7 @@ from collections.abc import Callable
 
 from . import autoprune, ctx, lane_jobs, ledger
 from .backend import LocalPanes, current_name, pane_backend
-from .grants import revoke_subject
+from .grants import revoke_subject, strip_remote_holders
 from .api import close_pane_id, herdr_session, lane_agent, pinned_herdr, wait_state
 from .api import panes as pane_rows
 from .config import CALL_S, SETTLED_UNTIL
@@ -267,6 +267,7 @@ def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released
                  absent: bool = False, failure: str = "", note: str = "", ack: bool = True) -> tuple[bool, str]:
     machine = ctx.MACHINE["label"] if ctx.MACHINE else None
     where = f" on {machine}" if machine else ""
+    revoked: list[str] = []
     with records_locked():
         if changed := record_changed(name, snapshot):
             return changed
@@ -295,6 +296,11 @@ def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released
             log(state_path(name, ".log"), f"closed pane {pane}{where}" + (f"; {failure}" if failure else ""))
         elif absent:
             log(state_path(name, ".log"), f"removed only its matching start record; {failure}")
+    # The lanes on other machines still carrying a revoked grant (a lane a root took over keeps running): their
+    # mirrors stripped too, outside the records lock (an SSH call); an unreachable one is named (PR #135 review F7).
+    if problems := strip_remote_holders([grant for grant in revoked if " " not in grant]):
+        note += (f" (unreachable mirror: {'; '.join(problems)}: those lanes keep the revoked grant's capabilities "
+                 "there until their own expiry; run lane grant revoke again once it is reachable)")
     if released:
         autoprune.trigger()  # at most once a day, in the background: no scan here
     if failure:

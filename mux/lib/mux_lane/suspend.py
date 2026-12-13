@@ -58,9 +58,11 @@ HOOK_SESSION = ("codex", "agy")
 # How long an interrupted lane has to settle (LANE_SUSPEND_INTERRUPT_S).
 INTERRUPT_SETTLE_S = float(mux_shared.lane_env("SUSPEND_INTERRUPT_S") or 30)
 # The start-record fields a lane is rebuilt from: never `env`, never a reported command.
+# `grant` and `expires` (a delegated grant's, #116): kept, so a resumed lane's capabilities still stop with them and a
+# revoked or expired grant is never resurrected as a plain, unexpiring capability (PR #135 review F5).
 LANE_FIELDS = ("kind", "cwd", "model", "effort", "allow", "branch", "machine", "target", "backend", "pane_id",
                "tab_id", "workspace_id", "coordinator", "coordinator_workspace", "generation", "role", "fallback",
-               "vendors")
+               "vendors", "grant", "expires")
 BY = "lane suspend"
 
 
@@ -729,6 +731,7 @@ def lane_args(entry: dict, dst: str, workspace: str | None, coordinator: tuple[s
         command="start", name=entry["name"], kind=entry["kind"], cwd=entry["cwd"], model=entry.get("model"),
         effort=entry.get("effort"), workspace=None if entry.get("machine") else workspace,
         machine=entry.get("machine"), allow=list(entry.get("allow") or []), force=force, wt_branch=None,
+        grant_fields={key: entry[key] for key in ("grant", "expires") if key in entry},
         base=None, share_cwd=False, resume=entry["session"], for_coordinator=coordinator,
         recorded_branch=entry.get("branch"),
         # The route it ran on, kept as recorded: a resume never plans a route (no route_plan) nor switches harness.

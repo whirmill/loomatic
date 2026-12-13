@@ -22,7 +22,10 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from dataclasses import dataclass
+
+from lane_auth.grants import record_allow, timestamp
 
 from . import ctx, ledger
 from .backend import LocalPanes, named, pane_backend
@@ -138,6 +141,32 @@ class Drive:
             warn(self)
 
 
+def detached_fields(data: dict, now: float | None = None) -> tuple[set[str], dict]:
+    """A coordinator lane's lane a root takes over leaves its delegated grant (#116, PR #135 review): (what its record
+    still holds now, record_allow: nothing once the grant expired or was revoked, so nothing is resurrected; the grant
+    fields to set: `grant` removed, `expires` kept only while ahead). Its record is then a root's lane like any other,
+    which the root widens with `lane allow` (no grant to stay within)."""
+    from .state import state_dir
+
+    now = time.time() if now is None else now
+    held = record_allow(data, mirror=False, state=state_dir(), now=now)
+    expires = timestamp(data.get("expires"))
+    return held, {"grant": None, "expires": expires if expires is not None and expires > now else None}
+
+
+def detach_grant(data: dict) -> None:
+    """detached_fields applied to a record being changed (take_over): its capabilities cut to what still holds."""
+    if "grant" not in data and "expires" not in data:
+        return
+    held, fields = detached_fields(data)
+    data["allow"] = [cap for cap in data.get("allow") or [] if cap in held]
+    for key, value in fields.items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+
+
 def take_over(command: str, lane: str, record: dict, own: dict) -> None:
     """Make the caller's pane (`own`) the lane's coordinator in its start record, report it and record it. Never
     from inside a coordinator lane (ctx.SUB; scope.check_sub_take_over refuses it first): fail closed."""
@@ -155,6 +184,7 @@ def take_over(command: str, lane: str, record: dict, own: dict) -> None:
         if data.get("parent"):  # a coordinator lane's lane, now a root's own: depth 1 (still never orchestrates)
             data.pop("parent")
             data["depth"] = 1
+            detach_grant(data)  # and no longer under its coordinator lane's grant
         if own.get("workspace_id"):
             data["coordinator_workspace"] = own["workspace_id"]
         else:
