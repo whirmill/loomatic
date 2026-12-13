@@ -598,17 +598,27 @@ nests at most one coordinator level and never broadens authority
   `send`, `wait`, `watch`, `allow`, `ack`, `close`, `quota mark` and
   `prune --dry-run` like a coordinator, on its own lanes only. Each lane it
   starts holds `depth = 2`, `parent = <sub>` and its pane as `coordinator`, and
-  never orchestrates. It never starts another coordinator lane (`MAX_DEPTH = 2`),
-  never grants a capability it does not hold itself (`start --allow`, `lane
-  allow`), and never drives a lane it did not start, `--take-over` included and
-  whatever the `lane_ownership` mode. `suspend`, `resume`, a real `prune`,
-  `quota clear` and `mux handoff` stay a root's.
-- **What grants it.** Its own record, never the environment: `refuse_in_lane()`
-  lets it through only when the record found by its name (its start record
-  here, else its mirror) names the caller's own pane, its generation is the
-  caller's `LOOMATIC_LANE_GENERATION` and it holds exactly `role =
-  "coordinator"`, `orchestrate = true` and `depth = 1`. Anything missing,
-  unreadable or different refuses, in one line naming the way through (a root).
+  never orchestrates, on whichever multiplexer or machine it runs (its
+  `coordinator` is the sub's own pane, never one the caller's variables name).
+  It never starts another coordinator lane (`MAX_DEPTH = 2`), never grants a
+  capability it does not hold itself (`start --allow`, `lane allow`), never
+  drives a lane it did not start, whatever the `lane_ownership` mode, and never
+  passes `--take-over` (refused, its own lanes included). `suspend`, `resume`, a
+  real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
+  write records or lane files stay a root's.
+- **What grants it.** Its own record and the caller's process tree, never the
+  environment: `refuse_in_lane()` lets it through only when `LOOMATIC_LANE` is a
+  valid lane name, the record found by that name (its start record here, else
+  its mirror) names the caller's own pane, its generation is the caller's
+  `LOOMATIC_LANE_GENERATION`, it holds exactly `role = "coordinator"`,
+  `orchestrate = true` and `depth = 1`, and the caller runs inside that pane's
+  process tree, as the exec-time guard binds a lane: the multiplexer the record
+  names (its `multiplexer` route: absolute program and server, never the
+  caller's `PATH`, `LANE_REX`, `REX_*`/`HERDR_*` or `MUX_BACKEND`) reports the
+  pane's root process as an ancestor of the caller. Anything missing,
+  unreadable, unanswered or different refuses, in one line naming the way
+  through (a root): another lane copying a sub's pane ID, name and generation
+  into its environment is refused.
   A lane started by a sub carries only its own `LOOMATIC_LANE*` values, never
   the sub's.
 - **Questions and results.** Its lanes' questions go to it; it answers within
@@ -623,14 +633,22 @@ nests at most one coordinator level and never broadens authority
   `--cascade` (closes them first; one that does not close, a working one for
   example, leaves the sub open), you close them yourself (the sub's coordinator
   closes them as their ancestor, without `--take-over`) or you take them over.
+  `send`/`wait --close-on-done` on a sub that still owns lanes leaves it open
+  the same way and names them; close it with `lane close <sub> --cascade`.
 - **Out of quota or crash.** At either level `--take-over` adopts: a root takes
   over a sub (it keeps its grant and its lanes) or a sub's lane (which becomes
   the root's own, `depth = 1`, no `parent`). A crashed sub's lanes are orphans,
   closable by anyone.
 - **Limits.** Records are files of the same user: a sub that edits its own
-  record defeats the grant, as with `allow`. A remote sub's lanes are recorded on
-  its machine, so the root's `status` and `close --cascade` do not see them from
-  here: close them through the sub, or on that machine. A sub's own workspace,
+  record defeats the grant, as with `allow`. `lane remote` trusts its SSH
+  caller: the ops that write records or lane files refuse a caller whose lane
+  variables are set, but a lane that drops them or SSHes to a machine (itself
+  included) reaches the peer protocol as a root would. A remote
+  sub's lanes are recorded on its machine, so the root's `status` and `close
+  --cascade` do not see them from here: close them through the sub, or on that
+  machine. `lane suspend`/`resume` do not know sub-coordinators yet: suspending a
+  sub together with its lanes treats its pane as a lane and a coordinator, and
+  `resume` keeps no `parent` or `depth`; close or wait out a sub's lanes first. A sub's own workspace,
   shares (lanes and heavy slots per sub) and handover (`--adopt`) are not part of
   this first level (#116, #117).
 

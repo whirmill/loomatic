@@ -735,8 +735,9 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   worktree and the lane budget count the live lanes of both, and the budget their live coordinators and
   mirrored lanes too ([lane start admission](orchestration.md#heavy-commands-and-machine-load)).
 - **Sub-coordinators.** A coordinator lane (`lane start --role coordinator`, from a root) is engine-level: its
-  grant (its own record, by name, pane and generation), its depth and scope, the status tree and `close --cascade`
-  work the same on Rex and Herdr, locally and with `--machine` (the mirror carries `depth`, `parent` and
+  grant (its own record, by name, pane and generation, bound to the caller's process tree through the record's
+  `multiplexer` route as the exec-time guard binds a lane), its depth and scope (its lanes' `coordinator` pinned
+  to its own pane, `--take-over` refused), the status tree and `close --cascade` work the same on Rex and Herdr, locally and with `--machine` (the mirror carries `depth`, `parent` and
   `orchestrate`); [orchestration](orchestration.md#sub-coordinators-coordinator-lanes).
 - **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`mux/lib/mux_lane/guards.py`):
   `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`
