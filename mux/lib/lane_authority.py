@@ -183,7 +183,9 @@ reads, and a payload that names no command is allowed. The hook commands and Pi'
 this guard is not installed, its recorded interpreter is unusable, or it crashes, exits non-zero or
 answers anything but its framed decision (a deny parsed and printed again by the recorded interpreter) or, for Pi,
 exactly {block, reason} (scripts/harness_config.py lane_guard_command, lane-authority.ts);
-each answers neutrally in a coordinator. Hooks and extensions never exit 69.
+each answers neutrally in a coordinator. Hooks and extensions never exit 69. They run the guard isolated (python -I:
+no inherited PYTHONPATH, PYTHONPYCACHEPREFIX or user site), and the guard reads its package's sources and pyc files
+only when they are regular files (_RegularFileLoader: a planted FIFO is refused, never waited on).
 
 Layout: this file is the guard's entry point (the hooks, the shims and the lane's pre-push hook run it) and its
 Python API: it loads the lane_auth package beside it by path (an isolated python -I puts no script directory on
@@ -193,15 +195,38 @@ in ~/.local/lib/mux.
 from __future__ import annotations
 
 import importlib
+import importlib.machinery
 import importlib.util
 import os
+import stat
 import sys
 from pathlib import Path
 
 
+class _RegularFileLoader(importlib.machinery.SourceFileLoader):
+    """The lane_auth package's loader: it reads a source or a pyc only when it is a regular file. A FIFO, device or
+    directory planted at either (lane_auth/x.py, lane_auth/__pycache__/x.<tag>.pyc) would block open() or fail later;
+    it is opened without blocking and refused (OSError) before any read: a refused pyc is skipped for its source, as
+    the import system skips an unreadable one, and a refused source fails the load, which the hooks refuse (issue
+    #118). Read through the descriptor it checked, so the file cannot be swapped in between."""
+
+    def get_data(self, path: str) -> bytes:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise OSError(f"the lane authority guard reads regular files only, not {path}")
+            chunks = []
+            while chunk := os.read(descriptor, 1 << 20):
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            os.close(descriptor)
+
+
 def _load_package(name: str = "lane_auth") -> dict[str, object]:
     """The lane_auth package beside this file (resolved: a linked lane_authority.py loads its target's), loaded by
-    its path, as the exec-time entry points run the guard isolated (python -I: no script directory on sys.path). A
+    its path, as the entry points run the guard isolated (python -I: no script directory on sys.path), and read as
+    regular files only (_RegularFileLoader). A
     lane_auth loaded from another directory (another copy of the guard in this process) is replaced; the copy
     already loaded keeps the modules it holds. Returns any evicted sys.modules entries so the caller can restore
     them if loading fails."""
@@ -210,9 +235,14 @@ def _load_package(name: str = "lane_auth") -> dict[str, object]:
     if loaded is not None and list(getattr(loaded, "__path__", ())) == [str(root)]:
         return {}
     init = root / "__init__.py"
-    spec = importlib.util.spec_from_file_location(name, init, submodule_search_locations=[str(root)])
+    spec = importlib.util.spec_from_file_location(name, init, loader=_RegularFileLoader(name, str(init)),
+                                                  submodule_search_locations=[str(root)])
     if spec is None or spec.loader is None or not init.is_file():
         raise ImportError(f"the lane authority guard's package is missing ({root}): sync the mux component")
+    # Its modules too: their finder (sys.path_importer_cache, which the import system asks first for the package's
+    # one path) loads Python sources alone, each through _RegularFileLoader.
+    sys.path_importer_cache[str(root)] = importlib.machinery.FileFinder(
+        str(root), (_RegularFileLoader, importlib.machinery.SOURCE_SUFFIXES))
     previous = {key: sys.modules.pop(key) for key in list(sys.modules) if key == name or key.startswith(f"{name}.")}
     package = importlib.util.module_from_spec(spec)
     sys.modules[name] = package

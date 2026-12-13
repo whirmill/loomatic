@@ -314,7 +314,15 @@ capabilities where the commands execute, inside lanes only:
   `PYTHONUSERBASE`, `PYTHONHOME` and `PYTHONSTARTUP` and puts neither the user
   site nor the script's directory on `sys.path`, so no `sitecustomize.py` or
   `usercustomize.py` of the caller's (or of an `.envrc`) runs before the
-  guard.
+  guard. The hook commands (Claude Code, Codex, Antigravity) and Pi's bridge
+  run it with `-I` too (issue #118), so an inherited `PYTHONPYCACHEPREFIX`
+  cannot point it at forged bytecode either; a sync replaces the hook
+  commands an earlier one wrote without it. The guard reads its `lane_auth`
+  package's sources and pyc files only when they are regular files (a FIFO
+  planted there would block the import past the guard's deadline: refused,
+  so the hook fails closed), and a module import of `lane_authority.py`
+  (the Rex lane runner, `mux-service`) reads it from source when its pyc is
+  unreadable, as the entry does for the package.
   The shim adds a few milliseconds per call (about 4 ms on `git rev-parse
   --git-dir`, git 2.56, median of 50); a coordinator has no shim and pays nothing.
 - **Pre-push hook.** A shim alone does not cover pushes: git puts its own

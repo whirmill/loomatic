@@ -12,7 +12,8 @@
  * (background `&`, gh pr merge, forge-task ready/finish, git push to a non-owning remote
  * or default branch, kubectl/helm on a production context). Outside a lane (a coordinator: inLane false) only the backgrounding `&` candidate regex applies and the guard checks that rule alone (no capability
  * checks). The guard runs on the Python the Loomatic bootstrap recorded (~/.local/lib/loomatic/python3), never a
- * python3 on PATH that may be too old.
+ * python3 on PATH that may be too old, and isolated (GUARD_FLAGS: python -I, as the hook commands run it), so no
+ * inherited PYTHONPATH, PYTHONPYCACHEPREFIX or user site can run code or redirect its bytecode before it decides.
  * Fail closed inside a lane (principle 6): a command the prefilter sends to the guard is refused, with one line
  * naming the cause and the fix, when the guard is not installed, its interpreter is unusable, or the guard cannot
  * start, crashes, times out, exits non-zero or answers anything but exactly {block: boolean, reason: string}
@@ -29,6 +30,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 const GUARD_REL = ".local/lib/mux/lane_authority.py";
 /** The interpreter the Loomatic bootstrap records for every managed hook: scripts/harness_config.py's HOOK_PYTHON. */
 const PYTHON_REL = ".local/lib/loomatic/python3";
+/** The guard's interpreter flags: scripts/harness_config.py's GUARD_ISOLATED (issue #118). */
+const GUARD_FLAGS = ["-I"];
 /** Above the guard's own deadline (lane_auth/cli.py GUARD_DEADLINE_S, 12 s), as the sh hooks' 15 s timeout. */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -143,7 +146,7 @@ export async function laneRefusal(
 
 		let child: ReturnType<typeof spawn>;
 		try {
-			child = spawn(python, [guard, "pi"], {
+			child = spawn(python, [...GUARD_FLAGS, guard, "pi"], {
 				stdio: ["pipe", "pipe", "ignore"],
 				env,
 			});

@@ -90,14 +90,36 @@ def exec_guard_env(name: str) -> dict[str, str]:
             "lane_authority", Path(__file__).resolve().parents[1] / "lane_authority.py")
         if spec is None or spec.loader is None:
             raise ImportError("no lane_authority.py beside the runner")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["lane_authority"] = module  # its dataclasses resolve their module there
         sys.dont_write_bytecode = True
-        spec.loader.exec_module(module)
+        prefix = sys.pycache_prefix
+        try:
+            module = exec_guard(spec)
+        except (EOFError, ValueError, ImportError, TypeError):
+            # An unreadable lane_authority.<tag>.pyc (truncated: EOFError; bad data: ValueError; a non-code object:
+            # ImportError; an unhashable marshalled member: TypeError): once more from source, as the guard's entry
+            # loads its package (os.devnull is never a directory, so no pyc is read there; none is written). A
+            # second failure refuses the start (issue #118).
+            sys.pycache_prefix = os.devnull
+            try:
+                module = exec_guard(spec)
+            finally:
+                sys.pycache_prefix = prefix
         return module.lane_exec_setup(dict(os.environ))
     except Exception as error:  # noqa: BLE001 - fail closed: no harness without the lane's exec-time guard
         log(name, f"exec-time guard not set up, nothing started: {error}")
         raise GuardSetupError(str(error)) from None
+
+
+def exec_guard(spec):
+    """A fresh module of `spec` (lane_authority.py) executed as lane_authority, or no such module."""
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["lane_authority"] = module  # its dataclasses resolve their module there
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop("lane_authority", None)
+        raise
+    return module
 
 
 def own_group() -> None:
