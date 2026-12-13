@@ -2188,6 +2188,362 @@ class PinHardeningTests(BootstrapPinBase):
                 "target outside PINNED_PYTHON_DIR should not be refused even when install_dir is a symlink",
             )
 
+    def test_pin_path_refused_blocks_dotdot_escaping_through_links(self) -> None:
+        """PR #123 review finding #1 (issue #119): lexical os.path.normpath() must not collapse `..` segments
+        after a symlinked PINNED_PYTHON_DIR, symlinked ancestor, or escaping candidate symlink to bypass
+        pin_path_refused() and execute an outside wrapper during fallback."""
+        # Case A (review Scenario A): trailing `..` after symlinked PINNED_PYTHON_DIR.
+        with self.subTest("trailing-dotdot-through-symlinked-install-dir"):
+            home_a = self.base / "home-dotdot-after-link-dir"
+            outside_a = self.base / "outside-dotdot-after-link-dir"
+            (outside_a / "a").mkdir(parents=True)
+            marker_a = self.base / "dotdot-after-link-dir.marker"
+            self._write_fake_python(
+                outside_a / "wrapper",
+                preamble=f"    open({str(marker_a)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            py_dir_a = home_a / LOOMATIC_PYTHON_DIR
+            py_dir_a.parent.mkdir(parents=True, exist_ok=True)
+            py_dir_a.symlink_to(outside_a / "a")
+            target_a = Path(f"{home_a}/{LOOMATIC_PYTHON_DIR}/../wrapper")
+            self.assertTrue(os.path.isfile(target_a) and os.access(target_a, os.X_OK))
+
+            app_a = BootstrapApp(repo_root=REPO, home=home_a, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_a.pin_path_refused(target_a),
+                f"pin_path_refused() failed to refuse trailing `..` through symlinked install_dir: {target_a}",
+            )
+
+            hook_a = home_a / HOOK_PYTHON
+            hook_a.parent.mkdir(parents=True, exist_ok=True)
+            hook_a.symlink_to(target_a)
+            self.clear_uv_log()
+            res_a = self.run_bootstrap_install(home=home_a, components="mux", with_uv=True)
+            self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
+            self.assert_warning_logged(res_a, "trailing-dotdot HOOK_PYTHON through symlinked install dir")
+            self.assertFalse(
+                marker_a.exists(),
+                "Fallback must not execute HOOK_PYTHON escaping symlinked install dir via `..`",
+            )
+            fixed_a = self.assert_hook_python_not_dangling(home_a)
+            self.assertNotEqual(os.readlink(fixed_a), str(target_a))
+            self.assertTrue(os.path.samefile(fixed_a, sys.executable))
+
+        # Case B (review Scenario B): trailing `..` after escaping candidate symlink inside real PINNED_PYTHON_DIR.
+        with self.subTest("trailing-dotdot-through-escaping-candidate-symlink"):
+            home_b = self.base / "home-dotdot-after-link-cand"
+            py_dir_b = home_b / LOOMATIC_PYTHON_DIR
+            py_dir_b.mkdir(parents=True)
+            outside_b = self.base / "outside-dotdot-after-link-cand"
+            (outside_b / "a" / "b").mkdir(parents=True)
+            marker_b = self.base / "dotdot-after-link-cand.marker"
+            self._write_fake_python(
+                outside_b / "wrapper",
+                preamble=f"    open({str(marker_b)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            (py_dir_b / f"cpython-{self.pin}-esc").symlink_to(outside_b / "a" / "b")
+            target_b = Path(f"{home_b}/{LOOMATIC_PYTHON_DIR}/cpython-{self.pin}-esc/../../wrapper")
+            self.assertTrue(os.path.isfile(target_b) and os.access(target_b, os.X_OK))
+
+            app_b = BootstrapApp(repo_root=REPO, home=home_b, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_b.pin_path_refused(target_b),
+                f"pin_path_refused() failed to refuse trailing `..` through escaping candidate symlink: {target_b}",
+            )
+
+            hook_b = home_b / HOOK_PYTHON
+            hook_b.parent.mkdir(parents=True, exist_ok=True)
+            hook_b.symlink_to(target_b)
+            self.clear_uv_log()
+            res_b = self.run_bootstrap_install(
+                home=home_b,
+                components="mux",
+                extra_env={"UV_PYTHON_DOWNLOADS": "never"},
+            )
+            self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "UV_PYTHON_DOWNLOADS=never must not invoke uv")
+            self.assertFalse(
+                marker_b.exists(),
+                "Fallback must not execute HOOK_PYTHON escaping candidate symlink via `..`",
+            )
+            fixed_b = self.assert_hook_python_not_dangling(home_b)
+            self.assertNotEqual(os.readlink(fixed_b), str(target_b))
+            self.assertTrue(os.path.samefile(fixed_b, sys.executable))
+
+        # Case C: trailing `..` through a symlinked ancestor of PINNED_PYTHON_DIR.
+        with self.subTest("trailing-dotdot-through-symlinked-ancestor-dir"):
+            home_c = self.base / "home-dotdot-after-link-anc"
+            outside_c = self.base / "outside-dotdot-after-link-anc"
+            (outside_c / "a" / "python").mkdir(parents=True)
+            marker_c = self.base / "dotdot-after-link-anc.marker"
+            self._write_fake_python(
+                outside_c / "a" / "wrapper",
+                preamble=f"    open({str(marker_c)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            loomatic_dir_c = home_c / ".local/share/loomatic"
+            loomatic_dir_c.parent.mkdir(parents=True, exist_ok=True)
+            loomatic_dir_c.symlink_to(outside_c / "a")
+            target_c = Path(f"{home_c}/{LOOMATIC_PYTHON_DIR}/../wrapper")
+            self.assertTrue(os.path.isfile(target_c) and os.access(target_c, os.X_OK))
+
+            app_c = BootstrapApp(repo_root=REPO, home=home_c, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_c.pin_path_refused(target_c),
+                f"pin_path_refused() failed to refuse trailing `..` through symlinked ancestor: {target_c}",
+            )
+
+            hook_c = home_c / HOOK_PYTHON
+            hook_c.parent.mkdir(parents=True, exist_ok=True)
+            hook_c.symlink_to(target_c)
+            self.clear_uv_log()
+            res_c = self.run_bootstrap_install(home=home_c, components="mux", with_uv=True)
+            self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir ancestor is a symlink")
+            self.assert_warning_logged(res_c, "trailing-dotdot HOOK_PYTHON through symlinked ancestor dir")
+            self.assertFalse(
+                marker_c.exists(),
+                "Fallback must not execute HOOK_PYTHON escaping symlinked ancestor via `..`",
+            )
+            fixed_c = self.assert_hook_python_not_dangling(home_c)
+            self.assertNotEqual(os.readlink(fixed_c), str(target_c))
+            self.assertTrue(os.path.samefile(fixed_c, sys.executable))
+
+        # Case D (review Scenario D): combined leading `..` AND trailing `..` (direct, resolved home alias,
+        # and escaping candidate symlink).
+        with self.subTest("leading-and-trailing-dotdot-through-links"):
+            real_home_d = self.base / "home-dotdot-both-real"
+            (real_home_d / "other").mkdir(parents=True)
+            (real_home_d / ".local/share/loomatic").mkdir(parents=True)
+            alias_home_d = self.base / "home-dotdot-both-alias"
+            alias_home_d.symlink_to(real_home_d)
+            outside_d = self.base / "outside-dotdot-both"
+            (outside_d / "a").mkdir(parents=True)
+            marker_d = self.base / "dotdot-both.marker"
+            self._write_fake_python(
+                outside_d / "wrapper",
+                preamble=f"    open({str(marker_d)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            (real_home_d / LOOMATIC_PYTHON_DIR).symlink_to(outside_d / "a")
+            target_d = Path(f"{real_home_d}/other/../{LOOMATIC_PYTHON_DIR}/../wrapper")
+            self.assertTrue(os.path.isfile(target_d) and os.access(target_d, os.X_OK))
+
+            app_direct_d = BootstrapApp(repo_root=REPO, home=real_home_d, manifest={}, dry_run=False)
+            app_alias_d = BootstrapApp(repo_root=REPO, home=alias_home_d, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_direct_d.pin_path_refused(target_d),
+                f"pin_path_refused() missed combined leading+trailing `..` (direct home): {target_d}",
+            )
+            self.assertTrue(
+                app_alias_d.pin_path_refused(target_d),
+                f"pin_path_refused() missed combined leading+trailing `..` (resolved home alias): {target_d}",
+            )
+
+            home_d_cand = self.base / "home-dotdot-both-cand"
+            (home_d_cand / "other").mkdir(parents=True)
+            py_dir_d_cand = home_d_cand / LOOMATIC_PYTHON_DIR
+            py_dir_d_cand.mkdir(parents=True)
+            (outside_d / "a" / "b").mkdir(parents=True, exist_ok=True)
+            (py_dir_d_cand / f"cpython-{self.pin}-esc").symlink_to(outside_d / "a" / "b")
+            target_d_cand = Path(
+                f"{home_d_cand}/other/../{LOOMATIC_PYTHON_DIR}/cpython-{self.pin}-esc/../../wrapper"
+            )
+            self.assertTrue(os.path.isfile(target_d_cand) and os.access(target_d_cand, os.X_OK))
+            app_d_cand = BootstrapApp(repo_root=REPO, home=home_d_cand, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_d_cand.pin_path_refused(target_d_cand),
+                f"pin_path_refused() missed combined leading+trailing `..` through escaping candidate: {target_d_cand}",
+            )
+
+            hook_d = alias_home_d / HOOK_PYTHON
+            hook_d.parent.mkdir(parents=True, exist_ok=True)
+            hook_d.symlink_to(target_d)
+            self.clear_uv_log()
+            res_d = self.run_bootstrap_install(home=alias_home_d, components="mux", with_uv=True)
+            self.assertEqual(res_d.returncode, 0, res_d.stderr + res_d.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
+            self.assert_warning_logged(res_d, "leading+trailing-dotdot HOOK_PYTHON through symlinked install dir")
+            self.assertFalse(
+                marker_d.exists(),
+                "Fallback must not execute HOOK_PYTHON with leading+trailing `..` through symlinked install dir",
+            )
+            fixed_d = self.assert_hook_python_not_dangling(alias_home_d)
+            self.assertNotEqual(os.readlink(fixed_d), str(target_d))
+            self.assertTrue(os.path.samefile(fixed_d, sys.executable))
+
+        # Case E: safe controls — uv's internal minor->patch candidate link, internal `..` staying inside a real
+        # install_dir, and an external interpreter with `..` outside install_dir are not falsely refused.
+        with self.subTest("safe-controls-internal-dotdot-and-uv-candidate-link"):
+            home_e = self.base / "home-dotdot-safe"
+            py_dir_e = home_e / LOOMATIC_PYTHON_DIR
+            real_cand = py_dir_e / f"cpython-{self.pin}.10-real"
+            (real_cand / "lib").mkdir(parents=True)
+            real_py = real_cand / "bin" / f"python{self.pin}"
+            self._write_fake_python(real_py)
+            uv_alias = py_dir_e / f"cpython-{self.pin}-alias"
+            uv_alias.symlink_to(real_cand)
+            (self.base / "safe-other").mkdir(exist_ok=True)
+            ext_py = self.base / "safe-external-python"
+            self._write_fake_python(ext_py)
+
+            app_e = BootstrapApp(repo_root=REPO, home=home_e, manifest={}, dry_run=False)
+            self.assertFalse(
+                app_e.pin_path_refused(uv_alias / "bin" / f"python{self.pin}"),
+                "uv's internal minor->patch candidate symlink inside real install_dir should not be refused",
+            )
+            self.assertFalse(
+                app_e.pin_path_refused(Path(f"{real_cand}/lib/../bin/python{self.pin}")),
+                "internal `..` staying inside real install_dir should not be refused",
+            )
+            self.assertFalse(
+                app_e.pin_path_refused(Path(f"{self.base}/safe-other/../safe-external-python")),
+                "external interpreter with `..` never entering PINNED_PYTHON_DIR should not be refused",
+            )
+
+    def test_pin_path_refused_treats_posix_double_slash_like_single_slash(self) -> None:
+        """PR #123 review finding #2 (issue #119): a target starting with POSIX `//` (same file for the kernel)
+        must be refused like its single-slash spelling and never executed during fallback."""
+        # Case A (review Scenario C): `//` spelling through symlinked PINNED_PYTHON_DIR.
+        with self.subTest("double-slash-symlinked-install-dir"):
+            home_a = self.base / "home-dblslash-dir"
+            outside_a = self.base / "outside-dblslash-dir"
+            marker_a = self.base / "dblslash-dir.marker"
+            self._write_fake_python(
+                outside_a / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(marker_a)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            py_dir_a = home_a / LOOMATIC_PYTHON_DIR
+            py_dir_a.parent.mkdir(parents=True, exist_ok=True)
+            py_dir_a.symlink_to(outside_a)
+            single_a = py_dir_a / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}"
+            double_a = Path("//" + str(single_a).lstrip("/"))
+            self.assertEqual(double_a.parts[0], "//")
+            self.assertTrue(os.path.isfile(double_a) and os.access(double_a, os.X_OK))
+
+            app_a = BootstrapApp(repo_root=REPO, home=home_a, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_a.pin_path_refused(double_a),
+                f"pin_path_refused() failed to refuse POSIX `//` target through symlinked install_dir: {double_a}",
+            )
+
+            hook_a = home_a / HOOK_PYTHON
+            hook_a.parent.mkdir(parents=True, exist_ok=True)
+            hook_a.symlink_to(double_a)
+            self.clear_uv_log()
+            res_a = self.run_bootstrap_install(home=home_a, components="mux", with_uv=True)
+            self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
+            self.assert_warning_logged(res_a, "double-slash HOOK_PYTHON through symlinked install dir")
+            self.assertFalse(
+                marker_a.exists(),
+                "Fallback must not execute `//` HOOK_PYTHON through symlinked install dir",
+            )
+            fixed_a = self.assert_hook_python_not_dangling(home_a)
+            self.assertNotEqual(os.readlink(fixed_a), str(double_a))
+            self.assertTrue(os.path.samefile(fixed_a, sys.executable))
+
+        # Case B: `//` spelling through an escaping candidate symlink inside real PINNED_PYTHON_DIR.
+        with self.subTest("double-slash-escaping-candidate-symlink"):
+            home_b = self.base / "home-dblslash-cand"
+            py_dir_b = home_b / LOOMATIC_PYTHON_DIR
+            py_dir_b.mkdir(parents=True)
+            outside_b = self.base / "outside-dblslash-cand"
+            marker_b = self.base / "dblslash-cand.marker"
+            self._write_fake_python(
+                outside_b / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(marker_b)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            (py_dir_b / f"cpython-{self.pin}-esc").symlink_to(outside_b)
+            single_b = py_dir_b / f"cpython-{self.pin}-esc" / "bin" / f"python{self.pin}"
+            double_b = Path("//" + str(single_b).lstrip("/"))
+            self.assertEqual(double_b.parts[0], "//")
+            self.assertTrue(os.path.isfile(double_b) and os.access(double_b, os.X_OK))
+
+            app_b = BootstrapApp(repo_root=REPO, home=home_b, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_b.pin_path_refused(double_b),
+                f"pin_path_refused() failed to refuse POSIX `//` escaping candidate symlink: {double_b}",
+            )
+
+            hook_b = home_b / HOOK_PYTHON
+            hook_b.parent.mkdir(parents=True, exist_ok=True)
+            hook_b.symlink_to(double_b)
+            self.clear_uv_log()
+            res_b = self.run_bootstrap_install(
+                home=home_b,
+                components="mux",
+                extra_env={"UV_PYTHON_DOWNLOADS": "never"},
+            )
+            self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "UV_PYTHON_DOWNLOADS=never must not invoke uv")
+            self.assertFalse(
+                marker_b.exists(),
+                "Fallback must not execute `//` HOOK_PYTHON through escaping candidate symlink",
+            )
+            fixed_b = self.assert_hook_python_not_dangling(home_b)
+            self.assertNotEqual(os.readlink(fixed_b), str(double_b))
+            self.assertTrue(os.path.samefile(fixed_b, sys.executable))
+
+        # Case C: `//` combined with resolved home spelling and leading+trailing `..`.
+        with self.subTest("double-slash-with-dotdot-and-resolved-home"):
+            real_home_c = self.base / "home-dblslash-combo-real"
+            (real_home_c / "other").mkdir(parents=True)
+            (real_home_c / ".local/share/loomatic").mkdir(parents=True)
+            alias_home_c = self.base / "home-dblslash-combo-alias"
+            alias_home_c.symlink_to(real_home_c)
+            outside_c = self.base / "outside-dblslash-combo"
+            (outside_c / "a").mkdir(parents=True)
+            marker_c = self.base / "dblslash-combo.marker"
+            self._write_fake_python(
+                outside_c / "wrapper",
+                preamble=f"    open({str(marker_c)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            (real_home_c / LOOMATIC_PYTHON_DIR).symlink_to(outside_c / "a")
+            double_c = Path("//" + f"{real_home_c}/other/../{LOOMATIC_PYTHON_DIR}/../wrapper".lstrip("/"))
+            self.assertEqual(double_c.parts[0], "//")
+            self.assertTrue(os.path.isfile(double_c) and os.access(double_c, os.X_OK))
+
+            app_c = BootstrapApp(repo_root=REPO, home=alias_home_c, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_c.pin_path_refused(double_c),
+                f"pin_path_refused() failed to refuse `//` + resolved home + leading/trailing `..`: {double_c}",
+            )
+
+            hook_c = alias_home_c / HOOK_PYTHON
+            hook_c.parent.mkdir(parents=True, exist_ok=True)
+            hook_c.symlink_to(double_c)
+            self.clear_uv_log()
+            res_c = self.run_bootstrap_install(home=alias_home_c, components="mux", with_uv=True)
+            self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
+            self.assert_warning_logged(res_c, "double-slash + dotdot HOOK_PYTHON through symlinked install dir")
+            self.assertFalse(
+                marker_c.exists(),
+                "Fallback must not execute `//` + dotdot HOOK_PYTHON through symlinked install dir",
+            )
+            fixed_c = self.assert_hook_python_not_dangling(alias_home_c)
+            self.assertNotEqual(os.readlink(fixed_c), str(double_c))
+            self.assertTrue(os.path.samefile(fixed_c, sys.executable))
+
+        # Case D: safe controls — `//` targeting a legitimate interpreter inside real install_dir or outside
+        # PINNED_PYTHON_DIR is handled like its single-slash spelling (not falsely refused).
+        with self.subTest("double-slash-safe-controls"):
+            home_d = self.base / "home-dblslash-safe"
+            real_py = home_d / LOOMATIC_PYTHON_DIR / f"cpython-{self.pin}-ok" / "bin" / f"python{self.pin}"
+            self._write_fake_python(real_py)
+            ext_py = self.base / "dblslash-external-python"
+            self._write_fake_python(ext_py)
+            app_d = BootstrapApp(repo_root=REPO, home=home_d, manifest={}, dry_run=False)
+
+            self.assertFalse(
+                app_d.pin_path_refused(Path("//" + str(real_py).lstrip("/"))),
+                "legitimate `//` target inside real install_dir should not be refused",
+            )
+            self.assertFalse(
+                app_d.pin_path_refused(Path("//" + str(ext_py).lstrip("/"))),
+                "external `//` target outside PINNED_PYTHON_DIR should not be refused",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
