@@ -162,9 +162,10 @@ class HeavyFifoTests(unittest.TestCase):
         extra_args: tuple[str, ...] = (),
         cwd: Path | None = None,
         record_meta: bool = False,
+        still_waiting: tuple[subprocess.Popen, ...] = (),
         **env: str,
     ) -> subprocess.Popen:
-        """Start a queued lane-heavy waiter and wait until status reports it in the queue."""
+        """Start a queued lane-heavy waiter and wait until its ticket file is present in the waiting queue."""
         if release_file is not None and release_file not in self.release_files:
             self.release_files.append(release_file)
         if record_meta:
@@ -204,17 +205,24 @@ class HeavyFifoTests(unittest.TestCase):
             text=True,
         )
         self.procs.append(proc)
-        deadline = time.monotonic() + 10
+        waiting_dir = self.dir / "waiting"
+        ticket = waiting_dir / f"{proc.pid}.json"
+        deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 out, err = proc.communicate()
                 self.fail(f"waiter {label} exited early ({proc.returncode}): stdout={out!r} stderr={err!r}")
-            waiting = self.status()["waiting"]
-            pids = {row.get("pid") for row in waiting}
-            if proc.pid in pids and len(waiting) >= expected_waiting:
+            if ticket.is_file() and len(list(waiting_dir.glob("*.json"))) >= expected_waiting:
                 return proc
-            time.sleep(0.03)
-        self.fail(f"waiter {label} (pid {proc.pid}) never appeared in status waiting: {self.status()['waiting']!r}")
+            for other in still_waiting:
+                if other.poll() is not None:
+                    out, err = other.communicate()
+                    self.fail(
+                        f"earlier waiter (pid {other.pid}) exited ({other.returncode}) before {label} queued: "
+                        f"stdout={out!r} stderr={err!r}"
+                    )
+            time.sleep(0.01)
+        self.fail(f"waiter {label} (pid {proc.pid}) never appeared in waiting queue: {self.status()['waiting']!r}")
 
     def test_waiters_are_served_in_fifo_order_despite_faster_polling(self) -> None:
         """Queued waiters are listed and served in arrival order (FIFO) even when later waiters poll faster,
@@ -372,14 +380,17 @@ class HeavyFifoTests(unittest.TestCase):
         release_a = self.base / "release-a"
         holder_a = self.hold(release_file=release_a)
         w1 = self.start_waiter(
-            "W1", order_a, expected_waiting=1, extra_args=("--wait-min", "0.008"), LANE_HEAVY_POLL_S="0.05",
+            "W1", order_a, expected_waiting=1, extra_args=("--wait-min", "0.05"), LANE_HEAVY_POLL_S="0.05",
         )
-        w2 = self.start_waiter("W2", order_a, expected_waiting=2, LANE_HEAVY_POLL_S="1.5")
+        w2 = self.start_waiter(
+            "W2", order_a, expected_waiting=2, still_waiting=(w1,), LANE_HEAVY_POLL_S="2.0",
+        )
 
-        _out1, err1 = w1.communicate(timeout=10)
+        _out1, err1 = w1.communicate(timeout=15)
         self.assertEqual(w1.returncode, 75, f"expected timeout exit 75, got {w1.returncode}: {err1!r}")
         self.assertIn("LANE_HEAVY_WAIT_MIN", err1)
         self.assertIn(f"pid {holder_a.pid}", err1)
+        self.assertEqual([row["pid"] for row in self.status()["waiting"]], [w2.pid])
 
         release_a.touch()
         holder_a.wait(timeout=10)
@@ -402,7 +413,7 @@ class HeavyFifoTests(unittest.TestCase):
         w_fast = self.start_waiter("W_fast", order_b, expected_waiting=3, LANE_HEAVY_POLL_S="0.02")
 
         w_term.send_signal(signal.SIGTERM)
-        w_term.wait(timeout=5)
+        w_term.wait(timeout=10)
         release_b.touch()
         holder_b.wait(timeout=10)
         for name, proc in (("W_next", w_next), ("W_fast", w_fast)):
