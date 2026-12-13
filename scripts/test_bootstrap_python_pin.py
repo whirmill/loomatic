@@ -30,6 +30,7 @@ Contract pinned here (hermetic: temporary homes, fake `uv` on PATH, no network):
 """
 from __future__ import annotations
 
+import atexit
 import functools
 import json
 import os
@@ -191,6 +192,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -295,34 +297,71 @@ def find_installed(install_dir: Path, request: str | None) -> Path | None:
     return None
 
 
-def _install_real_binary(target: Path, real_binary: Path) -> bool:
-    # Copy a real CPython binary inside install_dir (no escaping symlink) with pyvenv.cfg so it runs in place.
-    prefix = target.parent.parent
-    pyvenv = prefix / "pyvenv.cfg"
-    lib_link = prefix / "lib"
-    try:
-        shutil.copy2(real_binary, target)
-        pyvenv.write_text(f"home = {{real_binary.parent}}\\n", encoding="utf-8")
-        probe = subprocess.run(
-            [str(target), "-I", "-B", "-c", "import sys, sqlite3, ssl"],
-            capture_output=True, text=True, timeout=15,
-        )
-        if probe.returncode == 0:
-            return True
-        src_lib = real_binary.parent.parent / "lib"
-        if src_lib.is_dir() and not os.path.lexists(lib_link):
-            lib_link.symlink_to(src_lib)
-            probe2 = subprocess.run(
-                [str(target), "-I", "-B", "-c", "import sys, sqlite3, ssl"],
+def _probe_interpreter(target: Path) -> bool:
+    code = "import sys, sqlite3, ssl, tomllib"
+    # Verify both direct invocation and invocation through an external symlink (as HOOK_PYTHON invokes it).
+    with tempfile.TemporaryDirectory(prefix="py-pin-probe-") as probe_dir:
+        link = Path(probe_dir) / "python3"
+        link.symlink_to(target)
+        for cmd in (target, link):
+            probe = subprocess.run(
+                [str(cmd), "-I", "-B", "-c", code],
                 capture_output=True, text=True, timeout=15,
             )
-            if probe2.returncode == 0:
-                return True
-            lib_link.unlink(missing_ok=True)
-    except OSError:
+            if probe.returncode != 0:
+                return False
+    return True
+
+
+def _install_real_binary(target: Path, real_binary: Path) -> bool:
+    # Copy a real CPython binary inside install_dir (no escaping symlink) and link its prefix's library/framework
+    # support entries so it resolves stdlib and libpython both directly and through an external HOOK_PYTHON symlink.
+    prefix = target.parent.parent
+    created_links: list[Path] = []
+    try:
+        shutil.copy2(real_binary, target)
+        src_prefixes: list[Path] = []
+        lib_names: list[str] = ["lib", "lib64"]
+        info = subprocess.run(
+            [
+                str(real_binary), "-I", "-B", "-c",
+                "import json, sys; print(json.dumps([sys.base_prefix, sys.base_exec_prefix, sys.platlibdir]))",
+            ],
+            capture_output=True, text=True, timeout=15,
+        )
+        if info.returncode == 0:
+            try:
+                base_prefix, base_exec_prefix, platlibdir = json.loads(info.stdout)
+                for raw in (base_prefix, base_exec_prefix):
+                    p = Path(raw)
+                    if p.is_dir() and p not in src_prefixes:
+                        src_prefixes.append(p)
+                if platlibdir and platlibdir not in lib_names:
+                    lib_names.append(platlibdir)
+            except (ValueError, TypeError):
+                pass
+        bin_prefix = real_binary.parent.parent
+        if bin_prefix.is_dir() and bin_prefix not in src_prefixes:
+            src_prefixes.append(bin_prefix)
+
+        for name in (*lib_names, "Python", "Resources"):
+            dst = prefix / name
+            if os.path.lexists(dst):
+                continue
+            for src_prefix in src_prefixes:
+                src = src_prefix / name
+                if src.exists():
+                    dst.symlink_to(src)
+                    created_links.append(dst)
+                    break
+
+        if _probe_interpreter(target):
+            return True
+    except (OSError, subprocess.SubprocessError):
         pass
     target.unlink(missing_ok=True)
-    pyvenv.unlink(missing_ok=True)
+    for link in created_links:
+        link.unlink(missing_ok=True)
     return False
 
 
@@ -570,6 +609,10 @@ def find_real_python_binary(pin: str) -> Path | None:
         candidates.append(found)
     for prefix in ("/opt/homebrew/bin", "/usr/local/bin"):
         candidates.append(f"{prefix}/python{pin}")
+    uv_py_root = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local/share")) / "uv/python"
+    if uv_py_root.is_dir():
+        for pattern in (f"cpython-{pin}-*/bin/python{pin}", f"cpython-{pin}.*/bin/python{pin}"):
+            candidates.extend(str(p) for p in sorted(uv_py_root.glob(pattern)))
     seen: set[str] = set()
     for raw in candidates:
         candidate = Path(raw)
@@ -591,6 +634,51 @@ def find_real_python_binary(pin: str) -> Path | None:
         if probe.returncode == 0 and probe.stdout.strip() == pin:
             return Path(real)
     return None
+
+
+_no_uv_dir_cache: dict[str, str] = {}
+
+
+def _dir_without_uv(directory: str) -> str:
+    """Return a cached temporary directory mirroring `directory` with symlinks to every entry except `uv`."""
+    key = os.path.realpath(directory)
+    cached = _no_uv_dir_cache.get(key)
+    if cached is not None and os.path.isdir(cached):
+        return cached
+    made = Path(tempfile.mkdtemp(prefix="py-pin-no-uv-"))
+    atexit.register(shutil.rmtree, made, True)
+    src = Path(key)
+    for entry in src.iterdir():
+        if entry.name == "uv":
+            continue
+        try:
+            (made / entry.name).symlink_to(entry)
+        except OSError:
+            continue
+    result = str(made)
+    _no_uv_dir_cache[key] = result
+    return result
+
+
+def _path_without_uv(*front: str | os.PathLike[str]) -> str:
+    """`gate_python.system_path(*front)` with any entry containing `uv` replaced by a mirrored dir omitting `uv`."""
+    raw = gate_python.system_path(*front)
+    if shutil.which("uv", path=raw) is None:
+        return raw
+    entries: list[str] = []
+    seen_real: set[str] = set()
+    for entry in raw.split(os.pathsep):
+        if not entry:
+            continue
+        if os.path.lexists(os.path.join(entry, "uv")):
+            real = os.path.realpath(entry)
+            if real in seen_real:
+                continue
+            seen_real.add(real)
+            entries.append(_dir_without_uv(entry))
+        else:
+            entries.append(entry)
+    return os.pathsep.join(entries)
 
 
 def _uv_subcommand(argv: list[str]) -> list[str]:
@@ -726,11 +814,10 @@ class BootstrapPinBase(unittest.TestCase):
             and key not in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
                             "MUX_BACKEND", "CI", "GITHUB_ACTIONS")
         }
-        front = (self.fake_bin,) if with_uv else (self.empty_bin,)
-        path = gate_python.system_path(*front)
+        path = gate_python.system_path(self.fake_bin) if with_uv else _path_without_uv(self.empty_bin)
         if not with_uv:
             self.assertIsNone(shutil.which("uv", path=path),
-                              f"Test host unexpectedly has `uv` in system_path: {shutil.which('uv', path=path)}")
+                              f"Test host unexpectedly still exposes `uv` on filtered PATH: {shutil.which('uv', path=path)}")
         real_pinned = find_real_python_binary(self.pin)
         env.update({
             "HOME": str(home or self.home),
