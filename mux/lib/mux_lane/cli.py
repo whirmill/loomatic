@@ -65,7 +65,8 @@ def build_parser() -> argparse.ArgumentParser:
     begin.add_argument("--role", choices=ROLES,
                        help="take --kind, --model and --effort from this role's route in the routing table "
                             "(${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml); explicit --model/--effort win and "
-                            "pin it, an explicit --kind must be the role's; its declared fallback only on a failed "
+                            "pin it, an explicit --kind must be the role's (coordinator without a route: explicit "
+                            "--kind, --model and --effort, all three); its declared fallback only on a failed "
                             "login check or a quota marker, always printed (FALLBACK:); test-author: the first of "
                             "its candidates of another vendor than the implementer's, printed (VENDORS:)")
     implementer = begin.add_mutually_exclusive_group()
