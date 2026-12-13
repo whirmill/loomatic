@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import ctx
 from .api import live_lanes
+from .backend import LocalPanes
 from .config import BRANCH_NAME, FRESH_MAIN_S
 from .errors import LaneError
 from .remote import remote
@@ -186,8 +187,9 @@ def make_worktree(repo: str, branch: str, base: str | None) -> dict:
             **({"note": note} if note else {})}
 
 
-def cwd_taken(name: str, cwd: str) -> str | None:
-    """Another live lane recorded here in the same cwd on the same machine (one writer per worktree)."""
+def cwd_taken(name: str, cwd: str, here: LocalPanes | None = None) -> str | None:
+    """Another live lane recorded here in the same cwd on the same machine (one writer per worktree); `here`: this
+    machine's panes as the caller already listed them."""
     label = ctx.MACHINE["label"] if ctx.MACHINE else None
     # Compare resolved paths locally: macOS /var and /tmp are links to /private/..., and an older record or
     # a hand-written path may hold the unresolved form. A remote cwd is compared as recorded.
@@ -197,4 +199,4 @@ def cwd_taken(name: str, cwd: str) -> str | None:
         if recorded == cwd:
             return True
         return not ctx.MACHINE and os.path.realpath(recorded) == os.path.realpath(cwd)
-    return next((lane for lane, record in live_lanes(label, name) if same(record.get("cwd"))), None)
+    return next((lane for lane, record in live_lanes(label, name, here) if same(record.get("cwd"))), None)

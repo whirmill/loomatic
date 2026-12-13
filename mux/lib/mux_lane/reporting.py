@@ -421,8 +421,24 @@ def event_line(row: dict) -> str:
         parts += [f"by {row['replaced_by']}"] if row.get("replaced_by") else []
         parts += [str(row["signal"])] if row.get("signal") else []
         parts += [str(row["detail"])] if row.get("detail") else []
+    elif ev == "guard":
+        where = f" on {row.get('owner_host') or 'another machine'}" if row.get("mirror") else ""
+        parts.append(f"{row.get('guard')} {row.get('mode')}: {row.get('command')} on coordinator {row.get('owner')}"
+                     f"{where}'s lane")
+    elif ev == "take-over":
+        parts.append(f"{row.get('command')} --take-over: coordinator {row.get('owner') or '(none)'} -> {row.get('to')}")
     elif ev == "send-failed":
         parts.append(str(row.get("failure") or ""))
+    elif ev == "admission":  # a lane_admission warning, or a refusal passed with --force
+        if row.get("guard"):
+            parts.append(f"{row['guard']} {row.get('mode')}")
+        parts.append("; ".join(str(reason) for reason in row.get("over") or []) or "within budget")
+        if isinstance(row.get("live"), dict) and "total" in row["live"]:
+            live = row["live"]
+            parts.append(f"(live {live.get('lanes')} lane(s) + {live.get('coordinators')} coordinator(s) + "
+                         f"{live.get('mirrors')} mirrored = {live['total']}, budget {row.get('budget')})")
+        if row.get("forced"):
+            parts.append(f"started with {row['forced']}")
     elif ev == "close":
         parts.append(f"pane {row.get('pane')}" + (f" on {row['machine']}" if row.get("machine") else "")
                      + ("" if row.get("released") else f": {row.get('failure') or 'not released there'}"))

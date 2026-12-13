@@ -85,9 +85,12 @@ class HerdrBootstrapTests(unittest.TestCase):
                 run.assert_not_called()  # No launch/reload/stop, notifications or sound.
             self.assertEqual(config.read_bytes(), SOURCE.read_bytes())
             self.assertFalse(config.is_symlink())
+            expected_shebang = b"#!" + os.fsencode(home / ".local/lib/loomatic/python3") + b"\n"
             for name in ("herdr-layout", "herdr-service", "herdr-job", "via-mac-egress"):
                 tool = home / ".local/bin" / name
-                self.assertEqual(tool.read_bytes(), (REPO / "herdr/bin" / name).read_bytes())
+                source = (REPO / "herdr/bin" / name).read_bytes()
+                self.assertTrue(source.startswith(b"#!/usr/bin/env python3\n"), name)
+                self.assertEqual(tool.read_bytes(), expected_shebang + source.removeprefix(b"#!/usr/bin/env python3\n"))
                 self.assertTrue(os.access(tool, os.X_OK))
             self.assertEqual((app.backup_dir / ".config/herdr/config.toml").read_text(), "onboarding = false\n")
             for name, body in protected.items():

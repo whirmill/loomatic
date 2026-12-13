@@ -30,6 +30,7 @@ from .config import (
 )
 from .ctx import CURRENT
 from .errors import LaneError, StateLockBusy
+from .ownership import judge
 from .processes import async_list, detach, own_group, replace_running, running_wait, stopped_message, wake
 from .remote import remote
 from .results import result_line
@@ -115,33 +116,21 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             print(refused, flush=True)
             log(state_path(args.lane, ".log"), f"wait not armed: {refused.splitlines()[0][:300]}")
             return NOT_ARMED_EXIT
-    path = state_path(args.lane, ".log")
-    path.parent.mkdir(parents=True, exist_ok=True)
     snapshot = start_record(args.lane)
     set_machine(snapshot or {})
-    if snapshot and current().restores_identity:
-        # Herdr: gives a restarted harness its lane name back (restore_identity). Rex has no names to give back:
-        # its send looks once itself.
-        lane_agent(args.lane, record=snapshot)
     pid_path = state_path(args.lane, ".pid")
     running = running_wait(pid_path, args.lane)
 
+    # Every argument is judged before the ownership guard and before anything changes (a refused or invalid
+    # send changes no record, allocates nothing and sends nothing).
     note = ""
-    if args.command == "send" and args.new_result:
-        if not LANE_NAME.fullmatch(args.lane):
-            parser.error("--new-result needs the lane's name, not a pane ID")
-        try:
-            args.until_file = new_result_file(args.lane)
-        except (LaneError, OSError) as error:
-            print(f"{mux_label()} lane {args.lane}: no result file allocated ({error}); nothing was sent.", file=sys.stderr)
-            return 1
-        args.text += (f"\n\nWrite your whole result to {args.until_file}, in English; its last line is "
-                      "`RESULT: done` or `RESULT: BLOCKED <reason>`, with nothing after it.")
-        note = f" New result file {args.until_file}."
-    if args.command == "send" and not args.until_file and running and running[1]:
+    if args.command == "send" and args.new_result and not LANE_NAME.fullmatch(args.lane):
+        parser.error("--new-result needs the lane's name, not a pane ID")
+    if args.command == "send" and not args.new_result and not args.until_file and running and running[1]:
         args.until_file = Path(running[1])
         note = f" Kept --until-file {args.until_file} from the wait this send replaced."
-    elif args.command == "send" and not args.until_file and (recorded := recorded_result_file(args.lane)):
+    elif args.command == "send" and not args.new_result and not args.until_file and (
+            recorded := recorded_result_file(args.lane)):
         # A plain wait would end at the first idle: wait on the file the lane writes.
         args.until_file = recorded
         note = f" Waits on the recorded result file {recorded} (--until-file default)."
@@ -153,9 +142,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             args.until_file = args.until_file.expanduser()
             if not args.until_file.is_absolute():
                 parser.error("--until-file must be an absolute path: it resolves against your cwd, not the lane's")
-        if args.command == "wait":
-            remember_result_file(args.lane, args.until_file)
-    elif args.close_on_done:
+    elif args.close_on_done and not (args.command == "send" and args.new_result):
         parser.error("--close-on-done needs --until-file: only a RESULT: done line closes a lane")
     checkpoints: dict | None = None
     if args.no_checkpoints:
@@ -181,6 +168,34 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             ctx.REARM_EXTRA = checkpoint_flags(args)
         checkpoints = {"file": str(args.checkpoint_file) if args.checkpoint_file else None,
                        "pattern": args.checkpoint_pattern}
+    if args.command == "send":
+        try:  # the lane_ownership guard (a LaneError: refused, nothing changed)
+            if drive := judge("send", args.lane, take_over_lane=args.take_over, here=getattr(args, "here", None)):
+                drive.apply()
+                snapshot = start_record(args.lane)
+        except LaneError as error:
+            print(f"{ctx.TOOL} send: {error}", file=sys.stderr)
+            return error.code
+        if args.brief:  # from the record as it is now: a --take-over names the new coordinator
+            args.text = kickoff(lane_record(args.lane))
+
+    path = state_path(args.lane, ".log")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if snapshot and current().restores_identity:
+        # Herdr: gives a restarted harness its lane name back (restore_identity). Rex has no names to give back:
+        # its send looks once itself.
+        lane_agent(args.lane, record=snapshot)
+    if args.command == "send" and args.new_result:
+        try:
+            args.until_file = new_result_file(args.lane)
+        except (LaneError, OSError) as error:
+            print(f"{mux_label()} lane {args.lane}: no result file allocated ({error}); nothing was sent.", file=sys.stderr)
+            return 1
+        args.text += (f"\n\nWrite your whole result to {args.until_file}, in English; its last line is "
+                      "`RESULT: done` or `RESULT: BLOCKED <reason>`, with nothing after it.")
+        note = f" New result file {args.until_file}."
+    if args.command == "wait" and args.until_file:
+        remember_result_file(args.lane, args.until_file)
     if args.command == "send":
         # A result file counts only once it is rewritten after this send (see --until-file).
         marker: dict[str, object] = {"time": time.time()}

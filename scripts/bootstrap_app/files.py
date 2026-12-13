@@ -14,6 +14,7 @@ from bootstrap_sync import (
     is_transient_python_cache,
     plan_directory_sync,
 )
+from harness_config import installed_launcher
 from pi_config import source_roots as pi_source_roots
 
 from .core import path_relative_to_home, unique_backup_destination
@@ -206,10 +207,23 @@ class FilesMixin:
             else:
                 shutil.copy2(item, target)
 
+    def installed_content(self, source: Path, target: Path) -> bytes | None:
+        """The bytes sync_file writes at target when they are not the source's own: a Python launcher installed into
+        ~/.local/bin starts on the hooks' interpreter link (harness_config.installed_launcher); None for a copy."""
+        if target.parent != self.home / ".local/bin" or not source.is_file():
+            return None
+        content = source.read_bytes()
+        installed = installed_launcher(content, self.home)
+        return None if installed == content else installed
+
     def files_match(self, source: Path, target: Path) -> bool:
+        """Whether target already holds what sync_file installs from source (installed_content, else a copy)."""
         if not target.exists() or target.is_symlink() or target.is_dir():
             return False
         try:
+            installed = self.installed_content(source, target)
+            if installed is not None:
+                return target.read_bytes() == installed
             return filecmp.cmp(source, target, shallow=False)
         except OSError:
             return False
@@ -230,14 +244,20 @@ class FilesMixin:
         if self.runner.dry_run:
             return
 
+        installed = self.installed_content(source, target)
         with tempfile.NamedTemporaryFile(delete=False, dir=str(target.parent)) as handle:
             temp_path = Path(handle.name)
         try:
-            shutil.copy2(source, temp_path)
+            if installed is None:
+                shutil.copy2(source, temp_path)
+            else:
+                temp_path.write_bytes(installed)
+                shutil.copystat(source, temp_path)
             # One rename: the old file (or link) stays at target until the new one replaces it.
             os.replace(temp_path, target)
             if self._configuration_journal is not None:
-                self._configuration_journal.note_write(target, source.read_bytes(), source.stat().st_mode & 0o777)
+                self._configuration_journal.note_write(target, source.read_bytes() if installed is None else installed,
+                                                       source.stat().st_mode & 0o777)
         finally:
             if temp_path.exists():
                 temp_path.unlink()

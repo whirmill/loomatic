@@ -6,7 +6,7 @@ Loaded before the xdist workers start, so they and every process a test starts i
   multiplexer session or harness home of the caller, LANE_HEAVY_DIR_REQUIRED=1;
 - a temporary HOME for the run (TEST_HOME names it; removed at the end), so nothing reads or writes the caller's
   home; uv keeps the caller's cache and Python installs (UV_CACHE_DIR, UV_PYTHON_INSTALL_DIR), as on the
-  --machine suites;
+  --machine suites, with UV_PYTHON_DOWNLOADS=never so install tests never download CPython;
 - one FAKE_REX_RUN id for the whole run, whose leftover fake-rex processes check_fake_rex_orphans.py looks for
   when the session ends (a leftover fails the run); a pytest run started inside a test gets its own;
 It records the ids of the failed tests in pytest's cache (FAILED_KEY), a unittest subTest's failure included (pytest's
@@ -38,14 +38,15 @@ created_home: str | None = None
 
 
 def isolated_home(env: dict[str, str], caller: Mapping[str, str]) -> str | None:
-    """Point HOME at a new temporary directory, uv at the caller's cache and Python installs; None (nothing done)
-    when HOME already is the run's (an xdist worker, or a nested run)."""
+    """Point HOME at a new temporary directory, uv at the caller's cache and Python installs (with downloads off);
+    None (nothing done) when HOME already is the run's (an xdist worker, or a nested run)."""
     if env.get(TEST_HOME) and env.get("HOME") == env[TEST_HOME]:
         return None
     real = Path(caller.get("HOME") or Path.home())
     env.setdefault("UV_CACHE_DIR", str(Path(caller.get("XDG_CACHE_HOME") or real / ".cache") / "uv"))
     env.setdefault("UV_PYTHON_INSTALL_DIR",
                    str(Path(caller.get("XDG_DATA_HOME") or real / ".local/share") / "uv/python"))
+    env["UV_PYTHON_DOWNLOADS"] = "never"
     home = tempfile.mkdtemp(prefix="loomatic-test-home-")
     env["HOME"] = env[TEST_HOME] = home
     return home

@@ -11,11 +11,13 @@
 # to it runs the full suite. The full suite runs on main after every merge (ci.yml main-gate), so a selection this
 # map misses is caught there; when it is, add the prefix or the tests here.
 
-# Infrastructure: the test runner, its configuration and lock, the workflows, the gate, its Python resolver and the
-# shared fixtures, the manifest (config/bootstrap.toml) and the documented profiles every area reads.
+# Infrastructure: the test runner, its configuration, lock and Python pin (.python-version: CI, every hook and launcher),
+# the workflows, the gate, its Python resolver and the shared fixtures, the manifest (config/bootstrap.toml) and the
+# documented profiles every area reads.
 full = [
     "pyproject.toml",
     "uv.lock",
+    ".python-version",
     ".github/",
     "scripts/conftest.py",
     "scripts/check_all.py",

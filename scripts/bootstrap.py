@@ -141,8 +141,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     if args.command == "preview" and args.home is None:
         preview.error("--home is required when HOME is unset")
     if args.command is None:
-        install_args = ["install", *argv]
-        return parser.parse_args(install_args)
+        args = parser.parse_args(["install", *argv])
+    # An absolute home, never resolved (its spelling stays the user's): every path derived from it, the installed
+    # launchers' #! line among them, must not depend on the working directory a later command runs in.
+    if getattr(args, "home", None) is not None:
+        args.home = Path(os.path.abspath(args.home))
     return args
 
 

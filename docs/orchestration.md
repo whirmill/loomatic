@@ -300,7 +300,7 @@ is that limiter, made durable, with the same slots on Rex and Herdr:
 ```sh
 lane-heavy pnpm install
 lane-heavy --wait-min 10 pnpm -F api exec tsc --noEmit
-lane-heavy status          # busy slots, waiters, load, lane budget
+lane-heavy status          # busy slots, waiters in queue order, lanes, projects, load, lane budget
 lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
 ```
 
@@ -318,7 +318,13 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   `max(2, round(cores / 4))`, 3 on 11 cores); export it in the shell so every
   lane sees the same value.
 - Every setting has one name, `LANE_HEAVY_<X>`; a command in a slot gets
-  `LANE_HEAVY_SLOT`, which a nested `lane-heavy` reads as the slot already held.
+  `LANE_HEAVY_SLOT`, which a nested `lane-heavy` reads as the slot already held,
+  and `LANE_HEAVY_THREADS = max(1, cores // LANE_HEAVY_MAX)`, the share of the
+  cores one slot stands for (11 cores, 3 slots: 3). The hint is opt-in: a build
+  or test runner uses it only when told to (`pytest -n
+  "${LANE_HEAVY_THREADS:-auto}"`, `make -j"$LANE_HEAVY_THREADS"`); `lane-heavy`
+  sets no runner variable (`OMP_NUM_THREADS`, `RAYON_NUM_THREADS`, `MAKEFLAGS`
+  stay the caller's), and a nested `lane-heavy` keeps both.
 - A slot is a `flock(2)` held by the `lane-heavy` process, so the kernel frees
   the slot of a dead owner at once, even after SIGKILL: no stale lock to
   reclaim, unlike the `mkdir` locks of the throwaway script. The command itself
@@ -341,14 +347,59 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   runs at once in its own slot (`LANE_HEAVY_SLOT`), so nesting cannot
   deadlock.
 - Without a free slot it waits up to `--wait-min` minutes (`LANE_HEAVY_WAIT_MIN`,
-  default 30; 0 tries once), then names the holders and exits 75 without
-  running the command.
-- `status` lists each busy slot (PID, its Herdr pane or Rex block, cwd, command, time held), the
-  waiters, the load average against the core count and the setup lane budget:
+  default 30; 0 tries once, without a queue ticket, wait notice or pane
+  notification), then names the holders and exits 75 without running the
+  command.
+- Waiters are served first come, first served (FIFO), across lanes and
+  projects and whatever their polling interval (`LANE_HEAVY_POLL_S`), so one
+  busy project cannot starve another until its timeout. A command that has to
+  wait takes a numbered ticket (`waiting/<pid>.json`, `seq`) under a short
+  queue lock (`queue.lock`), and a free slot goes to it only when the free
+  slots outnumber the live waiters ahead of it; a new command, even with
+  `--wait-min 0`, never takes a slot ahead of one already waiting. Each waiter
+  holds `flock(2)` on its own ticket, so one that dies (timeout, TERM, even
+  SIGKILL) leaves the queue at once and the next waiter removes its ticket; a
+  recycled PID cannot keep a dead ticket in the queue. Fairness refuses
+  nothing new: the queue only orders commands that would have waited anyway.
+  A waiting marker of an older `lane-heavy` (no ticket) is listed but never
+  waited for. A waiter still polls, so the head of the queue starts within
+  one polling interval of a slot freeing.
+- Slots and waiters record their lane (`LOOMATIC_LANE`, else the lane whose
+  record names the Herdr pane or Rex block) and project (the name of the Git
+  repository holding the current directory, the main repository for a
+  worktree, a bare repository's name without `.git`, read from the Git files
+  without running git; empty outside a repository); `status` reads them from
+  the records.
+- `status` lists each busy slot (PID, its Herdr pane or Rex block, lane, project, cwd, command, time held), the
+  waiters in queue order with the same labels (`--json`: `lane`, `project`, and `seq` on a waiter), the load
+  average against the core count and the setup lane budget:
   `int(cores / 1.5)`, or `LANE_HEAVY_LANE_BUDGET` (a whole number, at least 1)
   when the machine sets it; `status` says which (`--json`:
   `lane_budget_source`), and an invalid value is ignored with a note
-  (`lane_budget_note`) rather than failing `status` or `lane start`.
+  (`lane_budget_note`) rather than failing `status` or `lane start`. It also shows the live count
+  `lane start` holds against that budget (`--json`: `live`), Rex and Herdr alike.
+- **Lane start admission** (#105). The budget counts what loads the machine: its live lanes (starts in
+  flight included), each distinct live coordinator pane owning one (a lane whose coordinator is gone
+  counts no coordinator; no live lane, no coordinator) and the live lanes mirrored there from other
+  machines (`.mirror` records, a Herdr one in the session it names; their coordinators run elsewhere). With
+  one coordinator and no mirrors, enforced, a budget B admits B - 1 lanes, one fewer than before: the
+  coordinator itself counts. The check and the start's in-flight entry hold the target machine's lock
+  (`.admission/` in the lane state directory; one lock per machine, so starts to different machines never wait
+  on each other), so N concurrent starts against K free places admit at most K. Each attempt has its own entry
+  (`<lane>.<pid>.<token>.json`, flock-ed while it runs: a start killed even with SIGKILL stops counting, and the
+  next start sweeps its entry); a second concurrent start of the same name is refused as a duplicate and never
+  removes the first one's. The count lists each multiplexer once (a Herdr session, the Rex server's
+  sessions), every call within one 20 s deadline: a missing, down or wedged server counts no live pane and is
+  not asked again, so it never holds the lock past the 120 s other starts wait. A refusal's hint (the idle
+  or done lanes to close) is asked after the lock is released. The lanes alone at the
+  budget, or the load above the cores, are refused as before; the wider count is the gated
+  `lane_admission` guard: `warn` by default (the start proceeds, prints one line naming the refusal and how
+  to enforce it, and records an `admission` event in the lane history), `enforce` refuses, `off` is
+  silent. Set `[guards] lane_admission` in `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml`, or
+  `MUX_GUARD_LANE_ADMISSION` for one call. `--force` passes any budget refusal and is recorded the same
+  way. A start on another machine reads that machine's count from its preflight report, plus its own
+  lanes there the report does not show as mirrors yet (starts still in flight, and those that finished
+  since the preflight).
   `lane status` shows the slot a lane's pane holds under that lane and
   the busy count at the end.
 
@@ -573,7 +624,10 @@ Procedure (user-invoked):
 4. **Adopt.** `lane status --all` lists every lane record (without `--all`,
    the orphans of its own workspace or session). For each lane read
    `lane result <name>`, its checkpoints and `lane history <name>` (what the old
-   coordinator was told), and the brief in the lane's directory.
+   coordinator was told), and the brief in the lane's directory. To drive a lane
+   whose old coordinator pane is still open, add `--take-over` to the first
+   `send`, `allow`, `brief` or `put` ([lane ownership](#lane-ownership)): your
+   pane becomes its recorded coordinator.
 5. **Re-arm.** One `lane watch <a> <b> ...` over the working lanes: a new wait
    replaces an earlier one on the same lane, including one left by the old
    coordinator. The briefs still name the old coordinator pane, and the lane
@@ -584,6 +638,47 @@ Procedure (user-invoked):
    `--take-over` changes only who may close). A lane that should go on with
    coordinator work finishes its own assignment and is closed; that work
    starts again in a root, from a task-owned file.
+
+### Lane ownership
+
+Only a lane's coordinator (the pane that started it, `coordinator` in its start
+record) drives it. `lane send` (by name or pane ID), `allow`, `brief` and `put`
+from another pane go through the gated guard `lane_ownership`, judged as
+`lane close` judges its refusal: on the coordinator's own multiplexer (Rex or
+Herdr), on the coordinator's machine for a `--machine` lane, before anything
+reaches the lane's machine; an orphan (its coordinator pane gone) is anyone's.
+`wait` and `watch` re-arms send nothing and are not judged. The mode is
+`MUX_GUARD_LANE_OWNERSHIP` for one call, else `[guards] lane_ownership` in
+`~/.config/mux/config.toml`, else `warn`:
+
+- `off`: silent.
+- `warn` (default): the command proceeds, prints one line naming the owner and
+  how to enforce, and logs a `guard` event in `lane history`.
+- `enforce`: refused (nothing changed) with one line naming the owner and
+  `--take-over`.
+
+`--take-over` on these commands, in any mode, records your pane as the lane's
+coordinator, says so and logs a `take-over` event (the lane moves to your
+`lane status`; a brief written then, or a `send --brief` kickoff, names your
+pane). Each command judges only once its own arguments and inputs are valid, so
+an invalid call changes no owner and logs nothing; `allow` on a `--machine`
+lane records its take-over only after that machine took the change (an
+unreachable machine leaves the coordinator as it was). Only `send` takes a pane
+ID.
+
+On a `--machine` lane's own machine only its mirror record exists: `send` there
+by name or pane ID is judged too, its coordinator always taken for another
+machine's live pane (its liveness cannot be asked there, and pane IDs may
+collide across machines). `warn` prints one line naming the coordinator and its
+host and logs the `guard` event in that machine's history of the lane;
+`enforce` refuses, `MUX_GUARD_LANE_OWNERSHIP=off` being the way through for one
+call; `--take-over` is refused there in any mode (the start record it changes
+is on the coordinator's machine). A Herdr pane's `REX_BLOCK`, inherited from
+the Rex terminal it runs in (`HERDR_ENV=1`, `MUX_BACKEND` not `rex`), is not
+taken as the caller's Rex block by this guard. `lane close` keeps its own
+refusal and `--take-over` whatever the mode. Every gated guard reads its mode
+the same way (`mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then
+`[guards] <key>`, else warn; an invalid value warns and reads as warn).
 
 ### Break-glass multiplexer handoff (`mux handoff`)
 
