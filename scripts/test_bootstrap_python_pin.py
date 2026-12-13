@@ -17,6 +17,13 @@ Contract pinned here (hermetic: temporary homes, fake `uv` on PATH, no network):
   its target), while repository copies keep `#!/usr/bin/env python3` and still run from the checkout, and an
   installed `lane --help` runs directly via its shebang without consulting `python3` on PATH.
 - `--dry-run` changes nothing in a fresh or seeded home.
+- Hardening (PR #102 review findings): `uv` runs with `UV_*` stripped while keeping `--no-config`,
+  `--install-dir`, `--no-bin` (and `UV_PYTHON_DOWNLOADS=never` still skips `uv`); fallback verifies an existing
+  `HOOK_PYTHON` target; symlinked install dirs/ancestors and escaping candidate symlinks are rejected while uv's
+  internal minor->patch link is allowed; failed post-install verification removes a newly created install dir;
+  post-install checks all candidates; unreadable install dirs warn and fall back; relative `--home` never writes
+  relative shebangs and VT/FF in home keeps the env line; unmanaged `~/.local/bin/uv` is not preferred over PATH;
+  verification rejects spoofed/noisy stdout and runs with `-I -B`.
 """
 from __future__ import annotations
 
@@ -178,6 +185,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -282,13 +291,53 @@ def find_installed(install_dir: Path, request: str | None) -> Path | None:
     return None
 
 
-def make_interpreter(target: Path, pin: str) -> None:
+def _install_real_binary(target: Path, real_binary: Path) -> bool:
+    # Copy a real CPython binary inside install_dir (no escaping symlink) with pyvenv.cfg so it runs in place.
+    prefix = target.parent.parent
+    pyvenv = prefix / "pyvenv.cfg"
+    lib_link = prefix / "lib"
+    try:
+        shutil.copy2(real_binary, target)
+        pyvenv.write_text(f"home = {{real_binary.parent}}\\n", encoding="utf-8")
+        probe = subprocess.run(
+            [str(target), "-I", "-B", "-c", "import sys, sqlite3, ssl"],
+            capture_output=True, text=True, timeout=15,
+        )
+        if probe.returncode == 0:
+            return True
+        src_lib = real_binary.parent.parent / "lib"
+        if src_lib.is_dir() and not os.path.lexists(lib_link):
+            lib_link.symlink_to(src_lib)
+            probe2 = subprocess.run(
+                [str(target), "-I", "-B", "-c", "import sys, sqlite3, ssl"],
+                capture_output=True, text=True, timeout=15,
+            )
+            if probe2.returncode == 0:
+                return True
+            lib_link.unlink(missing_ok=True)
+    except OSError:
+        pass
+    target.unlink(missing_ok=True)
+    pyvenv.unlink(missing_ok=True)
+    return False
+
+
+def make_interpreter(target: Path, pin: str, *, mode_override: str | None = None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     if os.path.lexists(target):
         target.unlink()
-    mode = os.environ.get("FAKE_UV_MODE", "real")
+    mode = mode_override or os.environ.get("FAKE_UV_MODE", "real")
     if mode == "broken":
         target.write_text("#!/bin/sh\\necho 'broken fake python' >&2\\nexit 1\\n", encoding="utf-8")
+        target.chmod(0o755)
+    elif mode == "echo-only":
+        target.write_text(f"#!/bin/sh\\necho {{pin}}\\n", encoding="utf-8")
+        target.chmod(0o755)
+    elif mode == "noisy":
+        major, minor = (int(part) for part in pin.split(".")[:2])
+        body = WRAPPER_TEMPLATE.format(real_python=os.environ["FAKE_UV_HOST_PYTHON"], major=major, minor=minor)
+        body = body.replace("def main() -> None:\\n", 'def main() -> None:\\n    print("startup banner")\\n', 1)
+        target.write_text(body, encoding="utf-8")
         target.chmod(0o755)
     elif mode == "wrong-version":
         version = os.environ.get("FAKE_UV_REPORT_VERSION", "3.12")
@@ -300,9 +349,13 @@ def make_interpreter(target: Path, pin: str) -> None:
         target.chmod(0o755)
     else:
         real_binary = os.environ.get("FAKE_UV_REAL_PYTHON", "")
-        if real_binary and os.path.isfile(real_binary) and os.access(real_binary, os.X_OK):
-            target.symlink_to(real_binary)
-        else:
+        installed = (
+            bool(real_binary)
+            and os.path.isfile(real_binary)
+            and os.access(real_binary, os.X_OK)
+            and _install_real_binary(target, Path(real_binary))
+        )
+        if not installed:
             major, minor = (int(part) for part in pin.split(".")[:2])
             target.write_text(
                 WRAPPER_TEMPLATE.format(real_python=os.environ["FAKE_UV_HOST_PYTHON"], major=major, minor=minor),
@@ -338,8 +391,20 @@ def main() -> int:
             pin = (positionals[0] if positionals else os.environ.get("UV_PYTHON")
                    or os.environ.get("FAKE_UV_DEFAULT_PIN", "3.14"))
             pin = pin.removeprefix("cpython-")
-            target = install_dir / f"cpython-{{pin}}-test" / "bin" / f"python{{pin}}"
-            make_interpreter(target, pin)
+            mode = os.environ.get("FAKE_UV_MODE", "real")
+            try:
+                if mode == "broken-and-good":
+                    broken_target = install_dir / f"cpython-{{pin}}-aaa-broken" / "bin" / f"python{{pin}}"
+                    good_target = install_dir / f"cpython-{{pin}}.9-good" / "bin" / f"python{{pin}}"
+                    make_interpreter(broken_target, pin, mode_override="broken")
+                    make_interpreter(good_target, pin, mode_override="real")
+                    target = good_target
+                else:
+                    target = install_dir / f"cpython-{{pin}}-test" / "bin" / f"python{{pin}}"
+                    make_interpreter(target, pin)
+            except OSError as error:
+                print(f"error: {{error}}", file=sys.stderr)
+                return 1
             if "--default" in flags or "--no-bin" not in flags:
                 bin_dir = Path(os.environ["HOME"]) / ".local/bin"
                 bin_dir.mkdir(parents=True, exist_ok=True)
@@ -618,6 +683,7 @@ class BootstrapPinBase(unittest.TestCase):
     def install_env(
         self,
         *,
+        home: Path | None = None,
         with_uv: bool = True,
         uv_mode: str = "real",
         uv_install_fail: bool = False,
@@ -638,7 +704,7 @@ class BootstrapPinBase(unittest.TestCase):
                               f"Test host unexpectedly has `uv` in system_path: {shutil.which('uv', path=path)}")
         real_pinned = find_real_python_binary(self.pin)
         env.update({
-            "HOME": str(self.home),
+            "HOME": str(home or self.home),
             "PATH": path,
             "PYTHONDONTWRITEBYTECODE": "1",
             "LOOMATIC_REX_AGENT_SETUP": "0",
@@ -660,6 +726,9 @@ class BootstrapPinBase(unittest.TestCase):
     def run_bootstrap_install(
         self,
         *,
+        home: Path | None = None,
+        home_arg: str | None = None,
+        cwd: Path | None = None,
         components: str = "mux",
         dry_run: bool = False,
         with_uv: bool = True,
@@ -668,6 +737,7 @@ class BootstrapPinBase(unittest.TestCase):
         report_version: str | None = None,
         extra_env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        target_home = home or self.home
         cmd = [
             sys.executable,
             str(REPO / "scripts/bootstrap.py"),
@@ -675,28 +745,29 @@ class BootstrapPinBase(unittest.TestCase):
             "--yes",
             "--skip-dependency-install",
             "--home",
-            str(self.home),
+            home_arg if home_arg is not None else str(target_home),
             "--components",
             components,
         ]
         if dry_run:
             cmd.append("--dry-run")
         env = self.install_env(
+            home=target_home,
             with_uv=with_uv,
             uv_mode=uv_mode,
             uv_install_fail=uv_install_fail,
             report_version=report_version,
             extra=extra_env,
         )
-        return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, cwd=REPO)
+        return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, cwd=cwd or REPO)
 
     def assert_warning_logged(self, result: subprocess.CompletedProcess[str], context: str) -> None:
         combined = f"{result.stdout}\n{result.stderr}"
         self.assertRegex(combined, re.compile(r"\bwarning\b", re.IGNORECASE),
                          f"Expected a WARNING for {context}; output was:\n{combined}")
 
-    def assert_hook_python_not_dangling(self) -> Path:
-        link = self.home / HOOK_PYTHON
+    def assert_hook_python_not_dangling(self, home: Path | None = None) -> Path:
+        link = (home or self.home) / HOOK_PYTHON
         self.assertTrue(link.is_symlink(), f"Expected symlink at {link}")
         self.assertTrue(link.is_file() and os.access(link, os.X_OK),
                         f"HOOK_PYTHON at {link} (-> {os.readlink(link)}) is dangling or not executable")
@@ -1019,6 +1090,442 @@ class DryRunTests(BootstrapPinBase):
             or (re.search(r"\buv\b", seeded_out) is not None and self.pin in seeded_out),
             f"Dry run on seeded home should report the planned pinned Python install:\n{seeded_out}",
         )
+
+
+def _python_flags_before_c(argv: list[str]) -> tuple[bool, set[str]]:
+    """Return (saw_c_flag, single_letter_flags_before_c) from a Python invocation's argv."""
+    flags: set[str] = set()
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "-c":
+            return True, flags
+        if arg.startswith("-c") and len(arg) > 2:
+            return True, flags
+        if arg in ("-X", "-W") and i + 1 < len(argv):
+            i += 2
+            continue
+        if arg == "--" or not arg.startswith("-"):
+            break
+        if not arg.startswith("--"):
+            for ch in arg[1:]:
+                if ch == "c":
+                    return True, flags
+                flags.add(ch)
+        i += 1
+    return False, flags
+
+
+class PinHardeningTests(BootstrapPinBase):
+    """Hardening regressions from PR #102 security and code reviews (issue #96)."""
+
+    def _write_fake_python(
+        self,
+        path: Path,
+        *,
+        version: str | None = None,
+        preamble: str = "",
+    ) -> Path:
+        major, minor = (int(part) for part in (version or self.pin).split(".")[:2])
+        body = FAKE_PYTHON_WRAPPER_TEMPLATE.format(
+            real_python=str(Path(sys.executable).resolve()),
+            major=major,
+            minor=minor,
+        )
+        if preamble:
+            body = body.replace("def main() -> None:\n", f"def main() -> None:\n{preamble}", 1)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def test_uv_subprocess_strips_uv_env_and_honors_downloads_never(self) -> None:
+        poisoned = {
+            "UV_CONFIG_FILE": str(self.base / "poison-uv.toml"),
+            "UV_PYTHON_DOWNLOADS_JSON_URL": "file:///nonexistent/downloads.json",
+            "UV_INSECURE_HOST": "example.invalid",
+            "UV_PYTHON_INSTALL_MIRROR": "https://mirror.invalid/python",
+            "UV_PYTHON_INSTALL_DIR": str(self.base / "wrong-install-dir"),
+            "UV_OFFLINE": "1",
+        }
+        with self.subTest("strips-uv-env"):
+            result = self.run_bootstrap_install(components="mux", extra_env=poisoned)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
+
+            install_calls = [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]]
+            self.assertTrue(install_calls, f"Expected `uv python install` call; calls were: {self.read_uv_calls()!r}")
+            install = install_calls[0]
+            self.assertEqual(
+                install["env"],
+                {},
+                f"uv subprocess must not inherit UV_* environment variables, got {install['env']!r}",
+            )
+            argv = install["argv"]
+            self.assertIn("--no-config", argv, f"Expected `--no-config` on uv command line: {argv!r}")
+            self.assertIn("--no-bin", argv, f"Expected `--no-bin` on uv command line: {argv!r}")
+            self.assertTrue(
+                any(arg == "--install-dir" or arg.startswith("--install-dir=") for arg in argv),
+                f"Expected `--install-dir` on uv command line: {argv!r}",
+            )
+            self.assertEqual(
+                _extract_install_dir(install),
+                self.loomatic_python.resolve(strict=False),
+                f"Expected `--install-dir` pointing at {self.loomatic_python}: {argv!r}",
+            )
+
+        # UV_PYTHON_DOWNLOADS=never must still skip calling uv altogether.
+        with self.subTest("downloads-never-skips-uv"):
+            home_never = self.base / "home-downloads-never"
+            home_never.mkdir()
+            self.clear_uv_log()
+            never_res = self.run_bootstrap_install(
+                home=home_never,
+                components="mux",
+                extra_env={**poisoned, "UV_PYTHON_DOWNLOADS": "never"},
+            )
+            self.assertEqual(never_res.returncode, 0, never_res.stderr + never_res.stdout[-2000:])
+            self.assertEqual(
+                self.read_uv_calls(),
+                [],
+                f"UV_PYTHON_DOWNLOADS=never must not invoke uv; calls were: {self.read_uv_calls()!r}",
+            )
+            fallback = self.assert_hook_python_not_dangling(home_never)
+            self.assertTrue(os.path.samefile(fallback, sys.executable))
+
+    def test_fallback_verifies_existing_hook_python_target(self) -> None:
+        # Case A: HOOK_PYTHON pre-seeded to a /usr/bin/true-like non-Python executable.
+        with self.subTest("non-python"):
+            home_nonpy = self.base / "home-fallback-nonpy"
+            home_nonpy.mkdir()
+            non_python = self.base / "fake-true"
+            non_python.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            non_python.chmod(0o755)
+            link_a = home_nonpy / HOOK_PYTHON
+            link_a.parent.mkdir(parents=True, exist_ok=True)
+            link_a.symlink_to(non_python)
+
+            res_a = self.run_bootstrap_install(home=home_nonpy, components="mux", with_uv=False)
+            self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
+            self.assert_warning_logged(res_a, "fallback with non-Python HOOK_PYTHON")
+            fixed_a = self.assert_hook_python_not_dangling(home_nonpy)
+            self.assertNotEqual(os.readlink(fixed_a), str(non_python),
+                                "Fallback kept a non-Python HOOK_PYTHON target")
+            self.assertTrue(os.path.samefile(fixed_a, sys.executable),
+                            f"Expected bootstrap Python fallback, got {os.readlink(fixed_a)}")
+
+        # Case B: HOOK_PYTHON pre-seeded to a Python < 3.11 wrapper.
+        with self.subTest("python-below-min"):
+            home_old = self.base / "home-fallback-oldpy"
+            home_old.mkdir()
+            old_python = self._write_fake_python(self.base / "python3.9", version="3.9")
+            link_b = home_old / HOOK_PYTHON
+            link_b.parent.mkdir(parents=True, exist_ok=True)
+            link_b.symlink_to(old_python)
+
+            res_b = self.run_bootstrap_install(home=home_old, components="mux", with_uv=False)
+            self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
+            self.assert_warning_logged(res_b, "fallback with Python < 3.11 HOOK_PYTHON")
+            fixed_b = self.assert_hook_python_not_dangling(home_old)
+            self.assertNotEqual(os.readlink(fixed_b), str(old_python),
+                                "Fallback kept a Python < 3.11 HOOK_PYTHON target")
+            self.assertTrue(os.path.samefile(fixed_b, sys.executable),
+                            f"Expected bootstrap Python fallback, got {os.readlink(fixed_b)}")
+
+        # Case C: HOOK_PYTHON pre-seeded to the just-rejected broken pinned interpreter.
+        with self.subTest("just-rejected-broken-pin"):
+            home_broken = self.base / "home-fallback-broken-pin"
+            home_broken.mkdir()
+            broken_pin = home_broken / LOOMATIC_PYTHON_DIR / f"cpython-{self.pin}-test" / "bin" / f"python{self.pin}"
+            broken_pin.parent.mkdir(parents=True, exist_ok=True)
+            broken_pin.write_text("#!/bin/sh\necho 'broken pin' >&2\nexit 1\n", encoding="utf-8")
+            broken_pin.chmod(0o755)
+            link_c = home_broken / HOOK_PYTHON
+            link_c.parent.mkdir(parents=True, exist_ok=True)
+            link_c.symlink_to(broken_pin)
+
+            res_c = self.run_bootstrap_install(home=home_broken, components="mux", with_uv=False)
+            self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
+            self.assert_warning_logged(res_c, "fallback with broken pinned HOOK_PYTHON")
+            fixed_c = self.assert_hook_python_not_dangling(home_broken)
+            self.assertNotEqual(os.readlink(fixed_c), str(broken_pin),
+                                "Fallback kept the just-rejected broken pinned interpreter")
+            self.assertTrue(os.path.samefile(fixed_c, sys.executable),
+                            f"Expected bootstrap Python fallback, got {os.readlink(fixed_c)}")
+
+    def test_symlinked_install_dir_or_ancestor_skips_uv_warns_and_falls_back(self) -> None:
+        # Case A: symlinked ~/.local/share/loomatic/python.
+        with self.subTest("symlinked-install-dir"):
+            outside_py = self.base / "outside-python"
+            outside_py.mkdir()
+            self.loomatic_python.parent.mkdir(parents=True, exist_ok=True)
+            self.loomatic_python.symlink_to(outside_py)
+
+            res_dir = self.run_bootstrap_install(components="mux", with_uv=True)
+            self.assertEqual(res_dir.returncode, 0, res_dir.stderr + res_dir.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [],
+                             f"uv must never run when {LOOMATIC_PYTHON_DIR} is a symlink: {self.read_uv_calls()!r}")
+            self.assertEqual(list(outside_py.iterdir()), [],
+                             "Bootstrap wrote through symlinked install dir")
+            self.assert_warning_logged(res_dir, "symlinked install dir")
+            fallback_a = self.assert_hook_python_not_dangling()
+            self.assertTrue(os.path.samefile(fallback_a, sys.executable))
+
+        # Case B: symlinked ancestor ~/.local/share/loomatic.
+        with self.subTest("symlinked-ancestor"):
+            home_anc = self.base / "home-symlinked-ancestor"
+            home_anc.mkdir()
+            outside_anc = self.base / "outside-loomatic"
+            outside_anc.mkdir()
+            (home_anc / ".local/share").mkdir(parents=True, exist_ok=True)
+            (home_anc / ".local/share/loomatic").symlink_to(outside_anc)
+            self.clear_uv_log()
+
+            res_anc = self.run_bootstrap_install(home=home_anc, components="mux", with_uv=True)
+            self.assertEqual(res_anc.returncode, 0, res_anc.stderr + res_anc.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [],
+                             f"uv must never run when ~/.local/share/loomatic is a symlink: {self.read_uv_calls()!r}")
+            self.assertEqual(list(outside_anc.iterdir()), [],
+                             "Bootstrap wrote through symlinked ancestor ~/.local/share/loomatic")
+            self.assert_warning_logged(res_anc, "symlinked ~/.local/share/loomatic ancestor")
+            fallback_b = self.assert_hook_python_not_dangling(home_anc)
+            self.assertTrue(os.path.samefile(fallback_b, sys.executable))
+
+    def test_candidate_symlink_escape_rejected_while_internal_uv_link_allowed(self) -> None:
+        # Case A: a candidate entry symlinking outside install_dir is never executed nor recorded.
+        with self.subTest("escaping-candidate-symlink"):
+            outside_dir = self.base / "outside-candidate"
+            escape_marker = self.base / "escape-executed.marker"
+            self._write_fake_python(
+                outside_dir / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(escape_marker)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            self.loomatic_python.mkdir(parents=True, exist_ok=True)
+            (self.loomatic_python / f"cpython-{self.pin}-escape").symlink_to(outside_dir)
+
+            res_escape = self.run_bootstrap_install(components="mux", with_uv=False)
+            self.assertEqual(res_escape.returncode, 0, res_escape.stderr + res_escape.stdout[-2000:])
+            self.assertFalse(escape_marker.exists(),
+                             "Candidate symlink resolving outside install_dir must never be executed")
+            self.assert_warning_logged(res_escape, "escaping candidate symlink with no other candidate")
+            fallback = self.assert_hook_python_not_dangling()
+            self.assertFalse(Path(os.readlink(fallback)).is_relative_to(self.loomatic_python),
+                             f"Escaping candidate symlink must never be recorded: {os.readlink(fallback)}")
+            self.assertTrue(os.path.samefile(fallback, sys.executable))
+
+        # Case B: uv's own internal `cpython-<pin>-<plat> -> cpython-<pin>.<patch>-<plat>` link is allowed.
+        with self.subTest("internal-uv-minor-to-patch-link"):
+            home_internal = self.base / "home-internal-uv-link"
+            home_internal.mkdir()
+            py_dir = home_internal / LOOMATIC_PYTHON_DIR
+            patch_dir = py_dir / f"cpython-{self.pin}.9-test"
+            self._write_fake_python(patch_dir / "bin" / f"python{self.pin}")
+            minor_link = py_dir / f"cpython-{self.pin}-test"
+            minor_link.symlink_to(patch_dir.name)
+            self.clear_uv_log()
+
+            res_internal = self.run_bootstrap_install(home=home_internal, components="mux", uv_install_fail=True)
+            self.assertEqual(res_internal.returncode, 0, res_internal.stderr + res_internal.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [],
+                             f"Valid internal uv link should be reused without calling uv: {self.read_uv_calls()!r}")
+            self.assertNotRegex(f"{res_internal.stdout}\n{res_internal.stderr}", re.compile(r"\bwarning\b", re.IGNORECASE),
+                                f"Valid internal uv link should not warn:\n{res_internal.stdout}\n{res_internal.stderr}")
+            recorded = self.assert_hook_python_not_dangling(home_internal)
+            self.assertEqual(
+                os.readlink(recorded),
+                str(minor_link / "bin" / f"python{self.pin}"),
+                "Expected HOOK_PYTHON to record uv's internal minor->patch link",
+            )
+
+    def test_uv_zero_exit_unverified_candidate_removes_created_dir(self) -> None:
+        self.assertFalse(os.path.lexists(self.loomatic_python))
+        result = self.run_bootstrap_install(components="mux", uv_mode="broken")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
+        self.assertTrue(self.read_uv_calls(), "Expected uv to run on fresh home")
+        self.assert_warning_logged(result, "uv exit 0 with unverified interpreter")
+        self.assertFalse(
+            os.path.lexists(self.loomatic_python),
+            f"Newly created {self.loomatic_python} must be removed after verification failure",
+        )
+        self.assertFalse(
+            os.path.lexists(self.home / ".local/share/loomatic"),
+            "Newly created ~/.local/share/loomatic must be removed after verification failure",
+        )
+        fallback = self.assert_hook_python_not_dangling()
+        self.assertTrue(os.path.samefile(fallback, sys.executable))
+
+    def test_post_install_selects_working_candidate_when_broken_sorts_first(self) -> None:
+        result = self.run_bootstrap_install(components="mux", uv_mode="broken-and-good")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
+        install_calls = [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]]
+        self.assertTrue(install_calls, f"Expected uv python install call; calls were: {self.read_uv_calls()!r}")
+        link = self.assert_hook_python_not_dangling()
+        expected = self.loomatic_python / f"cpython-{self.pin}.9-good" / "bin" / f"python{self.pin}"
+        self.assertEqual(
+            os.readlink(link),
+            str(expected),
+            f"Broken first-sorting candidate must not prevent choosing {expected}, got {os.readlink(link)}",
+        )
+        self.assertNotRegex(f"{result.stdout}\n{result.stderr}", re.compile(r"\bwarning\b", re.IGNORECASE),
+                            f"Working second candidate should succeed without warning:\n{result.stdout}\n{result.stderr}")
+
+    def test_unreadable_install_dir_warns_and_falls_back(self) -> None:
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root bypasses 0o000 directory permissions")
+        self.loomatic_python.mkdir(parents=True, exist_ok=True)
+        self.loomatic_python.chmod(0o000)
+
+        def _restore_mode(path: Path) -> None:
+            if os.path.lexists(path):
+                path.chmod(0o700)
+
+        self.addCleanup(_restore_mode, self.loomatic_python)
+
+        result = self.run_bootstrap_install(components="mux", with_uv=True)
+        self.assertEqual(
+            result.returncode,
+            0,
+            f"Unreadable install_dir must warn and fall back instead of crashing:\n{result.stderr}\n{result.stdout[-2000:]}",
+        )
+        self.assert_warning_logged(result, "unreadable install dir")
+        fallback = self.assert_hook_python_not_dangling()
+        self.assertTrue(os.path.samefile(fallback, sys.executable))
+
+    def test_relative_home_and_control_whitespace_in_home_shebangs(self) -> None:
+        # Case A: `--home <relative path>` never writes a relative shebang.
+        with self.subTest("relative-home"):
+            rel_home = self.base / "relhome"
+            rel_home.mkdir()
+            res_rel = self.run_bootstrap_install(
+                home=rel_home,
+                home_arg="relhome",
+                cwd=self.base,
+                components="mux",
+                extra_env={"UV_PYTHON_DOWNLOADS": "never"},
+            )
+            self.assertEqual(res_rel.returncode, 0, res_rel.stderr + res_rel.stdout[-2000:])
+            lane_rel = rel_home / ".local/bin/lane"
+            self.assertTrue(lane_rel.is_file(), f"Expected installed launcher at {lane_rel}")
+            first_rel = lane_rel.read_bytes().split(b"\n", 1)[0]
+            expected_abs = b"#!" + os.fsencode(rel_home / HOOK_PYTHON)
+            self.assertIn(
+                first_rel,
+                (b"#!/usr/bin/env python3", expected_abs),
+                f"Relative `--home relhome` must never write a relative shebang, got {first_rel!r}",
+            )
+
+        # Case B: home path containing vertical tab (\x0b) or form feed (\x0c) keeps `#!/usr/bin/env python3`.
+        for label, ch in (("vertical-tab", "\x0b"), ("form-feed", "\x0c")):
+            with self.subTest(label):
+                weird_home = self.base / f"h{ch}d"
+                weird_home.mkdir()
+                shebang_len = len(b"#!" + os.fsencode(weird_home / HOOK_PYTHON))
+                self.assertLessEqual(
+                    shebang_len,
+                    127,
+                    f"Test path too long ({shebang_len} > 127) to isolate {label} check",
+                )
+                res_ws = self.run_bootstrap_install(
+                    home=weird_home,
+                    components="mux",
+                    extra_env={"UV_PYTHON_DOWNLOADS": "never"},
+                )
+                self.assertEqual(res_ws.returncode, 0, f"{label}: {res_ws.stderr}\n{res_ws.stdout[-2000:]}")
+                first_ws = (weird_home / ".local/bin/lane").read_bytes().split(b"\n", 1)[0]
+                self.assertEqual(
+                    first_ws,
+                    b"#!/usr/bin/env python3",
+                    f"Home containing {label} ({ch!r}) must keep env shebang, got {first_ws!r}",
+                )
+
+    def test_unmanaged_local_bin_uv_is_not_preferred_over_path_uv(self) -> None:
+        # Case A: unmanaged regular executable at ~/.local/bin/uv.
+        with self.subTest("unmanaged-regular-file"):
+            marker_file = self.base / "unmanaged-uv-file.marker"
+            local_uv = self.home / ".local/bin/uv"
+            local_uv.parent.mkdir(parents=True, exist_ok=True)
+            local_uv.write_text(f"#!/bin/sh\nprintf called > '{marker_file}'\nexit 1\n", encoding="utf-8")
+            local_uv.chmod(0o755)
+
+            res_file = self.run_bootstrap_install(components="mux", with_uv=True)
+            self.assertEqual(res_file.returncode, 0, res_file.stderr + res_file.stdout[-2000:])
+            self.assertFalse(marker_file.exists(), "Unmanaged ~/.local/bin/uv regular file must not be preferred over PATH uv")
+            install_calls = [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]]
+            self.assertTrue(install_calls, "Expected fake uv on PATH to be invoked instead of unmanaged ~/.local/bin/uv")
+            link_a = self.assert_hook_python_not_dangling()
+            self.assertTrue(Path(os.readlink(link_a)).is_relative_to(self.loomatic_python))
+
+        # Case B: unmanaged symlink at ~/.local/bin/uv pointing outside ~/.local/share/uv/.
+        with self.subTest("unmanaged-symlink"):
+            home_link = self.base / "home-unmanaged-uv-link"
+            home_link.mkdir()
+            marker_link = self.base / "unmanaged-uv-link.marker"
+            outside_uv = self.base / "outside-uv"
+            outside_uv.write_text(f"#!/bin/sh\nprintf called > '{marker_link}'\nexit 1\n", encoding="utf-8")
+            outside_uv.chmod(0o755)
+            (home_link / ".local/bin").mkdir(parents=True, exist_ok=True)
+            (home_link / ".local/bin/uv").symlink_to(outside_uv)
+            self.clear_uv_log()
+
+            res_link = self.run_bootstrap_install(home=home_link, components="mux", with_uv=True)
+            self.assertEqual(res_link.returncode, 0, res_link.stderr + res_link.stdout[-2000:])
+            self.assertFalse(marker_link.exists(), "Unmanaged ~/.local/bin/uv symlink must not be preferred over PATH uv")
+            install_calls_b = [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]]
+            self.assertTrue(install_calls_b, "Expected fake uv on PATH to be invoked instead of unmanaged symlink")
+            link_b = self.assert_hook_python_not_dangling(home_link)
+            self.assertTrue(Path(os.readlink(link_b)).is_relative_to(home_link / LOOMATIC_PYTHON_DIR))
+
+    def test_verification_rejects_spoofed_or_noisy_output_and_passes_isolated_no_bytecode(self) -> None:
+        # Case A: shell script merely echoing `<pin>` is rejected.
+        with self.subTest("echo-only-shell-script"):
+            res_echo = self.run_bootstrap_install(components="mux", uv_mode="echo-only")
+            self.assertEqual(res_echo.returncode, 0, res_echo.stderr + res_echo.stdout[-2000:])
+            self.assert_warning_logged(res_echo, "shell script echoing static pin version")
+            fallback_a = self.assert_hook_python_not_dangling()
+            self.assertFalse(
+                Path(os.readlink(fallback_a)).is_relative_to(self.loomatic_python),
+                f"Verification accepted a shell script echoing {self.pin!r}: {os.readlink(fallback_a)}",
+            )
+            self.assertTrue(os.path.samefile(fallback_a, sys.executable))
+
+        # Case B: interpreter printing extra stdout lines before the answer is rejected.
+        with self.subTest("noisy-stdout-candidate"):
+            home_noisy = self.base / "home-noisy-python"
+            home_noisy.mkdir()
+            res_noisy = self.run_bootstrap_install(home=home_noisy, components="mux", uv_mode="noisy")
+            self.assertEqual(res_noisy.returncode, 0, res_noisy.stderr + res_noisy.stdout[-2000:])
+            self.assert_warning_logged(res_noisy, "candidate with extra stdout lines")
+            fallback_b = self.assert_hook_python_not_dangling(home_noisy)
+            self.assertFalse(
+                Path(os.readlink(fallback_b)).is_relative_to(home_noisy / LOOMATIC_PYTHON_DIR),
+                f"Verification accepted a noisy candidate: {os.readlink(fallback_b)}",
+            )
+            self.assertTrue(os.path.samefile(fallback_b, sys.executable))
+
+        # Case C: verification invokes the candidate with `-I` and `-B`.
+        with self.subTest("verification-passes-I-and-B"):
+            home_flags = self.base / "home-verify-flags"
+            home_flags.mkdir()
+            argv_log = self.base / "verify-argv.jsonl"
+            candidate = home_flags / LOOMATIC_PYTHON_DIR / f"cpython-{self.pin}-test" / "bin" / f"python{self.pin}"
+            self._write_fake_python(
+                candidate,
+                preamble=(
+                    f"    import json\n"
+                    f"    with open({str(argv_log)!r}, 'a', encoding='utf-8') as _h:\n"
+                    f"        _h.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                ),
+            )
+            res_flags = self.run_bootstrap_install(home=home_flags, components="mux", uv_install_fail=True)
+            self.assertEqual(res_flags.returncode, 0, res_flags.stderr + res_flags.stdout[-2000:])
+            self.assertTrue(argv_log.is_file(), "Expected verification to invoke the candidate interpreter")
+            invocations = [json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertTrue(invocations, "Expected at least one recorded candidate invocation")
+            saw_c, flags = _python_flags_before_c(invocations[0])
+            self.assertTrue(saw_c, f"Expected verification invocation to use `-c`, got {invocations[0]!r}")
+            self.assertTrue(
+                {"I", "B"} <= flags,
+                f"Expected verification to pass `-I` and `-B` before `-c`, got flags {sorted(flags)!r} in {invocations[0]!r}",
+            )
 
 
 if __name__ == "__main__":
