@@ -71,7 +71,8 @@ role's route in the machine's routing table, ${XDG_CONFIG_HOME:-~/.config}/mux/r
 route it took, once. Explicit --model and --effort win and pin that route; an explicit
 --kind must be the role's own. A missing table or entry, an unknown or nested key, a list,
 a pi route without a model and an xhigh or max effort in the table are refused before
-anything is created.
+anything is created; only `--role coordinator` without [roles.coordinator] (or without a
+table) starts instead on explicit --kind, --model and --effort, all three, with no fallback.
 
 `--role coordinator`, from a root coordinator only, starts a coordinator lane (a
 sub-coordinator): its record holds orchestrate=true and depth 1, so it may start, brief, send
