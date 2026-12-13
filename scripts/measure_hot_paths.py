@@ -19,7 +19,7 @@ Measurements (--only NAME, repeatable; default: all):
                      the PATH git gives a hook (its exec-path first, ahead of the lane shims)
   engram-interpreter interpreter start (python -c pass)
   engram-imports     interpreter start plus importing the agent-memory CLI (engram_memory)
-  engram-git         the recall's git calls in process (repository(), check_root() and changed_files())
+  engram-git         the recall's git calls in process (repository(recall=True), check_root() and changed_files(), as the CLI's recall)
   engram-core        the recall's locked core call in process (locked_command, root lock included)
   engram-cli         agent-memory recall through its launcher (a whole CLI run)
   engram-hook        agent-memory-hook on a SessionStart payload (the hook plus the CLI it starts)
@@ -84,7 +84,7 @@ MEASUREMENTS: dict[str, tuple[str, str]] = {
     "pre-push-hook": ("lane", "the lane's pre-push hook command alone, on a pending update, with a hook's PATH"),
     "engram-interpreter": ("engram", "interpreter start: python -c pass"),
     "engram-imports": ("engram", "interpreter start plus import engram_memory"),
-    "engram-git": ("engram", "recall's git calls in process: repository(), check_root() and changed_files()"),
+    "engram-git": ("engram", "recall's git calls in process: repository(recall=True), check_root() and changed_files()"),
     "engram-core": ("engram", "recall's locked core call in process: locked_command()"),
     "engram-cli": ("engram", "agent-memory recall through its launcher"),
     "engram-hook": ("engram", "agent-memory-hook SessionStart (hook plus the CLI it starts)"),
@@ -396,8 +396,8 @@ def engram_group(selected: list[str], base: Path, warmup: int, repeat: int, resu
 
     def git_phase() -> None:
         nonlocal changed
-        found = memory.repository(checkout)
-        memory.check_root(root, found)  # the recall's root check: one git call (engram_app.commands.execute)
+        found = memory.repository(checkout, recall=True)  # what the CLI's recall asks (engram_app.commands.execute)
+        memory.check_root(root, found)  # the recall's root check: at most one git call (engram_app.commands.execute)
         changed = memory.changed_files(found)
 
     def core_phase() -> None:
