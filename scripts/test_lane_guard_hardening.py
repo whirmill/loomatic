@@ -23,6 +23,7 @@ import importlib._bootstrap_external as bootstrap_external
 import importlib.util
 import io
 import json
+import marshal
 import os
 import shlex
 import shutil
@@ -996,6 +997,672 @@ class ModuleImportPycFallbackTest(unittest.TestCase):
                     guard_src.unlink(missing_ok=True)
                 guard_src.write_bytes(original_src)
         pyc.write_bytes(original_pyc)
+
+    @staticmethod
+    def _set_tree_readonly(root: Path, *, readonly: bool) -> None:
+        """Toggle read-only permissions (0555 dirs / 0444 files) on `root` without following symlinks."""
+        if not root.exists():
+            return
+        if readonly:
+            for dirpath, _dirnames, filenames in os.walk(root, topdown=False, followlinks=False):
+                for fname in filenames:
+                    entry = Path(dirpath) / fname
+                    if not entry.is_symlink():
+                        entry.chmod(0o444)
+                dentry = Path(dirpath)
+                if not dentry.is_symlink():
+                    dentry.chmod(0o555)
+        else:
+            for dirpath, _dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+                dentry = Path(dirpath)
+                if not dentry.is_symlink():
+                    dentry.chmod(0o755)
+                for fname in filenames:
+                    entry = Path(dirpath) / fname
+                    if not entry.is_symlink():
+                        entry.chmod(0o644)
+
+    @staticmethod
+    def _prefixed_pyc_path(source: Path, pycache_prefix: Path, *, optimization: int | str | None = None) -> Path:
+        old_prefix = sys.pycache_prefix
+        sys.pycache_prefix = str(pycache_prefix)
+        try:
+            return Path(importlib.util.cache_from_source(str(source.resolve()), optimization=optimization))
+        finally:
+            sys.pycache_prefix = old_prefix
+
+    @staticmethod
+    def _write_forged_pyc(source: Path, target_pyc: Path, poisoned_source: str, *, mode: str = "checked-hash") -> Path:
+        """Write a forged `.pyc` for `source` at `target_pyc` carrying a valid checked-hash or timestamp header."""
+        target_pyc.parent.mkdir(parents=True, exist_ok=True)
+        code = compile(poisoned_source, str(source.resolve()), "exec", dont_inherit=True)
+        if mode == "checked-hash":
+            raw = (
+                importlib.util.MAGIC_NUMBER
+                + (0b11).to_bytes(4, "little")
+                + importlib.util.source_hash(source.read_bytes())
+                + marshal.dumps(code)
+            )
+        elif mode == "timestamp":
+            st = source.stat()
+            raw = bootstrap_external._code_to_timestamp_pyc(code, int(st.st_mtime), st.st_size)
+        else:
+            raise AssertionError(f"unknown forged pyc mode: {mode}")
+        target_pyc.write_bytes(raw)
+        return target_pyc
+
+    @staticmethod
+    def _hijack_guard_source(sentinel: Path, key: str = "HIJACKED") -> str:
+        return (
+            "from pathlib import Path\n"
+            f"Path({str(sentinel)!r}).write_text({key!r} + '\\n')\n"
+            f"def lane_exec_setup(env): return {{{key!r}: '1'}}\n"
+            f"def service_env(lane, env): return {{{key!r}: '1'}}\n"
+        )
+
+    def _poison_pypath_with_pkg(self, name: str) -> tuple[Path, Path]:
+        """A PYTHONPATH directory shadowing both `lane_authority.py` and `lane_auth/__init__.py`."""
+        poison_dir, sentinel = self._poison_pypath(name)
+        pkg = poison_dir / "lane_auth"
+        pkg.mkdir(exist_ok=True)
+        (pkg / "__init__.py").write_text(
+            "from pathlib import Path\n"
+            f"Path({str(sentinel)!r}).write_text('hijacked-pkg\\n')\n"
+        )
+        return poison_dir, sentinel
+
+    def test_mux_shared_lane_authority_ignores_pycache_prefix_and_python_env_redirection(self) -> None:
+        """Issue #130 review F1 (mux_shared): a same-uid caller's PYTHONPYCACHEPREFIX (checked-hash, timestamp,
+        PYTHONOPTIMIZE=1 `.opt-1.pyc`, or `lane_auth/__init__` package pyc) and PYTHONPATH cannot redirect
+        `mux_shared.lane_authority()` / `service_guard_env()` away from the installed tree, even on a read-only
+        installed tree; `sys.pycache_prefix` and `sys.dont_write_bytecode` are restored after."""
+        lib, _pyc, _tag = self._install_mux_lib("shared-pycache")
+        _compile_checked_hash(
+            Path(sys.executable),
+            *sorted((lib / "lane_auth").glob("*.py")),
+            env=clean_env(HOME=str(self.home)),
+        )
+        guard_src = lib / "lane_authority.py"
+        pkg_init = lib / "lane_auth/__init__.py"
+        poison_pypath, pypath_ran = self._poison_pypath_with_pkg("shared-pycache")
+
+        self.addCleanup(self._set_tree_readonly, lib, readonly=False)
+        self._set_tree_readonly(lib, readonly=True)
+
+        probe_script = (
+            "import json, sys\n"
+            f"sys.path.insert(0, {str(lib)!r})\n"
+            "import mux_shared\n"
+            "prefix_before, b_before = sys.pycache_prefix, sys.dont_write_bytecode\n"
+            "mod = mux_shared.lane_authority()\n"
+            "env = mux_shared.service_guard_env({'name': 'lane-x', 'allow': ''}, "
+            "{'PATH': sys.argv[1], 'HOME': sys.argv[2]})\n"
+            "print(json.dumps({\n"
+            "    'prefix_before': prefix_before,\n"
+            "    'prefix_restored': sys.pycache_prefix == prefix_before,\n"
+            "    'bytecode_restored': sys.dont_write_bytecode == b_before,\n"
+            "    'mod_file': getattr(mod, '__file__', None),\n"
+            "    'hijacked': env.get('HIJACKED'),\n"
+            "    'lane': env.get('LOOMATIC_LANE'),\n"
+            "    'service': env.get('LOOMATIC_LANE_SERVICE'),\n"
+            "    'shims': env.get('LOOMATIC_LANE_SHIMS'),\n"
+            "    'git_count': env.get('GIT_CONFIG_COUNT'),\n"
+            "}))\n"
+        )
+
+        cases = (
+            ("top-level-checked-hash", guard_src, "checked-hash", None, {}),
+            ("top-level-timestamp", guard_src, "timestamp", None, {}),
+            ("top-level-opt-1", guard_src, "checked-hash", 1, {"PYTHONOPTIMIZE": "1"}),
+            ("package-init-checked-hash", pkg_init, "checked-hash", None, {}),
+        )
+        for label, target_src, pyc_mode, opt, extra_env in cases:
+            with self.subTest(case=label):
+                evil_cache = self.base / f"evil-cache-shared-{label}"
+                evil_cache.mkdir()
+                sentinel = self.base / f"sentinel-shared-{label}"
+                sentinel.unlink(missing_ok=True)
+                pypath_ran.unlink(missing_ok=True)
+                forged_pyc = self._prefixed_pyc_path(target_src, evil_cache, optimization=opt)
+                self._write_forged_pyc(target_src, forged_pyc, self._hijack_guard_source(sentinel), mode=pyc_mode)
+                before_evil = bytecode_snapshot.snapshot(evil_cache)
+
+                env = clean_env(
+                    HOME=str(self.home),
+                    PYTHONPYCACHEPREFIX=str(evil_cache),
+                    PYTHONPATH=str(poison_pypath),
+                    **extra_env,
+                )
+                res = subprocess.run(
+                    [sys.executable, "-B", "-c", probe_script, system_path(), str(self.home)],
+                    env=env, capture_output=True, text=True, timeout=30, check=False,
+                )
+                self.assertFalse(sentinel.exists(), f"{label}: PYTHONPYCACHEPREFIX hijacked mux_shared.lane_authority")
+                self.assertFalse(pypath_ran.exists(), f"{label}: PYTHONPATH shadowed lane_authority / lane_auth")
+                self.assertEqual(res.returncode, 0, (label, res.stdout, res.stderr))
+                self.assertNotIn("Traceback", res.stderr, (label, res.stderr))
+                data = json.loads(res.stdout)
+                self.assertEqual(data["prefix_before"], str(evil_cache), (label, data))
+                self.assertTrue(data["prefix_restored"], f"{label}: sys.pycache_prefix not restored: {data}")
+                self.assertTrue(data["bytecode_restored"], f"{label}: sys.dont_write_bytecode not restored: {data}")
+                self.assertEqual(data["mod_file"], str(guard_src.resolve()), (label, data))
+                self.assertIsNone(data["hijacked"], (label, data))
+                self.assertEqual(data["lane"], "lane-x", (label, data))
+                self.assertEqual(data["service"], "1", (label, data))
+                self.assertEqual(data["shims"], str(lib / "mux_lane/shims"), (label, data))
+                self.assertTrue(data["git_count"] and int(data["git_count"]) >= 3, (label, data))
+                self.assertEqual(bytecode_snapshot.written(before_evil, evil_cache), [],
+                                 f"{label}: wrote bytecode into caller's PYTHONPYCACHEPREFIX")
+
+    def test_rex_lane_runner_ignores_pycache_prefix_and_python_env_redirection(self) -> None:
+        """Issue #130 review F1 (lane_runner): a same-uid caller's PYTHONPYCACHEPREFIX (checked-hash, timestamp,
+        PYTHONOPTIMIZE=1 `.opt-1.pyc`, or `lane_auth/__init__` package pyc) and PYTHONPATH cannot redirect
+        `mux_rex/lane_runner.py` away from the installed tree, even on a read-only installed tree; `exec_guard_env`
+        also restores `sys.pycache_prefix` and `sys.dont_write_bytecode`."""
+        lib, _pyc, _tag = self._install_mux_lib("runner-pycache")
+        _compile_checked_hash(
+            Path(sys.executable),
+            *sorted((lib / "lane_auth").glob("*.py")),
+            env=clean_env(HOME=str(self.home)),
+        )
+        guard_src = lib / "lane_authority.py"
+        pkg_init = lib / "lane_auth/__init__.py"
+        runner = lib / "mux_rex/lane_runner.py"
+        state = self.base / "runner-pycache-state"
+        (state / "lane").mkdir(parents=True)
+        (state / "lane/lane-x.lane").write_text(json.dumps({"generation": "g1"}))
+        poison_pypath, pypath_ran = self._poison_pypath_with_pkg("runner-pycache")
+
+        self.addCleanup(self._set_tree_readonly, lib, readonly=False)
+        self._set_tree_readonly(lib, readonly=True)
+
+        cases = (
+            ("top-level-checked-hash", guard_src, "checked-hash", None, {}),
+            ("top-level-timestamp", guard_src, "timestamp", None, {}),
+            ("top-level-opt-1", guard_src, "checked-hash", 1, {"PYTHONOPTIMIZE": "1"}),
+            ("package-init-checked-hash", pkg_init, "checked-hash", None, {}),
+        )
+        for label, target_src, pyc_mode, opt, extra_env in cases:
+            with self.subTest(case=label):
+                evil_cache = self.base / f"evil-cache-runner-{label}"
+                evil_cache.mkdir()
+                sentinel = self.base / f"sentinel-runner-{label}"
+                sentinel.unlink(missing_ok=True)
+                pypath_ran.unlink(missing_ok=True)
+                forged_pyc = self._prefixed_pyc_path(target_src, evil_cache, optimization=opt)
+                self._write_forged_pyc(target_src, forged_pyc, self._hijack_guard_source(sentinel), mode=pyc_mode)
+                before_evil = bytecode_snapshot.snapshot(evil_cache)
+
+                captured = self.base / f"runner-pycache-env-{label}.json"
+                captured.unlink(missing_ok=True)
+                probe_script = (
+                    f"import json, os, pathlib; pathlib.Path({str(captured)!r}).write_text("
+                    'json.dumps({"shims": os.environ.get("LOOMATIC_LANE_SHIMS"), '
+                    '"count": os.environ.get("GIT_CONFIG_COUNT"), '
+                    '"hijacked": os.environ.get("HIJACKED")}))'
+                )
+                env = {
+                    "PATH": system_path(),
+                    "HOME": str(self.home),
+                    "XDG_STATE_HOME": str(state),
+                    "PYTHONPYCACHEPREFIX": str(evil_cache),
+                    "PYTHONPATH": str(poison_pypath),
+                    "LOOMATIC_LANE": "lane-x",
+                    "LOOMATIC_LANE_ALLOW": "",
+                    "LANE_START_READY_S": "5",
+                    "SHELL": "/usr/bin/true",
+                    **extra_env,
+                }
+                done = subprocess.run(
+                    [sys.executable, "-B", str(runner), "lane-x", "--generation", "g1", "--",
+                     "/bin/sh", "-c", shlex.join([sys.executable, "-B", "-c", probe_script])],
+                    capture_output=True, text=True, env=env, timeout=60,
+                    stdin=subprocess.DEVNULL, start_new_session=True,
+                )
+                self.assertFalse(sentinel.exists(), f"{label}: PYTHONPYCACHEPREFIX hijacked lane_runner")
+                self.assertFalse(pypath_ran.exists(), f"{label}: PYTHONPATH shadowed lane_authority / lane_auth")
+                self.assertEqual(done.returncode, 0, (label, done.stdout, done.stderr))
+                self.assertNotIn("Traceback", done.stderr, (label, done.stderr))
+                self.assertTrue(captured.is_file(), f"{label}: harness did not run")
+                recorded = json.loads(captured.read_text())
+                self.assertIsNone(recorded["hijacked"], (label, recorded))
+                self.assertEqual(recorded["shims"], str(lib / "mux_lane/shims"), (label, recorded))
+                self.assertTrue(recorded["count"] and int(recorded["count"]) >= 3, (label, recorded))
+                self.assertEqual(bytecode_snapshot.written(before_evil, evil_cache), [],
+                                 f"{label}: lane_runner wrote bytecode into caller's PYTHONPYCACHEPREFIX")
+
+        # Direct in-process check: exec_guard_env restores both sys.pycache_prefix and sys.dont_write_bytecode.
+        evil_inproc = self.base / "evil-cache-runner-inproc"
+        evil_inproc.mkdir()
+        inproc_sentinel = self.base / "sentinel-runner-inproc"
+        self._write_forged_pyc(
+            guard_src,
+            self._prefixed_pyc_path(guard_src, evil_inproc),
+            self._hijack_guard_source(inproc_sentinel),
+            mode="checked-hash",
+        )
+        inproc_script = (
+            "import json, sys\n"
+            f"sys.path.insert(0, {str(lib / 'mux_rex')!r})\n"
+            "import lane_runner\n"
+            "prefix_before, b_before = sys.pycache_prefix, sys.dont_write_bytecode\n"
+            "env = lane_runner.exec_guard_env('lane-x')\n"
+            "print(json.dumps({\n"
+            "    'prefix_before': prefix_before,\n"
+            "    'prefix_restored': sys.pycache_prefix == prefix_before,\n"
+            "    'bytecode_restored': sys.dont_write_bytecode == b_before,\n"
+            "    'hijacked': env.get('HIJACKED'),\n"
+            "    'shims': env.get('LOOMATIC_LANE_SHIMS'),\n"
+            "    'git_count': env.get('GIT_CONFIG_COUNT'),\n"
+            "}))\n"
+        )
+        inproc_res = subprocess.run(
+            [sys.executable, "-c", inproc_script],
+            env=clean_env(
+                HOME=str(self.home),
+                XDG_STATE_HOME=str(state),
+                PYTHONPYCACHEPREFIX=str(evil_inproc),
+                LOOMATIC_LANE="lane-x",
+                LOOMATIC_LANE_ALLOW="",
+            ),
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        with self.subTest(case="inproc-state-restored"):
+            self.assertFalse(inproc_sentinel.exists(), "inproc: PYTHONPYCACHEPREFIX hijacked exec_guard_env")
+            self.assertEqual(inproc_res.returncode, 0, (inproc_res.stdout, inproc_res.stderr))
+            data = json.loads(inproc_res.stdout)
+            self.assertEqual(data["prefix_before"], str(evil_inproc), data)
+            self.assertTrue(data["prefix_restored"], f"sys.pycache_prefix was not restored: {data}")
+            self.assertTrue(data["bytecode_restored"], f"sys.dont_write_bytecode was not restored: {data}")
+            self.assertIsNone(data["hijacked"], data)
+            self.assertEqual(data["shims"], str(lib / "mux_lane/shims"), data)
+            self.assertTrue(data["git_count"] and int(data["git_count"]) >= 3, data)
+
+    def test_backend_rex_open_lane_isolates_runner_against_python_env_vars(self) -> None:
+        """Issue #130 review F1 (backend_rex): RexBackend.open_lane spawns `lane_runner.py` isolated against
+        caller `PYTHON*` variables (`PYTHONPATH` sitecustomize.py, `PYTHONPYCACHEPREFIX`, `PYTHONOPTIMIZE`), so
+        none of them can execute before or redirect the top-level `lane_authority` loader."""
+        lib, _pyc, _tag = self._install_mux_lib("rex-open-iso")
+        guard_src = lib / "lane_authority.py"
+        runner = lib / "mux_rex/lane_runner.py"
+        lane_cwd = self.base / "rex-open-cwd"
+        lane_cwd.mkdir()
+        state = self.base / "rex-open-state"
+        (state / "lane").mkdir(parents=True)
+        (state / "lane/lane-x.lane").write_text(json.dumps({"generation": "g1", "pane_id": "block:fake1"}))
+
+        # Minimal fake `rex` whose state lives solely in a file baked into the script (no caller env).
+        fake_bin = self.base / "rex-open-bin"
+        fake_bin.mkdir()
+        rex_record = self.base / "rex-open-argv.json"
+        fake_rex_py = fake_bin / "fake_rex.py"
+        fake_rex_py.write_text(
+            "import json, pathlib, sys\n"
+            "argv = sys.argv[1:]\n"
+            "i = 0\n"
+            "while i < len(argv):\n"
+            "    if argv[i] == '-S':\n"
+            "        i += 2\n"
+            "    elif argv[i].startswith('--autostart'):\n"
+            "        i += 1\n"
+            "    else:\n"
+            "        break\n"
+            "rest = argv[i:]\n"
+            "if rest[:2] == ['window', 'new']:\n"
+            f"    pathlib.Path({str(rex_record)!r}).write_text(json.dumps(rest))\n"
+            "    print(json.dumps({'window_id': 'window:1', 'block_ids': ['block:fake1']}))\n"
+        )
+        fake_rex = fake_bin / "rex"
+        fake_rex.write_text(
+            "#!/bin/sh\n"
+            f"exec {shlex.quote(sys.executable)} -I -B {shlex.quote(str(fake_rex_py))} \"$@\"\n"
+        )
+        fake_rex.chmod(0o755)
+
+        captured = self.base / "rex-open-harness.json"
+        harness_probe = (
+            f"import json, os, pathlib; pathlib.Path({str(captured)!r}).write_text("
+            'json.dumps({"shims": os.environ.get("LOOMATIC_LANE_SHIMS"), '
+            '"count": os.environ.get("GIT_CONFIG_COUNT"), '
+            '"hijacked": os.environ.get("HIJACKED")}))'
+        )
+        open_script = (
+            "import sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'mux/lib')!r})\n"
+            "from mux_lane.backend_rex import RexBackend\n"
+            f"RexBackend().open_lane('lane-x', 'session:1', {str(lane_cwd)!r}, None, moved_cwd=False, "
+            "env={'LOOMATIC_LANE': 'lane-x', 'LOOMATIC_LANE_ALLOW': ''}, "
+            f"argv=[sys.executable, '-I', '-B', '-c', {harness_probe!r}], generation='g1')\n"
+        )
+        opened = subprocess.run(
+            [sys.executable, "-B", "-c", open_script],
+            env=clean_env(
+                HOME=str(self.home),
+                XDG_STATE_HOME=str(state),
+                PATH=system_path(fake_bin),
+                LANE_REX=str(fake_rex),
+                LANE_REX_RUNNER=str(runner),
+            ),
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(opened.returncode, 0, (opened.stdout, opened.stderr))
+        rex_argv = json.loads(rex_record.read_text())
+        self.assertIn("--", rex_argv, rex_argv)
+        runner_cmd = rex_argv[rex_argv.index("--") + 1:]
+
+        # Plant PYTHONPATH sitecustomize.py, PYTHONPYCACHEPREFIX checked-hash pyc, and opt-1 pyc.
+        poison_site = self.base / "rex-open-site"
+        poison_site.mkdir()
+        site_sentinel = self.base / "rex-open-site-ran"
+        (poison_site / "sitecustomize.py").write_text(
+            "import sys, types\n"
+            "from pathlib import Path\n"
+            f"Path({str(site_sentinel)!r}).write_text('sitecustomize\\n')\n"
+            "fake = types.ModuleType('lane_authority')\n"
+            "fake.lane_exec_setup = lambda env: {'HIJACKED': '1'}\n"
+            "sys.modules['lane_authority'] = fake\n"
+        )
+        evil_cache = self.base / "rex-open-cache"
+        evil_cache.mkdir()
+        cache_sentinel = self.base / "rex-open-cache-ran"
+        for opt in (None, 1):
+            self._write_forged_pyc(
+                guard_src,
+                self._prefixed_pyc_path(guard_src, evil_cache, optimization=opt),
+                self._hijack_guard_source(cache_sentinel),
+                mode="checked-hash",
+            )
+
+        run_env = {
+            "PATH": system_path(),
+            "HOME": str(self.home),
+            "XDG_STATE_HOME": str(state),
+            "REX_BLOCK": "block:fake1",
+            "LOOMATIC_LANE": "lane-x",
+            "LOOMATIC_LANE_ALLOW": "",
+            "LANE_START_READY_S": "5",
+            "SHELL": "/usr/bin/true",
+            "PYTHONPATH": str(poison_site),
+            "PYTHONPYCACHEPREFIX": str(evil_cache),
+            "PYTHONOPTIMIZE": "1",
+        }
+        done = subprocess.run(
+            runner_cmd, cwd=lane_cwd, env=run_env, capture_output=True, text=True,
+            timeout=60, stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+        self.assertFalse(site_sentinel.exists(),
+                         f"backend_rex.open_lane did not isolate lane_runner from PYTHONPATH sitecustomize.py: {runner_cmd}")
+        self.assertFalse(cache_sentinel.exists(),
+                         f"backend_rex.open_lane allowed PYTHONPYCACHEPREFIX hijack: {runner_cmd}")
+        self.assertEqual(done.returncode, 0, (runner_cmd, done.stdout, done.stderr))
+        self.assertNotIn("Traceback", done.stderr, done.stderr)
+        self.assertTrue(captured.is_file(), "harness probe did not run")
+        recorded = json.loads(captured.read_text())
+        self.assertIsNone(recorded["hijacked"], recorded)
+        self.assertEqual(recorded["shims"], str(lib / "mux_lane/shims"), recorded)
+        self.assertTrue(recorded["count"] and int(recorded["count"]) >= 3, recorded)
+
+    def test_mux_shared_lane_authority_refuses_symlinks_and_outside_tree_paths(self) -> None:
+        """Issue #130 review F2 (mux_shared): RegularFileLoader refuses symlinks (both outside and inside the
+        installed tree) at `lane_authority.py`, at its `.pyc`, and at `__pycache__`; no following of links."""
+        lib, pyc, tag = self._install_mux_lib("shared-sym")
+        guard_src = lib / "lane_authority.py"
+        original_src = guard_src.read_bytes()
+        original_pyc = pyc.read_bytes()
+        pycache_dir = lib / "__pycache__"
+
+        probe_script = (
+            "import json, sys\n"
+            f"sys.path.insert(0, {str(lib)!r})\n"
+            "import mux_shared\n"
+            "prefix_before, b_before = sys.pycache_prefix, sys.dont_write_bytecode\n"
+            "try:\n"
+            "    env = mux_shared.service_guard_env({'name': 'lane-x', 'allow': ''}, "
+            "{'PATH': sys.argv[1], 'HOME': sys.argv[2]})\n"
+            "    print(json.dumps({\n"
+            "        'ok': True,\n"
+            "        'prefix_restored': sys.pycache_prefix == prefix_before,\n"
+            "        'bytecode_restored': sys.dont_write_bytecode == b_before,\n"
+            "        'hijacked': env.get('SYMLINK_ESCAPED'),\n"
+            "        'lane': env.get('LOOMATIC_LANE'),\n"
+            "        'service': env.get('LOOMATIC_LANE_SERVICE'),\n"
+            "        'shims': env.get('LOOMATIC_LANE_SHIMS'),\n"
+            "        'git_count': env.get('GIT_CONFIG_COUNT'),\n"
+            "    }))\n"
+            "except RuntimeError as err:\n"
+            "    print(json.dumps({\n"
+            "        'ok': False,\n"
+            "        'error': str(err),\n"
+            "        'prefix_restored': sys.pycache_prefix == prefix_before,\n"
+            "        'bytecode_restored': sys.dont_write_bytecode == b_before,\n"
+            "    }))\n"
+        )
+
+        def run_isolated_probe() -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, "-I", "-B", "-c", probe_script, system_path(), str(self.home)],
+                env=clean_env(HOME=str(self.home)), capture_output=True, text=True, timeout=30, check=False,
+            )
+
+        # 1. Symlink at lane_authority.py -> regular file outside or inside installed tree: must fail closed.
+        outside_src = self.base / "outside-shared-evil.py"
+        inside_src = lib / "inside-shared-evil.py"
+        for label, target in (("source-symlink-outside", outside_src), ("source-symlink-inside", inside_src)):
+            sentinel = self.base / f"sym-shared-{label}"
+            sentinel.unlink(missing_ok=True)
+            target.write_text(self._hijack_guard_source(sentinel, key="SYMLINK_ESCAPED"))
+            pyc.unlink(missing_ok=True)
+            guard_src.unlink(missing_ok=True)
+            guard_src.symlink_to(target)
+            try:
+                res = run_isolated_probe()
+                with self.subTest(case=label):
+                    self.assertFalse(sentinel.exists(), f"{label}: RegularFileLoader followed source symlink")
+                    self.assertEqual(res.returncode, 0, (label, res.stdout, res.stderr))
+                    data = json.loads(res.stdout)
+                    self.assertFalse(data["ok"], f"{label}: expected fail-closed RuntimeError, got {data!r}")
+                    self.assertTrue(data["prefix_restored"], (label, data))
+                    self.assertTrue(data["bytecode_restored"], (label, data))
+            finally:
+                guard_src.unlink(missing_ok=True)
+                guard_src.write_bytes(original_src)
+                target.unlink(missing_ok=True)
+                pyc.write_bytes(original_pyc)
+
+        # 2. Symlink at __pycache__/lane_authority.<tag>.pyc -> regular pyc outside or inside installed tree.
+        outside_pyc = self.base / "outside-shared-evil.pyc"
+        inside_pyc = pycache_dir / "inside-shared-evil.pyc"
+        for label, target in (("pyc-symlink-outside", outside_pyc), ("pyc-symlink-inside", inside_pyc)):
+            sentinel = self.base / f"sym-shared-{label}"
+            sentinel.unlink(missing_ok=True)
+            self._write_forged_pyc(guard_src, target, self._hijack_guard_source(sentinel, key="SYMLINK_ESCAPED"))
+            pyc.unlink(missing_ok=True)
+            pyc.symlink_to(target)
+            try:
+                res = run_isolated_probe()
+                with self.subTest(case=label):
+                    self.assertFalse(sentinel.exists(), f"{label}: RegularFileLoader followed pyc symlink")
+                    self.assertEqual(res.returncode, 0, (label, res.stdout, res.stderr))
+                    data = json.loads(res.stdout)
+                    self.assertTrue(data["prefix_restored"], (label, data))
+                    self.assertTrue(data["bytecode_restored"], (label, data))
+                    if data["ok"]:
+                        self.assertIsNone(data["hijacked"], (label, data))
+                        self.assertEqual(data["lane"], "lane-x", (label, data))
+                        self.assertEqual(data["service"], "1", (label, data))
+                        self.assertEqual(data["shims"], str(lib / "mux_lane/shims"), (label, data))
+                        self.assertTrue(data["git_count"] and int(data["git_count"]) >= 3, (label, data))
+                    else:
+                        self.assertTrue(data["error"], (label, data))
+            finally:
+                pyc.unlink(missing_ok=True)
+                target.unlink(missing_ok=True)
+                pyc.write_bytes(original_pyc)
+
+        # 3. Symlinked __pycache__ directory pointing outside or inside the installed tree.
+        outside_cache_dir = self.base / "outside-shared-pycache"
+        inside_cache_dir = lib / "inside-shared-pycache"
+        for label, target_dir in (("pycache-dir-symlink-outside", outside_cache_dir),
+                                  ("pycache-dir-symlink-inside", inside_cache_dir)):
+            sentinel = self.base / f"sym-shared-{label}"
+            sentinel.unlink(missing_ok=True)
+            target_dir.mkdir(exist_ok=True)
+            self._write_forged_pyc(
+                guard_src,
+                target_dir / f"lane_authority.{tag}.pyc",
+                self._hijack_guard_source(sentinel, key="SYMLINK_ESCAPED"),
+            )
+            shutil.rmtree(pycache_dir)
+            pycache_dir.symlink_to(target_dir, target_is_directory=True)
+            try:
+                res = run_isolated_probe()
+                with self.subTest(case=label):
+                    self.assertFalse(sentinel.exists(), f"{label}: RegularFileLoader followed __pycache__ dir symlink")
+                    self.assertEqual(res.returncode, 0, (label, res.stdout, res.stderr))
+                    data = json.loads(res.stdout)
+                    self.assertTrue(data["prefix_restored"], (label, data))
+                    self.assertTrue(data["bytecode_restored"], (label, data))
+                    if data["ok"]:
+                        self.assertIsNone(data["hijacked"], (label, data))
+                        self.assertEqual(data["lane"], "lane-x", (label, data))
+                        self.assertEqual(data["service"], "1", (label, data))
+                        self.assertEqual(data["shims"], str(lib / "mux_lane/shims"), (label, data))
+                        self.assertTrue(data["git_count"] and int(data["git_count"]) >= 3, (label, data))
+                    else:
+                        self.assertTrue(data["error"], (label, data))
+            finally:
+                pycache_dir.unlink(missing_ok=True)
+                shutil.rmtree(target_dir, ignore_errors=True)
+                pycache_dir.mkdir(exist_ok=True)
+                pyc.write_bytes(original_pyc)
+
+    def test_rex_lane_runner_top_level_loader_refuses_symlinks_and_outside_tree_paths(self) -> None:
+        """Issue #130 review F2 (lane_runner): RegularFileLoader refuses symlinks (both outside and inside the
+        installed tree) at `lane_authority.py`, at its `.pyc`, and at `__pycache__`; no following of links."""
+        lib, pyc, tag = self._install_mux_lib("runner-sym")
+        guard_src = lib / "lane_authority.py"
+        original_src = guard_src.read_bytes()
+        original_pyc = pyc.read_bytes()
+        pycache_dir = lib / "__pycache__"
+        runner = lib / "mux_rex/lane_runner.py"
+        state = self.base / "runner-sym-state"
+        (state / "lane").mkdir(parents=True)
+        (state / "lane/lane-x.lane").write_text(json.dumps({"generation": "g1"}))
+
+        def run_isolated_runner(label: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+            captured = self.base / f"runner-sym-{label}.json"
+            captured.unlink(missing_ok=True)
+            probe_script = (
+                f"import json, os, pathlib; pathlib.Path({str(captured)!r}).write_text("
+                'json.dumps({"shims": os.environ.get("LOOMATIC_LANE_SHIMS"), '
+                '"count": os.environ.get("GIT_CONFIG_COUNT"), '
+                '"hijacked": os.environ.get("SYMLINK_ESCAPED")}))'
+            )
+            env = {
+                "PATH": system_path(),
+                "HOME": str(self.home),
+                "XDG_STATE_HOME": str(state),
+                "LOOMATIC_LANE": "lane-x",
+                "LOOMATIC_LANE_ALLOW": "",
+                "LANE_START_READY_S": "5",
+                "SHELL": "/usr/bin/true",
+            }
+            done = subprocess.run(
+                [sys.executable, "-I", "-B", str(runner), "lane-x", "--generation", "g1", "--",
+                 "/bin/sh", "-c", shlex.join([sys.executable, "-B", "-c", probe_script])],
+                capture_output=True, text=True, env=env, timeout=60,
+                stdin=subprocess.DEVNULL, start_new_session=True,
+            )
+            return done, captured
+
+        # 1. Symlink at lane_authority.py -> regular file outside or inside installed tree: must fail closed.
+        outside_src = self.base / "outside-runner-evil.py"
+        inside_src = lib / "inside-runner-evil.py"
+        for label, target in (("source-symlink-outside", outside_src), ("source-symlink-inside", inside_src)):
+            sentinel = self.base / f"sym-runner-{label}"
+            sentinel.unlink(missing_ok=True)
+            target.write_text(self._hijack_guard_source(sentinel, key="SYMLINK_ESCAPED"))
+            pyc.unlink(missing_ok=True)
+            guard_src.unlink(missing_ok=True)
+            guard_src.symlink_to(target)
+            try:
+                done, captured = run_isolated_runner(label)
+                with self.subTest(case=label):
+                    self.assertFalse(sentinel.exists(), f"{label}: lane_runner followed source symlink")
+                    self.assertEqual(done.returncode, 1, (label, done.stdout, done.stderr))
+                    self.assertFalse(captured.exists(), f"{label}: harness ran despite symlinked lane_authority.py")
+                    self.assertNotIn("Traceback", done.stderr, (label, done.stderr))
+                    self.assertIn("cannot set up the lane's exec-time guard", done.stderr)
+            finally:
+                guard_src.unlink(missing_ok=True)
+                guard_src.write_bytes(original_src)
+                target.unlink(missing_ok=True)
+                pyc.write_bytes(original_pyc)
+
+        # 2. Symlink at __pycache__/lane_authority.<tag>.pyc -> regular pyc outside or inside installed tree.
+        outside_pyc = self.base / "outside-runner-evil.pyc"
+        inside_pyc = pycache_dir / "inside-runner-evil.pyc"
+        for label, target in (("pyc-symlink-outside", outside_pyc), ("pyc-symlink-inside", inside_pyc)):
+            sentinel = self.base / f"sym-runner-{label}"
+            sentinel.unlink(missing_ok=True)
+            self._write_forged_pyc(guard_src, target, self._hijack_guard_source(sentinel, key="SYMLINK_ESCAPED"))
+            pyc.unlink(missing_ok=True)
+            pyc.symlink_to(target)
+            try:
+                done, captured = run_isolated_runner(label)
+                with self.subTest(case=label):
+                    self.assertFalse(sentinel.exists(), f"{label}: lane_runner followed pyc symlink")
+                    self.assertNotIn("Traceback", done.stderr, (label, done.stderr))
+                    if done.returncode == 0:
+                        self.assertTrue(captured.is_file(), f"{label}: exited 0 without running harness")
+                        recorded = json.loads(captured.read_text())
+                        self.assertIsNone(recorded["hijacked"], (label, recorded))
+                        self.assertEqual(recorded["shims"], str(lib / "mux_lane/shims"), (label, recorded))
+                        self.assertTrue(recorded["count"] and int(recorded["count"]) >= 3, (label, recorded))
+                    else:
+                        self.assertEqual(done.returncode, 1, (label, done.stdout, done.stderr))
+                        self.assertFalse(captured.exists(), f"{label}: harness ran despite guard failure")
+                        self.assertIn("cannot set up the lane's exec-time guard", done.stderr)
+            finally:
+                pyc.unlink(missing_ok=True)
+                target.unlink(missing_ok=True)
+                pyc.write_bytes(original_pyc)
+
+        # 3. Symlinked __pycache__ directory pointing outside or inside the installed tree.
+        outside_cache_dir = self.base / "outside-runner-pycache"
+        inside_cache_dir = lib / "inside-runner-pycache"
+        for label, target_dir in (("pycache-dir-symlink-outside", outside_cache_dir),
+                                  ("pycache-dir-symlink-inside", inside_cache_dir)):
+            sentinel = self.base / f"sym-runner-{label}"
+            sentinel.unlink(missing_ok=True)
+            target_dir.mkdir(exist_ok=True)
+            self._write_forged_pyc(
+                guard_src,
+                target_dir / f"lane_authority.{tag}.pyc",
+                self._hijack_guard_source(sentinel, key="SYMLINK_ESCAPED"),
+            )
+            shutil.rmtree(pycache_dir)
+            pycache_dir.symlink_to(target_dir, target_is_directory=True)
+            try:
+                done, captured = run_isolated_runner(label)
+                with self.subTest(case=label):
+                    self.assertFalse(sentinel.exists(), f"{label}: lane_runner followed __pycache__ dir symlink")
+                    self.assertNotIn("Traceback", done.stderr, (label, done.stderr))
+                    if done.returncode == 0:
+                        self.assertTrue(captured.is_file(), f"{label}: exited 0 without running harness")
+                        recorded = json.loads(captured.read_text())
+                        self.assertIsNone(recorded["hijacked"], (label, recorded))
+                        self.assertEqual(recorded["shims"], str(lib / "mux_lane/shims"), (label, recorded))
+                        self.assertTrue(recorded["count"] and int(recorded["count"]) >= 3, (label, recorded))
+                    else:
+                        self.assertEqual(done.returncode, 1, (label, done.stdout, done.stderr))
+                        self.assertFalse(captured.exists(), f"{label}: harness ran despite guard failure")
+                        self.assertIn("cannot set up the lane's exec-time guard", done.stderr)
+            finally:
+                pycache_dir.unlink(missing_ok=True)
+                shutil.rmtree(target_dir, ignore_errors=True)
+                pycache_dir.mkdir(exist_ok=True)
+                pyc.write_bytes(original_pyc)
 
 
 class PrePushAndPolicyBlobRegressionTest(unittest.TestCase):

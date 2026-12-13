@@ -2295,6 +2295,129 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
         self.assertTrue(any(line.startswith("wt ") for line in ran), ran)
         self.assertTrue(any(line.startswith("git-ff-default ") for line in ran), ran)
 
+    def test_remote_write_ops_includes_watch_and_lanes_and_herdr_lanes_cannot_mutate_mirrors(self) -> None:
+        """Issue #130 review F3 (Herdr): `watch` and `lanes` (the ops that write `.mirror` records and
+        `.remote-pid` files) are in REMOTE_WRITE_OPS and refused inside any lane with the same one-line root
+        refusal and zero mutation; read-only remote ops stay allowed inside a lane and root callers work."""
+        remote_ops = lane_module("remote_ops")
+        with self.subTest(check="REMOTE_WRITE_OPS"):
+            self.assertTrue({"watch", "lanes"} <= remote_ops.REMOTE_WRITE_OPS,
+                            f"watch/lanes missing from REMOTE_WRITE_OPS: {sorted(remote_ops.REMOTE_WRITE_OPS)}")
+            read_only = {"version", "stat", "result", "poll", "session", "status-batch", "checkpoints", "heavy", "read",
+                         "origin", "job", "preflight"}
+            self.assertTrue(read_only.isdisjoint(remote_ops.REMOTE_WRITE_OPS),
+                            f"read-only remote ops leaked into REMOTE_WRITE_OPS: {sorted(read_only & remote_ops.REMOTE_WRITE_OPS)}")
+
+        for lane_name, extra in (("plain-wl", ("--kind", "claude")),
+                                 ("sub-wl", ("--role", "coordinator")),
+                                 ("victim-wl", ("--kind", "claude"))):
+            started = self.run_tool("start", lane_name, *extra, "--machine", "box2", "--cwd", str(self.worktree))
+            self.assertEqual(started.returncode, 0, f"{lane_name}: {started.stdout}{started.stderr}")
+
+        plain_mirror = json.loads((self.peer / "plain-wl.mirror").read_text())
+        sub_mirror = json.loads((self.peer / "sub-wl.mirror").read_text())
+        mirrors_before = {
+            name: (self.peer / f"{name}.mirror").read_bytes()
+            for name in ("plain-wl", "sub-wl", "victim-wl")
+        }
+
+        poison_file = self.base / "poison-result.md"
+        poison_watch_marker = json.dumps({"time": 9999999999.0, "file": str(poison_file), "sha256": "deadbeef"})
+        lane_contexts = (
+            ("plain lane", plain_mirror["pane_id"], ("victim-wl", "plain-wl"), {
+                "XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1",
+                "HERDR_PANE_ID": plain_mirror["pane_id"], "FAKE_PANE": plain_mirror["pane_id"],
+                "LOOMATIC_LANE": "plain-wl", "LOOMATIC_LANE_GENERATION": plain_mirror["generation"],
+            }),
+            ("coordinator lane", sub_mirror["pane_id"], ("victim-wl", "sub-wl"), {
+                "XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1",
+                "HERDR_PANE_ID": sub_mirror["pane_id"], "FAKE_PANE": sub_mirror["pane_id"],
+                "LOOMATIC_LANE": "sub-wl", "LOOMATIC_LANE_GENERATION": sub_mirror["generation"],
+            }),
+            ("shims-only unnamed lane", plain_mirror["pane_id"], ("victim-wl",), {
+                "XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1",
+                "LOOMATIC_LANE": "", "LOOMATIC_LANE_SHIMS": "/fake/shims",
+            }),
+            ("former DOTFILES_LANE", plain_mirror["pane_id"], ("victim-wl",), {
+                "XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1",
+                "LOOMATIC_LANE": "", "DOTFILES_LANE": "old-lane",
+            }),
+        )
+        for ctx_label, pane_id, targets, env_extra in lane_contexts:
+            for target in targets:
+                lanes_payload = json.dumps([{
+                    "lane": target, "file": str(poison_file),
+                    "marker": {"time": 8888888888.0, "file": str(poison_file), "sha256": "cafebabe"},
+                }])
+                ops = (
+                    ("watch", ("remote", "watch", "--protocol", "6", "--lane", target, "--file", str(poison_file),
+                               "--marker", poison_watch_marker, "--timeout-ms", "1")),
+                    ("lanes", ("remote", "lanes", "--protocol", "6", "--lane", target, "--data", lanes_payload,
+                               "--timeout-ms", "1")),
+                )
+                for op_name, argv in ops:
+                    with self.subTest(context=ctx_label, target=target, op=op_name):
+                        res = self.run_in_pane(pane_id, *argv, stdin_text="", **env_extra)
+                        line = self.assert_refused_one_line_root(res, f"herdr {ctx_label} remote {op_name} ({target})")
+                        self.assertEqual(res.stdout, "", f"{ctx_label} remote {op_name}: unexpected stdout {res.stdout!r}")
+                        self.assertIn("RESULT: BLOCKED", line)
+                        self.assertIn("checkpoint", line)
+
+        with self.subTest(check="zero-mirror-or-pid-mutation"):
+            for name, raw_before in mirrors_before.items():
+                self.assertEqual((self.peer / f"{name}.mirror").read_bytes(), raw_before,
+                                 f"{name}.mirror was mutated despite lane refusal")
+            self.assertEqual(sorted(p.name for p in self.peer.glob("*.remote-pid")), [],
+                             "remote-pid file was left behind despite lane refusal")
+
+        # Positive control 1: read-only remote ops stay allowed inside a lane.
+        plain_env = lane_contexts[0][3]
+        probe_file = self.base / "ro-probe.md"
+        probe_file.write_text("hello\n")
+        read_only_calls = (
+            ("version", ("remote", "version", "--protocol", "6"), "protocol"),
+            ("stat", ("remote", "stat", "--protocol", "6", "--file", str(probe_file)), "sha256"),
+            ("result", ("remote", "result", "--protocol", "6", "--file", str(probe_file)), "exists"),
+            ("poll", ("remote", "poll", "--protocol", "6", "--data", "[]"), "lanes"),
+            ("session", ("remote", "session", "--protocol", "6", "--lane", "victim-wl"), "session"),
+            ("status-batch", ("remote", "status-batch", "--protocol", "6", "--data", "[]"), "ok"),
+        )
+        for op_name, argv, expected_key in read_only_calls:
+            with self.subTest(read_only_op=op_name):
+                res = self.run_in_pane(plain_mirror["pane_id"], *argv, **plain_env)
+                self.assertEqual(res.returncode, 0, f"read-only remote {op_name} refused inside lane: {res.stderr}")
+                self.assertIn(expected_key, json.loads(res.stdout), res.stdout)
+
+        # Positive control 2: root caller (no lane variables, as over SSH) runs watch and lanes normally.
+        root_env = {"XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1"}
+        root_watch_file = self.base / "root-watch.md"
+        root_watch = self.run_tool(
+            "remote", "watch", "--protocol", "6", "--lane", "victim-wl", "--file", str(root_watch_file),
+            "--marker", json.dumps({"time": 123.0, "file": str(root_watch_file), "sha256": "aaa111"}),
+            "--timeout-ms", "1", **root_env,
+        )
+        self.assertEqual(root_watch.returncode, 0, root_watch.stdout + root_watch.stderr)
+        self.assertIn("state", json.loads(root_watch.stdout))
+        victim_after_watch = json.loads((self.peer / "victim-wl.mirror").read_text())
+        self.assertEqual(victim_after_watch.get("result_file"), str(root_watch_file), victim_after_watch)
+        self.assertEqual((victim_after_watch.get("marker") or {}).get("sha256"), "aaa111", victim_after_watch)
+
+        root_lanes_file = self.base / "root-lanes.md"
+        root_lanes_data = json.dumps([{
+            "lane": "victim-wl", "file": str(root_lanes_file),
+            "marker": {"time": 456.0, "file": str(root_lanes_file), "sha256": "bbb222"},
+        }])
+        root_lanes = self.run_tool(
+            "remote", "lanes", "--protocol", "6", "--lane", "victim-wl", "--data", root_lanes_data,
+            "--timeout-ms", "1", **root_env,
+        )
+        self.assertEqual(root_lanes.returncode, 0, root_lanes.stdout + root_lanes.stderr)
+        self.assertIn("lanes", json.loads(root_lanes.stdout))
+        victim_after_lanes = json.loads((self.peer / "victim-wl.mirror").read_text())
+        self.assertEqual(victim_after_lanes.get("result_file"), str(root_lanes_file), victim_after_lanes)
+        self.assertEqual((victim_after_lanes.get("marker") or {}).get("sha256"), "bbb222", victim_after_lanes)
+        self.assertFalse((self.peer / "victim-wl.remote-pid").exists())
+
 
 class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
     """Remote `--machine` sub-coordinator on a Rex host: mirror carries depth/parent/orchestrate and
@@ -2559,6 +2682,103 @@ class RemoteRexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
 
         self.assertEqual(sentinel_log.read_text().splitlines(), [],
                          f"mutating tool ran despite rex lane refusal: {sentinel_log.read_text()!r}")
+
+    def test_remote_rex_lane_cannot_invoke_remote_watch_or_lanes(self) -> None:
+        """Issue #130 review F3 (Rex): `lane remote watch` and `lane remote lanes` are refused inside a remote
+        Rex lane (plain or coordinator) with the same one-line root refusal and zero `.mirror`/`.remote-pid`
+        mutation; read-only remote ops stay allowed inside the lane and root callers work."""
+        for lane_name, extra in (("plain-rx-wl", ("--kind", "claude")),
+                                 ("sub-rx-wl", ("--role", "coordinator")),
+                                 ("victim-rx-wl", ("--kind", "claude"))):
+            started = self.lane("start", lane_name, *extra, "--machine", "box2", "--cwd", str(self.cwd),
+                                FAKE_AGENT_MODE="idle")
+            self.assertEqual(started.returncode, 0, f"{lane_name}: {started.stdout}{started.stderr}")
+
+        plain_mirror = self.mirror("plain-rx-wl")
+        sub_mirror = self.mirror("sub-rx-wl")
+        mirrors_before = {
+            name: (self.peer_lanes / f"{name}.mirror").read_bytes()
+            for name in ("plain-rx-wl", "sub-rx-wl", "victim-rx-wl")
+        }
+
+        poison_file = self.tmp / "rex-poison-result.md"
+        poison_watch_marker = json.dumps({"time": 9999999999.0, "file": str(poison_file), "sha256": "deadbeef"})
+        contexts = (
+            ("plain rex lane", plain_mirror["pane_id"], ("victim-rx-wl", "plain-rx-wl"), {
+                "XDG_STATE_HOME": str(self.peer_home), "FAKE_ON_PEER": "1",
+                "REX_BLOCK": plain_mirror["pane_id"],
+                "LOOMATIC_LANE": "plain-rx-wl", "LOOMATIC_LANE_GENERATION": plain_mirror["generation"],
+            }),
+            ("rex coordinator lane", sub_mirror["pane_id"], ("victim-rx-wl", "sub-rx-wl"), {
+                "XDG_STATE_HOME": str(self.peer_home), "FAKE_ON_PEER": "1",
+                "REX_BLOCK": sub_mirror["pane_id"],
+                "LOOMATIC_LANE": "sub-rx-wl", "LOOMATIC_LANE_GENERATION": sub_mirror["generation"],
+            }),
+        )
+        for ctx_label, block_id, targets, env_extra in contexts:
+            for target in targets:
+                lanes_payload = json.dumps([{
+                    "lane": target, "file": str(poison_file),
+                    "marker": {"time": 8888888888.0, "file": str(poison_file), "sha256": "cafebabe"},
+                }])
+                ops = (
+                    ("watch", ("remote", "watch", "--protocol", "6", "--lane", target, "--file", str(poison_file),
+                               "--marker", poison_watch_marker, "--timeout-ms", "1")),
+                    ("lanes", ("remote", "lanes", "--protocol", "6", "--lane", target, "--data", lanes_payload,
+                               "--timeout-ms", "1")),
+                )
+                for op_name, argv in ops:
+                    with self.subTest(context=ctx_label, target=target, op=op_name):
+                        res = self.lane_in_block(block_id, *argv, state_path=self.peer_state,
+                                                 stdin_text="", **env_extra)
+                        line = self.assert_refused_one_line_root(res, f"{ctx_label} remote {op_name} ({target})")
+                        self.assertEqual(res.stdout, "", f"{ctx_label} remote {op_name}: unexpected stdout {res.stdout!r}")
+                        self.assertIn("RESULT: BLOCKED", line)
+                        self.assertIn("checkpoint", line)
+
+        with self.subTest(check="zero-mirror-or-pid-mutation"):
+            for name, raw_before in mirrors_before.items():
+                self.assertEqual((self.peer_lanes / f"{name}.mirror").read_bytes(), raw_before,
+                                 f"{name}.mirror was mutated despite rex lane refusal")
+            self.assertEqual(sorted(p.name for p in self.peer_lanes.glob("*.remote-pid")), [],
+                             "remote-pid file was left behind despite rex lane refusal")
+
+        # Positive control 1: read-only remote ops stay allowed inside a Rex lane.
+        plain_env = contexts[0][3]
+        for op_name, argv, expected_key in (
+            ("version", ("remote", "version", "--protocol", "6"), "protocol"),
+            ("poll", ("remote", "poll", "--protocol", "6", "--data", "[]"), "lanes"),
+        ):
+            with self.subTest(read_only_op=op_name):
+                res = self.lane_in_block(plain_mirror["pane_id"], *argv, state_path=self.peer_state, **plain_env)
+                self.assertEqual(res.returncode, 0, f"read-only remote {op_name} refused inside rex lane: {res.stderr}")
+                self.assertIn(expected_key, json.loads(res.stdout), res.stdout)
+
+        # Positive control 2: root caller (no lane variables) runs watch and lanes normally on the Rex peer.
+        root_env = {"XDG_STATE_HOME": str(self.peer_home), "FAKE_ON_PEER": "1"}
+        root_watch_file = self.tmp / "rex-root-watch.md"
+        root_watch = self.lane(
+            "remote", "watch", "--protocol", "6", "--lane", "victim-rx-wl", "--file", str(root_watch_file),
+            "--marker", json.dumps({"time": 123.0, "file": str(root_watch_file), "sha256": "ccc333"}),
+            "--timeout-ms", "1", **root_env,
+        )
+        self.assertEqual(root_watch.returncode, 0, root_watch.stdout + root_watch.stderr)
+        self.assertIn("state", json.loads(root_watch.stdout))
+        self.assertEqual(self.mirror("victim-rx-wl").get("result_file"), str(root_watch_file))
+
+        root_lanes_file = self.tmp / "rex-root-lanes.md"
+        root_lanes_data = json.dumps([{
+            "lane": "victim-rx-wl", "file": str(root_lanes_file),
+            "marker": {"time": 456.0, "file": str(root_lanes_file), "sha256": "ddd444"},
+        }])
+        root_lanes = self.lane(
+            "remote", "lanes", "--protocol", "6", "--lane", "victim-rx-wl", "--data", root_lanes_data,
+            "--timeout-ms", "1", **root_env,
+        )
+        self.assertEqual(root_lanes.returncode, 0, root_lanes.stdout + root_lanes.stderr)
+        self.assertIn("lanes", json.loads(root_lanes.stdout))
+        self.assertEqual(self.mirror("victim-rx-wl").get("result_file"), str(root_lanes_file))
+        self.assertFalse((self.peer_lanes / "victim-rx-wl.remote-pid").exists())
 
     def test_local_herdr_sub_starting_remote_rex_child_pins_coordinator(self) -> None:
         """F2b (`--machine` across multiplexers): a local Herdr sub starting a remote Rex child
