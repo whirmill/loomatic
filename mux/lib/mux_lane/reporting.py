@@ -422,7 +422,9 @@ def event_line(row: dict) -> str:
         parts += [str(row["signal"])] if row.get("signal") else []
         parts += [str(row["detail"])] if row.get("detail") else []
     elif ev == "guard":
-        parts.append(f"{row.get('guard')} {row.get('mode')}: {row.get('command')} on coordinator {row.get('owner')}'s lane")
+        where = f" on {row.get('owner_host') or 'another machine'}" if row.get("mirror") else ""
+        parts.append(f"{row.get('guard')} {row.get('mode')}: {row.get('command')} on coordinator {row.get('owner')}"
+                     f"{where}'s lane")
     elif ev == "take-over":
         parts.append(f"{row.get('command')} --take-over: coordinator {row.get('owner') or '(none)'} -> {row.get('to')}")
     elif ev == "send-failed":

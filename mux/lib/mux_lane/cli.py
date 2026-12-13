@@ -284,11 +284,10 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command in ("start", "send", "wait", "close", "watch", "allow", "put", "brief", "suspend", "resume"):
             from .api import refuse_in_lane
             from .backend import LocalPanes
-            here = LocalPanes()  # the caller's panes, asked once for both checks
-            refuse_in_lane(args.command, here=here)
-            if args.command in ("send", "allow", "brief", "put"):
-                from .ownership import check
-                check(args.command, args.lane, take_over_lane=args.take_over, here=here)
+            # The caller's panes, asked once for both checks: the ownership guard (ownership.judge) runs in each
+            # driving command once its own arguments are valid.
+            args.here = LocalPanes()
+            refuse_in_lane(args.command, here=args.here)
         if args.command == "start":
             from .processes import async_list
             from .routing import plan as route_plan
@@ -373,7 +372,7 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             return ack_results(list(dict.fromkeys(args.lanes)))
         if args.command == "put":
             from .assignment import put
-            return put(args.lane, args.source, args.name)
+            return put(args.lane, args.source, args.name, take_over=args.take_over, here=args.here)
         if args.command == "history":
             if args.lines <= 0:
                 parser.error("--lines must be positive")
@@ -386,7 +385,7 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             return brief(args)
         if args.command == "allow":
             from .assignment import allow
-            return allow(args.lane, args.changes)
+            return allow(args.lane, args.changes, take_over=args.take_over, here=args.here)
         if args.command == "watch":
             from .watching import watch_main
             return watch_main(args, parser)
