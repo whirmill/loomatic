@@ -596,7 +596,10 @@ nests at most one coordinator level and never broadens authority
 
 - **Start.** Only from a root: `lane start <sub> --role coordinator --cwd ...
   [--allow CAPS] [--machine M]`, routed by `[roles.coordinator]` in the
-  routing table like any role. Its start record (and its mirror on `--machine`)
+  routing table like any role. Without that route (or without a table) it
+  starts on explicit `--kind`, `--model` and `--effort`, all three, with no
+  fallback: the role is the grant, the harness your choice; with the route an
+  explicit `--kind` must still be the route's. Its start record (and its mirror on `--machine`)
   holds `role = "coordinator"`, `orchestrate = true` and `depth = 1`; every
   other lane a root starts holds `depth = 1` and no `orchestrate`. Brief it like
   any lane: its project, the authority it holds (its `--allow` and what it may
