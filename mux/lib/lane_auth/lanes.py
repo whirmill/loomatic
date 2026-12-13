@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -151,6 +152,23 @@ def process_ancestors() -> set[int]:
 
 MUX_ROUTE_KEY = "multiplexer"  # the record's route to its multiplexer (mux_lane/guard_route.py)
 MUX_ENV_PREFIXES = ("REX_", "HERDR_")  # the caller's routing to a multiplexer: never followed for a recorded route
+PROBE_PATH = "/usr/bin:/bin"  # the only PATH a recorded route's probe gets (as process_ancestors' ps)
+
+
+def probe_env() -> dict[str, str]:
+    """The fixed environment of a recorded route's probe: PATH and LC_ALL, and HOME from the password database
+    (a record naming Loomatic's rex shim, as records written before rex_route resolved it do, finds Rex's
+    bundled CLI under it), never one of the caller's variables: no HOME, XDG_*, PATH, REX_*/HERDR_*, dynamic
+    linker (DYLD_*, LD_*), PYTHON*, BASH_ENV, ENV or IFS of the caller reaches the multiplexer CLI (security
+    review R2-F1, R2-F2)."""
+    env = {"PATH": PROBE_PATH, "LC_ALL": "C"}
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except (KeyError, OSError):
+        home = ""
+    if home and os.path.isabs(home) and "\0" not in home:
+        env["HOME"] = home
+    return env
 
 
 def pane_argv(record: dict, environ: dict[str, str]) -> tuple[list[str], dict[str, str]] | None:
@@ -158,9 +176,9 @@ def pane_argv(record: dict, environ: dict[str, str]) -> tuple[list[str], dict[st
 
     A current record names that multiplexer (MUX_ROUTE_KEY: the absolute `program` and the `server` its
     writer reached, a Rex endpoint or a Herdr socket): only that program is run, at that server (`-S` for Rex,
-    HERDR_SOCKET_PATH for Herdr, never `--session`, which a HOME of the caller's would resolve), with the caller's
-    REX_*/HERDR_* variables removed; a null or malformed route binds nothing. A legacy record without the key (a
-    lane still open across the upgrade, or a mirror an older peer wrote) keeps the former legacy
+    HERDR_SOCKET_PATH for Herdr, never `--session`, which a HOME of the caller's would resolve), in a fixed
+    environment (probe_env), never the caller's; a null or malformed route binds nothing. A legacy record
+    without the key (a lane still open across the upgrade, or a mirror an older peer wrote) keeps the former legacy
     route: rex/herdr on the caller's PATH (Rex's bundled CLI on macOS), with the caller's environment and the
     record's Herdr session."""
     pane = record.get("pane_id")
@@ -172,7 +190,7 @@ def pane_argv(record: dict, environ: dict[str, str]) -> tuple[list[str], dict[st
         if not (isinstance(program, str) and os.path.isabs(program) and isinstance(server, str) and server
                 and "\0" not in program + server):
             return None
-        env = {key: value for key, value in environ.items() if not key.startswith(MUX_ENV_PREFIXES)}
+        env = probe_env()
         if rex:
             return [program, "--autostart=false", "-S", server, "block", "call", "-b", pane, "process"], env
         if not os.path.isabs(server):

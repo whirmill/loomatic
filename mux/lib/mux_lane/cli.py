@@ -125,6 +125,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="close a lane another live coordinator pane started")
     end.add_argument("--stop-jobs", action="store_true",
                      help="stop the lane's running mux-jobs first (else a lane with one is refused)")
+    end.add_argument("--cascade", action="store_true",
+                     help="a coordinator lane: close its own lanes first (else refused while it has any), then it; "
+                          "one that does not close leaves it open")
     pause = commands.add_parser("suspend", help="settle, snapshot and close lanes, then stop their coordinators, "
                                                 "for maintenance (dry run without --yes)")
     pause.add_argument("names", nargs="*", metavar="NAME")
@@ -295,7 +298,18 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             # The caller's panes, asked once for both checks: the ownership guard (ownership.judge) runs in each
             # driving command once its own arguments are valid.
             args.here = LocalPanes()
-            refuse_in_lane(args.command, here=args.here)
+            # A coordinator lane (its record's grant) orchestrates its own lanes; suspend and resume act on every
+            # lane of the machine: a root's only.
+            sub = refuse_in_lane(args.command, here=args.here,
+                                 coordinator_ok=args.command not in ("suspend", "resume"))
+            if sub is not None:
+                from .scope import check_scope, check_sub_start, check_sub_take_over
+                check_sub_take_over(sub, getattr(args, "take_over", False))
+                if args.command == "start":
+                    check_sub_start(sub, args)
+                else:
+                    check_scope(sub, args.command, args.names if args.command == "close" else args.lanes
+                                if args.command == "watch" else [args.lane])
         if args.command == "start":
             from .processes import async_list
             from .routing import plan as route_plan
@@ -318,6 +332,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             if unknown:
                 parser.error(f"--allow: unknown capability {', '.join(unknown)} (known: {', '.join(CAPABILITIES)})")
             args.allow = sorted(set(args.allow), key=CAPABILITIES.index)
+            if ctx.SUB is not None:  # delegation never broadens authority: a lane's capabilities within its sub's
+                from .scope import check_sub_allow
+                check_sub_allow(ctx.SUB, args.name, args.allow)
             if args.resume is not None and not valid_session(args.resume):
                 parser.error("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, "
                              "not starting with -")
@@ -361,7 +378,11 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             from .assignment import read_lane
             return read_lane(args.lane, args.lines)
         if args.command == "remote":
-            from .remote_ops import remote_main
+            from .remote_ops import REMOTE_WRITE_OPS, remote_main
+            if args.op in REMOTE_WRITE_OPS:  # a coordinator's, over SSH: never a lane's (its own or another mirror)
+                from .api import refuse_in_lane
+                # By the lane variables alone: SSH forwards none, and a peer call asks no multiplexer for it.
+                refuse_in_lane(f"remote {args.op}", env_only=True)
             return remote_main(args)
         if args.command == "result":
             if args.lines <= 0:
@@ -373,7 +394,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             from .results import ack_results
             # The lane's pane too, not its variables alone: `env -u LOOMATIC_LANE lane ack` from a lane's pane is
             # still that lane's (caller_lane; system review carbon-b F13).
-            refuse_in_lane("ack")
+            if (sub := refuse_in_lane("ack", coordinator_ok=True)) is not None:
+                from .scope import check_scope
+                check_scope(sub, "ack", args.lanes)
             bad = [lane for lane in args.lanes if not LANE_NAME.fullmatch(lane)]
             if bad:
                 parser.error(f"ack takes lane names, not {', '.join(bad)}")

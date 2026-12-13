@@ -24,7 +24,7 @@ from .api import (
 from .backend import current, record_backend, using
 from .backend_herdr import guard_refusal
 from .checkouts import cwd_taken, lane_fresh_main, make_worktree
-from .config import ACCESS, CANDIDATE_ROLES, LANE_ARGS, LANE_ENV
+from .config import ACCESS, CANDIDATE_ROLES, LANE_ARGS, LANE_ENV, MAX_DEPTH, ORCHESTRATING_DEPTH
 from .errors import LaneError, LoginFailed
 from .guard_route import ROUTE_KEY, guard_route
 from .guards import guard_mode
@@ -405,6 +405,13 @@ def load_check(name: str, force: bool, report: dict | None = None) -> str:
     return "\n".join(text for text in (verdict.line, verdict.warning) if text)
 
 
+def lane_depth(role: str | None) -> dict:
+    """The new lane's depth fields: its coordinator is a coordinator lane (ctx.SUB) or a root."""
+    if ctx.SUB is not None:
+        return {"depth": MAX_DEPTH, "parent": ctx.SUB.name}
+    return {"depth": ORCHESTRATING_DEPTH, **({"orchestrate": True} if role == "coordinator" else {})}
+
+
 def start(args: argparse.Namespace) -> int:
     record = state_path(args.name, ".lane")
     record.parent.mkdir(parents=True, exist_ok=True)
@@ -472,6 +479,11 @@ def start(args: argparse.Namespace) -> int:
         coordinator_workspace = args.workspace
     if adopted := getattr(args, "for_coordinator", None):  # `lane resume`: the resumed coordinator, not the caller
         coordinator, coordinator_workspace = adopted
+    if ctx.SUB is not None:
+        # A coordinator lane's lane: its coordinator is the sub's own pane (its grant bound the caller to it), on
+        # whichever multiplexer the lane runs, never a pane the caller's variables name on the other one.
+        coordinator = ctx.SUB.pane
+        coordinator_workspace = ctx.SUB.workspace or (None if args.machine else args.workspace)
     with pinned_herdr(session, target=target) if args.machine and not rex else contextlib.nullcontext():
         return start_on_route(args, record, cwd, login, coordinator, coordinator_workspace, heavy)
 
@@ -618,6 +630,10 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # place that ID is kept: never in the log, the ledger or the output).
                 **({"model": args.model} if args.model else {}), **({"effort": args.effort} if args.effort else {}),
                 **({"role": role} if (role := getattr(args, "role", None)) else {}),  # resolved already (routing.py)
+                # Delegation nests at most one coordinator level: a root's lane is depth 1 (a coordinator lane's
+                # grant to orchestrate, `orchestrate`, only with role coordinator), a coordinator lane's is depth 2,
+                # its `parent` named, and never orchestrates (api.coordinator_grant reads these, scope.py too).
+                **lane_depth(role),
                 # The role's primary it switched from and why (routed_check): shown by status, history, result.
                 **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),
                 # A candidate role's vendor pair (routing.Vendors.record): `--implementer <this lane>` reads `kind`

@@ -366,7 +366,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(record, {
             "pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude",
             "cwd": str(self.worktree), "coordinator": "w9:p1", "coordinator_workspace": "w9", "allow": [],
-            "machine": "box2", "target": "me@box", "session": "default"})
+            "depth": 1, "machine": "box2", "target": "me@box", "session": "default"})
         # The fake peer uses its own state directory (including independent name claims).
         mirror = json.loads((self.peer / "fix-x.mirror").read_text())
         self.assertEqual((mirror["lane"], mirror["pane_id"], mirror["machine"], mirror["coordinator"]),

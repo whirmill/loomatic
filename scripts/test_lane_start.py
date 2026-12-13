@@ -153,7 +153,7 @@ class LifecycleStartTests(LifecycleTestCase):
         single = {role: route for role, route in routes.items() if not isinstance(route, tuple)}
         self.assertEqual({role: route.model for role, route in single.items()},
                          {"writer": None, "review": "<provider>/<model>", "ops": None,
-                          "harness-verify": "<provider>/<model>"})
+                          "harness-verify": "<provider>/<model>", "coordinator": None})
         self.assertEqual([(c.kind, c.model, c.effort, c.fallback) for c in routes["test-author"]],
                          [("codex", None, "high", None), ("claude", None, "high", None)])
         self.assertTrue(all(route.fallback is None for route in flat), "a fallback is only an example")

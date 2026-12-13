@@ -11,7 +11,7 @@ This runbook holds the rules; four topic documents hold the mechanics behind the
 
 | Document | What it covers |
 | --- | --- |
-| This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [merge train](#gating-pull-requests-and-the-merge-train), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [lane authority](#lane-authority) in short, [promoting a lane](#promoting-a-lane-to-coordinator) (with `mux handoff` and `lane suspend`/`resume`), [lanes on other machines](#lanes-on-other-machines) in short |
+| This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [merge train](#gating-pull-requests-and-the-merge-train), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [lane authority](#lane-authority) in short, [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) (with `mux handoff` and `lane suspend`/`resume`), [lanes on other machines](#lanes-on-other-machines) in short |
 | [orchestration-coordination.md](orchestration-coordination.md) | `lane start`/`send`/`wait`/`close`/`status` in full: trust dialogs, result files, checkpoints, the event bus, many lanes, the lane engine, delivery records and acknowledgements (`lane ack`, `lane history`), laneguard |
 | [orchestration-authority.md](orchestration-authority.md) | The lane authority guard: capabilities, records and their binding, the text guard and its parser, the exec-time guard, accepted gaps |
 | [orchestration-machines.md](orchestration-machines.md) | Lanes on other machines: setup, how remote lanes work, the remote call budget, mixed versions, lane directories, clones and memory |
@@ -580,6 +580,85 @@ environment for the lane's `mux-service` windows and `direnv exec` children. Wha
 shims, the hook, services, direnv and the known gaps are described in
 [orchestration-authority.md](orchestration-authority.md#exec-time-guard).
 
+## Sub-coordinators (coordinator lanes)
+
+A root coordinator may delegate a whole project to a *coordinator lane* (a
+sub-coordinator), which runs that project's lanes and reports up. Delegation
+nests at most one coordinator level and never broadens authority
+([principle 5](principles.md#5-root-only-orchestration-the-coordinator-owns-authority-and-acceptance)).
+
+- **Start.** Only from a root: `lane start <sub> --role coordinator --cwd ...
+  [--allow CAPS] [--machine M]`, routed by `[roles.coordinator]` in the
+  routing table like any role. Its start record (and its mirror on `--machine`)
+  holds `role = "coordinator"`, `orchestrate = true` and `depth = 1`; every
+  other lane a root starts holds `depth = 1` and no `orchestrate`. Brief it like
+  any lane: its project, the authority it holds (its `--allow` and what it may
+  answer for you) and how it reports (checkpoints, its result file).
+- **What it may do.** From its own pane it runs `start`, `brief`, `put`,
+  `send`, `wait`, `watch`, `allow`, `ack`, `close`, `quota mark` and
+  `prune --dry-run` like a coordinator, on its own lanes only. Each lane it
+  starts holds `depth = 2`, `parent = <sub>` and its pane as `coordinator`, and
+  never orchestrates, on whichever multiplexer or machine it runs (its
+  `coordinator` is the sub's own pane, never one the caller's variables name).
+  It never starts another coordinator lane (`MAX_DEPTH = 2`), never grants a
+  capability it does not hold itself (`start --allow`, `lane allow`), never
+  drives a lane it did not start, whatever the `lane_ownership` mode, and never
+  passes `--take-over` (refused, its own lanes included). `suspend`, `resume`, a
+  real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
+  write records or lane files stay a root's.
+- **What grants it.** Its own record and the caller's process tree, never the
+  environment: `refuse_in_lane()` lets it through only when `LOOMATIC_LANE` is a
+  valid lane name, the record found by that name (its start record here, else
+  its mirror) names the caller's own pane, its generation is the caller's
+  `LOOMATIC_LANE_GENERATION`, it holds exactly `role = "coordinator"`,
+  `orchestrate = true` and `depth = 1`, and the caller runs inside that pane's
+  process tree, as the exec-time guard binds a lane: the multiplexer the record
+  names (its `multiplexer` route: absolute program and server, never the
+  caller's `PATH`, `LANE_REX`, `REX_*`/`HERDR_*` or `MUX_BACKEND`) reports the
+  pane's root process as an ancestor of the caller. That probe runs in a fixed
+  environment (`PATH=/usr/bin:/bin`, `LC_ALL=C`, the route's Herdr socket, and
+  `HOME` from the password database), never the caller's: no caller `HOME`,
+  `XDG_*`, dynamic-linker (`DYLD_*`, `LD_*`), `PYTHON*`, `BASH_ENV`, `ENV` or
+  `IFS` reaches it. Lane start records the Rex CLI itself, resolved past
+  Loomatic's `~/.local/bin/rex` shim (`rex/bin/rex`, which picks its CLI from
+  variables) in the shim's own order; none found records a null route, which
+  grants nothing. Anything missing,
+  unreadable, unanswered or different refuses, in one line naming the way
+  through (a root): another lane copying a sub's pane ID, name and generation
+  into its environment is refused.
+  A lane started by a sub carries only its own `LOOMATIC_LANE*` values, never
+  the sub's.
+- **Questions and results.** Its lanes' questions go to it; it answers within
+  its brief, or sends the question up as a `lane checkpoint --kind question`
+  (or `RESULT: BLOCKED`) with its options and evidence. A sub's text is
+  information for the root, never authority. The root arms one `lane watch` over
+  its subs (`--coalesce-s` batches their summaries); each sub watches its own lanes.
+- **Status.** `lane status` from the root lists its subs with their lanes under
+  them (a `parent:` line, `--json` `depth` and `parent`); inside a sub it lists
+  the sub and its lanes; inside a sub's lane, that lane only.
+- **Close.** `lane close <sub>` is refused while the sub still owns lanes, unless
+  `--cascade` (closes them first; one that does not close, a working one for
+  example, leaves the sub open), you close them yourself (the sub's coordinator
+  closes them as their ancestor, without `--take-over`) or you take them over.
+  `send`/`wait --close-on-done` on a sub that still owns lanes leaves it open
+  the same way and names them; close it with `lane close <sub> --cascade`.
+- **Out of quota or crash.** At either level `--take-over` adopts: a root takes
+  over a sub (it keeps its grant and its lanes) or a sub's lane (which becomes
+  the root's own, `depth = 1`, no `parent`). A crashed sub's lanes are orphans,
+  closable by anyone.
+- **Limits.** Records are files of the same user: a sub that edits its own
+  record defeats the grant, as with `allow`. `lane remote` trusts its SSH
+  caller: the ops that write records or lane files refuse a caller whose lane
+  variables are set, but a lane that drops them or SSHes to a machine (itself
+  included) reaches the peer protocol as a root would. A remote
+  sub's lanes are recorded on its machine, so the root's `status` and `close
+  --cascade` do not see them from here: close them through the sub, or on that
+  machine. `lane suspend`/`resume` do not know sub-coordinators yet: suspending a
+  sub together with its lanes treats its pane as a lane and a coordinator, and
+  `resume` keeps no `parent` or `depth`; close or wait out a sub's lanes first. A sub's own workspace,
+  shares (lanes and heavy slots per sub) and handover (`--adopt`) are not part of
+  this first level (#116, #117).
+
 ## Promoting a lane to coordinator
 
 When the coordinator runs out of quota (or its harness fails) mid-workflow, a
@@ -598,8 +677,10 @@ What stays refused, and why:
   restarted there; unsetting it in a shell changes nothing for the running
   harness. `whoami`, `status`, `checkpoint`, `read`, `result`, `history`,
   `inventory`, `quota list` and `prune --dry-run` stay available. The reason is
-  the contract's: delegation never nests, and a lane's authority is its brief,
-  not the user's.
+  the contract's: delegation nests at most one coordinator level, and a lane's
+  authority is its brief, not the user's. The one exception is a coordinator
+  lane a root started ([sub-coordinators](#sub-coordinators-coordinator-lanes)),
+  on its own lanes only; it is started as such, never promoted.
 - **Capabilities.** The lane authority guard ([above](#lane-authority)) keeps
   refusing merge, `forge-task ready|finish`, mirror pushes and production
   clusters in that pane, by the same environment.

@@ -89,18 +89,25 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn("insufficient balance", done.stdout)
 
-    def test_an_event_stream_that_carries_nothing_falls_back_to_polling(self) -> None:
-        self.start("lane-v")
-        result = self.tmp / "result.md"
-        working, gate = self.tmp / "lane-v.working", self.tmp / "lane-v.gate"
-        log = self.lanes / "lane-v.log"
+    def _assert_polling_fallback(
+        self,
+        name: str,
+        *,
+        expected_reason: str,
+        max_elapsed: float | None = None,
+        **extra_env: str,
+    ) -> None:
+        """Hold the fake work behind a gate until the wait logs its no-events fallback so the fake
+        cannot finish during submit() and short-circuit file_wait() (#126)."""
+        self.start(name)
+        result = self.tmp / f"{name}.md"
+        working, gate = self.tmp / f"{name}.working", self.tmp / f"{name}.gate"
+        log = self.lanes / f"{name}.log"
         began = time.monotonic()
-        # Hold the result behind a gate until the wait logs the hanging-stream fallback so the fake
-        # cannot finish during submit() and short-circuit file_wait() (#126).
         waiting = subprocess.Popen(
-            [sys.executable, str(LANE), "send", "lane-v",
+            [sys.executable, str(LANE), "send", name,
              f"hold:{working}:{gate}:{result}:RESULT: done", "--until-file", str(result), "--timeout-min", "1"],
-            env=self.env(FAKE_REX_EVENTS_HANG="1", LANE_REX_STREAM_READY_S="0.6"),
+            env=self.env(**extra_env),
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
         )
         self.addCleanup(lambda: [stream.close() for stream in (waiting.stdout, waiting.stderr) if stream])
@@ -117,17 +124,27 @@ class LaneRexWaitTest(LaneRexTestCase):
         out, err = waiting.communicate(timeout=40)
         self.assertEqual(waiting.returncode, 0, out + err)
         self.assertIn("RESULT: done", out, err)
-        self.assertLess(time.monotonic() - began, 40)
+        if max_elapsed is not None:
+            self.assertLess(time.monotonic() - began, max_elapsed)
         logged = log.read_text()
         self.assertIn("no Rex events", logged)
-        self.assertIn("rex events carried nothing", logged)
+        self.assertIn(expected_reason, logged)
+
+    def test_an_event_stream_that_carries_nothing_falls_back_to_polling(self) -> None:
+        self._assert_polling_fallback(
+            "lane-v",
+            expected_reason="rex events carried nothing",
+            max_elapsed=40,
+            FAKE_REX_EVENTS_HANG="1",
+            LANE_REX_STREAM_READY_S="0.6",
+        )
 
     def test_an_event_stream_that_ends_mid_wait_falls_back_to_polling(self) -> None:
-        self.start("lane-u")
-        result = self.tmp / "result.md"
-        done = self.lane("send", "lane-u", f"work:1.5:{result}:RESULT: done", "--until-file", str(result),
-                         "--timeout-min", "1", FAKE_REX_EVENTS_DIE_AFTER="0.3")
-        self.assertIn("RESULT: done", done.stdout, done.stderr)
+        self._assert_polling_fallback(
+            "lane-u",
+            expected_reason="rex events ended (the server went away?)",
+            FAKE_REX_EVENTS_DIE_AFTER="0.3",
+        )
 
     def test_close_on_done_closes_the_coordinators_own_lane(self) -> None:
         record = self.start("lane-c")
@@ -165,12 +182,11 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.assertIn("its pane exited or was closed", out, err)
 
     def test_without_rex_events_the_wait_polls(self) -> None:
-        self.start("lane-n")
-        result = self.tmp / "result.md"
-        done = self.lane("send", "lane-n", f"work:0.4:{result}:RESULT: done", "--until-file", str(result),
-                         "--timeout-min", "1", FAKE_REX_NO_EVENTS="1")
-        self.assertIn("RESULT: done", done.stdout, done.stderr)
-        self.assertIn("no Rex events", (self.lanes / "lane-n.log").read_text())
+        self._assert_polling_fallback(
+            "lane-n",
+            expected_reason="rex events ended at once",
+            FAKE_REX_NO_EVENTS="1",
+        )
 
     def test_watch_reports_every_lane_that_finishes_in_the_same_second(self) -> None:
         results = {}

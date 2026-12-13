@@ -8,13 +8,14 @@ import time
 from collections.abc import Callable
 
 from . import autoprune, ctx, lane_jobs, ledger
-from .backend import LocalPanes, current_name
+from .backend import LocalPanes, current_name, pane_backend
 from .api import close_pane_id, herdr_session, lane_agent, pinned_herdr, wait_state
 from .api import panes as pane_rows
 from .config import CALL_S, SETTLED_UNTIL
 from .errors import LaneError
 from .ownership import live_owner
 from .remote import close_capabilities, machine, remote
+from .scope import children
 from .state import (
     identity_fields, lane_claim, log, prune_state, records_locked, same_identity, set_machine, start_record, state_path,
     write_json,
@@ -310,10 +311,53 @@ def close_refusal(name: str, snapshot: dict, caller: LocalPanes) -> str | None:
     The coordinator is judged on its own multiplexer (pane_backend): a Rex coordinator closing a lane a
     live Herdr coordinator started (or the reverse) is refused like any other caller."""
     coordinator = live_owner(snapshot, caller)  # its coordinator pane gone: orphaned, anyone may release it
-    if coordinator is None:
+    if coordinator is None or ancestor(snapshot, coordinator, caller):
         return None
     return (f"{name}: started by coordinator pane {coordinator}, which is still open; close it from there, or "
             "pass --take-over")
+
+
+def ancestor(snapshot: dict, coordinator: str, caller: LocalPanes) -> bool:
+    """Whether the caller is the coordinator of the coordinator lane that started this lane (its `parent`, whose
+    pane is the lane's coordinator): a root may close its sub-coordinator's lanes."""
+    parent = snapshot.get("parent")
+    record = start_record(parent) if isinstance(parent, str) and parent else None
+    if not record or record.get("machine") or record.get("pane_id") != coordinator:
+        return False
+    above = record.get("coordinator")
+    own = caller.own(pane_backend(above)) if isinstance(above, str) and above else None
+    return bool(own) and own.get("pane_id") == above
+
+
+def cascade(name: str, snapshot: dict | None, args: argparse.Namespace,
+            caller: LocalPanes | None) -> tuple[bool, str] | None:
+    """A coordinator lane's own lanes before it: None when it has none (or the caller may not close it, which
+    close_lane says); with --cascade each is closed first, a refusal otherwise. (False, why) stops its close."""
+    if not snapshot or snapshot.get("machine"):
+        return None
+    lanes = children(name, snapshot.get("pane_id"))
+    if not lanes:
+        return None
+    if caller is not None and (refusal := close_refusal(name, snapshot, caller)):
+        return False, refusal
+    names = ", ".join(lane for lane, _ in lanes)
+    if not getattr(args, "cascade", False):
+        return False, (f"{name}: coordinator lane with live lanes of its own ({names}): pass --cascade to close them "
+                       f"first, close them yourself, or take them over ({ctx.TOOL} send <lane> --take-over); "
+                       "left open")
+    failed = []
+    for lane, record in lanes:
+        try:
+            closed, message = close_lane(lane, record, args.timeout_min if args.wait else 0, caller=None,
+                                         jobs="stop" if getattr(args, "stop_jobs", False) else "close")
+        except (LaneError, OSError) as error:
+            closed, message = False, f"{lane}: {error}"
+        print(message, flush=True)
+        if not closed:
+            failed.append(lane)
+    if failed:
+        return False, f"{name}: left open: its lane(s) {', '.join(failed)} did not close"
+    return None
 
 
 def close(args: argparse.Namespace) -> int:
@@ -321,8 +365,10 @@ def close(args: argparse.Namespace) -> int:
     failed = 0
     for name in args.names:
         try:
-            closed, message = close_lane(name, start_record(name), args.timeout_min if args.wait else 0, caller=caller,
-                                         jobs="stop" if getattr(args, "stop_jobs", False) else "close")
+            snapshot = start_record(name)
+            closed, message = cascade(name, snapshot, args, caller) or close_lane(
+                name, snapshot, args.timeout_min if args.wait else 0, caller=caller,
+                jobs="stop" if getattr(args, "stop_jobs", False) else "close")
         except (LaneError, OSError) as error:
             closed, message = False, f"{name}: {error}"
         print(message, flush=True)

@@ -68,6 +68,14 @@ def remote_main(args: argparse.Namespace) -> int:
     return 0
 
 
+# The ops that write a lane's records or files here (its mirror, its capabilities, its directory, its delivery):
+# a root coordinator's over SSH (which forwards no lane variable), refused from inside a lane by its variables
+# (cli: api.refuse_in_lane), so no lane writes a mirror through `lane`, its own (a self-granted coordinator role
+# or capability) or another's. Friction, as editing its own record is: a lane that drops its variables or reaches
+# this machine over SSH is not seen.
+REMOTE_WRITE_OPS = frozenset({"record", "allow", "release", "close-mirror", "put", "dir", "seen"})
+
+
 # The ops about one lane's pane that run on its multiplexer as a whole (each other op routes itself: a
 # mirror's own ops by on_route, `poll`, `lanes` and `status-batch` per lane).
 ROUTED_OPS = frozenset({"watch", "read", "job"})

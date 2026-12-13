@@ -61,6 +61,10 @@ kind = "pi"
 model = "<provider>/<model>"   # set your Pi model: a pi route without one is refused
 effort = "high"
 
+[roles.coordinator]   # coordinator lanes (sub-coordinators): one project's lanes, started from a root
+kind = "claude"
+effort = "high"
+
 # Independent tests of a behavioral change (docs/orchestration.md): the first candidate whose vendor differs
 # from the implementer's. With the writer above, the first one; for a codex implementation, the second.
 [[roles.test-author]]

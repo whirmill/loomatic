@@ -284,8 +284,11 @@ def count(skip: str | None = None, panes: Panes | None = None) -> tuple[Live, li
     names = {lane for lane, _ in live}
     flights = [(lane, entry) for lane, entry in in_flight(None, skip) if lane not in names]
     owners = {record.get("coordinator") for _, record in live} | {entry.get("coordinator") for _, entry in flights}
-    coordinators = {pane for pane in owners if panes.alive(pane)}
-    mirrors = [lane for lane, record in lane_records(".mirror") if mirror_alive(record, panes)]
+    mirrored = [(lane, record) for lane, record in lane_records(".mirror") if mirror_alive(record, panes)]
+    mirrors = [lane for lane, _ in mirrored]
+    # A coordinator lane's pane is counted once, as a lane (or mirror), never again as its lanes' coordinator.
+    subs = {record.get("pane_id") for _, record in [*live, *mirrored] if record.get("orchestrate") is True}
+    coordinators = {pane for pane in owners - subs if panes.alive(pane)}
     return Live(len(live) + len(flights), len(coordinators), len(mirrors), mirrors), live
 
 

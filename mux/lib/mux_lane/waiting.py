@@ -1,6 +1,7 @@
 """The wait on one lane."""
 from __future__ import annotations
 
+import argparse
 import contextlib
 import json
 import os
@@ -12,7 +13,7 @@ from . import ctx, ledger, quota
 from .api import mux_label, server_status_command, wait_state
 from .backend import current
 from .checkpoints import checkpoint_message, checkpoint_news, checkpoint_spec, checkpoint_text
-from .closing import close_caller, close_lane
+from .closing import cascade, close_caller, close_lane
 from .config import DONE_LINE, FILE_POLL_MS, IDLE_GRACE_S, REMOTE_WATCH_SLACK_S, RESUME_MS, SETTLE_MS, SETTLED_UNTIL
 from .engine import ONCE, Tracker, Verdict, reported_of, save_reported
 from .errors import LaneError
@@ -202,7 +203,10 @@ def finished(lane: str, path: Path, marker: dict, note: str, close_on_done: bool
     if close_on_done:
         if DONE_LINE.match(line) and state in ("idle", "done"):
             try:
-                _, close_message = close_lane(lane, snapshot, caller=close_caller())
+                caller = close_caller()
+                # A coordinator lane with live lanes of its own is left open, as `close` without --cascade leaves it.
+                _, close_message = cascade(lane, snapshot, argparse.Namespace(cascade=False), caller) or close_lane(
+                    lane, snapshot, caller=caller)
             except (LaneError, OSError) as error:
                 close_message = f"{lane}: close failed ({error})"
             message += " --close-on-done: " + close_message

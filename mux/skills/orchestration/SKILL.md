@@ -20,7 +20,7 @@ skill and `herdr --skill` cover anything else, but where their defaults differ
 `mux backend`'s choice (`MUX_BACKEND`, else a Herdr pane, else a Rex terminal,
 else `~/.config/mux/config.toml`, else none). After that, a lane's start
 record names its backend and every command on it goes there, from either
-launcher. The Rex lane guard is retired: do not start it.
+launcher.
 
 ## Start
 
@@ -46,7 +46,8 @@ launcher. The Rex lane guard is retired: do not start it.
   user's) or reuse a user's session.
 - `start` refuses a taken name or a machine over its load (`--force`);
   `--allow <caps>` grants only what the brief grants (later: `lane allow`).
-  A lane cannot orchestrate. `lane-heavy status` shows slots and load: while lanes
+  Only a `--role coordinator` lane orchestrates (its own; Loomatic's
+  `docs/orchestration.md`). `lane-heavy status` shows slots and load: while lanes
   install or typecheck, keep to about cores/1.5 lanes. A Spotlight warning
   (`lane-heavy doctor`) goes to the user; never change system settings yourself.
 
@@ -165,11 +166,10 @@ the PR record: forge-pr-workflow.
 
 ## A coordinator out of quota
 
-A lane never becomes the coordinator (`lane` refuses coordinator commands
-inside one). Only on the user's request, a new root they open outside every
-lane adopts the lanes (`lane status --all`, one `lane watch`, `lane close
---take-over`): "Promoting a lane to coordinator" in Loomatic's
-`docs/orchestration.md`.
+A lane never becomes the coordinator. Only on the user's request, a new root
+they open outside every lane adopts the lanes (`lane status --all`, one
+`lane watch`, `lane close --take-over`): "Promoting a lane to coordinator" in
+Loomatic's `docs/orchestration.md`.
 
 ## Second opinion across harnesses
 
