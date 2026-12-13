@@ -192,7 +192,9 @@ in ~/.local/lib/mux.
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -216,6 +218,10 @@ def _load_package(name: str = "lane_auth") -> dict[str, object]:
     sys.modules[name] = package
     try:
         spec.loader.exec_module(package)
+        # Every module now, so an unreadable pyc of any of them fails here, where the caller can load from source.
+        for module in sorted(root.glob("*.py")):
+            if module.stem != "__init__":
+                importlib.import_module(f"{name}.{module.stem}")
     except BaseException:
         for key in list(sys.modules):
             if key == name or key.startswith(f"{name}."):
@@ -225,12 +231,21 @@ def _load_package(name: str = "lane_auth") -> dict[str, object]:
     return previous
 
 
-# The guard leaves no bytecode beside it (a single-file guard never did): its package is compiled in memory, as
-# the exec-time entry points (python -B) run it anyway.
+# The guard leaves no bytecode beside it (a single-file guard never did): it reads the checked-hash pyc the bootstrap
+# compiles (scripts/bootstrap_app/bytecode.py), else compiles its package in memory, as the exec-time entry points
+# (python -B) run it anyway.
 _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+_pycache_prefix = sys.pycache_prefix
 _previous_lane_auth: dict[str, object] = {}
 try:
-    _previous_lane_auth = _load_package()
+    try:
+        _previous_lane_auth = _load_package()
+    except (EOFError, ValueError, ImportError, TypeError):
+        # An unreadable pyc (a truncated body raises EOFError from marshal, bad data ValueError, a non-code object
+        # ImportError, an unhashable member of a marshalled set or dict TypeError): load once more from source, the decision a run without a cache makes. os.devnull is never a
+        # directory, so no pyc is read from that prefix (none is written: -B above); a second failure is raised.
+        sys.pycache_prefix = os.devnull
+        _previous_lane_auth = _load_package()
     from lane_auth.base import (  # noqa: E402
         BACKGROUND, BACKGROUND_GUIDANCE, CAPABILITIES, DEFAULT_BACKGROUND_GUIDANCE, GIT_TIMEOUT, MAX_DEPTH,
         PUSH_CAPABILITIES, NoRealGit, Refusal, TOO_COMPLEX, UNBALANCED, Uncheckable,
@@ -294,8 +309,8 @@ except BaseException:
         sys.modules.update(_previous_lane_auth)
     raise
 finally:
-    sys.dont_write_bytecode = _bytecode
-del _bytecode, _previous_lane_auth
+    sys.dont_write_bytecode, sys.pycache_prefix = _bytecode, _pycache_prefix
+del _bytecode, _pycache_prefix, _previous_lane_auth
 
 
 if __name__ == "__main__":

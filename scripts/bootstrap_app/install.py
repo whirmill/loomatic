@@ -563,5 +563,8 @@ class InstallMixin:
                     journal.commit()
         finally:
             self._configuration_journal = None
+        # Once the journal committed (a rolled-back run compiles nothing): bytecode for the installed Python trees on
+        # the recorded interpreter (bytecode.py); a failure only warns.
+        self.compile_python_trees()
         self.print_next_steps(selected_components)
         return installed

@@ -8,7 +8,12 @@ import tempfile
 from pathlib import Path
 
 from bootstrap_journal import BootstrapError
-from bootstrap_sync import apply_directory_sync_plan, atomic_write_bytes, plan_directory_sync
+from bootstrap_sync import (
+    apply_directory_sync_plan,
+    atomic_write_bytes,
+    is_transient_python_cache,
+    plan_directory_sync,
+)
 from pi_config import source_roots as pi_source_roots
 
 from .core import path_relative_to_home, unique_backup_destination
@@ -85,10 +90,14 @@ class FilesMixin:
         Only the topmost removed paths are copied (a removed directory carries its
         contents).  The live root is left untouched: the root swap removes them, so a
         failure before it loses nothing, and the journal restores the root on rollback.
+        A transient Python cache (__pycache__, .pyc) is not the user's: the bootstrap
+        compiles it after the swap (bootstrap_app/bytecode.py), so it is dropped unsaved.
         """
         removed = set(removals)
         for relative in sorted(removals, key=lambda item: (len(item.parts), item.as_posix())):
             if any(parent in removed for parent in relative.parents if parent != Path(".")):
+                continue
+            if is_transient_python_cache(relative.as_posix()):
                 continue
             self.copy_into_backup(target / relative, "Moving unmanaged path {path} to the backup {destination}")
 
