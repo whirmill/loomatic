@@ -28,7 +28,7 @@ from .backend import lane_backend, launcher_label, named
 # Both backends now: backend.named() imports one on its first use, which must not fall inside a wait loop.
 from . import backend_herdr, backend_rex  # noqa: F401
 from .events import EventsUnavailable, Waker
-from .following import COALESCE_S, Held, follow_events, reconcile
+from .following import COALESCE_S, MULTI_LANE_COALESCE_S, Held, follow_events, reconcile
 from .engine import (
     ONCE, SETTLED_STATES, Tracker, Verdict, reported_of, result_unsettled_of, save_reported,
 )
@@ -95,11 +95,21 @@ def lane_row(tracker: Tracker, verdict: Verdict, now: float) -> dict:
             "result": verdict.detail if verdict.kind == "result" and verdict.ends else None,
             "checkpoints": {"log": int(news.get("log") or 0), "lines": int(news.get("lines") or 0),
                             "texts": list(news.get("texts") or []),
-                            "kinds": list(news.get("kinds") or [])} if tracker.spec else None,
+                            "kinds": list(news.get("kinds") or []),
+                            **({"checkpoint_t": when} if (when := epoch(news.get("checkpoint_t"))) is not None
+                               else {})} if tracker.spec else None,
             "job": str(job) if job else None, "job_age_s": job.age_s if job else None,
             "verdict": {"kind": verdict.kind, "ends": verdict.ends, "detail": verdict.detail},
             "quiet_s": tracker.quiet_s(now), "idle_s": tracker.idle_s(now), "reported": sorted(tracker.reported),
             **({"jobs": lane_rows_safe(tracker.lane)} if verdict.ends else {})}
+
+
+def epoch(value: object) -> float | None:
+    """A checkpoint's lane-side time (checkpoints.checkpoint_news, or a lane machine's row) when it is a finite
+    Unix epoch, else None (an older lane engine sends none)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
 
 
 def lane_rows_safe(lane: str) -> list[dict]:
@@ -192,12 +202,13 @@ def valid_row(row: object) -> bool:
 class Watch:
     """`lane watch`: the lanes, where each runs, and what the coordinator is told about them.
 
-    `coalesce_s` is its batch window (`--coalesce-s`, LANE_WATCH_COALESCE_S, default COALESCE_S): a wake
-    waits at most COALESCE_S for the other lanes' news (following.reconcile); when everything it found is
-    summary checkpoints the watch holds them (`pending`) for the rest of the window, counted from that wake,
-    and goes on following every lane, reporting them together at its end (or the watch's deadline). Any other
-    event (a question or alert checkpoint, a result, a blocked, failed or gone lane, a job notice, settled or
-    quiet) ends the hold at once, with everything held."""
+    `coalesce_s` is its batch window (`--coalesce-s`, LANE_WATCH_COALESCE_S, else default_window: 30 s over
+    two or more lanes, COALESCE_S over one): a wake waits at most COALESCE_S for the other lanes' news
+    (following.reconcile); when everything it found is summary checkpoints the watch holds them (`pending`)
+    for the rest of the window, counted from that wake, and goes on following every lane, reporting them
+    together at its end (or the watch's deadline). Any other event (a question or alert checkpoint, a result,
+    a blocked, failed or gone lane, a job notice, settled or quiet) ends the hold at once, with everything
+    held. Each checkpoint event a hold delayed gets `held_s` in the ledger: how long the hold lasted."""
 
     def __init__(self, lanes: list[str], minutes: float, coalesce_s: float = COALESCE_S, rearm: str = "") -> None:
         self.lanes = list(dict.fromkeys(lanes))
@@ -208,6 +219,9 @@ class Watch:
         self.rearm = rearm  # the re-arm command's extra options (an explicit --coalesce-s)
         self.pending: list[tuple[str, str]] = []  # the events held (summary checkpoints), in order
         self.hold_until: float | None = None  # when the hold ends (None: nothing held)
+        self.hold_start: float | None = None  # when the hold began (the first wake's events taken)
+        self.staged: list[dict] = []  # the ledger fields of the events told since the last hold
+        self.delayed: list[dict] = []  # ...and of those a hold delayed (`held_s` once it ends)
         self.urgent = False  # an event that ends the hold at once was taken
         # A remote lane's checkpoint counts told in this watch (held), with the send and target they count for.
         self.baselines: dict[str, tuple[float, tuple, dict]] = {}
@@ -316,7 +330,7 @@ class Watch:
                                              (row.get("job"), row.get("job_age_s"), row.get("idle_s")),
                                              reported=reported,
                                              checkpoints=counts if verdict.kind in ("checkpoint", "result") else None,
-                                             kinds=news.get("kinds")))
+                                             kinds=news.get("kinds"), checkpoint_t=news.get("checkpoint_t")))
         finally:
             set_machine({})
         return events
@@ -338,12 +352,14 @@ class Watch:
             job = (str(verdict.job), verdict.job.age_s, tracker.idle_s(time.monotonic())) if verdict.job else None
             events.append(self.event(tracker.lane, "", str(tracker.path) if tracker.path else None, tracker.marker,
                                      verdict, tracker.state, list(news.get("texts") or []), job,
-                                     reported=set(tracker.reported), checkpoints=counts, kinds=news.get("kinds")))
+                                     reported=set(tracker.reported), checkpoints=counts, kinds=news.get("kinds"),
+                                     checkpoint_t=news.get("checkpoint_t")))
         return events
 
     def event(self, lane: str, label: str, file: str | None, marker: dict, verdict: Verdict, state: str | None,
               texts: list, job: tuple | None = None, reported: set[str] | None = None,
-              checkpoints: dict | None = None, kinds: object = None) -> tuple[str, str]:
+              checkpoints: dict | None = None, kinds: object = None,
+              checkpoint_t: object = None) -> tuple[str, str]:
         """What the coordinator reads about one lane's outcome, staged for the lane's event log (ledger). Any
         but a checkpoint of summaries only (`kinds`; none from an older lane engine) ends a hold at once."""
         kind, message = self.message(lane, label, file, marker, verdict, state, texts, job)
@@ -357,6 +373,9 @@ class Watch:
         self.where[lane] = label
         self.told.append((lane, kind, state, self.summary_line(lane, label, kind, verdict, state)))
         fields: dict = {"state": state, "machine": label or None, "reported": reported, "checkpoints": checkpoints}
+        if kind == "checkpoint":
+            given = [str(item) for item in kinds] if isinstance(kinds, list) else None
+            fields.update(kinds=given or None, checkpoint_t=epoch(checkpoint_t))
         if kind == "result":
             sha = None if label or not file else digest(Path(file))
             fields.update(line=verdict.detail, sha256=sha, file=file, texts=texts or None,
@@ -369,8 +388,10 @@ class Watch:
         elif kind == "idle-on-job":
             text, age, idle = job or (None, None, None)
             fields.update(job=text, age_s=age, idle_s=idle)
-        ledger.tell(lane, "job" if kind == "idle-on-job" else kind, float(marker.get("time") or 0), via="watch",
-                    pid=os.getpid(), **fields)
+        staged = ledger.tell(lane, "job" if kind == "idle-on-job" else kind, float(marker.get("time") or 0),
+                             via="watch", pid=os.getpid(), **fields)
+        if staged is not None and kind == "checkpoint":
+            self.staged.append(staged)
         return kind, message
 
     def message(self, lane: str, label: str, file: str | None, marker: dict, verdict: Verdict, state: str | None,
@@ -611,8 +632,11 @@ class Watch:
         now = time.monotonic()
         if self.hold_until is None:
             self.hold_until = now + self.batch_s
+            self.hold_start = now
         if self.urgent or now >= self.until():
             return self.ended(self.pending)
+        self.delayed += self.staged  # held: these wait for the hold's end
+        self.staged = []
         resumes, self.resumes = self.resumes, []
         for resume in resumes:
             resume.set()
@@ -640,6 +664,11 @@ class Watch:
         """Every event, then the closing block: the summary, the results still unacknowledged on
         the coordinator's other lanes (delivery records only) and the re-arm without the lanes that settled
         with their result or are gone."""
+        if self.delayed and self.hold_start is not None:  # what a hold delayed: how long it lasted
+            held_s = round(max(0.0, time.monotonic() - self.hold_start), 3)
+            for fields in self.delayed:
+                fields["held_s"] = held_s
+            self.delayed = []
         tail = f" ({'; '.join(self.notes)})" if self.notes else ""
         text = "\n".join(message for _, message in events) + tail
         told = {lane for lane, *_ in self.told}
@@ -680,24 +709,35 @@ class Watch:
                 f"{self.minutes:g} min{tail}. Inspect them ({ctx.TOOL} status), then re-arm or report."), 0
 
 
+def default_window(lanes: list[str]) -> float:
+    """A watch's batch window without --coalesce-s or LANE_WATCH_COALESCE_S: MULTI_LANE_COALESCE_S (30 s) over
+    two or more lanes, COALESCE_S (1 s) over one."""
+    return MULTI_LANE_COALESCE_S if len(set(lanes)) > 1 else COALESCE_S
+
+
+def watch_window(lanes: list[str]) -> float:
+    """This watch's batch window: ctx.WATCH_COALESCE_S when given, else default_window."""
+    return default_window(lanes) if ctx.WATCH_COALESCE_S is None else ctx.WATCH_COALESCE_S
+
+
 def watch(lanes: list[str], minutes: float) -> tuple[str, int]:
-    """`lane watch`: until the first event of any lane, summary checkpoints batched up to ctx.WATCH_COALESCE_S:
+    """`lane watch`: until the first event of any lane, summary checkpoints batched up to watch_window:
     (message, exit); each lane's own event message in ctx.WATCH_LINES (for its .log)."""
-    window = COALESCE_S if ctx.WATCH_COALESCE_S is None else ctx.WATCH_COALESCE_S
-    running = Watch(lanes, minutes, window, ctx.WATCH_REARM)
+    running = Watch(lanes, minutes, watch_window(lanes), ctx.WATCH_REARM)
     ctx.WATCH_LINES = running.lines
     return running.run()
 
 
-def coalesce_window(given: float | None, parser: argparse.ArgumentParser) -> tuple[float, str]:
-    """The watch's batch window: --coalesce-s, else LANE_WATCH_COALESCE_S, else COALESCE_S; a finite number of
-    seconds >= 0 (else exit 2). With the re-arm command's extra options: an explicit --coalesce-s is kept."""
+def coalesce_window(given: float | None, parser: argparse.ArgumentParser) -> tuple[float | None, str]:
+    """The watch's batch window: --coalesce-s, else LANE_WATCH_COALESCE_S, else None (default_window, by the
+    lanes); a finite number of seconds >= 0 (else exit 2). With the re-arm command's extra options: an
+    explicit --coalesce-s is kept."""
     if given is not None:
         source, value = "--coalesce-s", given
     else:
         raw = (lane_env("WATCH_COALESCE_S") or "").strip()
         if not raw:
-            return COALESCE_S, ""
+            return None, ""
         source = "LANE_WATCH_COALESCE_S"
         try:
             value = float(raw)
@@ -833,7 +873,8 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
             by = ledger.coordinator_pane()
             for lane in lanes:
                 ledger.append(lane, "armed", via="watch", pid=os.getpid(), timeout_min=args.timeout_min,
-                              lanes=lanes if len(lanes) > 1 else None, by=by)
+                              lanes=lanes if len(lanes) > 1 else None, coalesce_s=float(watch_window(lanes)),
+                              by=by)
     ledger.stage()  # what this watch tells is written once its coordinator has it
     ctx.WATCH_LINES = {}
     try:

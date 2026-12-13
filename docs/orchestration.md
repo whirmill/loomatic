@@ -136,11 +136,13 @@ machine's routing table) and the cross-vendor review, quota and failure rules ar
   decision over with `lane checkpoint "<text>"`, which wakes the armed wait (exit 4) while the lane keeps
   working. A checkpoint has a kind (`--kind`): `summary` (the default) is news a watch may batch,
   `question` (the lane needs an answer) and `alert` (something broke or is at risk) wake it at once.
-- A coordinator watching many lanes wakes less often with `lane watch --coalesce-s N` (or
-  `LANE_WATCH_COALESCE_S`; default 1 s, `--coalesce-s` wins): summary checkpoints are held up to N s
-  from the first and reported together in one wake (`Summary (N events):`), bounded by `--timeout-min`;
-  a question or alert, a result, a blocked, failed, gone, settled or quiet lane and a job notice end the hold at once,
-  with everything held. `lane wait` (Pi's `lane_wait` too) never batches.
+- A `lane watch` batches: summary checkpoints are held up to N s from the first and reported together in one
+  wake (`Summary (N events):`), bounded by `--timeout-min`. N defaults to 30 s on a watch of two or more lanes
+  and 1 s on one; `--coalesce-s N` or `LANE_WATCH_COALESCE_S` overrides it (`--coalesce-s` wins, 0 disables).
+  A question or alert, a result, a blocked, failed, gone, settled or quiet lane and a job notice end the hold
+  at once (within the 1 s wake), with everything held. The lane's ledger records the window (`coalesce_s` on
+  `armed`) and, on each `checkpoint`, its `kinds`, the earliest lane-side time (`checkpoint_t`) and `held_s`
+  when a hold delayed it. `lane wait` (Pi's `lane_wait` too) never batches.
 - A lane nobody waits on is a safety-net case, not a plan: on Herdr the laneguard plugin notifies a blocked lane
   with no armed wait, a result nobody was told about and a coordinator that stopped with such lanes
   ([lanes nobody waits on](orchestration-coordination.md#lanes-nobody-waits-on)); Rex has no such hook (its

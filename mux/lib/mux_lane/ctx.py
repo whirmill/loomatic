@@ -48,7 +48,8 @@ REPLACED_MARKERS: list[Path] = []
 # must run where the lane runs go through `lane remote` there over SSH.
 MACHINE: dict | None = None  # {"label": ..., "target": ssh target}
 REARM_EXTRA = ""  # the checkpoint options of this wait, repeated in every re-arm command it prints
-WATCH_COALESCE_S: float | None = None  # this watch's batch window (--coalesce-s, LANE_WATCH_COALESCE_S); None: 1 s
+# this watch's batch window (--coalesce-s, LANE_WATCH_COALESCE_S); None: 30 s over 2+ lanes, else 1 s
+WATCH_COALESCE_S: float | None = None
 WATCH_REARM = ""  # this watch's options repeated in its re-arm command (an explicit --coalesce-s)
 CHECKPOINTED = False  # this wait ended on a non-settling event (exit 4): a checkpoint or a job notice
 NOTICE = False  # ...the job notice (the Codex wake's title)
