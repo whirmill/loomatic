@@ -193,7 +193,6 @@ class ExplicitPlanWhitespaceTests(unittest.TestCase):
 
     def test_explicit_plan_refuses_empty_or_whitespace_kind_model_or_effort(self) -> None:
         routing = lane_module("routing")
-        errors = lane_module("errors")
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             with_table = base / "with-table/routing.toml"
@@ -217,14 +216,14 @@ class ExplicitPlanWhitespaceTests(unittest.TestCase):
                         fallback=False, no_fallback=False, resume=None,
                     )
                     with self.subTest(path=path_label, case=label, entry="explicit_plan"):
-                        with self.assertRaises(errors.LaneError) as ctx:
+                        with self.assertRaises(routing.LaneError) as ctx:
                             routing.explicit_plan(args, "coordinator", path, False, False, None)
                         msg = str(ctx.exception)
                         for flag in expected_flags:
                             self.assertIn(flag, msg, (path_label, label, msg))
                         assert_missing_coordinator_route_error(self, msg)
                     with self.subTest(path=path_label, case=label, entry="plan"):
-                        with self.assertRaises(errors.LaneError) as ctx:
+                        with self.assertRaises(routing.LaneError) as ctx:
                             routing.plan(args, path=path)
                         msg = str(ctx.exception)
                         for flag in expected_flags:
@@ -357,7 +356,24 @@ class RexCoordinatorExplicitRouteTests(LaneRexTestCase):
         wrap_executable(
             self.bin, "rex", "rex-real",
             "#!/bin/sh\n"
-            'if [ "$1" = "whoami" ] && [ "$2" = "--json" ]; then\n'
+            'skip=0\n'
+            'sub=""\n'
+            'has_json=0\n'
+            'for arg in "$@"; do\n'
+            '  if [ "$skip" = "1" ]; then\n'
+            '    skip=0\n'
+            '    continue\n'
+            '  fi\n'
+            '  case "$arg" in\n'
+            '    -S|--server|--timeout) skip=1; continue ;;\n'
+            '    --json) has_json=1; continue ;;\n'
+            '    -*) continue ;;\n'
+            '  esac\n'
+            '  if [ -z "$sub" ]; then\n'
+            '    sub="$arg"\n'
+            '  fi\n'
+            'done\n'
+            'if [ "$sub" = "whoami" ] && [ "$has_json" = "1" ]; then\n'
             '  printf "{}\\n"\n'
             "  exit 0\n"
             "fi\n"

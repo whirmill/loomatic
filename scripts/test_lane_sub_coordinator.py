@@ -2219,7 +2219,7 @@ class RemoteHerdrSubCoordinatorTests(_SubCoordAssertionsMixin, unittest.TestCase
         subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", "init"], check=True, env=git_env)
         return path
 
-    def test_remote_write_ops_includes_worktree_and_fresh_and_herdr_lane_cannot_invoke_them(self) -> None:
+    def test_remote_write_ops_includes_worktree_and_fresh_and_lanes_on_herdr_cannot_invoke_them(self) -> None:
         """Issue #130 AC3 (Herdr): `worktree` and `fresh` are in REMOTE_WRITE_OPS and refused inside any lane
         (plain, coordinator, shims-only, or former DOTFILES_LANE) with zero mutation, while a root caller works."""
         remote_ops = lane_module("remote_ops")
