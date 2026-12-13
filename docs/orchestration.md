@@ -709,8 +709,8 @@ lane grant list | show <id> | revoke <id>
   not know; the answer classes `credentials`, `login`, `billing`, `paid-usage`, `delete-unmerged`,
   `production-data`, `funds`, `settings-access` and `principle-change`. A repository narrows further with
   `[authority] never_delegate` (capabilities) and `owner_only_classes` (classes) in `.agents/forge.toml`, read
-  only from its owning remote's default branch as fetched (a worktree edit changes nothing; no such ref fetched,
-  invalid TOML or a directory that is no repository: nothing is delegated there). A grant on `*` is narrowed in
+  only from its owning remote's default branch as fetched (a worktree edit changes nothing; no such ref fetched or
+  invalid TOML: nothing is delegated there; under a grant, nor in a directory that is no repository). A grant on `*` is narrowed in
   each repository; one on a path holds only in that repository (its worktrees included), and `grant add` refuses
   it for a sub on another machine (`--repo '*'` there). The repository a delegation names (`--cwd`, `~`
   expanded, `--repo`) is read with a git from the system directories and none of the caller's `GIT_*` variables.

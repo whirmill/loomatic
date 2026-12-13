@@ -470,7 +470,10 @@ def check_delegation(sub, lane: str, caps: list[str], *, cwd: str | None, remote
                 or git_dir(where) != git_dir(Path(bound)):
             raise LaneError(f"{lane}: grant {grant.get('id')} holds only in the repository {bound}, and {cwd} "
                             f"{'is on another machine' if remote else 'is not that repository'}")
-    if not remote:  # on another machine its guard judges the repository when the lane runs a command there
+    # On another machine its guard judges the repository when the lane runs a command there. Here: under a grant,
+    # a directory that is no repository (or none named) delegates nothing (fail closed; the guards would hold
+    # nothing there either); without one, such a directory has no [authority] to read, as before.
+    if not remote and (grant is not None or (where is not None and git_dir(where) is not None)):
         if where is None:
             raise LaneError(f"{lane}: no --cwd, so its repository's [authority] cannot be read: nothing is delegated")
         never, _ = repo_authority(where)
