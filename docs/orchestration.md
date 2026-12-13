@@ -598,17 +598,20 @@ nests at most one coordinator level and never broadens authority
   any lane: its project, the authority it holds (its `--allow` and what it may
   answer for you) and how it reports (checkpoints, its result file).
 - **What it may do.** From its own pane it runs `start`, `brief`, `put`,
-  `send`, `wait`, `watch`, `allow`, `ack`, `close`, `quota mark` and
-  `prune --dry-run` like a coordinator, on its own lanes only. Each lane it
+  `send`, `wait`, `watch`, `allow`, `ack`, `close`, `role`, `quota mark` and
+  `prune --dry-run` like a coordinator, on its own lanes only, and `handover`
+  of its own lanes back up to its own coordinator only (a sub started from
+  another machine: never, its coordinator's pane is not on this machine). Each lane it
   starts holds `depth = 2`, `parent = <sub>` and its pane as `coordinator`, and
   never orchestrates, on whichever multiplexer or machine it runs (its
   `coordinator` is the sub's own pane, never one the caller's variables name).
   It never starts another coordinator lane (`MAX_DEPTH = 2`), never grants a
   capability it does not hold itself (`start --allow`, `lane allow`), never
   drives a lane it did not start, whatever the `lane_ownership` mode, and never
-  passes `--take-over` (refused, its own lanes included). `suspend`, `resume`, a
-  real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
-  write records or lane files stay a root's.
+  passes `--take-over` (refused, its own lanes included). `adopt`, `suspend`,
+  `resume`, a real `prune`, `quota clear`, `mux handoff` and the `lane remote`
+  ops that write records or lane files stay a root's; an adopted lane
+  (`guard: none`) is never handed under a sub.
 - **What grants it.** Its own record and the caller's process tree, never the
   environment: `refuse_in_lane()` lets it through only when `LOOMATIC_LANE` is a
   valid lane name, the record found by that name (its start record here, else
@@ -774,8 +777,11 @@ Exploratory work changes plans; each move is one explicit command, recorded in
 - **`lane role <lane> ROLE`** changes the recorded role only (routing metadata;
   the harness runs on). To `writer` on a branch with a test author, or to
   `test-author` (implementer: the branch's latest writer lane, else
-  `--implementer-vendor`), the vendor rule of `start` holds: the same or an
-  unknown vendor is refused unless `--same-vendor-approved`, then printed
+  `--implementer-vendor`, which never overrides a writer of a known vendor),
+  the vendor rule of `start` holds, the lane's own earlier writer or
+  test-author role on that branch included: the same or an unknown vendor
+  (the lane's, or the branch's test author's) is refused unless
+  `--same-vendor-approved`, then printed
   (`SAME VENDOR`) and recorded, and a later start on that branch is checked
   against the re-roled test author. It never grants or removes coordinator
   status: a coordinator lane's grant is bound at `lane start --role
@@ -788,18 +794,30 @@ Exploratory work changes plans; each move is one explicit command, recorded in
   coordinator's lane goes through `lane_ownership` (enforce refuses naming
   `--take-over`); an orphan is anyone's. The #115 rules hold at the
   destination: a coordinator lane never goes under another, a lane under one
-  stays within its capabilities, and a coordinator lane hands its own lanes back
-  up to its coordinator only. A wait the old coordinator armed stays its own:
+  stays within its capabilities, an adopted lane stays a root's, and a
+  coordinator lane hands its own lanes back up to its coordinator only (one
+  started from another machine: never). A pane is judged as the lane it is:
+  a local lane's or a mirror's record, or (Herdr) a lane's agent whose pane
+  moved; a remote lane's record names another machine's pane. A root's own
+  tree is judged strictly: an inherited `REX_BLOCK` in a Herdr pane is not the
+  caller's block. History `by` is the verified caller (a coordinator lane's own
+  pane). A wait the old coordinator armed stays its own:
   the new one re-arms (`lane watch`).
 - **`lane adopt <pane> --name NAME [--role ROLE]`** records a harness session
   already running in a pane or block as the caller's lane, without restarting
-  it (its Herdr agent or Rex block takes the lane's name). The exec-time guard
-  cannot be retrofitted into a running process, so the record says `guard:
-  none`, which `status` and `history` show: no capability holds in that pane,
-  and, without LOOMATIC_LANE, its own `lane` calls are refused only where its
-  pane carries the lane's label (`caller_lane`). A
-  root's only; never `--role coordinator`; a pane that is a lane's, a mirror's
-  or a coordinator's is refused. Peer roots the owner opened stay roots.
+  it (its Herdr pane label and agent, or its Rex block label, take the lane's
+  name). The exec-time guard cannot be retrofitted into a running process, so
+  the record says `guard: none`, which `status` and `history` show: no
+  capability holds in that pane. Its record carries the multiplexer route a
+  started lane's does (null when none is found: it binds no pane), and,
+  without LOOMATIC_LANE, its own `lane` calls are refused because its record
+  names its pane (`caller_lane`, whatever its label). The harness comes from
+  the multiplexer (its aliases, such as `claude-code` or `antigravity-cli`),
+  else `--kind`. `--role writer|test-author` applies `role`'s vendor rule on
+  the branch its session's directory has checked out (recorded), with
+  `--implementer-vendor` and `--same-vendor-approved`. A root's only; never
+  `--role coordinator`; a pane that is a lane's, a mirror's or a
+  coordinator's is refused. Peer roots the owner opened stay roots.
 
 ### Break-glass multiplexer handoff (`mux handoff`)
 

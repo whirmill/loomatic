@@ -199,26 +199,27 @@ def routed_check(args: argparse.Namespace) -> dict:
     return answer
 
 
-def branch_test_author(branch: str, skip: str | None = None) -> tuple[str, str] | None:
+def branch_test_author(branch: str) -> tuple[str | None, str] | None:
     """(vendor, lane) of the latest test-author lane here on `branch` (--wt-branch): its start record, else its
-    start events and `lane role` events (a closed lane's, until pruned); None when there is none. `skip`: a lane
-    not counted (`lane role` re-checking that lane itself)."""
-    found: tuple[float, str, str] | None = None
+    start, `lane role` and `lane adopt` events (a closed lane's, until pruned); None when there is none. The
+    vendor is None when its record does not tell it (an unknown route): fail closed, never skipped."""
+    found: tuple[float, str | None, str] | None = None
 
     def consider(lane: str, row: dict, when: object) -> None:
         nonlocal found
+        if row.get("role") not in CANDIDATE_ROLES or row.get("branch") != branch:
+            return
         vendors = row.get("vendors")
-        if (lane != skip and row.get("role") in CANDIDATE_ROLES and row.get("branch") == branch
-                and isinstance(vendors, dict) and isinstance(vendors.get("author"), str)):
-            stamp = when if isinstance(when, (int, float)) else 0.0
-            if found is None or stamp >= found[0]:
-                found = (float(stamp), vendors["author"], lane)
+        author = vendors.get("author") if isinstance(vendors, dict) else None
+        stamp = when if isinstance(when, (int, float)) else 0.0
+        if found is None or stamp >= found[0]:
+            found = (float(stamp), author if isinstance(author, str) and author else None, lane)
     for lane, record in lane_records():
         consider(lane, record, record.get("started"))
     for path in sorted(state_dir().glob("*.events")):
         lane = path.name.removesuffix(".events")
         for row in ledger.events(lane):
-            if row.get("ev") in ("start", "role"):  # a lane re-roled to test-author records its pair
+            if row.get("ev") in ("start", "role", "adopt"):  # a lane re-roled or adopted as test author records its pair
                 consider(lane, row, row.get("started", row.get("t")))
     return (found[1], found[2]) if found else None
 
@@ -226,7 +227,8 @@ def branch_test_author(branch: str, skip: str | None = None) -> tuple[str, str] 
 def same_vendor_branch(args: argparse.Namespace) -> None:
     """An implementer lane on --wt-branch never shares the vendor of that branch's test author (its tests were
     written first, by another vendor), unless --same-vendor-approved records the owner's approval. Checked on the
-    route taken (a fallback included), before anything is created; a route of no known vendor is refused too."""
+    route taken (a fallback included), before anything is created; a route of no known vendor, or a test author
+    of no known vendor, is refused too."""
     branch = getattr(args, "wt_branch", None)
     if not branch or getattr(args, "role", None) in CANDIDATE_ROLES or getattr(args, "same_vendor_approved", False):
         return
@@ -236,6 +238,10 @@ def same_vendor_branch(args: argparse.Namespace) -> None:
     author, lane = recorded
     own = vendor(args.kind, args.model)
     route = " / ".join(value for value in (args.kind, args.model) if value)
+    if author is None:
+        raise LaneError(f"{args.name}: branch {branch} has test author {lane}, whose vendor cannot be told: an "
+                        "implementer is of another vendor than its test author; pass --same-vendor-approved once "
+                        "the owner approved it (record it in the PR)")
     if own is None:
         raise LaneError(f"{args.name}: branch {branch} has test author {lane} of vendor {author}, and the vendor of "
                         f"this lane's route {route} cannot be told: start it on a route of a known vendor, or pass "

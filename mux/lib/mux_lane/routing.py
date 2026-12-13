@@ -244,15 +244,15 @@ def load_table(path: Path) -> dict[str, Route | tuple[Route, ...]]:
 
 
 def implementer_route(lane: str) -> tuple[str, str | None]:
-    """The (kind, model) an implementer lane ran on: its start record here, else its last start event (a closed
-    lane's, until pruned). LaneError when neither names a kind."""
+    """The (kind, model) an implementer lane ran on: its start record here, else its last start or adopt event (a
+    closed lane's, until pruned). LaneError when neither names a kind."""
     if not LANE_NAME.fullmatch(lane):
         raise LaneError(f"--implementer {lane!r} is no lane name")
     from .ledger import events
     from .state import start_record
     record = start_record(lane) or {}
     if not record.get("kind"):
-        record = next((row for row in reversed(events(lane)) if row.get("ev") == "start"), {})
+        record = next((row for row in reversed(events(lane)) if row.get("ev") in ("start", "adopt")), {})
     kind, model = record.get("kind"), record.get("model")
     if not isinstance(kind, str) or not kind:
         raise LaneError(f"--implementer {lane}: no start record or start event of that lane here names its "

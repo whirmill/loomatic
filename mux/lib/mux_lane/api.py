@@ -142,7 +142,8 @@ PANE_ENV = {"rex": ("REX_BLOCK",), "herdr": ("HERDR_PANE_ID", "HERDR_ENV")}
 
 def caller_lane(here: LocalPanes | None = None) -> str | None:
     """The lane the caller runs in: LOOMATIC_LANE (exported in every lane's pane by `start`), else a lane record
-    here naming the caller's own pane, labeled like that lane. None for a coordinator. The shims' variable alone,
+    here naming the caller's own pane, labeled like that lane (an adopted lane's, whatever its label: it has no
+    lane variable, and its process may rename its pane). None for a coordinator. The shims' variable alone,
     or a lane started before the rename (only its former variables set), is a lane whose name is gone
     (UNNAMED_LANE).
 
@@ -167,8 +168,11 @@ def caller_lane(here: LocalPanes | None = None) -> str | None:
         own = here.own(backend)
         if own is None:
             continue
+        # An adopted lane carries no lane variable (nothing could set them in its running process): its record
+        # naming the caller's pane is enough, whatever its label (the pane's process may rename it).
         found = next((name for name, record in local
-                      if record.get("pane_id") == own.get("pane_id") and own.get("label") == name), None)
+                      if record.get("pane_id") == own.get("pane_id")
+                      and (own.get("label") == name or record.get("adopted") is True)), None)
         if found:
             return found
     return None
@@ -337,7 +341,8 @@ def screen_text(lane: str, lines: int | None) -> tuple[str | None, str | None]:
 
 
 def recorded_lane(pane: str) -> str | None:
-    """The lane whose record here names this pane: its start record (a local lane), else its mirror record (a
-    lane started from another machine runs here, its start record on the coordinator's machine)."""
+    """The lane whose record here names this pane: its start record (a local lane; a remote lane's names a pane of
+    another machine, whose ID may collide with one here), else its mirror record (a lane started from another
+    machine runs here, its start record on the coordinator's machine)."""
     return next((lane for suffix in (".lane", ".mirror") for lane, data in lane_records(suffix)
-                 if data.get("pane_id") == pane), None)
+                 if data.get("pane_id") == pane and (suffix == ".mirror" or not data.get("machine"))), None)

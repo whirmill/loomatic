@@ -13,7 +13,7 @@ from .api import close_pane_id, herdr_session, lane_agent, pinned_herdr, wait_st
 from .api import panes as pane_rows
 from .config import CALL_S, SETTLED_UNTIL
 from .errors import LaneError
-from .ownership import live_owner
+from .ownership import live_owner, own_pane
 from .remote import close_capabilities, machine, remote
 from .scope import children
 from .state import (
@@ -317,15 +317,16 @@ def close_refusal(name: str, snapshot: dict, caller: LocalPanes) -> str | None:
             "pass --take-over")
 
 
-def ancestor(snapshot: dict, coordinator: str, caller: LocalPanes) -> bool:
+def ancestor(snapshot: dict, coordinator: str, caller: LocalPanes, *, strict: bool = False) -> bool:
     """Whether the caller is the coordinator of the coordinator lane that started this lane (its `parent`, whose
-    pane is the lane's coordinator): a root may close its sub-coordinator's lanes."""
+    pane is the lane's coordinator): a root may close its sub-coordinator's lanes. `strict` (handover, judged as
+    the lane_ownership guard judges): an inherited REX_BLOCK is not the caller's pane (ownership.own_pane)."""
     parent = snapshot.get("parent")
     record = start_record(parent) if isinstance(parent, str) and parent else None
     if not record or record.get("machine") or record.get("pane_id") != coordinator:
         return False
     above = record.get("coordinator")
-    own = caller.own(pane_backend(above)) if isinstance(above, str) and above else None
+    own = own_pane(caller, pane_backend(above), strict=strict) if isinstance(above, str) and above else None
     return bool(own) and own.get("pane_id") == above
 
 

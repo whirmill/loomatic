@@ -249,6 +249,11 @@ def build_parser() -> argparse.ArgumentParser:
     adopter.add_argument("--role", metavar="ROLE", help="its recorded role (never coordinator)")
     adopter.add_argument("--kind", metavar="KIND",
                          help=f"its harness ({', '.join(sorted(ACCESS))}) when its multiplexer does not tell it")
+    adopter.add_argument("--implementer-vendor", choices=VENDORS,
+                         help="with --role test-author: the implementer's vendor, when no writer lane on its branch "
+                              "tells it")
+    adopter.add_argument("--same-vendor-approved", action="store_true",
+                         help="with --role writer|test-author: as role's (record it in the PR)")
     topic = commands.add_parser("help", help="what several commands share, by topic")
     topic.add_argument("topic", nargs="?", choices=[*TOPICS, "all"])
     # Internal: what a coordinator runs over SSH on a lane's machine (see remote()).

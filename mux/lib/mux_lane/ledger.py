@@ -61,7 +61,8 @@ TEXT_MAX = 1500  # checkpoint texts in one event (as checkpoint_text)
 DETAIL_MAX = 300  # a RESULT: line, a harness error line, a screen line, a failure
 TAIL_BYTES = 65_536  # the end of the log read for its last seq (an event is at most a few KiB)
 EVENTS = ("start", "send", "send-failed", "armed", "result", "checkpoint", "blocked", "gone", "failed", "settled",
-          "quiet", "job", "ended", "read", "ack", "close", "admission", "guard", "take-over")
+          "quiet", "job", "ended", "read", "ack", "close", "admission", "guard", "take-over",
+          "role", "handover", "adopt")
 _UNSET = object()
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 FLUSHER_CHILD = (
