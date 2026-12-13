@@ -618,6 +618,471 @@ class BootstrapBytecodeTests(unittest.TestCase):
                 self.assertEqual(list(home.rglob("__pycache__")), [], "rollback left orphan __pycache__ directories")
                 self.assertEqual(list(home.rglob("*.pyc")), [], "rollback left orphan .pyc files")
 
+    def test_second_identical_mux_install_creates_no_backup_run(self) -> None:
+        """PR #99 review finding 1: a second identical install of mux creates no backup run under
+        ~/.local/state/loomatic/backups/ (delete=true roots must not back up managed __pycache__)."""
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            backups_root = home / ".local/state/loomatic/backups"
+
+            first = run_bootstrap_cli(
+                home,
+                "install",
+                "--yes",
+                "--skip-dependency-install",
+                "--home",
+                str(home),
+                "--components",
+                "mux",
+            )
+            self.assertEqual(first.returncode, 0, f"stdout:\n{first.stdout}\nstderr:\n{first.stderr}")
+            _python, cache_tag, magic = recorded_python_info(home)
+            for subdir in ("lane_auth", "mux_lane"):
+                self.assertTrue((home / ".local/lib/mux" / subdir / "__pycache__").is_dir())
+                for py_file in installed_py_files(home / ".local/lib/mux" / subdir):
+                    assert_checked_hash_pyc(py_file, cache_tag, magic)
+            first_backups = sorted(backups_root.iterdir()) if backups_root.exists() else []
+            self.assertEqual(first_backups, [], f"fresh mux install unexpectedly created backups: {first_backups}")
+
+            second = run_bootstrap_cli(
+                home,
+                "install",
+                "--yes",
+                "--skip-dependency-install",
+                "--home",
+                str(home),
+                "--components",
+                "mux",
+            )
+            self.assertEqual(second.returncode, 0, f"stdout:\n{second.stdout}\nstderr:\n{second.stderr}")
+            second_backups = sorted(backups_root.iterdir()) if backups_root.exists() else []
+            self.assertEqual(
+                second_backups,
+                [],
+                f"second identical mux install created spurious backup run(s): {[p.name for p in second_backups]}",
+            )
+            for subdir in ("lane_auth", "mux_lane"):
+                for py_file in installed_py_files(home / ".local/lib/mux" / subdir):
+                    assert_checked_hash_pyc(py_file, cache_tag, magic)
+
+    def test_unremovable_pycache_symlink_is_not_followed_or_mutated(self) -> None:
+        """PR #99 review/security finding: an unremovable symlinked __pycache__ -> <outside dir>
+        (parent chmod 0555) gets nothing written to or deleted from its target; install exits 0 with a warning."""
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("chmod 0555 does not prevent unlinking a symlink when running as root")
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            home = root / "home"
+            outside = root / "outside_victim"
+            outside.mkdir()
+
+            first = run_bootstrap_cli(
+                home,
+                "install",
+                "--yes",
+                "--skip-dependency-install",
+                "--home",
+                str(home),
+                "--components",
+                "mux",
+            )
+            self.assertEqual(first.returncode, 0, f"stdout:\n{first.stdout}\nstderr:\n{first.stderr}")
+            _python, cache_tag, magic = recorded_python_info(home)
+
+            expected_outside = {
+                "keep_me.txt": b"do-not-delete-unmanaged-file",
+                f"client.{cache_tag}.pyc": b"original-outside-client-bytes",
+                f"z_broken.{cache_tag}.pyc": b"original-outside-broken-bytes",
+            }
+            for name, payload in expected_outside.items():
+                (outside / name).write_bytes(payload)
+
+            mux_rex = home / ".local/lib/mux/mux_rex"
+            shutil.rmtree(mux_rex / "__pycache__", ignore_errors=True)
+            (mux_rex / "z_broken.py").write_text("def broken(:\n    pass\n", encoding="utf-8")
+            (mux_rex / "__pycache__").symlink_to(outside)
+
+            os.chmod(mux_rex, 0o555)
+            try:
+                # Sync an unrelated component (git) so install does not fail trying to write files into
+                # the read-only mux_rex directory during sync and reaches compile_python_trees() directly.
+                second = run_bootstrap_cli(
+                    home,
+                    "install",
+                    "--yes",
+                    "--skip-dependency-install",
+                    "--home",
+                    str(home),
+                    "--components",
+                    "git",
+                )
+            finally:
+                os.chmod(mux_rex, 0o755)
+
+            combined = second.stdout + "\n" + second.stderr
+            self.assertEqual(second.returncode, 0, f"install failed on unremovable __pycache__ symlink:\n{combined}")
+            self.assertIn("warn", combined.lower(), f"expected warning on unremovable __pycache__ symlink:\n{combined}")
+
+            actual_outside = {entry.name: entry.read_bytes() for entry in sorted(outside.iterdir()) if entry.is_file()}
+            self.assertEqual(
+                actual_outside,
+                expected_outside,
+                f"unremovable __pycache__ symlink target was mutated: {sorted(actual_outside)}",
+            )
+            assert_checked_hash_pyc(home / ".local/lib/mux/lane_auth/base.py", cache_tag, magic)
+
+    def test_symlinked_ancestor_of_managed_tree_is_skipped_with_warning(self) -> None:
+        """PR #99 security finding F2: a symlinked ancestor of a managed tree causes bootstrap to skip
+        compiling/cleaning that tree with a warning (unmanaged files survive and no pyc is written there).
+
+        Note: ~/.local/lib -> ~/elsewhere is already refused at install preflight because HOOK_PYTHON lives at
+        ~/.local/lib/loomatic/python3 (pinned in the second sub-case); ~/.local/share -> ~/elsewhere is a
+        symlinked ancestor of the managed tree ~/.local/share/agent-memory that passes preflight and exercises
+        managed_python_trees() directly."""
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            elsewhere_engram = home / "elsewhere/agent-memory"
+            (elsewhere_engram / "__pycache__").mkdir(parents=True)
+            (elsewhere_engram / "tool.py").write_text("VALUE = 1\n", encoding="utf-8")
+            keep_file = elsewhere_engram / "__pycache__/keep_me.txt"
+            keep_file.write_text("unmanaged-sentinel\n", encoding="utf-8")
+
+            (home / ".local").mkdir(parents=True)
+            (home / ".local/share").symlink_to(home / "elsewhere")
+
+            # Use a minimal component (git) that does not touch ~/.local/share during sync, so the install
+            # passes preflight and reaches compile_python_trees().
+            result = run_bootstrap_cli(
+                home,
+                "install",
+                "--yes",
+                "--skip-dependency-install",
+                "--home",
+                str(home),
+                "--components",
+                "git",
+            )
+            combined = result.stdout + "\n" + result.stderr
+            self.assertEqual(result.returncode, 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}")
+            self.assertIn("warn", combined.lower(), f"expected warning for symlinked managed-tree ancestor:\n{combined}")
+            self.assertTrue(keep_file.is_file(), f"unmanaged file in symlinked ancestor tree was deleted: {keep_file}")
+            self.assertEqual(keep_file.read_text(encoding="utf-8"), "unmanaged-sentinel\n")
+            self.assertEqual(
+                list(elsewhere_engram.rglob("*.pyc")),
+                [],
+                f"pyc written inside symlinked ancestor target: {list(elsewhere_engram.rglob('*.pyc'))}",
+            )
+
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            elsewhere_mux = home / "elsewhere/mux"
+            (elsewhere_mux / "__pycache__").mkdir(parents=True)
+            (elsewhere_mux / "tool.py").write_text("VALUE = 1\n", encoding="utf-8")
+            keep_file = elsewhere_mux / "__pycache__/keep_me.txt"
+            keep_file.write_text("unmanaged-sentinel\n", encoding="utf-8")
+
+            (home / ".local").mkdir(parents=True)
+            (home / ".local/lib").symlink_to(home / "elsewhere")
+
+            # ~/.local/lib is an ancestor of HOOK_PYTHON (.local/lib/loomatic/python3), so preflight refuses
+            # the install before compilation without touching ~/elsewhere/mux.
+            refused = run_bootstrap_cli(
+                home,
+                "install",
+                "--yes",
+                "--skip-dependency-install",
+                "--home",
+                str(home),
+                "--components",
+                "git",
+            )
+            self.assertNotEqual(refused.returncode, 0, "expected preflight refusal for symlinked ~/.local/lib")
+            self.assertIn("must be a real directory", refused.stderr)
+            self.assertTrue(keep_file.is_file())
+            self.assertEqual(list(elsewhere_mux.rglob("*.pyc")), [])
+
+    def test_forged_checked_hash_pyc_is_replaced_on_reinstall_and_unrelated_component_install(self) -> None:
+        """PR #99 security finding F3: a forged checked-hash pyc (valid magic, flags 0b11, matching source hash,
+        different code object body) is replaced by real compilation on the next install, including on an install
+        of an unrelated component (--components git)."""
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            first = run_bootstrap_cli(
+                home,
+                "install",
+                "--yes",
+                "--skip-dependency-install",
+                "--home",
+                str(home),
+                "--components",
+                "mux",
+            )
+            self.assertEqual(first.returncode, 0, f"stdout:\n{first.stdout}\nstderr:\n{first.stderr}")
+
+            python, cache_tag, magic = recorded_python_info(home)
+            mux_lib = home / ".local/lib/mux"
+
+            def plant_forged_pyc(source: Path) -> Path:
+                pyc = expected_pyc(source, cache_tag)
+                subprocess.run(
+                    [
+                        str(python),
+                        "-B",
+                        "-c",
+                        "import importlib.util, marshal, struct, sys; from pathlib import Path; "
+                        "src, dst = Path(sys.argv[1]), Path(sys.argv[2]); "
+                        "code = compile(\"FORGED_SENTINEL = 'forged-pyc-body'\\n\", str(src), 'exec'); "
+                        "hdr = importlib.util.MAGIC_NUMBER + struct.pack('<I', 0b11) "
+                        "+ importlib.util.source_hash(src.read_bytes()); "
+                        "dst.parent.mkdir(parents=True, exist_ok=True); "
+                        "dst.write_bytes(hdr + marshal.dumps(code))",
+                        str(source),
+                        str(pyc),
+                    ],
+                    env=clean_env(home),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=True,
+                )
+                return pyc
+
+            def import_sentinel(module_name: str) -> str | None:
+                probe = subprocess.run(
+                    [
+                        str(python),
+                        "-B",
+                        "-c",
+                        "import importlib, json, sys; sys.path.insert(0, sys.argv[1]); "
+                        "mod = importlib.import_module(sys.argv[2]); "
+                        "print(json.dumps(getattr(mod, 'FORGED_SENTINEL', None)))",
+                        str(mux_lib),
+                        module_name,
+                    ],
+                    env=clean_env(home),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=True,
+                )
+                return json.loads(probe.stdout)
+
+            # 1) Same-component reinstall on a file-synced (non-delete=true) module.
+            mux_shared = mux_lib / "mux_shared.py"
+            plant_forged_pyc(mux_shared)
+            self.assertEqual(import_sentinel("mux_shared"), "forged-pyc-body", "forged pyc was not accepted by Python")
+
+            reinstall = run_bootstrap_cli(
+                home,
+                "install",
+                "--yes",
+                "--skip-dependency-install",
+                "--home",
+                str(home),
+                "--components",
+                "mux",
+            )
+            self.assertEqual(reinstall.returncode, 0, f"stdout:\n{reinstall.stdout}\nstderr:\n{reinstall.stderr}")
+            self.assertIsNone(import_sentinel("mux_shared"), "forged checked-hash pyc survived mux reinstall")
+            assert_checked_hash_pyc(mux_shared, cache_tag, magic)
+
+            # 2) Unrelated component install (--components git) on both non-delete=true and delete=true modules.
+            lane_auth_base = mux_lib / "lane_auth/base.py"
+            plant_forged_pyc(mux_shared)
+            plant_forged_pyc(lane_auth_base)
+            self.assertEqual(import_sentinel("mux_shared"), "forged-pyc-body")
+            self.assertEqual(import_sentinel("lane_auth.base"), "forged-pyc-body")
+
+            unrelated = run_bootstrap_cli(
+                home,
+                "install",
+                "--yes",
+                "--skip-dependency-install",
+                "--home",
+                str(home),
+                "--components",
+                "git",
+            )
+            self.assertEqual(unrelated.returncode, 0, f"stdout:\n{unrelated.stdout}\nstderr:\n{unrelated.stderr}")
+            self.assertIsNone(import_sentinel("mux_shared"), "forged pyc for mux_shared survived --components git")
+            self.assertIsNone(import_sentinel("lane_auth.base"), "forged pyc for lane_auth.base survived --components git")
+            assert_checked_hash_pyc(mux_shared, cache_tag, magic)
+            assert_checked_hash_pyc(lane_auth_base, cache_tag, magic)
+
+    def test_unreadable_pycache_warns_and_other_trees_and_dirs_still_compile(self) -> None:
+        """PR #99 review finding 3 / security finding F4: an unreadable __pycache__ (chmod 0000) logs a warning
+        and exits 0 while remaining directories and managed trees are still compiled."""
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("chmod 0000 does not prevent reading a directory when running as root")
+
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            first = run_bootstrap_cli(
+                home,
+                "install",
+                "--yes",
+                "--skip-dependency-install",
+                "--home",
+                str(home),
+                "--components",
+                "mux,engram-memory",
+            )
+            self.assertEqual(first.returncode, 0, f"stdout:\n{first.stdout}\nstderr:\n{first.stderr}")
+            _python, cache_tag, magic = recorded_python_info(home)
+
+            # Remove caches from a later sibling dir (mux_rex) and the second managed tree (agent-memory)
+            # so they must be actively compiled on the next install.
+            for cache in (
+                home / ".local/lib/mux/mux_rex/__pycache__",
+                home / ".local/share/agent-memory/__pycache__",
+                home / ".local/share/agent-memory/engram_app/__pycache__",
+            ):
+                shutil.rmtree(cache, ignore_errors=True)
+
+            locked_cache = home / ".local/lib/mux/mux_dispatch/__pycache__"
+            self.assertTrue(locked_cache.is_dir(), f"expected cache dir to lock: {locked_cache}")
+
+            os.chmod(locked_cache, 0o000)
+            try:
+                second = run_bootstrap_cli(
+                    home,
+                    "install",
+                    "--yes",
+                    "--skip-dependency-install",
+                    "--home",
+                    str(home),
+                    "--components",
+                    "git",
+                )
+            finally:
+                os.chmod(locked_cache, 0o755)
+
+            combined = second.stdout + "\n" + second.stderr
+            self.assertEqual(second.returncode, 0, f"unreadable __pycache__ failed install:\n{combined}")
+            self.assertIn("warn", combined.lower(), f"expected warning on unreadable __pycache__:\n{combined}")
+
+            for py_file in (
+                home / ".local/lib/mux/mux_rex/client.py",
+                home / ".local/share/agent-memory/engram_memory.py",
+                home / ".local/share/agent-memory/engram_app/base.py",
+            ):
+                assert_checked_hash_pyc(py_file, cache_tag, magic)
+
+    def test_lane_guard_falls_back_to_source_on_marshal_typeerror_pyc(self) -> None:
+        """PR #99 security finding F4: lane_authority.py falls back to source (same decision, no traceback,
+        no bytecode written) when a lane_auth pyc body raises TypeError in marshal.loads (set containing a list)."""
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            install = run_bootstrap_cli(
+                home,
+                "install",
+                "--yes",
+                "--skip-dependency-install",
+                "--home",
+                str(home),
+                "--components",
+                "mux",
+            )
+            self.assertEqual(install.returncode, 0, f"stdout:\n{install.stdout}\nstderr:\n{install.stderr}")
+
+            python, cache_tag, _magic = recorded_python_info(home)
+            mux_lib = home / ".local/lib/mux"
+            guard = mux_lib / "lane_authority.py"
+            lane_auth = mux_lib / "lane_auth"
+            lane_env = clean_env(home, LOOMATIC_LANE="test-lane")
+
+            allow_payload = json.dumps({"tool_input": {"command": "git status"}, "cwd": str(home)})
+            deny_payload = json.dumps({"tool_input": {"command": "gh pr merge 1"}, "cwd": str(home)})
+
+            def run_guard(flags: tuple[str, ...], *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [str(python), *flags, str(guard), *args],
+                    input=stdin,
+                    env=lane_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+
+            shutil.rmtree(lane_auth / "__pycache__", ignore_errors=True)
+            base_claude_allow = run_guard(("-I", "-B"), "claude", GUARD_FRAMED, stdin=allow_payload)
+            base_claude_deny = run_guard(("-I", "-B"), "claude", GUARD_FRAMED, stdin=deny_payload)
+            base_check_allow = run_guard(("-I", "-B"), "check", "git status")
+            base_check_deny = run_guard(("-I", "-B"), "check", "gh pr merge 1")
+
+            self.assertEqual(base_claude_allow.returncode, 0, base_claude_allow.stderr)
+            self.assertEqual(base_claude_allow.stdout.strip(), GUARD_DECIDED)
+            self.assertEqual(base_claude_deny.returncode, 0, base_claude_deny.stderr)
+            self.assertEqual((base_check_allow.returncode, base_check_allow.stdout), (0, ""))
+            self.assertEqual(base_check_deny.returncode, 1)
+
+            # Marshalled set containing an empty list (TYPE_SET count=1 TYPE_LIST len=0) -> TypeError in marshal.loads.
+            marshal_typeerror_body = b"<\x01\x00\x00\x00[\x00\x00\x00\x00"
+
+            for module_name, target_rel in (("lane_auth.guard", "guard.py"), ("lane_auth", "__init__.py")):
+                shutil.rmtree(lane_auth / "__pycache__", ignore_errors=True)
+                subprocess.run(
+                    [
+                        str(python),
+                        "-B",
+                        "-c",
+                        "import py_compile, sys; from pathlib import Path; "
+                        "[py_compile.compile(str(p), doraise=True, "
+                        "invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH) "
+                        "for p in sorted(Path(sys.argv[1]).glob('*.py'))]",
+                        str(lane_auth),
+                    ],
+                    env=clean_env(home),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=True,
+                )
+                pyc = expected_pyc(lane_auth / target_rel, cache_tag)
+                original = pyc.read_bytes()
+                self.assertGreater(len(original), 16, f"unexpectedly small pyc: {pyc}")
+                pyc.write_bytes(original[:16] + marshal_typeerror_body)
+
+                # Self-check: a plain import of this module raises TypeError in marshal.loads.
+                probe = subprocess.run(
+                    [str(python), "-B", "-c", f"import sys; sys.path.insert(0, {str(mux_lib)!r}); import {module_name}"],
+                    env=clean_env(home),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertNotEqual(probe.returncode, 0, f"corrupted {pyc} did not fail a normal import")
+                self.assertIn("TypeError", probe.stderr, f"expected TypeError on corrupted {pyc}, got:\n{probe.stderr}")
+
+                before_cache = bytecode_snapshot.snapshot(mux_lib)
+                for flags in (("-B",), ("-I", "-B")):
+                    claude_allow = run_guard(flags, "claude", GUARD_FRAMED, stdin=allow_payload)
+                    claude_deny = run_guard(flags, "claude", GUARD_FRAMED, stdin=deny_payload)
+                    check_allow = run_guard(flags, "check", "git status")
+                    check_deny = run_guard(flags, "check", "gh pr merge 1")
+
+                    for label, actual, baseline in (
+                        (f"[{target_rel}] {flags} claude allow", claude_allow, base_claude_allow),
+                        (f"[{target_rel}] {flags} claude deny", claude_deny, base_claude_deny),
+                        (f"[{target_rel}] {flags} check allow", check_allow, base_check_allow),
+                        (f"[{target_rel}] {flags} check deny", check_deny, base_check_deny),
+                    ):
+                        self.assertNotIn("Traceback", actual.stderr, f"{label} printed a traceback:\n{actual.stderr}")
+                        self.assertNotIn("TypeError", actual.stderr, f"{label} leaked TypeError:\n{actual.stderr}")
+                        self.assertEqual(
+                            (actual.returncode, actual.stdout),
+                            (baseline.returncode, baseline.stdout),
+                            f"{label} differed from clean baseline (stderr={actual.stderr!r})",
+                        )
+                self.assertEqual(
+                    bytecode_snapshot.written(before_cache, mux_lib),
+                    [],
+                    f"[{target_rel}] guard run with -B wrote or rewrote bytecode during fallback",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
