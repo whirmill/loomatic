@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -15,6 +17,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+
+sys.dont_write_bytecode = True
 
 from gate_python import system_path
 from test_pi_engram_memory import FIXTURE_CORE
@@ -64,19 +68,35 @@ MEASUREMENT_KEYS = {
 }
 
 
+OID_RE = re.compile(r"^[0-9a-f]{40,64}$")
+
+
+def find_real_git() -> str:
+    """Locate a real git binary, never a lane shim."""
+    candidate = shutil.which("git", path=system_path())
+    if candidate:
+        return os.path.realpath(candidate)
+    unshimmed = os.pathsep.join(
+        entry
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+        if entry and not (Path(entry) / "lane-shim.sh").exists()
+    )
+    candidate = shutil.which("git", path=unshimmed)
+    assert candidate is not None, "git is required"
+    return os.path.realpath(candidate)
+
+
 def path_with_git(base: Path) -> str:
     """Hermetic PATH built with gate_python.system_path(), ensuring git is reachable."""
     base_path = system_path()
     if shutil.which("git", path=base_path):
         return base_path
-    real_git = shutil.which("git")
-    if real_git is None:
-        return base_path
+    real_git = find_real_git()
     git_dir = base / "git-bin"
     git_dir.mkdir(exist_ok=True)
     link = git_dir / "git"
     if not link.exists():
-        link.symlink_to(os.path.realpath(real_git))
+        link.symlink_to(real_git)
     return system_path(git_dir)
 
 
@@ -87,52 +107,49 @@ def write_fixture_core(directory: Path) -> Path:
     return core
 
 
-class MeasureHotPathsTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.temp = tempfile.TemporaryDirectory(prefix="test-measure-hot-paths-")
-        self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name).resolve()
-        self.caller_home = self.base / "caller-home"
-        self.caller_home.mkdir()
-        self.xdg_config = self.base / "xdg-config"
-        self.xdg_data = self.base / "xdg-data"
-        self.xdg_state = self.base / "xdg-state"
-        self.xdg_cache = self.base / "xdg-cache"
-        self.engram_home = self.base / "caller-engram"
-        self.scratch_tmp = self.base / "tmp"
-        self.scratch_tmp.mkdir()
-        self.path = path_with_git(self.base)
+def build_isolated_env(
+    base: Path,
+    *,
+    path: str,
+    allow_bytecode: bool = False,
+    extra_env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    caller_home = base / "caller-home"
+    caller_home.mkdir(exist_ok=True)
+    scratch_tmp = base / "tmp"
+    scratch_tmp.mkdir(exist_ok=True)
+    env = {
+        "PATH": path,
+        "HOME": str(caller_home),
+        "XDG_CONFIG_HOME": str(base / "xdg-config"),
+        "XDG_DATA_HOME": str(base / "xdg-data"),
+        "XDG_STATE_HOME": str(base / "xdg-state"),
+        "XDG_CACHE_HOME": str(base / "xdg-cache"),
+        "PI_ENGRAM_HOME": str(base / "caller-engram"),
+        "TMPDIR": str(scratch_tmp),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+    }
+    if not allow_bytecode:
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if extra_env:
+        env.update(extra_env)
+    return env
 
-    def make_env(self, *, allow_bytecode: bool = False) -> dict[str, str]:
-        env = {
-            "PATH": self.path,
-            "HOME": str(self.caller_home),
-            "XDG_CONFIG_HOME": str(self.xdg_config),
-            "XDG_DATA_HOME": str(self.xdg_data),
-            "XDG_STATE_HOME": str(self.xdg_state),
-            "XDG_CACHE_HOME": str(self.xdg_cache),
-            "PI_ENGRAM_HOME": str(self.engram_home),
-            "TMPDIR": str(self.scratch_tmp),
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": os.devnull,
-        }
-        if not allow_bytecode:
-            env["PYTHONDONTWRITEBYTECODE"] = "1"
-        return env
 
-    def run_script(
-        self, *args: str, allow_bytecode: bool = False
-    ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(SCRIPT), *args],
-            cwd=ROOT,
-            env=self.make_env(allow_bytecode=allow_bytecode),
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
+def run_measure_script(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
 
+
+class _ReportAssertions(unittest.TestCase):
     def parse_report(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
         self.assertEqual(proc.returncode, 0, (proc.returncode, proc.stdout, proc.stderr))
         try:
@@ -174,6 +191,47 @@ class MeasureHotPathsTests(unittest.TestCase):
         self.assertIsInstance(row["git_calls"], list, row)
         self.assertEqual(len(row["git_calls"]), row["git_processes"], row)
         self.assertIsInstance(row["details"], dict, row)
+
+
+class MeasureHotPathsTests(_ReportAssertions):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="test-measure-hot-paths-")
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve()
+        self.caller_home = self.base / "caller-home"
+        self.caller_home.mkdir()
+        self.xdg_config = self.base / "xdg-config"
+        self.xdg_data = self.base / "xdg-data"
+        self.xdg_state = self.base / "xdg-state"
+        self.xdg_cache = self.base / "xdg-cache"
+        self.engram_home = self.base / "caller-engram"
+        self.scratch_tmp = self.base / "tmp"
+        self.scratch_tmp.mkdir()
+        self.path = path_with_git(self.base)
+
+    def make_env(
+        self,
+        *,
+        allow_bytecode: bool = False,
+        extra_env: dict[str, str] | None = None,
+    ) -> dict[str, str]:
+        return build_isolated_env(
+            self.base,
+            path=self.path,
+            allow_bytecode=allow_bytecode,
+            extra_env=extra_env,
+        )
+
+    def run_script(
+        self,
+        *args: str,
+        allow_bytecode: bool = False,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        return run_measure_script(
+            self.make_env(allow_bytecode=allow_bytecode, extra_env=extra_env),
+            *args,
+        )
 
     def test_help_exits_zero_and_lists_all_measurements(self) -> None:
         proc = self.run_script("--help")
@@ -324,6 +382,178 @@ class MeasureHotPathsTests(unittest.TestCase):
         after_pycache = {path.name for path in pycache.iterdir()} if pycache.exists() else set()
         added_pycache = sorted(name for name in (after_pycache - before_pycache) if not name.startswith("conftest."))
         self.assertEqual(added_pycache, [], f"unexpected scripts/__pycache__ entries: {added_pycache}")
+
+    def test_git_shim_fast_ignores_caller_editor_pager_and_askpass(self) -> None:
+        caller_env = {
+            "PAGER": "less -FRX",
+            "EDITOR": "code --wait",
+            "VISUAL": "hx",
+            "SSH_ASKPASS": "/tmp/x askpass",
+        }
+        report = self.parse_report(
+            self.run_script(
+                "--json",
+                "--repeat",
+                "1",
+                "--warmup",
+                "0",
+                "--only",
+                "git-shim-fast",
+                extra_env=caller_env,
+            )
+        )
+        rows = report["measurements"]
+        self.assertEqual([row["name"] for row in rows], ["git-shim-fast"])
+        row = rows[0]
+        self.assert_ok_row(row, expected_runs=1)
+        self.assertEqual(row["git_processes"], 1, row)
+
+    def test_pre_push_hook_checks_pending_update_after_pushes(self) -> None:
+        real_git = find_real_git()
+        spy_dir = self.base / "spy-git"
+        spy_dir.mkdir()
+        spy_log = self.base / "merge-base.log"
+        spy_git = spy_dir / "git"
+        spy_git.write_text(
+            "#!/bin/sh\n"
+            "_prev=\n"
+            "_cap=0\n"
+            'for _arg in "$@"; do\n'
+            '  if [ "$_cap" = 1 ]; then\n'
+            f'    printf \'%s \' "$_arg" >> {shlex.quote(str(spy_log))}\n'
+            '  elif [ "$_prev" = merge-base ] && [ "$_arg" = --is-ancestor ]; then\n'
+            "    _cap=1\n"
+            "  fi\n"
+            "  _prev=$_arg\n"
+            "done\n"
+            f'[ "$_cap" = 1 ] && printf \'\\n\' >> {shlex.quote(str(spy_log))}\n'
+            f'exec {shlex.quote(real_git)} "$@"\n',
+            encoding="utf-8",
+        )
+        spy_git.chmod(0o755)
+
+        report = self.parse_report(
+            self.run_script(
+                "--json",
+                "--repeat",
+                "1",
+                "--warmup",
+                "0",
+                "--only",
+                "push-direct",
+                "--only",
+                "push-lane",
+                "--only",
+                "pre-push-hook",
+                extra_env={"PATH": system_path(spy_dir)},
+            )
+        )
+        by_name = {row["name"]: row for row in report["measurements"]}
+        self.assertEqual(list(by_name), ["push-direct", "push-lane", "pre-push-hook"])
+        for name in ("push-direct", "push-lane", "pre-push-hook"):
+            self.assert_ok_row(by_name[name], expected_runs=1)
+        self.assertIn("merge-base --is-ancestor", by_name["pre-push-hook"]["git_calls"], by_name["pre-push-hook"])
+
+        self.assertTrue(spy_log.exists(), "expected spy git to record merge-base --is-ancestor calls")
+        lines = [line.strip() for line in spy_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertGreaterEqual(len(lines), 2, lines)
+        for line in lines:
+            tokens = [tok for tok in line.split() if tok != "--"]
+            self.assertEqual(len(tokens), 2, f"unexpected merge-base --is-ancestor args: {line!r}")
+            old, local = tokens
+            self.assertRegex(old, OID_RE, line)
+            self.assertRegex(local, OID_RE, line)
+            self.assertNotEqual(old, "0" * len(old), line)
+            self.assertNotEqual(local, "0" * len(local), line)
+            self.assertNotEqual(
+                old,
+                local,
+                f"pre-push-hook received a no-op update (local == remote == {old}) after push-direct/push-lane",
+            )
+
+
+class FullRunMeasureHotPathsTests(_ReportAssertions):
+    """One shared full run (all 14 measurements, no --only) covering full-run status and count invariants."""
+
+    temp: tempfile.TemporaryDirectory[str]
+    report: dict[str, Any]
+    by_name: dict[str, dict[str, Any]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.temp = tempfile.TemporaryDirectory(prefix="test-measure-hot-paths-full-")
+        cls.addClassCleanup(cls.temp.cleanup)
+        base = Path(cls.temp.name).resolve()
+        core = write_fixture_core(base)
+        env = build_isolated_env(base, path=path_with_git(base))
+        proc = run_measure_script(
+            env,
+            "--json",
+            "--repeat",
+            "1",
+            "--warmup",
+            "0",
+            "--engram-notes",
+            "5",
+            "--core",
+            str(core),
+        )
+        if proc.returncode != 0:
+            raise AssertionError(f"Full run failed: rc={proc.returncode}\nstdout={proc.stdout}\nstderr={proc.stderr}")
+        cls.report = json.loads(proc.stdout)
+        cls.by_name = {row["name"]: row for row in cls.report["measurements"]}
+
+    def test_full_run_all_measurements_ok_and_git_counts(self) -> None:
+        self.assertEqual(self.report["repeat"], 1)
+        self.assertEqual(self.report["warmup"], 0)
+        self.assert_interpreter_shape(self.report["interpreter"])
+
+        rows = self.report["measurements"]
+        self.assertIsInstance(rows, list)
+        self.assertEqual([row["name"] for row in rows], list(EXPECTED_MEASUREMENTS))
+        for row in rows:
+            self.assert_ok_row(row, expected_runs=1)
+
+        self.assertEqual(self.by_name["git-direct"]["git_processes"], 1, self.by_name["git-direct"])
+        self.assertEqual(self.by_name["git-shim-fast"]["git_processes"], 1, self.by_name["git-shim-fast"])
+        self.assertGreaterEqual(self.by_name["git-shim-guarded"]["git_processes"], 2, self.by_name["git-shim-guarded"])
+        self.assertGreaterEqual(self.by_name["git-shim-refused"]["git_processes"], 1, self.by_name["git-shim-refused"])
+        self.assertEqual(self.by_name["push-direct"]["git_processes"], 1, self.by_name["push-direct"])
+        self.assertGreaterEqual(self.by_name["push-lane"]["git_processes"], 1, self.by_name["push-lane"])
+        self.assertGreaterEqual(self.by_name["pre-push-hook"]["git_processes"], 1, self.by_name["pre-push-hook"])
+        self.assertEqual(self.by_name["engram-interpreter"]["git_processes"], 0, self.by_name["engram-interpreter"])
+
+        engram_imports = self.by_name["engram-imports"]
+        self.assertEqual(engram_imports["git_processes"], 0, engram_imports)
+        self.assertIn("imports_only_median_ms", engram_imports["details"], engram_imports)
+        imports_only = engram_imports["details"]["imports_only_median_ms"]
+        self.assertIsInstance(imports_only, (int, float), engram_imports)
+        self.assertNotIsInstance(imports_only, bool, engram_imports)
+
+        self.assertGreaterEqual(self.by_name["engram-git"]["git_processes"], 1, self.by_name["engram-git"])
+        self.assertEqual(self.by_name["engram-core"]["git_processes"], 0, self.by_name["engram-core"])
+        self.assertGreaterEqual(self.by_name["engram-cli"]["git_processes"], 1, self.by_name["engram-cli"])
+        self.assertGreaterEqual(self.by_name["engram-hook"]["git_processes"], 1, self.by_name["engram-hook"])
+        self.assertEqual(self.by_name["lane-status"]["git_processes"], 0, self.by_name["lane-status"])
+
+    def test_push_lane_counts_pre_push_hook_git_processes(self) -> None:
+        push_lane = self.by_name["push-lane"]
+        pre_push = self.by_name["pre-push-hook"]
+        self.assertGreaterEqual(
+            push_lane["git_processes"],
+            pre_push["git_processes"] + 2,
+            (push_lane, pre_push),
+        )
+
+    def test_engram_git_matches_engram_cli_git_count(self) -> None:
+        engram_git = self.by_name["engram-git"]
+        engram_cli = self.by_name["engram-cli"]
+        self.assertEqual(
+            engram_git["git_processes"],
+            engram_cli["git_processes"],
+            (engram_git, engram_cli),
+        )
 
 
 if __name__ == "__main__":
