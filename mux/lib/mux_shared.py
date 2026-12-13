@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import enum
+import importlib.machinery
 import json
 import os
 import re
@@ -323,16 +324,38 @@ def lane_of_pane(env: Mapping[str, str]) -> str | None:
     return None
 
 
+class RegularFileLoader(importlib.machinery.SourceFileLoader):
+    """lane_authority.py's loader, by the rules of the guard's own (lane_authority._RegularFileLoader, issue #124):
+    it reads the source or its pyc only when it is a regular file. A FIFO, device or directory planted at either is
+    opened without blocking and refused (OSError) before any read: a refused pyc is skipped for the source, as the
+    import system skips an unreadable one, and a refused source fails the load (fail closed). Read through the
+    descriptor it checked, so the file cannot be swapped in between (issue #130)."""
+
+    def get_data(self, path: str) -> bytes:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise OSError(f"the lane authority guard reads regular files only, not {path}")
+            chunks = []
+            while chunk := os.read(descriptor, 1 << 20):
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            os.close(descriptor)
+
+
 def lane_authority():
     """The lane authority guard beside this file (lane_authority.py: ~/.local/lib/mux or mux/lib), loaded by its
-    path (another lane_authority on sys.path, such as ~/.local/lib/herdr's former-path shim, never counts), from
-    source when its pyc is unreadable; sys.dont_write_bytecode and sys.pycache_prefix restored after."""
+    path (another lane_authority on sys.path, such as ~/.local/lib/herdr's former-path shim, never counts) and read
+    as regular files only (RegularFileLoader), from source when its pyc is unreadable or not a regular file;
+    sys.dont_write_bytecode and sys.pycache_prefix restored after."""
     import importlib.util
     path = Path(__file__).resolve().parent / "lane_authority.py"
     loaded = sys.modules.get("_mux_lane_authority")
     if loaded is not None and getattr(loaded, "__file__", None) == str(path):
         return loaded
-    spec = importlib.util.spec_from_file_location("_mux_lane_authority", path)
+    spec = importlib.util.spec_from_file_location("_mux_lane_authority", path,
+                                                  loader=RegularFileLoader("_mux_lane_authority", str(path)))
     if spec is None or spec.loader is None or not path.is_file():
         raise RuntimeError(f"the lane authority guard is missing ({path}): sync the mux component")
     bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True

@@ -27,8 +27,10 @@ lane's start record. The runner:
 """
 from __future__ import annotations
 
+import importlib.machinery
 import importlib.util
 import json
+import stat
 import os
 import re
 import signal
@@ -72,6 +74,27 @@ def log(name: str, message: str) -> None:
         pass
 
 
+class RegularFileLoader(importlib.machinery.SourceFileLoader):
+    """lane_authority.py's loader, by the rules of the guard's own (lane_authority._RegularFileLoader, issue #124;
+    the runner imports nothing of the library before its guard is set up): it reads the source or its pyc only when
+    it is a regular file. A FIFO, device or directory planted at either is opened without blocking and refused
+    (OSError) before any read: a refused pyc is skipped for the source, as the import system skips an unreadable
+    one, and a refused source fails the setup, so nothing starts (fail closed). Read through the descriptor it
+    checked, so the file cannot be swapped in between (issue #130)."""
+
+    def get_data(self, path: str) -> bytes:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise OSError(f"the lane authority guard reads regular files only, not {path}")
+            chunks = []
+            while chunk := os.read(descriptor, 1 << 20):
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            os.close(descriptor)
+
+
 class GuardSetupError(Exception):
     """The lane's exec-time guard cannot be set up here: the harness must not start."""
 
@@ -86,8 +109,9 @@ def exec_guard_env(name: str) -> dict[str, str]:
         log(name, "exec-time guard not set up, nothing started: no lane marker (LOOMATIC_LANE) in the environment")
         raise GuardSetupError("no lane marker (LOOMATIC_LANE) in the runner's environment")
     try:
-        spec = importlib.util.spec_from_file_location(
-            "lane_authority", Path(__file__).resolve().parents[1] / "lane_authority.py")
+        path = Path(__file__).resolve().parents[1] / "lane_authority.py"
+        spec = importlib.util.spec_from_file_location("lane_authority", path,
+                                                      loader=RegularFileLoader("lane_authority", str(path)))
         if spec is None or spec.loader is None:
             raise ImportError("no lane_authority.py beside the runner")
         sys.dont_write_bytecode = True
