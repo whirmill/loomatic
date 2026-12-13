@@ -2262,7 +2262,7 @@ linux-x64 = "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/wo
 [dependencies.uv]
 group = "shell"
 description = "uv CLI for noninteractive bash workflows."
-consequences = ["Uses Homebrew when available (macOS) and accepts its newer releases; minimum_version is the floor.", "Without Homebrew installs the pinned, checksum-verified release under ~/.local/share and links it into ~/.local/bin.", "Retires that bootstrap-managed ~/.local/bin link once Homebrew provides the command, so no stale pinned copy shadows it.", "Every install (even with --skip-dependency-install) also runs it while the pinned CPython is missing: uv python install <.python-version pin> --install-dir ~/.local/share/loomatic/python --no-bin --no-config, for the hooks and launchers (docs/bootstrap.md); without uv that is a warning, never a failed install."]
+consequences = ["Uses Homebrew when available (macOS) and accepts its newer releases; minimum_version is the floor.", "Without Homebrew installs the pinned, checksum-verified release under ~/.local/share and links it into ~/.local/bin.", "Retires that bootstrap-managed ~/.local/bin link once Homebrew provides the command, so no stale pinned copy shadows it.", "Every install (even with --skip-dependency-install) also runs it while the pinned CPython is missing: uv python install <.python-version pin> --install-dir ~/.local/share/loomatic/python --no-bin --no-config --no-cache with every UV_* variable removed from its environment, for the hooks and launchers (docs/bootstrap.md); without uv that is a warning, never a failed install."]
 detect_commands = ["uv"]
 version_command = ["uv", "--version"]
 version_regex = '^uv ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
