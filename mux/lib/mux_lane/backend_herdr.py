@@ -137,16 +137,16 @@ def herdr(*args: str) -> tuple[str | None, str | None]:
     return None, (payload.get("error") or {}).get("code") or f"exit {call.returncode}"
 
 
-def herdr_json(*args: str, local: bool = False) -> dict:
-    """A herdr call's `result`, or LaneError with its error code (`local`: this machine's server). Run as `herdr`
-    and Rex's rex_run run theirs: no stdin (a remote op's stdin is its coordinator's SSH session), in CURRENT
-    and through stopped_with (a call a wait's replacement stopped ends that wait replaced, not exit -15)."""
+def herdr_json(*args: str, local: bool = False, timeout: float | None = None) -> dict:
+    """A herdr call's `result`, or LaneError with its error code (`local`: this machine's server; `timeout`: a
+    tighter bound than call_bound's). Run as `herdr` and Rex's rex_run run theirs: no stdin (a remote op's stdin
+    is its coordinator's SSH session), in CURRENT and through stopped_with (a call a wait's replacement stopped ends that wait replaced, not exit -15)."""
     try:
         with subprocess.Popen(herdr_argv(args, local), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                               stdin=subprocess.DEVNULL) as call:
             CURRENT.append(call)
             try:
-                stdout, stderr = call.communicate(timeout=call_bound(args))
+                stdout, stderr = call.communicate(timeout=timeout or call_bound(args))
             except subprocess.TimeoutExpired:
                 call.kill()
                 call.wait()  # not communicate(): a child of it may still hold the pipes

@@ -69,12 +69,13 @@ def live_panes(local: bool = False) -> set[str]:
     return {item["pane_id"] for item in panes(local)}
 
 
-def live_lanes(label: str | None, skip: str) -> list[tuple[str, dict]]:
+def live_lanes(label: str | None, skip: str, here: LocalPanes | None = None) -> list[tuple[str, dict]]:
     """The start records here of the other live lanes on machine `label` (None: this one).
 
     A remote machine's lanes are asked there, those of the multiplexer being started on (a Herdr machine's,
     or a Rex host's); this machine's are each asked on the multiplexer their record names (a Herdr lane counts
-    when a Rex lane starts, and the reverse). A multiplexer that cannot be asked counts as having no live lane."""
+    when a Rex lane starts, and the reverse), on `here` when the caller already listed them. A multiplexer that
+    cannot be asked counts as having no live lane."""
     records = [(lane, record) for lane, record in lane_records() if lane != skip and record.get("machine") == label]
     if label:
         records = [row for row in records if (record_backend(row[1]) or "herdr") == current_name()]
@@ -85,7 +86,7 @@ def live_lanes(label: str | None, skip: str) -> list[tuple[str, dict]]:
         except LaneError:
             return []
         return [row for row in records if row[1].get("pane_id") in found]
-    here = LocalPanes()
+    here = here or LocalPanes()
     return [row for row in records if row[1].get("pane_id") in (here.live(record_backend(row[1]) or "herdr") or ())]
 
 

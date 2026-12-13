@@ -592,7 +592,8 @@ def status(as_json: bool) -> int:
         print(f"live: {counted['lanes']} lane(s) + {counted['coordinators']} coordinator(s) + {counted['mirrors']} "
               f"mirrored lane(s) = {total} against the lane budget {report['lane_budget']} (what lane start counts)")
     else:
-        print("live: not counted (the lane engine or this machine's multiplexers cannot be asked)")
+        print("live: not counted (the lane engine is unavailable here; a multiplexer that cannot be asked counts "
+              "no live pane)")
     return 0
 
 
