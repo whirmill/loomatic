@@ -36,10 +36,13 @@ import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_rex import CALLER, LANE, SESSION, LaneRexBase  # noqa: E402
 
 import mux_shared  # noqa: E402
+from lane_auth.grants import record_allow  # noqa: E402
 from mux_lane.errors import LaneError  # noqa: E402
 from mux_lane.sessions import resume_argv, session_from_command, session_from_records, valid_session  # noqa: E402
 from mux_lane.suspend import lane_workspace  # noqa: E402
 from gate_python import system_path  # noqa: E402
+from test_lane_authority import lane_authority  # noqa: E402
+from test_lane_delegated_grants import load_forge_lanes  # noqa: E402
 
 LANE_SESSION = "0d5c7c1e-lane-a-session"
 CODEX_SESSION = "019a7c1e-codex-thread"
@@ -1178,6 +1181,73 @@ class LaneSuspendTest(LaneSuspendBase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(f"coordinator {coord}: its block is gone (nothing to stop)", done.stdout)
 
+    def test_suspend_and_resume_keeps_grant_and_expires_and_never_resurrects_expired_or_revoked(self) -> None:
+        """PR #135 sec F5 (Rex): `lane suspend`/`resume` preserve `grant` and `expires` on the snapshot and
+        resumed records; a resumed lane with an expired or revoked grant holds no grant-derived capability."""
+        coord = self.coordinator()
+        now = time.time()
+        future = now + 3600.0
+        past = now - 3600.0
+        grants_dir = self.lanes / "grants"
+        grants_dir.mkdir(parents=True, exist_ok=True)
+        (grants_dir / "G-act.json").write_text(json.dumps({
+            "id": "G-act", "issued_at": now - 60, "expires_at": future,
+            "capabilities": ["merge"], "repo": "*", "revoked_at": None,
+        }))
+        (grants_dir / "G-exp.json").write_text(json.dumps({
+            "id": "G-exp", "issued_at": past - 3600, "expires_at": past,
+            "capabilities": ["merge"], "repo": "*", "revoked_at": None,
+        }))
+        (grants_dir / "G-rev.json").write_text(json.dumps({
+            "id": "G-rev", "issued_at": now - 60, "expires_at": future,
+            "capabilities": ["merge"], "repo": "*", "revoked_at": now - 10,
+        }))
+
+        for name, session, grant_id, exp in (
+            ("lane-act", "0d5c7c1e-lane-act", "G-act", future),
+            ("lane-exp", "0d5c7c1e-lane-exp", "G-exp", past),
+            ("lane-rev", "0d5c7c1e-lane-rev", "G-rev", future),
+        ):
+            self.lane_with_session(name, coord, session=session)
+            rec_path = self.lanes / f"{name}.lane"
+            rec = json.loads(rec_path.read_text())
+            rec.update(allow=["merge"], grant=grant_id, expires=exp)
+            rec_path.write_text(json.dumps(rec))
+
+        done = self.lane("suspend", "--all", "--yes")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        snap = json.loads(self.snapshot().read_text())
+        by_name = {row["name"]: row for row in snap["lanes"]}
+        for name, grant_id in (("lane-act", "G-act"), ("lane-exp", "G-exp"), ("lane-rev", "G-rev")):
+            self.assertEqual(by_name[name].get("grant"), grant_id, f"snapshot dropped grant on {name}: {by_name[name]!r}")
+            self.assertIsNotNone(by_name[name].get("expires"), f"snapshot dropped expires on {name}: {by_name[name]!r}")
+
+        back = self.lane("resume", "--yes")
+        self.assertEqual(back.returncode, 0, back.stdout + back.stderr)
+
+        forge_lanes = load_forge_lanes()
+        # Active grant: kept time-bound and revocable on the resumed record.
+        act_rec = self.record("lane-act")
+        self.assertEqual(act_rec.get("grant"), "G-act", f"resumed active lane dropped grant: {act_rec!r}")
+        self.assertIsNotNone(act_rec.get("expires"), f"resumed active lane dropped expires: {act_rec!r}")
+        self.assertEqual(record_allow(act_rec, mirror=False, state=self.lanes), {"merge"})
+
+        # Expired and revoked grants: resumed lanes must hold NO grant-derived capability.
+        for name in ("lane-exp", "lane-rev"):
+            rec = self.record(name)
+            self.assertEqual(record_allow(rec, mirror=False, state=self.lanes), set(),
+                             f"resumed {name} resurrected grant-derived capability: {rec!r}")
+            check_env = {
+                "XDG_STATE_HOME": str(self.lanes.parent),
+                "LOOMATIC_LANE": name,
+                "LOOMATIC_LANE_ALLOW": "merge",
+                "REX_BLOCK": str(rec["pane_id"]),
+            }
+            self.assertEqual(lane_authority.lane_allows(check_env)[1], set(),
+                             f"text guard must deny resumed {name}: {rec!r}")
+            self.assertEqual(forge_lanes.recorded_lane_allow(name, check_env), set(),
+                             f"forge.lanes must deny resumed {name}: {rec!r}")
+
 class LaneSuspendOnHerdrTest(LaneSuspendBase):
     def test_a_herdr_backend_lane_and_coordinator_round_trip(self) -> None:
         env, herdr_state = self.herdr_world()
@@ -1420,6 +1490,44 @@ class LaneSuspendOnHerdrTest(LaneSuspendBase):
         done = self.lane("suspend", "--all", **env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("coordinator w1:p1: its pane is gone (nothing to stop)", done.stdout)
+
+    def test_herdr_suspend_and_resume_keeps_grant_and_never_resurrects_expired(self) -> None:
+        """PR #135 sec F5 (Herdr): suspending and resuming a Herdr lane carrying an expired grant preserves
+        grant metadata and never resurrects grant-derived capabilities."""
+        env, _ = self.herdr_world()
+        now = time.time()
+        past = now - 3600.0
+        grants_dir = self.lanes / "grants"
+        grants_dir.mkdir(parents=True, exist_ok=True)
+        (grants_dir / "G-hexp.json").write_text(json.dumps({
+            "id": "G-hexp", "issued_at": past - 3600, "expires_at": past,
+            "capabilities": ["merge"], "repo": "*", "revoked_at": None,
+        }))
+        rec_path = self.lanes / "lane-h.lane"
+        rec = json.loads(rec_path.read_text())
+        rec.update(allow=["merge"], grant="G-hexp", expires=past)
+        rec_path.write_text(json.dumps(rec))
+
+        done = self.lane("suspend", "--all", "--yes", **env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        snap = json.loads(self.snapshot().read_text())
+        [lane_snap] = snap["lanes"]
+        self.assertEqual(lane_snap.get("grant"), "G-hexp", f"Herdr snapshot dropped grant: {lane_snap!r}")
+        self.assertIsNotNone(lane_snap.get("expires"), f"Herdr snapshot dropped expires: {lane_snap!r}")
+
+        back = self.lane("resume", "--yes", **env)
+        self.assertEqual(back.returncode, 0, back.stdout + back.stderr)
+        resumed = self.record("lane-h")
+        self.assertEqual(record_allow(resumed, mirror=False, state=self.lanes), set(),
+                         f"resumed Herdr lane resurrected expired grant: {resumed!r}")
+        check_env = {
+            "XDG_STATE_HOME": str(self.lanes.parent),
+            "LOOMATIC_LANE": "lane-h",
+            "LOOMATIC_LANE_ALLOW": "merge",
+            "HERDR_PANE_ID": str(resumed["pane_id"]),
+        }
+        self.assertEqual(lane_authority.lane_allows(check_env)[1], set())
+        self.assertEqual(load_forge_lanes().recorded_lane_allow("lane-h", check_env), set())
 
 class LaneResumeToHerdrTest(LaneSuspendBase):
     def test_dry_run_to_herdr_from_outside_reports_a_missing_target_workspace(self) -> None:

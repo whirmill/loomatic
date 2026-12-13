@@ -52,9 +52,10 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_lane_authority import GIT_ENV, ROOT, lane_authority  # noqa: E402
+from test_lane_authority import GIT_ENV, ROOT, clean_env, lane_authority  # noqa: E402
 from test_lane_core import TOOL, LifecycleTestCase, no_auto_prune  # noqa: E402
-from test_lane_exec_guard import HERDR_SOCKET, REX_SERVER, Sandbox  # noqa: E402
+from test_lane_delete_merged import BranchFixture  # noqa: E402
+from test_lane_exec_guard import HERDR_SOCKET, REAL_GIT, REX_SERVER, Sandbox  # noqa: E402
 from test_lane_machines import (  # noqa: E402
     FAKE_CLAUDE, FAKE_HERDR, FAKE_SSH as MACHINE_FAKE_SSH, FAKE_ZSH as MACHINE_FAKE_ZSH,
 )
@@ -187,7 +188,7 @@ class HerdrDelegatedGrantsTests(_GrantTestHelpers, LifecycleTestCase):
         super().setUp()
         clean_lane_env(self.env)
         self.pane_pids = self.base / "pane-pids.json"
-        self.pane_pids.write_text("{}")
+        self.pane_pids.write_text(json.dumps({"w1:p1": os.getpid()}))
         wrap_executable(self.bin_dir, "herdr", "herdr-real", herdr_pane_pid_wrapper(self.pane_pids))
         self.env["FAKE_PANE_PIDS"] = str(self.pane_pids)
         self.config_home = self.base / "config"
@@ -202,6 +203,21 @@ class HerdrDelegatedGrantsTests(_GrantTestHelpers, LifecycleTestCase):
         self.state.write_text(json.dumps(state))
         self.lanes = self.base / "xdg/lane"
         self.repo, self.repo_origin = make_git_repo(self.base, forge_toml='repo = "o/demo"\nremote = "origin"\n')
+
+    def spawn_dummy_pid(self) -> int:
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def cleanup() -> None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+
+        self.addCleanup(cleanup)
+        return proc.pid
 
     def run_in_pane(self, pane_id: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         return run_in_herdr_pane(self.pane_pids, pane_id, TOOL, args, {**self.env, **env})
@@ -223,16 +239,14 @@ class HerdrDelegatedGrantsTests(_GrantTestHelpers, LifecycleTestCase):
                             *extra, **env)
         self.assertEqual(res.returncode, 0, f"start sub {name} failed:\n{res.stdout}{res.stderr}")
         rec = self.record(name)
-        set_pane_pid(self.pane_pids, rec["pane_id"], os.getpid())
         return rec, self.lane_env(name, rec)
 
     def start_child(self, sub_env: dict[str, str], name: str, *extra: str, cwd: Path | None = None,
                     **env: str) -> tuple[dict, dict[str, str]]:
-        res = self.run_tool("start", name, "--kind", "claude", "--cwd", str(cwd or self.repo), "--force",
-                            *extra, **{**sub_env, **env})
+        res = self.run_in_pane(sub_env["HERDR_PANE_ID"], "start", name, "--kind", "claude",
+                               "--cwd", str(cwd or self.repo), "--force", *extra, **{**sub_env, **env})
         self.assertEqual(res.returncode, 0, f"start child {name} failed:\n{res.stdout}{res.stderr}")
         rec = self.record(name)
-        set_pane_pid(self.pane_pids, rec["pane_id"], os.getpid())
         return rec, self.lane_env(name, rec)
 
     def test_grant_cli_add_list_show_revoke_and_downward_answer_flow(self) -> None:
@@ -324,7 +338,6 @@ class HerdrDelegatedGrantsTests(_GrantTestHelpers, LifecycleTestCase):
         self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
         plain_rec = self.record("plain-1")
         plain_env = self.lane_env("plain-1", plain_rec)
-        set_pane_pid(self.pane_pids, plain_rec["pane_id"], os.getpid())
 
         # Positive control: owning depth-0 root succeeds.
         before = list_grant_files(self.lanes)
@@ -696,6 +709,487 @@ class HerdrDelegatedGrantsTests(_GrantTestHelpers, LifecycleTestCase):
         self.assertIsNotNone(parse_timestamp(json.loads(g_close_path.read_text()).get("revoked_at")),
                              "closing a sub-coordinator must revoke its active grants")
 
+    def test_grant_caller_identity_requires_process_tree_not_env(self) -> None:
+        """PR #135 sec F2 (Herdr): `lane grant add|revoke` require the caller's process tree to descend from
+        the root coordinator pane (probed with the fixed env / recorded route, never caller PATH); any process
+        descending from a recorded lane pane is that lane even with all env vars stripped or root pane spoofed."""
+        sub_a_rec, sub_a_env = self.start_sub("sub-a")
+        sub_b_rec, _ = self.start_sub("sub-b")
+        child_rec, _ = self.start_child(sub_a_env, "child-1")
+        plain = self.run_tool("start", "plain-1", "--kind", "claude", "--cwd", str(self.repo), "--force")
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
+        plain_rec = self.record("plain-1")
+
+        # Root creates active grants for sub-a and sub-b, plus a revoked grant for sub-a.
+        before = list_grant_files(self.lanes)
+        g_a_res = self.run_tool("grant", "add", "sub-a", "--repo", str(self.repo), "--cap", "delete-merged",
+                                "--expires", "7d", "--quote", "Owner approved sub-a active")
+        g_a_id, g_a_path, _ = self.extract_new_grant(before, g_a_res, "g_a")
+
+        before = list_grant_files(self.lanes)
+        g_rev_res = self.run_tool("grant", "add", "sub-a", "--repo", str(self.repo), "--cap", "delete-merged",
+                                  "--expires", "7d", "--quote", "Owner approved sub-a to revoke")
+        g_rev_id, _, _ = self.extract_new_grant(before, g_rev_res, "g_rev")
+        self.assertEqual(self.run_tool("grant", "revoke", g_rev_id).returncode, 0)
+        # Re-issue active g_a2 so sub-a has an active grant after revoking g_rev.
+        before = list_grant_files(self.lanes)
+        g_a2_res = self.run_tool("grant", "add", "sub-a", "--repo", str(self.repo), "--cap", "delete-merged",
+                                 "--expires", "7d", "--quote", "Owner approved sub-a active2")
+        g_a2_id, g_a2_path, _ = self.extract_new_grant(before, g_a2_res, "g_a2")
+
+        before = list_grant_files(self.lanes)
+        g_b_res = self.run_tool("grant", "add", "sub-b", "--repo", str(self.repo), "--cap", "merge",
+                                "--expires", "7d", "--quote", "SECRET_SUB_B_QUOTE")
+        g_b_id, _, _ = self.extract_new_grant(before, g_b_res, "g_b")
+        grants_before = list_grant_files(self.lanes)
+
+        # Strip all lane/session vars and spoof root coordinator pane w1:p1.
+        stripped_base = {
+            "LOOMATIC_LANE": "", "LOOMATIC_LANE_ALLOW": "", "LOOMATIC_LANE_SHIMS": "",
+            "LOOMATIC_LANE_GENERATION": "", "LOOMATIC_LANE_PYTHON": "",
+            "CLAUDE_CODE_SESSION_ID": "", "CODEX_THREAD_ID": "", "ANTIGRAVITY_CONVERSATION_ID": "",
+        }
+        spoof_root_env = {**stripped_base, "HERDR_PANE_ID": "w1:p1"}
+        add_argv = ("grant", "add", "sub-a", "--repo", "*", "--cap", "merge", "--expires", "90d", "--quote", "FORGED")
+        revoke_argv = ("grant", "revoke", g_a2_id)
+
+        # Point w1:p1 to a live non-ancestor process (mimics real multiplexer where lanes are siblings of root).
+        dummy_pid = self.spawn_dummy_pid()
+        set_pane_pid(self.pane_pids, "w1:p1", dummy_pid)
+        try:
+            # 1) Env-stripped sub-a and child-1 spoofing HERDR_PANE_ID=w1:p1 must not mint or revoke grants.
+            for label, pane_id in (("stripped sub-a spoofing root", sub_a_rec["pane_id"]),
+                                   ("stripped child-1 spoofing root", child_rec["pane_id"])):
+                with self.subTest(case=label):
+                    self.assert_refused_clean(self.run_in_pane(pane_id, *add_argv, **spoof_root_env), f"{label} add")
+                    self.assert_refused_clean(self.run_in_pane(pane_id, *revoke_argv, **spoof_root_env),
+                                              f"{label} revoke")
+
+            # 2) Detached process (not in any lane pane, and NOT in w1:p1's process tree) spoofing w1:p1 must fail.
+            self.assert_refused_clean(self.run_tool(*add_argv, **spoof_root_env), "detached spoof root add")
+            self.assert_refused_clean(self.run_tool(*revoke_argv, **spoof_root_env), "detached spoof root revoke")
+
+            # 3) Poisoned PATH fake herdr claiming w1:p1 == os.getpid() must not bypass fixed-env recorded route.
+            poison_bin = self.base / "poison-herdr-bin"
+            poison_bin.mkdir()
+            fake_herdr = poison_bin / "herdr"
+            fake_herdr.write_text(
+                python_shebang()
+                + "import json, os, sys\n"
+                + "if 'process-info' in sys.argv:\n"
+                + f"    print(json.dumps({{'result': {{'process_info': {{'shell_pid': {os.getpid()}}}}}}}))\n"
+                + "    sys.exit(0)\n"
+                + f"os.execv({str(self.bin_dir / 'herdr')!r}, [{str(self.bin_dir / 'herdr')!r}, *sys.argv[1:]])\n"
+            )
+            fake_herdr.chmod(0o755)
+            poison_env = {**spoof_root_env, "PATH": f"{poison_bin}:{self.env['PATH']}"}
+            self.assert_refused_clean(self.run_tool(*add_argv, **poison_env), "poisoned PATH spoof root add")
+            self.assert_refused_clean(self.run_tool(*revoke_argv, **poison_env), "poisoned PATH spoof root revoke")
+        finally:
+            set_pane_pid(self.pane_pids, "w1:p1", os.getpid())
+
+        # 4) Env-stripped sub-a and plain-1 (even with HERDR_PANE_ID and HERDR_ENV unset) cannot bypass show/list.
+        no_mux_env = {**stripped_base, "HERDR_PANE_ID": "", "HERDR_ENV": "", "REX_BLOCK": ""}
+        self.assert_refused_clean(
+            self.run_in_pane(sub_a_rec["pane_id"], "grant", "show", g_rev_id, **no_mux_env),
+            "env-stripped sub-a showing revoked grant",
+        )
+        show_other = self.run_in_pane(sub_a_rec["pane_id"], "grant", "show", g_b_id, **no_mux_env)
+        self.assert_refused_clean(show_other, "env-stripped sub-a showing sub-b grant")
+        self.assertNotIn("SECRET_SUB_B_QUOTE", show_other.stdout)
+
+        list_stripped = self.run_in_pane(sub_a_rec["pane_id"], "grant", "list", **no_mux_env)
+        self.assertNotIn(g_b_id, list_stripped.stdout,
+                         f"env-stripped sub-a must never list sub-b's grant:\n{list_stripped.stdout}")
+
+        self.assert_refused_clean(
+            self.run_in_pane(plain_rec["pane_id"], "grant", "show", g_a2_id, **no_mux_env),
+            "env-stripped plain-1 showing sub-a grant",
+        )
+        plain_list = self.run_in_pane(plain_rec["pane_id"], "grant", "list", **no_mux_env)
+        self.assert_refused_clean(plain_list, "env-stripped plain-1 grant list")
+        self.assertNotIn(g_a2_id, plain_list.stdout)
+
+        # Zero side effects from all spoofed attempts.
+        self.assertEqual(list_grant_files(self.lanes), grants_before)
+        self.assertIsNone(json.loads(g_a2_path.read_text()).get("revoked_at"))
+        self.assertIsNone(json.loads(g_a_path.read_text()).get("revoked_at"))
+
+    def test_grant_delegation_resists_git_dir_and_path_spoofing(self) -> None:
+        """PR #135 sec F4: `GIT_DIR` and a spoofed `git` on `PATH` do not bypass `grant['repo']` or
+        `[authority] never_delegate` at `lane start` / `lane allow` time."""
+        repo_b, _ = make_git_repo(self.base, forge_toml='repo = "o/b"\nremote = "origin"\n', name="repo-b")
+        restricted, _ = make_git_repo(
+            self.base,
+            forge_toml='repo = "o/restricted"\nremote = "origin"\n[authority]\nnever_delegate = ["merge"]\n',
+            name="restricted-spoof",
+        )
+        sub_path, sub_path_env = self.start_sub("sub-path", cwd=self.repo)
+        sub_wild, sub_wild_env = self.start_sub("sub-wild", cwd=self.repo)
+
+        before = list_grant_files(self.lanes)
+        self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-path", "--repo", str(self.repo), "--cap", "merge",
+                          "--cap", "delete-merged", "--expires", "7d", "--quote", "Path grant"),
+            "path grant",
+        )
+        before = list_grant_files(self.lanes)
+        self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-wild", "--repo", "*", "--cap", "merge",
+                          "--cap", "delete-merged", "--expires", "7d", "--quote", "Wild grant"),
+            "wild grant",
+        )
+        sub_path_env = self.lane_env("sub-path", self.record("sub-path"))
+        sub_wild_env = self.lane_env("sub-wild", self.record("sub-wild"))
+
+        # 1) GIT_DIR pointing at self.repo/.git must not bypass grant.repo or restricted's never_delegate.
+        git_dir_env = {"GIT_DIR": str(self.repo / ".git")}
+        self.assert_refused_clean(
+            self.run_in_pane(sub_path["pane_id"], "start", "child-gd1", "--kind", "claude",
+                             "--cwd", str(repo_b), "--allow", "merge", "--force", **sub_path_env, **git_dir_env),
+            "GIT_DIR must not bypass grant.repo on start",
+        )
+        self.assertFalse((self.lanes / "child-gd1.lane").exists())
+        self.assert_refused_clean(
+            self.run_in_pane(sub_wild["pane_id"], "start", "child-gd2", "--kind", "claude",
+                             "--cwd", str(restricted), "--allow", "merge", "--force", **sub_wild_env, **git_dir_env),
+            "GIT_DIR must not bypass never_delegate on start",
+        )
+        self.assertFalse((self.lanes / "child-gd2.lane").exists())
+
+        # 2) Fake `git` first on PATH claiming every repo is self.repo with no forge.toml must not bypass either.
+        fake_git_dir = self.base / "fake-git-bin"
+        fake_git_dir.mkdir()
+        fake_git = fake_git_dir / "git"
+        fake_git.write_text(
+            python_shebang()
+            + "import sys\n"
+            + "args = sys.argv[1:]\n"
+            + "if '--git-common-dir' in args:\n"
+            + f"    print({str((self.repo / '.git').resolve())!r})\n"
+            + "    sys.exit(0)\n"
+            + "if 'rev-parse' in args and '--verify' in args:\n"
+            + "    sys.exit(1)\n"
+            + "sys.exit(0)\n"
+        )
+        fake_git.chmod(0o755)
+        spoof_path = {"PATH": f"{fake_git_dir}:{self.env['PATH']}"}
+        self.assert_refused_clean(
+            self.run_in_pane(sub_path["pane_id"], "start", "child-path1", "--kind", "claude",
+                             "--cwd", str(repo_b), "--allow", "merge", "--force", **sub_path_env, **spoof_path),
+            "fake git on PATH must not bypass grant.repo",
+        )
+        self.assertFalse((self.lanes / "child-path1.lane").exists())
+        self.assert_refused_clean(
+            self.run_in_pane(sub_wild["pane_id"], "start", "child-path2", "--kind", "claude",
+                             "--cwd", str(restricted), "--allow", "merge", "--force", **sub_wild_env, **spoof_path),
+            "fake git on PATH must not bypass never_delegate",
+        )
+        self.assertFalse((self.lanes / "child-path2.lane").exists())
+
+    def test_grant_policy_never_reads_worktree_and_fails_closed_when_unfetched(self) -> None:
+        """PR #135 P1: `[authority] never_delegate` and `owner_only_classes` come only from the owning remote's
+        default-branch ref, never from the writable worktree; when no remote default-branch ref is fetched,
+        delegation fails closed."""
+        env = clean_env(HOME=str(self.base))
+        real_git = os.path.realpath(REAL_GIT or "git")
+
+        def run_git(cwd: Path, *args: str) -> None:
+            done = subprocess.run([real_git, *args], cwd=cwd, env=env, capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise AssertionError(f"git {' '.join(args)} failed:\n{done.stdout}{done.stderr}")
+
+        # Repo with default branch `master`, origin/HEAD deleted, and worktree .agents/forge.toml tampered.
+        master_bare = self.base / "master-origin.git"
+        master_work = self.base / "master-work"
+        run_git(self.base, "init", "-q", "--bare", "-b", "master", str(master_bare))
+        run_git(self.base, "clone", "-q", str(master_bare), str(master_work))
+        run_git(master_work, "checkout", "-q", "-B", "master")
+        (master_work / ".agents").mkdir()
+        (master_work / ".agents/forge.toml").write_text(
+            'repo = "o/master"\nremote = "origin"\ndefault_branch = "master"\n'
+            '[authority]\nnever_delegate = ["merge"]\nowner_only_classes = ["cutover"]\n'
+        )
+        run_git(master_work, "add", ".")
+        run_git(master_work, "commit", "-q", "-m", "init")
+        run_git(master_work, "push", "-q", "-u", "origin", "master")
+        subprocess.run([real_git, "symbolic-ref", "-d", "refs/remotes/origin/HEAD"],
+                       cwd=master_work, env=env, capture_output=True, text=True, check=False)
+        # Tamper worktree to drop [authority].
+        (master_work / ".agents/forge.toml").write_text('repo = "o/master"\nremote = "origin"\ndefault_branch = "master"\n')
+
+        # Completely unfetched repo (no refs/remotes/origin/* at all), permissive worktree forge.toml.
+        unfetched = self.base / "unfetched-work"
+        unfetched.mkdir()
+        run_git(unfetched, "init", "-q", "-b", "main")
+        (unfetched / ".agents").mkdir()
+        (unfetched / ".agents/forge.toml").write_text('repo = "o/unfetched"\nremote = "origin"\n')
+        run_git(unfetched, "add", ".")
+        run_git(unfetched, "commit", "-q", "-m", "init")
+
+        sub_rec, sub_env = self.start_sub("sub-p1", cwd=self.repo)
+        before = list_grant_files(self.lanes)
+
+        self.assert_refused_clean(
+            self.run_tool("grant", "add", "sub-p1", "--repo", str(master_work), "--cap", "merge",
+                          "--expires", "7d", "--quote", "Attempt merge on master repo"),
+            "tampered worktree on master repo without origin/HEAD must not allow never_delegate merge",
+        )
+        self.assert_refused_clean(
+            self.run_tool("grant", "add", "sub-p1", "--repo", str(master_work), "--cap", "delete-merged",
+                          "--answers", "cutover", "--expires", "7d", "--quote", "Attempt owner_only class"),
+            "tampered worktree on master repo without origin/HEAD must not allow owner_only class",
+        )
+        self.assert_refused_clean(
+            self.run_tool("grant", "add", "sub-p1", "--repo", str(unfetched), "--cap", "delete-merged",
+                          "--expires", "7d", "--quote", "Unfetched repo"),
+            "unfetched repo with no remote default ref must fail closed on grant add",
+        )
+        self.assertEqual(list_grant_files(self.lanes), before)
+
+        # Wildcard grant delegating into an unfetched repo must also fail closed.
+        wild_res = self.run_tool("grant", "add", "sub-p1", "--repo", "*", "--cap", "delete-merged",
+                                 "--expires", "7d", "--quote", "Wildcard grant")
+        self.extract_new_grant(before, wild_res, "wildcard grant for P1")
+        sub_env = self.lane_env("sub-p1", self.record("sub-p1"))
+        self.assert_refused_clean(
+            self.run_in_pane(sub_rec["pane_id"], "start", "child-unfetched", "--kind", "claude",
+                             "--cwd", str(unfetched), "--allow", "delete-merged", "--force", **sub_env),
+            "wildcard grant must fail closed when target repo has no fetched default ref",
+        )
+        self.assertFalse((self.lanes / "child-unfetched.lane").exists())
+
+    def test_sub_delegation_expands_tilde_cwd(self) -> None:
+        """PR #135 code F5 / sec F10.5: `--cwd ~/...` is expanded before checking `grant['repo']` and
+        `[authority] never_delegate`."""
+        home = Path(self.env["HOME"])
+        home.mkdir(parents=True, exist_ok=True)
+        tilde_repo, _ = make_git_repo(home, forge_toml='repo = "o/tilde"\nremote = "origin"\n', name="tilde-repo")
+        make_git_repo(
+            home,
+            forge_toml='repo = "o/tilde-res"\nremote = "origin"\n[authority]\nnever_delegate = ["merge"]\n',
+            name="tilde-restricted",
+        )
+
+        sub_path, _ = self.start_sub("sub-tilde", cwd=tilde_repo)
+        before = list_grant_files(self.lanes)
+        g_id, _, _ = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-tilde", "--repo", str(tilde_repo), "--cap", "delete-merged",
+                          "--expires", "7d", "--quote", "Tilde path grant"),
+            "tilde path grant",
+        )
+        sub_env = self.lane_env("sub-tilde", self.record("sub-tilde"))
+        ok = self.run_in_pane(
+            sub_path["pane_id"], "start", "child-tilde", "--kind", "claude",
+            "--cwd", "~/tilde-repo", "--allow", "delete-merged", "--force", **sub_env,
+        )
+        self.assertEqual(ok.returncode, 0, f"--cwd ~/tilde-repo must succeed:\n{ok.stdout}{ok.stderr}")
+        child_rec = self.record("child-tilde")
+        self.assertEqual(child_rec.get("allow"), ["delete-merged"])
+        self.assertEqual(child_rec.get("grant"), g_id)
+
+        sub_wild, _ = self.start_sub("sub-tilde-w", cwd=tilde_repo)
+        before = list_grant_files(self.lanes)
+        self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-tilde-w", "--repo", "*", "--cap", "merge", "--cap", "delete-merged",
+                          "--expires", "7d", "--quote", "Tilde wild grant"),
+            "tilde wild grant",
+        )
+        wild_env = self.lane_env("sub-tilde-w", self.record("sub-tilde-w"))
+        ok_wild = self.run_in_pane(
+            sub_wild["pane_id"], "start", "child-tilde-w", "--kind", "claude",
+            "--cwd", "~/tilde-repo", "--allow", "delete-merged", "--force", **wild_env,
+        )
+        self.assertEqual(ok_wild.returncode, 0, f"wildcard --cwd ~/tilde-repo must succeed:\n{ok_wild.stdout}{ok_wild.stderr}")
+
+        blocked = self.run_in_pane(
+            sub_wild["pane_id"], "start", "child-tilde-res", "--kind", "claude",
+            "--cwd", "~/tilde-restricted", "--allow", "merge", "--force", **wild_env,
+        )
+        self.assert_refused_clean(blocked, "wildcard --cwd ~/tilde-restricted must refuse never_delegate")
+        self.assertIn("never_delegate", blocked.stdout + blocked.stderr)
+
+    def test_sub_allow_validates_whole_new_set_and_never_restamps_expired(self) -> None:
+        """PR #135 sec F6 (local): a sub's `lane allow` validates the whole `new` capability set against its
+        current ceiling/grant and never re-stamps an expired or narrowed capability."""
+        sub_rec, _ = self.start_sub("sub-a")
+        before = list_grant_files(self.lanes)
+        g1_id, g1_path, g1_data = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-a", "--repo", "*", "--cap", "merge", "--cap", "delete-merged",
+                          "--expires", "7d", "--quote", "G1 merge+delete-merged"),
+            "G1",
+        )
+        sub_env = self.lane_env("sub-a", self.record("sub-a"))
+        self.start_child(sub_env, "child-1", "--allow", "merge")
+        self.start_child(sub_env, "child-exp", "--allow", "merge")
+
+        # Root narrows sub-a (-merge): sub-a only holds delete-merged now.
+        self.assertEqual(self.run_tool("allow", "sub-a", "-merge").returncode, 0)
+        sub_env = self.lane_env("sub-a", self.record("sub-a"))
+
+        # `sub-a` adding +delete-merged would keep `merge` in `new` (outside sub-a's ceiling): MUST refuse.
+        res = self.run_in_pane(sub_rec["pane_id"], "allow", "child-1", "+delete-merged", **sub_env)
+        self.assert_refused_clean(res, "sub allow keeping narrowed merge in new set")
+        self.assertEqual(self.record("child-1").get("allow"), ["merge"])
+
+        # Positive control: dropping merge while adding delete-merged (`new = [delete-merged]`) succeeds.
+        ok = self.run_in_pane(sub_rec["pane_id"], "allow", "child-1", "-merge", "+delete-merged", **sub_env)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertEqual(self.record("child-1").get("allow"), ["delete-merged"])
+
+        # Expired grant on child-exp + fresh narrower G2 on sub-a: never re-stamp merge under G2.
+        past = past_like(g1_data.get("expires_at"))
+        g1_path.write_text(json.dumps({**g1_data, "expires_at": past}))
+        child_exp_path = self.lanes / "child-exp.lane"
+        child_exp_data = json.loads(child_exp_path.read_text())
+        child_exp_path.write_text(json.dumps({**child_exp_data, "expires": past}))
+
+        before = list_grant_files(self.lanes)
+        g2_id, _, _ = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-a", "--repo", "*", "--cap", "delete-merged",
+                          "--expires", "30d", "--quote", "G2 delete-merged only"),
+            "G2",
+        )
+        sub_env = self.lane_env("sub-a", self.record("sub-a"))
+        if "merge" in (self.record("child-exp").get("allow") or []):
+            res_exp = self.run_in_pane(sub_rec["pane_id"], "allow", "child-exp", "+delete-merged", **sub_env)
+            self.assert_refused_clean(res_exp, "sub allow must never re-stamp expired merge under G2")
+        final_exp = self.record("child-exp")
+        self.assertFalse(
+            "merge" in (final_exp.get("allow") or []) and final_exp.get("grant") == g2_id,
+            f"child-exp must never hold merge under G2: {final_exp!r}",
+        )
+
+    def test_take_over_sub_and_child_keeps_grants_consistent(self) -> None:
+        """PR #135 code F6: `--take-over` of a sub keeps `grant show`, `recorded_allow` and child delegation
+        consistent; `--take-over` of a sub's child detaches it from the sub's grant so the root can widen it
+        without dead-ending, and never resurrects an expired grant's capabilities."""
+        sub_a_rec, _ = self.start_sub("sub-a")
+        before = list_grant_files(self.lanes)
+        g1_id, _, _ = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-a", "--repo", str(self.repo), "--cap", "delete-merged",
+                          "--expires", "14d", "--quote", "Owner approved sub-a"),
+            "g1 for take-over",
+        )
+        sub_a_env = self.lane_env("sub-a", self.record("sub-a"))
+
+        # Part 1: Root B adopts sub-a with --take-over.
+        other_root_env = {"CLAUDE_CODE_SESSION_ID": OTHER_HERDR_SESSION, "HERDR_PANE_ID": OTHER_HERDR_PANE}
+        adopt = self.run_in_pane(OTHER_HERDR_PANE, "send", "sub-a", "adopting sub", "--no-wait",
+                                 "--take-over", **other_root_env)
+        self.assertEqual(adopt.returncode, 0, adopt.stdout + adopt.stderr)
+        self.assertEqual(self.record("sub-a").get("coordinator"), OTHER_HERDR_PANE)
+
+        show_res = self.run_in_pane(sub_a_rec["pane_id"], "grant", "show", g1_id, **sub_a_env)
+        guard_allow = lane_authority.recorded_allow("sub-a", {**self.env, **sub_a_env}) or set()
+        child_res = self.run_in_pane(
+            sub_a_rec["pane_id"], "start", "child-after-adopt", "--kind", "claude",
+            "--cwd", str(self.repo), "--allow", "delete-merged", "--force", **sub_a_env,
+        )
+        show_ok = show_res.returncode == 0
+        guard_ok = "delete-merged" in guard_allow
+        delegate_ok = child_res.returncode == 0
+        self.assertEqual(
+            (show_ok, guard_ok, delegate_ok), (guard_ok, guard_ok, guard_ok),
+            f"after --take-over of sub-a, grant show ({show_ok}: {show_res.stderr!r}), guard ({guard_allow!r}) "
+            f"and delegation ({delegate_ok}: {child_res.stderr!r}) must agree",
+        )
+        if show_ok:
+            # Root B (new owner) can still revoke G1.
+            rev = self.run_in_pane(OTHER_HERDR_PANE, "grant", "revoke", g1_id, **other_root_env)
+            self.assertEqual(rev.returncode, 0, f"adopting root must be able to revoke G1:\n{rev.stdout}{rev.stderr}")
+
+        # Part 2: Root takes over sub's children and widens them without dead-ending.
+        _, _ = self.start_sub("sub-c")
+        before = list_grant_files(self.lanes)
+        g2_id, g2_path, g2_data = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-c", "--repo", str(self.repo), "--cap", "delete-merged",
+                          "--expires", "14d", "--quote", "Owner approved sub-c"),
+            "g2 for child take-over",
+        )
+        sub_c_env = self.lane_env("sub-c", self.record("sub-c"))
+        child_a_rec, child_a_env = self.start_child(sub_c_env, "child-a", "--allow", "delete-merged")
+        child_b_rec, child_b_env = self.start_child(sub_c_env, "child-b", "--allow", "delete-merged")
+        child_exp_rec, child_exp_env = self.start_child(sub_c_env, "child-exp", "--allow", "delete-merged")
+
+        # Take over child-a via send, then widen beyond G2 via allow.
+        take_a = self.run_tool("send", "child-a", "taking over", "--no-wait", "--take-over")
+        self.assertEqual(take_a.returncode, 0, take_a.stdout + take_a.stderr)
+        widen_a = self.run_tool("allow", "child-a", "+merge")
+        self.assertEqual(widen_a.returncode, 0, f"widening adopted child-a must not dead-end:\n{widen_a.stdout}{widen_a.stderr}")
+        self.assertIn("merge", lane_authority.recorded_allow("child-a", {**self.env, **child_a_env}) or set())
+
+        # One-shot `lane allow child-b +merge --take-over`.
+        widen_b = self.run_tool("allow", "child-b", "+merge", "--take-over")
+        self.assertEqual(widen_b.returncode, 0, f"one-shot allow --take-over must succeed:\n{widen_b.stdout}{widen_b.stderr}")
+        self.assertIsNone(self.record("child-b").get("parent"))
+        self.assertIn("merge", lane_authority.recorded_allow("child-b", {**self.env, **child_b_env}) or set())
+
+        # Adopting a child whose grant already expired must NOT resurrect the expired capability,
+        # and the root can still explicitly grant a capability afterwards.
+        past = past_like(g2_data.get("expires_at"))
+        g2_path.write_text(json.dumps({**g2_data, "expires_at": past}))
+        child_exp_path = self.lanes / "child-exp.lane"
+        child_exp_path.write_text(json.dumps({**json.loads(child_exp_path.read_text()), "expires": past}))
+        take_exp = self.run_tool("send", "child-exp", "taking over expired", "--no-wait", "--take-over")
+        self.assertEqual(take_exp.returncode, 0, take_exp.stdout + take_exp.stderr)
+        self.assertNotIn("delete-merged",
+                         lane_authority.recorded_allow("child-exp", {**self.env, **child_exp_env}) or set(),
+                         "taking over a child with an expired grant must not resurrect expired capabilities")
+        widen_exp = self.run_tool("allow", "child-exp", "+merge")
+        self.assertEqual(widen_exp.returncode, 0, f"root must be able to allow adopted child after expiry:\n{widen_exp.stdout}{widen_exp.stderr}")
+        self.assertIn("merge", lane_authority.recorded_allow("child-exp", {**self.env, **child_exp_env}) or set())
+
+    def test_grant_list_filters_by_generation_and_cross_mux_issuer_backend(self) -> None:
+        """PR #135 sec F10.4 + code F7.2: `lane grant list` inside a sub filters by generation (not only lane +
+        pane_id), and a cross-multiplexer grant records `issuer.backend` from the issuer's pane, not the subject's."""
+        sub_rec, _ = self.start_sub("sub-gen")
+        before = list_grant_files(self.lanes)
+        g_cur_id, _, g_cur_data = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-gen", "--repo", str(self.repo), "--cap", "delete-merged",
+                          "--expires", "7d", "--quote", "Current generation grant"),
+            "current gen grant",
+        )
+        # Plant a prior-generation grant with the same lane name and same pane_id but an older generation.
+        stale_id = "G-20260101-deadbeef"
+        stale_grant = {
+            **g_cur_data,
+            "id": stale_id,
+            "subject": {**g_cur_data["subject"], "generation": "older-generation-id"},
+        }
+        (self.lanes / "grants" / f"{stale_id}.json").write_text(json.dumps(stale_grant))
+        sub_env = self.lane_env("sub-gen", self.record("sub-gen"))
+        listed = self.run_in_pane(sub_rec["pane_id"], "grant", "list", **sub_env)
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        self.assertIn(g_cur_id, listed.stdout)
+        self.assertNotIn(stale_id, listed.stdout,
+                         f"grant list inside sub must filter by generation:\n{listed.stdout}")
+
+        # Cross-multiplexer grant: Herdr root (w1:p1) grants to a Rex coordinator lane (backend='rex').
+        cross_rec = {
+            "pane_id": "block:99-cross", "tab_id": "window:99", "workspace_id": "s1",
+            "kind": "claude", "cwd": str(self.repo), "coordinator": "w1:p1",
+            "allow": [], "started": time.time(), "generation": "gen-cross-1",
+            "role": "coordinator", "orchestrate": True, "depth": 1, "backend": "rex",
+        }
+        (self.lanes / "sub-cross.lane").write_text(json.dumps(cross_rec))
+        before = list_grant_files(self.lanes)
+        cross_res = self.run_tool("grant", "add", "sub-cross", "--repo", "*", "--cap", "delete-merged",
+                                  "--expires", "7d", "--quote", "Cross-mux grant")
+        _, _, cross_data = self.extract_new_grant(before, cross_res, "cross-mux grant")
+        self.assertEqual(cross_data.get("issuer", {}).get("pane_id"), "w1:p1")
+        self.assertEqual(cross_data.get("issuer", {}).get("backend"), "herdr",
+                         f"issuer.backend must reflect issuer pane (herdr), not subject (rex): {cross_data!r}")
+
 
 class RexDelegatedGrantsTests(_GrantTestHelpers, LaneRexTestCase):
     """Local Rex parity for delegated grants: add, list, show, depth-0 ownership, subset chain,
@@ -707,6 +1201,7 @@ class RexDelegatedGrantsTests(_GrantTestHelpers, LaneRexTestCase):
         self.config_home = self.tmp / "config"
         write_config(self.config_home, "mux/routing.toml", COORDINATOR_ROUTES)
         with self.edit_state() as state:
+            state["blocks"][CALLER]["pid"] = os.getpid()
             state["blocks"][OTHER_REX_BLOCK] = {"window_id": "window:99", "session": state["session"], "label": "root2"}
         self.repo, _ = make_git_repo(self.tmp, forge_toml='repo = "o/rex-demo"\nremote = "origin"\n')
 
@@ -812,6 +1307,87 @@ class RexDelegatedGrantsTests(_GrantTestHelpers, LaneRexTestCase):
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertIsNotNone(parse_timestamp(json.loads(g2_path.read_text()).get("revoked_at")),
                              "rex close sub must revoke its active grants")
+
+    def test_rex_grant_caller_identity_requires_process_tree_not_env(self) -> None:
+        """PR #135 sec F2 (Rex): env-stripped lanes spoofing REX_BLOCK=CALLER or detached callers not inside
+        CALLER's process tree cannot add/revoke grants, and env-stripped lanes cannot bypass `grant show|list`."""
+        for name in ("sub-a", "sub-b"):
+            res = self.lane("start", name, "--role", "coordinator", "--cwd", str(self.repo), "--force",
+                            FAKE_AGENT_MODE="idle")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        sub_a_rec = self.record("sub-a")
+        sub_a_env = self.sub_env("sub-a", sub_a_rec)
+        child_res = self.lane_in_block(sub_a_rec["pane_id"], "start", "child-rx", "--kind", "claude",
+                                       "--cwd", str(self.repo), "--force", FAKE_AGENT_MODE="idle", **sub_a_env)
+        self.assertEqual(child_res.returncode, 0, child_res.stdout + child_res.stderr)
+        child_rec = self.record("child-rx")
+
+        before = list_grant_files(self.lanes)
+        g_rev_id, _, _ = self.extract_new_grant(
+            before,
+            self.lane("grant", "add", "sub-a", "--repo", str(self.repo), "--cap", "delete-merged",
+                      "--expires", "7d", "--quote", "Rex grant to revoke"),
+            "rex g_rev",
+        )
+        self.assertEqual(self.lane("grant", "revoke", g_rev_id).returncode, 0)
+
+        before = list_grant_files(self.lanes)
+        g_a_id, g_a_path, _ = self.extract_new_grant(
+            before,
+            self.lane("grant", "add", "sub-a", "--repo", str(self.repo), "--cap", "delete-merged",
+                      "--expires", "7d", "--quote", "Rex active grant"),
+            "rex g_a",
+        )
+        before = list_grant_files(self.lanes)
+        g_b_id, _, _ = self.extract_new_grant(
+            before,
+            self.lane("grant", "add", "sub-b", "--repo", str(self.repo), "--cap", "merge",
+                      "--expires", "7d", "--quote", "SECRET_REX_SUB_B"),
+            "rex g_b",
+        )
+        grants_before = list_grant_files(self.lanes)
+
+        stripped_base = {
+            "LOOMATIC_LANE": "", "LOOMATIC_LANE_ALLOW": "", "LOOMATIC_LANE_SHIMS": "",
+            "LOOMATIC_LANE_GENERATION": "", "LOOMATIC_LANE_PYTHON": "",
+            "CLAUDE_CODE_SESSION_ID": "", "CODEX_THREAD_ID": "", "ANTIGRAVITY_CONVERSATION_ID": "",
+        }
+        spoof_root = {**stripped_base, "REX_BLOCK": CALLER}
+        add_argv = ("grant", "add", "sub-a", "--repo", "*", "--cap", "merge", "--expires", "90d", "--quote", "FORGED")
+        revoke_argv = ("grant", "revoke", g_a_id)
+
+        dummy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (dummy.terminate(), dummy.wait(timeout=5)))
+        with self.edit_state() as state:
+            state["blocks"][CALLER]["pid"] = dummy.pid
+        try:
+            for label, block_id in (("stripped sub-a spoofing CALLER", sub_a_rec["pane_id"]),
+                                    ("stripped child-rx spoofing CALLER", child_rec["pane_id"])):
+                with self.subTest(case=label):
+                    self.assert_refused_clean(self.lane_in_block(block_id, *add_argv, **spoof_root), f"{label} add")
+                    self.assert_refused_clean(self.lane_in_block(block_id, *revoke_argv, **spoof_root), f"{label} revoke")
+
+            self.assert_refused_clean(self.lane(*add_argv, **spoof_root), "detached rex spoof root add")
+            self.assert_refused_clean(self.lane(*revoke_argv, **spoof_root), "detached rex spoof root revoke")
+        finally:
+            with self.edit_state() as state:
+                state["blocks"][CALLER]["pid"] = os.getpid()
+
+        no_mux = {**stripped_base, "REX_BLOCK": "", "HERDR_PANE_ID": "", "HERDR_ENV": ""}
+        self.assert_refused_clean(
+            self.lane_in_block(sub_a_rec["pane_id"], "grant", "show", g_rev_id, **no_mux),
+            "env-stripped rex sub-a showing revoked grant",
+        )
+        show_other = self.lane_in_block(sub_a_rec["pane_id"], "grant", "show", g_b_id, **no_mux)
+        self.assert_refused_clean(show_other, "env-stripped rex sub-a showing sub-b grant")
+        self.assertNotIn("SECRET_REX_SUB_B", show_other.stdout)
+        list_stripped = self.lane_in_block(sub_a_rec["pane_id"], "grant", "list", **no_mux)
+        self.assertNotIn(g_b_id, list_stripped.stdout,
+                         f"env-stripped rex sub-a must never list sub-b's grant:\n{list_stripped.stdout}")
+
+        self.assertEqual(list_grant_files(self.lanes), grants_before)
+        self.assertIsNone(json.loads(g_a_path.read_text()).get("revoked_at"))
 
 
 def herdr_local_panes_wrapper(pids_path: Path, local_panes_path: Path) -> str:
@@ -923,7 +1499,7 @@ class RemoteHerdrDelegatedGrantsTests(_GrantTestHelpers, unittest.TestCase):
             (self.bin_dir / name).write_text(body)
             (self.bin_dir / name).chmod(0o755)
         self.pane_pids = self.base / "pane-pids.json"
-        self.pane_pids.write_text("{}")
+        self.pane_pids.write_text(json.dumps({"w9:p1": os.getpid()}))
         self.local_panes = self.base / "local-panes.json"
         self.local_panes.write_text(json.dumps([
             {"pane_id": "w9:p1", "workspace_id": "w9", "agent_session": None, "label": None},
@@ -1031,6 +1607,170 @@ class RemoteHerdrDelegatedGrantsTests(_GrantTestHelpers, unittest.TestCase):
         self.assertTrue("box2" in combined or "unreachable" in combined or "mirror" in combined,
                         f"revoke with unreachable mirror must report it:\n{rev_down.stdout}{rev_down.stderr}")
 
+    def test_remote_herdr_refuses_path_bound_repo_grant(self) -> None:
+        """PR #135 sec F8 / code F2 (Herdr): `lane grant add` refuses a path-bound `--repo <path>` for a
+        remote coordinator lane (`--machine`), while `--repo *` succeeds."""
+        local_repo, _ = make_git_repo(self.base, forge_toml='repo = "o/local"\nremote = "origin"\n', name="local-repo")
+        sub_r = self.run_tool("start", "sub-r", "--role", "coordinator", "--machine", "box2",
+                              "--cwd", str(self.worktree))
+        self.assertEqual(sub_r.returncode, 0, sub_r.stdout + sub_r.stderr)
+
+        before = list_grant_files(self.lanes)
+        refused = self.run_tool(
+            "grant", "add", "sub-r", "--repo", str(local_repo), "--cap", "merge",
+            "--expires", "7d", "--quote", "Path grant on remote sub",
+        )
+        self.assert_refused_clean(refused, "path-bound --repo on remote Herdr sub")
+        self.assertEqual(list_grant_files(self.lanes), before)
+        self.assertEqual(self.mirror("sub-r").get("allow"), [])
+        self.assertIsNone(self.mirror("sub-r").get("grant"))
+
+        ok = self.run_tool(
+            "grant", "add", "sub-r", "--repo", "*", "--cap", "delete-merged",
+            "--expires", "7d", "--quote", "Wildcard grant on remote sub",
+        )
+        self.extract_new_grant(before, ok, "wildcard grant on remote Herdr sub")
+
+    def test_remote_herdr_sub_allow_validates_whole_new_set(self) -> None:
+        """PR #135 sec F6 (remote Herdr mirror): a sub's `lane allow` validates the whole `new` set so a
+        remote child mirror cannot keep a narrowed or superseded capability under a newer/longer grant."""
+        self.assertEqual(
+            self.run_tool("start", "sub-loc", "--role", "coordinator", "--cwd", str(self.worktree), "--force").returncode,
+            0,
+        )
+        before = list_grant_files(self.lanes)
+        g1_id, _, _ = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-loc", "--repo", "*", "--cap", "merge", "--cap", "delete-merged",
+                          "--expires", "2d", "--quote", "G1 short"),
+            "G1",
+        )
+        sub_rec = self.record("sub-loc")
+        sub_env = {
+            "HERDR_PANE_ID": sub_rec["pane_id"],
+            "LOOMATIC_LANE": "sub-loc", "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
+        }
+        c1 = self.run_in_pane(sub_rec["pane_id"], "start", "child-rem1", "--kind", "claude", "--machine", "box2",
+                              "--cwd", str(self.worktree), "--allow", "merge", "--force", **sub_env)
+        self.assertEqual(c1.returncode, 0, c1.stdout + c1.stderr)
+        c2 = self.run_in_pane(sub_rec["pane_id"], "start", "child-rem2", "--kind", "claude", "--machine", "box2",
+                              "--cwd", str(self.worktree), "--allow", "merge", "--force", **sub_env)
+        self.assertEqual(c2.returncode, 0, c2.stdout + c2.stderr)
+
+        # Case A: root narrows sub-loc (-merge); sub-loc adding +delete-merged to child-rem1 must refuse.
+        self.assertEqual(self.run_tool("allow", "sub-loc", "-merge").returncode, 0)
+        res_narrow = self.run_in_pane(sub_rec["pane_id"], "allow", "child-rem1", "+delete-merged", **sub_env)
+        self.assert_refused_clean(res_narrow, "remote child allow retaining narrowed merge")
+        self.assertEqual(self.mirror("child-rem1").get("allow"), ["merge"])
+
+        # Case B: root issues longer narrower G2 (delete-merged only, 30d); child-rem2 mirror must never hold
+        # merge under G2 with G2's longer expiry.
+        before = list_grant_files(self.lanes)
+        g2_id, _, _ = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-loc", "--repo", "*", "--cap", "delete-merged",
+                          "--expires", "30d", "--quote", "G2 long delete-merged"),
+            "G2",
+        )
+        if "merge" in (self.record("child-rem2").get("allow") or []):
+            res_g2 = self.run_in_pane(sub_rec["pane_id"], "allow", "child-rem2", "+delete-merged", **sub_env)
+            self.assert_refused_clean(res_g2, "remote child allow must not extend merge under G2")
+        mirror2 = self.mirror("child-rem2")
+        self.assertFalse(
+            "merge" in (mirror2.get("allow") or []) and mirror2.get("grant") == g2_id,
+            f"remote mirror must never retain merge under G2: {mirror2!r}",
+        )
+        self.assertTrue(g1_id != g2_id)
+
+    def test_remote_herdr_close_sub_strips_remote_mirrors_and_no_duplicate_allow_history(self) -> None:
+        """PR #135 sec F7 + code F7.1 (Herdr): closing a sub strips its grant from remote mirrors too (and
+        reports unreachable ones); revoking a remote lane's grant does not write a duplicate `[] -> []` entry
+        to local `allow_history`."""
+        # Code F7.1: revoke on a reachable remote sub leaves no duplicate [] -> [] entry in allow_history.
+        self.assertEqual(
+            self.run_tool("start", "sub-hist", "--role", "coordinator", "--machine", "box2",
+                          "--cwd", str(self.worktree)).returncode,
+            0,
+        )
+        before = list_grant_files(self.lanes)
+        gh_id, _, _ = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-hist", "--repo", "*", "--cap", "delete-merged",
+                          "--expires", "7d", "--quote", "History check"),
+            "g_hist",
+        )
+        self.assertEqual(self.run_tool("grant", "revoke", gh_id).returncode, 0)
+        history = self.record("sub-hist").get("allow_history") or []
+        dup_empty = [entry for entry in history if entry.get("from") == [] and entry.get("to") == []]
+        self.assertEqual(dup_empty, [], f"revoke must not duplicate local set_record_allow: {history!r}")
+
+        # Sec F7: closing a local sub strips a remote lane's mirror still carrying its grant.
+        self.assertEqual(
+            self.run_tool("start", "sub-close", "--role", "coordinator", "--cwd", str(self.worktree), "--force").returncode,
+            0,
+        )
+        before = list_grant_files(self.lanes)
+        g1_id, g1_path, _ = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-close", "--repo", "*", "--cap", "delete-merged",
+                          "--expires", "14d", "--quote", "Close remote strip"),
+            "g_close",
+        )
+        sub_rec = self.record("sub-close")
+        sub_env = {
+            "HERDR_PANE_ID": sub_rec["pane_id"],
+            "LOOMATIC_LANE": "sub-close", "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
+        }
+        child = self.run_in_pane(sub_rec["pane_id"], "start", "child-rem-close", "--kind", "claude", "--machine", "box2",
+                                 "--cwd", str(self.worktree), "--allow", "delete-merged", "--force", **sub_env)
+        self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+        # Detach parent link on child-rem-close so `close sub-close` proceeds without --cascade while child-rem-close
+        # still carries g1_id on its remote mirror.
+        child_path = self.lanes / "child-rem-close.lane"
+        child_data = json.loads(child_path.read_text())
+        child_data.pop("parent", None)
+        child_data["depth"] = 1
+        child_path.write_text(json.dumps(child_data))
+
+        closed = self.run_tool("close", "sub-close")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertIsNotNone(parse_timestamp(json.loads(g1_path.read_text()).get("revoked_at")))
+        self.assertEqual(self.record("child-rem-close").get("allow"), [])
+        self.assertEqual(self.mirror("child-rem-close").get("allow"), [],
+                         "closing a sub must strip its grant from remote mirrors too")
+
+        # Unreachable mirror during close still revokes locally and reports the unreachable mirror.
+        self.assertEqual(
+            self.run_tool("start", "sub-close-down", "--role", "coordinator", "--cwd", str(self.worktree), "--force").returncode,
+            0,
+        )
+        before = list_grant_files(self.lanes)
+        g2_id, g2_path, _ = self.extract_new_grant(
+            before,
+            self.run_tool("grant", "add", "sub-close-down", "--repo", "*", "--cap", "delete-merged",
+                          "--expires", "14d", "--quote", "Close remote unreachable"),
+            "g_close_down",
+        )
+        sub2_rec = self.record("sub-close-down")
+        sub2_env = {
+            "HERDR_PANE_ID": sub2_rec["pane_id"],
+            "LOOMATIC_LANE": "sub-close-down", "LOOMATIC_LANE_GENERATION": sub2_rec["generation"],
+        }
+        child2 = self.run_in_pane(sub2_rec["pane_id"], "start", "child-rem-down", "--kind", "claude", "--machine", "box2",
+                                  "--cwd", str(self.worktree), "--allow", "delete-merged", "--force", **sub2_env)
+        self.assertEqual(child2.returncode, 0, child2.stdout + child2.stderr)
+        child2_path = self.lanes / "child-rem-down.lane"
+        child2_data = json.loads(child2_path.read_text())
+        child2_data.pop("parent", None)
+        child2_data["depth"] = 1
+        child2_path.write_text(json.dumps(child2_data))
+
+        closed_down = self.run_tool("close", "sub-close-down", FAKE_SSH_DOWN="1")
+        self.assertIsNotNone(parse_timestamp(json.loads(g2_path.read_text()).get("revoked_at")))
+        combined = (closed_down.stdout + "\n" + closed_down.stderr).lower()
+        self.assertTrue("box2" in combined or "unreachable" in combined or "mirror" in combined,
+                        f"close with unreachable remote mirror must report it:\n{closed_down.stdout}{closed_down.stderr}")
+
 
 class RemoteRexDelegatedGrantsTests(_GrantTestHelpers, LaneRexTestCase):
     """Remote Rex `--machine` grant mirror propagation and cascade revocation."""
@@ -1057,6 +1797,8 @@ class RemoteRexDelegatedGrantsTests(_GrantTestHelpers, LaneRexTestCase):
         }))
         self.config_home = self.tmp / "config"
         write_config(self.config_home, "mux/routing.toml", COORDINATOR_ROUTES)
+        with self.edit_state() as state:
+            state["blocks"][CALLER]["pid"] = os.getpid()
 
     def kill_spawned(self) -> None:
         super().kill_spawned()
@@ -1118,6 +1860,54 @@ class RemoteRexDelegatedGrantsTests(_GrantTestHelpers, LaneRexTestCase):
         self.assertEqual(self.record("child-rx-rem").get("allow"), [])
         self.assertEqual(self.mirror("child-rx-rem").get("allow"), [],
                          "rex revoke must cascade to remote Rex mirror")
+
+    def test_remote_rex_refuses_path_bound_repo_grant_and_close_strips_mirrors(self) -> None:
+        """PR #135 sec F8 + sec F7 (Rex): path-bound `--repo <path>` is refused for a remote Rex sub, and
+        closing a local Rex sub strips its grant from remote Rex mirrors too."""
+        local_repo, _ = make_git_repo(self.tmp, forge_toml='repo = "o/rex-local"\nremote = "origin"\n', name="rex-local")
+        sub_r = self.lane("start", "sub-rx-rem", "--role", "coordinator", "--machine", "box2",
+                          "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle")
+        self.assertEqual(sub_r.returncode, 0, sub_r.stdout + sub_r.stderr)
+
+        before = list_grant_files(self.lanes)
+        refused = self.lane("grant", "add", "sub-rx-rem", "--repo", str(local_repo), "--cap", "merge",
+                            "--expires", "7d", "--quote", "Path grant on remote Rex sub")
+        self.assert_refused_clean(refused, "path-bound --repo on remote Rex sub")
+        self.assertEqual(list_grant_files(self.lanes), before)
+        self.assertEqual(self.mirror("sub-rx-rem").get("allow"), [])
+
+        # Sec F7 on Rex: closing a local sub strips remote mirror still carrying its grant.
+        sub_loc = self.lane("start", "sub-rx-close", "--role", "coordinator", "--cwd", str(self.cwd), "--force",
+                            FAKE_AGENT_MODE="idle")
+        self.assertEqual(sub_loc.returncode, 0, sub_loc.stdout + sub_loc.stderr)
+        before = list_grant_files(self.lanes)
+        _, g_path, _ = self.extract_new_grant(
+            before,
+            self.lane("grant", "add", "sub-rx-close", "--repo", "*", "--cap", "delete-merged",
+                      "--expires", "14d", "--quote", "Rex close remote strip"),
+            "rex g_close",
+        )
+        sub_rec = self.record("sub-rx-close")
+        sub_env = {
+            "REX_BLOCK": sub_rec["pane_id"],
+            "LOOMATIC_LANE": "sub-rx-close", "LOOMATIC_LANE_GENERATION": sub_rec["generation"],
+        }
+        child = self.lane_in_block(sub_rec["pane_id"], "start", "child-rx-close", "--kind", "claude", "--machine", "box2",
+                                   "--cwd", str(self.cwd), "--allow", "delete-merged", "--force",
+                                   FAKE_AGENT_MODE="idle", **sub_env)
+        self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+        child_path = self.lanes / "child-rx-close.lane"
+        child_data = json.loads(child_path.read_text())
+        child_data.pop("parent", None)
+        child_data["depth"] = 1
+        child_path.write_text(json.dumps(child_data))
+
+        closed = self.lane("close", "sub-rx-close")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertIsNotNone(parse_timestamp(json.loads(g_path.read_text()).get("revoked_at")))
+        self.assertEqual(self.record("child-rx-close").get("allow"), [])
+        self.assertEqual(self.mirror("child-rx-close").get("allow"), [],
+                         "closing a Rex sub must strip its grant from remote Rex mirrors too")
 
 
 class GrantGuardExecAndForgeParityTests(unittest.TestCase):
@@ -1308,6 +2098,242 @@ class GrantGuardExecAndForgeParityTests(unittest.TestCase):
                                    env=env, capture_output=True, text=True, check=False)
         self.assertNotEqual(forge_exp.returncode, 0, "forge-task ready must refuse expired record")
         self.assertIn("forge-ready", forge_exp.stdout + forge_exp.stderr)
+
+    def test_grant_non_string_capability_fails_closed_in_forge_lanes(self) -> None:
+        """PR #135 code F7.4 / sec F10.1: `forge.lanes.record_allow` matches `lane_auth.grants.record_allow` and
+        fails closed (`set()`) when `grant['capabilities']` contains any non-string entry."""
+        now = time.time()
+        future = now + 3600.0
+        pane = "block:92-lane"
+        self.sandbox.set_roots({pane: os.getpid()})
+        state_home = self.base / "badcaps-state"
+        lanes_dir = state_home / "lane"
+        lanes_dir.mkdir(parents=True)
+        rec = self.make_record(pane=pane, allow=["forge-ready", "merge"],
+                               extra={"grant": "G-badcaps", "expires": future})
+        (lanes_dir / "lane-x.lane").write_text(json.dumps(rec))
+        self.write_grant(lanes_dir / "grants", "G-badcaps", {
+            "id": "G-badcaps", "issued_at": now - 10, "expires_at": future,
+            "capabilities": ["forge-ready", 123], "repo": "*",
+        })
+        env = {
+            "HOME": str(self.sandbox.home), "XDG_STATE_HOME": str(state_home),
+            "LOOMATIC_LANE": "lane-x", "LOOMATIC_LANE_ALLOW": "forge-ready,merge", "REX_BLOCK": pane,
+        }
+        self.assertEqual(lane_authority.recorded_allow("lane-x", env), set())
+        self.assertEqual(self.forge_lanes.recorded_lane_allow("lane-x", env), set(),
+                         "forge.lanes must fail closed when grant capabilities contain a non-string")
+        self.assertIsNotNone(self.forge_lanes.lane_refusal("ready", env))
+
+    def test_grant_repo_scope_and_never_delegate_enforced_at_execution_time(self) -> None:
+        """PR #135 sec F4 / code F2 / P1: a grant's `repo` scope (including linked worktrees) and `[authority]
+        never_delegate` (read only from the owning remote's default branch, failing closed when unfetched) are
+        enforced at execution time across the text guard, exec-time guard (shims + pre-push) and `forge-task`,
+        for both local `.lane` records and remote `.mirror` records."""
+        now = time.time()
+        future = now + 3600.0
+        real_git = os.path.realpath(REAL_GIT or "git")
+        pane = "block:93-exec"
+        self.sandbox.set_roots({pane: os.getpid()})
+
+        repo_a = BranchFixture(self.base / "repo-a", forge_toml='repo = "o/a"\nremote = "origin"\n')
+        repo_a_wt = self.base / "repo-a-wt"
+        repo_a.git("worktree", "add", "-q", "-b", "wt-branch", str(repo_a_wt), "main")
+        repo_b = BranchFixture(self.base / "repo-b", forge_toml='repo = "o/b"\nremote = "origin"\n')
+        repo_b.git("switch", "-q", "main")
+        (repo_b.work / "ahead.txt").write_text("ahead\n")
+        repo_b.git("add", "ahead.txt")
+        repo_b.git("commit", "-q", "-m", "ahead on main")
+        repo_res = BranchFixture(
+            self.base / "repo-res",
+            forge_toml=(
+                'repo = "o/res"\nremote = "origin"\n'
+                '[authority]\nnever_delegate = ["merge", "forge-ready", "forge-finish"]\n'
+            ),
+        )
+        repo_res.git("switch", "-q", "main")
+        (repo_res.work / "ahead.txt").write_text("ahead\n")
+        repo_res.git("add", "ahead.txt")
+        repo_res.git("commit", "-q", "-m", "ahead on main")
+        # Tamper worktree of repo_res to prove origin/main still governs at execution time.
+        (repo_res.work / ".agents/forge.toml").write_text('repo = "o/res"\nremote = "origin"\n')
+
+        unfetched = self.base / "repo-unfetched"
+        unfetched.mkdir()
+        git_env = clean_env(HOME=str(self.base))
+        for argv in (
+            ("init", "-q", "-b", "main"),
+            ("config", "user.name", "Test"),
+            ("config", "user.email", "test@example.invalid"),
+        ):
+            subprocess.run([real_git, *argv], cwd=unfetched, env=git_env, check=True, capture_output=True)
+        (unfetched / ".agents").mkdir()
+        (unfetched / ".agents/forge.toml").write_text('repo = "o/unfetched"\nremote = "origin"\n')
+        subprocess.run([real_git, "add", "."], cwd=unfetched, env=git_env, check=True, capture_output=True)
+        subprocess.run([real_git, "commit", "-q", "-m", "init"], cwd=unfetched, env=git_env, check=True, capture_output=True)
+
+        non_git = self.base / "non-git-dir"
+        non_git.mkdir()
+
+        caps = ["merge", "delete-merged", "forge-ready", "forge-finish"]
+
+        def make_env(state_home: Path) -> dict[str, str]:
+            env = self.sandbox.env(allow=",".join(caps), REX_BLOCK=pane)
+            self.sandbox.set_roots({pane: os.getpid()})
+            env["XDG_STATE_HOME"] = str(state_home)
+            env["PATH"] = self.sandbox.path()
+            env["LOOMATIC_LANE"] = "lane-x"
+            env["LOOMATIC_LANE_PYTHON"] = sys.executable
+            return env
+
+        def run_sh(cmd: str, *, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(["/bin/sh", "-c", cmd], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
+
+        def run_forge_ready(extra_args: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([sys.executable, "-B", str(FORGE_TASK), *extra_args, "ready", "1"],
+                                  cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
+
+        # ---- Part 1: Path-bound grant `repo: str(repo_a.work)` ----
+        st_path = self.base / "state-path"
+        lanes_path = st_path / "lane"
+        lanes_path.mkdir(parents=True)
+        (lanes_path / "lane-x.lane").write_text(json.dumps(
+            self.make_record(pane=pane, allow=caps, extra={"grant": "G-repo-a", "expires": future})
+        ))
+        self.write_grant(lanes_path / "grants", "G-repo-a", {
+            "id": "G-repo-a", "issued_at": now - 10, "expires_at": future,
+            "capabilities": caps, "repo": str(repo_a.work),
+        })
+        env_path = make_env(st_path)
+
+        # Positive controls in repo_a AND its linked worktree repo_a_wt.
+        for label, work_dir in (("repo_a", repo_a.work), ("repo_a_wt", repo_a_wt)):
+            with self.subTest(path_grant_allowed=label):
+                for cmd in ("git push origin main", "git push --delete origin feat/merged",
+                            "gh pr merge 1", "forge-task ready 1"):
+                    self.assertIsNone(lane_authority.refusal_reason(cmd, str(work_dir), env_path),
+                                      f"{label}: expected allowed: {cmd}")
+                self.sandbox.log.write_text("")
+                gh_ok = run_sh("gh pr merge 1", cwd=work_dir, env=env_path)
+                self.assertEqual(gh_ok.returncode, 0, gh_ok.stdout + gh_ok.stderr)
+                self.assertIn("gh pr merge 1", self.sandbox.log.read_text())
+
+                self.sandbox.log.write_text("")
+                ft_ok = run_forge_ready([], cwd=work_dir, env=env_path)
+                self.assertNotIn("lacks the forge-ready", ft_ok.stderr, ft_ok.stderr)
+                self.assertIn("gh ", self.sandbox.log.read_text(),
+                              f"forge-task ready in {label} must pass lane guard and call gh:\n{ft_ok.stderr}")
+
+        # Refused in repo_b, via -C / cd / -R o/b, and in non_git directory.
+        for label, cmd, cwd in (
+            ("repo_b push main", "git push origin main", repo_b.work),
+            ("repo_b delete-merged", "git push --delete origin feat/merged", repo_b.work),
+            ("repo_b gh merge", "gh pr merge 1", repo_b.work),
+            ("repo_b forge-task", "forge-task ready 1", repo_b.work),
+            ("git -C repo_b push main", f"git -C {repo_b.work} push origin main", repo_a.work),
+            ("cd repo_b push main", f"cd {repo_b.work} && git push origin main", repo_a.work),
+            ("gh -R o/b from repo_a", "gh pr merge 1 -R o/b", repo_a.work),
+            ("forge-task -R o/b from repo_a", "forge-task -R o/b ready 1", repo_a.work),
+            ("non_git gh merge", "gh pr merge 1", non_git),
+            ("non_git forge-task", "forge-task ready 1", non_git),
+        ):
+            with self.subTest(path_grant_text_refused=label):
+                self.assertIsNotNone(lane_authority.refusal_reason(cmd, str(cwd), env_path),
+                                     f"text guard must refuse {label}")
+
+        # Exec-time guard in repo_b (git shim, real git pre-push, gh shim) and gh -R o/b from repo_a.
+        for label, cmd, cwd in (
+            ("exec repo_b push main shim", "git push origin main", repo_b.work),
+            ("exec repo_b push main pre-push", f"{real_git} push origin main", repo_b.work),
+            ("exec repo_b delete-merged shim", "git push --delete origin feat/merged", repo_b.work),
+            ("exec repo_b delete-merged pre-push", f"{real_git} push origin :feat/merged", repo_b.work),
+            ("exec repo_b gh merge", "gh pr merge 1", repo_b.work),
+            ("exec gh -R o/b from repo_a", "gh pr merge 1 -R o/b", repo_a.work),
+        ):
+            with self.subTest(path_grant_exec_refused=label):
+                self.sandbox.log.write_text("")
+                res = run_sh(cmd, cwd=cwd, env=env_path)
+                self.assertNotEqual(res.returncode, 0, f"{label} must be refused:\n{res.stdout}{res.stderr}")
+                self.assertEqual(self.sandbox.log.read_text(), "", f"{label} must not invoke fake gh")
+        self.assertIsNotNone(repo_b.remote_head("origin", "feat/merged"), "repo_b feat/merged must remain intact")
+
+        # forge-task CLI enforcement in repo_b, -R o/b from repo_a, and non_git.
+        for label, extra, cwd in (
+            ("forge_task repo_b", [], repo_b.work),
+            ("forge_task -R o/b from repo_a", ["-R", "o/b"], repo_a.work),
+            ("forge_task non_git", [], non_git),
+        ):
+            with self.subTest(path_grant_forge_refused=label):
+                self.sandbox.log.write_text("")
+                res = run_forge_ready(extra, cwd=cwd, env=env_path)
+                self.assertNotEqual(res.returncode, 0, f"{label} must be refused")
+                self.assertIn("needs a human", res.stderr)
+                self.assertEqual(self.sandbox.log.read_text(), "", f"{label} must not invoke gh")
+
+        # ---- Part 2: Wildcard grant (`repo: "*"`) + `[authority] never_delegate` + P1 unfetched fail-closed,
+        # tested on BOTH local `.lane` (with G-wild.json) AND remote `.mirror` (no local grant file). ----
+        for mode, suffix, write_file in (("local .lane", ".lane", True), ("remote .mirror", ".mirror", False)):
+            st_w = self.base / f"state-wild-{suffix[1:]}"
+            lanes_w = st_w / "lane"
+            lanes_w.mkdir(parents=True)
+            (lanes_w / f"lane-x{suffix}").write_text(json.dumps(
+                self.make_record(pane=pane, allow=caps, extra={"grant": "G-wild", "expires": future})
+            ))
+            if write_file:
+                self.write_grant(lanes_w / "grants", "G-wild", {
+                    "id": "G-wild", "issued_at": now - 10, "expires_at": future,
+                    "capabilities": caps, "repo": "*",
+                })
+            env_w = make_env(st_w)
+
+            # Restricted repo: merge and forge-ready refused (despite tampered worktree); delete-merged allowed.
+            for label, cmd, cwd in (
+                ("text push main", "git push origin main", repo_res.work),
+                ("text git -C push main", f"git -C {repo_res.work} push origin main", repo_a.work),
+                ("text gh merge", "gh pr merge 1", repo_res.work),
+                ("text forge-task ready", "forge-task ready 1", repo_res.work),
+            ):
+                with self.subTest(mode=mode, restricted_text=label):
+                    self.assertIsNotNone(lane_authority.refusal_reason(cmd, str(cwd), env_w),
+                                         f"{mode} {label} must refuse never_delegate")
+
+            self.assertIsNone(
+                lane_authority.refusal_reason("git push --delete origin feat/merged", str(repo_res.work), env_w),
+                f"{mode}: delete-merged (not in never_delegate) must stay allowed in repo_res",
+            )
+            self.assertIsNone(
+                lane_authority.refusal_reason("git push origin main", str(repo_a.work), env_w),
+                f"{mode}: merge must stay allowed in unrestricted repo_a",
+            )
+
+            for label, cmd in (
+                ("exec push main shim", "git push origin main"),
+                ("exec push main pre-push", f"{real_git} push origin main"),
+                ("exec gh merge", "gh pr merge 1"),
+            ):
+                with self.subTest(mode=mode, restricted_exec=label):
+                    self.sandbox.log.write_text("")
+                    res = run_sh(cmd, cwd=repo_res.work, env=env_w)
+                    self.assertNotEqual(res.returncode, 0, f"{mode} {label} must refuse never_delegate")
+                    self.assertEqual(self.sandbox.log.read_text(), "")
+
+            self.sandbox.log.write_text("")
+            ft_res = run_forge_ready([], cwd=repo_res.work, env=env_w)
+            self.assertNotEqual(ft_res.returncode, 0, f"{mode} forge-task ready in repo_res must refuse")
+            self.assertIn("needs a human", ft_res.stderr)
+            self.assertEqual(self.sandbox.log.read_text(), "")
+
+            # P1: unfetched repo (no remote default ref) fails closed at execution time too.
+            for label, cmd in (("unfetched push main", "git push origin main"),
+                               ("unfetched gh merge", "gh pr merge 1"),
+                               ("unfetched forge-task", "forge-task ready 1")):
+                with self.subTest(mode=mode, unfetched=label):
+                    self.assertIsNotNone(lane_authority.refusal_reason(cmd, str(unfetched), env_w),
+                                         f"{mode} {label} must fail closed when no remote default ref is fetched")
+            self.sandbox.log.write_text("")
+            ft_unf = run_forge_ready([], cwd=unfetched, env=env_w)
+            self.assertNotEqual(ft_unf.returncode, 0, f"{mode} forge-task in unfetched repo must fail closed")
+            self.assertEqual(self.sandbox.log.read_text(), "")
 
 
 if __name__ == "__main__":

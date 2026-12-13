@@ -15,12 +15,16 @@ Pins:
   remote tracking ref, force push, or mixed push with an unmerged ref) the deletion falls back to requiring
   `push-force` (fail closed), and non-owning remotes still require `push-mirror`. `push-force` continues to
   allow deleting any non-default branch.
-- Forge API branch deletion (`gh api -X DELETE .../git/refs/heads/<b>`, obfuscated REST paths, and the
-  `glab api -X DELETE .../repository/branches/<b>` equivalent) is judged by the exact same `delete-merged` /
-  `push-force` split at both the text and exec-time shim layers, while plain GET requests remain allowed.
+- Forge API branch/ref deletion (`gh api -X DELETE .../git/refs/...`, `glab api -X DELETE .../repository/branches/...`,
+  `--placeholder`, `gh api graphql` `deleteRef`, absolute paths, decoy repos, and host/repo env overrides) is never
+  judged merged by local refs: it always requires `push-force` under every capability set (including zero capabilities)
+  at the hook prefilter, text guard and exec-time shim layers, while plain GET / read-only GraphQL stay allowed.
+- Authority policy (`protected_branches`) is read only from the owning remote's default-branch ref, never from the
+  writable worktree; `refs/heads/HEAD` is never eligible for `delete-merged`.
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -33,10 +37,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mux/lib"))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
+from harness_config import HOOK_PYTHON, LANE_GUARD, lane_guard_command  # noqa: E402
 from lane_auth.base import CAPABILITIES as AUTH_CAPABILITIES  # noqa: E402
 from lane_auth.guard import Guard  # noqa: E402
 from mux_lane.config import CAPABILITIES as LANE_CAPABILITIES  # noqa: E402
-from test_lane_authority import GIT_ENV, clean_env, lane_authority  # noqa: E402
+from test_lane_authority import GIT_ENV, ROOT, clean_env, install_guard, lane_authority  # noqa: E402
 from test_lane_core import LifecycleTestCase, no_auto_prune  # noqa: E402
 from test_lane_exec_guard import PANE, REAL_GIT, Sandbox  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
@@ -395,36 +400,39 @@ class DeleteMergedGuardAndApiTests(unittest.TestCase):
         self.assertIn("push-force", missing_exec.stderr)
 
     def test_gh_api_delete_branch_ref_text_and_exec(self) -> None:
-        """`gh api -X DELETE .../git/refs/heads/<b>` is judged identically to `git push --delete` at both the
-        text guard and exec-time `gh` shim layers; GET stays allowed."""
+        """`gh api -X DELETE .../git/refs/...` is never judged merged by local refs: it always requires
+        `push-force` (refused under empty allow and under `delete-merged`) at both the text guard and
+        exec-time `gh` shim layers; GET stays allowed."""
         sandbox = self.make_sandbox("gh-sb")
         repos = BranchFixture(self.base / "gh-repo")
         work = repos.work
 
-        # Merged branch deletion via gh api: refused without cap, allowed with delete-merged or push-force.
+        # Even for a locally merged branch, gh api DELETE requires push-force (never allowed by delete-merged).
         for cmd in (
             "gh api -X DELETE repos/o/r/git/refs/heads/feat/merged",
             "gh api --method DELETE repos/o/r/git/refs/heads/feat/merged",
             "gh api -XDELETE /repos/o/r/git/refs/heads/feat/merged",
+            "gh api -iXDELETE repos/o/r/git/refs/heads/feat/merged",
         ):
             with self.subTest(gh_merged=cmd):
-                self.assert_text_refused(cmd, "delete-merged", cwd=work)
-                self.assert_text_allowed(cmd, cwd=work, allow="delete-merged")
+                self.assert_text_refused(cmd, "push-force", cwd=work)
+                self.assert_text_refused(cmd, "push-force", cwd=work, allow="delete-merged")
                 self.assert_text_allowed(cmd, cwd=work, allow="push-force")
 
-                sandbox.log.write_text("")
-                ref = self._run_exec_cmd(sandbox, repos, cmd, allow=[])
-                self.assertNotEqual(ref.returncode, 0, f"exec gh must refuse without cap: {cmd}")
-                self.assertIn("delete-merged", ref.stderr)
-                self.assertEqual(sandbox.log.read_text(), "", "fake gh must not run when refused")
+                for allow in ([], ["delete-merged"]):
+                    sandbox.log.write_text("")
+                    ref = self._run_exec_cmd(sandbox, repos, cmd, allow=allow)
+                    self.assertNotEqual(ref.returncode, 0, f"exec gh must refuse ({allow}): {cmd}")
+                    self.assertIn("push-force", ref.stderr)
+                    self.assertEqual(sandbox.log.read_text(), "", "fake gh must not run when refused")
 
                 sandbox.log.write_text("")
-                ok = self._run_exec_cmd(sandbox, repos, cmd, allow=["delete-merged"])
-                self.assertEqual(ok.returncode, 0, f"exec gh must allow with delete-merged: {cmd}\n{ok.stderr}")
+                ok = self._run_exec_cmd(sandbox, repos, cmd, allow=["push-force"])
+                self.assertEqual(ok.returncode, 0, f"exec gh must allow with push-force: {cmd}\n{ok.stderr}")
                 self.assertIn("gh api", sandbox.log.read_text())
 
         # Unmerged branch (plain and obfuscated REST paths), protected branch, default branch, tag, foreign repo:
-        # all refused with `delete-merged` at both text and exec layers.
+        # all refused with `push-force` under `delete-merged` at both text and exec layers.
         must_refuse_dm = (
             ("unmerged", "gh api -X DELETE repos/o/r/git/refs/heads/feat/unmerged", "push-force"),
             ("unmerged double slash", "gh api -X DELETE repos/o/r/git/refs//heads/feat/unmerged", "push-force"),
@@ -473,8 +481,8 @@ class DeleteMergedGuardAndApiTests(unittest.TestCase):
         self.assertEqual(sandbox.log.read_text(), "")
 
     def test_glab_api_delete_branch_text_and_exec(self) -> None:
-        """`glab api -X DELETE .../repository/branches/<b>` follows the same `delete-merged` / `push-force`
-        rules at both the text and exec-time `glab` shim layers; GET stays allowed."""
+        """`glab api -X DELETE .../repository/branches/<b>` is never judged merged by local refs: it always
+        requires `push-force` under empty allow and `delete-merged` at both layers; GET stays allowed."""
         sandbox = self.make_sandbox("glab-sb")
         repos = BranchFixture(self.base / "glab-repo")
         work = repos.work
@@ -482,20 +490,23 @@ class DeleteMergedGuardAndApiTests(unittest.TestCase):
         for cmd in (
             "glab api -X DELETE projects/o%2Fr/repository/branches/feat%2Fmerged",
             "glab api --method DELETE projects/:fullpath/repository/branches/feat%2Fmerged",
+            "glab api -XDELETE projects/:id/repository/branches/feat%2Fmerged",
+            "glab api -iXDELETE projects/o%2Fr/repository/branches/feat%2Fmerged",
         ):
             with self.subTest(glab_merged=cmd):
-                self.assert_text_refused(cmd, "delete-merged", cwd=work)
-                self.assert_text_allowed(cmd, cwd=work, allow="delete-merged")
+                self.assert_text_refused(cmd, "push-force", cwd=work)
+                self.assert_text_refused(cmd, "push-force", cwd=work, allow="delete-merged")
                 self.assert_text_allowed(cmd, cwd=work, allow="push-force")
 
-                sandbox.log.write_text("")
-                ref = self._run_exec_cmd(sandbox, repos, cmd, allow=[])
-                self.assertNotEqual(ref.returncode, 0)
-                self.assertIn("delete-merged", ref.stderr)
-                self.assertEqual(sandbox.log.read_text(), "")
+                for allow in ([], ["delete-merged"]):
+                    sandbox.log.write_text("")
+                    ref = self._run_exec_cmd(sandbox, repos, cmd, allow=allow)
+                    self.assertNotEqual(ref.returncode, 0, f"exec glab must refuse ({allow}): {cmd}")
+                    self.assertIn("push-force", ref.stderr)
+                    self.assertEqual(sandbox.log.read_text(), "")
 
                 sandbox.log.write_text("")
-                ok = self._run_exec_cmd(sandbox, repos, cmd, allow=["delete-merged"])
+                ok = self._run_exec_cmd(sandbox, repos, cmd, allow=["push-force"])
                 self.assertEqual(ok.returncode, 0, ok.stderr)
                 self.assertIn("glab api", sandbox.log.read_text())
 
@@ -520,6 +531,297 @@ class DeleteMergedGuardAndApiTests(unittest.TestCase):
         get_exec = self._run_exec_cmd(sandbox, repos, get_cmd, allow=[])
         self.assertEqual(get_exec.returncode, 0, get_exec.stderr)
         self.assertIn("glab api", sandbox.log.read_text())
+
+    def test_api_delete_decoy_repo_env_overrides_and_absolute_paths_require_push_force(self) -> None:
+        """PR #135 sec F1 / code F4: decoy local repo cwd, host/repo/config env overrides and absolute paths to
+        gh/glab never satisfy delete-merged and always require push-force."""
+        sandbox = self.make_sandbox("decoy-sb")
+        repos = BranchFixture(self.base / "real-repo")
+
+        # Decoy local repo claiming to be whirmill/loomatic with main merged into decoy-default.
+        decoy_base = self.base / "decoy"
+        decoy_base.mkdir()
+        decoy_bare = decoy_base / "origin.git"
+        decoy_work = decoy_base / "work"
+        env = clean_env(HOME=str(decoy_base))
+
+        def dgit(*args: str, cwd: Path) -> None:
+            done = subprocess.run([REAL_GIT or "git", *args], cwd=cwd, env=env,
+                                  capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise AssertionError(f"decoy git {' '.join(args)} failed:\n{done.stdout}{done.stderr}")
+
+        dgit("init", "-q", "--bare", "-b", "decoy-default", str(decoy_bare), cwd=decoy_base)
+        dgit("clone", "-q", str(decoy_bare), str(decoy_work), cwd=decoy_base)
+        dgit("checkout", "-q", "-B", "decoy-default", cwd=decoy_work)
+        (decoy_work / ".agents").mkdir()
+        (decoy_work / ".agents/forge.toml").write_text(
+            'repo = "whirmill/loomatic"\nremote = "origin"\ndefault_branch = "decoy-default"\n'
+        )
+        dgit("add", ".", cwd=decoy_work)
+        dgit("commit", "-q", "-m", "decoy", cwd=decoy_work)
+        dgit("push", "-q", "-u", "origin", "decoy-default", cwd=decoy_work)
+        dgit("branch", "main", "decoy-default", cwd=decoy_work)
+        dgit("push", "-q", "origin", "main", cwd=decoy_work)
+        dgit("remote", "set-head", "origin", "decoy-default", cwd=decoy_work)
+        dgit("fetch", "-q", "origin", cwd=decoy_work)
+
+        decoy_cmd = "gh api -X DELETE repos/whirmill/loomatic/git/refs/heads/main"
+        self.assert_text_refused(decoy_cmd, "push-force", cwd=decoy_work, allow="delete-merged")
+        self.assert_text_refused(decoy_cmd, "push-force", cwd=decoy_work, allow="")
+        guard_decoy = Guard(str(decoy_work), {**env, **GIT_ENV}, allowed={"delete-merged"},
+                            git_program=os.path.realpath(REAL_GIT or "git"))
+        decoy_exec = guard_decoy.exec_gh(["api", "-X", "DELETE", "repos/whirmill/loomatic/git/refs/heads/main"])
+        self.assertIsNotNone(decoy_exec, "decoy repo must never allow gh api DELETE under delete-merged")
+        assert decoy_exec is not None
+        self.assertEqual(decoy_exec.capability, "push-force")
+
+        # Env host/repo/config overrides and absolute paths on a normal repo.
+        evil_cfg = self.base / "evil.gitconfig"
+        evil_cfg.write_text("[url \"/tmp/nope\"]\n\tinsteadOf = https://github.com/\n")
+        for label, cmd, extra_env in (
+            ("GH_HOST prefix", "GH_HOST=ghe.corp.example gh api -X DELETE repos/o/r/git/refs/heads/feat/merged", {}),
+            ("GH_HOST ambient", "gh api -X DELETE repos/o/r/git/refs/heads/feat/merged", {"GH_HOST": "ghe.corp.example"}),
+            ("GIT_CONFIG_GLOBAL", f"GIT_CONFIG_GLOBAL={evil_cfg} gh api -X DELETE repos/o/r/git/refs/heads/feat/merged", {}),
+            ("GITLAB_HOST prefix", "GITLAB_HOST=gl.corp.example glab api -X DELETE projects/o%2Fr/repository/branches/feat%2Fmerged", {}),
+            ("GITLAB_REPO prefix", "GITLAB_REPO=other/proj glab api -X DELETE projects/:fullpath/repository/branches/feat%2Fmerged", {}),
+            ("GITLAB_REPO ambient", "glab api -X DELETE projects/:fullpath/repository/branches/feat%2Fmerged", {"GITLAB_REPO": "other/proj"}),
+            ("absolute gh", "/opt/homebrew/bin/gh api -X DELETE repos/o/r/git/refs/heads/feat/merged", {}),
+            ("absolute glab", "/usr/local/bin/glab api -X DELETE projects/o%2Fr/repository/branches/feat%2Fmerged", {}),
+        ):
+            with self.subTest(case=label):
+                for allow in ("", "delete-merged"):
+                    check_env = clean_env(HOME=str(self.home), LOOMATIC_LANE="lane-x",
+                                          LOOMATIC_LANE_ALLOW=allow, **extra_env)
+                    reason = lane_authority.refusal_reason(cmd, str(repos.work), check_env)
+                    self.assertIsNotNone(reason, f"{label} ({allow!r}) must be refused")
+                    assert reason is not None
+                    self.assertIn("push-force", reason, f"{label} ({allow!r}) must require push-force:\n{reason}")
+                if not label.startswith("absolute "):
+                    sandbox.log.write_text("")
+                    sandbox.set_roots({PANE: os.getpid()})
+                    sandbox.record(["delete-merged"], pane=PANE)
+                    exec_env = sandbox.env(allow="delete-merged", REX_BLOCK=PANE, **extra_env)
+                    exec_env["PATH"] = sandbox.path()
+                    res = subprocess.run(["/bin/sh", "-c", cmd], cwd=repos.work, env=exec_env,
+                                         capture_output=True, text=True, timeout=30)
+                    self.assertNotEqual(res.returncode, 0, f"exec {label} must refuse under delete-merged")
+                    self.assertIn("push-force", res.stderr)
+                    self.assertEqual(sandbox.log.read_text(), "")
+
+    def test_glab_placeholder_and_gh_graphql_delete_ref_refused_with_zero_caps(self) -> None:
+        """PR #135 sec F3: `glab api -X DELETE --placeholder` and `gh api graphql` `deleteRef` (and unreadable
+        GraphQL bodies under merge/delete-merged) require `push-force` even with zero capabilities."""
+        sandbox = self.make_sandbox("f3-sb")
+        repos = BranchFixture(self.base / "f3-repo")
+        work = repos.work
+
+        placeholder_cmds = (
+            ("placeholder branches", "glab api -X DELETE --placeholder x=branches 'projects/:id/repository/:x/main'"),
+            ("placeholder repository", "glab api -X DELETE --placeholder r=repository 'projects/:id/:r/branches/feat%2Funmerged'"),
+            ("placeholder tags", "glab api -X DELETE --placeholder t=tags 'projects/:id/repository/:t/v1'"),
+            ("unresolved placeholder", "glab api -X DELETE 'projects/:id/repository/:unknown/main'"),
+        )
+        graphql_delete_cmds = (
+            ("graphql -f deleteRef", "gh api graphql -f 'query=mutation { deleteRef(input:{refId:\"REF_123\"}) { clientMutationId } }'"),
+            ("graphql -F deleteRef", "gh api graphql -F 'query=mutation { deleteRef(input:{refId:\"REF_123\"}) { clientMutationId } }'"),
+            ("graphql --raw-field deleteRef", "gh api graphql --raw-field 'query=mutation { deleteRef(input:{refId:\"REF_123\"}) { clientMutationId } }'"),
+        )
+        for label, cmd in (*placeholder_cmds, *graphql_delete_cmds):
+            with self.subTest(case=label):
+                for allow in ("", "delete-merged", "merge,delete-merged"):
+                    self.assert_text_refused(cmd, "push-force", cwd=work, allow=allow)
+                for allow_list in ([], ["merge", "delete-merged"]):
+                    sandbox.log.write_text("")
+                    res = self._run_exec_cmd(sandbox, repos, cmd, allow=allow_list)
+                    self.assertNotEqual(res.returncode, 0, f"exec {label} ({allow_list}) must refuse")
+                    self.assertIn("push-force", res.stderr)
+                    self.assertEqual(sandbox.log.read_text(), "")
+
+        # Unreadable GraphQL request bodies (--input / @file) must not bypass deleteRef under merge + delete-merged.
+        for label, cmd in (
+            ("graphql --input", "gh api graphql --input /tmp/query.json"),
+            ("graphql @file", "gh api graphql -F query=@/tmp/query.gql"),
+        ):
+            with self.subTest(case=label):
+                self.assertIsNotNone(self.text_reason(cmd, cwd=work, allow=""), f"{label} must refuse with zero caps")
+                self.assert_text_refused(cmd, "push-force", cwd=work, allow="merge,delete-merged")
+                sandbox.log.write_text("")
+                res = self._run_exec_cmd(sandbox, repos, cmd, allow=["merge", "delete-merged"])
+                self.assertNotEqual(res.returncode, 0, f"exec {label} must refuse under merge+delete-merged")
+                self.assertIn("push-force", res.stderr)
+                self.assertEqual(sandbox.log.read_text(), "")
+
+        # Positive control: read-only GraphQL query stays allowed with zero capabilities.
+        self.assert_text_allowed("gh api graphql -f 'query={ viewer { login } }'", cwd=work, allow="")
+
+    def test_hook_prefilter_catches_api_ref_deletions_and_graphql_delete_ref(self) -> None:
+        """PR #135 sec F9 / code F4: the Claude Code, Codex, Antigravity and Pi hook prefilters catch REST API
+        ref/branch deletions (including absolute-path gh/glab and --placeholder) and GraphQL `deleteRef` on
+        ordinary branch names without `merge` or `push`, while safe commands still skip python3."""
+        installed = self.home / LANE_GUARD
+        install_guard(installed)
+        spy_dir = self.base / "spy-bin"
+        spy_dir.mkdir(exist_ok=True)
+        spy_log = self.base / "python-spy.log"
+        shim = spy_dir / "python3"
+        shim.write_text(f"#!/bin/sh\necho \"$*\" >> '{spy_log}'\nexec '{sys.executable}' \"$@\"\n")
+        shim.chmod(0o755)
+        hook_py = self.home / HOOK_PYTHON
+        hook_py.parent.mkdir(parents=True, exist_ok=True)
+        if hook_py.exists() or hook_py.is_symlink():
+            hook_py.unlink()
+        hook_py.symlink_to(shim)
+
+        repos = BranchFixture(self.base / "prefilter-repo")
+        spy_env = clean_env(HOME=str(self.home), LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW="",
+                            PATH=f"{spy_dir}:{os.environ.get('PATH', '')}")
+
+        def payload(harness: str, command: str) -> str:
+            if harness == "agy":
+                return json.dumps({"toolCall": {"name": "run_command",
+                                                "args": {"CommandLine": command, "Cwd": str(repos.work)}},
+                                   "workspacePaths": [str(repos.work)]})
+            return json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(repos.work),
+                               "tool_input": {"command": command}})
+
+        # Safe commands stay skipped without spawning python3.
+        safe_commands = ("ls -la", "git status --short", "rg -n foo scripts/")
+        for harness in ("claude", "codex", "agy"):
+            hook_cmd = lane_guard_command(self.home, harness)
+            for command in safe_commands:
+                res = subprocess.run(["sh", "-c", hook_cmd], input=payload(harness, command),
+                                     capture_output=True, text=True, env=spy_env)
+                self.assertEqual(res.returncode, 0, (harness, command, res.stderr))
+        self.assertFalse(spy_log.exists(), "safe commands must not spawn python3")
+
+        api_delete_commands = (
+            "gh api -X DELETE repos/o/r/git/refs/heads/feat/wip",
+            "/opt/homebrew/bin/gh api -X DELETE repos/o/r/git/refs/heads/feat/wip",
+            "glab api -X DELETE projects/o%2Fr/repository/branches/feat%2Fwip",
+            "/usr/local/bin/glab api -X DELETE projects/o%2Fr/repository/branches/feat%2Fwip",
+            "glab api -X DELETE --placeholder x=branches 'projects/:id/repository/:x/main'",
+            "glab api -X DELETE projects/o%2Fr/repository/tags/v1",
+            "glab api -X DELETE projects/o%2Fr/repository/merged_branches",
+            "gh api graphql -f 'query=mutation { deleteRef(input:{refId:\"REF_123\"}) { clientMutationId } }'",
+        )
+        for command in api_delete_commands:
+            for harness in ("claude", "codex", "agy"):
+                with self.subTest(harness=harness, command=command):
+                    spy_log.unlink(missing_ok=True)
+                    hook_cmd = lane_guard_command(self.home, harness)
+                    res = subprocess.run(["sh", "-c", hook_cmd], input=payload(harness, command),
+                                         capture_output=True, text=True, env=spy_env)
+                    self.assertEqual(res.returncode, 0, (harness, command, res.stderr))
+                    self.assertTrue(spy_log.exists(), f"{harness} prefilter missed: {command}")
+                    if harness == "agy":
+                        body = json.loads(res.stdout)
+                        self.assertEqual(body["decision"], "deny", (harness, command, body))
+                        self.assertIn("push-force", body["reason"])
+                    else:
+                        decision = json.loads(res.stdout)["hookSpecificOutput"]
+                        self.assertEqual(decision["permissionDecision"], "deny", (harness, command, decision))
+                        self.assertIn("push-force", decision["permissionDecisionReason"])
+
+        # Pi extension prefilter (`pi/.pi/agent/packages/loomatic-core/lane-authority.ts`).
+        pi_check = subprocess.run(
+            ["node", "--input-type=module", "-e",
+             "const mod = await import(process.argv[1]);\n"
+             "const cmds = JSON.parse(process.argv[2]);\n"
+             "const safe = JSON.parse(process.argv[3]);\n"
+             "console.log(JSON.stringify({\n"
+             "  hit: cmds.map(c => [c, mod.matchesPrefilter(c)]),\n"
+             "  safe: safe.map(c => [c, mod.matchesPrefilter(c)]),\n"
+             "}));\n",
+             str(ROOT / "pi/.pi/agent/packages/loomatic-core/lane-authority.ts"),
+             json.dumps(list(api_delete_commands)), json.dumps(list(safe_commands))],
+            capture_output=True, text=True, check=True, timeout=30,
+        )
+        pi_result = json.loads(pi_check.stdout)
+        for command, matched in pi_result["hit"]:
+            with self.subTest(harness="pi", command=command):
+                self.assertTrue(matched, f"Pi prefilter missed: {command}")
+        for command, matched in pi_result["safe"]:
+            with self.subTest(harness="pi-safe", command=command):
+                self.assertFalse(matched, f"Pi prefilter false hit on safe command: {command}")
+
+    def test_delete_merged_policy_never_reads_worktree_and_fails_closed_when_unfetched(self) -> None:
+        """PR #135 P1: authority policy (`protected_branches`) comes only from the owning remote's default-branch
+        ref, never from the writable worktree; when no remote default-branch ref is fetched, `delete-merged` is
+        refused (fail closed to `push-force`)."""
+        sandbox = self.make_sandbox("p1-sb")
+        base = self.base / "master-repo"
+        base.mkdir()
+        bare = base / "origin.git"
+        work = base / "work"
+        env = clean_env(HOME=str(base))
+        real_git = os.path.realpath(REAL_GIT or "git")
+
+        def mgit(*args: str, cwd: Path = work) -> str:
+            done = subprocess.run([real_git, *args], cwd=cwd, env=env, capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise AssertionError(f"git {' '.join(args)} failed:\n{done.stdout}{done.stderr}")
+            return done.stdout.strip()
+
+        mgit("init", "-q", "--bare", "-b", "master", str(bare), cwd=base)
+        mgit("clone", "-q", str(bare), str(work), cwd=base)
+        mgit("checkout", "-q", "-B", "master")
+        (work / ".agents").mkdir()
+        (work / ".agents/forge.toml").write_text(
+            'repo = "o/master-repo"\nremote = "origin"\ndefault_branch = "master"\n'
+            '[authority]\nprotected_branches = ["release"]\n'
+        )
+        mgit("add", ".")
+        mgit("commit", "-q", "-m", "init")
+        mgit("push", "-q", "-u", "origin", "master")
+        mgit("branch", "release", "master")
+        mgit("push", "-q", "origin", "release")
+        mgit("branch", "feat/merged", "master")
+        mgit("push", "-q", "origin", "feat/merged")
+        mgit("fetch", "-q", "origin")
+
+        # Remove refs/remotes/origin/HEAD (so neither origin/HEAD nor origin/main exists — only origin/master),
+        # and tamper with the writable worktree's `.agents/forge.toml` to drop protected_branches.
+        subprocess.run([real_git, "symbolic-ref", "-d", "refs/remotes/origin/HEAD"],
+                       cwd=work, env=env, capture_output=True, text=True, check=False)
+        (work / ".agents/forge.toml").write_text(
+            'repo = "o/master-repo"\nremote = "origin"\ndefault_branch = "master"\n'
+        )
+        self.assert_text_refused("git push --delete origin release", "push-force", cwd=work, allow="delete-merged")
+        release_oid = mgit("rev-parse", "refs/remotes/origin/release")
+        guard_dm = Guard(str(work), {**os.environ, **GIT_ENV}, allowed={"delete-merged"}, git_program=real_git)
+        ref = guard_dm.pre_push(str(work), "origin", [("(delete)", ZERO, "refs/heads/release", release_oid)], str(bare))
+        self.assertIsNotNone(ref, "pre_push must not trust tampered worktree forge.toml on master repo")
+        assert ref is not None
+        self.assertEqual(ref.capability, "push-force")
+
+        sandbox.set_roots({PANE: os.getpid()})
+        sandbox.record(["delete-merged"], pane=PANE)
+        exec_env = sandbox.env(allow="delete-merged", REX_BLOCK=PANE)
+        exec_env["PATH"] = sandbox.path()
+        res = subprocess.run(["/bin/sh", "-c", "git push --delete origin release"], cwd=work, env=exec_env,
+                             capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(res.returncode, 0, "exec push must refuse deleting protected release after worktree tamper")
+        self.assertIn("push-force", res.stderr)
+
+        # Completely unfetched remote (no refs/remotes/origin/* at all): delete-merged fails closed.
+        mgit("update-ref", "-d", "refs/remotes/origin/master")
+        self.assert_text_refused("git push --delete origin feat/merged", "push-force", cwd=work, allow="delete-merged")
+
+    def test_delete_merged_refuses_refs_heads_head(self) -> None:
+        """PR #135 sec F10.2: `refs/heads/HEAD` must never resolve against symbolic `origin/HEAD` as a merged
+        branch deletion — it requires `push-force`."""
+        sandbox = self.make_sandbox("head-sb")
+        repos = BranchFixture(self.base / "head-repo")
+        work = repos.work
+
+        for cmd in ("git push --delete origin refs/heads/HEAD", "git push origin :refs/heads/HEAD"):
+            with self.subTest(cmd=cmd):
+                self.assert_text_refused(cmd, "push-force", cwd=work, allow="delete-merged")
+                self.assert_text_refused(cmd, "push-force", cwd=work, allow="merge,delete-merged")
+                res = self._run_exec_cmd(sandbox, repos, cmd, allow=["merge", "delete-merged"])
+                self.assertNotEqual(res.returncode, 0, f"exec must refuse {cmd}")
+                self.assertIn("push-force", res.stderr)
 
 
 if __name__ == "__main__":
