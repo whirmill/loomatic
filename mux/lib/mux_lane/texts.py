@@ -122,7 +122,15 @@ checkpoint stay available.
 Before it creates anything, `start` reads the target machine's lane-heavy
 report (here, or `lane remote heavy` there) and prints its load line; it
 refuses when the 1-minute load is above the cores or this machine's live lanes
-there reach lane-heavy's lane budget (about cores/1.5), unless --force.
+there (starts in flight included) reach lane-heavy's lane budget (about
+cores/1.5), unless --force. The check and the start's reservation hold one
+lock, so concurrent starts cannot all pass. The live count there (its lanes,
+their distinct live coordinators and the lanes mirrored there from other
+machines, shown in the load line and by lane-heavy status) reaching the budget
+is the lane_admission guard: warn by default (one line, recorded in the lane
+history), refused with "enforce", silent with "off": [guards] lane_admission
+in ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml, MUX_GUARD_LANE_ADMISSION for
+one call. --force passes any of them and is recorded in the lane history.
 
 Before the root starts, `start` fast-forwards the lane machine's primary checkout
 of the --cwd repository with `git-ff-default <cwd>` there (fast-forward only, on

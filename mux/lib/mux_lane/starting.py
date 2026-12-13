@@ -11,11 +11,12 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import mux_shared
 
-from . import ctx, ledger, quota
+from . import admission, ctx, ledger, quota
 from .api import (
     close_pane_id, heavy_report, herdr_json, herdr_session, lane_agent, lane_screen, live_lanes, named_agent, own_pane,
     pinned_herdr, project_workspace,
@@ -26,6 +27,7 @@ from .checkouts import cwd_taken, lane_fresh_main, make_worktree
 from .config import ACCESS, CANDIDATE_ROLES, LANE_ARGS, LANE_ENV
 from .errors import LaneError, LoginFailed
 from .guard_route import ROUTE_KEY, guard_route
+from .guards import guard_mode
 from .remote import close_capabilities, machine, remote
 from .results import lane_result
 from .routing import Route, RoutePlan, take, vendor
@@ -287,33 +289,65 @@ def existing_lane(name: str) -> str | None:
             "pick another name")
 
 
-def load_check(name: str, force: bool, report: dict | None = None) -> str:
-    """The target machine's lane-heavy budget: a line to print, or LaneError above it unless --force.
+@dataclass
+class Admission:
+    """A start's admission: the load line to print, the lane_admission warning (mode warn) and the event its
+    lane history records (a warning, or a refusal passed with --force)."""
+    line: str
+    warning: str | None = None
+    event: dict | None = None
 
-    Over budget: the 1-minute load above the cores, or this machine's recorded live lanes there
-    at lane-heavy's lane budget (about cores/1.5). `report`: the lane machine's lane-heavy report its
-    preflight already carried (no `heavy` call of its own).
+
+def admission_check(name: str, force: bool, report: dict | None = None) -> Admission:
+    """The target machine's lane-heavy budget, under admission.locked() when it starts a lane: LaneError over it
+    unless --force.
+
+    Over budget (always refused): the 1-minute load above the cores, or this machine's live lanes there (in-flight
+    starts included) at lane-heavy's lane budget (about cores/1.5). Gated by the `lane_admission` guard
+    (guards.guard_mode; warn by default, enforce refuses, off is silent): the live count there, its lanes, their
+    distinct live coordinators and the lanes mirrored there (admission.Live), at that budget. `report`: the lane
+    machine's lane-heavy report its preflight already carried (no `heavy` call of its own); a peer's carries its
+    live count (`live`).
     """
     where = ctx.MACHINE["label"] if ctx.MACHINE else "this machine"
     if report is None:
         try:
             report = (remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report()
         except LaneError as error:
-            return f"load on {where}: not checked ({error})"
+            return Admission(f"load on {where}: not checked ({error})")
     if not report or not report.get("load") or not report.get("cores"):
-        return f"load on {where}: not checked (lane-heavy status unavailable there)"
+        return Admission(f"load on {where}: not checked (lane-heavy status unavailable there)")
     cores, load = int(report["cores"]), float(report["load"][0])
     budget = int(report.get("lane_budget") or max(1, round(cores / 1.5)))
     label = ctx.MACHINE["label"] if ctx.MACHINE else None
-    live = live_lanes(label, name)
-    lanes = len(live)
+    counted: admission.Live | None
+    if label:
+        live = live_lanes(label, name)
+        flights = admission.in_flight(label, name)
+        lanes = len(live) + sum(1 for lane, _ in flights if lane not in {row[0] for row in live})
+        counted = admission.Live.from_report(report)
+        if counted is not None:  # this machine's starts there still in flight become mirrors there
+            pending = [lane for lane, _ in flights if lane not in counted.mirror_names]
+            counted = admission.Live(counted.lanes, counted.coordinators, counted.mirrors + len(pending),
+                                     counted.mirror_names + pending)
+    else:
+        counted, live = admission.count(name)
+        lanes = counted.lanes
     origin = report.get("lane_budget_source")
     source = f" from {origin}" if origin == "LANE_HEAVY_LANE_BUDGET" else ""
     line = (f"load on {where}: {load:.1f} on {cores} cores, {lanes} live lane(s) of this machine there "
             f"(budget {budget}{source}); lane-heavy slots "
-            f"{sum(1 for slot in report.get('slots') or [] if slot.get('busy'))}/{report.get('max')} busy")
+            f"{sum(1 for slot in report.get('slots') or [] if slot.get('busy'))}/{report.get('max')} busy; "
+            + (f"live there: {counted.text()}" if counted is not None
+               else "its coordinators and mirrored lanes not counted (its lane engine predates it)"))
     over = [reason for reason, hit in ((f"load {load:.1f} is above {cores} cores", load > cores),
                                        (f"{lanes} lanes reach the budget of {budget}", lanes >= budget)) if hit]
+    mode = None
+    gated = f"{counted.text()} reach the budget of {budget}" if counted and counted.total >= budget else None
+    if gated and lanes < budget:  # the lanes alone at the budget: refused above, whatever the mode
+        mode = guard_mode(admission.GUARD)
+        if mode == "enforce":
+            over.append(f"{gated} ({admission.GUARD} = enforce)")
     if over and not force:
         hint = ""
         if lanes >= budget:
@@ -333,7 +367,26 @@ def load_check(name: str, force: bool, report: dict | None = None) -> str:
                         f"{ctx.TOOL} close <name>...")
         raise LaneError(f"{where} is busy: {'; '.join(over)} ({line}). Wait for lanes to finish, pick another "
                         f"machine, or start anyway with --force.{hint}")
-    return line + (f"; over budget ({'; '.join(over)}), started with --force" if over else "")
+    warning = None
+    if mode == "warn":
+        warning = (f"warning: {admission.GUARD} would have refused this start on {where}: {gated}; started anyway "
+                   f"(mode warn). Enforce it with [guards] {admission.GUARD} = \"enforce\" in "
+                   f"${{XDG_CONFIG_HOME:-~/.config}}/mux/config.toml or {admission.GUARD_ENV}=enforce for one call")
+    event = None
+    if mode in ("warn", "enforce") or over:
+        event = {"budget": budget, "over": over + ([gated] if mode == "warn" else []),
+                 **({"live": {key: value for key, value in counted.fields().items() if key != "mirror_names"}}
+                    if counted else {}),
+                 **({"guard": admission.GUARD, "mode": mode} if mode in ("warn", "enforce") else {}),
+                 **({"forced": "--force"} if over else {})}
+    return Admission(line + (f"; over budget ({'; '.join(over)}), started with --force" if over else ""), warning,
+                     event)
+
+
+def load_check(name: str, force: bool, report: dict | None = None) -> str:
+    """admission_check's lines to print (the load line, and the lane_admission warning in mode warn)."""
+    verdict = admission_check(name, force, report)
+    return "\n".join(text for text in (verdict.line, verdict.warning) if text)
 
 
 def start(args: argparse.Namespace) -> int:
@@ -411,22 +464,41 @@ def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
                    coordinator: str | None, coordinator_workspace: str | None, heavy: dict | None = None) -> int:
     if reason := existing_lane(args.name):
         raise LaneError(reason)
-    print(load_check(args.name, args.force, heavy), flush=True)
-    with lane_claim(args.name) as claimed:
+    where = ctx.MACHINE["label"] if ctx.MACHINE else "this machine"
+    unchecked = None
+    if heavy is None:  # asked before the admission lock: a start holds it only to count and reserve
         try:
-            if not claimed:
-                raise FileExistsError
-            with records_locked():  # keep the intentional empty exclusive reservation
-                if not ctx.MACHINE and state_path(args.name, ".mirror").exists():
-                    raise LaneError(f"{args.name}: a remote coordinator's mirror reserves this local lane name")
-                reservation = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        except FileExistsError:
-            raise LaneError(f"another {ctx.TOOL} start or close of {args.name} is running or already recorded it: "
-                            "pick another name") from None
-        try:
-            return start_reserved(args, record, reservation, cwd, login, coordinator, coordinator_workspace)
-        finally:
-            os.close(reservation)
+            heavy = ((remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report()) or {}
+        except LaneError as error:
+            unchecked = f"load on {where}: not checked ({error})"
+    # Atomic admission: the count (this machine's starts in flight included) and this start's in-flight entry
+    # under one lock, so concurrent starts against K free places admit at most K.
+    with admission.locked():
+        verdict = (admission_check(args.name, args.force, heavy) if unchecked is None
+                   else Admission(unchecked))
+        flight = admission.reserve(args.name, coordinator, ctx.MACHINE["label"] if ctx.MACHINE else None)
+    try:
+        print(verdict.line, flush=True)
+        if verdict.warning:
+            print(verdict.warning, flush=True)
+        args.admission_event = verdict.event
+        with lane_claim(args.name) as claimed:
+            try:
+                if not claimed:
+                    raise FileExistsError
+                with records_locked():  # keep the intentional empty exclusive reservation
+                    if not ctx.MACHINE and state_path(args.name, ".mirror").exists():
+                        raise LaneError(f"{args.name}: a remote coordinator's mirror reserves this local lane name")
+                    reservation = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            except FileExistsError:
+                raise LaneError(f"another {ctx.TOOL} start or close of {args.name} is running or already recorded "
+                                "it: pick another name") from None
+            try:
+                return start_reserved(args, record, reservation, cwd, login, coordinator, coordinator_workspace)
+            finally:
+                os.close(reservation)
+    finally:
+        admission.release(flight)
 
 
 def is_reservation(path: Path, fd: int) -> bool:
@@ -569,6 +641,8 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                           # the branch: a later implementer on it is checked against this test author's vendor
                           branch=args.wt_branch or getattr(args, "recorded_branch", None),
                           **({"resumed": True} if resume else {}), **identity_fields(data))
+            if event := getattr(args, "admission_event", None):  # a lane_admission warning, or --force over budget
+                ledger.append(args.name, "admission", **event)
         log(state_path(args.name, ".log"), f"started tab={tab} pane={pane} kind={args.kind}"
                                            + (f" machine={ctx.MACHINE['label']}" if ctx.MACHINE else "")
                                            + (f" allow={','.join(args.allow)}" if args.allow else "")

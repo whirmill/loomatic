@@ -40,8 +40,11 @@ its terminal; display only, best effort, cleared when it gets a slot or gives
 up.
 
 `status` lists busy slots (slot, PID, its Herdr pane or Rex block, cwd, command, time held), the
-commands waiting for one, the load average against the core count and the setup
-lane budget (about cores / 1.5 lanes while lanes install and typecheck). It only
+commands waiting for one, the load average against the core count, the setup
+lane budget (about cores / 1.5 lanes while lanes install and typecheck) and the
+live count `lane start` holds against it (--json: "live"): this machine's live
+lanes (starts in flight included), their distinct live coordinators and the
+lanes mirrored here from other machines, on Rex and Herdr alike. It only
 observes: it takes no lock, removes nothing and does not run Spotlight checks
 (use `doctor` for Spotlight). A slot is busy while the heavy process its record
 names lives; a record or a waiting marker left by a process killed before its
@@ -54,7 +57,8 @@ this machine (set it in ~/.config/zsh/secrets.zsh: login shells, and so
 and an invalid value is ignored with a note. `status` says where the budget
 comes from (--json: lane_budget_source, the variable it was read from, or "default";
 lane_budget_note for an ignored value). `lane start` refuses a machine
-whose lanes reach it.
+whose lanes reach it, and warns (its lane_admission guard) when the live count
+does.
 
 A command run in a slot gets LANE_HEAVY_SLOT (worktrunk's hydrate script reads it).
 
@@ -524,8 +528,19 @@ def doctor(paths: list[str]) -> int:
     return warned
 
 
-def status_report() -> dict:
-    """In-process slot, waiter, load and lane-budget report (no Spotlight / df / mdutil calls)."""
+def live_count() -> dict | None:
+    """This machine's live lanes, their live coordinators and the lanes mirrored here (mux_lane.admission, what
+    `lane start` counts against the lane budget); None when the lane engine is not beside this file."""
+    try:
+        from mux_lane.admission import report_fields
+    except ImportError:
+        return None
+    return report_fields()
+
+
+def status_report(*, live: bool = False) -> dict:
+    """In-process slot, waiter, load and lane-budget report (no Spotlight / df / mdutil calls); `live` adds the
+    live count (live_count: asks this machine's multiplexers)."""
     directory, source = slot_dir(create=False), state_dir()[1]
     rows, (queue, stale_queue) = slots(directory), waiters(directory)
     load = list(os.getloadavg())
@@ -534,11 +549,11 @@ def status_report() -> dict:
             "stale_waiting": stale_queue,
             "load": [round(value, 2) for value in load], "cores": cores(), "lane_budget": budget,
             "lane_budget_source": budget_source, **({"lane_budget_note": budget_note} if budget_note else {}),
-            "spotlight": None}
+            **({"live": live_count()} if live else {}), "spotlight": None}
 
 
 def status(as_json: bool) -> int:
-    report = status_report()
+    report = status_report(live=True)
     if as_json:
         print(json.dumps(report, indent=2))
         return 0
@@ -571,6 +586,13 @@ def status(as_json: bool) -> int:
           f"setup budget about {report['lane_budget']} lanes ({origin}){over}")
     if budget_note:
         print(f"lane budget: {budget_note}")
+    counted = report.get("live")
+    if isinstance(counted, dict):
+        total = counted["lanes"] + counted["coordinators"] + counted["mirrors"]
+        print(f"live: {counted['lanes']} lane(s) + {counted['coordinators']} coordinator(s) + {counted['mirrors']} "
+              f"mirrored lane(s) = {total} against the lane budget {report['lane_budget']} (what lane start counts)")
+    else:
+        print("live: not counted (the lane engine or this machine's multiplexers cannot be asked)")
     return 0
 
 

@@ -204,9 +204,10 @@ def project_workspace(label: str | None, cwd: str, lane: str) -> tuple[str, dict
     return workspace, {"tab": created["tab"], "root_pane": created["root_pane"]} if created else None
 
 
-def heavy_report() -> dict | None:
+def heavy_report(*, live: bool = False) -> dict | None:
     """Slot, load and lane-budget report: in-process via mux_heavy, or subprocess when LANE_HEAVY_BIN is set
-    (mux_heavy.heavy_env).
+    (mux_heavy.heavy_env). `live`: with this machine's live count (`live`, mux_heavy.live_count), as
+    `lane-heavy status --json` always reports it.
 
     Returns None when the report fails (for example, LANE_HEAVY_DIR_REQUIRED without LANE_HEAVY_DIR or a
     failing LANE_HEAVY_BIN): in-process, any exception degrades to None, as a failing subprocess did.
@@ -220,7 +221,7 @@ def heavy_report() -> dict | None:
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
     try:
-        return mux_heavy.status_report()
+        return mux_heavy.status_report(live=live)
     except Exception:  # noqa: BLE001 - the report is advisory; lane status and start must never fail on it
         return None
 
