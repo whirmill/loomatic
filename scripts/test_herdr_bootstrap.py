@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import bytecode_snapshot
 import retired_paths
 from bootstrap import BootstrapApp, load_manifest
 from history_fixtures import former_blob
@@ -168,10 +170,13 @@ class HerdrBootstrapTests(unittest.TestCase):
             for name in ("git", "gh", "glab", "kubectl", "helm", "direnv"):
                 self.assertTrue(os.access(installed / "shims" / name, os.X_OK), name)
             # The installed launcher finds the installed package, not the repository's.
+            for cache in list((home / ".local/lib/mux").rglob("__pycache__")):  # the install's: every import misses
+                shutil.rmtree(cache)
+            before = bytecode_snapshot.snapshot(home / ".local/lib/mux")
             shown = subprocess.run([sys.executable, str(home / ".local/bin/lane"), "help"],
                                    capture_output=True, text=True, timeout=30)
             self.assertEqual(shown.returncode, 0, shown.stderr)
-            self.assertFalse((home / ".local/lib/mux/mux_lane/__pycache__").exists())
+            self.assertEqual(bytecode_snapshot.written(before, home / ".local/lib/mux"), [])
 
     def test_plugins_are_synced_and_linked_only_for_the_real_home(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
