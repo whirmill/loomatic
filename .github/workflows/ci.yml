@@ -43,16 +43,17 @@ jobs:
           fetch-depth: 0
 
       # uv's managed CPython (python-build-standalone): the same Python and SQLite on every runner, as on the
-      # workstations; Ubuntu's own Python 3.12 and SQLite 3.45 differ in behaviour the tests pin down.
+      # workstations; Ubuntu's own Python 3.12 and SQLite 3.45 differ in behaviour the tests pin down. The version is
+      # the repository's one pin, .python-version, which the bootstrap installs for the hooks and launchers too.
       - &setup-uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.9" # config/bootstrap.toml [dependencies.uv]
           enable-cache: false
       - &install-python
-        name: Install Python 3.14 as python3
+        name: Install the pinned Python (.python-version) as python3
         run: |
-          uv python install 3.14 --default
+          uv python install --default
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # Node runs the .mjs tests (TypeScript type stripping needs Node >= 23.6); the version Pi is pinned to.
@@ -95,7 +96,7 @@ jobs:
       # pytest, pytest-xdist and ruff, exactly as uv.lock pins them, into .venv on the Python above.
       - &dev-group
         name: Install the dev group
-        run: uv sync --locked --python 3.14
+        run: uv sync --locked
 
       - &lint
         name: Lint

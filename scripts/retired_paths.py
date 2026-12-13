@@ -15,8 +15,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
+
+from harness_config import ENV_PYTHON_SHEBANG, INSTALLED_LAUNCHER_LINE
 
 MANIFEST = "config/retired-paths.json"
 
@@ -47,6 +50,17 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def digests(path: Path) -> set[str]:
+    """digest(path), and for a launcher installed with the hooks' interpreter link as its first line
+    (harness_config.installed_launcher) the digest of its repository form too: fingerprints are of sources."""
+    data = path.read_bytes()
+    found = {hashlib.sha256(data).hexdigest()}
+    source = re.sub(INSTALLED_LAUNCHER_LINE.encode(), ENV_PYTHON_SHEBANG, data, count=1)
+    if source != data:
+        found.add(hashlib.sha256(source).hexdigest())
+    return found
+
+
 def accepted(fingerprint: Any) -> set[str]:
     """One SHA-256, or a list of the revisions it may match."""
     return {fingerprint} if isinstance(fingerprint, str) else set(fingerprint)
@@ -65,7 +79,7 @@ def matches(path: Path, fingerprint: Any) -> bool:
         return files.keys() == fingerprint.keys() and all(
             not item.is_symlink() and item.is_file() and digest(item) in accepted(fingerprint[name])
             for name, item in files.items())
-    return path.is_file() and digest(path) in accepted(fingerprint)
+    return path.is_file() and bool(digests(path) & accepted(fingerprint))
 
 
 def bin_links(home: Path, directory: Path) -> list[Path]:

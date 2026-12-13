@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import tempfile
 import tomllib
 import unittest
@@ -94,7 +95,10 @@ class WorktrunkBootstrapTests(unittest.TestCase):
             config = home / worktrunk_config.CONFIG_TARGET
             self.assertEqual(config.read_bytes(), (REPO / worktrunk_config.CONFIG_SOURCE).read_bytes())
             hydrate = home / worktrunk_config.HYDRATE_TARGET
-            self.assertEqual(hydrate.read_bytes(), (REPO / worktrunk_config.HYDRATE_SOURCE).read_bytes())
+            source = (REPO / worktrunk_config.HYDRATE_SOURCE).read_bytes()
+            self.assertTrue(source.startswith(b"#!/usr/bin/env python3\n"))
+            expected_shebang = b"#!" + os.fsencode(home / ".local/lib/loomatic/python3") + b"\n"
+            self.assertEqual(hydrate.read_bytes(), expected_shebang + source.removeprefix(b"#!/usr/bin/env python3\n"))
             self.assertEqual(hydrate.stat().st_mode & 0o777, 0o755)
             self.assertEqual(claude.stat().st_mode & 0o777, 0o600)
             before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in worktrunk_config.paths(home)}

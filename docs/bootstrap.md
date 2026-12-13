@@ -210,12 +210,45 @@ groups an earlier sync wrote under their former forms, so an upgrade never leave
 second group, and it removes the former interpreter link (below).
 
 The bootstrap needs Python 3.11+ (`tomllib`; on an older one it stops with one line
-naming the fix: macOS's `/usr/bin/python3` is 3.9, use Homebrew's). Every real install
-(never a dry run), before it syncs any component, points
-`~/.local/lib/loomatic/python3` at the interpreter running it (a virtual environment's
-base interpreter; the `python3` on `PATH` instead when it is that same file, so
-Homebrew's `/opt/homebrew/bin/python3` follows brew upgrades), atomically; its preflight
-refuses a file, directory or symlinked directory in the way before anything is written.
+naming the fix: macOS's `/usr/bin/python3` is 3.9, use Homebrew's). The hooks and
+launchers run on one known CPython instead: the minor version pinned in
+`.python-version` at the repository root (one `3.<minor>` line), the one CI's
+`uv python install` reads too. Every real install makes sure it is in
+`~/.local/share/loomatic/python`: an interpreter of the pinned minor already there is
+used as it is (no reinstall, no network), otherwise
+`uv python install <pin> --install-dir ~/.local/share/loomatic/python --no-bin --no-config --no-cache`
+installs it there, never in uv's own directory, `~/.local/bin` or the user's default
+Python. That uv is the bootstrap-managed `~/.local/bin/uv` (a link into its pinned
+release under `~/.local/share/uv`), else the first `uv` in an absolute `PATH` entry, and
+it runs without any inherited `UV_*` variable (`UV_CONFIG_FILE` or
+`UV_PYTHON_DOWNLOADS_JSON_URL` would replace uv's bundled download checksums even with
+`--no-config`). Nothing there is run or installed into while a path segment from the
+home down to `~/.local/share/loomatic/python` is a link or not a directory, and an
+interpreter there counts only while it resolves inside that directory (uv's own
+minor-to-patch link does). The interpreter, run with `-I -B`, must print exactly the one
+line asked for (a fresh nonce, `cpython`, its version): CPython, exactly the pinned
+minor, at least 3.11, importing the standard-library modules the guard, Engram and the
+notifier use, within 10 seconds. Then, before it syncs any component, the install points
+`~/.local/lib/loomatic/python3` at it, atomically; its preflight refuses a file,
+directory or symlinked directory in the way before anything is written. No uv, a failed
+or timed-out download, an unreadable or linked directory, or no interpreter that passes
+those checks is one warning, never a failed install: the link keeps its current target
+while that passes the same checks (any minor from 3.11), was not just rejected and, when
+it lies under `~/.local/share/loomatic/python`, resolves inside that directory with no
+linked segment (it is not run otherwise; when it is the interpreter running the install,
+those checks are answered in process, without running it again), else
+(a first install, a dangling or broken link) it gets the interpreter running the install
+(a virtual environment's base interpreter; the `python3` on `PATH` instead when it is
+that same file, so Homebrew's `/opt/homebrew/bin/python3` follows brew upgrades).
+`UV_PYTHON_DOWNLOADS=never` is honored the same way, with a plain line instead of the
+warning. A dry run only says which it would do. The installed CPython is like a
+dependency: a failed install restores the link, not that directory; a uv run that does
+not end with a verified interpreter (a failure, a timeout, a signal) removes what it
+created, never through a link: the directory and then each parent this run created
+while it is still empty (never recursively, so other programs' files under
+`~/.local/share` stay), or only the entries it added to one that was there; a newer
+patch release comes only with a new pin or once the directory is removed. Moving the pin is a repository change: `.python-version` (CI
+follows it) and a new install on each machine.
 The link earlier syncs kept at the former path `~/.local/lib/dotfiles/python3` is
 removed then (and `~/.local/lib/dotfiles` once empty) when it points at the same
 interpreter as `~/.local/lib/loomatic/python3` did or does; anything else there is only
@@ -225,9 +258,19 @@ replaced, never doubled.
 Every managed hook (lane authority guard, Engram) and the Pi extensions run on it, never
 on the `python3` first on `PATH`, and fail closed with one line naming the fix when it
 is missing or not an executable file (Antigravity's Engram hook answers with that line
-as an injected message instead: memory never blocks a session). A Python launcher
-(`lane`, `mux-*`, `herdr-*`, the Herdr plugins) started on a Python older than 3.11
-runs again on it once, or stops with one line.
+as an injected message instead: memory never blocks a session). The Python launchers
+the install copies into `~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`,
+`via-mac-egress`, `wt-hydrate`, `git-ff-default`, `discord`, `rex-app-settings`) start on
+it directly: their installed copy's first line is `#!<home>/.local/lib/loomatic/python3`
+(the link, not its target, so a new pin needs no new launcher) where the repository copy
+has `#!/usr/bin/env python3`, which keeps running from the checkout; a home whose link
+path cannot be a `#!` line (whitespace or a control character, over 127 bytes) keeps the
+env line, and `--home` is made absolute first, so no launcher gets a relative `#!` line. Shell
+wrappers (`agent-memory`, `pi-memory`, the `rex` shim) are copied as they are and name
+the link themselves. The comparisons with the repository (a repeat install's backup
+decision, the machine report's digests, retired fingerprints) read an installed launcher
+with that first line as its source form. A launcher (or a Herdr plugin) started on a
+Python older than 3.11 anyway runs again on the link once, or stops with one line.
 
 None of them writes bytecode: the exec-time entry points (shims, `pre-push`, direnv) run
 `python -I -B`, while the hook commands run the guard and Engram without `-B`, and they
