@@ -119,6 +119,10 @@ The first match wins:
    (`~/.config/mux/config.toml` is an allowed target, checked for a valid `backend`). The bootstrap writes it
    only when asked. On Linux, Herdr is the local terminal UI and Rex a server you drive from the Rex app or CLI.
 
+The same file holds the modes of gated guards, `[guards] <key> = "off" | "warn" | "enforce"` (default `warn`;
+`MUX_GUARD_<KEY>` overrides it for one call), for example `lane_ownership`
+([orchestration](orchestration.md#lane-ownership)).
+
 Nothing else: there is no built-in default backend ([#142](https://github.com/whirmill/loomatic/issues/142)), and
 both backends stay installed. With no choice (outside a session, no `MUX_BACKEND`, no config):
 
@@ -723,13 +727,16 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
 - **Across backends.** A lane is driven through the backend its record names, whichever launcher runs:
   `lane status` and `close` judge a Rex lane on Rex and a Herdr lane on Herdr, whichever backend runs them. A coordinator
   pane is judged on its own multiplexer by its ID (`block:…` is Rex), so a lane whose coordinator still
-  lives is refused to any other caller without `--take-over`, from either launcher. One writer per
+  lives is refused `close` to any other caller without `--take-over`, from either launcher, and `send`, `allow`,
+  `brief` and `put` go through the gated `lane_ownership` guard the same way, on Rex and Herdr alike (a
+  `--machine` lane's `send` is judged on its own machine too, from its mirror record;
+  [orchestration](orchestration.md#lane-ownership)). One writer per
   worktree and the lane budget count the live lanes of both, and the budget their live coordinators and
   mirrored lanes too ([lane start admission](orchestration.md#heavy-commands-and-machine-load)).
 - **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`mux/lib/mux_lane/guards.py`):
   `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`
   (proceed, one line, recorded in the lane history); `enforce` refuses with its way through, `off` is silent.
-  The same on both backends; `lane_admission` is the first.
+  The same on both backends; `lane_admission` and `lane_ownership` use it.
 - **Close.** `rex block close`, checked gone; the record is released with its generation as on Herdr.
 - **Notices.** Rex has no notification call: what Herdr shows as a notification (a checkpoint, a refused
   async wait, a Codex thread a wait could not wake) is an OSC 9 notification on the caller's terminal, and a

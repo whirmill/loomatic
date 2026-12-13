@@ -618,7 +618,10 @@ Procedure (user-invoked):
 4. **Adopt.** `lane status --all` lists every lane record (without `--all`,
    the orphans of its own workspace or session). For each lane read
    `lane result <name>`, its checkpoints and `lane history <name>` (what the old
-   coordinator was told), and the brief in the lane's directory.
+   coordinator was told), and the brief in the lane's directory. To drive a lane
+   whose old coordinator pane is still open, add `--take-over` to the first
+   `send`, `allow`, `brief` or `put` ([lane ownership](#lane-ownership)): your
+   pane becomes its recorded coordinator.
 5. **Re-arm.** One `lane watch <a> <b> ...` over the working lanes: a new wait
    replaces an earlier one on the same lane, including one left by the old
    coordinator. The briefs still name the old coordinator pane, and the lane
@@ -629,6 +632,47 @@ Procedure (user-invoked):
    `--take-over` changes only who may close). A lane that should go on with
    coordinator work finishes its own assignment and is closed; that work
    starts again in a root, from a task-owned file.
+
+### Lane ownership
+
+Only a lane's coordinator (the pane that started it, `coordinator` in its start
+record) drives it. `lane send` (by name or pane ID), `allow`, `brief` and `put`
+from another pane go through the gated guard `lane_ownership`, judged as
+`lane close` judges its refusal: on the coordinator's own multiplexer (Rex or
+Herdr), on the coordinator's machine for a `--machine` lane, before anything
+reaches the lane's machine; an orphan (its coordinator pane gone) is anyone's.
+`wait` and `watch` re-arms send nothing and are not judged. The mode is
+`MUX_GUARD_LANE_OWNERSHIP` for one call, else `[guards] lane_ownership` in
+`~/.config/mux/config.toml`, else `warn`:
+
+- `off`: silent.
+- `warn` (default): the command proceeds, prints one line naming the owner and
+  how to enforce, and logs a `guard` event in `lane history`.
+- `enforce`: refused (nothing changed) with one line naming the owner and
+  `--take-over`.
+
+`--take-over` on these commands, in any mode, records your pane as the lane's
+coordinator, says so and logs a `take-over` event (the lane moves to your
+`lane status`; a brief written then, or a `send --brief` kickoff, names your
+pane). Each command judges only once its own arguments and inputs are valid, so
+an invalid call changes no owner and logs nothing; `allow` on a `--machine`
+lane records its take-over only after that machine took the change (an
+unreachable machine leaves the coordinator as it was). Only `send` takes a pane
+ID.
+
+On a `--machine` lane's own machine only its mirror record exists: `send` there
+by name or pane ID is judged too, its coordinator always taken for another
+machine's live pane (its liveness cannot be asked there, and pane IDs may
+collide across machines). `warn` prints one line naming the coordinator and its
+host and logs the `guard` event in that machine's history of the lane;
+`enforce` refuses, `MUX_GUARD_LANE_OWNERSHIP=off` being the way through for one
+call; `--take-over` is refused there in any mode (the start record it changes
+is on the coordinator's machine). A Herdr pane's `REX_BLOCK`, inherited from
+the Rex terminal it runs in (`HERDR_ENV=1`, `MUX_BACKEND` not `rex`), is not
+taken as the caller's Rex block by this guard. `lane close` keeps its own
+refusal and `--take-over` whatever the mode. Every gated guard reads its mode
+the same way (`mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then
+`[guards] <key>`, else warn; an invalid value warns and reads as warn).
 
 ### Break-glass multiplexer handoff (`mux handoff`)
 
