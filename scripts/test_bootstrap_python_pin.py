@@ -49,6 +49,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
 import gate_python  # noqa: E402
+from bootstrap import BootstrapApp  # noqa: E402
 from harness_config import HOOK_PYTHON, MIN_PYTHON  # noqa: E402
 
 PIN_FILE = REPO / ".python-version"
@@ -2000,6 +2001,192 @@ class PinHardeningTests(BootstrapPinBase):
                 f"Fallback kept HOOK_PYTHON pointing through escaping binary symlink: {os.readlink(fixed_d)}",
             )
             self.assertTrue(os.path.samefile(fixed_d, sys.executable))
+
+    def test_pin_path_refused_normalizes_dotdot_and_checks_resolved_home_spelling(self) -> None:
+        """Issue #119: pin_path_refused() normalizes the target (os.path.normpath) and also checks it against
+        home.resolve() / PINNED_PYTHON_DIR, so a `..` segment or another spelling of the home cannot bypass the
+        containment check."""
+        # Case A: `..` segment reaching a symlinked install_dir.
+        with self.subTest("dotdot-symlinked-install-dir"):
+            home_a = self.base / "home-pin-refused-dotdot-dir"
+            (home_a / ".local/share/other").mkdir(parents=True)
+            outside_a = self.base / "outside-pin-refused-dotdot-dir"
+            marker_a = self.base / "pin-refused-dotdot-dir.marker"
+            self._write_fake_python(
+                outside_a / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(marker_a)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            py_dir_a = home_a / LOOMATIC_PYTHON_DIR
+            py_dir_a.parent.mkdir(parents=True, exist_ok=True)
+            py_dir_a.symlink_to(outside_a)
+            dotdot_a = Path(f"{home_a}/.local/share/other/../loomatic/python/cpython-{self.pin}-moved/bin/python{self.pin}")
+
+            app_a = BootstrapApp(repo_root=REPO, home=home_a, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_a.pin_path_refused(dotdot_a),
+                f"pin_path_refused() failed to normalize `..` segment for symlinked install_dir: {dotdot_a}",
+            )
+
+            hook_a = home_a / HOOK_PYTHON
+            hook_a.parent.mkdir(parents=True, exist_ok=True)
+            hook_a.symlink_to(dotdot_a)
+            self.clear_uv_log()
+            res_a = self.run_bootstrap_install(home=home_a, components="mux", with_uv=True)
+            self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
+            self.assert_warning_logged(res_a, "dotdot HOOK_PYTHON through symlinked install dir")
+            self.assertFalse(
+                marker_a.exists(),
+                "Fallback must not execute HOOK_PYTHON reached via `..` through symlinked install dir",
+            )
+            fixed_a = self.assert_hook_python_not_dangling(home_a)
+            self.assertTrue(os.path.samefile(fixed_a, sys.executable))
+
+        # Case B: `..` segment reaching an escaping candidate symlink inside a real install_dir.
+        with self.subTest("dotdot-escaping-candidate-symlink"):
+            home_b = self.base / "home-pin-refused-dotdot-cand"
+            py_dir_b = home_b / LOOMATIC_PYTHON_DIR
+            py_dir_b.mkdir(parents=True)
+            (home_b / "other").mkdir()
+            outside_b = self.base / "outside-pin-refused-dotdot-cand"
+            marker_b = self.base / "pin-refused-dotdot-cand.marker"
+            self._write_fake_python(
+                outside_b / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(marker_b)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            (py_dir_b / f"cpython-{self.pin}-escape").symlink_to(outside_b)
+            dotdot_b = Path(f"{home_b}/other/../{LOOMATIC_PYTHON_DIR}/cpython-{self.pin}-escape/bin/python{self.pin}")
+
+            app_b = BootstrapApp(repo_root=REPO, home=home_b, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_b.pin_path_refused(dotdot_b),
+                f"pin_path_refused() failed to normalize `..` segment for escaping candidate: {dotdot_b}",
+            )
+
+            hook_b = home_b / HOOK_PYTHON
+            hook_b.parent.mkdir(parents=True, exist_ok=True)
+            hook_b.symlink_to(dotdot_b)
+            self.clear_uv_log()
+            res_b = self.run_bootstrap_install(
+                home=home_b,
+                components="mux",
+                extra_env={"UV_PYTHON_DOWNLOADS": "never"},
+            )
+            self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "UV_PYTHON_DOWNLOADS=never must not invoke uv")
+            self.assertFalse(
+                marker_b.exists(),
+                "Fallback must not execute HOOK_PYTHON reached via `..` through escaping candidate symlink",
+            )
+            fixed_b = self.assert_hook_python_not_dangling(home_b)
+            self.assertTrue(os.path.samefile(fixed_b, sys.executable))
+
+        # Case C: another spelling of the home (symlinked home alias, target spelled via home.resolve())
+        # reaching a symlinked install_dir.
+        with self.subTest("resolved-home-spelling-symlinked-install-dir"):
+            real_home_c = self.base / "home-pin-refused-real-dir"
+            (real_home_c / ".local/share/loomatic").mkdir(parents=True)
+            alias_home_c = self.base / "home-pin-refused-alias-dir"
+            alias_home_c.symlink_to(real_home_c)
+            outside_c = self.base / "outside-pin-refused-alias-dir"
+            marker_c = self.base / "pin-refused-alias-dir.marker"
+            self._write_fake_python(
+                outside_c / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(marker_c)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            (real_home_c / LOOMATIC_PYTHON_DIR).symlink_to(outside_c)
+            resolved_target_c = real_home_c / LOOMATIC_PYTHON_DIR / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}"
+
+            app_c = BootstrapApp(repo_root=REPO, home=alias_home_c, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_c.pin_path_refused(resolved_target_c),
+                f"pin_path_refused() missed target under home.resolve() / PINNED_PYTHON_DIR: {resolved_target_c}",
+            )
+
+            hook_c = alias_home_c / HOOK_PYTHON
+            hook_c.parent.mkdir(parents=True, exist_ok=True)
+            hook_c.symlink_to(resolved_target_c)
+            self.clear_uv_log()
+            res_c = self.run_bootstrap_install(home=alias_home_c, components="mux", with_uv=True)
+            self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
+            self.assert_warning_logged(res_c, "resolved-home HOOK_PYTHON through symlinked install dir")
+            self.assertFalse(
+                marker_c.exists(),
+                "Fallback must not execute HOOK_PYTHON spelled via home.resolve() through symlinked install dir",
+            )
+            fixed_c = self.assert_hook_python_not_dangling(alias_home_c)
+            self.assertTrue(os.path.samefile(fixed_c, sys.executable))
+
+        # Case D: resolved home spelling combined with `..` reaching an escaping candidate symlink.
+        with self.subTest("resolved-home-spelling-with-dotdot-escaping-candidate"):
+            real_home_d = self.base / "home-pin-refused-real-cand"
+            (real_home_d / LOOMATIC_PYTHON_DIR).mkdir(parents=True)
+            (real_home_d / "other").mkdir()
+            alias_home_d = self.base / "home-pin-refused-alias-cand"
+            alias_home_d.symlink_to(real_home_d)
+            outside_d = self.base / "outside-pin-refused-alias-cand"
+            marker_d = self.base / "pin-refused-alias-cand.marker"
+            self._write_fake_python(
+                outside_d / "bin" / f"python{self.pin}",
+                preamble=f"    open({str(marker_d)!r}, 'w', encoding='utf-8').write('executed')\n",
+            )
+            (real_home_d / LOOMATIC_PYTHON_DIR / f"cpython-{self.pin}-escape").symlink_to(outside_d)
+            resolved_dotdot_d = Path(
+                f"{real_home_d}/other/../{LOOMATIC_PYTHON_DIR}/cpython-{self.pin}-escape/bin/python{self.pin}"
+            )
+
+            app_d = BootstrapApp(repo_root=REPO, home=alias_home_d, manifest={}, dry_run=False)
+            self.assertTrue(
+                app_d.pin_path_refused(resolved_dotdot_d),
+                f"pin_path_refused() missed resolved-home + `..` escaping candidate: {resolved_dotdot_d}",
+            )
+
+            hook_d = alias_home_d / HOOK_PYTHON
+            hook_d.parent.mkdir(parents=True, exist_ok=True)
+            hook_d.symlink_to(resolved_dotdot_d)
+            self.clear_uv_log()
+            res_d = self.run_bootstrap_install(
+                home=alias_home_d,
+                components="mux",
+                extra_env={"UV_PYTHON_DOWNLOADS": "never"},
+            )
+            self.assertEqual(res_d.returncode, 0, res_d.stderr + res_d.stdout[-2000:])
+            self.assertEqual(self.read_uv_calls(), [], "UV_PYTHON_DOWNLOADS=never must not invoke uv")
+            self.assertFalse(
+                marker_d.exists(),
+                "Fallback must not execute HOOK_PYTHON spelled via home.resolve() + `..` through escaping candidate",
+            )
+            fixed_d = self.assert_hook_python_not_dangling(alias_home_d)
+            self.assertTrue(os.path.samefile(fixed_d, sys.executable))
+
+        # Case E: safe controls — valid target inside real install_dir (any spelling) and target outside pin dir
+        # are not falsely refused.
+        with self.subTest("safe-controls-not-falsely-refused"):
+            real_py = real_home_d / LOOMATIC_PYTHON_DIR / f"cpython-{self.pin}-ok" / "bin" / f"python{self.pin}"
+            self._write_fake_python(real_py)
+            external_py = self.base / "external-system-python"
+            self._write_fake_python(external_py)
+
+            self.assertFalse(
+                app_d.pin_path_refused(alias_home_d / LOOMATIC_PYTHON_DIR / f"cpython-{self.pin}-ok" / "bin" / f"python{self.pin}"),
+                "legitimate target spelled via alias home should not be refused",
+            )
+            self.assertFalse(
+                app_d.pin_path_refused(real_py),
+                "legitimate target spelled via resolved home should not be refused",
+            )
+            self.assertFalse(
+                app_d.pin_path_refused(
+                    Path(f"{real_home_d}/other/../{LOOMATIC_PYTHON_DIR}/cpython-{self.pin}-ok/bin/python{self.pin}")
+                ),
+                "legitimate target normalized into safe install_dir should not be refused",
+            )
+            self.assertFalse(app_d.pin_path_refused(external_py), "target outside PINNED_PYTHON_DIR should not be refused")
+            self.assertFalse(
+                app_c.pin_path_refused(external_py),
+                "target outside PINNED_PYTHON_DIR should not be refused even when install_dir is a symlink",
+            )
 
 
 if __name__ == "__main__":

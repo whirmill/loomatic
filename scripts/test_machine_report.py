@@ -1017,6 +1017,93 @@ esac
         self.assertEqual(len(self.lines()), 1)
         self.assertEqual(len(check.machine_lines(self.ref, remote=False)), 1)
 
+    def test_installed_launcher_shebang_matches_only_probed_home_spelled_and_resolved(self) -> None:
+        """Issue #119: check_machines.py's launcher shebang normalization matches only the probed home's
+        HOOK_PYTHON link path (as spelled and as resolved), never an arbitrary `/\\S*` prefix."""
+        from harness_config import HOOK_PYTHON
+
+        launcher_rel = ".local/bin/sample-launcher"
+        launcher_body = b"import sys\nprint('ok')\n"
+        launcher_src = b"#!/usr/bin/env python3\n" + launcher_body
+        expected_digest = hashlib.sha256(launcher_src).hexdigest()
+        self.ref.files.append(expected(launcher_rel, launcher_src, "herdr"))
+
+        # Include regex metacharacters (`.` and `+`) in both real and symlinked home names to pin literal matching.
+        real_home = self.home("real.v1+box")
+        alias_home = self.base / "home-alias.v1+box"
+        alias_home.symlink_to(real_home)
+        launcher = real_home / launcher_rel
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+
+        def probe_remote() -> tuple[dict[str, object], list[str]]:
+            machine = check.probe(check.Machine("faraway", "me@alias.v1+box"), self.ref)
+            self.assertIsNone(machine.error, machine.error)
+            assert machine.seen is not None
+            return machine.seen, check.report(machine, self.ref, [machine])
+
+        def probe_local() -> tuple[dict[str, object], list[str]]:
+            previous = os.environ.get("HOME")
+            os.environ["HOME"] = str(alias_home)
+            try:
+                machine = check.probe(check.Machine("local"), self.ref)
+            finally:
+                if previous is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = previous
+            self.assertIsNone(machine.error, machine.error)
+            assert machine.seen is not None
+            return machine.seen, check.report(machine, self.ref, [machine])
+
+        # Accepted: probed home as spelled, probed home resolved, and source env shebang.
+        for label, content in (
+            ("spelled-home", f"#!{alias_home}/{HOOK_PYTHON}\n".encode() + launcher_body),
+            ("resolved-home", f"#!{real_home}/{HOOK_PYTHON}\n".encode() + launcher_body),
+            ("env-shebang", launcher_src),
+        ):
+            with self.subTest(accepted=label):
+                launcher.write_bytes(content)
+                for mode, fn in (("remote", probe_remote), ("local", probe_local)):
+                    seen, lines = fn()
+                    self.assertEqual(
+                        seen["digests"][launcher_rel],
+                        expected_digest,
+                        f"{mode} probe should normalize {label} launcher shebang to match source digest",
+                    )
+                    self.assertFalse(
+                        any("files differ" in line for line in lines),
+                        f"{mode} probe unexpectedly reported drift for {label}: {lines}",
+                    )
+
+        # Rejected: any other prefix ending in `/.local/lib/loomatic/python3` must report file drift.
+        for label, content in (
+            ("unrelated-prefix", f"#!/tmp/other-home/{HOOK_PYTHON}\n".encode() + launcher_body),
+            ("sibling-home", f"#!{self.base}/home-other/{HOOK_PYTHON}\n".encode() + launcher_body),
+            ("extended-home-prefix", f"#!{alias_home}-extra/{HOOK_PYTHON}\n".encode() + launcher_body),
+            ("nested-under-home", f"#!{alias_home}/nested/{HOOK_PYTHON}\n".encode() + launcher_body),
+            ("regex-dot-spoof", f"#!{str(alias_home).replace('.v1+', 'Xv1+')}/{HOOK_PYTHON}\n".encode() + launcher_body),
+            ("root-prefix", f"#!/{HOOK_PYTHON}\n".encode() + launcher_body),
+        ):
+            with self.subTest(rejected=label):
+                launcher.write_bytes(content)
+                raw_digest = hashlib.sha256(content).hexdigest()
+                for mode, fn in (("remote", probe_remote), ("local", probe_local)):
+                    seen, lines = fn()
+                    self.assertNotEqual(
+                        seen["digests"][launcher_rel],
+                        expected_digest,
+                        f"{mode} probe must not accept foreign launcher prefix ({label})",
+                    )
+                    self.assertEqual(
+                        seen["digests"][launcher_rel],
+                        raw_digest,
+                        f"{mode} probe must leave non-matching launcher bytes unmodified ({label})",
+                    )
+                    self.assertTrue(
+                        any(f"files differ: ~/{launcher_rel}" in line for line in lines),
+                        f"{mode} probe must report drift for foreign launcher prefix ({label}): {lines}",
+                    )
+
 
 class PinnedInventoryTests(unittest.TestCase):
     """The expected files and their digests come from one reference tree, never from the running worktree."""
