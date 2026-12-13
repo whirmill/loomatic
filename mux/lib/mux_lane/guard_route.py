@@ -15,15 +15,57 @@ import json
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 from .errors import LaneError
 
 ROUTE_KEY = "multiplexer"
 ROUTE_TIMEOUT_S = 10
+# Loomatic's rex shim (rex/bin/rex, installed as ~/.local/bin/rex) carries this line; it picks the Rex CLI from
+# REX_BIN_DIR, REX_APP and HOME, so a record never names it (rex_route resolves past it).
+REX_SHIM_MARK = b"Managed by the loomatic rex component"
+REX_SHIM_HEAD = 4096
+REX_APP_CLI = "Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"  # inside Rex.app (rex/bin/rex's $bundled)
+
+
+def rex_shim(path: str) -> bool:
+    """Whether `path` is Loomatic's rex shim (a script carrying REX_SHIM_MARK); a file this process cannot read
+    is none (no shell can run it as a script)."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(REX_SHIM_HEAD)
+    except OSError:
+        return False
+    return head.startswith(b"#!") and REX_SHIM_MARK in head
+
+
+def shim_target(shim: str) -> str | None:
+    """The Rex CLI Loomatic's rex shim would run for this process, in its order (REX_BIN_DIR, REX_APP, the
+    server's copy under HOME, ~/Applications and /Applications Rex.app), never the shim itself nor another copy
+    of it; None when there is none (the record then binds nothing: fail closed)."""
+    from mux_shared import REX_APP_BIN
+    home = os.environ.get("HOME") or ""
+    candidates: list[Path] = []
+    if bin_dir := os.environ.get("REX_BIN_DIR"):
+        candidates.append(Path(bin_dir) / "rex")
+    if app := os.environ.get("REX_APP"):
+        candidates.append(Path(app) / REX_APP_CLI)
+    candidates += [Path(home + "/" + REX_APP_BIN), Path(home + "/Applications/Rex.app") / REX_APP_CLI,
+                   Path("/Applications/Rex.app") / REX_APP_CLI]
+    for candidate in candidates:
+        try:
+            usable = candidate.is_file() and os.access(candidate, os.X_OK) and not os.path.samefile(candidate, shim)
+        except OSError:
+            usable = False
+        if usable and not rex_shim(str(candidate)):
+            return os.path.abspath(candidate)
+    return None
 
 
 def rex_route() -> dict | None:
-    """This process's Rex: the CLI the lane engine runs (rex_bin) and the endpoint its server answers on."""
+    """This process's Rex: the CLI the lane engine runs (rex_bin), past Loomatic's rex shim to the binary it would
+    run (shim_target: the probe never runs a script that picks its CLI from variables), and the endpoint its server
+    answers on."""
     from .backend_rex import rex_bin, rex_json
     try:
         program = rex_bin()
@@ -31,6 +73,8 @@ def rex_route() -> dict | None:
     except LaneError:
         return None
     program = shutil.which(program) if os.sep not in program else program
+    if program and rex_shim(program):
+        program = shim_target(program)
     if not program or not isinstance(endpoint, str) or not endpoint:
         return None
     return {"program": os.path.abspath(program), "server": endpoint}
