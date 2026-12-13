@@ -26,7 +26,8 @@ from .text import bounded, reject_secrets, save_text
 def execute(args: argparse.Namespace, cwd: Path) -> Any:
     root = memory_root()
     try:
-        repo = repository(cwd)
+        # Recall skips the dirty check (a git status) it never reads.
+        repo = repository(cwd, recall=args.command == "recall")
     except ValueError:
         if args.command not in ("install", "status", "recall", "checkpoint", "doctor", "rekey"):
             raise
@@ -83,7 +84,7 @@ def execute(args: argparse.Namespace, cwd: Path) -> Any:
     changed = changed_files(repo) if args.command == "recall" else []
     result = locked_command(args, root, repo, changed)
     if args.command in ("recall", "save", "checkpoint", "delete"):
-        start_background_sync(root, cwd)
+        start_background_sync(root, cwd, repo)
     return result
 
 
