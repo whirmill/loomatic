@@ -174,7 +174,14 @@ never starts lanes of its own, with one exception: a *coordinator lane* (a sub-c
 root coordinator (`lane start --role coordinator`), may start, brief, drive, wait on and close lanes of its own.
 That is one level: delegation nests at most one coordinator level, so a coordinator lane never starts another
 coordinator lane and its lanes never start any. Authority only narrows at each level: a coordinator lane's lanes
-get no capability it does not hold itself, and it drives only the lanes it started. Example: a coordinator in
+get no capability it does not hold itself, and it drives only the lanes it started. What the owner lets a coordinator
+lane hold or decide is a *delegated grant* (`lane grant add`): a record that only the depth-0 root owning that lane
+writes, right after the owner's explicit answer to its question tool (quoted verbatim), naming the capabilities and
+answer classes, the repository (one path or `*`) and a mandatory expiry (14 days by default, at most 90); it is
+revocable, ends when the lane closes, and is checked where each command runs. A fixed set is never grantable:
+`push-force`, `kube-production`, and the owner's credentials, logins, billing, paid usage, unmerged deletions,
+production data, funds, settings or access and principle changes; a repository narrows it further
+(`[authority] never_delegate`, `owner_only_classes`, read from its owning default branch). Example: a coordinator in
 Claude Code can give a review to a Codex lane; the review runs in a pane you can watch, on Codex's own login, and
 its findings come back as a file the coordinator checks. One deliberate exception to doing coherent work
 yourself: the tests of a behavioral code change come from a separate test-author lane, even for a coordinator's
@@ -195,7 +202,10 @@ comparison with each native feature. Promoting a running lane to coordinator in 
 root takes over instead ([promoting a lane](orchestration.md#promoting-a-lane-to-coordinator)). For
 sub-coordinators: peer roots the owner opens and that relay the owner's decisions by message (unverifiable, and
 they run unguarded, outside every lane record), and more than two levels (each level adds latency and dilutes who
-answered what; one level covers a project per sub-coordinator).
+answered what; one level covers a project per sub-coordinator). For delegated grants: authority carried by a relayed
+message or a memory (nobody can verify who answered), an unbounded or self-renewing grant, a grant a lane writes for
+itself or for another lane, and a lane's environment variables as proof of who calls (`lane grant` reads the
+caller's process tree, as the exec-time guard does).
 
 **Enforced.**
 - `contracts/common/orchestration.md`; its sentences "No native subagents", "custom schedulers", "never
@@ -223,6 +233,12 @@ answered what; one level covers a project per sub-coordinator).
   --role coordinator` (`MAX_DEPTH = 2` in `mux/lib/mux_lane/config.py`) and any `--allow` or `lane allow`
   beyond its own capabilities; `scripts/test_lane_sub_coordinator.py` checks each, on Rex and Herdr, local and
   `--machine`.
+- Delegated grants: `mux/lib/mux_lane/grants.py` (`lane grant`: the root's pane and process tree, the
+  never-grantable set and `[authority]`, the expiry bound, revocation and the subset chain on delegation) and
+  `mux/lib/lane_auth/grants.py` with `mux/lib/lane_auth/scope.py` (the guards hold a record's granted capabilities
+  only while its grant and expiry stand, and only in a repository the grant and that repository allow), mirrored
+  by forge-task's `forge/lanes.py`; `scripts/test_lane_delegated_grants.py` checks them on Rex and Herdr, local
+  and `--machine`, and `scripts/test_lane_suspend.py` across suspend and resume.
 - Limits: records are files of the same user, so a session that edits its own record by hand defeats the grant,
   as it does `allow` (principle 6, "Limits"); a remote coordinator lane's grant is its mirror there, trusted like
   `allow`. They stop a confused delegate, not a hostile one.
@@ -236,7 +252,13 @@ Examples:
   `helm` on a context or cluster whose name contains `prod` need a capability the coordinator granted
   (`lane start --allow ...`). It checks the shell text before it runs and again at execution time (shims for
   `git`, `gh`, `glab`, `kubectl`, `helm`, `direnv` and a pre-push hook); inside a lane, shell text the guard
-  cannot parse is refused.
+  cannot parse is refused. `delete-merged` covers only `git push --delete` of a branch the pre-push hook finds
+  merged on the owning remote's real tip; a ref deletion or rewrite through a forge API, which it cannot judge
+  so, needs `push-force` under every capability set.
+- **Delegated grants.** A record naming a grant holds nothing once that grant is revoked, expired, missing or
+  unreadable, or its own expiry is past (never the environment's list instead), and its granted capabilities
+  hold only in a repository the guard resolves, the grant's own, whose `[authority] never_delegate` (read only
+  from the owning remote's default branch as fetched: none fetched, nothing holds) does not name them.
 - **Routing.** `lane start --role` refuses an unknown role, a missing route, an unknown key and `xhigh` or
   `max` effort before it creates anything.
 - **Overlay.** Any refused file stops the install with nothing changed ([principle 9](#9-machine-local-and-secret-data-stays-on-the-machine)).
@@ -488,7 +510,9 @@ session. A job or a service has a pane, a log, a result and a stop command, and 
 
 **What.** Project memory is Engram (`agent-memory`), one store per Git repository shared by every harness; a
 session-start hook injects it. The harnesses' native memories are off. Memory is prior context, never
-authority.
+authority: what the owner lets a delegate decide is a delegated grant, a record a root writes right after the
+owner's answer ([principle 5](#5-root-only-orchestration-the-coordinator-owns-authority-and-acceptance)), never a
+remembered or relayed decision.
 
 **Why.** A decision recorded by a Codex lane is found by a Claude Code coordinator the next day, and nothing a
 harness remembered on its own changes behavior out of sight.

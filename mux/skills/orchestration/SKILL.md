@@ -45,14 +45,12 @@ launcher.
   never run it. Never split, move or re-layout panes (`mux-layout` is the
   user's) or reuse a user's session.
 - `start` refuses a taken name or a machine over its load (`--force`);
-  `--allow <caps>` grants only what the brief grants (later: `lane allow`;
-  `delete-merged` deletes only branches merged into the default branch).
-  Only a `--role coordinator` lane orchestrates (its own; Loomatic's
-  `docs/orchestration.md`); what the user lets it decide is a `lane grant add`
-  record written right after the user's question-tool answer (quoted), cited in
-  `lane send` and verified there with `lane grant show`. `lane-heavy status` shows slots and load: while lanes
-  install or typecheck, keep to about cores/1.5 lanes. A Spotlight warning
-  (`lane-heavy doctor`) goes to the user; never change system settings yourself.
+  `--allow <caps>` grants only what the brief grants (later: `lane allow`).
+  Only a `--role coordinator` lane orchestrates (its own), deciding for the
+  user only by `lane grant` (`docs/orchestration.md`). `lane-heavy status`
+  shows load: keep about cores/1.5 lanes installing or typechecking.
+  Spotlight warnings (`lane-heavy doctor`) go to the user; never change
+  system settings.
 
 ## Other machines
 
