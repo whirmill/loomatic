@@ -720,6 +720,7 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   changed, or a backstop or grace falls due (a working lane reported working again costs no read), checks its lanes' records by
   their stats every `LANE_WATCH_TICK_S` (10 s) and at each event, and wakes at once on another
   machine's news (a pipe its threads write to), not at the tick; polling, it opens no stream at all.
+  `--coalesce-s` batches summary checkpoints the same way on Rex and Herdr, streamed or polled.
 - **Across backends.** A lane is driven through the backend its record names, whichever launcher runs:
   `lane status` and `close` judge a Rex lane on Rex and a Herdr lane on Herdr, whichever backend runs them. A coordinator
   pane is judged on its own multiplexer by its ID (`block:…` is Rex), so a lane whose coordinator still
