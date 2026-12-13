@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from . import ctx
-from .config import ACCESS, CAPABILITIES, ROLES, VENDORS, CHECKPOINT_PATTERN, CLOSE_WAIT_MIN, LANE_NAME, PRUNE_DAYS, RESULT_LINES
+from .config import ACCESS, CAPABILITIES, ROLES, VENDORS, CHECKPOINT_KINDS, CHECKPOINT_PATTERN, CLOSE_WAIT_MIN, LANE_NAME, PRUNE_DAYS, RESULT_LINES
 from .errors import LaneError
 from .texts import COMMAND_HELP, TOPICS, USAGE, tool_words
 
@@ -189,6 +189,10 @@ def build_parser() -> argparse.ArgumentParser:
                                                 "blocked lane or gone pane of any of them")
     watcher.add_argument("lanes", nargs="+")
     watcher.add_argument("--timeout-min", type=float, default=60, help="bound (default 60)")
+    watcher.add_argument("--coalesce-s", type=float, metavar="N",
+                         help="batch window: summary checkpoints are held up to N s (a finite number >= 0) and "
+                              "reported together in one wake; any other event wakes at once "
+                              "(default LANE_WATCH_COALESCE_S, else 1)")
     watch_mode = watcher.add_mutually_exclusive_group()
     watch_mode.add_argument("--foreground", action="store_true", help="wait here (implied in Claude Code)")
     watch_mode.add_argument("--thread", help="Codex thread to wake (default CODEX_THREAD_ID)")
@@ -196,6 +200,9 @@ def build_parser() -> argparse.ArgumentParser:
                                                   "coordinator's armed wait without settling it")
     mark.add_argument("text", nargs="?", help="what the coordinator should know or decide (or --file)")
     mark.add_argument("--file", type=Path, metavar="PATH", dest="text_file", help="take the text from this file")
+    mark.add_argument("--kind", choices=CHECKPOINT_KINDS, default=CHECKPOINT_KINDS[0],
+                      help="summary (default: news a watch may batch), question (you need an answer to go on) or "
+                           "alert (something broke or is at risk): a question or an alert wakes every watch at once")
     stock = commands.add_parser("inventory", help="list this machine's lane directories: sizes, and which prune "
                                                   "may remove and why (read-only)")
     stock.add_argument("--days", type=float, default=PRUNE_DAYS, metavar="N",
@@ -391,7 +398,7 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             if not text.strip():
                 parser.error("the checkpoint text is empty")
             from .checkpoints import checkpoint
-            return checkpoint(text.strip())
+            return checkpoint(text.strip(), args.kind)
         if args.command == "whoami":
             from .api import own_pane
             pane = own_pane()

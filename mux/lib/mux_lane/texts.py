@@ -237,7 +237,16 @@ lane whose agent is gone; and, after a send, a harness error on an idle lane
 line and no own background job for LANE_IDLE_GRACE_S ("quiet"), or a job
 notice (`help until-file`). failed, settled, quiet and the notice come once per
 send (until the lane is seen working again). Exit 4 when only checkpoints or job
-notices, like a wait. A lane with no start record (closed) is dropped with a
+notices, like a wait.
+
+Batching: --coalesce-s N (default LANE_WATCH_COALESCE_S, else 1; a finite
+number >= 0, kept in the re-arm) holds summary checkpoints (`checkpoint
+--kind summary`, the default) up to N s from the first wake that found them
+and reports them together, every lane still followed meanwhile; a question or
+alert checkpoint, a result, a blocked, failed, gone, settled or quiet lane and
+a job notice end the hold at once, with everything held, and the watch's
+--timeout-min ends it too. 0 reports at once; a wake always waits at most
+1 s for the other lanes' news. A lane with no start record (closed) is dropped with a
 note; when none is left the watch ends. It never replaces a lane's wait; while
 it runs, <lane>.watch names it (and <lane>.remote-pid there), so `status` and
 laneguard count the lane as armed. Modes as for `wait` (Claude Code: one
@@ -540,7 +549,10 @@ pane on whatever machine it runs on, finds its lane from its pane (the agent
 name `start` gave it, else the start record here, else the mirror record a
 remote lane's machine keeps; a pane that is no lane is told so, exit 1), appends a timestamped JSON line to <lane>.checkpoints in the
 state directory there and shows the Herdr notification "Lane <lane>:
-checkpoint" there. An armed `send` or `wait` (local, or watched on the lane's
+checkpoint" there. --kind summary (the default: progress worth knowing,
+which `watch --coalesce-s` may batch), question (you need the coordinator's
+answer to go on) or alert (something failed or is at risk) is recorded with
+it; a question or an alert wakes every watch at once. An armed `send` or `wait` (local, or watched on the lane's
 machine) then ends on a checkpoint recorded after the last send and prints
   Herdr lane <lane>: CHECKPOINT <text> (still <state>); re-arm: lane wait <lane> [...]
 with exit 4 (--foreground; Codex gets it as its message). Only a job notice
@@ -649,7 +661,9 @@ STANDING_RULES = """\
   generate, local builds when allowed) as `lane-heavy <command>`.
 - Questions and blockers go in the result file, with evidence and choices, never
   through your own user-question tool.
-- At a mid-task decision point run `lane checkpoint "<text>"` and carry on;
+- At a mid-task decision point run `lane checkpoint "<text>"` and carry on
+  (add `--kind question` when the coordinator must decide, `--kind alert` when
+  something broke or is at risk: both wake it at once; plain ones may be batched);
   if you cannot go on without an answer, put the question in the result file, end
   it with `RESULT: BLOCKED <reason>` and end your turn.
 - Result: write your whole result to {result}, with what you rejected and why. Its
