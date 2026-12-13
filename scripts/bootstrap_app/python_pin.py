@@ -214,14 +214,38 @@ class PythonPinMixin:
     def pin_path_refused(self, target: Path) -> bool:
         """Whether target, spelled under ~/PINNED_PYTHON_DIR, may not be kept or run: a segment from the home down to
         the directory is a link or not a directory, or target does not resolve inside it (an escaping candidate
-        link, a missing target, a link loop). A target spelled elsewhere is not refused here."""
-        install_dir = self.home / PINNED_PYTHON_DIR
-        if not target.is_relative_to(install_dir):
-            return False
-        if unsafe_segment(install_dir, self.home) is not None:
-            return True
+        link, a `..` leaving it or a linked segment, a missing target, a link loop). Spelled under means any prefix
+        of the spelling, each normalized on its own, is inside the directory under the home as spelled or as
+        resolved (another spelling of a linked home): a `..` collapsed over the whole path would hide a directory
+        the kernel walks through. A leading `//` is read as `/`. The decision is on the resolved target, never on a
+        lexical form. A target spelled elsewhere is not refused here."""
+        text = str(target)
+        if text.startswith("//"):  # POSIX leaves `//` implementation-defined; Linux and macOS read it as `/`
+            text = "/" + text.lstrip("/")
+        spelled = Path(text)
+        prefixes: list[Path] = []
+        current = spelled.anchor
+        for part in spelled.parts[1 if spelled.anchor else 0:]:
+            current = os.path.normpath(os.path.join(current, part))
+            prefixes.append(Path(current))
+        homes = [self.home]
         try:
-            return not target.resolve(strict=True).is_relative_to(install_dir.resolve(strict=True))
+            resolved_home = self.home.resolve()
+        except (OSError, RuntimeError):
+            return True
+        if resolved_home != self.home:
+            homes.append(resolved_home)
+        touched = [home for home in homes
+                   if any(prefix.is_relative_to(home / PINNED_PYTHON_DIR) for prefix in prefixes)]
+        if not touched:
+            return False
+        try:
+            if any(unsafe_segment(home / PINNED_PYTHON_DIR, home) is not None for home in touched):
+                return True
+            # As the kernel follows the spelling: every `..` applies after the link before it.
+            resolved = spelled.resolve(strict=True)
+            return not all(resolved.is_relative_to((home / PINNED_PYTHON_DIR).resolve(strict=True))
+                           for home in touched)
         except (OSError, RuntimeError):
             return True
 
