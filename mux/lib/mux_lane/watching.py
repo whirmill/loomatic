@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import signal
 import sys
@@ -13,8 +14,10 @@ from collections.abc import Callable
 from pathlib import Path
 from queue import Empty, Queue
 
+from mux_shared import lane_env
+
 from . import acks, ctx, lane_jobs, ledger, quota
-from .checkpoints import checkpoint_text
+from .checkpoints import checkpoint_text, urgent_kinds
 from .config import (
     ASYNC_REFUSAL, CHECKPOINT_EXIT, CHECKPOINT_PATTERN, IDLE_GRACE_S, LANE_NAME, NOT_ARMED_EXIT, REMOTE_SEEN_TIMEOUT_S, REMOTE_WATCH_SLACK_S, REPLACED_EXIT, STOPPED_FLUSH_TIMEOUT_S, WATCH_POLL_S,
     WATCH_REMOTE_POLL_S, WATCH_TICK_S,
@@ -91,7 +94,8 @@ def lane_row(tracker: Tracker, verdict: Verdict, now: float) -> dict:
             "complete": verdict.kind == "result",
             "result": verdict.detail if verdict.kind == "result" and verdict.ends else None,
             "checkpoints": {"log": int(news.get("log") or 0), "lines": int(news.get("lines") or 0),
-                            "texts": list(news.get("texts") or [])} if tracker.spec else None,
+                            "texts": list(news.get("texts") or []),
+                            "kinds": list(news.get("kinds") or [])} if tracker.spec else None,
             "job": str(job) if job else None, "job_age_s": job.age_s if job else None,
             "verdict": {"kind": verdict.kind, "ends": verdict.ends, "detail": verdict.detail},
             "quiet_s": tracker.quiet_s(now), "idle_s": tracker.idle_s(now), "reported": sorted(tracker.reported),
@@ -119,20 +123,21 @@ def poll_lanes(specs: list) -> list[dict]:
 
 def follow_here(trackers: list[Tracker], deadline: float, alive: Callable[[], bool] | None = None,
                 stop: Callable[[], bool] | None = None, tick: float | None = None,
-                bus: bool = True, held: Held | None = None) -> tuple[list[tuple[Tracker, Verdict]], str | None, str | None]:
+                bus: bool = True, held: Held | None = None,
+                linger: float = COALESCE_S) -> tuple[list[tuple[Tracker, Verdict]], str | None, str | None]:
     """This machine's lanes followed until one ends: on the event bus (following.follow_events, on the `held`
     subscription when given), else (no module, socket or method; or `bus` False) by polling them every
     WATCH_POLL_S, with no stream (the held one is dropped). Between polls `stop` is asked every `tick` s, at
     once when the held waker is set (without one, every held unwoken_tick s at most). A poll that finds a lane
-    ended waits COALESCE_S for the others, as a wake on the bus does (following.reconcile). Returns (the lanes
-    that ended, why it stopped otherwise, why the event bus was not used)."""
+    ended waits `linger` s (COALESCE_S) for the others, as a wake on the bus does (following.reconcile).
+    Returns (the lanes that ended, why it stopped otherwise, why the event bus was not used)."""
     unavailable = None
     names = {tracker.backend for tracker in trackers}
     reason = (named(names.pop()).events_unavailable() if len(names) == 1
               else "lanes on more than one multiplexer (Herdr and Rex)")
     if bus and reason is None:
         try:
-            found, error = follow_events(trackers, deadline, alive, stop=stop, tick=tick, held=held)
+            found, error = follow_events(trackers, deadline, alive, stop=stop, tick=tick, held=held, linger=linger)
             return found, error, None
         except EventsUnavailable as error:
             unavailable = str(error)
@@ -149,7 +154,7 @@ def follow_here(trackers: list[Tracker], deadline: float, alive: Callable[[], bo
             tracker.refresh()
         found = [(tracker, verdict) for tracker in trackers if (verdict := tracker.judge(now)).ends]
         if found:  # the others' news of the same second too, as on the event bus
-            return reconcile(None, trackers, found, min(COALESCE_S, max(0.0, deadline - now))), None, unavailable
+            return reconcile(None, trackers, found, min(linger, max(0.0, deadline - now))), None, unavailable
         left = deadline - time.monotonic()
         if left <= 0:
             return [], "timeout", unavailable
@@ -166,6 +171,12 @@ def follow_here(trackers: list[Tracker], deadline: float, alive: Callable[[], bo
                 time.sleep(pause)
 
 
+def checkpoint_target(spec: object) -> tuple:
+    """What a checkpoint baseline counts: the lane's log, the --checkpoint-file and its pattern."""
+    spec = spec if isinstance(spec, dict) else {}
+    return spec.get("lane"), spec.get("file"), spec.get("pattern")
+
+
 def row_verdict(row: dict) -> Verdict:
     """A row's verdict, as the lane's machine judged it (lane_row; Watch.worker refuses a row without one)."""
     given = row["verdict"]
@@ -179,12 +190,28 @@ def valid_row(row: object) -> bool:
 
 
 class Watch:
-    """`lane watch`: the lanes, where each runs, and what the coordinator is told about them."""
+    """`lane watch`: the lanes, where each runs, and what the coordinator is told about them.
 
-    def __init__(self, lanes: list[str], minutes: float) -> None:
+    `coalesce_s` is its batch window (`--coalesce-s`, LANE_WATCH_COALESCE_S, default COALESCE_S): a wake
+    waits at most COALESCE_S for the other lanes' news (following.reconcile); when everything it found is
+    summary checkpoints the watch holds them (`pending`) for the rest of the window, counted from that wake,
+    and goes on following every lane, reporting them together at its end (or the watch's deadline). Any other
+    event (a question or alert checkpoint, a result, a blocked, failed or gone lane, a job notice, settled or
+    quiet) ends the hold at once, with everything held."""
+
+    def __init__(self, lanes: list[str], minutes: float, coalesce_s: float = COALESCE_S, rearm: str = "") -> None:
         self.lanes = list(dict.fromkeys(lanes))
         self.minutes = minutes
         self.deadline = time.monotonic() + minutes * 60
+        self.linger = min(COALESCE_S, coalesce_s)  # a wake's wait for the others' news
+        self.batch_s = max(0.0, coalesce_s - self.linger)  # the hold of summary checkpoints after it
+        self.rearm = rearm  # the re-arm command's extra options (an explicit --coalesce-s)
+        self.pending: list[tuple[str, str]] = []  # the events held (summary checkpoints), in order
+        self.hold_until: float | None = None  # when the hold ends (None: nothing held)
+        self.urgent = False  # an event that ends the hold at once was taken
+        # A remote lane's checkpoint counts told in this watch (held), with the send and target they count for.
+        self.baselines: dict[str, tuple[float, tuple, dict]] = {}
+        self.resumes: list[threading.Event] = []  # machine threads stopped on held rows
         self.notes: list[str] = []
         self.dropped: set[str] = set()
         self.unreachable: set[str] = set()
@@ -236,6 +263,14 @@ class Watch:
             if lane in self.idle:
                 idle, read = self.idle[lane]
                 spec["idle_s"] = idle + (now - read)
+            told = self.baselines.get(lane)
+            current = spec["checkpoints"]
+            # Held checkpoints of this same send and target: only later ones are news (a newer send keeps its own).
+            if told and not spec["baseline"] and told[:2] == (float(spec["marker"].get("time") or 0),
+                                                               checkpoint_target(current)):
+                counts = told[2]
+                spec["checkpoints"] = {**current, "log": max(int(current.get("log") or 0), int(counts.get("log") or 0)),
+                                       "lines": max(int(current.get("lines") or 0), int(counts.get("lines") or 0))}
             specs.append(spec)
         return specs
 
@@ -272,11 +307,16 @@ class Watch:
                 if tells and isinstance(row.get("jobs"), list):
                     self.jobs[lane] = [job for job in row["jobs"] if isinstance(job, dict)]
                 if tells:
+                    if verdict.kind in ("checkpoint", "result"):
+                        # A held checkpoint is not asked for again (for this send and target only).
+                        self.baselines[lane] = (float(spec["marker"].get("time") or 0),
+                                                checkpoint_target(spec["checkpoints"]), counts)
                     events.append(self.event(lane, label, spec.get("file"), spec["marker"], verdict,
                                              row.get("state"), list(news.get("texts") or []),
                                              (row.get("job"), row.get("job_age_s"), row.get("idle_s")),
                                              reported=reported,
-                                             checkpoints=counts if verdict.kind in ("checkpoint", "result") else None))
+                                             checkpoints=counts if verdict.kind in ("checkpoint", "result") else None,
+                                             kinds=news.get("kinds")))
         finally:
             set_machine({})
         return events
@@ -289,19 +329,26 @@ class Watch:
             counts = None
             if verdict.kind in ("checkpoint", "result") and tracker.spec:
                 counts = {**tracker.spec, "log": int(news.get("log") or 0), "lines": int(news.get("lines") or 0)}
+                tracker.spec = dict(counts)  # a held checkpoint is no news again
+                # ...but it may have shadowed the lane's state (a checkpoint outranks blocked, gone, failed...):
+                # judged again at the next round's start, so a hold never delays or hides it.
+                tracker.fresh = True
             # The outcome reported once is saved with its event, once the coordinator has it.
             save_reported(tracker.lane, tracker.since, tracker.reported - ({verdict.kind} & ONCE))
             job = (str(verdict.job), verdict.job.age_s, tracker.idle_s(time.monotonic())) if verdict.job else None
             events.append(self.event(tracker.lane, "", str(tracker.path) if tracker.path else None, tracker.marker,
                                      verdict, tracker.state, list(news.get("texts") or []), job,
-                                     reported=set(tracker.reported), checkpoints=counts))
+                                     reported=set(tracker.reported), checkpoints=counts, kinds=news.get("kinds")))
         return events
 
     def event(self, lane: str, label: str, file: str | None, marker: dict, verdict: Verdict, state: str | None,
               texts: list, job: tuple | None = None, reported: set[str] | None = None,
-              checkpoints: dict | None = None) -> tuple[str, str]:
-        """What the coordinator reads about one lane's outcome, staged for the lane's event log (ledger)."""
+              checkpoints: dict | None = None, kinds: object = None) -> tuple[str, str]:
+        """What the coordinator reads about one lane's outcome, staged for the lane's event log (ledger). Any
+        but a checkpoint of summaries only (`kinds`; none from an older lane engine) ends a hold at once."""
         kind, message = self.message(lane, label, file, marker, verdict, state, texts, job)
+        if kind != "checkpoint" or urgent_kinds(kinds):
+            self.urgent = True
         spent: dict = {}
         if kind == "failed":  # a quota error: its marker here (the coordinator's), its recovery
             more, spent = quota.on_failure(lane, verdict.detail, "watch")
@@ -426,6 +473,8 @@ class Watch:
             events = self.take_rows(label, [spec for spec, _ in kept], [row for _, row in kept])
             if not events:
                 item[4].set()  # nothing to report: that machine's thread carries on
+            else:
+                self.resumes.append(item[4])  # it carries on only if these events are held
             return events
         if what == "unreachable":
             if label not in self.unreachable:
@@ -463,8 +512,12 @@ class Watch:
         workers: set[str] = set()
         bus = True
         while True:
+            if self.pending and self.hold_until is not None and time.monotonic() >= self.hold_until:
+                return self.ended(self.pending)
             groups = self.groups()
             if not groups:
+                if self.pending:
+                    return self.ended(self.pending)
                 return (f"{watch_name()}: no recorded lane left to watch. " + "; ".join(self.notes)), 0
             for label, group in groups.items():
                 if label and label not in workers:
@@ -472,21 +525,19 @@ class Watch:
                     record = lane_record(group[0])
                     machine = {"label": record["machine"], "target": record.get("target") or ""}
                     threading.Thread(target=self.worker, args=(label, group, machine, queue), daemon=True).start()
-            events: list[tuple[str, str]] = []
             try:
-                while not queue.empty():
-                    events += self.handle(queue.get())
+                events = self.drain(queue, bool(self.pending))
             except LaneError as error:
                 self.lines.clear()  # nothing was told: each lane's .log gets the error, not an untold event
                 if ctx.TOLD is not None:  # outcomes taken before it are not in this message: still owed
                     ledger.flush(False)
                     ledger.stage()
                 return f"{watch_name()}: {error}. Its lanes are not watched; nothing else was done.", 1
-            if events:
-                return self.ended(events)
-            left = self.deadline - time.monotonic()
+            if (events or self.urgent) and (ending := self.batch(events)) is not None:  # urgent: a fatal note
+                return ending
+            left = self.until() - time.monotonic()
             if left <= 0:
-                return self.timed_out()
+                return self.ended(self.pending) if self.pending else self.timed_out()
             local = groups.get("")
             if not local:
                 self.held.close()  # no lane here left: its stream would only queue every block's events
@@ -509,8 +560,8 @@ class Watch:
 
             # A stream the waker cannot wake (an older herdr_events copy) keeps the short tick for a machine's news.
             self.held.unwoken_tick = 1.0 if workers else 2.0
-            found, error, unavailable = follow_here(trackers, self.deadline, stop=changed, tick=WATCH_TICK_S,
-                                                    bus=bus, held=self.held)
+            found, error, unavailable = follow_here(trackers, self.until(), stop=changed, tick=WATCH_TICK_S,
+                                                    bus=bus, held=self.held, linger=self.linger)
             if unavailable and bus:
                 bus = False
                 for lane in local:
@@ -527,12 +578,45 @@ class Watch:
                     self.notes.append(f"{tracker.lane}: {tracker.error}")
             if found:
                 events = self.local_events(found)
-                with contextlib.suppress(LaneError):
-                    while not queue.empty():
-                        events += self.handle(queue.get())
-                return self.ended(events)
-            if error == "timeout":
+                events += self.drain(queue, True)
+                if (ending := self.batch(events)) is not None:
+                    return ending
+                continue
+            if error == "timeout" and not self.pending:
                 return self.timed_out()
+
+    def drain(self, queue: Queue, taken: bool) -> list[tuple[str, str]]:
+        """The machines' messages queued: their events. A machine's fatal error raises LaneError, unless events
+        were `taken` (held, or this machine's this round): then it is noted and ends the hold with them."""
+        events: list[tuple[str, str]] = []
+        while not queue.empty():
+            try:
+                events += self.handle(queue.get())
+            except LaneError as error:
+                if not taken:
+                    raise
+                self.notes.append(f"{error}: its lanes are not watched")
+                self.urgent = True
+        return events
+
+    def until(self) -> float:
+        """Where this round's follow ends: the watch's deadline, or the end of a hold before it."""
+        return self.deadline if self.hold_until is None else min(self.deadline, self.hold_until)
+
+    def batch(self, events: list[tuple[str, str]]) -> tuple[str, int] | None:
+        """Take a round's events: the watch's end (every event held so far and these) when one of them is urgent,
+        the window is shorter than a wake's linger or the hold is over; else None, holding them (its machines'
+        threads carry on: their held checkpoints are no news again)."""
+        self.pending += events
+        now = time.monotonic()
+        if self.hold_until is None:
+            self.hold_until = now + self.batch_s
+        if self.urgent or now >= self.until():
+            return self.ended(self.pending)
+        resumes, self.resumes = self.resumes, []
+        for resume in resumes:
+            resume.set()
+        return None
 
     @staticmethod
     def summary_line(lane: str, label: str, kind: str, verdict: Verdict, state: str | None) -> str:
@@ -570,7 +654,7 @@ class Watch:
         waiting = acks.pending(told)
         text += "\nPending unacked:" + (" none" if not waiting else "".join(f"\n  {line}" for line in waiting))
         if others:
-            text += f"\nRe-arm: {ctx.TOOL} watch {' '.join(others)} --timeout-min {self.minutes:g}"
+            text += f"\nRe-arm: {ctx.TOOL} watch {' '.join(others)} --timeout-min {self.minutes:g}{self.rearm}"
         else:
             text += (f"\nRe-arm: nothing left to watch (every lane settled or is gone): read the results, then close "
                      f"the accepted lanes ({ctx.TOOL} close <lane>).")
@@ -597,16 +681,37 @@ class Watch:
 
 
 def watch(lanes: list[str], minutes: float) -> tuple[str, int]:
-    """`lane watch`: until the first event of any lane: (message, exit); each lane's own event message
-    in ctx.WATCH_LINES (for its .log)."""
-    running = Watch(lanes, minutes)
+    """`lane watch`: until the first event of any lane, summary checkpoints batched up to ctx.WATCH_COALESCE_S:
+    (message, exit); each lane's own event message in ctx.WATCH_LINES (for its .log)."""
+    window = COALESCE_S if ctx.WATCH_COALESCE_S is None else ctx.WATCH_COALESCE_S
+    running = Watch(lanes, minutes, window, ctx.WATCH_REARM)
     ctx.WATCH_LINES = running.lines
     return running.run()
 
 
+def coalesce_window(given: float | None, parser: argparse.ArgumentParser) -> tuple[float, str]:
+    """The watch's batch window: --coalesce-s, else LANE_WATCH_COALESCE_S, else COALESCE_S; a finite number of
+    seconds >= 0 (else exit 2). With the re-arm command's extra options: an explicit --coalesce-s is kept."""
+    if given is not None:
+        source, value = "--coalesce-s", given
+    else:
+        raw = (lane_env("WATCH_COALESCE_S") or "").strip()
+        if not raw:
+            return COALESCE_S, ""
+        source = "LANE_WATCH_COALESCE_S"
+        try:
+            value = float(raw)
+        except ValueError:
+            parser.error(f"{source} must be a number of seconds, not {raw!r}")
+    if not math.isfinite(value) or value < 0:
+        parser.error(f"{source} must be a finite number of seconds >= 0, not {value:g}")
+    return value, (f" --coalesce-s {value:g}" if given is not None else "")
+
+
 def watch_refusal(lanes: list[str], minutes: float) -> str | None:
     """Why this watch must not arm (acks.refusal): its pruned re-arm keeps the --timeout-min."""
-    return acks.refusal(lanes, "watch", lambda active: f"{ctx.TOOL} watch {' '.join(active)} --timeout-min {minutes:g}")
+    return acks.refusal(lanes, "watch", lambda active: (f"{ctx.TOOL} watch {' '.join(active)} --timeout-min {minutes:g}"
+                                                         f"{ctx.WATCH_REARM}"))
 
 
 def watch_owner(thread: str | None = None) -> str | None:
@@ -619,6 +724,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
     with a Codex wake, like `wait`. Each lane's <lane>.watch names it while it runs (status, laneguard)."""
     if args.timeout_min <= 0:
         parser.error("--timeout-min must be positive")
+    ctx.WATCH_COALESCE_S, ctx.WATCH_REARM = coalesce_window(args.coalesce_s, parser)
     bad = [lane for lane in args.lanes if not LANE_NAME.fullmatch(lane)]
     if bad:
         parser.error(f"watch takes lane names, not {', '.join(bad)}")

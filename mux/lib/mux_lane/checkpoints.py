@@ -12,15 +12,23 @@ import mux_shared
 from . import ctx
 from .backend import lane_backend, using
 from .api import agent_name, lane_agent, mux_label, notify_failure, own_pane, own_pane_env, recorded_lane
-from .config import CHECKPOINT_PATTERN, CHECKPOINT_PREFIX, LANE_NAME
+from .config import CHECKPOINT_KINDS, CHECKPOINT_PATTERN, CHECKPOINT_PREFIX, LANE_NAME
 from .errors import LaneError
 from .remote import remote
 from .state import rearm_command, state_path
 
+SUMMARY = CHECKPOINT_KINDS[0]
 
-def checkpoint_entries(spec: dict) -> tuple[list[str], list[str]]:
-    """(the lane's checkpoint log texts, the checkpoint file's matching lines), read on this machine."""
-    logged: list[str] = []
+
+def checkpoint_kind(value: object) -> str:
+    """The kind a checkpoint line records: SUMMARY for none or one this copy does not know (config.CHECKPOINT_KINDS)."""
+    return value if isinstance(value, str) and value in CHECKPOINT_KINDS else SUMMARY
+
+
+def checkpoint_entries(spec: dict) -> tuple[list[tuple[str, str]], list[str]]:
+    """(the lane's checkpoint log as (text, kind), the checkpoint file's matching lines), read on this machine.
+    A log line without a kind (recorded before kinds), or one that is not JSON, is a summary."""
+    logged: list[tuple[str, str]] = []
     if spec.get("lane"):
         with contextlib.suppress(OSError):
             for line in state_path(spec["lane"], ".checkpoints").read_text(errors="replace").splitlines():
@@ -30,7 +38,10 @@ def checkpoint_entries(spec: dict) -> tuple[list[str], list[str]]:
                     entry = json.loads(line)
                 except ValueError:
                     entry = None
-                logged.append(str(entry["text"]) if isinstance(entry, dict) and "text" in entry else line.strip())
+                if isinstance(entry, dict) and "text" in entry:
+                    logged.append((str(entry["text"]), checkpoint_kind(entry.get("kind"))))
+                else:
+                    logged.append((line.strip(), SUMMARY))
     matched: list[str] = []
     if spec.get("file"):
         pattern = re.compile(spec.get("pattern") or CHECKPOINT_PATTERN)
@@ -47,11 +58,20 @@ def checkpoint_counts(spec: dict) -> dict:
 
 
 def checkpoint_news(spec: dict) -> dict:
-    """The counts now and the texts of the checkpoints recorded after the baseline in `spec`."""
+    """The counts now and the texts of the checkpoints recorded after the baseline in `spec`, with their
+    kinds (`kinds`, one per text: a --checkpoint-file line is a summary)."""
     logged, matched = checkpoint_entries(spec)
-    texts = logged[int(spec.get("log") or 0):] + [CHECKPOINT_PREFIX.sub("", line) or line
-                                                   for line in matched[int(spec.get("lines") or 0):]]
-    return {"log": len(logged), "lines": len(matched), "texts": texts}
+    fresh = logged[int(spec.get("log") or 0):]
+    lines = matched[int(spec.get("lines") or 0):]
+    texts = [text for text, _ in fresh] + [CHECKPOINT_PREFIX.sub("", line) or line for line in lines]
+    kinds = [kind for _, kind in fresh] + [SUMMARY] * len(lines)
+    return {"log": len(logged), "lines": len(matched), "texts": texts, "kinds": kinds}
+
+
+def urgent_kinds(kinds: object) -> bool:
+    """Whether these checkpoint kinds (a news's `kinds`; absent from an older lane engine's row) hold a
+    question or an alert, which no watch batches."""
+    return isinstance(kinds, list) and any(checkpoint_kind(kind) != SUMMARY for kind in kinds)
 
 
 def new_checkpoints(lane: str, spec: dict) -> dict | None:
@@ -102,17 +122,17 @@ def checkpoint_message(lane: str, until_file: Path | None, found: dict, note: st
             "then re-arm.")
 
 
-def checkpoint(text: str) -> int:
+def checkpoint(text: str, kind: str = SUMMARY) -> int:
     """`lane checkpoint`, run by a lane in its own pane on whatever machine it runs on (on the
     multiplexer its start or mirror record names, when LOOMATIC_LANE names a lane recorded here). A remote
     lane's checkpoint goes to <lane>.checkpoints on its own machine, where the coordinator's remote watch and
-    the `remote checkpoints` op read it."""
+    the `remote checkpoints` op read it. `kind` (summary, question, alert) is recorded with it."""
     named = mux_shared.lane_var()  # "" outside a named lane: the launcher's multiplexer
     with using(lane_backend(named) if named else None):
-        return record_checkpoint(text)
+        return record_checkpoint(text, kind)
 
 
-def record_checkpoint(text: str) -> int:
+def record_checkpoint(text: str, kind: str = SUMMARY) -> int:
     try:
         pane = own_pane()["pane_id"]
     except LaneError:
@@ -132,9 +152,11 @@ def record_checkpoint(text: str) -> int:
     path = state_path(name, ".checkpoints")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
-        handle.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "pane": pane, "text": text}) + "\n")
-    failed = notify_failure(f"Lane {name}: checkpoint", text[:500], sound=False)
-    print(f"checkpoint recorded for lane {name} in {path}"
+        handle.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "pane": pane, "kind": kind,
+                                 "text": text}) + "\n")
+    label = "checkpoint" if kind == SUMMARY else f"checkpoint ({kind})"
+    failed = notify_failure(f"Lane {name}: {label}", text[:500], sound=False)
+    print(f"{label} recorded for lane {name} in {path}"
           + ("" if failed is None else f" (the {mux_label()} notification failed: {failed})")
           + "; a wait armed on the lane wakes its coordinator. Keep working.")
     return 0

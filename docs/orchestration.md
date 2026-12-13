@@ -134,7 +134,13 @@ machine's routing table) and the cross-vendor review, quota and failure rules ar
 - Every result goes to a task-owned file whose last line is `RESULT: done` or `RESULT: BLOCKED <reason>`; a wait
   with `--until-file` ends at that line, at `blocked` or at its timeout, never at idle. A lane hands a mid-task
   decision over with `lane checkpoint "<text>"`, which wakes the armed wait (exit 4) while the lane keeps
-  working.
+  working. A checkpoint has a kind (`--kind`): `summary` (the default) is news a watch may batch,
+  `question` (the lane needs an answer) and `alert` (something broke or is at risk) wake it at once.
+- A coordinator watching many lanes wakes less often with `lane watch --coalesce-s N` (or
+  `LANE_WATCH_COALESCE_S`; default 1 s, `--coalesce-s` wins): summary checkpoints are held up to N s
+  from the first and reported together in one wake (`Summary (N events):`), bounded by `--timeout-min`;
+  a question or alert, a result, a blocked, failed, gone, settled or quiet lane and a job notice end the hold at once,
+  with everything held. `lane wait` (Pi's `lane_wait` too) never batches.
 - A lane nobody waits on is a safety-net case, not a plan: on Herdr the laneguard plugin notifies a blocked lane
   with no armed wait, a result nobody was told about and a coordinator that stopped with such lanes
   ([lanes nobody waits on](orchestration-coordination.md#lanes-nobody-waits-on)); Rex has no such hook (its

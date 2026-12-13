@@ -12,7 +12,10 @@ from .config import CHECKPOINT_BACKSTOP_S, FILE_BACKSTOP_S, REMOTE_BACKSTOP_S
 from .engine import Tracker, Verdict
 from .events import EventsUnavailable, Waker
 
-COALESCE_S = 1.0  # how long a wake that ends a watch of several lanes waits for the others' news before it reports
+# How long a wake that ends a watch of several lanes waits for the others' news before it reports: the default
+# of `watch --coalesce-s` (LANE_WATCH_COALESCE_S), and the most any wake waits (a watch holds summary
+# checkpoints the rest of a longer window itself: watching.Watch).
+COALESCE_S = 1.0
 
 
 class Held:
@@ -97,7 +100,8 @@ def tracker_session(tracker: Tracker) -> str | None:
 
 def follow_events(trackers: list[Tracker], deadline: float, alive: Callable[[], bool] | None = None,
                   strict: bool = False, stop: Callable[[], bool] | None = None,
-                  tick: float | None = None, held: Held | None = None) -> tuple[list[tuple[Tracker, Verdict]], str | None]:
+                  tick: float | None = None, held: Held | None = None,
+                  linger: float = COALESCE_S) -> tuple[list[tuple[Tracker, Verdict]], str | None]:
     """Judge the lanes on each state change of their panes, at the backstops and when a grace runs out.
 
     One subscription of the lanes' backend covers every lane's pane: its state changes, plus pane exits,
@@ -111,20 +115,21 @@ def follow_events(trackers: list[Tracker], deadline: float, alive: Callable[[], 
     s. A `held` subscription (a watch's) outlives the call: the next call on the same backend reuses it, and
     its waker ends a wait on it at once. Each wake that ends the wait (Herdr and Rex alike) first
     takes every event already queued and reads every lane again, so lanes that settle together are all
-    reported. Returns (the lanes whose outcome ends the wait, None) or ([], why): timeout, coordinator_gone
-    (`alive`), stopped (`stop`, checked every `tick` s), a lane's error before it was ever seen (`strict`, a
-    single-lane wait), or the lane pane kept moving. Raises EventsUnavailable without the stream (module,
+    reported (within `linger` s: COALESCE_S, less for a watch with a shorter window). Returns (the lanes
+    whose outcome ends the wait, None) or ([], why): timeout, coordinator_gone (`alive`), stopped (`stop`,
+    checked every `tick` s), a lane's error before it was ever seen (`strict`, a single-lane wait), or the
+    lane pane kept moving. Raises EventsUnavailable without the stream (module,
     socket or method).
     """
     mux = trackers_backend(trackers)
     with using(mux.name), mirror_route(trackers[0].route if trackers else None):
         mux.check_events()
-        return follow_on(mux, trackers, deadline, alive, strict, stop, tick, held)
+        return follow_on(mux, trackers, deadline, alive, strict, stop, tick, held, linger)
 
 
 def follow_on(mux, trackers: list[Tracker], deadline: float, alive: Callable[[], bool] | None, strict: bool,
               stop: Callable[[], bool] | None, tick: float | None,
-              held: Held | None = None) -> tuple[list[tuple[Tracker, Verdict]], str | None]:
+              held: Held | None = None, linger: float = COALESCE_S) -> tuple[list[tuple[Tracker, Verdict]], str | None]:
     files = min(FILE_BACKSTOP_S, CHECKPOINT_BACKSTOP_S if any(tracker.spec for tracker in trackers) else math.inf)
     for _ in range(5 * max(1, len(trackers))):  # resubscriptions after pane moves
         for tracker in trackers:
@@ -151,7 +156,7 @@ def follow_on(mux, trackers: list[Tracker], deadline: float, alive: Callable[[],
                 found = [(tracker, verdict) for tracker in trackers
                          if tracker.owes_judging(now) and (verdict := tracker.judge(now)).ends]
                 if found:
-                    return reconcile(events, trackers, found, min(COALESCE_S, max(0.0, deadline - now))), None
+                    return reconcile(events, trackers, found, min(linger, max(0.0, deadline - now))), None
                 left = deadline - now
                 if left <= 0:
                     return [], "timeout"
@@ -193,7 +198,7 @@ def take(event, trackers: list[Tracker]) -> bool:
 
 def reconcile(events, trackers: list[Tracker], found: list[tuple[Tracker, Verdict]],
               linger: float) -> list[tuple[Tracker, Verdict]]:
-    """Before a wake reports: the events of the next `linger` seconds (COALESCE_S) and every one already
+    """Before a wake reports: the events of the next `linger` seconds (at most COALESCE_S) and every one already
     queued, then every other lane read again and judged, so lanes that settle or write their result within
     the same second are reported together (the verdicts already found stand). The whole `linger` is waited
     for: a next() woken early (a machine's news) waits on, and without events (`events` None: a polled
