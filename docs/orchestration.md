@@ -294,7 +294,7 @@ is that limiter, made durable, with the same slots on Rex and Herdr:
 ```sh
 lane-heavy pnpm install
 lane-heavy --wait-min 10 pnpm -F api exec tsc --noEmit
-lane-heavy status          # busy slots, waiters, load, lane budget
+lane-heavy status          # busy slots, waiters in queue order, lanes, projects, load, lane budget
 lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
 ```
 
@@ -312,7 +312,13 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   `max(2, round(cores / 4))`, 3 on 11 cores); export it in the shell so every
   lane sees the same value.
 - Every setting has one name, `LANE_HEAVY_<X>`; a command in a slot gets
-  `LANE_HEAVY_SLOT`, which a nested `lane-heavy` reads as the slot already held.
+  `LANE_HEAVY_SLOT`, which a nested `lane-heavy` reads as the slot already held,
+  and `LANE_HEAVY_THREADS = max(1, cores // LANE_HEAVY_MAX)`, the share of the
+  cores one slot stands for (11 cores, 3 slots: 3). The hint is opt-in: a build
+  or test runner uses it only when told to (`pytest -n
+  "${LANE_HEAVY_THREADS:-auto}"`, `make -j"$LANE_HEAVY_THREADS"`); `lane-heavy`
+  sets no runner variable (`OMP_NUM_THREADS`, `RAYON_NUM_THREADS`, `MAKEFLAGS`
+  stay the caller's), and a nested `lane-heavy` keeps both.
 - A slot is a `flock(2)` held by the `lane-heavy` process, so the kernel frees
   the slot of a dead owner at once, even after SIGKILL: no stale lock to
   reclaim, unlike the `mkdir` locks of the throwaway script. The command itself
@@ -337,8 +343,28 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
 - Without a free slot it waits up to `--wait-min` minutes (`LANE_HEAVY_WAIT_MIN`,
   default 30; 0 tries once), then names the holders and exits 75 without
   running the command.
-- `status` lists each busy slot (PID, its Herdr pane or Rex block, cwd, command, time held), the
-  waiters, the load average against the core count and the setup lane budget:
+- Waiters are served first come, first served (FIFO), across lanes and
+  projects and whatever their polling interval (`LANE_HEAVY_POLL_S`), so one
+  busy project cannot starve another until its timeout. A command that has to
+  wait takes a numbered ticket (`waiting/<pid>.json`, `seq`) under a short
+  queue lock (`queue.lock`), and a free slot goes to it only when the free
+  slots outnumber the live waiters ahead of it; a new command, even with
+  `--wait-min 0`, never takes a slot ahead of one already waiting. Each waiter
+  holds `flock(2)` on its own ticket, so one that dies (timeout, TERM, even
+  SIGKILL) leaves the queue at once and the next waiter removes its ticket; a
+  recycled PID cannot keep a dead ticket in the queue. Fairness refuses
+  nothing new: the queue only orders commands that would have waited anyway.
+  A waiting marker of an older `lane-heavy` (no ticket) is listed but never
+  waited for. A waiter still polls, so the head of the queue starts within
+  one polling interval of a slot freeing.
+- Slots and waiters record their lane (`LOOMATIC_LANE`, else the lane whose
+  record names the Herdr pane or Rex block) and project (the name of the Git
+  repository holding the current directory, the main repository for a
+  worktree, read from the `.git` files without running git; empty outside a
+  repository); `status` reads them from the records.
+- `status` lists each busy slot (PID, its Herdr pane or Rex block, lane, project, cwd, command, time held), the
+  waiters in queue order with the same labels (`--json`: `lane`, `project`, and `seq` on a waiter), the load
+  average against the core count and the setup lane budget:
   `int(cores / 1.5)`, or `LANE_HEAVY_LANE_BUDGET` (a whole number, at least 1)
   when the machine sets it; `status` says which (`--json`:
   `lane_budget_source`), and an invalid value is ignored with a note
