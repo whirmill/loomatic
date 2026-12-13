@@ -1388,6 +1388,94 @@ class HerdrLaneAdoptTests(_HerdrFlexBase):
         self.assertIsNone(self.record("victim-l").get("role"))
         self.assertEqual(self.record("victim-l").get("allow"), [])
 
+    def test_adopt_moved_herdr_pane_still_refuses_orchestration(self) -> None:
+        """PR #132 r3 N1: an adopted Herdr lane whose pane moved (w2:p50 -> w3:p12, same agent and session
+        variables) is still recognized by caller_lane() / refuse_in_lane(); handover, start and adopt are refused."""
+        self.start_lane("victim-1", kind="claude")
+        self.start_lane("victim-2", kind="claude")
+        self.add_existing_pane("w2:p50", label="manual-mv", kind="claude")
+        self.add_existing_pane("w2:p51", label="peer-free-1", kind="claude")
+        self.add_existing_pane("w2:p52", label="peer-free-2", kind="claude")
+
+        adopted = self.run_tool("adopt", "w2:p50", "--name", "adopted-mv")
+        self.assertEqual(adopted.returncode, 0, adopted.stdout + adopted.stderr)
+        self.assertEqual(self.record("adopted-mv").get("pane_id"), "w2:p50")
+
+        # Move the adopted pane from w2:p50 to w3:p12 in Herdr state while keeping its agent and session value.
+        state = json.loads(self.state.read_text())
+        self.assertNotIn("w3:p12", {p["pane_id"] for p in state["panes"]}, "w3:p12 collides with fixture pane")
+        moved_pane = next(p for p in state["panes"] if p["pane_id"] == "w2:p50")
+        moved_pane["pane_id"] = "w3:p12"
+        moved_pane["tab_id"] = "w3:t12"
+        moved_pane["workspace_id"] = "w3"
+        self.state.write_text(json.dumps(state))
+
+        # Inside the moved adopted process: no LOOMATIC_LANE* vars; same session variable; stale HERDR_PANE_ID
+        # (original w2:p50) or unset HERDR_PANE_ID both resolve own_pane() to w3:p12 via CLAUDE_CODE_SESSION_ID.
+        cases = (
+            (
+                "stale HERDR_PANE_ID",
+                {
+                    "HERDR_ENV": "1",
+                    "HERDR_PANE_ID": "w2:p50",
+                    "CLAUDE_CODE_SESSION_ID": "sess-w2:p50",
+                    "MUX_GUARD_LANE_OWNERSHIP": "off",
+                },
+                "victim-1",
+                "evil-moved-1",
+                "w2:p51",
+                "evil-adopt-1",
+            ),
+            (
+                "session var only",
+                {
+                    "HERDR_ENV": "1",
+                    "HERDR_PANE_ID": "",
+                    "CLAUDE_CODE_SESSION_ID": "sess-w2:p50",
+                    "MUX_GUARD_LANE_OWNERSHIP": "off",
+                },
+                "victim-2",
+                "evil-moved-2",
+                "w2:p52",
+                "evil-adopt-2",
+            ),
+        )
+        for env_label, inside_env, victim, start_name, adopt_pane, adopt_name in cases:
+            for cmd_label, argv in (
+                ("handover", ("handover", victim, "--to", OTHER_HERDR_PANE)),
+                ("start", ("start", start_name, "--kind", "claude", "--cwd", str(self.cwd), "--force")),
+                ("adopt", ("adopt", adopt_pane, "--name", adopt_name)),
+            ):
+                with self.subTest(env=env_label, command=cmd_label):
+                    res = self.run_tool(*argv, **inside_env)
+                    line = self.assert_refused_one_line_root(
+                        res, f"moved adopted Herdr lane ({env_label}) running {cmd_label}",
+                    )
+                    self.assertIn("adopted-mv", line, f"refusal must name adopted-mv:\n{line}")
+
+        for victim in ("victim-1", "victim-2"):
+            self.assertEqual(self.record(victim).get("coordinator"), "w1:p1")
+        for absent in ("evil-moved-1", "evil-moved-2", "evil-adopt-1", "evil-adopt-2"):
+            self.assertFalse((self.lanes / f"{absent}.lane").exists())
+
+    def test_allow_refused_on_adopted_guard_none_lane(self) -> None:
+        """PR #132 r3 N3: lane allow on an adopted (guard: none) lane is refused, naming guard: none and lane start."""
+        self.add_existing_pane("w2:p50", label="manual-allow", kind="claude")
+        adopted = self.run_tool("adopt", "w2:p50", "--name", "adopted-al")
+        self.assertEqual(adopted.returncode, 0, adopted.stdout + adopted.stderr)
+        self.assertEqual(self.record("adopted-al").get("guard"), "none")
+
+        before = self.history("adopted-al")
+        for change in ("+merge", "-merge"):
+            with self.subTest(change=change):
+                res = self.run_tool("allow", "adopted-al", change)
+                out = self.assert_refused(res, f"lane allow {change} on adopted (guard: none) lane")
+                self.assertRegex(out, r"(?i)guard:\s*none", f"refusal must name guard: none:\n{out}")
+                self.assertRegex(out, r"(?i)\blane\s+start\b", f"refusal must name lane start:\n{out}")
+
+        self.assertEqual(self.record("adopted-al").get("allow"), [], self.record("adopted-al"))
+        self.assertEqual(new_events(before, self.history("adopted-al")), [])
+
     def test_adopt_role_writer_and_test_author_enforce_vendor_rule(self) -> None:
         """PR #132 sec F9 / code 3: lane adopt --role test-author|writer applies the same vendor rule as
         lane start (unknown vendor refuses, no override weakening it, --same-vendor-approved is the only way through)."""
@@ -2151,6 +2239,96 @@ class RexLaneRoleHandoverAdoptTests(_FlexAssertionsMixin, LaneRexTestCase):
         rec = self.record("tests-rx-ad")
         self.assertEqual((rec.get("vendors") or {}).get("implementer"), "anthropic", rec)
         self.assertNotEqual((rec.get("vendors") or {}).get("author"), "anthropic", rec)
+
+    def test_rex_sub_role_with_inherited_herdr_env_no_guard_event_and_enforce_passes(self) -> None:
+        """PR #132 r3 N2: a Rex sub-coordinator re-roling its own child with inherited Herdr env / MUX_BACKEND
+        records no guard event and no forged `by` in warn mode, and is not refused in enforce mode."""
+        self.assertEqual(
+            self.lane("start", "sub-n2", "--role", "coordinator", "--cwd", str(self.cwd),
+                      "--force", FAKE_AGENT_MODE="idle").returncode,
+            0,
+        )
+        sub_rec = self.record("sub-n2")
+        sub_env = self.sub_env("sub-n2", sub_rec)
+        self.assertEqual(
+            self.lane_in_block(sub_rec["pane_id"], "start", "child-n2", "--kind", "claude",
+                               "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **sub_env).returncode,
+            0,
+        )
+        herdr_env = self.with_herdr(coordinator_alive=True)
+        forged = {
+            **sub_env,
+            **herdr_env,
+            "MUX_BACKEND": "herdr",
+            "HERDR_ENV": "1",
+            "HERDR_PANE_ID": HERDR_COORDINATOR,
+            "CLAUDE_CODE_SESSION_ID": "herdr-coordinator-session",
+        }
+        inherited_plain = {
+            **forged,
+            "MUX_BACKEND": "",
+        }
+
+        with self.subTest(case="warn mode emits no guard event and no forged by"):
+            before_w = self.history("child-n2")
+            res_w = self.lane_in_block(sub_rec["pane_id"], "role", "child-n2", "ops", **forged)
+            combined_w = res_w.stdout + res_w.stderr
+            self.assertEqual(res_w.returncode, 0, combined_w)
+            added_w = new_events(before_w, self.history("child-n2"))
+            self.assertEqual([row for row in added_w if row.get("ev") == "guard"], [],
+                             f"sub re-roling own child must emit no guard event: {added_w!r}")
+            self.assertTrue(any(row.get("ev") == "role" for row in added_w), f"role event missing: {added_w!r}")
+            for row in added_w:
+                self.assertEqual(row.get("by"), sub_rec["pane_id"],
+                                 f"every new event's `by` must be the sub's verified pane: {row!r}")
+            self.assertNotIn("lane_ownership", combined_w)
+            self.assertNotIn("still open", combined_w)
+            self.assertEqual(self.record("child-n2").get("role"), "ops")
+
+        with self.subTest(case="enforce mode succeeds with MUX_BACKEND=herdr and inherited HERDR_ENV"):
+            before_e = self.history("child-n2")
+            res_e = self.lane_in_block(sub_rec["pane_id"], "role", "child-n2", "review",
+                                       MUX_GUARD_LANE_OWNERSHIP="enforce", **forged)
+            self.assertEqual(res_e.returncode, 0, res_e.stdout + res_e.stderr)
+            self.assertEqual(self.record("child-n2").get("role"), "review")
+            added_e = new_events(before_e, self.history("child-n2"))
+            self.assertEqual([row for row in added_e if row.get("ev") == "guard"], [],
+                             f"enforce mode must record no guard event: {added_e!r}")
+            self.assertTrue(any(row.get("ev") == "role" for row in added_e), f"role event missing: {added_e!r}")
+            for row in added_e:
+                self.assertEqual(row.get("by"), sub_rec["pane_id"],
+                                 f"every new event's `by` must be the sub's verified pane: {row!r}")
+
+        with self.subTest(case="enforce mode succeeds with inherited HERDR_ENV and unset MUX_BACKEND"):
+            before_p = self.history("child-n2")
+            res_p = self.lane_in_block(sub_rec["pane_id"], "role", "child-n2", "harness-verify",
+                                       MUX_GUARD_LANE_OWNERSHIP="enforce", **inherited_plain)
+            self.assertEqual(res_p.returncode, 0, res_p.stdout + res_p.stderr)
+            self.assertEqual(self.record("child-n2").get("role"), "harness-verify")
+            added_p = new_events(before_p, self.history("child-n2"))
+            self.assertEqual([row for row in added_p if row.get("ev") == "guard"], [],
+                             f"enforce mode must record no guard event: {added_p!r}")
+            for row in added_p:
+                self.assertEqual(row.get("by"), sub_rec["pane_id"],
+                                 f"every new event's `by` must be the sub's verified pane: {row!r}")
+
+    def test_rex_allow_refused_on_adopted_guard_none_lane(self) -> None:
+        """PR #132 r3 N3 on Rex: lane allow on an adopted (guard: none) lane is refused, naming guard: none and lane start."""
+        self.spawn_existing_rex_block("block:55-al", kind="claude", label="manual-al-rx")
+        adopted = self.lane("adopt", "block:55-al", "--name", "adopted-rx-al")
+        self.assertEqual(adopted.returncode, 0, adopted.stdout + adopted.stderr)
+        self.assertEqual(self.record("adopted-rx-al").get("guard"), "none")
+
+        before = self.history("adopted-rx-al")
+        for change in ("+merge", "-merge"):
+            with self.subTest(change=change):
+                res = self.lane("allow", "adopted-rx-al", change)
+                out = self.assert_refused(res, f"rex lane allow {change} on adopted (guard: none) lane")
+                self.assertRegex(out, r"(?i)guard:\s*none", f"refusal must name guard: none:\n{out}")
+                self.assertRegex(out, r"(?i)\blane\s+start\b", f"refusal must name lane start:\n{out}")
+
+        self.assertEqual(self.record("adopted-rx-al").get("allow"), [], self.record("adopted-rx-al"))
+        self.assertEqual(new_events(before, self.history("adopted-rx-al")), [])
 
 
 if __name__ == "__main__":
