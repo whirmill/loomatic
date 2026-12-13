@@ -11,6 +11,7 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -477,6 +478,7 @@ class HeavyTests(unittest.TestCase):
         scripts_dir = str(ROOT / "scripts")
         if scripts_dir not in sys.path:
             sys.path.insert(0, scripts_dir)
+        import bytecode_snapshot
         from bootstrap import BootstrapApp, load_manifest
 
         home = self.base / "installed-home"
@@ -486,6 +488,9 @@ class HeavyTests(unittest.TestCase):
             app.apply_install(components=["mux", "herdr"], dependencies=[], skip_dependency_install=True,
                               deps_only=False)
         self.assertTrue((home / ".local/lib/mux/mux_heavy.py").is_file())
+        for cache in list((home / ".local/lib/mux").rglob("__pycache__")):  # the install's: every import misses
+            shutil.rmtree(cache)
+        before = bytecode_snapshot.snapshot(home / ".local/lib/mux")
         installed_lane = home / ".local/bin/lane-heavy"
         self.assertTrue(os.access(installed_lane, os.X_OK), installed_lane)
         done = self.run_tool("true", tool=installed_lane)
@@ -494,7 +499,7 @@ class HeavyTests(unittest.TestCase):
         self.assertEqual(self.run_tool("--wait-min", "0", "true", tool=installed_lane).returncode, 75)
         (self.base / "release").touch()
         holder.wait(timeout=10)
-        self.assertFalse(any((home / ".local/lib/mux").rglob("__pycache__")))
+        self.assertEqual(bytecode_snapshot.written(before, home / ".local/lib/mux"), [])
 
     def test_status_only_observes(self) -> None:
         # A stale slot record and a stale waiting marker (their processes were SIGKILLed before cleanup), a
