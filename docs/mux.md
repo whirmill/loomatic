@@ -890,8 +890,10 @@ Tests: `scripts/test_mux_handoff.py` (fake rex with `fake_rex_hygiene.py` and fa
 ## Resuming a session by hand (`lane start --resume`)
 
 Removed in #138: `lane suspend` and `lane resume` (they exit 2 naming `lane start --resume`). Maintenance that
-needs zero running lanes closes each lane the normal way (`lane close`), and each lane is started again
-afterwards with `lane start --resume`, the manual path; the per-kind resume arguments
+needs zero running lanes: let the lanes settle and note the session ID of each lane to resume (below) BEFORE
+`lane close`, which drops it; close every lane (not only the accepted ones); afterwards start each one again with
+`lane start --resume`, the manual path, and continue it with `lane send`. The steps are also in
+[orchestration.md](orchestration.md#maintenance-and-session-resume-lane-start---resume). The per-kind resume arguments
 (`mux_lane/sessions.py`) are shared with `mux handoff` (`mux_dispatch/handoff.py`, a coordinator's resume
 record, graceful stop and start).
 
@@ -903,10 +905,13 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   `pi --session`, `codex resume`, `agy --conversation` (never `--last`/`--continue`, which can pick
   another session in the same cwd). Every other flag (access, model, effort) comes from the start, never
   from a reported command. The start record keeps `resume`, `model` and `effort` (additive fields);
-  the log, the ledger (`"resumed": true`) and the output never show the session ID. Find the session ID
-  with the harness (in the lane's cwd: `codex resume` for the picker, `claude --resume`, `pi --session`,
-  `agy --conversation <conversation-id>`) or in the lane session file below. For Herdr maintenance alone,
-  `herdr update --handoff` keeps the PTYs.
+  the log, the ledger (`"resumed": true`) and the output never show the session ID. These flags take a known
+  ID (`pi --session` also a session file); they list nothing.
+- **Finding the session ID, before `lane close`.** Herdr's `agent_session`, Rex's
+  `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>.session` for Codex and agy
+  (the lane session hook below; `lane remote session` for a lane on another machine, answered only while its
+  mirror exists), or the harness's own picker in the lane's cwd (`codex resume`, `claude --resume`,
+  `pi --resume`). For Herdr maintenance alone, `herdr update --handoff` keeps the PTYs.
 - **The lane session hook** (`~/.local/lib/mux/lane_session.py`, mux component). Codex hands its
   session to a SessionStart hook (`session_id`) and agy its conversation to a PreInvocation hook
   (`conversationId`): the same fields Herdr's own integration reads. The orchestration component adds
@@ -923,7 +928,7 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   by cwd and time they cannot tell two sessions in one worktree apart. A lane on another machine keeps its
   file there; `lane remote session` answers it (checked against the mirror's generation and kind).
 
-Tests: `scripts/test_lane_start.py` (`--resume`) and `scripts/test_mux_handoff.py`.
+Tests: `scripts/test_lane_start.py` (`--resume`), `scripts/test_lane_rex_wait.py` and `scripts/test_mux_handoff.py`.
 
 ## Files
 

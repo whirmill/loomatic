@@ -644,13 +644,13 @@ run `lane status` and re-arm `lane watch`/`lane wait` on any working lanes.
 ### Maintenance and session resume (`lane start --resume`)
 
 Removed in #138: `lane suspend` and `lane resume` (they exit 2 naming `lane start --resume`). For a harness, Rex or
-Herdr upgrade, a restart or a reboot that needs zero running lanes: let the lanes settle, `lane close` the accepted
-ones, and note each session ID (in the lane's cwd, `codex resume` for the picker, `agy --conversation
-<conversation-id>`; a Codex or agy lane's session is also in `<lane>.session`, written by the lane session hook;
-never `--last` or `--continue`, which pick the newest session in that directory). Afterwards a lane comes back with
-`lane start <name> --kind <kind> --cwd <path> --resume <session>` (full reference:
-[mux.md](mux.md#resuming-a-session-by-hand-lane-start---resume)); every other flag is passed again, and `lane send`
-tells it to continue.
+Herdr upgrade, a restart or a reboot that needs zero running lanes: (1) let the lanes settle and note the session
+ID of each lane to resume BEFORE closing it (it is gone once the pane or mirror is closed): Herdr's `agent_session`,
+the Rex resume record, `<lane>.session` for Codex and agy, or the harness's own picker in the lane's cwd (`codex
+resume`, `claude --resume`, `pi --resume`); never `--last` or `--continue`, which pick the newest session in that
+directory; (2) `lane close` every lane (maintenance needs zero running lanes, not only the accepted ones); (3) after
+the maintenance, `lane start <name> --kind <kind> --cwd <path> --resume <session>` with its other flags again (full
+reference: [mux.md](mux.md#resuming-a-session-by-hand-lane-start---resume)), then `lane send` tells it to continue.
 
 ## Lanes on other machines
 

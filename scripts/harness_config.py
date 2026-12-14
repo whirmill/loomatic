@@ -34,8 +34,8 @@ RetiredKeys = tuple[tuple[KeyPath, tuple[Any, ...]], ...]
 # The lane authority guard (mux component, mux/lib/lane_authority.py). Its hook
 # commands return at once outside a lane or when the guard is not installed.
 LANE_GUARD = ".local/lib/mux/lane_authority.py"
-# The lane session hook (mux component, mux/lib/lane_session.py): a Codex or agy lane's own session, for
-# `lane suspend` on Rex. Its hook commands return at once outside a lane or when it is not installed.
+# The lane session hook (mux component, mux/lib/lane_session.py): a Codex or agy lane's own session, recorded
+# for `lane start --resume` by hand. Its hook commands return at once outside a lane or when it is not installed.
 LANE_SESSION = ".local/lib/mux/lane_session.py"
 # Antigravity's neutral PreToolUse answer: `ask` hands the call to the normal permission flow (no prompt for reads,
 # auto-approved under --dangerously-skip-permissions). A user hook that exits non-zero, times out, or answers invalid
