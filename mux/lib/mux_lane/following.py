@@ -13,9 +13,11 @@ from .engine import Tracker, Verdict
 from .events import EventsUnavailable, Waker
 
 # How long a wake that ends a watch of several lanes waits for the others' news before it reports: the default
-# of `watch --coalesce-s` (LANE_WATCH_COALESCE_S), and the most any wake waits (a watch holds summary
+# of a one-lane `watch --coalesce-s` (LANE_WATCH_COALESCE_S), and the most any wake waits (a watch holds summary
 # checkpoints the rest of a longer window itself: watching.Watch).
 COALESCE_S = 1.0
+# The default batch window of a watch over two or more lanes: its summary checkpoints held up to 30 s (#131).
+MULTI_LANE_COALESCE_S = 30.0
 
 
 class Held:

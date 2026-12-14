@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 
 import mux_shared
@@ -25,13 +27,31 @@ def checkpoint_kind(value: object) -> str:
     return value if isinstance(value, str) and value in CHECKPOINT_KINDS else SUMMARY
 
 
-def checkpoint_entries(spec: dict) -> tuple[list[tuple[str, str]], list[str]]:
-    """(the lane's checkpoint log as (text, kind), the checkpoint file's matching lines), read on this machine.
-    A log line without a kind (recorded before kinds), or one that is not JSON, is a summary."""
-    logged: list[tuple[str, str]] = []
-    if spec.get("lane"):
+def checkpoint_time(value: object) -> float | None:
+    """A checkpoint line's `time` (record_checkpoint's local time with its offset) as a Unix epoch, None when
+    absent or not a time."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        stamp = datetime.strptime(value.strip(), "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        try:
+            stamp = datetime.fromisoformat(value.strip())
+        except ValueError:
+            return None
+    with contextlib.suppress(OverflowError, OSError, ValueError):
+        epoch = stamp.timestamp()
+        return epoch if math.isfinite(epoch) else None
+    return None
+
+
+def logged_checkpoints(lane: str | None) -> list[tuple[str, str, float | None]]:
+    """The lane's checkpoint log as (text, kind, time): a line without a kind (recorded before kinds), or one
+    that is not JSON, is a summary; a time that is missing or unreadable is None."""
+    logged: list[tuple[str, str, float | None]] = []
+    if lane:
         with contextlib.suppress(OSError):
-            for line in state_path(spec["lane"], ".checkpoints").read_text(errors="replace").splitlines():
+            for line in state_path(lane, ".checkpoints").read_text(errors="replace").splitlines():
                 if not line.strip():
                     continue
                 try:
@@ -39,16 +59,28 @@ def checkpoint_entries(spec: dict) -> tuple[list[tuple[str, str]], list[str]]:
                 except ValueError:
                     entry = None
                 if isinstance(entry, dict) and "text" in entry:
-                    logged.append((str(entry["text"]), checkpoint_kind(entry.get("kind"))))
+                    logged.append((str(entry["text"]), checkpoint_kind(entry.get("kind")),
+                                   checkpoint_time(entry.get("time"))))
                 else:
-                    logged.append((line.strip(), SUMMARY))
+                    logged.append((line.strip(), SUMMARY, None))
+    return logged
+
+
+def checkpoint_entries(spec: dict) -> tuple[list[tuple[str, str]], list[str]]:
+    """(the lane's checkpoint log as (text, kind), the checkpoint file's matching lines), read on this machine."""
+    logged = [(text, kind) for text, kind, _ in logged_checkpoints(spec.get("lane"))]
+    return logged, checkpoint_file_lines(spec)
+
+
+def checkpoint_file_lines(spec: dict) -> list[str]:
+    """The --checkpoint-file's lines matching its pattern (no time: a file line has none)."""
     matched: list[str] = []
     if spec.get("file"):
         pattern = re.compile(spec.get("pattern") or CHECKPOINT_PATTERN)
         with contextlib.suppress(OSError):
             text = Path(spec["file"]).expanduser().read_text(encoding="utf-8-sig", errors="replace")
             matched = [line.strip() for line in text.splitlines() if pattern.search(line)]
-    return logged, matched
+    return matched
 
 
 def checkpoint_counts(spec: dict) -> dict:
@@ -59,13 +91,17 @@ def checkpoint_counts(spec: dict) -> dict:
 
 def checkpoint_news(spec: dict) -> dict:
     """The counts now and the texts of the checkpoints recorded after the baseline in `spec`, with their
-    kinds (`kinds`, one per text: a --checkpoint-file line is a summary)."""
-    logged, matched = checkpoint_entries(spec)
+    kinds (`kinds`, one per text: a --checkpoint-file line is a summary) and the earliest lane-side time of
+    those logged (`checkpoint_t`, a Unix epoch; None when none is known: a file line has no time)."""
+    logged = logged_checkpoints(spec.get("lane"))
+    matched = checkpoint_file_lines(spec)
     fresh = logged[int(spec.get("log") or 0):]
     lines = matched[int(spec.get("lines") or 0):]
-    texts = [text for text, _ in fresh] + [CHECKPOINT_PREFIX.sub("", line) or line for line in lines]
-    kinds = [kind for _, kind in fresh] + [SUMMARY] * len(lines)
-    return {"log": len(logged), "lines": len(matched), "texts": texts, "kinds": kinds}
+    texts = [text for text, _, _ in fresh] + [CHECKPOINT_PREFIX.sub("", line) or line for line in lines]
+    kinds = [kind for _, kind, _ in fresh] + [SUMMARY] * len(lines)
+    times = [when for _, _, when in fresh if when is not None]
+    return {"log": len(logged), "lines": len(matched), "texts": texts, "kinds": kinds,
+            "checkpoint_t": min(times) if times else None}
 
 
 def urgent_kinds(kinds: object) -> bool:

@@ -202,7 +202,8 @@ def build_parser() -> argparse.ArgumentParser:
     watcher.add_argument("--coalesce-s", type=float, metavar="N",
                          help="batch window: summary checkpoints are held up to N s (a finite number >= 0) and "
                               "reported together in one wake; any other event wakes at once "
-                              "(default LANE_WATCH_COALESCE_S, else 1)")
+                              "(default LANE_WATCH_COALESCE_S, else 30 over two or more lanes, 1 over one; "
+                              "0 disables)")
     watch_mode = watcher.add_mutually_exclusive_group()
     watch_mode.add_argument("--foreground", action="store_true", help="wait here (implied in Claude Code)")
     watch_mode.add_argument("--thread", help="Codex thread to wake (default CODEX_THREAD_ID)")
