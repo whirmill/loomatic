@@ -382,6 +382,44 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertIn("Role review declares no [roles.review.fallback] in", text)
         self.assertNotIn("--fallback", text)
 
+    def test_recovery_does_not_suggest_fallback_for_coordinator_without_route(self) -> None:
+        """Issue #130 AC5: quota.recovery() never suggests --fallback for a lane whose role has no route
+        (coordinator started on explicit flags, with or without routing.toml), and names what to do instead."""
+        quota = self.quota
+        self.record("sub-exp", role="coordinator", orchestrate=True, depth=1, effort="high", cwd="/w/tree")
+        rec = json.loads((Path(self.tmp.name) / "lane/sub-exp.lane").read_text())
+
+        # 1. No routing.toml at all (default setUp config dir has none).
+        for label, out in (
+            ("recovery-missing-table", quota.recovery("sub-exp", rec)),
+            ("on_failure-missing-table", quota.on_failure("sub-exp", ALLOWANCE, "wait")[0]),
+        ):
+            with self.subTest(case=label):
+                self.assertNotIn("--fallback", out, f"{label}: suggested --fallback without a route:\n{out}")
+                self.assertRegex(out, r"(?i)\bclose\b", f"{label}: must say what to do instead:\n{out}")
+                self.assertRegex(out, r"(?i)(another route|--kind|explicit|reset)",
+                                 f"{label}: must name an alternative route or waiting for reset:\n{out}")
+                self.assertRegex(out, r"(?i)never.*automatic", f"{label}: must note never automatic:\n{out}")
+
+        # 2. routing.toml exists with another role, but no [roles.coordinator].
+        self.routing_table(REVIEW)
+        for label, out in (
+            ("recovery-no-entry", quota.recovery("sub-exp", rec)),
+            ("on_failure-no-entry", quota.on_failure("sub-exp", ALLOWANCE, "wait")[0]),
+        ):
+            with self.subTest(case=label):
+                self.assertNotIn("--fallback", out, f"{label}: suggested --fallback without [roles.coordinator]:\n{out}")
+                self.assertRegex(out, r"(?i)\bclose\b", out)
+                self.assertRegex(out, r"(?i)(another route|--kind|explicit|reset)", out)
+
+        # 3. Positive control: when [roles.coordinator.fallback] IS declared, recovery still suggests --fallback.
+        self.routing_table(
+            '[roles.coordinator]\nkind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon"\neffort = "high"\n'
+            '[roles.coordinator.fallback]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n'
+        )
+        routed_out = quota.recovery("sub-exp", rec)
+        self.assertIn("2. lane start sub-exp --role coordinator --fallback --cwd /w/tree", routed_out)
+
     def test_a_pi_lane_without_a_model_sets_no_dead_marker(self) -> None:
         quota = self.quota
         self.record("rev-m", role="review", model=None)
@@ -779,6 +817,30 @@ class QuotaWaitRexTests(LaneRexTestCase):
         [marker] = self.markers()
         self.assertEqual(marker["source"], "watch")
         self.assertAlmostEqual(marker["until"], time.time() + 86_400, delta=120)  # 12d 4h, clamped to 24 h
+
+    def test_explicit_flag_coordinator_quota_failure_recovery_omits_fallback(self) -> None:
+        """Issue #130 AC5 (end-to-end Rex): a coordinator started on explicit flags without routing.toml gets a
+        quota marker on failure, and wait's recovery omits --fallback and names what to do instead."""
+        empty_cfg = self.tmp / "empty-config"
+        empty_cfg.mkdir()
+        started = self.lane(
+            "start", "sub-exp", "--role", "coordinator", "--kind", "pi",
+            "--model", "google-ai-ultra/gemini-4-neon", "--effort", "high",
+            "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle", XDG_CONFIG_HOME=str(empty_cfg),
+        )
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr + self.start_evidence("sub-exp"))
+        done = self.lane(
+            "send", "sub-exp", f"error:{ALLOWANCE}", "--until-file", str(self.tmp / "sub-result.md"),
+            "--timeout-min", "1", XDG_CONFIG_HOME=str(empty_cfg),
+        )
+        self.assertIn(f"QUOTA: {self.KEY} reports Google AI Ultra allowance; marker set until",
+                      done.stdout, done.stderr)
+        self.assertNotIn("--fallback", done.stdout, f"wait suggested --fallback for unrouted coordinator:\n{done.stdout}")
+        self.assertRegex(done.stdout, r"(?i)\bclose\b")
+        self.assertRegex(done.stdout, r"(?i)(another route|--kind|explicit|reset)")
+        self.assertRegex(done.stdout, r"(?i)never.*automatic")
+        [marker] = self.markers()
+        self.assertEqual((marker["key"], marker["lane"]), (self.KEY, "sub-exp"))
 
 
 NO_AUTO_PRUNE = no_auto_prune()
