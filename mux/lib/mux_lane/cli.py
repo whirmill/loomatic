@@ -15,14 +15,17 @@ import sys
 from pathlib import Path
 
 from . import ctx
-from .config import ACCESS, CAPABILITIES, ROLES, VENDORS, CHECKPOINT_KINDS, CHECKPOINT_PATTERN, CLOSE_WAIT_MIN, LANE_NAME, PRUNE_DAYS, RESULT_LINES
+from .config import ACCESS, CAPABILITIES, ROLES, VENDORS, CHECKPOINT_KINDS, CLOSE_WAIT_MIN, PRUNE_DAYS, RESULT_LINES
 from .errors import LaneError
 from .texts import COMMAND_HELP, TOPICS, USAGE, tool_words
 
 # The commands that act for the caller rather than on one lane's record (a new lane, the caller's own pane, every
 # lane and coordinator at once): with no backend chosen (ctx.LAUNCHER_BACKEND None) they exit 2 before doing
 # anything. Every other command works from its lane's record, and stops the same way where it needs more.
-NEEDS_LAUNCHER_BACKEND = ("start", "suspend", "resume", "whoami")
+NEEDS_LAUNCHER_BACKEND = ("start", "whoami")
+# Removed in #138, refused for one release with a pointer to what replaces them (not parser commands: `--help` omits them).
+REMOVED_COMMANDS = {"inventory": "prune --dry-run", "suspend": "start --resume SESSION",
+                    "resume": "start --resume SESSION", "ack": "result LANE"}
 TAKE_OVER_HELP = ("make your pane this lane's coordinator first (another live coordinator's lane, which the "
                   "lane_ownership guard warns about or refuses: lane help ownership)")
 
@@ -129,26 +132,6 @@ def build_parser() -> argparse.ArgumentParser:
     end.add_argument("--cascade", action="store_true",
                      help="a coordinator lane: close its own lanes first (else refused while it has any), then it; "
                           "one that does not close leaves it open")
-    pause = commands.add_parser("suspend", help="settle, snapshot and close lanes, then stop their coordinators, "
-                                                "for maintenance (dry run without --yes)")
-    pause.add_argument("names", nargs="*", metavar="NAME")
-    pause.add_argument("--all", action="store_true", help="every lane recorded here")
-    pause.add_argument("--yes", action="store_true", help="suspend (default: print the plan only)")
-    pause.add_argument("--wait-settled", type=float, default=120, metavar="SECONDS",
-                       help="bound for working lanes to settle (default 120)")
-    pause.add_argument("--interrupt", action="store_true",
-                       help="interrupt lanes still working after that bound (else refused)")
-    pause.add_argument("--skip-unresumable", action="store_true",
-                       help="suspend the rest and leave the unresumable ones (no session found) running")
-    pause.add_argument("--exclude-self", action="store_true",
-                       help="leave your own coordinator pane running (else refused: it would stop itself)")
-    pause.add_argument("--grace", type=float, default=10, metavar="SECONDS",
-                       help="bound for each coordinator to exit (default 10)")
-    back = commands.add_parser("resume", help="bring back what `suspend` stopped (dry run without --yes)")
-    back.add_argument("--to", choices=("rex", "herdr"), help="multiplexer (default: the one suspended from)")
-    back.add_argument("--yes", action="store_true", help="resume (default: print the plan only)")
-    back.add_argument("--force", action="store_true", help="start lanes even over the machine's lane budget")
-    back.add_argument("--snapshot", type=Path, metavar="PATH", help=argparse.SUPPRESS)
     listing = commands.add_parser("status", help="list your lanes and what needs you")
     listing.add_argument("--all", action="store_true",
                          help="every recorded lane, not only yours (and your workspace's orphans)")
@@ -162,8 +145,6 @@ def build_parser() -> argparse.ArgumentParser:
     shown.add_argument("--file", type=Path, metavar="PATH", help="another file there (default: the recorded one)")
     shown.add_argument("--lines", type=int, default=RESULT_LINES, metavar="N",
                        help=f"last N lines (default {RESULT_LINES})")
-    acker = commands.add_parser("ack", help="acknowledge a lane's delivered result: watch and wait arm again")
-    acker.add_argument("lanes", nargs="+")
     past = commands.add_parser("history", help="print what you were told about a lane: its event log")
     past.add_argument("lane")
     past.add_argument("--all", action="store_true", help="every lane of that name, not only since its last start")
@@ -214,11 +195,6 @@ def build_parser() -> argparse.ArgumentParser:
     mark.add_argument("--kind", choices=CHECKPOINT_KINDS, default=CHECKPOINT_KINDS[0],
                       help="summary (default: news a watch may batch), question (the coordinator must decide; you go on) or "
                            "alert (something broke or is at risk): a question or an alert wakes every watch at once")
-    stock = commands.add_parser("inventory", help="list this machine's lane directories: sizes, and which prune "
-                                                  "may remove and why (read-only)")
-    stock.add_argument("--days", type=float, default=PRUNE_DAYS, metavar="N",
-                       help=f"a directory with a file newer than N days is kept (default {PRUNE_DAYS:g})")
-    stock.add_argument("--json", action="store_true", help="print the rows as JSON")
     pruner = commands.add_parser("prune", help="remove this machine's released lane directories (with release "
                                                "evidence, nothing newer than --days)")
     pruner.add_argument("--days", type=float, default=PRUNE_DAYS, metavar="N",
@@ -272,13 +248,6 @@ def build_parser() -> argparse.ArgumentParser:
                                   + (" (default: the --until-file of the wait this send replaces)" if name == "send" else ""))
         command.add_argument("--close-on-done", action="store_true",
                              help="with --until-file: close the lane after RESULT: done once it is idle, never after BLOCKED")
-        command.add_argument("--checkpoint-file", type=Path, metavar="PATH",
-                             help="absolute path (on the lane's machine): a line matching --checkpoint-pattern "
-                                  "appended after the last send ends the wait as a checkpoint")
-        command.add_argument("--checkpoint-pattern", metavar="REGEX",
-                             help=f"regular expression for --checkpoint-file lines (default {CHECKPOINT_PATTERN})")
-        command.add_argument("--no-checkpoints", action="store_true",
-                             help="checkpoints never end this wait (the behavior before them)")
         mode = command.add_mutually_exclusive_group()
         mode.add_argument("--foreground", action="store_true",
                           help="wait here and print the outcome (Pi; implied in Claude Code)")
@@ -294,16 +263,14 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if ctx.LAUNCHER_BACKEND is None and args.command in NEEDS_LAUNCHER_BACKEND:
             from .backend import no_choice
             raise LaneError(no_choice(), 2)
-        if args.command in ("start", "send", "wait", "close", "watch", "allow", "put", "brief", "suspend", "resume"):
+        if args.command in ("start", "send", "wait", "close", "watch", "allow", "put", "brief"):
             from .api import refuse_in_lane
             from .backend import LocalPanes
             # The caller's panes, asked once for both checks: the ownership guard (ownership.judge) runs in each
             # driving command once its own arguments are valid.
             args.here = LocalPanes()
-            # A coordinator lane (its record's grant) orchestrates its own lanes; suspend and resume act on every
-            # lane of the machine: a root's only.
-            sub = refuse_in_lane(args.command, here=args.here,
-                                 coordinator_ok=args.command not in ("suspend", "resume"))
+            # A coordinator lane (its record's grant) orchestrates its own lanes.
+            sub = refuse_in_lane(args.command, here=args.here, coordinator_ok=True)
             if sub is not None:
                 from .scope import check_scope, check_sub_start, check_sub_take_over
                 check_sub_take_over(sub, getattr(args, "take_over", False))
@@ -349,23 +316,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command == "status":
             from .reporting import status
             return status(args)
-        if args.command == "suspend":
-            if bool(args.names) == args.all:
-                parser.error("suspend takes lane names or --all, exactly one of them")
-            if not math.isfinite(args.wait_settled) or args.wait_settled < 0 or not math.isfinite(args.grace) \
-                    or args.grace < 0:
-                parser.error("--wait-settled and --grace must be finite, not negative")
-            from .suspend import suspend_main
-            return suspend_main(args)
-        if args.command == "resume":
-            from .suspend import resume_main
-            return resume_main(args)
-        if args.command in ("inventory", "prune"):
+        if args.command == "prune":
             if not math.isfinite(args.days) or args.days < 0:
                 parser.error("--days must be a finite number, not negative")
-            if args.command == "inventory":
-                from .pruning import inventory_main
-                return inventory_main(args)
             from .pruning import prune_main
             if not args.dry_run:
                 from .api import refuse_in_lane
@@ -391,18 +344,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
                 parser.error("--lines must be positive")
             from .results import show_result
             return show_result(args.lane, args.file, args.lines)
-        if args.command == "ack":
-            from .api import refuse_in_lane
-            from .results import ack_results
-            # The lane's pane too, not its variables alone: `env -u LOOMATIC_LANE lane ack` from a lane's pane is
-            # still that lane's (caller_lane; system review carbon-b F13).
-            if (sub := refuse_in_lane("ack", coordinator_ok=True)) is not None:
-                from .scope import check_scope
-                check_scope(sub, "ack", args.lanes)
-            bad = [lane for lane in args.lanes if not LANE_NAME.fullmatch(lane)]
-            if bad:
-                parser.error(f"ack takes lane names, not {', '.join(bad)}")
-            return ack_results(list(dict.fromkeys(args.lanes)))
         if args.command == "put":
             from .assignment import put
             return put(args.lane, args.source, args.name, take_over=args.take_over, here=args.here)
@@ -449,6 +390,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
 def main() -> int:
     parser = build_parser()
     argv = sys.argv[1:]
+    if argv[:1] and argv[0] in REMOVED_COMMANDS:
+        print(f"{ctx.TOOL} {argv[0]}: removed in #138; use `{ctx.TOOL} {REMOVED_COMMANDS[argv[0]]}`.", file=sys.stderr)
+        return 2
     if argv[:1] == ["allow"] and len(argv) > 2 and "--" not in argv:
         # `-CAP` is a change, not an option; --take-over stays one
         rest = [word for word in argv[2:] if word != "--take-over"]

@@ -66,7 +66,7 @@ def git_repo(path: Path, origin: str | None) -> Path:
 
 # The modules cli.py imports at dispatch (send and wait: sending), loaded together by lane_module("cli").
 CLI_COMMAND_MODULES = ("api", "assignment", "checkpoints", "closing", "processes", "pruning", "quota",
-                       "remote_ops", "reporting", "results", "routing", "sending", "sessions", "starting", "suspend", "watching")
+                       "remote_ops", "reporting", "results", "routing", "sending", "sessions", "starting", "watching")
 
 
 def pid_alive(pid: int) -> bool:
@@ -303,7 +303,7 @@ class LaneTests(unittest.TestCase):
                          '› Ask Codex to do anything\\n"; exit 0; fi\n'
                          f'exec "{real}" "$@"\n')
         herdr.chmod(0o755)
-        out = self.run_tool("wait", "lane-e", "--foreground", "--no-checkpoints", FAKE_WAIT="idle")
+        out = self.run_tool("wait", "lane-e", "--foreground", FAKE_WAIT="idle")
         self.assertIn("settled on a harness error: '■ stream error: unexpected status 401 Unauthorized'", out.stdout)
         self.assertIn("herdr agent read lane-e --source recent-unwrapped", self.lines())
         self.assertEqual(lane_events(self.state / "lane", "lane-e")[-1]["ev"], "failed")
@@ -683,56 +683,6 @@ class LaneTests(unittest.TestCase):
                          ("RESULT: done", told[-1]["sha256"], told[-1]["seq"]))
         self.assertEqual(record["delivered"]["sha256"], hashlib.sha256(b"RESULT: done\n").hexdigest())
         self.assertEqual(record["last"]["kind"], "result")
-
-    def test_a_checkpoint_file_line_appended_after_the_send_ends_the_wait(self) -> None:
-        progress = Path(self.tmp.name) / "progress.md"
-        progress.write_text("CHECKPOINT old news\n")
-        result_file = Path(self.tmp.name) / "result.md"
-        wait = self.background("send", "lane-p", "go", "--foreground", "--timeout-min", "0.5",
-                               "--until-file", str(result_file), "--checkpoint-file", str(progress))
-        self.wait_for(lambda: self.armed("lane-p"))
-        with progress.open("a") as handle:
-            handle.write("step 3 done\n- CHECKPOINT: night lanes may be released\nCHECKPOINT rc tagged\n")
-        out, err = wait.communicate(timeout=30)
-        self.assertEqual(wait.returncode, 4, err)
-        self.assertIn("CHECKPOINT rc tagged (still working); re-arm: lane wait lane-p --until-file "
-                      f"{result_file} --checkpoint-file {progress}.", out)
-        self.assertNotIn("old news", out)
-        self.assertNotIn("night lanes", out)  # not at the start of the line: the default pattern skips it
-        # Another pattern than the send's counts from when the wait arms; it is repeated in the re-arm command.
-        (self.state / "lane/lane-p.log").write_text("")
-        custom = self.background("wait", "lane-p", "--foreground", "--timeout-min", "0.5", "--until-file",
-                                 str(result_file), "--checkpoint-file", str(progress),
-                                 "--checkpoint-pattern", "DECIDE|CHECKPOINT:")
-        # A wait (not a send) counts its baseline after it logs "armed": append only once the send marker keeps it,
-        # or under load the line lands before the count and never ends the wait.
-        self.wait_for(lambda: self.armed("lane-p") and self.checkpoint_baseline("lane-p", "DECIDE|CHECKPOINT:"))
-        with progress.open("a") as handle:
-            handle.write("- DECIDE: which db\n")
-        out, err = custom.communicate(timeout=30)
-        self.assertEqual(custom.returncode, 4, err)
-        self.assertIn("CHECKPOINT - DECIDE: which db", out)
-        self.assertIn(f"--checkpoint-file {progress} --checkpoint-pattern 'DECIDE|CHECKPOINT:'.", out)
-        self.assertNotIn("night lanes", out)  # it matches, but it was there when the wait armed
-
-    def test_no_checkpoints_restores_the_settle_only_wait(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
-        wait = self.background("send", "lane-n", "go", "--foreground", "--timeout-min", "0.03",
-                               "--until-file", str(result_file), "--no-checkpoints")
-        self.wait_for(lambda: self.armed("lane-n"))
-        self.checkpoint("lane-n", "ignored")
-        out, _ = wait.communicate(timeout=30)
-        self.assertEqual(wait.returncode, 0)
-        self.assertIn(f"re-arm with lane wait lane-n --until-file {result_file} --no-checkpoints", out)
-        self.assertNotIn("CHECKPOINT", out)
-        for args, message in ((("--no-checkpoints", "--checkpoint-file", str(result_file)), "excludes"),
-                              (("--checkpoint-pattern", "x"), "needs --checkpoint-file"),
-                              (("--checkpoint-file", "relative.md"), "must be an absolute path"),
-                              (("--checkpoint-file", str(result_file), "--checkpoint-pattern", "("), "--checkpoint-pattern")):
-            with self.subTest(args=args):
-                refused = self.run_tool("wait", "lane-n", "--foreground", *args)
-                self.assertEqual(refused.returncode, 2)
-                self.assertIn(message, refused.stderr)
 
     def test_a_checkpoint_wakes_codex_with_the_outcome(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"

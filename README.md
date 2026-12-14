@@ -19,7 +19,7 @@ The orchestration toolkit runs on the Rex and Herdr terminal multiplexers:
 - **`mux-service`**: persistent services in their own pane, with readiness,
   down/up notifications and optional respawn;
 - smaller helpers: `lane start --role` (a routed harness and model per role),
-  `lane suspend`/`resume`, `lane-heavy` (a slot limit for heavy commands),
+  `lane-heavy` (a slot limit for heavy commands),
   `mux-layout`, `mux notify` (forward a root session's questions to ntfy) and
   `mux handoff` (move a coordinator session between Rex and Herdr).
 

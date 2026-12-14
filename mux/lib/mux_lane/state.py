@@ -395,7 +395,7 @@ def set_machine(record: dict) -> None:
 
 
 def rearm_command(lane: str, until_file: Path | None) -> str:
-    return f"{ctx.TOOL} wait {lane}" + (f" --until-file {until_file}" if until_file else "") + ctx.REARM_EXTRA
+    return f"{ctx.TOOL} wait {lane}" + (f" --until-file {until_file}" if until_file else "")
 
 
 def save_checkpoints(lane: str, spec: dict | None) -> None:

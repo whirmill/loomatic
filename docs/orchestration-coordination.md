@@ -41,7 +41,7 @@ below and prints the model line from its screen. Every root inside Herdr also na
 - **Pid files and state.** A wait stopped by a signal logs it and removes its pid file; a pid file counts only while
   it names a lane wait on that lane. A normal close logs and removes the lane's checkpoints; `start` and `close`
   remove files of released lanes untouched for `LANE_PRUNE_DAYS` (default 14), never a lane directory
-  ([lane directories](orchestration-machines.md#lane-directories-inventory-and-prune)).
+  ([lane directories](orchestration-machines.md#lane-directories-prune)).
 - **Full access.** Delegated roots start in full access, directly in their task worktree, so they never stop for a
   person: Claude `--permission-mode bypassPermissions` (bypass warning pre-accepted by the managed settings) plus
   `--no-chrome` and, exported after the lane marker, `ENABLE_CLAUDEAI_MCP_SERVERS=false
@@ -229,9 +229,8 @@ coordinator's remote watch and the `remote checkpoints` op read that log, so a r
   re-arms with the printed command.
 - Kinds (`--kind`): `summary` (default) is news a watch may batch; `question` (the lane needs an answer) and `alert`
   (something broke or is at risk) wake the coordinator at once ([batching](orchestration.md#coordination-procedure-and-limits)).
-- `--checkpoint-file PATH [--checkpoint-pattern REGEX]` (default `^CHECKPOINT`) does the same for a matching line
-  appended to a progress file the brief already has the lane write; a wait naming another file or pattern than its send
-  counts from when it arms. `--no-checkpoints` restores the wait without them.
+- Removed in #138: `--checkpoint-file`, `--checkpoint-pattern` and `--no-checkpoints` (a lane records a checkpoint
+  with `lane checkpoint`).
 - A final `RESULT:` line wins over a checkpoint (its outcome lists the checkpoints recorded since the send).
 - Checkpoints are read with the result file, on each lane state change and at the backstop, at most 15 s while they are
   watched (`LANE_CHECKPOINT_BACKSTOP_S`); a wait without `--until-file` uses the same event-bus watch.
@@ -360,12 +359,10 @@ What a coordinator was told about a lane, and what is still owed, lives on the c
 
 Printing a result is not handling it: two lanes that end within the coalescing second print in one watch, and a
 coordinator can read only one event line. So `<lane>.sent` separates `delivered` (a wait or watch printed it) from
-`acked` (acknowledged, `via` `result`, `ack`, `close` or `send`, with an `ack` event in `.events`).
+`acked` (acknowledged, `via` `result`, `close` or `send`, with an `ack` event in `.events`).
 
-- `lane result <lane>` acknowledges what it shows; `lane ack <lane>…` acknowledges without printing (refused inside a
-  lane; it waits a bounded time for the state lock and fails with exit 1 rather than report nothing owed); `close` and a
-  new `send` acknowledge too (`lane suspend`'s own close does not: `lane resume` makes it owed again, docs/mux.md);
-  `--close-on-done` acknowledges the result it closes on.
+- `lane result <lane>` acknowledges what it shows; `close` and a new `send` acknowledge too; `--close-on-done`
+  acknowledges the result it closes on (removed in #138: `lane ack`, use `lane result`).
 - Before arming, and before replacing the coordinator's running watch, `watch` and `wait` (not `send`) read the delivery
   records: a lane named holding a delivered, unacknowledged result makes them exit 2 at once, not armed ("not a lane
   result"), printing each result line with its `lane result` command and the pruned `lane watch` (or `lane wait`)

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Hermetic tests for loomatic-core's index.ts (lane_wait / job_wait) — issue #137:
-// - Pi never kills a prior lane_wait child itself (prompt, result_file, checkpoint_file).
+// - Pi never kills a prior lane_wait child itself (prompt, result_file, plain re-arm).
 // - Every live lane_wait child is tracked until its own close; any non-5 outcome (exit 0,
 //   checkpoint exit 4, failure exit 1, external signal) of an older child is delivered even
 //   when a newer child exists for that lane, regardless of which child closes first.
@@ -314,7 +314,7 @@ async function runCase(name, fn) {
 }
 
 try {
-	// 1. Pi never kills a prior wait itself when a newer lane_wait runs (prompt, result_file, checkpoint_file).
+	// 1. Pi never kills a prior wait itself when a newer lane_wait runs (prompt, result_file, plain re-arm).
 	await runCase("1. Pi never kills a prior wait itself", async ({ ctrlDir, track }) => {
 		const inst = track();
 
@@ -337,41 +337,17 @@ try {
 		assert.equal(alive(c1.pid), true, "prior wait 1 must remain alive on result_file");
 		assert.equal(alive(c2.pid), true, "prior wait 2 must remain alive on result_file");
 
-		const checkpointFile = path.join(ctrlDir, "cp.log");
-		await inst.laneWait({
-			lane: "alpha",
-			checkpoint_file: checkpointFile,
-			checkpoint_pattern: "^CP:",
-			timeout_minutes: 4,
-		});
-		const c4 = await waitReady(ctrlDir, "lane", 4);
-		assert.deepEqual(c4.args, [
-			"wait",
-			"alpha",
-			"--checkpoint-file",
-			checkpointFile,
-			"--checkpoint-pattern",
-			"^CP:",
-			"--timeout-min",
-			"4",
-			"--foreground",
-		]);
-		for (const prior of [c1, c2, c3]) {
-			assert.equal(existsSync(prior.signaledPath), false, `wait ${prior.seq} must not be signaled on checkpoint_file`);
-			assert.equal(alive(prior.pid), true, `wait ${prior.seq} must remain alive on checkpoint_file`);
-		}
-
-		// Releasing priors with exit 5 proves each stayed alive until CLI replacement and stayed silent.
-		for (const prior of [c1, c2, c3]) {
+		// Releasing older waits with exit 5 proves each stayed alive until CLI replacement and stayed silent.
+		for (const prior of [c1, c2]) {
 			releaseCall(prior, { exitCode: 5, stdout: `replaced ${prior.seq} (exit 5)\n` });
 			await waitReaped(prior);
 			assert.equal(existsSync(prior.exitedPath), true, `wait ${prior.seq} must exit cleanly on its own`);
 		}
-		assert.equal(hasInactive(inst.waitEvents, "alpha"), false, "alpha stays active while wait 4 is still running");
+		assert.equal(hasInactive(inst.waitEvents, "alpha"), false, "alpha stays active while wait 3 is still running");
 
-		releaseCall(c4, { exitCode: 0, stdout: "Lane alpha settled: done.\n" });
-		await waitReaped(c4);
-		await until(() => inst.sent.length === 1 && hasInactive(inst.waitEvents, "alpha"), "wait 4 wake and inactive event");
+		releaseCall(c3, { exitCode: 0, stdout: "Lane alpha settled: done.\n" });
+		await waitReaped(c3);
+		await until(() => inst.sent.length === 1 && hasInactive(inst.waitEvents, "alpha"), "wait 3 wake and inactive event");
 		assert.equal(inst.sent.length, 1);
 		assert.equal(inst.sent[0].message.content, "Lane alpha settled: done.");
 	});
@@ -649,8 +625,8 @@ try {
 		assert.deepEqual([...inst.tools.keys()].sort(), ["job_wait", "lane_wait"], "no new tool registered");
 		assert.deepEqual(
 			Object.keys(inst.tools.get("lane_wait").parameters).sort(),
-			["checkpoint_file", "checkpoint_pattern", "lane", "prompt", "result_file", "timeout_minutes"],
-			"no new lane_wait parameter added",
+			["lane", "prompt", "result_file", "timeout_minutes"],
+			"lane_wait exposes only the supported parameters",
 		);
 
 		// In a delegated lane, lane_wait remains hidden while job_wait stays registered.
@@ -712,6 +688,28 @@ try {
 		await waitReaped(c3);
 		await until(() => inst.sent.length === 3 && hasInactive(inst.waitEvents, "eta", eventsBeforeRearm), "eta third outcome");
 		assert.equal(inst.sent[2].message.content, "Lane eta: third outcome");
+	});
+
+	// 8. The lane_wait description no longer documents file-based checkpoint fields.
+	await runCase("8. lane_wait description excludes checkpoint_file", async ({ track }) => {
+		const inst = track();
+		assert.doesNotMatch(inst.tools.get("lane_wait").description, /checkpoint_file/);
+	});
+
+	// 9. Unexpected legacy checkpoint fields never reach lane argv.
+	await runCase("9. unexpected checkpoint fields are not forwarded", async ({ ctrlDir, track }) => {
+		const inst = track();
+		await inst.laneWait({
+			lane: "theta",
+			checkpoint_file: path.join(ctrlDir, "unexpected.log"),
+			checkpoint_pattern: "^CP:",
+			timeout_minutes: 1,
+		});
+		const call = await waitReady(ctrlDir, "lane", 1);
+		assert.equal(call.args.includes("--checkpoint-file"), false);
+		assert.equal(call.args.includes("--checkpoint-pattern"), false);
+		releaseCall(call, { exitCode: 0, stdout: "Lane theta: settled\n" });
+		await waitReaped(call);
 	});
 
 	const passed = results.filter((r) => r.ok).length;

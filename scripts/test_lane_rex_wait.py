@@ -13,6 +13,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
+from test_lane_core import lane_module  # noqa: E402
 from test_lane_rex import CALLER, LANE, LaneRexTestCase, ROOT  # noqa: E402
 
 
@@ -20,6 +21,86 @@ class LaneRexWaitTest(LaneRexTestCase):
     """send, wait, watch on Rex."""
 
     # send, wait, watch --------------------------------------------------------------------------
+
+    def test_resume_argv_for_each_harness_and_invalid_sessions(self) -> None:
+        sessions = lane_module("sessions")
+        resume_argv, valid_session = sessions.resume_argv, sessions.valid_session
+
+        expected = {
+            "claude": ["--resume", "s-1"],
+            "pi": ["--session", "s-1"],
+            "codex": ["resume", "s-1"],
+            "agy": ["--conversation", "s-1"],
+        }
+        for kind, argv in expected.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(resume_argv(kind, "s-1"), argv)
+        self.assertEqual(resume_argv("pi", "/home/me/.pi/agent/sessions/x.jsonl")[1],
+                         "/home/me/.pi/agent/sessions/x.jsonl")
+        for bad in ("-x", "--last", "a b", "a\nb", "", "x" * 600):
+            with self.subTest(session=bad):
+                self.assertFalse(valid_session(bad))
+                with self.assertRaises(ValueError):
+                    resume_argv("claude", bad)
+        with self.assertRaises(ValueError):
+            resume_argv("bash", "s-1")
+
+    def test_start_resume_uses_only_the_recorded_harness_arguments(self) -> None:
+        expected = {
+            "claude": ["--resume", "s-claude", "--permission-mode", "bypassPermissions", "--no-chrome",
+                       "--model", "fable", "--effort", "high"],
+            "codex": ["resume", "s-codex", "--dangerously-bypass-approvals-and-sandbox",
+                      "--dangerously-bypass-hook-trust", "-m", "fable", "-c", "model_reasoning_effort=high"],
+            "pi": ["--session", "s-pi", "--model", "fable", "--thinking", "high"],
+            "agy": ["--conversation", "s-agy", "--dangerously-skip-permissions", "--settings", '{"agentMode":""}',
+                    "--model", "fable", "--effort", "high"],
+        }
+        outputs = []
+        for kind, argv in expected.items():
+            name = f"lane-{kind}"
+            done = self.lane("start", name, "--kind", kind, "--cwd", str(self.cwd), "--model", "fable",
+                             "--effort", "high", "--resume", f"s-{kind}",
+                             FAKE_AGENT_MODE="silent" if kind == "codex" else "idle")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence(name))
+            self.assertIn("resuming its session", done.stdout)
+            record = self.record(name)
+            seen = self.agent_env(record["pane_id"])
+            self.assertEqual(seen["argv"], argv, kind)
+            self.assertEqual(seen["LOOMATIC_LANE"], name)
+            self.assertEqual((record["resume"], record["model"], record["effort"]),
+                             (f"s-{kind}", "fable", "high"))
+            outputs.append(done.stdout + done.stderr)
+        for path in self.lanes.rglob("*"):
+            if path.is_file() and path.suffix != ".lane":
+                self.assertFalse(any(f"s-{kind}" in path.read_text(errors="replace") for kind in expected), path)
+        self.assertFalse(any(f"s-{kind}" in text for text in outputs for kind in expected))
+        events = [json.loads(line) for line in (self.lanes / "lane-claude.events").read_text().splitlines()]
+        starts = [event for event in events if event.get("ev") == "start"]
+        self.assertEqual(len(starts), 1)
+        self.assertIs(starts[0].get("resumed"), True)
+
+    def test_start_resume_rejects_bad_sessions_before_creating_a_lane(self) -> None:
+        for bad in ("--last", "a b"):
+            done = self.lane("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd), "--resume", bad)
+            self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertFalse((self.lanes / "lane-x.lane").exists())
+        self.assertEqual(self.calls(), [])
+
+    def test_removed_checkpoint_flags_are_rejected_by_send_and_wait(self) -> None:
+        parse_only = ("import sys; sys.path.insert(0, sys.argv.pop(1)); "
+                      "from mux_lane.cli import build_parser; build_parser().parse_args(sys.argv[1:])")
+        for command in ("send", "wait"):
+            base = [command, "X"] + (["hi"] if command == "send" else [])
+            for flag_args in (("--checkpoint-file", "/tmp/f"), ("--checkpoint-pattern", "x"),
+                              ("--no-checkpoints",)):
+                with self.subTest(command=command, flag=flag_args[0]):
+                    try:
+                        result = subprocess.run([sys.executable, "-c", parse_only, str(ROOT / "mux/lib"),
+                                                 *base, *flag_args], capture_output=True, text=True, timeout=10)
+                    except subprocess.TimeoutExpired:
+                        self.fail("accepted the removed flag")
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn("unrecognized arguments", result.stderr)
 
     def test_send_pastes_then_presses_enter_and_the_wait_reports_the_result(self) -> None:
         record = self.start("lane-w")
@@ -82,12 +163,6 @@ class LaneRexWaitTest(LaneRexTestCase):
         sent = self.lane("send", "lane-s", "exit", "--no-wait")
         self.assertLess(time.monotonic() - began, 30, "not the 60 s submission timeout")
         self.assertNotIn("showed no activity", sent.stdout + sent.stderr)
-
-    def test_a_pi_error_fails_a_wait_without_checkpoints_or_result_file(self) -> None:
-        self.start("lane-p", kind="pi")
-        done = self.lane("send", "lane-p", "error:insufficient balance", "--no-checkpoints", "--timeout-min", "1")
-        self.assertIn("settled on a harness error", done.stdout, done.stderr)
-        self.assertIn("insufficient balance", done.stdout)
 
     def _assert_polling_fallback(
         self,
@@ -324,7 +399,7 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         self.assertIn("ends with 'RESULT: done' (lane working)", first.stdout)
         self.assertEqual(self.sent("lane-gap")["delivered"]["state"], "working")
         self.assertTrue((self.lanes / "lane-gap.seen").exists())
-        self.assertEqual(self.lane("ack", "lane-gap").returncode, 0)  # read: the watch arms again
+        self.assertEqual(self.lane("result", "lane-gap").returncode, 0)  # read: the watch arms again
         # Re-arm watch while still working, then release gate -> exactly one "settled"
         second = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-gap", "--foreground", "--timeout-min", "0.5"],
                                   env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -351,7 +426,7 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         fifth = self.lane("watch", "lane-gap", "--foreground", "--timeout-min", "0.02")
         self.assertEqual(fifth.returncode, 2, fifth.stdout + fifth.stderr)
         self.assertIn("lane-gap: 'RESULT: done v2' told", fifth.stdout)
-        self.assertEqual(self.lane("ack", "lane-gap").returncode, 0)
+        self.assertEqual(self.lane("result", "lane-gap").returncode, 0)
         sixth = self.lane("watch", "lane-gap", "--foreground", "--timeout-min", "0.02")
         self.assertEqual(sixth.returncode, 2, sixth.stdout + sixth.stderr)
         self.assertIn("settled with a result you acknowledged", sixth.stdout)
@@ -363,7 +438,7 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         self.assertEqual(sent2.returncode, 0, sent2.stdout + sent2.stderr)
         told2 = self.lane("watch", "lane-now", "--foreground", "--timeout-min", "0.5")
         self.assertIn("ends with 'RESULT: done' (lane working)", told2.stdout)
-        self.assertEqual(self.lane("ack", "lane-now").returncode, 0)
+        self.assertEqual(self.lane("result", "lane-now").returncode, 0)
         gate2.write_text("settle")
         # Wait until lane-now is idle before re-arming
         self.assertTrue(self.wait_until(

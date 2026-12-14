@@ -384,7 +384,7 @@ class CoordinationTests(unittest.TestCase):
                       "lane-w.", out)
         self.assertNotIn("lane-c settled", out)
         self.assertFalse((self.xdg / "lane-w.watch").exists())
-        self.assertEqual(self.run_tool("ack", "lane-w").returncode, 0)  # the coordinator has it
+        self.assertEqual(self.run_tool("result", "lane-w").returncode, 0)  # reading acknowledges it
         # Delivered once: the next watch sees a checkpoint of lane-s (exit 4), not the result again.
         with (self.xdg / "lane-s.checkpoints").open("a") as handle:
             handle.write(json.dumps({"time": "now", "pane": "x", "text": "pick A or B"}) + "\n")

@@ -182,7 +182,8 @@ def follow_here(trackers: list[Tracker], deadline: float, alive: Callable[[], bo
 
 
 def checkpoint_target(spec: object) -> tuple:
-    """What a checkpoint baseline counts: the lane's log, the --checkpoint-file and its pattern."""
+    """What a checkpoint baseline counts: the lane's log (and the file and pattern a send marker of an older
+    engine may carry)."""
     spec = spec if isinstance(spec, dict) else {}
     return spec.get("lane"), spec.get("file"), spec.get("pattern")
 

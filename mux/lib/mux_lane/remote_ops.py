@@ -174,7 +174,7 @@ def remote_op(args: argparse.Namespace) -> dict:
             # real: the path as this machine resolves it, which agy and Codex may key their trust by
             answer = {"origin": git_origin(Path(args.cwd).expanduser()),
                       "real": os.path.realpath(Path(args.cwd).expanduser())}
-        elif args.op == "session":  # a Codex or agy mirror's session, which its hook wrote here (lane suspend)
+        elif args.op == "session":  # a Codex or agy mirror's session, which its hook wrote here
             if not LANE_NAME.fullmatch(args.lane or ""):
                 raise LaneError("session needs --lane <name>")
             mirror = read_json(state_path(args.lane, ".mirror"))
@@ -416,7 +416,7 @@ def remove_mirror_claimed(lane: str, expected: dict, *, rollback: bool = False, 
                         "v": 1, "lane": lane, "generation": record["generation"], "pane_id": record["pane_id"],
                         "machine": None, "mirror": True, "coordinator_host": record.get("coordinator_host"),
                         "released_at": time.time()})
-                except OSError as error:  # the mirror is gone either way; its directory stays inventory-only
+                except OSError as error:  # the mirror is gone either way; its directory stays listed only
                     answer["evidence_error"] = str(error)
             return answer
     except FileNotFoundError:
@@ -497,7 +497,7 @@ def close_mirror(lane: str, pane: str | None, data: str | None, timeout_ms: int)
                 raise LaneError(mismatch)
             follow_moves = bool(identity_fields(spec))
             # The lane's mux-jobs, on this machine: "close" refuses while one runs, "stop" stops them;
-            # no `jobs` (a suspend, or an older coordinator): left as they are.
+            # no `jobs` (an older coordinator): left as they are.
             jobs = spec.get("jobs") if spec.get("jobs") in ("close", "stop") else None
             stopped: list[str] = []
             with on_route(session):

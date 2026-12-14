@@ -6,7 +6,7 @@ mtime; when a run is due it starts a detached child (through a /bin/sh that exit
 recursive scan, no lock held, no wait for the run. The child takes a nonblocking lock, checks the stamp again, touches it (an attempt counts, so a
 failing run is not retried on every close) and removes exactly what `lane prune` would: the same
 survey, the same scan up to the first file that blocks removal, the same recheck, quarantine and rescan
-(pruning.py). Directories without release evidence (legacy) stay inventory-only. One line per run goes
+(pruning.py). Directories without release evidence (legacy) stay listed only. One line per run goes
 to <state dir>/.auto-prune/log: what it removed, with sizes, what it kept, and lock_ms.
 
 Opt out with LANE_AUTO_PRUNE=0. The cutoff is LANE_PRUNE_DAYS (default 14); a value that is not a finite
@@ -116,7 +116,7 @@ def prune_once(days: float) -> str:
     resolver = PathResolver(state_dir())
     entries = survey(cache=cache, resolver=resolver)
     for entry in entries:
-        judge_scan(entry, cutoff, full=False, days=days)
+        judge_scan(entry, cutoff, days=days)
     stats = remove_all(entries, cutoff, cache=cache, resolver=resolver)
     removed, failed = [], []
     for entry in entries:

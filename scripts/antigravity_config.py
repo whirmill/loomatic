@@ -11,7 +11,7 @@ subagents, the lane authority guard as a PreToolUse hook on run_command,
 the root notifier as a PreToolUse hook on ask_question, which forwards a root
 session's question to ntfy when `mux notify on` and answers the neutral `ask`,
 and the lane session hook at PreInvocation, which inside a lane records the lane's
-own conversation for `lane suspend` on Rex and answers `{}`)
+own conversation, for `lane start --resume` by hand, and answers `{}`)
 and loses the group of the removed YOLO mode and the same five groups under their
 former dotfiles-* names (RETIRED_GROUPS), so a renamed group never runs twice. Rex's `rex` skill stub (which
 `rex skill setup` writes for the other harnesses; Rex does not support

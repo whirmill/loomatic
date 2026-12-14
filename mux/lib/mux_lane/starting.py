@@ -486,8 +486,6 @@ def start(args: argparse.Namespace) -> int:
             args.workspace = own["workspace_id"]
         coordinator = own["pane_id"] if own else None
         coordinator_workspace = args.workspace
-    if adopted := getattr(args, "for_coordinator", None):  # `lane resume`: the resumed coordinator, not the caller
-        coordinator, coordinator_workspace = adopted
     if ctx.SUB is not None:
         # A coordinator lane's lane: its coordinator is the sub's own pane (its grant bound the caller to it), on
         # whichever multiplexer the lane runs, never a pane the caller's variables name on the other one.
@@ -635,10 +633,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
         data = {"pane_id": pane, "tab_id": tab, "workspace_id": workspace, "kind": args.kind, "cwd": cwd,
                 "coordinator": coordinator, "coordinator_workspace": coordinator_workspace,
                 "allow": args.allow, "started": time.time(), "generation": generation,
-                # `lane resume` records the branch again without switching its worktree (recorded_branch).
-                **({"branch": branch} if (branch := args.wt_branch or getattr(args, "recorded_branch", None)) else {}),
-                # The start flags `lane resume` rebuilds the lane from, and the session it resumed (the only
-                # place that ID is kept: never in the log, the ledger or the output).
+                **({"branch": args.wt_branch} if args.wt_branch else {}),
+                # The model and effort of the start, and the session it resumed (the only place that ID is kept:
+                # never in the log, the ledger or the output).
                 **({"model": args.model} if args.model else {}), **({"effort": args.effort} if args.effort else {}),
                 **({"role": role} if (role := getattr(args, "role", None)) else {}),  # resolved already (routing.py)
                 # Delegation nests at most one coordinator level: a root's lane is depth 1 (a coordinator lane's
@@ -679,17 +676,14 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
         with records_locked():  # a new lane: no send yet (a send marker of an earlier lane of that name is stale)
             if not same_identity(start_record(args.name), data):
                 raise LaneError(f"{args.name}: start record changed; stopped without updating it")
-            # `lane resume`: the result it still owes is owed again, in this lock on this record
-            restore = getattr(args, "restore", None)
-            if not (restore and restore()):
-                state_path(args.name, ".sent").unlink(missing_ok=True)
+            state_path(args.name, ".sent").unlink(missing_ok=True)
             ledger.append(args.name, "start", pane=pane, coordinator=coordinator, kind=args.kind, cwd=cwd,
                           # the model: `--implementer <lane>` tells a closed lane's vendor from this event
                           model=args.model, machine=ctx.MACHINE["label"] if ctx.MACHINE else None, by=coordinator,
                           role=getattr(args, "role", None), fallback=getattr(args, "fallback_from", None),
                           vendors=getattr(args, "vendor_pair", None),
                           # the branch: a later implementer on it is checked against this test author's vendor
-                          branch=args.wt_branch or getattr(args, "recorded_branch", None),
+                          branch=args.wt_branch,
                           **({"resumed": True} if resume else {}), **identity_fields(data))
             if event := getattr(args, "admission_event", None):  # a lane_admission warning, or --force over budget
                 ledger.append(args.name, "admission", by=coordinator, **event)

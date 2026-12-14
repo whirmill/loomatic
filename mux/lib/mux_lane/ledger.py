@@ -10,7 +10,7 @@ Readers that predate v2 ignore the new keys; their read-modify-writes keep them.
 
 Delivered is not handled: a wait or watch printing a result sets `delivered` (with `ack`: it
 awaits an acknowledgement); the coordinator acknowledges it with `result` (it read it), `close`, a new
-`send` or `ack`, which set `acked` (the delivered event and digest it covers) and log an `ack` event. A
+`send` (or the removed `ack`, #138), which set `acked` (the delivered event and digest it covers) and log an `ack` event. A
 `delivered` without `ack` predates acknowledgements and reads as acknowledged, so an upgrade blocks no
 coordinator. `watch` and `wait` refuse to arm over an unacknowledged result (acks.refusal).
 
@@ -274,7 +274,7 @@ def unacked(marker: dict) -> dict | None:
 
 
 def acknowledge(lane: str, *, via: str, sha256: str | None = None, strict: bool = False) -> dict | None:
-    """The coordinator has this send's result (`via`: result, close, send or ack): `acked` in the record and
+    """The coordinator has this send's result (`via`: result, close or send; `via: "ack"` appears only in records written before #138): `acked` in the record and
     an `ack` event, in one lock. Returns the delivery it acknowledged, None when none was owed. `sha256`: the
     digest the coordinator read, when it differs from the delivered one (a later delivery of it is covered;
     read after an acknowledged delivery, it replaces the acknowledged digest: the rewrite is read too).

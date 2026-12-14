@@ -47,8 +47,7 @@ START_READY_S = 15
 # remote watch's pid file, fresh main's --busy and every remote lane wait as a remote watch.
 # 3: `remote watch` no longer marks `.seen` (the coordinator calls `remote seen` after printing and
 # flushing), and `watch_spec` forwards `delivered`/`result_unsettled` for `remote lanes`/`poll`.
-# 4: `lane start --resume` and `lane suspend`/`lane resume`: mirror records carry the start's
-# model, effort and resumed session, which `lane resume` rebuilds a lane from.
+# 4: `lane start --resume`: mirror records carry the start's model, effort and resumed session.
 # 5: fewer SSH round trips: `preflight` also answers the `version` fields, lane-heavy's report and
 # the machine's herdr path (a start makes no `version` or `heavy` call), and `status-batch` answers a `status`
 # round (heavy, then each lane's result, checkpoints and job) in one call.
@@ -117,11 +116,10 @@ CHECKPOINT_EXIT = 4
 CHECKPOINT_PATTERN = "^CHECKPOINT"
 # A checkpoint's kind (`checkpoint --kind`, the `kind` of its <lane>.checkpoints line), the default first: a summary
 # is news a watch may batch (`watch --coalesce-s`); the others wake it at once. A line without a kind (recorded
-# before kinds) or with one this copy does not know, and a --checkpoint-file line, are summaries.
+# before kinds) or with one this copy does not know, are summaries.
 CHECKPOINT_KINDS = ("summary", "question", "alert")
 # With checkpoints on, the file backstop is at most this: a checkpoint changes no lane state.
 CHECKPOINT_BACKSTOP_S = lane_env_float("CHECKPOINT_BACKSTOP_S", 15)
-CHECKPOINT_PREFIX = re.compile(r"^[\s>*_`#-]*CHECKPOINT\b[\s:*_`—-]*", re.I)  # dropped from a file line shown
 REPLACED_EXIT = 5  # a wait replaced by a newer send or wait on its lane: not an event
 # watch or wait not armed: a lane named holds a delivered result not acknowledged, or every lane named settled
 # with its result acknowledged. Not a lane result; argparse errors share it and are no outcome either.

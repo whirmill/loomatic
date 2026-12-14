@@ -180,10 +180,8 @@ def watch_replaced_by(lanes: list[str]) -> str | None:
     return found
 
 
-def replace_running(pid_path: Path, running: tuple[int, str | None] | None, by: str, *,
-                    wait_s: float = 0.0) -> int | None:
-    """Stop the earlier wait on this lane (its whole process group), telling it what replaced it; with `wait_s`,
-    wait that long at most for it to finish flushing and exit, as replace_watch does (`lane suspend`)."""
+def replace_running(pid_path: Path, running: tuple[int, str | None] | None, by: str) -> int | None:
+    """Stop the earlier wait on this lane (its whole process group), telling it what replaced it."""
     if not running:
         return None
     pid = running[0]
@@ -202,9 +200,6 @@ def replace_running(pid_path: Path, running: tuple[int, str | None] | None, by: 
         return None
     with contextlib.suppress(OSError):
         os.killpg(pgid, signal.SIGTERM)
-    deadline = time.monotonic() + max(0.0, wait_s)
-    while time.monotonic() < deadline and not _pid_exited(pid):
-        time.sleep(0.02)
     return pid
 
 

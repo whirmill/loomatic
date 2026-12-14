@@ -696,47 +696,6 @@ class FakeClockWatchWindowTests(unittest.TestCase):
             self.assertEqual(cp.get("kinds"), ["alert"], cp)
             self.assertNotIn("checkpoint_t", cp, cp)
 
-        # 4) --checkpoint-file line alone: kinds=["summary"], checkpoint_t omitted.
-        with self.subTest("checkpoint_file_omits_checkpoint_t"):
-            self.reset_lanes()
-            cp_file = self.tmp / "lane-a-notes.md"
-            sent = json.loads((self.state_dir / "lane-a.sent").read_text())
-            sent["checkpoints"] = {"lane": "lane-a", "file": str(cp_file), "pattern": "^CHECKPOINT", "log": 0, "lines": 0}
-            (self.state_dir / "lane-a.sent").write_text(json.dumps(sent))
-            self.script = Script(self.clock)
-
-            def write_file():
-                cp_file.write_text("CHECKPOINT from file only\n")
-                return self.report("lane-a", "working")()
-
-            self.script.at(self.start_at + 1.0, write_file)
-            code, out = self.run_watch_main("lane-a", "--foreground", "--timeout-min", "1")
-            self.assertEqual(code, 4, out)
-            cp = self.events_of("lane-a", "checkpoint")[-1]
-            self.assertEqual(cp.get("kinds"), ["summary"], cp)
-            self.assertNotIn("checkpoint_t", cp, cp)
-
-        # 5) Mix of --checkpoint-file line and timestamped log entry: checkpoint_t uses the valid log timestamp.
-        with self.subTest("file_plus_timestamped_uses_known_time"):
-            self.reset_lanes()
-            cp_file = self.tmp / "lane-a-notes2.md"
-            sent = json.loads((self.state_dir / "lane-a.sent").read_text())
-            sent["checkpoints"] = {"lane": "lane-a", "file": str(cp_file), "pattern": "^CHECKPOINT", "log": 0, "lines": 0}
-            (self.state_dir / "lane-a.sent").write_text(json.dumps(sent))
-            valid_stamp = "2026-12-13T18:10:00+0000"
-            self.script = Script(self.clock)
-
-            def write_mix():
-                cp_file.write_text("CHECKPOINT file line\n")
-                return self.emit_checkpoint("lane-a", "logged line", kind="summary", stamp=valid_stamp)()
-
-            self.script.at(self.start_at + 1.0, write_mix)
-            code, out = self.run_watch_main("lane-a", "--foreground", "--timeout-min", "1")
-            self.assertEqual(code, 4, out)
-            cp = self.events_of("lane-a", "checkpoint")[-1]
-            self.assertEqual(cp.get("kinds"), ["summary", "summary"], cp)
-            self.assertAlmostEqual(cp["checkpoint_t"], iso_epoch(valid_stamp), places=3)
-
 
 class RemoteBatchWindowLedgerTests(unittest.TestCase):
     """Remote lanes: `poll_lanes` forwards `checkpoint_t`, multi-lane remote watch defaults to 30 s,

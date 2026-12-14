@@ -231,8 +231,7 @@ model = "<model>"   # agy model IDs carry the effort
   `lane result`. If the fallback fails too, the start stops with both reasons.
 - **Flags:** `--fallback` forces the declared fallback as it is (no `--kind`, `--model` or `--effort`);
   `--no-fallback` forbids it; explicit `--model`/`--effort` pin the primary. Both flags need `--role`, exclude
-  each other and are refused with `--resume`, which never switches harness (`lane resume` keeps the route the
-  lane ran on).
+  each other and are refused with `--resume`, which never switches harness.
 - **Quota markers:** `<state dir>/.quota/` on the coordinator's machine (`lane quota` lists them), keyed by
   kind and model (`pi/<provider>/<model>`) and valid for every machine started from that
   coordinator. Only `lane wait` and `lane watch` write one, when a lane fails and its harness's structured

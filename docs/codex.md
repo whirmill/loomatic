@@ -163,7 +163,7 @@ group without `onFailure` included), keeping every other hook. It also adds a
 SessionStart hook running the lane session hook (`mux/lib/lane_session.py`):
 inside a lane it writes the lane's own Codex session (`session_id`, the one
 Herdr's integration reads too) to `<state dir>/<lane>.session` (0600), the
-source `lane suspend` uses on Rex, where Codex writes no resume record; outside
+lane's session, which Codex writes to no Rex resume record; outside
 a lane it returns at once without starting Python, and it never refuses
 anything. Lanes run it at once (`--dangerously-bypass-hook-trust`); a root
 Codex asks once to trust it.

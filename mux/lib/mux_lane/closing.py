@@ -100,13 +100,12 @@ def close_pane(name: str, recorded: str, check: Callable[[], None], *, follow_mo
 
 
 def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *,
-               caller: LocalPanes | None, ack: bool = True, jobs: str | None = "close") -> tuple[bool, str]:
-    """Authorize, route and close using one snapshot. `caller=None` is explicit --take-over. `ack=False`
-    (`lane suspend` only): the close leaves a delivered, unread result owed, for `lane resume` to restore.
+               caller: LocalPanes | None, jobs: str = "close") -> tuple[bool, str]:
+    """Authorize, route and close using one snapshot. `caller=None` is explicit --take-over.
 
     `jobs`, the lane's mux-jobs on its machine (lane_jobs): "close" refuses while one runs, "stop"
     (--stop-jobs) stops them first; either then deletes its done jobs and moves the others into its directory
-    before the release. None (`lane suspend`): its jobs are left as they are."""
+    before the release."""
     if snapshot is None:
         return False, f"{name}: not started by {ctx.TOOL} start; close it yourself only if your task created it"
     if not same_identity(snapshot, snapshot):
@@ -138,16 +137,15 @@ def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *,
                 if not claim.enter_context(lane_claim(name)):
                     return False, f"{name}: another start or close owns this lane; left untouched"
             if ctx.MACHINE:
-                return close_remote(name, snapshot, timeout_ms, check, ack=ack, jobs=jobs)
+                return close_remote(name, snapshot, timeout_ms, check, jobs=jobs)
             stopped: list[str] = []
-            pane = close_pane(name, recorded, check,
-                              before=(lambda: stopped.append(lane_jobs.close_gate(name, jobs))) if jobs else None)
+            pane = close_pane(name, recorded, check, before=lambda: stopped.append(lane_jobs.close_gate(name, jobs)))
             # Its jobs' evidence into its directory while its record still names it (before the release).
-            archived = lane_jobs.archive(name) if jobs else ""
+            archived = lane_jobs.archive(name)
             # Its agy or Codex is gone: forget the trust it saved while the lane ran.
             return finish_close(name, snapshot, pane, closed=True, released=True,
                                 verified=bool(snapshot.get("generation")),
-                                note=trust_release(snapshot) + jobs_note(*stopped, archived), ack=ack)
+                                note=trust_release(snapshot) + jobs_note(*stopped, archived))
     except LaneError:
         with records_locked():
             if changed := record_changed(name, snapshot):
@@ -173,7 +171,7 @@ def remote_close_session(snapshot: dict) -> str:
 
 
 def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[], None], *,
-                 ack: bool = True, jobs: str | None = "close") -> tuple[bool, str]:
+                 jobs: str = "close") -> tuple[bool, str]:
     """Keep the local name through the RPC; only the guarded peer can give generation proof.
 
     The lane's mux-jobs are on its machine: the peer's close-mirror handles them (`jobs` in its payload) when
@@ -196,9 +194,9 @@ def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[],
                    **({"startup_dialog": True} if snapshot.get("startup_dialog") is True else {})}
         version = remote("version", timeout=60)
         _, routed = close_capabilities(version)
-        if jobs and routed and version.get("lane_jobs") is True:
+        if routed and version.get("lane_jobs") is True:
             payload["jobs"] = jobs
-        elif jobs:
+        else:
             left = (f"; its mux-jobs on {ctx.MACHINE['label']} were left as they are (its {engine(its=True)} predates "
                     "lane jobs: sync the mux component there)")
         if rex and not routed:
@@ -259,11 +257,11 @@ def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[],
         action = "mirror release" if closed else "pane close and mirror release"
         failure = f"{action} not confirmed on {ctx.MACHINE['label']}: {error}"
     return finish_close(name, snapshot, pane, closed=closed, released=released, verified=verified,
-                        absent=absent, failure=failure, note=note + (left if closed else ""), ack=ack)
+                        absent=absent, failure=failure, note=note + (left if closed else ""))
 
 
 def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released: bool, verified: bool,
-                 absent: bool = False, failure: str = "", note: str = "", ack: bool = True) -> tuple[bool, str]:
+                 absent: bool = False, failure: str = "", note: str = "") -> tuple[bool, str]:
     machine = ctx.MACHINE["label"] if ctx.MACHINE else None
     where = f" on {machine}" if machine else ""
     with records_locked():
@@ -272,8 +270,7 @@ def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released
         if closed and not machine:
             state_path(name, ".checkpoints").unlink(missing_ok=True)
         if closed or absent:
-            if ack:  # accepted and closed: its result is handled; a suspend keeps it owed
-                ledger.acknowledge(name, via="close")
+            ledger.acknowledge(name, via="close")  # accepted and closed: its result is handled
             try:
                 state_path(name, ".lane").unlink()
             except FileNotFoundError:
