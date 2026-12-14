@@ -55,9 +55,10 @@ EXPLICIT_ROLES = ("coordinator",)
 def vendor(kind: str | None, model: str | None) -> str | None:
     """The model vendor of a route (one of VENDORS), None when it cannot be told: claude is anthropic and codex
     openai whatever the model; agy by its model ID or display name (gemini-*/"Gemini ..." google, claude-*/"Claude
-    ..." anthropic; no model: None, as agy hosts both); pi by the provider of its <provider>/<model> (PI_VENDORS), or, for an aggregator (PI_AGGREGATORS), only
-    <aggregator>/<vendor>/<model> exactly (vendor anthropic, google or openai; no extra slash, no whitespace, no
-    empty ':'-separated part of the model): anything else is None."""
+    ..." anthropic; no model: None, as agy hosts both); pi by the provider of its <provider>/<model> (PI_VENDORS),
+    or, for an aggregator (PI_AGGREGATORS), only <aggregator>/<vendor>/<model> exactly (vendor anthropic, google or
+    openai; no extra slash, no internal whitespace, no empty ':'-separated part of the model): anything else is
+    None."""
     if kind == "claude":
         return "anthropic"
     if kind == "codex":
@@ -221,7 +222,8 @@ def checked_candidates(where: str, role: str, entry: object) -> tuple[Route, ...
                 raise LaneError(f"{label}: cannot tell the model vendor of {checked.shown()} (known: claude, codex, "
                                 f"agy gemini-*/claude-* or \"Gemini ...\"/\"Claude ...\", pi "
                                 f"{'/'.join(PI_VENDORS)}/<model>, "
-                                f"{'/'.join(f'{a}/<vendor>/<model>' for a in PI_AGGREGATORS)}); a {role} candidate "
+                                f"{' or '.join(f'{a}/<vendor>/<model>' for a in PI_AGGREGATORS)} "
+                                f"(<vendor>: {', '.join(AGGREGATED_VENDORS)})); a {role} candidate "
                                 "needs one, since its pick depends on the implementer's vendor")
         routes.append(route)
     return tuple(routes)
