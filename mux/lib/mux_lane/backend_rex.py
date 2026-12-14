@@ -934,11 +934,9 @@ class RexBackend:
         for key, value in forward.items():
             if value:
                 flags += ["--env", f"{key}={value}"]
-        # Isolated (-I): no caller PYTHON* variable (PYTHONPATH's sitecustomize, PYTHONPYCACHEPREFIX) reaches the
-        # runner before its guard is loaded (issue #130). A Rex host's runner keeps -B alone; its guard loader
-        # still ignores any cache prefix (lane_runner.exec_guard_env).
-        isolated = () if ctx.MACHINE else ("-I",)
-        command = ["--", python, *isolated, "-B", runner, name, "--generation", generation, "--cwd", cwd, "--", *argv]
+        # Isolated (-I), here and on a Rex host alike: no PYTHON* variable of the shell Rex starts (PYTHONPATH's
+        # sitecustomize, PYTHONPYCACHEPREFIX, a user site) reaches the runner before its guard is loaded (issue #130).
+        command = ["--", python, "-I", "-B", runner, name, "--generation", generation, "--cwd", cwd, "--", *argv]
         session = (created or {}).get("create_session")
         if session:
             made = rex_json("new", str(session), "--window", name, "-c", cwd, "--interactive", "--json", *flags, *command)

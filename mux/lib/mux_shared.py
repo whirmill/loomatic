@@ -353,7 +353,7 @@ class RegularFileLoader(importlib.machinery.SourceFileLoader):
         else:  # a pyc elsewhere (a cache prefix) or any other file: never read
             raise OSError(f"the lane authority guard reads its own tree only, not {path}")
         cloexec = getattr(os, "O_CLOEXEC", 0)
-        directory = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | cloexec)
+        directory = os.open(folder, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | cloexec)
         try:
             for step in steps[:-1]:
                 inner = os.open(step, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | cloexec,

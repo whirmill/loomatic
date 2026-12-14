@@ -233,7 +233,7 @@ class _RegularFileLoader(importlib.machinery.SourceFileLoader):
         else:  # a pyc elsewhere (a cache prefix) or any other file: never read
             raise OSError(f"the lane authority guard reads its own tree only, not {path}")
         cloexec = getattr(os, "O_CLOEXEC", 0)
-        directory = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | cloexec)
+        directory = os.open(folder, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | cloexec)
         try:
             for step in steps[:-1]:
                 inner = os.open(step, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | cloexec,
@@ -262,6 +262,15 @@ def _load_package(name: str = "lane_auth") -> dict[str, object]:
     already loaded keeps the modules it holds. Returns any evicted sys.modules entries so the caller can restore
     them if loading fails."""
     root = Path(__file__).resolve().parent / name
+    # The package directory's own entry, never a link's target: a linked lane_auth (out of the installed tree or
+    # not) fails the load before anything is read from it (issue #130).
+    try:
+        linked = not stat.S_ISDIR(os.lstat(root).st_mode)
+    except FileNotFoundError:
+        linked = False  # missing: refused below
+    if linked:
+        raise OSError(f"the lane authority guard's package is not a directory of its own tree ({root}): "
+                      "sync the mux component")
     loaded = sys.modules.get(name)
     if loaded is not None and list(getattr(loaded, "__path__", ())) == [str(root)]:
         return {}
