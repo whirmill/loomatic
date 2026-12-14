@@ -1473,7 +1473,7 @@ class ModuleImportPycFallbackTest(unittest.TestCase):
                         "import sys; "
                         f"sys.path.insert(0, {str(lib)!r}); "
                         "import mux_shared; "
-                        "mux_shared.service_guard_env({'name': 'lane-x'}, {'PATH': '/usr/bin', 'HOME': '/tmp'})"
+                        "mux_shared.service_guard_env({'name': 'lane-x'}, {'PATH': '/usr/bin', 'HOME': '/tmp'})"  # gate-python: guard input under test, not a subprocess PATH
                     )
                     argv = [sys.executable, "-I", "-B", "-c", probe]
                     env = clean_env(HOME=str(self.home))
