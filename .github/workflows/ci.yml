@@ -18,7 +18,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    # integration: every merge into it runs main-gate (the full suite) asynchronously; feature PRs keep merging.
+    branches: [main, integration]
   schedule:
     - cron: "23 4 * * *" # nightly 04:23 UTC: catches drift in runner images and upstream tools
   workflow_dispatch:
