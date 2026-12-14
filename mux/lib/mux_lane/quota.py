@@ -2,7 +2,7 @@
 declared fallback until the marker expires.
 
 A marker lives on the coordinator's machine, in state_dir()/.quota/ (a dot directory: never a lane directory,
-never listed by inventory or removed by prune), one JSON file per route keyed by kind and model
+never listed or removed by prune), one JSON file per route keyed by kind and model
 (`pi/google-ai-ultra/gemini-4-neon`, or the kind alone for a route without a model; a Pi lane that
 recorded no model sets none), and holds for every machine a lane starts on from this coordinator. Only `wait` and `watch` write one, on this machine, when a
 lane fails and its harness's structured error is a quota error: Pi's own error message, which Rex receives

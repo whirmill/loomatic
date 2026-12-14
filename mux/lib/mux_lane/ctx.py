@@ -47,7 +47,6 @@ REPLACED_MARKERS: list[Path] = []
 # None is this machine. Herdr calls about the lane go through `herdr --machine`, checks that
 # must run where the lane runs go through `lane remote` there over SSH.
 MACHINE: dict | None = None  # {"label": ..., "target": ssh target}
-REARM_EXTRA = ""  # the checkpoint options of this wait, repeated in every re-arm command it prints
 # this watch's batch window (--coalesce-s, LANE_WATCH_COALESCE_S); None: 30 s over 2+ lanes, else 1 s
 WATCH_COALESCE_S: float | None = None
 WATCH_REARM = ""  # this watch's options repeated in its re-arm command (an explicit --coalesce-s)

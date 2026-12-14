@@ -11,7 +11,6 @@ import contextlib
 import json
 import os
 import re
-import shlex
 import signal
 import sys
 import time
@@ -52,16 +51,6 @@ def record_submitted(lane: str, seq: int, submitted: str) -> None:
         if marker.get("send") == seq:
             marker["submitted"] = submitted
             write_json(state_path(lane, ".sent"), marker)
-
-
-def checkpoint_flags(args: argparse.Namespace) -> str:
-    """The checkpoint options of this send or wait, as its re-arm command repeats them."""
-    if args.no_checkpoints:
-        return " --no-checkpoints"
-    if not args.checkpoint_file:
-        return ""
-    return f" --checkpoint-file {args.checkpoint_file}" + (
-        f" --checkpoint-pattern {shlex.quote(args.checkpoint_pattern)}" if args.checkpoint_pattern else "")
 
 
 def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -107,11 +96,11 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         return 1
     if args.command == "wait" and LANE_NAME.fullmatch(args.lane):
         # Before any multiplexer call or replaced wait: a result printed and not acknowledged.
-        # The file this wait names is the one judged; the re-arm keeps its checkpoint flags.
+        # The file this wait names is the one judged.
         named = {args.lane: args.until_file.expanduser()} if args.until_file else None
         refused = acks.refusal([args.lane], "wait", lambda active: (
-            f"{ctx.TOOL} wait {args.lane}" + (f" --until-file {args.until_file}" if args.until_file else "")
-            + checkpoint_flags(args)), started=False, files=named)
+            f"{ctx.TOOL} wait {args.lane}" + (f" --until-file {args.until_file}" if args.until_file else "")),
+            started=False, files=named)
         if refused is not None:
             print(refused, flush=True)
             log(state_path(args.lane, ".log"), f"wait not armed: {refused.splitlines()[0][:300]}")
@@ -144,30 +133,6 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 parser.error("--until-file must be an absolute path: it resolves against your cwd, not the lane's")
     elif args.close_on_done and not (args.command == "send" and args.new_result):
         parser.error("--close-on-done needs --until-file: only a RESULT: done line closes a lane")
-    checkpoints: dict | None = None
-    if args.no_checkpoints:
-        if args.checkpoint_file or args.checkpoint_pattern:
-            parser.error("--no-checkpoints excludes --checkpoint-file and --checkpoint-pattern")
-        ctx.REARM_EXTRA = checkpoint_flags(args)
-    else:
-        if args.checkpoint_pattern is not None:
-            if not args.checkpoint_file:
-                parser.error("--checkpoint-pattern needs --checkpoint-file")
-            try:
-                re.compile(args.checkpoint_pattern)
-            except re.error as error:
-                parser.error(f"--checkpoint-pattern: {error}")
-        if args.checkpoint_file:
-            if ctx.MACHINE:
-                if not (args.checkpoint_file.is_absolute() or str(args.checkpoint_file).startswith("~/")):
-                    parser.error(f"--checkpoint-file must be an absolute or ~/ path on {ctx.MACHINE['label']}")
-            else:
-                args.checkpoint_file = args.checkpoint_file.expanduser()
-                if not args.checkpoint_file.is_absolute():
-                    parser.error("--checkpoint-file must be an absolute path: it resolves against your cwd, not the lane's")
-            ctx.REARM_EXTRA = checkpoint_flags(args)
-        checkpoints = {"file": str(args.checkpoint_file) if args.checkpoint_file else None,
-                       "pattern": args.checkpoint_pattern}
     if args.command == "send":
         try:  # the lane_ownership guard (a LaneError: refused, nothing changed)
             if drive := judge("send", args.lane, take_over_lane=args.take_over, here=getattr(args, "here", None)):
@@ -217,11 +182,10 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             note += (f" {result_file} already ends with {stale[:80]!r} from before this send: only a rewrite "
                      "counts (a new task: send --new-result).")
         try:  # counted before the prompt goes in: every checkpoint after it is new
-            spec, off = checkpoint_spec(args.lane, checkpoints, marker, fresh=True)
+            spec = checkpoint_spec(args.lane, marker, fresh=True)
         except LaneError as error:
             print(f"{mux_label()} lane {args.lane}: {error}; nothing was sent.", file=None if args.foreground else sys.stderr)
             return 0 if args.foreground else 1
-        note += off
         if spec:
             marker["checkpoints"] = spec
         by = ledger.coordinator_pane()
@@ -317,8 +281,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
               + ("" if args.foreground else f" thread={args.thread}")
               + (f" until_file={args.until_file}" if args.until_file else "")
               + (" close_on_done" if args.close_on_done else ""))
-    message = wait_message(args.lane, args.timeout_min, note, args.until_file, args.close_on_done, checkpoints,
-                           snapshot=snapshot)
+    message = wait_message(args.lane, args.timeout_min, note, args.until_file, args.close_on_done, snapshot=snapshot)
     log(path, message)
     release_pid()
     seen_pending, ctx.SEEN = list(ctx.SEEN), []

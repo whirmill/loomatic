@@ -28,22 +28,17 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
   lane send   <lane> (<text> | --file PATH | --brief) [--timeout-min N] [--foreground | --thread ID]
                     [--until-file PATH [--close-on-done] | --new-result] [--no-wait] [--take-over]
   lane wait   <lane>        [--timeout-min N] [--foreground | --thread ID] [--until-file PATH [--close-on-done]]
-                    send and wait also: [--checkpoint-file PATH [--checkpoint-pattern REGEX] | --no-checkpoints]
   lane watch  <lane>... [--timeout-min N] [--foreground | --thread ID]
   lane checkpoint (<text> | --file PATH)     (run by a lane, in its own pane)
   lane close  <name>... [--wait [--timeout-min N]] [--take-over] [--stop-jobs]
   lane status [--all] [--json]
-  lane suspend (<name>... | --all) [--yes] [--wait-settled S] [--interrupt] [--skip-unresumable] [--exclude-self]
-  lane resume [--to rex|herdr] [--yes]
   lane read   <lane> [--lines N]
   lane result <lane> [--file PATH] [--lines N]
-  lane ack    <lane>...
   lane history <lane> [--all] [--json] [--lines N]
   lane put    <lane> <local-file> [--name NAME] [--take-over]
   lane allow  <lane> +CAP|-CAP... [--take-over]
   lane brief  <lane> --task FILE (--writes WHAT... | --read-only) [--branch B] [--skill S]... [--check C]...
                     [--service RULE]... [--forge TEXT] [--result PATH] [--take-over]
-  lane inventory [--days N] [--json]
   lane prune  [--days N] [--dry-run] [--json]
   lane quota  [list [--json] | mark ROLE|KEY [--hours N] | clear [ROLE|KEY]]
   lane whoami
@@ -76,12 +71,12 @@ table) starts instead on explicit --kind, --model and --effort, all three, with 
 
 `--role coordinator`, from a root coordinator only, starts a coordinator lane (a
 sub-coordinator): its record holds orchestrate=true and depth 1, so it may start, brief, send
-to, wait on, watch, allow, ack and close lanes of its own (depth 2, `parent` its name, its pane
+to, wait on, watch, allow and close lanes of its own (depth 2, `parent` its name, its pane
 their coordinator), and only those, --take-over included. Delegation nests at most one
 coordinator level: its lanes never orchestrate, and it never starts another coordinator lane.
 It never grants its lanes a capability it does not hold itself (--allow, `allow`). Only its own
-record (its pane, its LOOMATIC_LANE_GENERATION) grants it, never the environment; suspend,
-resume, a real prune and quota clear stay a root's.
+record (its pane, its LOOMATIC_LANE_GENERATION) grants it, never the environment; a real prune
+and quota clear stay a root's.
 
 A role may declare one fallback, [roles.<role>.fallback] (kind, model, effort; never
 identical to the role's route; a pi one is <provider>/<model> on a subscription,
@@ -198,7 +193,8 @@ With --resume SESSION the root resumes that harness session (claude --resume,
 pi --session, codex resume, agy --conversation; never --last or --continue)
 instead of a new one; every other flag comes from this start, never from a
 reported command. The record keeps the session, model and effort (the log, the
-ledger and the output never show the ID): `resume` rebuilds a lane from them.
+ledger and the output never show the ID). This is the manual way back to a session: find its ID
+with the harness (removed in #138: `suspend` and `resume`).
 
 `start` arms no wait: run it, then `send`. Run as `... &` inside a compound shell
 command it says so on stderr (see `lane help async`).
@@ -281,7 +277,7 @@ and the re-arm command, pruned of lanes that settled with their result or are
 gone. Each lane's own event goes to its <lane>.log.
 
 A printed result is delivered, not handled: read it with `result <lane>` (that
-acknowledges it), or `ack <lane>`; `close` and a new `send` acknowledge it too.
+acknowledges it); `close` and a new `send` acknowledge it too.
 Before arming (and before replacing your running watch) `watch` and `wait` check
 the lanes' delivery records here: a lane holding a delivered, unacknowledged
 result makes them exit 2 at once, not armed ("not a lane result"), printing
@@ -313,34 +309,7 @@ one, naming each (name, duration, summary); --stop-jobs stops them first
 are deleted and its failed, stopped and gone ones moved whole into
 <state dir>/lane/<lane>/jobs/<name>/ (0700), printed; a finished job
 whose --keep-open window is open stays. A remote peer before this closes as
-before and the close says its jobs were left. `suspend` leaves jobs alone.""",
-    "suspend": """`suspend` stops lanes for maintenance and `resume` brings them back. A dry run
-prints the plan; --yes acts. Preflight, before anything stops: each lane's
-session (Rex's program_resume_records, a lane's `wrapped` record included; for
-Codex/agy, which report none to Rex, the <lane>.session their lane session hook
-wrote; on Herdr its agent's agent_session, of its kind) and its coordinators'
-resume records (on Herdr their agent_session). A lane or coordinator with no
-session is refused unless --skip-unresumable, which leaves them running. Your
-own coordinator pane is refused unless --exclude-self (it would stop itself).
-Then it waits up to --wait-settled S (120) for working lanes (refused after that
-unless --interrupt), stops the waits and watches armed on them, writes the
-snapshot (<state dir>/.suspend/snapshot.json, 0600, no environment), closes
-each lane the normal way (no guard notice) except that it acknowledges nothing,
-and stops its coordinators last (only one whose lanes here are all suspended).
-A result a wait or watch printed and nobody read is noted ("N result(s) not
-acknowledged yet: they stay pending after resume"), never refused. No new
-record state.""",
-    "resume": """`resume [--to rex|herdr]` reads the snapshot; each lane and coordinator comes
-back on its own multiplexer unless --to names one. Coordinators first (one Rex
-already restored, one on Herdr whose agent_session is its session, or one left
-running, is adopted: no second one; else one is started), then each lane with
-`start --resume` (lane runner, LOOMATIC_LANE*, a new generation, the record's
-flags, its coordinator), with its unread result owed again ([RESULT UNACKED]:
-`watch` and `wait` refuse until `result` or `ack`). On Rex it re-resolves blocks
-and sessions by label and closes the old plain-shell blocks a restart left; on
-Herdr the shell a stopped coordinator left in its old pane. It prints the
-`watch` commands to re-arm (and a continue prompt for an interrupted lane) and
-never types into a coordinator's pane.""",
+before and the close says its jobs were left.""",
     "status": """`status` lists your lanes: those whose coordinator is your pane, plus the
 orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
 every record; inside a lane, that lane only; inside a coordinator lane, it and its own
@@ -371,7 +340,7 @@ row's "warnings"):
   [IDLE, NO RESULT]    idle or done since its last send, no fresh RESULT: line and
                        no wait: it may ask in prose, or wait on its own job;
   [RESULT UNACKED]     a wait or watch printed its result and you have not
-                       acknowledged it (`result <lane>` or `ack <lane>`): until
+                       acknowledged it (`result <lane>`, `close` or `send`): until
                        then `watch` and `wait` on it refuse to arm (exit 2).
 (Inside a lane the marks stay, the warnings do not: a lane never re-arms.)""",
     "read": """`read` prints the lane's recent screen (`herdr agent read <lane> --source
@@ -384,17 +353,8 @@ its name is read by its recorded pane. It is read-only and runs inside a lane to
 the last send), "stale" (the line is from before the last send: the current
 task has not written its result), "in progress" or "missing". A complete one is
 marked delivered (laneguard stays quiet) and acknowledged: `watch` and `wait`
-arm again on that lane (`help state`, `ack`). A wait that ends on a remote lane's
+arm again on that lane (`help state`). A wait that ends on a remote lane's
 result also keeps a local copy at <lane>.result.md in the state directory.""",
-    "ack": """`ack <lane>...` acknowledges each lane's delivered result without printing it
-(you read it in the wait's or watch's output, or in its file): until then
-`watch` and `wait` on that lane exit 2 at once, not armed, and `status` marks it
-[RESULT UNACKED]. `result <lane>`, `close` and a new `send` acknowledge too
-(`suspend`'s own close does not: `resume` makes it owed again). A
-lane with nothing to acknowledge is said so (exit 0); a busy state lock or an
-unwritable record fails (exit 1). It only writes the delivery record and event
-log here: no multiplexer or SSH call. Refused inside a lane (LOOMATIC_LANE), except a
-coordinator lane on its own lanes.""",
     "history": """`history <lane>` prints what you were told about the lane, one line per event
 of its log (`help history`), oldest first: since its last `start` (--all: every
 lane of that name), the last N (--lines, default 50), --json as the raw events.
@@ -451,28 +411,18 @@ fallback or its role declares none); nothing restarts a lane by itself.
 `quota mark <role|key> [--hours N]` sets one by hand (a role: its primary route; for Herdr,
 whose Pi reports no structured error), `quota clear [<role|key>]` removes one or all. A lane
 may list them but never mark or clear.""",
-    "inventory": """`inventory` lists this machine's lane directories (<state dir>/<lane>/: put files,
-briefs, --new-result files) with their size and state: active (a start or
-mirror record, an empty start reservation too), released (positive release
-evidence, <lane>.released), legacy (none: inventory only, never removed),
-symlink (never followed), and leftovers of an interrupted prune. Each row says
-whether `prune` would remove it and why not: a wait armed on the name, a record,
-delivery record or live wait naming a path inside it, the name reused since, a
-file newer than --days (default LANE_PRUNE_DAYS, 14, finite) or written
-after the release. On a lane's machine only mirror records and live remote
-waits name paths (no delivery records or briefs there). Read-only: it writes
-nothing and only lstats inside a directory; it sizes every directory and prints
-the total. Per machine: run it where the directories are (a remote lane's are
-on its machine).""",
     "prune": """`prune` removes this machine's released lane directories: only with release
 evidence for a lane that ran here (<lane>.released, written when a confirmed,
 generation-stamped lane is released: by `close` for a local lane, by the lane's
 machine when the coordinator's guarded close releases its mirror there) and
 nothing newer than --days N (default LANE_PRUNE_DAYS, 14, finite) or
 written after that release. It keeps every
-directory `inventory` marks kept; legacy ones without evidence are only listed.
---dry-run lists what it would remove and why (same rules, stops scanning a
-directory at its first fresh file). It collects under the records lock, scans
+directory that is active, reused, held by a wait or record, or fresh; legacy ones
+without evidence are only listed.
+--dry-run (read-only, `--json` too; removed in #138: `inventory`) lists every
+directory with its state (active, released, legacy, symlink, quarantine), whether
+prune would remove it and why not (same rules, stops scanning a directory at its
+first fresh file). It collects under the records lock, scans
 without it, rechecks the evidence and records under the lock, renames the
 directory to a hidden .prune-<lane>-<token> beside it, scans that again (a `put`
 that landed meanwhile puts it back) and only then deletes it, outside the lock.
@@ -486,7 +436,7 @@ released its mirror, a detached background run removes exactly what `prune`
 would (cutoff LANE_PRUNE_DAYS, at least 1 day, else skipped); start and
 close only read the opt-out and a stamp, never scan. It logs one line per run
 (removed, with sizes; kept, by state) to <state dir>/.auto-prune/log; legacy
-directories stay inventory-only. LANE_AUTO_PRUNE=0 turns it off.""",
+directories stay listed only. LANE_AUTO_PRUNE=0 turns it off.""",
     "whoami": """`whoami` prints your own pane: the one whose agent session is yours
 (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID.""",
 }
@@ -587,13 +537,10 @@ machine) then ends on a checkpoint recorded after the last send and prints
 with exit 4 (--foreground; Codex gets it as its message). Only a job notice
 (`help until-file`) also exits 4: neither settles the lane.
 The lane keeps working: act on it, then re-arm with the printed command; that
-checkpoint does not count again. --checkpoint-file PATH (absolute, on the
-lane's machine) adds a progress file: a line matching --checkpoint-pattern
-(default ^CHECKPOINT) appended after the last send ends the wait the same way;
-a wait that names another file or pattern than its send counts from when it
-arms. A final RESULT: line wins over a checkpoint, and its outcome lists the
-checkpoints recorded since the send. --no-checkpoints restores
-the wait without them. Checkpoints are read where the result file is: on each
+checkpoint does not count again. A final RESULT: line wins over a checkpoint, and its outcome lists the
+checkpoints recorded since the send (removed in #138: --checkpoint-file,
+--checkpoint-pattern and --no-checkpoints; a lane records one with `checkpoint`).
+Checkpoints are read where the result file is: on each
 lane state change and at the file backstop, at most
 LANE_CHECKPOINT_BACKSTOP_S (default 15 s) while they are watched; a wait
 without --until-file watches them on the event bus only (without it, only the
@@ -625,7 +572,7 @@ restarted in the lane's recorded pane gets the lane's agent name back.
 
 Log, pid, delivery record, event log, start record and checkpoints:
 ${XDG_STATE_HOME:-~/.local/state}/lane/<lane>.{log,pid,watch,sent,events,lane,checkpoints,seen,announced},
-and the lane's directory <lane>/ (put files, --new-result files: `inventory`
+and the lane's directory <lane>/ (put files, --new-result files: `prune --dry-run`
 lists them, `prune` removes released ones, by itself at most once a day after a
 release unless LANE_AUTO_PRUNE=0: `help prune`).
 <lane>.released is release evidence (a generation-stamped lane released here or,
@@ -650,7 +597,7 @@ sent), submitted (what the submission showed: working, blocked, exited or
 unconfirmed; a confirmed one lets a later wait skip its resume phase, `help
 wait`), delivered (the result told for this send: event, wait/watch/result, pid,
 RESULT: line, digest; `ack` when it awaits your acknowledgement), acked (the
-delivered event and digest you acknowledged: via result, ack, close or send) and
+delivered event and digest you acknowledged: via result, close or send) and
 last (the last outcome told: event, kind, via, time). `status` derives "result
 unread", "told:", "not told yet:" and [RESULT UNACKED] from it. A delivered
 without `ack` predates acknowledgements and counts as acknowledged.
@@ -663,7 +610,7 @@ state directory's lock, written only by the lane process that tells you somethin
   failed, settled, quiet, job          watch (via, pid), about which send
   read                                 `result` showed you a complete result
   ack                                  you acknowledged a delivered result (via
-                                       result, ack, close or send)
+                                       result, close or send)
   guard, take-over                     `lane help ownership`: a warned drive of another
                                        coordinator's lane; a --take-over (owner, to)
   ended                                a wait or watch ended telling nothing: timeout,

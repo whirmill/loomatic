@@ -263,7 +263,7 @@ def coordinator_grant(lane: str, here: LocalPanes | None = None, *,
 
 def refuse_in_lane(command: str, *, env_only: bool = False, here: LocalPanes | None = None,
                    coordinator_ok: bool = False) -> Sub | None:
-    """Only a root coordinator orchestrates: start, send, wait, close and ack are a lane's coordinator's.
+    """Only a root coordinator orchestrates: start, send, wait and close are a lane's coordinator's.
     `coordinator_ok`: a coordinator lane (lane start --role coordinator, from a root) may run this command too,
     when coordinator_grant says so; it is returned (also as ctx.SUB) and None for a root. `env_only`: judge by
     the lane variables alone (LOOMATIC_LANE, its _SHIMS, a lane started before the rename; no multiplexer call).
