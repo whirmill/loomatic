@@ -138,7 +138,8 @@ effort = "high"
 - **Vendor of a route:** `claude` is anthropic and `codex` openai whatever the model; `agy` by its model ID or
   display name (`gemini-*` or `Gemini ...` google, `claude-*` or `Claude ...` anthropic; no model: unknown, as
   agy hosts both); `pi` by the provider of `<provider>/<model>` (`google-ai-ultra`
-  google, `openai-codex` and `openai` openai, `anthropic` anthropic). A candidate or a candidate's fallback of
+  google, `openai-codex` and `openai` openai, `anthropic` anthropic;
+  `openrouter/<vendor>/<model>` or `openrouter-alt/<vendor>/<model>` by `<vendor>`: `anthropic`, `google` or `openai`, any other unknown). A candidate or a candidate's fallback of
   no known vendor refuses the table (`routing.vendor()` in `mux/lib/mux_lane/routing.py`).
 - **The implementer's vendor:** test first, before the implementer lane exists, `--implementer-role <role>`
   (usually `writer`) takes the vendor of that role's route in this table (its primary); a missing role, a
