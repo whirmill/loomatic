@@ -1,7 +1,7 @@
 # The hermetic gate (scripts/check_all.py around the pytest suite) and the lint on GitHub-hosted runners, in three
 # tiers. It installs only what the suite needs (the locked dev group of pyproject.toml) and runs no secret, no login
 # and no model call.
-# - pr-gate (a ready pull request, Ubuntu): ruff and `check_all.py --impacted origin/<base>`, the tests the changed
+# - pr-gate (a ready pull request into main, Ubuntu): ruff and `check_all.py --impacted origin/<base>`, the tests the changed
 #   paths select (scripts/impacted_tests.toml; the full suite when a path is not covered or is infrastructure). The
 #   check the main ruleset and .agents/forge.toml require. A pull request also needs `check_all.py --changed
 #   --runtime-only` on a workstation (the installed-runtime checks).
@@ -13,13 +13,15 @@ name: CI
 
 on:
   # Draft pull requests run no CI (pr-gate is skipped below); marking a PR ready for review starts it, and later
-  # pushes to a ready PR run it again. Only pull requests into main run pr-gate: feature PRs into the `integration`
-  # branch run none, and the integration -> main PR runs it once (docs/orchestration.md, integration branch).
+  # pushes to a ready PR run it again. Only pull requests into main: filtered on the trigger, so a pull request into
+  # the `integration` branch starts no run and leaves no skipped `pr-gate` check that the main ruleset would count as
+  # passing (docs/orchestration.md, integration branch; that branch is checked by integration-gate.yml). Retargeting
+  # a pull request to main does not start a run: push a commit or close and reopen it.
   pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    # integration: every merge into it runs main-gate (the full suite) asynchronously; feature PRs keep merging.
-    branches: [main, integration]
+    branches: [main]
   schedule:
     - cron: "23 4 * * *" # nightly 04:23 UTC: catches drift in runner images and upstream tools
   workflow_dispatch:
@@ -34,7 +36,7 @@ concurrency:
 jobs:
   pr-gate:
     name: pr-gate
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false && github.event.pull_request.base.ref == 'main' }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
