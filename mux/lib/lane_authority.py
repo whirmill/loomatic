@@ -185,7 +185,8 @@ answers anything but its framed decision (a deny parsed and printed again by the
 exactly {block, reason} (scripts/harness_config.py lane_guard_command, lane-authority.ts);
 each answers neutrally in a coordinator. Hooks and extensions never exit 69. They run the guard isolated (python -I:
 no inherited PYTHONPATH, PYTHONPYCACHEPREFIX or user site), and the guard reads its package's sources and pyc files
-only when they are regular files (_RegularFileLoader: a planted FIFO is refused, never waited on).
+only when they are regular files (_RegularFileLoader: a planted FIFO is refused, never waited on), never through a
+symbolic link or from a cache directory elsewhere: an entry point run without -I clears sys.pycache_prefix first.
 
 Layout: this file is the guard's entry point (the hooks, the shims and the lane's pre-push hook run it) and its
 Python API: it loads the lane_auth package beside it by path (an isolated python -I puts no script directory on
@@ -208,10 +209,40 @@ class _RegularFileLoader(importlib.machinery.SourceFileLoader):
     directory planted at either (lane_auth/x.py, lane_auth/__pycache__/x.<tag>.pyc) would block open() or fail later;
     it is opened without blocking and refused (OSError) before any read: a refused pyc is skipped for its source, as
     the import system skips an unreadable one, and a refused source fails the load, which the hooks refuse (issue
-    #118). Read through the descriptor it checked, so the file cannot be swapped in between."""
+    #118). Read through the descriptor it checked, so the file cannot be swapped in between. Only the source itself
+    and a pyc of it in __pycache__ beside it are read, none of them through a symbolic link
+    (O_NOFOLLOW, path_stats by lstat): a pyc elsewhere (a cache prefix) is refused for the source, a linked source
+    fails the load (issue #130)."""
+
+    def path_stats(self, path: str) -> dict[str, float]:
+        # The source's own entry, never a link's target: a linked source fails its stat, so no pyc is checked
+        # against it and its read below fails the load.
+        status = os.lstat(path)
+        if not stat.S_ISREG(status.st_mode):
+            raise OSError(f"the lane authority guard reads regular files only, not {path}")
+        return {"mtime": status.st_mtime, "size": status.st_size}
 
     def get_data(self, path: str) -> bytes:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        folder, name = os.path.split(self.path)
+        parent, cached = os.path.split(path)
+        if path == self.path:
+            steps = [name]
+        elif (os.path.split(parent) == (folder, "__pycache__") and cached.startswith(name.rpartition(".")[0] + ".")
+              and cached.endswith(".pyc")):
+            steps = ["__pycache__", cached]
+        else:  # a pyc elsewhere (a cache prefix) or any other file: never read
+            raise OSError(f"the lane authority guard reads its own tree only, not {path}")
+        cloexec = getattr(os, "O_CLOEXEC", 0)
+        directory = os.open(folder, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | cloexec)
+        try:
+            for step in steps[:-1]:
+                inner = os.open(step, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | cloexec,
+                                dir_fd=directory)
+                os.close(directory)
+                directory = inner
+            descriptor = os.open(steps[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | cloexec, dir_fd=directory)
+        finally:
+            os.close(directory)
         try:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise OSError(f"the lane authority guard reads regular files only, not {path}")
@@ -231,6 +262,15 @@ def _load_package(name: str = "lane_auth") -> dict[str, object]:
     already loaded keeps the modules it holds. Returns any evicted sys.modules entries so the caller can restore
     them if loading fails."""
     root = Path(__file__).resolve().parent / name
+    # The package directory's own entry, never a link's target: a linked lane_auth (out of the installed tree or
+    # not) fails the load before anything is read from it (issue #130).
+    try:
+        linked = not stat.S_ISDIR(os.lstat(root).st_mode)
+    except FileNotFoundError:
+        linked = False  # missing: refused below
+    if linked:
+        raise OSError(f"the lane authority guard's package is not a directory of its own tree ({root}): "
+                      "sync the mux component")
     loaded = sys.modules.get(name)
     if loaded is not None and list(getattr(loaded, "__path__", ())) == [str(root)]:
         return {}
@@ -265,7 +305,9 @@ def _load_package(name: str = "lane_auth") -> dict[str, object]:
 # compiles (scripts/bootstrap_app/bytecode.py), else compiles its package in memory, as the exec-time entry points
 # (python -B) run it anyway.
 _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-_pycache_prefix = sys.pycache_prefix
+# No caller's cache directory (PYTHONPYCACHEPREFIX, -X pycache_prefix) for an entry point run without -I (lane-env,
+# mux_shared, the Rex runner): only the pyc beside each source counts (issue #130).
+_pycache_prefix, sys.pycache_prefix = sys.pycache_prefix, None
 _previous_lane_auth: dict[str, object] = {}
 try:
     try:

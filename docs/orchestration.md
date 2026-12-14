@@ -473,11 +473,17 @@ nests at most one coordinator level and never broadens authority
 - **Start.** Only from a root: `lane start <sub> --role coordinator --cwd ...
   [--allow CAPS] [--machine M]`, routed by `[roles.coordinator]` in the
   routing table like any role. Without that route (or without a table) it
-  starts on explicit `--kind`, `--model` and `--effort`, all three, with no
+  starts on explicit `--kind`, `--model` and `--effort`, all three (an empty or
+  blank one counts as missing, refused naming the flag), with no
   fallback: the role is the grant, the harness your choice; with the route an
-  explicit `--kind` must still be the route's. Its start record (and its mirror on `--machine`)
+  explicit `--kind` must still be the route's. A quota failure of such a lane
+  never suggests `--fallback`: its recovery says to close it and start the work
+  on another route, or wait for the reset. Its start record (and its mirror on `--machine`)
   holds `role = "coordinator"`, `orchestrate = true` and `depth = 1`; every
-  other lane a root starts holds `depth = 1` and no `orchestrate`. Brief it like
+  other lane a root starts holds `depth = 1` and no `orchestrate`. When this
+  machine (or the peer, for a mirror) cannot find its multiplexer, the record
+  holds a null route, its grant fails closed and the start warns that it cannot
+  orchestrate, `--allow` or not. Brief it like
   any lane: its project, the authority it holds (its `--allow` and what it may
   answer for you) and how it reports (checkpoints, its result file).
 - **What it may do.** From its own pane it runs `start`, `brief`, `put`,
@@ -491,14 +497,15 @@ nests at most one coordinator level and never broadens authority
   drives a lane it did not start, whatever the `lane_ownership` mode, and never
   passes `--take-over` (refused, its own lanes included). `suspend`, `resume`, a
   real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
-  write records or lane files stay a root's.
+  write records or lane files (`watch` and `lanes` included: they record a result file and marker in a mirror and a
+  `.remote-pid`), create a worktree or fast-forward a checkout (`worktree`, `fresh`) stay a root's.
 - **What grants it.** Its own record and the caller's process tree, never the environment: `refuse_in_lane()` lets it
   through only when `LOOMATIC_LANE` is a valid lane name, the record found by that name names the caller's own pane,
   its generation is the caller's `LOOMATIC_LANE_GENERATION`, it holds exactly `role = "coordinator"`,
   `orchestrate = true` and `depth = 1`, and the multiplexer the record names (its `multiplexer` route: absolute
   program and server, never the caller's `PATH`, `LANE_REX`, `REX_*`/`HERDR_*` or `MUX_BACKEND`) reports the pane's
-  root process as an ancestor of the caller, probed in a fixed environment (no caller `HOME`, `XDG_*`, `DYLD_*`,
-  `LD_*`, `PYTHON*`, `BASH_ENV`, `ENV` or `IFS`). A null route grants nothing. Anything missing, unreadable,
+  root process as an ancestor of the caller, probed in `/` and in a fixed environment (never the caller's cwd or environment: no caller `HOME`, `XDG_*`, `DYLD_*`,
+  `LD_*`, `PYTHON*`, `BASH_ENV`, `ENV` or `IFS`). Lane start records the Rex CLI itself, resolved past Loomatic's `~/.local/bin/rex` shim (`rex/bin/rex`, which picks its CLI from variables); none found records a null route, which grants nothing. Anything missing, unreadable,
   unanswered or different refuses, in one line naming the way through (a root): another lane copying a sub's pane ID,
   name and generation into its environment is refused. A lane started by a sub carries only its own `LOOMATIC_LANE*` values.
 - **Questions and results.** Its lanes' questions go to it; it answers within

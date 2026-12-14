@@ -133,9 +133,9 @@ class RemoteLaneRexTest(LaneRexTestCase):
         new = next(call for call in self.peer_calls() if call[:1] == ["new"])
         self.assertEqual(new[1:4], ["test", "--window", "lane-r"])  # the coordinator's session name, created there
         runner = new[new.index("--") + 1:]
-        self.assertEqual(runner[:3], [sys.executable, "-B", str(RUNNER)])  # the host's Python and runner
-        self.assertEqual(runner[3:8], ["lane-r", "--generation", record["generation"], "--cwd", str(self.cwd.resolve())])
-        self.assertEqual(runner[9], str(self.bin / "claude"))  # the harness the host's preflight found
+        self.assertEqual(runner[:4], [sys.executable, "-I", "-B", str(RUNNER)])  # the host's Python and runner
+        self.assertEqual(runner[4:9], ["lane-r", "--generation", record["generation"], "--cwd", str(self.cwd.resolve())])
+        self.assertEqual(runner[10], str(self.bin / "claude"))  # the harness the host's preflight found
         # The host's state directory (where its lane wrote the mirror), never this machine's.
         self.assertEqual([word for word in new if word.startswith("XDG_STATE_HOME=")],
                          [f"XDG_STATE_HOME={self.peer_home}"])
@@ -247,7 +247,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
                          ("agy", "box2", "pi"))
         new = next(call for call in self.peer_calls() if call[:1] == ["new"])
         runner = new[new.index("--") + 1:]
-        self.assertEqual(runner[9], str(self.bin / "agy"))  # the harness the fallback's preflight found there
+        self.assertEqual(runner[10], str(self.bin / "agy"))  # the harness the fallback's preflight found there
 
     def test_a_codex_lane_on_the_host_is_trusted_by_the_rule_and_its_saved_trust_forgotten_there(self) -> None:
         # Codex's trust on a peer, as for agy: the session override from the origin read there, the mirror notes

@@ -412,6 +412,15 @@ def lane_depth(role: str | None) -> dict:
     return {"depth": ORCHESTRATING_DEPTH, **({"orchestrate": True} if role == "coordinator" else {})}
 
 
+def unrouted_grants(allow: list[str], orchestrates: bool) -> str | None:
+    """What a lane's record without a route to its multiplexer loses at exec time (the start's warning), or None:
+    its capabilities hold in the text guard only, and a coordinator lane's grant fails closed."""
+    lost = [f"its capabilities ({','.join(allow)}) hold in the text guard only, not at exec time"] if allow else []
+    if orchestrates:
+        lost.append("its coordinator grant fails closed, so it cannot orchestrate")
+    return "; ".join(lost) or None
+
+
 def start(args: argparse.Namespace) -> int:
     record = state_path(args.name, ".lane")
     record.parent.mkdir(parents=True, exist_ok=True)
@@ -618,9 +627,11 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
         # The exec-time guard asks only this multiplexer about the lane's pane: a local lane's route as this
         # coordinator reaches it; a lane elsewhere gets the one its machine resolves when it records the mirror.
         route = None if ctx.MACHINE else guard_route(mux.name)
-        if not ctx.MACHINE and route is None and args.allow:
-            print(f"warning: cannot find this machine's {mux.name} for {args.name}'s record: its capabilities "
-                  f"({','.join(args.allow)}) hold in the text guard only, not at exec time", flush=True)
+        # A coordinator lane's grant to orchestrate is process-bound like a capability: without the route it fails
+        # closed, so the start warns about it too, --allow or not (issue #130).
+        orchestrates = bool(lane_depth(getattr(args, "role", None)).get("orchestrate"))
+        if not ctx.MACHINE and route is None and (lost := unrouted_grants(args.allow, orchestrates)):
+            print(f"warning: cannot find this machine's {mux.name} for {args.name}'s record: {lost}", flush=True)
         data = {"pane_id": pane, "tab_id": tab, "workspace_id": workspace, "kind": args.kind, "cwd": cwd,
                 "coordinator": coordinator, "coordinator_workspace": coordinator_workspace,
                 "allow": args.allow, "started": time.time(), "generation": generation,
@@ -658,10 +669,10 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                     raise LaneError(answer.get("error") or "record not confirmed")
                 mirrored = True
                 verified_mirror = answer.get("generation") == generation
-                if answer.get("guard_route") is False and args.allow:  # an older peer sends no such field
-                    print(f"warning: {ctx.MACHINE['label']} cannot find its multiplexer for {args.name}'s mirror: its "
-                          f"capabilities ({','.join(args.allow)}) hold in the text guard only, not at exec time",
-                          flush=True)
+                # an older peer sends no such field
+                if answer.get("guard_route") is False and (lost := unrouted_grants(args.allow, orchestrates)):
+                    print(f"warning: {ctx.MACHINE['label']} cannot find its multiplexer for {args.name}'s mirror: "
+                          f"{lost}", flush=True)
             except LaneError as error:
                 # A guarded close may hold the name on the peer. Never launch without its publication.
                 raise LaneError(f"{args.name}: cannot record its mirror on {ctx.MACHINE['label']}: {error}") from None
