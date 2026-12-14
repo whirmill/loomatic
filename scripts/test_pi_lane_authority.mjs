@@ -359,10 +359,11 @@ for (const cmd of [
 
 const base = mkdtempSync(path.join(tmpdir(), "pi-lane-authority-"));
 const prevHome = process.env.HOME;
-// The lane names, absent from every fixture (a lane on this machine's own code may set them).
-const prevLoomatic = { LOOMATIC_LANE: process.env.LOOMATIC_LANE, LOOMATIC_LANE_ALLOW: process.env.LOOMATIC_LANE_ALLOW };
-delete process.env.LOOMATIC_LANE;
-delete process.env.LOOMATIC_LANE_ALLOW;
+// Every lane marker (what lane-authority.ts counts as a lane, the shims and the pre-rename names too), absent from
+// every fixture: a delegated lane's pane exports LOOMATIC_LANE_SHIMS as well, which alone marks a lane.
+const LANE_MARKERS = ["LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "LOOMATIC_LANE_SHIMS", "DOTFILES_LANE", "DOTFILES_LANE_SHIMS"];
+const prevLoomatic = Object.fromEntries(LANE_MARKERS.map((key) => [key, process.env[key]]));
+for (const key of LANE_MARKERS) delete process.env[key];
 const prevGitGlobal = process.env.GIT_CONFIG_GLOBAL;
 
 try {
@@ -421,8 +422,7 @@ try {
 
   const laneEnv = { ...gitEnv, LOOMATIC_LANE: "lane-pi", LOOMATIC_LANE_ALLOW: "" };
   const outsideEnv = { ...gitEnv };
-  delete outsideEnv.LOOMATIC_LANE;
-  delete outsideEnv.LOOMATIC_LANE_ALLOW;
+  for (const key of LANE_MARKERS) delete outsideEnv[key];
 
   // ---- LOOMATIC_LANE is a lane ------------------------------------------------------------------------------
   assert.equal(inLane({ LOOMATIC_LANE: "lane-pi" }), true);
@@ -592,7 +592,7 @@ try {
   }
   process.env.LOOMATIC_LANE_ALLOW = "";
   // Outside a lane (a coordinator): no capability and no unreadable-text refusal, only the backgrounding `&` rule.
-  delete process.env.LOOMATIC_LANE;
+  for (const key of LANE_MARKERS) delete process.env[key];
   for (const cmd of [...piMergeSample, ...piUnreadableSample, ...piAllowedSample]) {
     assert.equal(await callTool("bash", { command: cmd }), undefined, `outside a lane, allowed: ${cmd}`);
   }

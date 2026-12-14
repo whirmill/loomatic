@@ -332,7 +332,9 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.config_home.mkdir()
         self.env["PATH"] = system_path(self.bin_dir)
         self.env["XDG_CONFIG_HOME"] = str(self.config_home)
-        for key in (GUARD_ENV, "LANE_REX", "MUX_SERVICE_REX", "LANE_CALL_S", "MUX_CALL_S", "REX_BLOCK"):
+        # The caller's lane markers (a delegated lane's pane exports them) are not this test's.
+        for key in (GUARD_ENV, "LANE_REX", "MUX_SERVICE_REX", "LANE_CALL_S", "MUX_CALL_S", "REX_BLOCK",
+                    "LOOMATIC_LANE_GENERATION", "LOOMATIC_LANE_SHIMS"):
             self.env.pop(key, None)
         self.env.update(hygiene.env())
         self.lanes = self.base / "xdg/lane"
@@ -698,9 +700,12 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertEqual(missing_start.returncode, 0, missing_start.stdout + missing_start.stderr)
 
     def test_unresponsive_rex_bounds_admission_probes_and_lock_wait(self) -> None:
-        # 6 Rex records (4 lanes + 2 mirrors) with a hanging Rex server and short LANE_CALL_S=0.4:
-        # without short-circuiting, counting holds the admission lock for >= 6 * 0.4 = 2.4 s, exceeding
-        # LOCK_WAIT_S=1.5 and refusing a concurrent Herdr start as "admission is busy".
+        # 6 Rex records (4 lanes + 2 mirrors) with a hanging Rex server and a short LANE_CALL_S:
+        # without short-circuiting, counting holds the admission lock for >= 6 * CALL_S = 12 s, exceeding
+        # LOCK_WAIT_S=6 and refusing a concurrent Herdr start as "admission is busy". LANE_CALL_S bounds every
+        # call of the start, the fake Herdr's too (two Python processes behind a flock, each a start-up on a
+        # loaded machine): 0.4 s made them fail as `herdr_unresponsive`, so the bound is 2 s and the lock wait
+        # 3x it (one hanging probe fits, six do not).
         install_concurrency_wrappers(self.bin_dir, "herdr")
         self.seed_rex_records(lanes=4, mirrors=2)
         hang_rex = self.base / "rex-hang"
@@ -714,17 +719,17 @@ class HerdrAdmissionTests(LifecycleTestCase):
             "LANE_REX": str(hang_rex),
             "FAKE_REX_CALLS": str(calls_log),
             "FAKE_REX_HANG_S": "10.0",
-            "LANE_CALL_S": "0.4",
+            "LANE_CALL_S": "2.0",
             "FAKE_BUDGET": "5",
         }
         # Two concurrent Herdr starts synchronized before admission.locked(): neither is refused as
-        # "admission is busy" under LOCK_WAIT_S=1.5, and at most 1 failing Rex call runs per start.
+        # "admission is busy" under LOCK_WAIT_S=6, and at most 1 failing Rex call runs per start.
         barrier = self.base / "barrier-hang"
         names = ["herdr-hang-1", "herdr-hang-2"]
 
         def launch(name: str) -> subprocess.CompletedProcess[str]:
             env = {**common, "FAKE_BARRIER_DIR": str(barrier), "FAKE_BARRIER_N": str(len(names))}
-            return run_lane_with_lock_wait(env, 1.5, "start", name, "--kind", "claude", "--cwd", str(self.cwd),
+            return run_lane_with_lock_wait(env, 6.0, "start", name, "--kind", "claude", "--cwd", str(self.cwd),
                                            "--share-cwd")
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(names)) as pool:
