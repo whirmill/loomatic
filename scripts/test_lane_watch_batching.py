@@ -889,7 +889,10 @@ class RexWatchBatchingTests(LaneRexTestCase):
         block_b = self.start("lane-b")["pane_id"]
         res_a, res_b = self.tmp / "lane-a.md", self.tmp / "lane-b.md"
         for name, path in (("lane-a", res_a), ("lane-b", res_b)):
-            sent = self.lane("send", name, f"work:60:{path}:RESULT: done", "--until-file", str(path), "--no-wait")
+            # Held on a gate the test never opens: a timed `work:60` result landed mid-test on a loaded machine
+            # and was told by an earlier watch, so the next watch was refused as "not acknowledged".
+            held = f"hold:{self.tmp / f'{name}.working'}:{self.tmp / f'{name}.gate'}:{path}:RESULT: done"
+            sent = self.lane("send", name, held, "--until-file", str(path), "--no-wait")
             self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
 
         # 1) question checkpoint interrupts a held summary checkpoint on the other lane.
