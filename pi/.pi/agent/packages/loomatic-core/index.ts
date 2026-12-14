@@ -28,12 +28,16 @@ const JOB_NAME = /^[a-z][a-z0-9-]{0,27}$/;
 const LOCAL_LANE = join(homedir(), ".local/bin/lane");
 const laneCommand = () => (existsSync(LOCAL_LANE) ? LOCAL_LANE : "lane");
 const LOCAL_JOB = join(homedir(), ".local/bin/mux-job");
-const waits = new Map<string, ChildProcess>();
-const jobWaits = new Map<string, ChildProcess>();
+
+// The running waits of one session: every live lane_wait child per lane, each until its own close, and one
+// job_wait child per job. Session shutdown starts a new generation, so a late close of an older one stays silent.
+interface Session { waits: Map<string, Set<ChildProcess>>; jobWaits: Map<string, ChildProcess> }
+const newSession = (): Session => ({ waits: new Map(), jobWaits: new Map() });
 
 export default function (pi: ExtensionAPI) {
 	const waker = createWaker(pi);
 	const deliver = waker.deliver;
+	let session = newSession();
 
 	pi.registerTool(defineTool({
 		name: "job_wait",
@@ -52,6 +56,8 @@ export default function (pi: ExtensionAPI) {
 			if (bad.length) throw new Error(`not a mux-job name: ${bad.join(", ")} (lowercase kebab, at most 28 characters)`);
 			const armed: string[] = [];
 			const already: string[] = [];
+			const own = session;
+			const jobWaits = own.jobWaits;
 			for (const name of names) {
 				if (jobWaits.has(name)) {
 					already.push(name);
@@ -66,7 +72,7 @@ export default function (pi: ExtensionAPI) {
 				child.on("error", (error) => (failure = error.message));
 				// A wait stopped at shutdown stays silent; any other end, an error included, is the job's news.
 				child.on("close", (code, signal) => {
-					if (jobWaits.get(name) !== child) return;
+					if (session !== own || jobWaits.get(name) !== child) return;
 					jobWaits.delete(name);
 					pi.events.emit(WAIT_EVENT, { active: false, lane: `job-${name}` });
 					const content = code === 0 && output.trim() ? output.trim()
@@ -86,13 +92,16 @@ export default function (pi: ExtensionAPI) {
 	}));
 
 	pi.on("session_shutdown", async () => {
-		const running = [...waits.entries(), ...[...jobWaits.entries()].map(([name, child]) => [`job-${name}`, child] as const)];
-		waits.clear();
-		jobWaits.clear();
+		const ended = session;
+		session = newSession();
 		waker.clear();
-		for (const [lane, child] of running) {
-			child.kill();
+		for (const [lane, children] of ended.waits) {
+			for (const child of children) child.kill();
 			pi.events.emit(WAIT_EVENT, { active: false, lane });
+		}
+		for (const [name, child] of ended.jobWaits) {
+			child.kill();
+			pi.events.emit(WAIT_EVENT, { active: false, lane: `job-${name}` });
 		}
 	});
 
@@ -116,6 +125,8 @@ export default function (pi: ExtensionAPI) {
 			const minutes = params.timeout_minutes ?? 60;
 			if (!(minutes > 0)) throw new Error("timeout_minutes must be positive");
 			const lane = params.lane;
+			const own = session;
+			const waits = own.waits;
 			// `terminate` ends the turn after this tool batch: the wake arrives as a follow-up
 			// only once the turn is over, and some models keep calling instead of stopping.
 			if (params.prompt === undefined && params.result_file === undefined && params.checkpoint_file === undefined
@@ -126,7 +137,7 @@ export default function (pi: ExtensionAPI) {
 					terminate: true,
 				};
 			}
-			waits.get(lane)?.kill();
+			// A prior wait on the lane is never killed here: the lane engine replaces it (exit 5) or it delivers.
 			const args = [...(params.prompt === undefined ? ["wait", lane] : ["send", lane, params.prompt]),
 				...(params.result_file === undefined ? [] : ["--until-file", params.result_file]),
 				...(params.checkpoint_file === undefined ? [] : ["--checkpoint-file", params.checkpoint_file]),
@@ -139,19 +150,22 @@ export default function (pi: ExtensionAPI) {
 			child.stdout?.on("data", (chunk) => (output += chunk));
 			child.stderr?.on("data", (chunk) => (failure += chunk));
 			child.on("error", (error) => (failure = error.message));
-			// A replaced or shut-down wait is no longer the lane's current one and stays silent, and so
-			// does one a newer send or wait from elsewhere replaced (exit 5, the lane engine's REPLACED_EXIT);
-			// any other end, a signal, a checkpoint (exit 4, its outcome on stdout) or a wait not armed over an
-			// unacknowledged result (exit 2, on stdout) included, wakes the coordinator.
+			// A wait of a shut-down session stays silent, and so does one a newer send or wait replaced (exit 5, the
+			// lane engine's REPLACED_EXIT); any other end of any live wait, an older one's included, a signal, a
+			// checkpoint (exit 4, its outcome on stdout) or a wait not armed over an unacknowledged result (exit 2,
+			// on stdout) too, wakes the coordinator. The lane stays armed until its last live wait closes.
 			child.on("close", (code, signal) => {
-				if (waits.get(lane) !== child) return;
-				waits.delete(lane);
-				pi.events.emit(WAIT_EVENT, { active: false, lane });
+				const children = waits.get(lane);
+				if (session !== own || !children?.delete(child)) return;
+				if (!children.size) {
+					waits.delete(lane);
+					pi.events.emit(WAIT_EVENT, { active: false, lane });
+				}
 				if (code === 5) return;
 				const content = output.trim() || `Lane ${lane}: ${basename(command)} failed (${signal ? `signal ${signal}` : `exit ${code}`}${failure.trim() ? `: ${failure.trim()}` : ""}). Inspect the lane and its pane.`;
 				deliver({ customType: "lane", content, deliverAs: "followUp" });
 			});
-			waits.set(lane, child);
+			waits.set(lane, (waits.get(lane) ?? new Set()).add(child));
 			pi.events.emit(WAIT_EVENT, {
 				active: true,
 				lane,
