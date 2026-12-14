@@ -886,8 +886,8 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("lane remote heavy", calls[1])
         self.assertTrue(any("lane remote result" in line for line in calls))
         self.assertGreater(len(calls), 2)
-        def steady(text: str) -> str:  # the ages move between the two calls
-            return re.sub(r"\d+ s ago", "N s ago", text)
+        def steady(text: str) -> str:  # the ages move between the two calls, across units on a loaded machine
+            return re.sub(r"\d+(?:\.\d+)? (?:s|min|h) ago", "N ago", text)
         self.assertEqual(steady(fallback.stdout), steady(batched.stdout))
         # Unreachable: one failed call, each lane unknown.
         before = len(self.lines())

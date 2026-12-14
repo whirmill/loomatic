@@ -100,8 +100,10 @@ class SubmissionResumeRexTest(LaneRexTestCase):
         self.assertIn("timed out", waited.stdout, waited.stdout + waited.stderr)
         rows = self.spied(spy)
         self.assertNotIn(["working"], [row.get("until") for row in rows], rows)
-        entered = next(row["t"] for row in rows if row["call"] == "file_wait")
-        self.assertLess(entered, 1.0, rows)  # the idle lane is watched at once, not after 20 s
+        # The idle lane is watched at once, not after the 20 s pre-wait: the file wait is the wait's first call, with
+        # no wait_state before it (a load-proof order, not a wall-clock bound on the process's start-up).
+        self.assertEqual(rows[0]["call"], "file_wait", rows)
+        self.assertNotIn("wait_state", [row["call"] for row in rows], rows)
 
     def test_an_unconfirmed_or_legacy_submission_keeps_the_pre_wait(self) -> None:
         self.start("lane-d", mode="deaf")
