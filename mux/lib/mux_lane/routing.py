@@ -40,6 +40,9 @@ PI_SUBSCRIPTIONS = ("google-ai-ultra", "openai-codex")
 EXAMPLE = "config/routing.example.toml"
 # A Pi route's vendor by its provider (the part before the first /); any other provider has no known vendor.
 PI_VENDORS = {"google-ai-ultra": "google", "openai-codex": "openai", "openai": "openai", "anthropic": "anthropic"}
+# An aggregator provider routes <aggregator>/<vendor>/<model>: the vendor is that middle segment, only when listed.
+PI_AGGREGATORS = ("openrouter", "openrouter-alt")
+AGGREGATED_VENDORS = {"anthropic": "anthropic", "google": "google", "openai": "openai"}
 # An agy route's vendor by its model's prefix: the model ID (gemini-3-pro) or agy's display name (Gemini 4 Neon
 # (High), Claude Opus 5.5), compared in lowercase; a bare prefix names no model.
 AGY_VENDORS = (("gemini-", "google"), ("gemini ", "google"), ("claude-", "anthropic"), ("claude ", "anthropic"))
@@ -63,6 +66,9 @@ def vendor(kind: str | None, model: str | None) -> str | None:
                     None)
     if kind == "pi":
         provider, slash, rest = name.partition("/")
+        if provider in PI_AGGREGATORS:
+            owner, slash, rest = rest.partition("/")
+            return AGGREGATED_VENDORS.get(owner) if slash and rest else None
         return PI_VENDORS.get(provider) if slash and rest else None
     return None
 
