@@ -1403,6 +1403,92 @@ class ModuleImportPycFallbackTest(unittest.TestCase):
         self.assertEqual(recorded["shims"], str(lib / "mux_lane/shims"), recorded)
         self.assertTrue(recorded["count"] and int(recorded["count"]) >= 3, recorded)
 
+    def test_remote_rex_open_lane_isolates_runner_from_python_environment(self) -> None:
+        """Issue #130 review F1: a remote Rex host must launch its runner with -I before caller Python settings."""
+        lib, _pyc, _tag = self._install_mux_lib("remote-rex-open-iso")
+        runner = lib / "mux_rex/lane_runner.py"
+        lane_cwd = self.base / "remote-rex-cwd"
+        lane_cwd.mkdir()
+        fake_bin = self.base / "remote-rex-bin"
+        fake_bin.mkdir()
+        recorded = self.base / "remote-rex-argv.json"
+        fake_py = fake_bin / "fake_rex.py"
+        fake_py.write_text(
+            "import json, pathlib, sys\n"
+            "args = sys.argv[1:]\n"
+            "i = 0\n"
+            "if 'window' in args and 'new' in args:\n"
+            "    i = args.index('--')\n"
+            f"    pathlib.Path({str(recorded)!r}).write_text(json.dumps(args[i + 1:]))\n"
+            "    print(json.dumps({'window_id': 'window:1', 'block_ids': ['block:1']}))\n"
+            "else:\n"
+            "    print('{}')\n"
+        )
+        fake_rex = fake_bin / "rex"
+        fake_rex.write_text(
+            "#!/bin/sh\n"
+            + f"exec {shlex.quote(sys.executable)} -I -B {shlex.quote(str(fake_py))} \"$@\"\n"
+        )
+        fake_rex.chmod(0o755)
+        remote_open = (
+            "import sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'mux/lib')!r})\n"
+            "from mux_lane import backend_rex\n"
+            f"backend_rex.ctx.MACHINE = {{'label': 'box2', 'peer': {{'python': {sys.executable!r}, "
+            f"'runner': {str(runner)!r}, 'harness': '/bin/true', 'guard_checked': True}}}}\n"
+            "backend_rex.RexBackend().open_lane('lane-x', 'session:1', "
+            f"{str(lane_cwd)!r}, None, moved_cwd=False, env={{'LOOMATIC_LANE': 'lane-x'}}, "
+            f"argv=['/bin/true'], generation='g1')\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-B", "-c", remote_open],
+            env=clean_env(HOME=str(self.home), PATH=system_path(fake_bin), LANE_REX=str(fake_rex)),
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(done.returncode, 0, (done.stdout, done.stderr))
+        command = json.loads(recorded.read_text())
+        self.assertEqual(command[:3], [sys.executable, "-I", "-B"], command)
+
+    def test_lane_auth_package_symlink_is_rejected_by_all_guard_callers(self) -> None:
+        """Issue #130 review F2: no caller may execute lane_auth code through a symlinked package directory."""
+        cases = ("direct", "shared", "runner")
+        for caller in cases:
+            with self.subTest(caller=caller):
+                lib, _pyc, _tag = self._install_mux_lib(f"auth-dir-symlink-{caller}")
+                outside = self.base / f"outside-auth-{caller}"
+                outside.mkdir()
+                sentinel = self.base / f"auth-dir-escaped-{caller}"
+                (outside / "__init__.py").write_text(
+                    "from pathlib import Path\n"
+                    f"Path({str(sentinel)!r}).write_text('executed')\n"
+                    "raise RuntimeError('outside package executed')\n"
+                )
+                shutil.rmtree(lib / "lane_auth")
+                (lib / "lane_auth").symlink_to(outside, target_is_directory=True)
+                if caller == "direct":
+                    argv = [sys.executable, "-I", "-B", str(lib / "lane_authority.py"), "check", "gh pr merge 1"]
+                    env = clean_env(HOME=str(self.home))
+                elif caller == "shared":
+                    probe = (
+                        "import sys; "
+                        f"sys.path.insert(0, {str(lib)!r}); "
+                        "import mux_shared; "
+                        "mux_shared.service_guard_env({'name': 'lane-x'}, {'PATH': '/usr/bin', 'HOME': '/tmp'})"
+                    )
+                    argv = [sys.executable, "-I", "-B", "-c", probe]
+                    env = clean_env(HOME=str(self.home))
+                else:
+                    state = self.base / f"auth-dir-state-{caller}"
+                    (state / "lane").mkdir(parents=True)
+                    (state / "lane/lane-x.lane").write_text(json.dumps({'generation': 'g1'}))
+                    argv = [sys.executable, "-I", "-B", str(lib / "mux_rex/lane_runner.py"), "lane-x",
+                            "--generation", "g1", "--", "/bin/true"]
+                    env = clean_env(HOME=str(self.home), XDG_STATE_HOME=str(state),
+                                    LOOMATIC_LANE="lane-x", LANE_START_READY_S="0.1")
+                result = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30, check=False)
+                self.assertNotEqual(result.returncode, 0, (caller, result.stdout, result.stderr))
+                self.assertFalse(sentinel.exists(), f"{caller} executed lane_auth outside the installed tree")
+
     def test_mux_shared_lane_authority_refuses_symlinks_and_outside_tree_paths(self) -> None:
         """Issue #130 review F2 (mux_shared): RegularFileLoader refuses symlinks (both outside and inside the
         installed tree) at `lane_authority.py`, at its `.pyc`, and at `__pycache__`; no following of links."""
