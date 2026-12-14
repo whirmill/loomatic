@@ -141,7 +141,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         told = self.run_tool("wait", "lane-t", "--until-file", str(result))
         self.assertIn("ends with 'RESULT: done'", told.stdout)
         [row] = json.loads(self.run_tool("status", "--json").stdout)
-        # Told, not yet acknowledged: flagged until `result` (or `ack`) acknowledges it.
+        # Told, not yet acknowledged: flagged until `result` acknowledges it.
         self.assertEqual((row["marks"], row["owed"], row["told"]["kind"], row["told"]["via"]),
                          (["RESULT UNACKED"], [], "result", "wait"))
         self.assertIsInstance(row["told"]["pid"], int)

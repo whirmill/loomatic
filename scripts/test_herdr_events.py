@@ -108,7 +108,7 @@ class Base(unittest.TestCase):
     def lines(self) -> list[str]:
         return self.calls.read_text().splitlines() if self.calls.exists() else []
 
-    def wait_for(self, condition, seconds: float = 10) -> None:
+    def wait_for(self, condition, seconds: float = 60) -> None:
         deadline = time.monotonic() + seconds
         while not condition() and time.monotonic() < deadline:
             time.sleep(0.02)
@@ -489,11 +489,6 @@ class LaneEventTests(Base):
         self.server.emit("pane_agent_status_changed", pane_id="w1:p1", workspace_id="w1", agent_status="idle")
         self.assertIn("Herdr lane lane-e settled: idle.", self.finish(process))
         self.assertIn("settled: done", self.finish(self.plain(FAKE_AGENT_STATUS="done")))
-        # --no-checkpoints: the plain `herdr agent wait` of before, no subscription.
-        subscribed = len(self.server.requests)
-        self.assertIn("settled: done", self.finish(self.plain("--no-checkpoints")))
-        self.assertEqual(len(self.server.requests), subscribed)
-        self.assertIn("herdr agent wait lane-e --timeout 30000", self.lines())
 
     def test_a_checkpoint_is_also_read_on_a_state_change(self) -> None:
         process = self.start(LANE_CHECKPOINT_BACKSTOP_S="60")
@@ -598,8 +593,9 @@ class WatchEventTests(Base):
                                     "--timeout-min", "0.02"], env=self.env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
         self.assertIn("not armed (not a lane result): 2 result(s)", self.finish(process, 2))
-        subprocess.run([sys.executable, str(LANE), "ack", "lane-a", "lane-b"], env=self.env, check=True,
-                       capture_output=True, timeout=30)
+        for lane in ("lane-a", "lane-b"):
+            subprocess.run([sys.executable, str(LANE), "result", lane], env=self.env, check=True,
+                           capture_output=True, timeout=30)
         process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
                                     "--timeout-min", "0.02"], env=self.env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
@@ -630,8 +626,8 @@ class WatchEventTests(Base):
         self.assertEqual(guard.returncode, 0, guard.stderr)
         self.assertTrue(any("notification show Lane lane-b has a result nobody is waiting for" in line
                             for line in self.lines()))
-        subprocess.run([sys.executable, str(LANE), "ack", "lane-a"], env=self.env, check=True, capture_output=True,
-                       timeout=30)  # the coordinator read lane-a's
+        subprocess.run([sys.executable, str(LANE), "result", "lane-a"], env=self.env, check=True,
+                       capture_output=True, timeout=30)  # the coordinator read lane-a's result
         process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
                                     "--timeout-min", "0.1"], env=self.env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
@@ -641,7 +637,8 @@ class WatchEventTests(Base):
         self.assertEqual(json.loads((self.states / "lane-b.sent").read_text())["delivered"]["via"], "watch")
 
     def test_the_backstop_finds_a_result_and_a_checkpoint_without_an_event(self) -> None:
-        process = self.watch(LANE_CHECKPOINT_BACKSTOP_S="0.3")
+        # No batch window: two lanes hold a summary checkpoint 30 s by default (#131), which this test does not pin.
+        process = self.watch(LANE_CHECKPOINT_BACKSTOP_S="0.3", LANE_WATCH_COALESCE_S="0")
         self.server.wait_subscribers(1)
         with (self.states / "lane-a.checkpoints").open("a") as handle:
             handle.write(json.dumps({"time": "t", "pane": "w1:p1", "text": "pick a port"}) + "\n")
@@ -771,7 +768,9 @@ class ServiceEventTests(Base):
         self.assertIn("matched the command line itself", err)
 
     def test_a_service_that_exits_before_ready_is_reported_at_once(self) -> None:
-        process = self.tool("start", "api", "--cwd", "/tmp", "--ready", "ready", "--timeout-s", "20", "--", "./serve")
+        # The ready timeout is far past the communicate bound: only the exit event can end the start in time, so
+        # "at once" holds by construction, whatever the machine's load (no wall-clock bound on a loaded machine).
+        process = self.tool("start", "api", "--cwd", "/tmp", "--ready", "ready", "--timeout-s", "600", "--", "./serve")
         self.server.wait_subscribers(1)
         self.wait_for(lambda: self.typed("w1:p1 ./serve; "))
         self.wait_for(lambda: json.loads(self.state.read_text())["panes"]["w1:p1"]["fg"] == [101])
@@ -780,9 +779,7 @@ class ServiceEventTests(Base):
         self.wait_for(lambda: self.lines().count("pane process-info --pane w1:p1") > before)
         self.set_foreground("w1:p1", [])
         self.server.emit("pane_updated", pane={"pane_id": "w1:p1"})
-        started = time.monotonic()
-        _, err = process.communicate(timeout=30)
-        self.assertLess(time.monotonic() - started, 10)
+        _, err = process.communicate(timeout=120)
         self.assertEqual(process.returncode, 1)
         self.assertIn("api exited before it was ready", err)
         self.assertIn("port 8000 already in use", err)

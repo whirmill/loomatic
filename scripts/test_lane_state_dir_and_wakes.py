@@ -14,7 +14,6 @@ Covers:
   6. mux_notify caller pane (`mux/lib/mux_notify.py`)
   7. layout presets (`mux/lib/mux_layout_presets.py`)
   8. Rex lane runner (`mux/lib/mux_rex/lane_runner.py`)
-  9. safe-run protected `.suspend` (`pi/bin/safe-run`)
 - Wake paths:
   - Pi `lane_wait` runs `~/.local/bin/lane` (fallback `lane`, never `herdr-lane`) and wakes with
     customType `"lane"`.
@@ -405,20 +404,6 @@ def _check_reader_rex_lane_runner(root: Path, folder: str) -> bool:
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout) is True
 
-
-def _check_reader_safe_run_suspend(root: Path, folder: str) -> bool:
-    home = root / "home"
-    suspend = home / ".local/state" / folder / ".suspend"
-    suspend.mkdir(parents=True)
-    (suspend / "snapshot.json").write_text("{}\n")
-    env = clean_env(home)
-    proc = subprocess.run([str(SAFE_RUN), "--dry-run", "--", "true"], cwd=root, env=env,
-                          capture_output=True, text=True, timeout=30)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    expected = str(suspend.resolve())
-    return expected in proc.stdout
-
-
 STATE_DIR_READERS = (
     ("lane_authority_guard", _check_reader_lane_authority),
     ("git_ff_default", _check_reader_git_ff_default),
@@ -428,7 +413,6 @@ STATE_DIR_READERS = (
     ("mux_notify", _check_reader_mux_notify),
     ("layout_presets", _check_reader_layout_presets),
     ("rex_lane_runner", _check_reader_rex_lane_runner),
-    ("safe_run_suspend", _check_reader_safe_run_suspend),
 )
 
 

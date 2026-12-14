@@ -40,6 +40,9 @@ PI_SUBSCRIPTIONS = ("google-ai-ultra", "openai-codex")
 EXAMPLE = "config/routing.example.toml"
 # A Pi route's vendor by its provider (the part before the first /); any other provider has no known vendor.
 PI_VENDORS = {"google-ai-ultra": "google", "openai-codex": "openai", "openai": "openai", "anthropic": "anthropic"}
+# An aggregator provider routes <aggregator>/<vendor>/<model>: the vendor is that middle segment, only when listed.
+PI_AGGREGATORS = ("openrouter", "openrouter-alt")
+AGGREGATED_VENDORS = {"anthropic": "anthropic", "google": "google", "openai": "openai"}
 # An agy route's vendor by its model's prefix: the model ID (gemini-3-pro) or agy's display name (Gemini 4 Neon
 # (High), Claude Opus 5.5), compared in lowercase; a bare prefix names no model.
 AGY_VENDORS = (("gemini-", "google"), ("gemini ", "google"), ("claude-", "anthropic"), ("claude ", "anthropic"))
@@ -52,7 +55,10 @@ EXPLICIT_ROLES = ("coordinator",)
 def vendor(kind: str | None, model: str | None) -> str | None:
     """The model vendor of a route (one of VENDORS), None when it cannot be told: claude is anthropic and codex
     openai whatever the model; agy by its model ID or display name (gemini-*/"Gemini ..." google, claude-*/"Claude
-    ..." anthropic; no model: None, as agy hosts both); pi by the provider of its <provider>/<model> (PI_VENDORS)."""
+    ..." anthropic; no model: None, as agy hosts both); pi by the provider of its <provider>/<model> (PI_VENDORS),
+    or, for an aggregator (PI_AGGREGATORS), only <aggregator>/<vendor>/<model> exactly (vendor anthropic, google or
+    openai; no extra slash, no internal whitespace, no empty ':'-separated part of the model): anything else is
+    None."""
     if kind == "claude":
         return "anthropic"
     if kind == "codex":
@@ -63,6 +69,10 @@ def vendor(kind: str | None, model: str | None) -> str | None:
                     None)
     if kind == "pi":
         provider, slash, rest = name.partition("/")
+        if provider in PI_AGGREGATORS:
+            owner, slash, model_part = rest.partition("/")
+            exact = slash and model_part and "/" not in model_part and not any(c.isspace() for c in name)
+            return AGGREGATED_VENDORS.get(owner) if exact and all(model_part.split(":")) else None
         return PI_VENDORS.get(provider) if slash and rest else None
     return None
 
@@ -211,7 +221,9 @@ def checked_candidates(where: str, role: str, entry: object) -> tuple[Route, ...
             if checked is not None and checked.vendor() is None:
                 raise LaneError(f"{label}: cannot tell the model vendor of {checked.shown()} (known: claude, codex, "
                                 f"agy gemini-*/claude-* or \"Gemini ...\"/\"Claude ...\", pi "
-                                f"{'/'.join(PI_VENDORS)}/<model>); a {role} candidate "
+                                f"{'/'.join(PI_VENDORS)}/<model>, "
+                                f"{' or '.join(f'{a}/<vendor>/<model>' for a in PI_AGGREGATORS)} "
+                                f"(<vendor>: {', '.join(AGGREGATED_VENDORS)})); a {role} candidate "
                                 "needs one, since its pick depends on the implementer's vendor")
         routes.append(route)
     return tuple(routes)

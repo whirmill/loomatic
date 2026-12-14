@@ -1,7 +1,7 @@
 """Results delivered but not acknowledged: what `watch` and `wait` check before arming, and the
 pending list a watch ends with.
 
-A wait or watch that printed a result only delivered it; the coordinator acknowledges it (`result`, `ack`,
+A wait or watch that printed a result only delivered it; the coordinator acknowledges it (`result`,
 `close` or a new `send`, see ledger.acknowledge). Everything here reads the delivery records on this machine
 (<lane>.lane and <lane>.sent): no multiplexer and no SSH call, so the check costs nothing before a re-arm.
 """
@@ -58,7 +58,8 @@ def read_command(lane: str, marker: dict) -> str:
     """The command that reads (and so acknowledges) the lane's delivered result, one that works for it."""
     if known_result_file(lane, marker) or lane_record(lane).get("machine"):
         return f"{ctx.TOOL} result {lane}"
-    return f"{ctx.TOOL} ack {lane} (no result file is recorded here: you have its line above)"
+    return (f"{ctx.TOOL} close {lane} once accepted, or {ctx.TOOL} send {lane} for a new task "
+            "(no result file is recorded here: you have its line above)")
 
 
 def owed_line(lane: str, delivered: dict, marker: dict | None = None) -> str:
@@ -109,8 +110,7 @@ def refusal(lanes: list[str], what: str, rearm: Callable[[list[str]], str], *, s
     name = f"{ctx.TOOL} {what}"
     if owed:
         lines = [f"{name}: not armed (not a lane result): {len(owed)} result(s) printed by an earlier wait or watch "
-                 "and not acknowledged yet. Read each one (that acknowledges it; or "
-                 f"{ctx.TOOL} ack <lane> if you have it already):"]
+                 "and not acknowledged yet. Read each one (that acknowledges it):"]
         lines += [f"  {owed_line(lane, delivered, markers[lane])}" for lane, delivered in owed]
         lines.append(f"Then re-arm: {rearm(active)}" if active else
                      f"Then nothing is left to {what}: every lane named settled with its result. {next_step(present)}")

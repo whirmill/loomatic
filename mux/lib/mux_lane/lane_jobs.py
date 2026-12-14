@@ -2,15 +2,14 @@
 
 mux-job keeps one record per job in ${XDG_STATE_HOME:-~/.local/state}/mux-job/<rex|herdr>/ (<name>.json, .log,
 .log.1, .result; mux_job/core.py), naming the lane that started it (owner_lane, from LOOMATIC_LANE). A lane owns
-its jobs by name, as mux-job judges them (a resumed lane keeps the jobs it started before the suspend), on the
+its jobs by name, as mux-job judges them (a lane restarted under its name keeps the jobs it started before), on the
 machine the lane runs on: a remote lane's jobs are handled there, by the peer's guarded close (close-mirror).
 
 - close: refused while the lane owns a running job, listing each (name, duration, summary), unless --stop-jobs
   (each stopped with mux-job stop first). After the pane closed and before the record or mirror is released,
   the lane's done jobs are deleted and its failed, stopped and gone ones MOVED whole into
   <state dir>/lane/<lane>/jobs/<name>/ (0700), where they follow the lane directory's prune. A finished
-  job whose --keep-open window is still open is left alone (someone's post-mortem shell). `suspend` passes no
-  job mode: its lanes' jobs are left as they are.
+  job whose --keep-open window is still open is left alone (someone's post-mortem shell).
 - status: one line per lane with its jobs; one footer warning for this machine's orphaned jobs (their lane is
   no longer open here) and failure windows left open long.
 - watch: a passive Jobs note in its closing summary, read when the summary is written; job events never wake it.

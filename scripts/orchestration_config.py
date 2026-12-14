@@ -6,7 +6,7 @@ as a PreToolUse hook on Bash in ~/.codex/hooks.json (Claude Code gets it from th
 claude component's settings merge), the warn-only foreground advice as a second
 PreToolUse group on Bash (mux/lib/foreground_advice.py codex, issue #75), and the lane
 session hook as a SessionStart hook (mux/lib/lane_session.py: inside a lane only, it
-records the lane's own Codex session for `lane suspend` on Rex). Codex's other hooks are kept.
+records the lane's own Codex session, for `lane start --resume` by hand). Codex's other hooks are kept.
 """
 from __future__ import annotations
 

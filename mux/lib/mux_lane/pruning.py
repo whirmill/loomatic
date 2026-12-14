@@ -1,4 +1,4 @@
-"""`lane inventory` and `lane prune`: this machine's lane directories and their removal.
+"""`lane prune` (and `prune --dry-run`, the read-only listing): this machine's lane directories and their removal.
 
 A lane directory (<state dir>/<lane>/: put files, briefs, --new-result files) is never removed by `start`
 or `close`. `prune` removes one only with positive release evidence: <lane>.released, written under the
@@ -44,7 +44,7 @@ StatKey = tuple[int, int, int, int]  # (st_dev, st_ino, st_mtime_ns, st_size)
 
 @dataclass
 class Entry:
-    """One top-level directory of the state directory, as inventory and prune judge it."""
+    """One top-level directory of the state directory, as prune judges it."""
     name: str
     path: str
     state: str  # active, released, legacy, symlink, other, quarantine
@@ -95,7 +95,7 @@ def path_strings(value: object) -> Iterator[str]:
 
 
 class PathResolver:
-    """Prefix-memoised realpath and state-directory containment check for one prune/inventory run.
+    """Prefix-memoised realpath and state-directory containment check for one prune run.
 
     Assumption: the prefix memo is reused across survey() and remove_all() within a single run, so
     symlinks created mid-run are not seen. No lane code creates symlinks into the state directory.
@@ -439,9 +439,10 @@ class Scan:
     error: str = ""
 
 
-def scan(root: Path, cutoff: float, released_at: float, *, full: bool) -> Scan:
+def scan(root: Path, cutoff: float, released_at: float, *, full: bool = False) -> Scan:
     """Walk the directory without following symlinks (lstat only: no file is opened or changed).
-    `full`: size the whole tree; else stop at the first file that blocks removal."""
+    `full` (kept for scripts/test_lane_prune.py: no command sizes a whole tree since #138): size the whole
+    tree; else stop at the first file that blocks removal."""
     result = Scan()
     stack = [root]
     while stack:
@@ -484,19 +485,16 @@ def scan(root: Path, cutoff: float, released_at: float, *, full: bool) -> Scan:
     return result
 
 
-def judge_scan(entry: Entry, cutoff: float, *, full: bool, days: float) -> None:
-    """Size the entry and complete a released entry's verdict with its scan, outside the lock.
-    `full` (inventory): every real directory, whole; else (prune) only candidates, up to the first
+def judge_scan(entry: Entry, cutoff: float, *, days: float) -> None:
+    """Size a candidate and complete its verdict with its scan, outside the lock: up to the first
     file that blocks removal."""
     path = Path(entry.path)
     candidate = entry.state == "released" and not entry.reason
-    if entry.state == "symlink" or not (full or candidate) or path.is_symlink() or not path.is_dir():
+    if not candidate or path.is_symlink() or not path.is_dir():
         return
-    found = scan(path, cutoff, entry.released_at if entry.released_at is not None else float("inf"), full=full)
-    complete = full or not (found.fresh or found.error)
+    found = scan(path, cutoff, entry.released_at if entry.released_at is not None else float("inf"))
+    complete = not (found.fresh or found.error)
     entry.size, entry.newest = (found.size, found.newest or None) if complete else (None, None)
-    if not candidate:
-        return
     if found.error:
         entry.reason = found.error
     elif found.fresh:
@@ -588,7 +586,7 @@ def remove_all(
 
     ready_to_delete: list[tuple[Entry, Path]] = []
     for entry, moved in quarantined:
-        found = scan(moved, cutoff, entry.released_at if entry.released_at is not None else float("inf"), full=False)
+        found = scan(moved, cutoff, entry.released_at if entry.released_at is not None else float("inf"))
         if found.fresh or found.error:
             why = (found.fresh or found.error).replace(moved.name, entry.name, 1)
             with records_locked():
@@ -647,13 +645,11 @@ def human(size: int | None) -> str:
     return f"{value:.1f} GB"
 
 
-def report(entries: list[Entry], days: float, as_json: bool, verb: str, *, full: bool) -> None:
-    """`full` (inventory): every real directory was sized, so the total is known; prune sizes only what
-    it removes (or would), so it reports no total (JSON "total": null)."""
+def report(entries: list[Entry], days: float, as_json: bool, verb: str) -> None:
+    """Every directory with its state and verdict; only a candidate is sized."""
     prunable = [entry for entry in entries if entry.prunable]
     if as_json:
         print(json.dumps({"state_dir": str(state_dir()), "days": days, "dirs": [asdict(entry) for entry in entries],
-                          "total": sum(entry.size or 0 for entry in entries) if full else None,
                           "prunable": sum(entry.size or 0 for entry in prunable)}, indent=2))
         return
     if not entries:
@@ -664,19 +660,8 @@ def report(entries: list[Entry], days: float, as_json: bool, verb: str, *, full:
         verdict = f"{verb}: " if entry.prunable else "kept: "
         print(f"{entry.name:<{width}}  {entry.state:<10} {human(entry.size):>9}  {verdict}{entry.reason}")
     print(f"{len(entries)} director{'y' if len(entries) == 1 else 'ies'} in {state_dir()}"
-          + (f", {human(sum(entry.size or 0 for entry in entries))}" if full else "")
           + f"; {verb}: {len(prunable)}, {human(sum(entry.size or 0 for entry in prunable))}"
           + f" (released with evidence, nothing newer than {days:g} days)")
-
-
-def inventory_main(args: argparse.Namespace) -> int:
-    """`lane inventory`: read-only."""
-    cutoff = time.time() - args.days * 86_400
-    entries = survey()
-    for entry in entries:
-        judge_scan(entry, cutoff, full=True, days=args.days)
-    report(entries, args.days, args.json, "prunable", full=True)
-    return 0
 
 
 def prune_main(args: argparse.Namespace) -> int:
@@ -686,9 +671,9 @@ def prune_main(args: argparse.Namespace) -> int:
     resolver = PathResolver(state_dir())
     entries = survey(cache=cache, resolver=resolver)
     for entry in entries:
-        judge_scan(entry, cutoff, full=False, days=args.days)
+        judge_scan(entry, cutoff, days=args.days)
     if args.dry_run:
-        report(entries, args.days, args.json, "would remove", full=False)
+        report(entries, args.days, args.json, "would remove")
         return 0
     stats = remove_all(entries, cutoff, cache=cache, resolver=resolver)
     failed = 0
@@ -700,5 +685,5 @@ def prune_main(args: argparse.Namespace) -> int:
         if not removed:
             entry.reason = message.removeprefix("kept: ")
         failed |= not removed and message.startswith(("partly", "kept in"))
-    report(entries, args.days, args.json, "removed", full=False)
+    report(entries, args.days, args.json, "removed")
     return 1 if failed else 0

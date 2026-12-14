@@ -25,10 +25,10 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
 
 ## Parity between Rex and Herdr
 
-**Rex and Herdr are peers** (owner decision, 2026-12-11). The rule:
+**Rex and Herdr are peers.** The rule:
 
 - **Core orchestration moves in lockstep.** `lane` (start, send, wait, watch, read, result, checkpoints,
-  close, prune, suspend and resume, remote machines), `mux-job`, `mux-service`, `mux-layout`, `lane-heavy`, the
+  close, prune, remote machines), `mux-job`, `mux-service`, `mux-layout`, `lane-heavy`, the
   lane authority guard, notifications and `mux handoff` behave the same on both backends. A change to one of
   them lands on both in the same change, kept honest by a shared core (`mux_lane`, `mux_job.core`,
   `mux_service.core`, `mux_layout_plan`), one typed lane backend interface (`mux_lane/backend.py`'s
@@ -46,8 +46,8 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
   built-in default backend ([#142](https://github.com/whirmill/loomatic/issues/142); see
   [Backend choice](#backend-choice)).
 
-Known gaps against this rule (found by the audit of 2026-12-11, both directions) are tracked in
-[#141](https://github.com/whirmill/loomatic/issues/141); they are bugs to fix, not capabilities.
+Known gaps against this rule are tracked in [#141](https://github.com/whirmill/loomatic/issues/141); they are bugs
+to fix, not capabilities.
 
 ### Capability differences
 
@@ -74,7 +74,7 @@ Not gaps; listed so nobody "fixes" them:
   labels lane windows.
 - **Layout pickers:** Herdr prefix keys and popups; Rex's command palette action (`init.lua`).
 - **`mux-job run --notify`:** a no-op on Herdr, where jobs always notify.
-- **Session ids for `lane suspend`:** Herdr records `agent_session` for all four harnesses; on Rex, Claude and
+- **Session ids for `lane start --resume`:** Herdr records `agent_session` for all four harnesses; on Rex, Claude and
   Pi report a resume record and Codex and agy are captured by `lane_session.py` hooks.
 - **App install:** both apps come from their vendors' Homebrew casks with `--adopt` (an app installed by hand
   is adopted, not reinstalled) and update themselves; the bootstrap never upgrades either. Rex.app
@@ -128,7 +128,7 @@ both backends stay installed. With no choice (outside a session, no `MUX_BACKEND
 
 - `mux backend` prints `none (...)` and exits 0 (`--json`: `"backend": null`).
 - Commands that create something exit 2 with the fix (`mux backend set rex|herdr`, or `MUX_BACKEND`) and run
-  nothing: `lane start`, `whoami`, `suspend` and `resume`, `mux-job run`, `mux-service start`, `mux-layout`, and any
+  nothing: `lane start`, `whoami`, `mux-job run`, `mux-service start`, `mux-layout`, and any
   `--machine` (a Rex host and a Herdr machine are different lists).
 - Commands keyed by existing records run on those records' backend. `lane` runs its engine with no backend of
   its own: a lane's start record names its backend, so `status`, `read`, `result`, `send`, `wait`, `watch` and
@@ -458,7 +458,7 @@ mux-job prune [--dry-run]
 - Each record keeps who started the job, from the environment only: the owner lane (`LOOMATIC_LANE`), its
   generation (`LOOMATIC_LANE_GENERATION`, when set) and the owner pane (`REX_BLOCK`; on Herdr
   `HERDR_PANE_ID`). A lane counts as open while this machine's lane state directory holds its start
-  record (`<lane>.lane`) or its mirror (`<lane>.mirror`), by name: `lane resume` restarts a lane with a
+  record (`<lane>.lane`) or its mirror (`<lane>.mirror`), by name: a lane started again under its name has a
   new generation and its earlier jobs stay its own. A lane re-runs its own names, and the coordinator
   (outside any lane) the names it owns; a record without an owner lane (the coordinator's, or one
   written before owners were recorded) is never guarded.
@@ -478,7 +478,6 @@ mux-job prune [--dry-run]
     left alone and named. A `--machine` lane's jobs are handled there by the peer's guarded close
     (`close-mirror` with `jobs` in its payload, advertised by `remote version` as `lane_jobs`, no protocol
     change); a peer before it closes as before, and the close says its jobs there were left as they are.
-  - `lane suspend` leaves the lanes' jobs as they are (a resumed lane keeps them: owners match by name).
   - `lane status` prints a `jobs:` line under each lane that has any (`--json`: `jobs`), and one footer
     warning per machine only for orphaned jobs (their owner lane is no longer open there) or failure
     windows left open (a failed, stopped or gone `--keep-open` job whose window is still open 4 h after it
@@ -487,7 +486,7 @@ mux-job prune [--dry-run]
     summary is written); job events never wake it.
   - Tests: `LaneJobsTests` and `LaneJobsUnitTests` in `scripts/test_lane_close.py` (close, `--stop-jobs`,
     the archive, status, the watch note, the Herdr generation), the remote close, an older peer and remote
-    status in `scripts/test_lane_machines.py`, and suspend in `scripts/test_lane_suspend.py`.
+    status in `scripts/test_lane_machines.py`.
 - The runner gives the command the terminal in its own process group (a Ctrl-C typed in the window
   reaches it), `/dev/null` as stdin (a job runs unattended: a command that checks for a terminal on stdin,
   such as the bootstrap's sudo deferral or a prompt, gets none and an end of input instead of waiting on a
@@ -645,10 +644,7 @@ lane behaviour are the ones above; its messages and result file say `mux-job` to
   so a Herdr lane's jobs record their generation too.
 - No `--machine`: run `mux-job` on that machine, as on Rex.
 
-Live on Herdr 0.9.5 (2026-12-05, before failed jobs closed their tab): success with auto-close, failure
-keeping the tab, `stop` killing the group (grandchild included), Ctrl-C (exit 130), a tab closed by hand
-(exit 129, `gone`), and a wait woken by an event about a second after the job ended. Tests:
-`scripts/test_mux_herdr_job.py` (a fake herdr whose tabs run a shell that execs the typed line; a fake event
+Tests: `scripts/test_mux_herdr_job.py` (a fake herdr whose tabs run a shell that execs the typed line; a fake event
 bus on a Unix socket).
 
 ## lane on Rex
@@ -679,7 +675,7 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
 - **State.** The harnesses report it themselves (OSC 7501), read with the block's `program_status`
   and followed on `rex events --all --json` (all sessions: a block keeps its ID when it moves):
 
-  | Harness (`app`) | Reports (live, 2026-12-05) |
+  | Harness (`app`) | Reports |
   |---|---|
   | Claude Code (`claude-code`) | `idle` at startup, `working`, `done`, `blocked` with `kind` and the dialog text (its workspace-trust dialog is `blocked`, `permission`, "trust this folder") |
   | Codex (`codex`) | `idle` at startup, `working`, `done` (root records, like the others) |
@@ -740,9 +736,9 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   to its own pane, `--take-over` refused), the status tree and `close --cascade` work the same on Rex and Herdr, locally and with `--machine` (the mirror carries `depth`, `parent` and
   `orchestrate`); [orchestration](orchestration.md#sub-coordinators-coordinator-lanes).
 - **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`mux/lib/mux_lane/guards.py`):
-  `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`
-  (proceed, one line, recorded in the lane history); `enforce` refuses with its way through, `off` is silent.
-  The same on both backends; `lane_admission` and `lane_ownership` use it.
+  `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`; an invalid
+  value reads as `warn`. The same on both backends; `lane_admission` and `lane_ownership` use it, and their modes
+  (`off`, `warn`, `enforce`) are in [orchestration](orchestration.md#lane-ownership).
 - **Close.** `rex block close`, checked gone; the record is released with its generation as on Herdr.
 - **Notices.** Rex has no notification call: what Herdr shows as a notification (a checkpoint, a refused
   async wait, a Codex thread a wait could not wake) is an OSC 9 notification on the caller's terminal, and a
@@ -807,7 +803,7 @@ Every SSH call of the lane tooling to a saved machine (a Herdr machine or a Rex 
   wait): `ControlMaster=no` with `ControlPath=none`, so they never use a master, even one `~/.ssh/config`
   names. A held stream never takes one of the master's sessions, and a master that ends (its persist
   timeout, a dead link, `ssh -O exit`) never cuts it. Closing the local side still ends the remote watcher
-  within about a second, with or without a master (checked live on a Linux machine, 2026-12-08).
+  within about a second, with or without a master.
 - **Socket directory.** `${XDG_STATE_HOME:-~/.local/state}/mux-ssh` (mode 0700), or `/tmp/mux-ssh-<uid>`
   when a long HOME would push the socket past the Unix socket address limit (104 bytes on macOS, with the
   `.<16 random>` suffix ssh binds first; `%C` is 40 hex digits). Either must be a real directory of this
@@ -823,19 +819,14 @@ backgrounded master keeps logging to the caller's stderr, so a captured call wai
 
 ### Lane guard on Rex
 
-Retired and removed (#141). Herdr's laneguard plugin runs on each pane state change; Rex runs no hook then,
-and an `init.lua` action cannot wait for one, so a supervisor (`mux_rex/lane_guard.py`, `lane guard`) once
-followed `rex events` and ran laneguard's checks on Rex. It had been off by default since coordinators arm
-their waits and watches; with it went its opt-in extras (the `LANE_STALL_S` stall notice, the
-`notices.jsonl` spool, the root notifier's `fallback_s` fallback). On Rex: armed `lane wait`/`watch` tell a
-lane's coordinator, `mux-job` and `mux-service` runners notify on the caller's terminal (OSC 9), a service
-window closed by hand is recorded by its own runner and shown by `mux-service list`, and the harness hooks
-notify the user ([notify.md](notify.md)). laneguard keeps its multiplexer seam (`MUX`), so a Rex server hook
-could drive it again (capability table). `lane guard` now only says it is retired, names the stop command
-and exits 2; a `lane-guard` service left running from before is stopped with `mux-service stop lane-guard`.
-The installed `~/.local/lib/mux/mux_rex/lane_guard.py` is retired by fingerprint on the next mux sync
-(`config/retired-paths.json`): an exact copy moves into the bootstrap backup, an edited one stays and is
-reported.
+Retired and removed (#141): Rex runs no hook on a block's state change, so the Rex supervisor that emulated Herdr's
+laneguard plugin (`lane guard`, with its `LANE_STALL_S` stall notice, the `notices.jsonl` spool and the root notifier's
+`fallback_s` fallback) is gone. On Rex: armed `lane wait`/`watch` tell a lane's coordinator, `mux-job` and `mux-service`
+runners notify on the caller's terminal (OSC 9), a service window closed by hand is recorded by its own runner and shown
+by `mux-service list`, and the harness hooks notify the user ([notify.md](notify.md)). laneguard keeps its multiplexer
+seam (`MUX`), so a Rex server hook could drive it again (capability table). `lane guard` only says it is retired, names
+the stop command and exits 2; a `lane-guard` service left running from before is stopped with `mux-service stop
+lane-guard`.
 
 ## Break-glass handoff (`mux handoff`)
 
@@ -896,20 +887,17 @@ mux handoff w1:p1 --to rex --workspace project --yes --adopt-lanes
 Tests: `scripts/test_mux_handoff.py` (fake rex with `fake_rex_hygiene.py` and fake herdr, including
 `pane report-agent-session` -> `agent get` round-trip).
 
-## Suspend and resume (`lane suspend`, `lane resume`)
+## Resuming a session by hand (`lane start --resume`)
 
-Maintenance that needs zero running lanes (a harness, Rex or Herdr upgrade, a server restart, a
-reboot) suspends every lane and coordinator and brings them back afterwards, each on its own
-multiplexer or all on the one `--to` names. It shares its core with `mux handoff`: the per-kind resume arguments
-(`mux_lane/sessions.py`), the coordinator's resume record, graceful stop and start
-(`mux_dispatch/handoff.py`). There is no "suspended" record state: suspend closes each lane the normal
-way, resume starts it again.
+Removed in #138: `lane suspend` and `lane resume` (they exit 2 naming `lane start --resume`). Maintenance that
+needs zero running lanes: let the lanes settle and note the session ID of each lane to resume (below) BEFORE
+`lane close`, which drops it; close every lane (not only the accepted ones); afterwards start each one again with
+`lane start --resume`, the manual path, and continue it with `lane send`. The steps are also in
+[orchestration.md](orchestration.md#maintenance-and-session-resume-lane-start---resume). The per-kind resume arguments
+(`mux_lane/sessions.py`) are shared with `mux handoff` (`mux_dispatch/handoff.py`, a coordinator's resume
+record, graceful stop and start).
 
 ```bash
-lane suspend --all                          # dry run: the plan, nothing stopped
-lane suspend --all --yes [--wait-settled 120] [--interrupt] [--skip-unresumable] [--exclude-self]
-lane resume                                 # dry run
-lane resume --yes [--to rex|herdr]
 lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on its own
 ```
 
@@ -917,22 +905,13 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   `pi --session`, `codex resume`, `agy --conversation` (never `--last`/`--continue`, which can pick
   another session in the same cwd). Every other flag (access, model, effort) comes from the start, never
   from a reported command. The start record keeps `resume`, `model` and `effort` (additive fields);
-  the log, the ledger (`"resumed": true`) and the output never show the session ID.
-- **Preflight (before anything stops).** A Rex lane's session comes from its block's
-  `program_resume_records`: a lane's record is untrusted (`untrusted_reason: "wrapped"`, the lane
-  runner wraps the harness) and still names the session. Codex and agy write no OSC 7577, so Rex keeps
-  no session for them: a Codex or agy lane's on Rex comes from the lane session hook
-  (`mux/lib/lane_session.py`, below), the `<lane>.session` of this lane's generation and kind. A Herdr
-  lane's comes from its agent's `agent_session` (`herdr agent get <lane>`, else in its recorded pane
-  while no other agent is named there): the `{agent, kind, source, value}` Herdr learned from the
-  harness's hook or report, used only when its `agent` is the lane's kind and its `kind` is `id` or
-  `path` (all four harnesses report one on Herdr). Else, on either, the session its start resumed. A
-  Rex coordinator needs a chosen and trusted record, a Herdr one an `agent_session`, as for `mux
-  handoff`. A lane or coordinator without any session reference is refused (exit 1, "not a lane
-  result"), naming why and the manual resume command (in the lane's cwd: `codex resume <session-id>`,
-  or `codex resume` for the picker; `agy --conversation <conversation-id>`). `--skip-unresumable`
-  leaves those running and suspends the rest. For Herdr maintenance alone, `herdr update --handoff`
-  keeps the PTYs and needs no suspend.
+  the log, the ledger (`"resumed": true`) and the output never show the session ID. These flags take a known
+  ID (`pi --session` also a session file); they list nothing.
+- **Finding the session ID, before `lane close`.** Herdr's `agent_session`, Rex's
+  `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>.session` for Codex and agy
+  (the lane session hook below; `lane remote session` for a lane on another machine, answered only while its
+  mirror exists), or the harness's own picker in the lane's cwd (`codex resume`, `claude --resume`,
+  `pi --resume`). For Herdr maintenance alone, `herdr update --handoff` keeps the PTYs.
 - **The lane session hook** (`~/.local/lib/mux/lane_session.py`, mux component). Codex hands its
   session to a SessionStart hook (`session_id`) and agy its conversation to a PreInvocation hook
   (`conversationId`): the same fields Herdr's own integration reads. The orchestration component adds
@@ -946,91 +925,10 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   (Codex's `/clear` or `/new`; agy reports before every model call, so a lane that never ran a turn has
   none). Outside a lane it returns at once without Python; it never refuses or fails the harness. The
   harnesses' own stores (`~/.codex/state_5.sqlite`, agy's `conversation_summaries.db`) are never read:
-  by cwd and time they cannot tell two sessions in one worktree apart, and `codex resume --last` /
-  `agy --continue` can pick the wrong one. A lane on another machine keeps its file there: suspend asks
-  that machine's lane engine for it (`remote session`, checked against the mirror's generation and kind);
-  when it cannot answer, such a Codex or agy lane is refused (resume it by hand). Lanes started
-  before the hook was installed have no file until their harness starts a session again.
-- **Self-kill guard.** A caller whose own pane (`REX_BLOCK`, `HERDR_PANE_ID`) is a coordinator to stop
-  is refused unless `--exclude-self`, which snapshots it and leaves it running.
-- **Suspend (`--yes`).** Waits up to `--wait-settled` seconds for working lanes; still working: refused
-  with nothing stopped, or with `--interrupt` sent Escape (then up to `LANE_SUSPEND_INTERRUPT_S`, 30 s,
-  to settle; the resume prints a continue prompt for it). Then it stops the waits and watches armed on
-  them, read again once they settled (each ends "replaced by a newer `lane suspend`", exit 5: not an
-  event; a watch that also covered lanes left running prints the `lane watch` to re-arm for those now),
-  writes the snapshot
-  `<state dir>/.suspend/snapshot.json` (0600 in a 0700 directory: start-record fields, sessions,
-  coordinators' commands with allowlisted flags only, no environment), closes each lane with a normal
-  `close` (record released: Herdr's laneguard tells nothing; its mux-jobs left as they are, unlike `lane
-  close`) and stops the coordinators last, as `mux
-  handoff` does (Ctrl-C, verified gone: on Herdr its agent and `agent_session` cleared, its pane left
-  holding its shell; only a coordinator whose lanes here all closed). The snapshot is written again once
-  they are stopped, even when a step fails. A pending snapshot refuses a second suspend.
-- **Unacknowledged results stay pending.** Suspend's `close` acknowledges nothing (`close_lane(...,
-  ack=False)`; `lane close` still does). A result a wait or watch printed and nobody read is noted
-  in the plan (`note: N result(s) not acknowledged yet: they stay pending after resume: <lanes>`, never a
-  refusal), and the snapshot keeps that lane's delivery record (`<lane>.sent`, as `acks.py` reads it:
-  send time, result file, delivered event, digest and line; no session ID) under `pending`, read again
-  (under the records lock) once the waits it stopped have exited: each is waited for, 5 s at most, so one
-  printing a result has flushed its delivery. Resume writes it back inside the lane's `start --resume`,
-  in the records lock where the start checks its own new record and would remove `<lane>.sent`, before
-  the lane runs, and notes the result file in that record (the delivery's file first, else the recorded
-  one): `lane status` marks it `RESULT UNACKED` again, `lane watch` and `lane wait` refuse to arm (exit 2)
-  until `lane result` reads it or `lane ack` acknowledges it, and resume says so (`<lane>: its
-  unacknowledged result is pending again: read it with lane result <lane>`, or `lane ack` when no result
-  file is known). A send or another start after that start is never overwritten. A result
-  acknowledged while the lane is suspended (`lane ack` or `lane result` on it: its `<lane>.sent`, or an
-  `ack` event after that delivery) is not owed again: resume says `its result was acknowledged while it
-  was suspended: nothing pending`, and its dry run does not name it pending. A live check found
-  the earlier close acknowledging it.
-- **Resume (`--yes`).** Each lane and coordinator resumes on the multiplexer it ran on (the snapshot
-  names it per entry; `backend` is null when they were mixed), or on the one `--to` names. Coordinators
-  first: a Rex block found by its old ID or by label in its session's label whose resume record names
-  the coordinator's session (Rex restored it) is adopted, even with `--to herdr`, as is a Herdr pane
-  whose `agent_session` is a Herdr coordinator's session (resumed by hand); a coordinator the suspend
-  did not stop (`--exclude-self`, a lane of it left open, a failed stop) is never started again: its
-  block is adopted while it lives, and left to its owner once gone. Else exactly one is started, through
-  the handoff core (on Herdr a new tab in the workspace labeled like its old one, else a new workspace).
-  Then each lane, through `lane start --resume` (the lane runner, `LOOMATIC_LANE*`, a new generation,
-  the recorded kind, model, effort, capabilities, branch (its worktree never switched) and machine, its
-  coordinator in the one record it writes: the resumed one, or the one that kept running), in its
-  session found again by label (on Herdr a Herdr lane's own workspace while its label still matches,
-  else the workspace labeled like its Rex session or Herdr workspace; a coordinator's workspace only on
-  its own multiplexer). A lane whose coordinator did not resume waits for the rerun. On Rex it closes
-  the plain-shell blocks a restart leaves: a lane's old block by ID, or one with its label in its own
-  session and its cwd, unrecorded, nothing but a shell or an exited program (never a block still
-  starting, a same-label shell elsewhere or the caller's); a stopped coordinator's old block. On Herdr
-  it closes the shell a stopped coordinator left in its old pane (no agent, nothing but its shell; never
-  the caller's) once its new one started; a Herdr lane's pane was closed by the suspend. It prints `lane
-  watch` per coordinator (for a lane whose coordinator is gone, `re-arm in your pane: ...`, naming the
-  gone one: the lane reports to the caller now), `lane wait --until-file` for a wait that had a result
-  file, and a continue prompt for an interrupted lane (with its result file); it never types into a
-  coordinator's pane. Without `--yes` it starts, adopts and closes nothing ("would ..."); a coordinator
-  it would start in a new workspace or session names it, and its lanes are planned there, as the real
-  run puts them. The snapshot is saved after each start, so a rerun never starts one twice; a full
-  resume archives it (`resumed-<time>.json`), a partial one keeps it for a rerun. A Rex or handoff error
-  ends with a clean message (not a lane result), never a traceback.
-- **Block IDs across a Rex restart** are not relied on: blocks and sessions are found again by label
-  (and the coordinator by its session). Rex's native restore brings a coordinator back (trusted record)
-  and a lane's block back as a plain shell (a wrapped harness never resumes).
-- **Observed on Rex 1.0.1** (live check, 2026-12-08: a throwaway `rex server run --listen
-  unix://DIR/rex.sock --state-dir DIR --restore --config DIR/init.lua`, fake harnesses that report OSC
-  7501 and a signed OSC 7577 record as Pi does, no model). A clean `rex server stop` then `--restore`
-  kept every session, window and block ID and label. Restored blocks drop their creation command (server
-  log `not replaying creation options on restore`) and start the login shell, except one whose chosen
-  record is trusted: a coordinator's block runs its `claude --resume <session>` again, same block. A lane
-  still open across the restart (a suspended one's block is already closed) comes back as a plain shell
-  in its cwd (`lane status`: `unknown`); so does a Codex lane left running by `--skip-unresumable`, whose
-  harness is then gone (its record stays: resume it by hand, or `lane close` it). A coordinator started
-  as its window's command (`rex window new ... -- claude`) closes its block when it stops: resume starts
-  it in a new block, in a window labeled like the old one. `lane resume --yes` after a restart started
-  the stopped coordinator, resumed each lane's session in a new block for it and archived the snapshot;
-  after an unplanned restart, `lane suspend` took a lane's session from its start record (the session its
-  `lane start --resume` named; its block a plain shell with no resume record) and `lane resume` resumed
-  it.
+  by cwd and time they cannot tell two sessions in one worktree apart. A lane on another machine keeps its
+  file there; `lane remote session` answers it (checked against the mirror's generation and kind).
 
-Tests: `scripts/test_lane_suspend.py` (fake rex, lane runner, fake agent; a fake herdr for
-Herdr lanes and coordinators and `--to herdr`) and `scripts/test_mux_handoff.py`.
+Tests: `scripts/test_lane_start.py` (`--resume`), `scripts/test_lane_rex_wait.py` and `scripts/test_mux_handoff.py`.
 
 ## Files
 
@@ -1046,7 +944,7 @@ Herdr lanes and coordinators and `--to herdr`) and `scripts/test_mux_handoff.py`
 | `mux/lib/mux_lane/` | `~/.local/lib/mux/mux_lane/` (the lane engine `lane` runs, with its Herdr and Rex backends) |
 | `mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities and each tool's seams) |
 | `mux/lib/lane_authority.py`, `mux/lib/lane_auth/` | `~/.local/lib/mux/lane_authority.py` (the lane authority guard the harness hooks call) and `~/.local/lib/mux/lane_auth/` (its package: lexer, rules, exec-time shims and `lane-env`) |
-| `mux/lib/lane_session.py` | `~/.local/lib/mux/lane_session.py` (the lane session hook: a lane's own Codex or agy session for `lane suspend`) |
+| `mux/lib/lane_session.py` | `~/.local/lib/mux/lane_session.py` (the lane session hook: a lane's own Codex or agy session) |
 | `mux/lib/mux_heavy.py` | `~/.local/lib/mux/mux_heavy.py` (the `lane-heavy` slot limiter, shared by both backends) |
 | `mux/lib/mux_notify.py` | `~/.local/lib/mux/mux_notify.py` (the root notifier the harness hooks and `mux notify` call, [notify](notify.md)) |
 | `mux/lib/mux_layout_presets.py` | `~/.local/lib/mux/mux_layout_presets.py` (the `mux-layout` presets review and ops, for both backends: [Layout presets](#layout-presets)) |

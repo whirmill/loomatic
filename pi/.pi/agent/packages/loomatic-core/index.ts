@@ -111,13 +111,11 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool(defineTool({
 		name: "lane_wait",
 		label: "Lane wait",
-		description: "Send to a delegated lane (Herdr or Rex) and/or wait for it, in the background, and return at once. With `prompt` it submits that text first (use it for every prompt or relayed reply); without, it re-arms the wait (after answering a dialog with send-keys, or after an inspected timeout). The lane gets up to 20 s to resume, so a stale dialog state does not end the wait; when it settles (idle, done or blocked), times out or fails, a follow-up message wakes you; with `result_file` it ends at the file's final RESULT: line, at blocked or at the timeout instead. A checkpoint the lane records (`lane checkpoint`, or a `checkpoint_file` line) also wakes you with a CHECKPOINT outcome while the lane keeps working: act on it, then call again without `prompt` to re-arm. Your turn ends after this call; calling it again without `prompt`, `result_file` or `checkpoint_file` for an armed lane changes nothing.",
+		description: "Send to a delegated lane (Herdr or Rex) and/or wait for it, in the background, and return at once. With `prompt` it submits that text first (use it for every prompt or relayed reply); without, it re-arms the wait (after answering a dialog with send-keys, or after an inspected timeout). The lane gets up to 20 s to resume, so a stale dialog state does not end the wait; when it settles (idle, done or blocked), times out or fails, a follow-up message wakes you; with `result_file` it ends at the file's final RESULT: line, at blocked or at the timeout instead. A checkpoint the lane records (`lane checkpoint`) also wakes you with a CHECKPOINT outcome while the lane keeps working: act on it, then call again without `prompt` to re-arm. Your turn ends after this call; calling it again without `prompt` or `result_file` for an armed lane changes nothing.",
 		parameters: Type.Object({
 			lane: Type.String({ description: "The lane's name (its agent name) or pane ID" }),
 			prompt: Type.Optional(Type.String({ description: "Text to submit to the lane before waiting" })),
 			result_file: Type.Optional(Type.String({ description: "Absolute path of the lane's result file, for a lane that went idle while its own background job still runs: the wait ends when the file ends with a RESULT: line or the lane is blocked, not when it goes idle or done; it replaces an armed wait" })),
-			checkpoint_file: Type.Optional(Type.String({ description: "Absolute path of a progress file the lane writes: a line matching checkpoint_pattern appended after the last send wakes you as a checkpoint" })),
-			checkpoint_pattern: Type.Optional(Type.String({ description: "Regular expression for checkpoint_file lines (default ^CHECKPOINT)" })),
 			timeout_minutes: Type.Optional(Type.Number({ description: "Bound for the wait, sized to the task (default 60)" })),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -129,8 +127,7 @@ export default function (pi: ExtensionAPI) {
 			const waits = own.waits;
 			// `terminate` ends the turn after this tool batch: the wake arrives as a follow-up
 			// only once the turn is over, and some models keep calling instead of stopping.
-			if (params.prompt === undefined && params.result_file === undefined && params.checkpoint_file === undefined
-				&& waits.has(lane)) {
+			if (params.prompt === undefined && params.result_file === undefined && waits.has(lane)) {
 				return {
 					content: [{ type: "text", text: `Already armed for ${lane}; the turn ends now and a message wakes you.` }],
 					details: undefined,
@@ -139,9 +136,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			// A prior wait on the lane is never killed here: the lane engine replaces it (exit 5) or it delivers.
 			const args = [...(params.prompt === undefined ? ["wait", lane] : ["send", lane, params.prompt]),
-				...(params.result_file === undefined ? [] : ["--until-file", params.result_file]),
-				...(params.checkpoint_file === undefined ? [] : ["--checkpoint-file", params.checkpoint_file]),
-				...(params.checkpoint_pattern === undefined ? [] : ["--checkpoint-pattern", params.checkpoint_pattern])];
+				...(params.result_file === undefined ? [] : ["--until-file", params.result_file])];
 			const command = laneCommand();
 			const child = spawn(command,
 				[...args, "--timeout-min", String(minutes), "--foreground"], { stdio: ["ignore", "pipe", "pipe"] });

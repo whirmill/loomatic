@@ -95,6 +95,10 @@ else:
     def sent(self, lane: str) -> dict:
         return json.loads((self.dir / f"{lane}.sent").read_text())
 
+    def read_result(self, lane: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(TOOL), "result", lane], env=self.env, capture_output=True,
+                              text=True, timeout=20)
+
     def wait_until(self, predicate, timeout: float = 10.0) -> bool:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -102,11 +106,6 @@ else:
                 return True
             time.sleep(0.03)
         return predicate()
-
-    def ack(self, lane: str) -> int:
-        """The coordinator acknowledges the lane's delivered result, so a watch arms again."""
-        return subprocess.run([sys.executable, str(TOOL), "ack", lane], env=self.env, capture_output=True,
-                              timeout=20).returncode
 
     def test_judge_and_tracker_delivered_state_precedence(self) -> None:
         engine = lane_module("engine", LANE_IDLE_GRACE_S="300")
@@ -145,7 +144,7 @@ else:
         self.assertIn("ends with 'RESULT: done' (lane working)", first.stdout)
         self.assertEqual(self.sent("lane-gap")["delivered"]["state"], "working")
         self.assertTrue((self.dir / "lane-gap.seen").exists())
-        self.assertEqual(self.ack("lane-gap"), 0)  # read: the watch arms again
+        self.assertEqual(self.read_result("lane-gap").returncode, 0)  # reading acknowledges it
         # Re-arm while still working, then transition to idle -> exactly one "settled"
         second = subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-gap", "--foreground", "--timeout-min", "0.2"],
                                   env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -174,7 +173,7 @@ else:
                                env=self.env, capture_output=True, text=True, timeout=20)
         self.assertEqual(fifth.returncode, 2, fifth.stderr)
         self.assertIn("lane-gap: 'RESULT: done v2' told", fifth.stdout)
-        self.assertEqual(self.ack("lane-gap"), 0)
+        self.assertEqual(self.read_result("lane-gap").returncode, 0)
         sixth = subprocess.run([sys.executable, str(TOOL), "watch", "lane-gap", "--foreground", "--timeout-min", "0.01"],
                                env=self.env, capture_output=True, text=True, timeout=20)
         self.assertEqual(sixth.returncode, 2, sixth.stderr)
@@ -186,7 +185,7 @@ else:
         told = subprocess.run([sys.executable, str(TOOL), "watch", "lane-now", "--foreground", "--timeout-min", "0.1"],
                               env=self.env, capture_output=True, text=True, timeout=20)
         self.assertIn("ends with 'RESULT: done' (lane working)", told.stdout)
-        self.assertEqual(self.ack("lane-now"), 0)
+        self.assertEqual(self.read_result("lane-now").returncode, 0)
         self.set_state("lane-now", "done")
         started = time.monotonic()
         at_once = subprocess.run([sys.executable, str(TOOL), "watch", "lane-now", "--foreground", "--timeout-min", "0.2"],
@@ -431,7 +430,9 @@ else:
 
                 parser = cli.build_parser()
                 args = parser.parse_args(["wait", lane, "--foreground", "--until-file", str(rpath),
-                                          "--no-checkpoints", "--timeout-min", "0.1"])
+                                          "--timeout-min", "0.1"])
+                # This ordering probe forces the legacy settle-only branch without invoking a removed CLI flag.
+                args.no_checkpoints = True
                 with unittest.mock.patch.object(sending, "lane_agent", return_value=("w1:p1", "idle", None)), \
                         unittest.mock.patch.object(waiting, "wait_state", return_value=("idle", None)), \
                         unittest.mock.patch.object(waiting, "lane_result",
@@ -523,29 +524,19 @@ class ResultAckTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(TOOL), *args], env={**self.env, "FAKE_CALLER": caller},
                               capture_output=True, text=True, timeout=30)
 
-    def test_unacked_matrix_and_acknowledge(self) -> None:
+    def test_unacked_matrix_of_delivery_records(self) -> None:
         ledger = lane_module("ledger")
         unacked = ledger.unacked
-        self.assertIsNone(unacked({"time": 1.0}))
-        # Delivered before acknowledgements existed (no `ack`): acknowledged, so an upgrade blocks nobody.
+        self.assertIsNone(unacked({}))
+        # Delivered before acknowledgements existed: an upgrade blocks nobody.
         self.assertIsNone(unacked({"delivered": {"event": 3, "line": "RESULT: done", "sha256": "a"}}))
         owed = {"event": 3, "line": "RESULT: done", "sha256": "a", "ack": True}
         self.assertEqual(unacked({"delivered": owed}), owed)
         self.assertIsNone(unacked({"delivered": owed, "acked": {"event": 3}}))
-        self.assertIsNone(unacked({"delivered": owed, "acked": {"event": 9, "sha256": "a"}}))  # read before told
+        self.assertIsNone(unacked({"delivered": owed, "acked": {"event": 9, "sha256": "a"}}))
         self.assertEqual(unacked({"delivered": owed, "acked": {"event": 2, "sha256": "b"}}), owed)
-        remote = {"event": 4, "line": "RESULT: done", "sha256": None, "ack": True}  # a remote result: no digest
+        remote = {"event": 4, "line": "RESULT: done", "sha256": None, "ack": True}
         self.assertEqual(unacked({"delivered": remote, "acked": {"event": 2, "sha256": None}}), remote)
-        # acknowledge: `acked` plus an `ack` event in one lock; nothing owed, nothing written.
-        self.make_lane("lane-k", self.base / "k.md", state="idle",
-                       sent_extra={"delivered": {**owed, "state": "idle"}})
-        with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}):
-            self.assertEqual(ledger.acknowledge("lane-k", via="ack")["event"], 3)
-            self.assertIsNone(ledger.acknowledge("lane-k", via="ack"))
-        acked = self.sent("lane-k")["acked"]
-        self.assertEqual((acked["event"], acked["sha256"], acked["via"]), (3, "a", "ack"))
-        self.assertEqual([(row["ev"], row["via"], row["of"]) for row in lane_events(self.dir, "lane-k")],
-                         [("ack", "ack", 3)])
 
     def test_incident_two_results_one_read_blocks_the_next_watch(self) -> None:
         ra, rb = self.base / "a.md", self.base / "b.md"
@@ -608,7 +599,7 @@ class ResultAckTests(unittest.TestCase):
         rows = {row["lane"]: row for row in json.loads(self.run_lane("status", "--json").stdout)}
         self.assertIn("RESULT UNACKED", rows["lane-b"]["marks"])
         self.assertNotIn("RESULT UNACKED", rows["lane-a"]["marks"])
-        self.assertTrue(any("lane ack lane-b" in warning for warning in rows["lane-b"]["warnings"]))
+        self.assertTrue(any("lane result lane-b" in warning for warning in rows["lane-b"]["warnings"]))
         listing = self.run_lane("status").stdout
         self.assertIn("[RESULT UNACKED]", listing)
         self.assertRegex(listing, r"warning: \d+ lane\(s\) need you: [^\n]*lane-b")
@@ -620,10 +611,9 @@ class ResultAckTests(unittest.TestCase):
         self.assertRegex(out, r"Summary \(1 event\):\n  lane-c: settled \(idle\)\nPending unacked:\n  lane-b: "
                               r"'RESULT: done' told [^\n]*lane result lane-b\nRe-arm: nothing left to watch")
         # ack acknowledges without reading; then every lane named settled with its result: exit 2, no wait.
-        acked = self.run_lane("ack", "lane-b", "lane-a")
+        acked = self.run_lane("result", "lane-b")
         self.assertEqual(acked.returncode, 0, acked.stderr)
-        self.assertIn("lane-b: acknowledged 'RESULT: done' (told via watch", acked.stdout)
-        self.assertIn("lane-a: no unacknowledged result", acked.stdout)
+        self.assertIn("RESULT: done", acked.stdout)
         settled = self.run_lane("watch", "lane-a", "lane-b", "--foreground", "--timeout-min", "0.5",
                                 caller="preflight")
         self.assertEqual(settled.returncode, 2, settled.stdout + settled.stderr)
@@ -828,47 +818,6 @@ class ResultAckTests(unittest.TestCase):
         refused = self.run_lane("watch", "lane-v", "--foreground", "--timeout-min", "0.2")
         self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
         self.assertIn("lane-v settled with a result you acknowledged", refused.stdout)
-
-    def test_ack_is_refused_in_a_lane_and_fails_loudly(self) -> None:
-        owed = {"event": 5, "line": "RESULT: done", "sha256": None, "ack": True, "state": "idle"}
-        self.make_lane("lane-q", self.base / "q.md", state="idle", sent_extra={"delivered": owed})
-        inside = subprocess.run([sys.executable, str(TOOL), "ack", "lane-q"], capture_output=True, text=True,
-                                env={**self.env, "LOOMATIC_LANE": "lane-x", "FAKE_CALLER": "preflight"}, timeout=30)
-        self.assertEqual(inside.returncode, 1, inside.stdout + inside.stderr)
-        self.assertIn("refused inside lane lane-x", inside.stderr)
-        self.assertNotIn("acked", self.sent("lane-q"))
-        self.assertEqual(self.calls(), [], "no multiplexer call")
-        script = ("import fcntl, os, sys, time\nfd = os.open(sys.argv[1], os.O_RDONLY)\n"
-                  "fcntl.flock(fd, fcntl.LOCK_EX)\nprint('held', flush=True)\nsys.stdin.read()\n")
-        lock = subprocess.Popen([sys.executable, "-c", script, str(self.dir)], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, text=True)
-        self.addCleanup(lambda: lock.poll() is None and lock.kill())
-        self.assertEqual(lock.stdout.readline().strip(), "held")
-        began = time.monotonic()
-        busy = subprocess.run([sys.executable, str(TOOL), "ack", "lane-q"], capture_output=True, text=True,
-                              env={**self.env, "LANE_LOCK_TIMEOUT_S": "0.3"}, timeout=30)
-        lock.stdin.close()
-        lock.wait(timeout=10)
-        lock.stdout.close()
-        self.assertLess(time.monotonic() - began, 10)
-        self.assertEqual(busy.returncode, 1, busy.stdout + busy.stderr)
-        self.assertIn("lane-q: not acknowledged (state lock busy", busy.stderr)
-        self.assertNotIn("nothing to do", busy.stdout)
-        self.assertNotIn("acked", self.sent("lane-q"))
-
-    def test_a_refused_wait_rearms_with_its_checkpoint_flags(self) -> None:
-        rw, cp = self.base / "w.md", self.base / "cp.log"
-        self.make_lane("lane-w", rw, state="working", sent_extra={
-            "delivered": {"event": 2, "line": "RESULT: done", "sha256": None, "ack": True, "state": "working"}})
-        refused = self.run_lane("wait", "lane-w", "--until-file", str(rw), "--checkpoint-file", str(cp),
-                                "--checkpoint-pattern", "^NOTE", "--foreground", "--timeout-min", "0.2")
-        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-        self.assertIn(f"Then re-arm: lane wait lane-w --until-file {rw} --checkpoint-file {cp} "
-                      "--checkpoint-pattern '^NOTE'", refused.stdout)
-        quiet = self.run_lane("wait", "lane-w", "--until-file", str(rw), "--no-checkpoints", "--foreground",
-                              "--timeout-min", "0.2")
-        self.assertIn(f"Then re-arm: lane wait lane-w --until-file {rw} --no-checkpoints", quiet.stdout)
-
 
 class StopOrderTests(unittest.TestCase):
     """How a replacement stops a wait or watch, and what a call that died of a stop signal means to it."""

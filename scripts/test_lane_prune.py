@@ -133,12 +133,32 @@ class PruneFixture(unittest.TestCase):
 
 
 class PruneTests(PruneFixture):
-    """`inventory` and `prune`: lane directories go only with positive release evidence (roadmap PR 7)."""
+    """`prune --dry-run` and `prune`: lane directories go only with positive release evidence (roadmap PR 7)."""
 
-    def test_inventory_is_read_only_and_says_why_each_directory_stays(self) -> None:
+    def test_removed_commands_name_their_replacements(self) -> None:
+        for argv, replacement in ((("inventory",), "lane prune --dry-run"),
+                                  (("suspend", "lane-x"), "lane start --resume"),
+                                  (("resume",), "lane start --resume"),
+                                  (("ack", "lane-x"), "lane result")):
+            with self.subTest(argv=argv):
+                refused = self.run_tool(*argv)
+                self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+                self.assertIn(replacement, refused.stderr)
+
+    def test_prune_dry_run_keeps_the_inventory_categories_and_release_candidates(self) -> None:
         self.fixtures()
         before = self.tree()
-        rows = self.rows("inventory")
+        rows = self.rows("prune", "--dry-run")
+        self.assertEqual(self.tree(), before)
+        counts = {state: sum(row["state"] == state for row in rows.values())
+                  for state in {row["state"] for row in rows.values()}}
+        self.assertEqual(counts, {"active": 3, "released": 7, "legacy": 3, "symlink": 1})
+        self.assertEqual({name for name, row in rows.items() if row["prunable"]}, {"done-a"})
+
+    def test_prune_dry_run_is_read_only_and_says_why_each_directory_stays(self) -> None:
+        self.fixtures()
+        before = self.tree()
+        rows = self.rows("prune", "--dry-run")
         self.assertEqual(self.tree(), before)  # nothing created, removed, retimed or rechmodded
         expected = {
             "done-a": ("released", True, "released"), "legacy-b": ("legacy", False, "no release evidence"),
@@ -157,17 +177,12 @@ class PruneTests(PruneFixture):
             with self.subTest(name=name):
                 self.assertEqual((rows[name]["state"], rows[name]["prunable"]), (state, prunable), rows[name])
                 self.assertIn(reason, rows[name]["reason"])
-        self.assertGreater(rows["done-a"]["size"], 0)
-        self.assertIsNone(rows["link-n"]["size"])
         # A fresh file within --days, not after the release (the release is newer than every file).
         (self.dir / "fresh-f.released").write_text(json.dumps({"v": 1, "lane": "fresh-f", "generation": "g1",
                                                               "machine": None, "released_at": time.time()}))
         self.assertIn("fresh-f/nested/deeper/new.md is newer than the cutoff",
-                      self.rows("inventory")["fresh-f"]["reason"])
-        self.assertTrue(self.rows("inventory", "--days", "0.5")["fresh-f"]["prunable"])
-        text = self.run_tool("inventory").stdout
-        self.assertRegex(text, r"done-a +released +\S+ \S+  prunable: released ")
-        self.assertIn("legacy-b", text)
+                      self.rows("prune", "--dry-run")["fresh-f"]["reason"])
+        self.assertTrue(self.rows("prune", "--dry-run", "--days", "0.5")["fresh-f"]["prunable"])
 
     def test_prune_removes_only_released_directories_and_keeps_everything_else_as_it_was(self) -> None:
         self.fixtures()
@@ -197,7 +212,7 @@ class PruneTests(PruneFixture):
         self.assertIn("refused inside lane lane-x", refused.stderr)
         self.assertTrue((self.dir / "done-a").exists())
         self.assertEqual(self.run_tool("prune", "--dry-run", LOOMATIC_LANE="lane-x").returncode, 0)
-        self.assertEqual(self.run_tool("inventory", LOOMATIC_LANE="lane-x").returncode, 0)
+        self.assertEqual(self.run_tool("prune", "--dry-run", LOOMATIC_LANE="lane-x").returncode, 0)
         self.assertTrue((self.dir / "done-a").exists())
         self.assertEqual(self.run_tool("prune", "--dry-run").returncode, 0)
         self.assertTrue((self.dir / "done-a").exists())
@@ -206,7 +221,7 @@ class PruneTests(PruneFixture):
         directory = self.lane("done-a")
         (directory / "fresh.md").write_text("today")  # NaN would disable the cutoff and remove this
         for days in ("-1", "nan", "NaN", "inf", "-inf"):
-            for command in ("inventory", "prune"):
+            for command in ("prune",):
                 with self.subTest(command=command, days=days):
                     result = self.run_tool(command, f"--days={days}")
                     self.assertEqual(result.returncode, 2, result.stdout)
@@ -238,7 +253,7 @@ class PruneTests(PruneFixture):
         for case, text in bad.items():
             with self.subTest(case):
                 marker.write_text(text)
-                row = self.rows("inventory")["done-a"]
+                row = self.rows("prune", "--dry-run")["done-a"]
                 self.assertEqual((row["state"], row["prunable"]), ("legacy", False), row)
                 self.assertEqual(self.run_tool("prune").returncode, 0)
                 self.assertTrue(directory.exists())
@@ -246,7 +261,7 @@ class PruneTests(PruneFixture):
             marker.unlink()
             (self.outside / "proof.json").write_text(json.dumps(good))
             marker.symlink_to(self.outside / "proof.json")
-            row = self.rows("inventory")["done-a"]
+            row = self.rows("prune", "--dry-run")["done-a"]
             self.assertEqual((row["state"], row["reason"]), ("legacy", "release evidence is not a regular file: "
                                                                         "inventory only"))
             self.assertEqual(self.run_tool("prune").returncode, 0)
@@ -254,7 +269,7 @@ class PruneTests(PruneFixture):
         with self.subTest("the same evidence as a regular file is enough"):
             marker.unlink()
             marker.write_text(json.dumps(good))
-            self.assertTrue(self.rows("inventory")["done-a"]["prunable"])
+            self.assertTrue(self.rows("prune", "--dry-run")["done-a"]["prunable"])
 
     def test_a_reused_name_is_judged_by_generation_before_time(self) -> None:
         released_at = time.time() - 20 * 86_400
@@ -270,7 +285,7 @@ class PruneTests(PruneFixture):
                 row = {"seq": 1, "t": released_at + delta, "ev": "start",
                        **({"generation": generation} if generation is not None else {})}
                 (self.dir / "done-a.events").write_text(json.dumps(row) + "\n")
-                result = self.rows("inventory")["done-a"]
+                result = self.rows("prune", "--dry-run")["done-a"]
                 self.assertEqual(result["prunable"], not kept, result)
                 if kept:
                     self.assertIn("name reused since its release", result["reason"])
@@ -286,7 +301,7 @@ class PruneTests(PruneFixture):
                         self.lane("done-a")
                         pid_file = self.dir / f"done-a{suffix}"
                         pid_file.write_text(str(pid) if bare else json.dumps({"pid": pid, "lane": "done-a"}))
-                        row = self.rows("inventory")["done-a"]
+                        row = self.rows("prune", "--dry-run")["done-a"]
                         self.assertEqual(row["prunable"], not kept, row)
                         if kept:
                             self.assertEqual(row["reason"], f"a wait is armed on it (done-a{suffix})")
@@ -297,12 +312,12 @@ class PruneTests(PruneFixture):
         self.lane("done-a")
         (self.dir / "other.remote-pid").write_text(json.dumps({
             "pid": os.getpid(), "lane": "other", "file": str(self.dir / "done-a/nested/result.md")}))
-        row = self.rows("inventory")["done-a"]
+        row = self.rows("prune", "--dry-run")["done-a"]
         self.assertFalse(row["prunable"])
         self.assertIn("other.remote-pid names", row["reason"])
         (self.dir / "other.remote-pid").write_text(json.dumps({
             "pid": os.getpid(), "lane": "other", "file": str(self.dir / "done-ab/result.md")}))  # a sibling prefix
-        self.assertTrue(self.rows("inventory")["done-a"]["prunable"])
+        self.assertTrue(self.rows("prune", "--dry-run")["done-a"]["prunable"])
 
     def test_an_unreadable_directory_inside_keeps_the_lane_and_nothing_crashes(self) -> None:
         directory = self.lane("done-a")
@@ -311,7 +326,7 @@ class PruneTests(PruneFixture):
         (directory / "nested/sealed").chmod(0o000)
         if os.access(directory / "nested/sealed", os.R_OK):
             self.skipTest("running as a user that reads mode-000 directories")
-        for args in (("inventory",), ("prune", "--dry-run")):
+        for args in (("prune", "--dry-run"),):
             row = self.rows(*args)["done-a"]
             self.assertFalse(row["prunable"])
             self.assertIn("cannot read done-a/nested/sealed", row["reason"])
@@ -321,28 +336,12 @@ class PruneTests(PruneFixture):
 
     def test_no_state_directory_is_not_created_by_inventory_or_prune(self) -> None:
         self.dir.rmdir()
-        for args in (("inventory",), ("prune", "--dry-run"), ("prune",)):
+        for args in (("prune", "--dry-run"), ("prune",)):
             with self.subTest(args=args):
                 result = self.run_tool(*args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("no lane directories", result.stdout)
                 self.assertFalse(self.dir.exists())
-
-    def test_only_inventory_reports_a_total(self) -> None:
-        self.lane("done-a")
-        for name in ("legacy-b", "legacy-c"):
-            self.lane(name, released=False)
-        inventory = json.loads(self.run_tool("inventory", "--json").stdout)
-        self.assertEqual(inventory["total"], sum(row["size"] for row in inventory["dirs"]))
-        self.assertTrue(all(row["size"] for row in inventory["dirs"]))
-        self.assertGreater(inventory["total"], inventory["prunable"])
-        dry = json.loads(self.run_tool("prune", "--dry-run", "--json").stdout)
-        self.assertIsNone(dry["total"])
-        self.assertEqual(dry["prunable"], inventory["prunable"])
-        text = self.run_tool("prune", "--dry-run").stdout.splitlines()[-1]
-        self.assertRegex(text, rf"^3 directories in {re.escape(str(self.dir))}; would remove: 1, ")
-        self.assertRegex(self.run_tool("inventory").stdout.splitlines()[-1],
-                         rf"^3 directories in {re.escape(str(self.dir))}, \S+ \S+; prunable: 1, ")
 
     def pruning(self):
         patch = unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.env["XDG_STATE_HOME"]})
@@ -479,7 +478,7 @@ class PruneTests(PruneFixture):
             self.assertEqual(self.prune_here(pruning), 1)
         self.assertEqual((moved[0] / "late.md").read_text(), "in the old one")
         self.assertEqual((self.dir / "done-a/later.md").read_text(), "in a new one")
-        self.assertEqual(self.rows("inventory")[moved[0].name]["state"], "quarantine")
+        self.assertEqual(self.rows("prune", "--dry-run")[moved[0].name]["state"], "quarantine")
 
     def test_the_flat_prune_keeps_release_evidence_while_its_directory_exists(self) -> None:
         self.lane("done-a", released_ago=self.OLD)
@@ -507,7 +506,7 @@ class PruneTests(PruneFixture):
                 entries = pruning.survey()
                 self.assertTrue(entries)
                 self.assertEqual(pruning.judge("done-a", self.dir / "done-a", found).state, "released")
-                inv = self.run_tool("inventory", "--json", LANE_LOCK_TRACE=str(trace))
+                inv = self.run_tool("prune", "--dry-run", "--json", LANE_LOCK_TRACE=str(trace))
                 self.assertEqual(inv.returncode, 0, inv.stderr)
                 dry = self.run_tool("prune", "--dry-run", "--json", LANE_LOCK_TRACE=str(trace))
                 self.assertEqual(dry.returncode, 0, dry.stderr)
@@ -618,9 +617,9 @@ class PruneTests(PruneFixture):
             self.lane("done-a")
             # "done-a.sent" sorts before "other.sent": self-ref must never shadow cross-lane ref.
             (self.dir / "done-a.sent").write_text(json.dumps({"time": 1.0, "file": str(self.dir / "done-a/brief.md")}))
-            self.assertTrue(self.rows("inventory")["done-a"]["prunable"])  # self-ref alone does not hold
+            self.assertTrue(self.rows("prune", "--dry-run")["done-a"]["prunable"])  # self-ref alone does not hold
             (self.dir / "other.sent").write_text(json.dumps({"time": 1.0, "file": str(self.dir / "done-a/brief.md")}))
-            row = self.rows("inventory")["done-a"]
+            row = self.rows("prune", "--dry-run")["done-a"]
             self.assertFalse(row["prunable"], row)
             self.assertIn("other.sent names", row["reason"])
             (self.dir / "done-a.sent").unlink()
@@ -635,7 +634,7 @@ class PruneTests(PruneFixture):
                 "time": 1.0,
                 "file": str(state_alias / "done-a/missing/sub/result.md"),
             }))
-            row = self.rows("inventory")["done-a"]
+            row = self.rows("prune", "--dry-run")["done-a"]
             self.assertFalse(row["prunable"], row)
             self.assertIn("other.sent names", row["reason"])
             lane_alias = self.outside / "lane-alias"
@@ -644,7 +643,7 @@ class PruneTests(PruneFixture):
                 "time": 1.0,
                 "file": str(lane_alias / "not-there/result.md"),
             }))
-            row = self.rows("inventory")["done-a"]
+            row = self.rows("prune", "--dry-run")["done-a"]
             self.assertFalse(row["prunable"], row)
             self.assertIn("other.sent names", row["reason"])
             (self.dir / "other.sent").unlink()
@@ -660,14 +659,14 @@ class PruneTests(PruneFixture):
                 link = self.outside / link_name
                 link.symlink_to(target)
                 (self.dir / "other.sent").write_text(json.dumps({"time": 1.0, "file": str(link)}))
-                row = self.rows("inventory")["done-a"]
+                row = self.rows("prune", "--dry-run")["done-a"]
                 self.assertFalse(row["prunable"], (link_name, row))
                 self.assertIn("other.sent names", row["reason"])
             # A symlink loop does not hang or crash.
             (self.outside / "loop-a").symlink_to(self.outside / "loop-b")
             (self.outside / "loop-b").symlink_to(self.outside / "loop-a")
             (self.dir / "other.sent").write_text(json.dumps({"time": 1.0, "file": str(self.outside / "loop-a/x")}))
-            self.assertTrue(self.rows("inventory")["done-a"]["prunable"])
+            self.assertTrue(self.rows("prune", "--dry-run")["done-a"]["prunable"])
             (self.dir / "other.sent").unlink()
             shutil.rmtree(self.dir / "done-a")
 
@@ -848,7 +847,7 @@ class PruneTests(PruneFixture):
             "v": 1, "lane": "done-a", "generation": "g1", "machine": None,
             "released_at": time.time() - 20 * 86_400,
         }))
-        for args in (("inventory",), ("prune", "--dry-run")):
+        for args in (("prune", "--dry-run"),):
             row = self.rows(*args)[leftover.name]
             self.assertEqual((row["state"], row["prunable"]), ("quarantine", False))
             self.assertIn("left by an interrupted prune", row["reason"])
@@ -898,7 +897,7 @@ class AutoPruneTests(PruneFixture):
         self.assertEqual(auto.run(14.0), 0)
         self.assertTrue((self.dir / "done-z").exists())
         self.assertEqual(len(self.log_lines()), 1)
-        self.assertEqual(self.rows("inventory").keys() & {".auto-prune"}, set())  # never listed as a directory
+        self.assertEqual(self.rows("prune", "--dry-run").keys() & {".auto-prune"}, set())  # never listed as a directory
 
     def test_legacy_state_without_evidence_stays_inventory_only(self) -> None:
         for name in ("legacy-a", "legacy-b"):

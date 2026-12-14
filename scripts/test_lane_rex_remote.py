@@ -280,33 +280,6 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertIn(f"Codex no longer trusts {real}", closed.stdout)
         self.assertEqual(codex.read_text(), before)
 
-    def test_a_codex_lane_on_the_host_is_suspended_by_the_session_its_hook_wrote_there(self) -> None:
-        # Its lane session hook wrote <lane>.session on the host: suspend asks the host's lane for it
-        # (`remote session`, against the mirror's generation and kind), as Herdr reads agent_session there.
-        done = self.lane("start", "lane-c", "--kind", "codex", "--cwd", str(self.cwd), "--machine", "box2",
-                         FAKE_AGENT_MODE="idle")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        none = self.lane("suspend", "lane-c", "--skip-unresumable")  # its coordinator (the caller) has no resume record
-        self.assertEqual(none.returncode, 1, none.stdout + none.stderr)
-        self.assertIn("its lane session hook recorded no session", none.stderr)
-        generation = self.mirror("lane-c")["generation"]
-        session = "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
-        (self.peer_lanes / "lane-c.session").write_text(json.dumps(
-            {"harness": "codex", "session": session, "generation": generation, "cwd": str(self.cwd)}))
-        # another start's file: never taken
-        (self.peer_lanes / "lane-c.session").write_text(json.dumps(
-            {"harness": "codex", "session": "other", "generation": "other-start", "cwd": str(self.cwd)}))
-        stale = self.lane("suspend", "lane-c", "--skip-unresumable")
-        self.assertIn("its lane session hook recorded no session", stale.stderr)
-        (self.peer_lanes / "lane-c.session").write_text(json.dumps(
-            {"harness": "codex", "session": session, "generation": generation, "cwd": str(self.cwd)}))
-        dry = self.lane("suspend", "lane-c", "--skip-unresumable")
-        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
-        self.assertIn("would suspend lane lane-c: codex", dry.stdout)
-        self.assertNotIn(session, dry.stdout + dry.stderr)  # session IDs stay in the records
-        self.assertTrue(any("lane remote session --protocol 6 --backend rex --lane lane-c" in line
-                            for line in self.ssh_log.read_text().splitlines()), self.ssh_log.read_text())
-
     def agent_env_in(self, directory: Path, block: str) -> dict:
         path = directory / f"{block}.env"
         deadline = time.monotonic() + 10
@@ -584,7 +557,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertEqual(w_early.returncode, 0, w_early.stdout + w_early.stderr)
         self.assertIn("ends with 'RESULT: done' (lane working)", w_early.stdout)
         self.assertEqual(json.loads((self.lanes / "lane-r.sent").read_text())["delivered"]["state"], "working")
-        self.assertEqual(self.lane("ack", "lane-r").returncode, 0)  # the coordinator has it
+        self.assertEqual(self.lane("result", "lane-r").returncode, 0)  # the coordinator has it
         gate.write_text("go")
         w_settled = self.lane("watch", "lane-r", "--foreground", "--timeout-min", "0.3",
                               LANE_WATCH_REMOTE_POLL_S="0.2", LANE_WATCH_POLL_S="0.1")

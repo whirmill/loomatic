@@ -701,8 +701,8 @@ LANE_FILE = re.compile(r"[^A-Za-z0-9_.-]")  # mux_lane.state.state_path's saniti
 
 def lane_live(lane: str) -> bool:
     """Whether lane `lane` is open on this machine: its start record (<lane>.lane, a local lane) or its mirror
-    (<lane>.mirror, a lane started from another machine) is in the lane state directory. By name: `lane resume`
-    starts the same lane with a new generation, and its jobs from before the suspend stay its own."""
+    (<lane>.mirror, a lane started from another machine) is in the lane state directory. By name: a lane
+    restarted under its name has a new generation, and its jobs from before stay its own."""
     directory = mux_shared.lane_state_dir()
     stem = LANE_FILE.sub("_", lane)
     return any((directory / f"{stem}{suffix}").exists() for suffix in (".lane", ".mirror"))

@@ -81,12 +81,8 @@ Harness notes (`lane start --help`):
 - `--effort` translates to `--effort` (`claude`, `agy`), `-c model_reasoning_effort=` (`codex`) and
   `--thinking` (`pi`). agy model IDs can carry the effort (`agy models` lists them): leave `effort` out there.
 - `--model` is required for `--kind pi` (`pi auth check --model <MODEL> --json --no-refresh`).
-- A Codex lane in a checkout Codex does not trust yet gets that trust for its session only (`-c
-  projects={...}`, never saved), so its folder-trust dialog does not come, when this machine's Claude trusts a
-  checkout of the same repository: the rule Claude's trust dialog is answered under, and agy lanes get the same
-  session trust ([orchestration](orchestration.md#coordination-procedure-and-limits)). If the dialog comes anyway
-  it is answered under that rule; without the rule `lane start` exits 3 on it. `close` forgets only a trust Codex
-  saved because the lane's start stopped on that dialog.
+- Folder trust for Codex and agy lanes follows one rule, answered or pre-empted for the session only: [workspace
+  trust](orchestration-coordination.md#startup-steps).
 
 ## Operations lanes
 
@@ -115,9 +111,9 @@ never changes shared state.
 - A review never runs on the writer's vendor: route `review` to another vendor than `writer`, and review
   work written by the `review` route's vendor with an explicit `--kind/--model` of another vendor.
 - Every review runs `--read-only` in its own pinned Worktrunk worktree (`--wt-branch review/<slug> --base
-  <commit-sha>`), reading the diff, tests, and acceptance criteria, never the writer's transcript. A branch
-  someone else wrote is reviewed from a default-branch worktree and read with `git diff`/`show`, never
-  checked out or run ([fresh main](orchestration.md)).
+  <commit-sha>`), reading the diff, tests, and acceptance criteria, never the writer's transcript. A branch someone else
+  wrote is reviewed from a default-branch worktree and read as data, never checked out or run
+  ([read-only review worktrees](orchestration-coordination.md#startup-steps)).
 
 ## Test-author routing: relative to the implementer's vendor
 
@@ -142,7 +138,8 @@ effort = "high"
 - **Vendor of a route:** `claude` is anthropic and `codex` openai whatever the model; `agy` by its model ID or
   display name (`gemini-*` or `Gemini ...` google, `claude-*` or `Claude ...` anthropic; no model: unknown, as
   agy hosts both); `pi` by the provider of `<provider>/<model>` (`google-ai-ultra`
-  google, `openai-codex` and `openai` openai, `anthropic` anthropic). A candidate or a candidate's fallback of
+  google, `openai-codex` and `openai` openai, `anthropic` anthropic;
+  `openrouter/<vendor>/<model>` or `openrouter-alt/<vendor>/<model>` by `<vendor>`: `anthropic`, `google` or `openai`, any other unknown). A candidate or a candidate's fallback of
   no known vendor refuses the table (`routing.vendor()` in `mux/lib/mux_lane/routing.py`).
 - **The implementer's vendor:** test first, before the implementer lane exists, `--implementer-role <role>`
   (usually `writer`) takes the vendor of that role's route in this table (its primary); a missing role, a
@@ -234,8 +231,7 @@ model = "<model>"   # agy model IDs carry the effort
   `lane result`. If the fallback fails too, the start stops with both reasons.
 - **Flags:** `--fallback` forces the declared fallback as it is (no `--kind`, `--model` or `--effort`);
   `--no-fallback` forbids it; explicit `--model`/`--effort` pin the primary. Both flags need `--role`, exclude
-  each other and are refused with `--resume`, which never switches harness (`lane resume` keeps the route the
-  lane ran on).
+  each other and are refused with `--resume`, which never switches harness.
 - **Quota markers:** `<state dir>/.quota/` on the coordinator's machine (`lane quota` lists them), keyed by
   kind and model (`pi/<provider>/<model>`) and valid for every machine started from that
   coordinator. Only `lane wait` and `lane watch` write one, when a lane fails and its harness's structured

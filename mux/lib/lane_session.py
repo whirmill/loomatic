@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lane session hook: record the session a lane's Codex or agy runs, for `lane suspend` (docs/mux.md).
+"""Lane session hook: record the session a lane's Codex or agy runs (docs/mux.md).
 
 Codex (SessionStart: `session_id`) and agy (PreInvocation: `conversationId`) hand their session to a hook, and
 nowhere else a lane can read it on Rex: they write no OSC 7577 Program Resume record, and their session stores

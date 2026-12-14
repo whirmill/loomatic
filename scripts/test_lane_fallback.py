@@ -637,20 +637,10 @@ class FallbackStartTests(LifecycleTestCase):
         self.assertEqual(clamped.returncode, 0, clamped.stderr)
         self.assertIn("(in 24h 00m)", clamped.stdout)
         self.mark("clear")
-        # The marker directory is no lane directory: inventory never lists it.
+        # The marker directory is no lane directory: prune --dry-run never lists it.
         self.mark("mark", "codex")
-        inventory = json.loads(self.run_tool("inventory", "--json").stdout)
-        self.assertNotIn(".quota", json.dumps(inventory))
-
-    def test_resume_keeps_the_recorded_route(self) -> None:
-        suspend = lane_module("suspend")
-        args = suspend.lane_args({"name": "rev-a", "kind": "agy", "cwd": "/w", "session": "s-1", "role": "review",
-                                  "fallback": {"primary": {"kind": "pi"}, "reason": "--fallback"}},
-                                 "herdr", "w1", None, False)
-        self.assertEqual((args.kind, args.role, args.fallback_from["reason"]), ("agy", "review", "--fallback"))
-        self.assertFalse(hasattr(args, "route_plan"))  # never planned again: a resume never switches harness
-        self.assertIn("fallback", suspend.LANE_FIELDS)
-
+        dry = json.loads(self.run_tool("prune", "--dry-run", "--json").stdout)
+        self.assertNotIn(".quota", json.dumps(dry))
 
 class FallbackMachineTests(unittest.TestCase):
     """On --machine the login checks run there: the fallback gets its own remote preflight."""

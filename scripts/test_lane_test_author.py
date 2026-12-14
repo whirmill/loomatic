@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """`lane start --role test-author`: relative-vendor routing, candidate table validation, VENDORS output,
-quota recovery and suspend/resume (issue #28).
+quota recovery (issue #28).
 
 Hermetic only: temporary state and config directories, fake routing tables and the Herdr fake of
 test_lane_core.py; never starts a live harness or touches user state.
@@ -94,6 +94,17 @@ class VendorDerivationTests(unittest.TestCase):
             ("pi", "openai-codex/gpt-6.1-sol", "openai"),
             ("pi", "openai/gpt-6", "openai"),
             ("pi", "anthropic/claude-opus-5-5", "anthropic"),
+            ("pi", "openrouter/anthropic/claude-opus", "anthropic"),
+            ("pi", "openrouter/anthropic/claude-opus-5.5", "anthropic"),
+            ("pi", "openrouter/anthropic/claude-opus-5.5:batch", "anthropic"),
+            ("pi", "openrouter/google/gemini-4-neon", "google"),
+            ("pi", "openrouter-alt/google/gemini-4-neon:free", "google"),
+            ("pi", "OpenRouter-Alt/Google/Gemini-4-Neon", "google"),
+            ("pi", "  openrouter/openai/gpt-6-luna  ", "openai"),
+            ("pi", "openrouter/openai/gpt-6.1-sol", "openai"),
+            ("pi", "openrouter-alt/anthropic/claude-opus-5.5", "anthropic"),
+            ("pi", "openrouter-alt/google/gemini-4-neon", "google"),
+            ("pi", "openrouter-alt/openai/gpt-6.1-sol", "openai"),
         )
         for kind, model, expected in known:
             with self.subTest(kind=kind, model=model):
@@ -114,7 +125,24 @@ class VendorDerivationTests(unittest.TestCase):
             ("pi", "google-ai-ultra"),
             ("pi", "google-ai-ultra/"),
             ("pi", "/gemini-4-neon"),
-            ("pi", "openrouter/anthropic/claude-opus"),
+            ("pi", "openrouter/google"),
+            ("pi", "openrouter/google//"),
+            ("pi", "openrouter-alt/google//gemini-4-neon"),
+            ("pi", "openrouter/google/gemini-4-neon/"),
+            ("pi", "openrouter/google/anthropic/claude-opus-5.5"),
+            ("pi", "openrouter/google/:batch"),
+            ("pi", "openrouter/google/gemini-4-neon:"),
+            ("pi", "openrouter/google/gemini 4"),
+            ("pi", "openrouter/google/ /x"),
+            ("pi", "openrouter/google/gemini-4-neon::batch"),
+            ("pi", "openrouter-alt"),
+            ("pi", "openrouter-alt/"),
+            ("pi", "openrouter-alt//gemini-4-neon"),
+            ("pi", "openrouter-alt/zai/glm-5.3-flash"),
+            ("pi", "openrouter-alt/radius/model"),
+            ("pi", "openrouter-alt/vast/model"),
+            ("pi", "openrouter-alt/azure/model"),
+            ("pi", "openrouter-alt/google/"),
             ("pi", "zai/glm-5.3-flash"),
             ("pi", "google/gemini-4-neon"),
             ("pi", "google-vertex/gemini-4-neon"),
@@ -514,7 +542,7 @@ class TestAuthorPlanTests(unittest.TestCase):
 
 
 class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
-    """End-to-end start (VENDORS line, records, ledger, fallback), help text, quota and suspend/resume."""
+    """End-to-end start (VENDORS line, records, ledger, fallback), help text and quota."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -547,6 +575,32 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
         [start_ev] = [row for row in self.events("tests-a") if row["ev"] == "start"]
         self.assertEqual(start_ev["model"], "google-ai-ultra/gemini-4-neon")
         self.assertEqual(start_ev["vendors"], record["vendors"])
+
+    def test_openrouter_alt_vendor_routes_are_used_by_start(self) -> None:
+        google = (
+            '[[roles.test-author]]\nkind = "pi"\nmodel = "openrouter-alt/google/gemini-4-neon"\n'
+            'effort = "high"\n'
+        )
+        accepted = self.run_tool(
+            "start", "tests-openrouter-google", "--role", "test-author", "--implementer-vendor", "anthropic",
+            "--cwd", str(self.cwd), **self.routing(google),
+        )
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertIn("-> test-author google", accepted.stdout)
+        self.assertEqual(self.lane_record("tests-openrouter-google")["model"], "openrouter-alt/google/gemini-4-neon")
+
+        anthropic = (
+            '[[roles.test-author]]\nkind = "pi"\nmodel = "openrouter-alt/anthropic/claude-opus-5.5"\n'
+            'effort = "high"\n'
+        )
+        refused = self.run_tool(
+            "start", "tests-openrouter-anthropic", "--role", "test-author", "--implementer-vendor", "anthropic",
+            "--cwd", str(self.cwd), **self.routing(anthropic),
+        )
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("every [[roles.test-author]] candidate", refused.stderr)
+        self.assertIn("implementer's vendor anthropic", refused.stderr)
+        self.assertFalse((self.base / "xdg/lane/tests-openrouter-anthropic.lane").exists())
 
     def test_closed_implementer_lane_supplies_vendor_via_ledger_start_event(self) -> None:
         impl = self.run_tool("start", "impl-x", "--role", "writer", "--cwd", str(self.cwd), **self.table)
@@ -653,16 +707,6 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
             }))
             text_sv, _ = quota.on_failure("tests-sv", ALLOWANCE, "wait")
             self.assertIn("--implementer-vendor google --same-vendor-approved", text_sv)
-
-    def test_suspend_preserves_vendors_for_resume(self) -> None:
-        suspend = lane_module("suspend")
-        self.assertIn("vendors", suspend.LANE_FIELDS)
-        vendors = {"implementer": "anthropic", "author": "google", "source": "--implementer-vendor"}
-        args = suspend.lane_args({
-            "name": "tests-r", "kind": "pi", "cwd": "/w", "session": "s-1",
-            "role": "test-author", "vendors": vendors,
-        }, "herdr", "w1", None, False)
-        self.assertEqual(args.vendor_pair, vendors)
 
     def test_quota_declared_fallback_and_recovery_respect_same_vendor_drop(self) -> None:
         # carbon-b F11: a test-author candidate whose fallback matches the implementer's vendor has no usable fallback.

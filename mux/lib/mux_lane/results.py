@@ -56,24 +56,6 @@ def result_step(lane: str, line: str, close_on_done: bool = False) -> str:
     return f"{read}{close} Open lanes: {ctx.TOOL} status."
 
 
-def ack_results(lanes: list[str]) -> int:
-    """`lane ack`: acknowledge each lane's delivered result without reading it again."""
-    failed = 0
-    for lane in lanes:
-        try:
-            owed = ledger.acknowledge(lane, via="ack", strict=True)
-        except (OSError, LaneError) as error:
-            print(f"{lane}: not acknowledged ({error}); run {ctx.TOOL} ack {lane} again.", file=sys.stderr)
-            failed += 1
-            continue
-        if owed is None:
-            print(f"{lane}: no unacknowledged result (nothing to do).")
-        else:
-            print(f"{lane}: acknowledged {str(owed.get('line') or 'RESULT:')[:160]!r} (told via "
-                  f"{owed.get('via') or 'a wait or watch'}, event #{owed.get('event')}): watch and wait arm again.")
-    return 1 if failed else 0
-
-
 def fallback_text(role: object, fallback: dict) -> str:
     """A start record's or start event's `fallback` (starting.routed_check), as status, history and result say it."""
     primary = fallback.get("primary") if isinstance(fallback.get("primary"), dict) else {}
@@ -118,7 +100,7 @@ def show_result(lane: str, path: Path | None, lines: int) -> int:
         try:  # read: watch and wait arm again
             ledger.acknowledge(lane, via="result", sha256=sha, strict=True)
         except (OSError, LaneError) as error:
-            print(f"{lane}: its result was read but not acknowledged ({error}): run {ctx.TOOL} ack {lane}.",
+            print(f"{lane}: its result was read but not acknowledged ({error}): run {ctx.TOOL} result {lane} again.",
                   file=sys.stderr)
         if ctx.MACHINE:
             with contextlib.suppress(LaneError):

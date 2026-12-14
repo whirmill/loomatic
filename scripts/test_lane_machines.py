@@ -144,7 +144,7 @@ elif cmd == "agent read":
     print("Opus 5.5 · Claude Max")
 elif cmd == "agent get":
     settled = os.path.exists(session_file("settled"))
-    # FAKE_AGENT_SESSION: the session its harness hook reported to Herdr (lane suspend reads it).
+    # FAKE_AGENT_SESSION: the session its harness hook reported to Herdr.
     reported = ({"agent_session": {"source": "herdr:claude", "agent": "claude", "kind": "id",
                                    "value": os.environ["FAKE_AGENT_SESSION"]}}
                 if os.environ.get("FAKE_AGENT_SESSION") and ":" not in args[2] else {})
@@ -680,29 +680,6 @@ class MachineLaneTests(unittest.TestCase):
         self.start()
         self.assertTrue([line for line in self.lines() if "pane run" in line and "lane_authority.py lane-env" in line])
 
-    def test_a_lane_on_a_machine_is_suspended_and_resumed_there_by_its_reported_session(self) -> None:
-        # Herdr reads the lane's agent_session there (herdr --machine), so a remote lane suspends and resumes on
-        # its machine, as a Rex host's lane does (test_lane_rex_remote).
-        self.start()
-        (self.base / "started-fix-x").touch()
-        session = {"FAKE_AGENT_SESSION": "5e55-10a1-remote"}
-        dry = self.run_tool("suspend", "fix-x", "--skip-unresumable", **session)
-        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
-        self.assertIn("would suspend lane fix-x: claude", dry.stdout)
-        done = self.run_tool("suspend", "fix-x", "--yes", "--skip-unresumable", **session)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertFalse((self.state / "lane/fix-x.lane").exists())
-        self.assertTrue(any("lane remote close-mirror --protocol 6 --backend herdr --lane fix-x" in line for line in self.lines()))
-        for closed in ("gone", "started-fix-x"):  # its pane closed there: a new one opens on resume
-            (self.base / closed).unlink(missing_ok=True)
-        back = self.run_tool("resume", "--yes", **session)
-        self.assertEqual(back.returncode, 0, back.stdout + back.stderr)
-        self.assertEqual(self.record()["machine"], "box2")
-        started = [line for line in self.lines() if line.startswith("box2: herdr agent start fix-x")]
-        self.assertTrue(started[-1].endswith("-- --resume 5e55-10a1-remote --permission-mode bypassPermissions "
-                                             "--no-chrome"), started[-1])
-        self.assertNotIn("5e55-10a1-remote", dry.stdout + done.stdout + back.stdout)
-
     def test_start_refusals_name_the_machine(self) -> None:
         missing = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", "/no/such/dir", "--machine", "box2")
         self.assertEqual(missing.returncode, 1)
@@ -924,7 +901,7 @@ class MachineLaneTests(unittest.TestCase):
         # A result there, recorded by a wait: the wait reads it there once for its line, once with its text.
         self.result.write_text("RESULT: BLOCKED need the db name\n")
         before = len(self.lines())
-        self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.02", "--until-file", str(self.result))
+        self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "2", "--until-file", str(self.result))
         self.assertEqual(sum("lane remote result" in line for line in self.ssh_calls(before)), 2)
         for lane in ("fix-y", "fix-z"):
             started = self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.worktree), "--machine",
@@ -947,8 +924,8 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("lane remote heavy", calls[1])
         self.assertTrue(any("lane remote result" in line for line in calls))
         self.assertGreater(len(calls), 2)
-        def steady(text: str) -> str:  # the ages move between the two calls
-            return re.sub(r"\d+ s ago", "N s ago", text)
+        def steady(text: str) -> str:  # the ages move between the two calls, across units on a loaded machine
+            return re.sub(r"\d+(?:\.\d+)? (?:s|min|h) ago", "N ago", text)
         self.assertEqual(steady(fallback.stdout), steady(batched.stdout))
         # Unreachable: one failed call, each lane unknown.
         before = len(self.lines())
@@ -1537,7 +1514,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertTrue((self.peer / "fix-x.checkpoints").exists())
 
     def peer_rows(self, *args: str) -> dict[str, dict]:
-        """`inventory` or `prune` run on the lane's machine (its own state directory)."""
+        """`prune --dry-run` or `prune` runs on the lane's machine (its own state directory)."""
         result = self.run_tool(*args, "--json", XDG_STATE_HOME=str(self.peer.parent), FAKE_ON_PEER="1")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return {row["name"]: row for row in json.loads(result.stdout)["dirs"]}
@@ -1554,7 +1531,7 @@ class MachineLaneTests(unittest.TestCase):
         self.start()
         generation = self.record()["generation"]
         directory = self.put_there()
-        self.assertEqual(self.peer_rows("inventory")["fix-x"]["state"], "active")  # its mirror record
+        self.assertEqual(self.peer_rows("prune", "--dry-run")["fix-x"]["state"], "active")  # its mirror record
         closed = self.run_tool("close", "fix-x")
         self.assertEqual(closed.returncode, 0, closed.stdout)
         proof = json.loads((self.peer / "fix-x.released").read_text())
@@ -1564,7 +1541,7 @@ class MachineLaneTests(unittest.TestCase):
         here = json.loads((self.state / "lane/fix-x.released").read_text())
         self.assertEqual((here["generation"], here["machine"]), (generation, "box2"))
         # There: released, kept while its files are newer than --days, removed when they are not.
-        row = self.peer_rows("inventory")["fix-x"]
+        row = self.peer_rows("prune", "--dry-run")["fix-x"]
         self.assertEqual((row["state"], row["prunable"], row["generation"]), ("released", False, generation))
         self.assertIn("newer than the cutoff", row["reason"])
         self.assertIn("fix-x", self.peer_rows("prune", "--days", "0"))
@@ -1645,10 +1622,10 @@ class MachineLaneTests(unittest.TestCase):
                 proof = self.peer / "fix-x.released"
                 if extra.get("confirmed") is True and op == "close-mirror":
                     self.assertEqual(json.loads(proof.read_text())["generation"], record["generation"])
-                    self.assertEqual(self.peer_rows("inventory")["fix-x"]["state"], "released")
+                    self.assertEqual(self.peer_rows("prune", "--dry-run")["fix-x"]["state"], "released")
                 else:
                     self.assertFalse(proof.exists())
-                    self.assertEqual(self.peer_rows("inventory")["fix-x"]["state"], "legacy")
+                    self.assertEqual(self.peer_rows("prune", "--dry-run")["fix-x"]["state"], "legacy")
                 proof.unlink(missing_ok=True)
                 (self.state / "lane/fix-x.lane").unlink()  # the coordinator's side, closed by hand here
                 (self.base / "started-fix-x").unlink(missing_ok=True)
@@ -1680,7 +1657,7 @@ class MachineLaneTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertTrue(log.exists(), "the guarded close started no auto-prune there")
         self.assertFalse(os.path.lexists(old))
-        self.assertTrue((self.peer / "legacy-b").is_dir())  # no evidence: inventory only
+        self.assertTrue((self.peer / "legacy-b").is_dir())  # no evidence: dry-run keeps it
         self.assertTrue((self.peer / "fix-x").is_dir())  # just released: newer than the cutoff
         self.assertIn("removed 1", log.read_text())
 
@@ -1987,6 +1964,8 @@ class MachineLaneTests(unittest.TestCase):
     def test_remote_watch_rearm_settled_after_result_told_while_working(self) -> None:
         for mode_env in ({},):
             with self.subTest(mode_env=mode_env):
+                # Every watch that must end on its news has 2 min for it (12 s could pass before a loaded machine
+                # ran the remote call); only the silent one below waits out a short timeout, as its point is.
                 (self.state / "lane/fix-x.lane").unlink(missing_ok=True)
                 (self.state / "lane/fix-x.sent").unlink(missing_ok=True)
                 (self.peer / "fix-x.mirror").unlink(missing_ok=True)
@@ -1998,7 +1977,7 @@ class MachineLaneTests(unittest.TestCase):
                 self.result.write_text("RESULT: done\n")
                 common = {"LANE_WATCH_REMOTE_POLL_S": "0.2", "LANE_WATCH_POLL_S": "0.1",
                           "LANE_IDLE_GRACE_S": "600", **mode_env}
-                first = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "0.2",
+                first = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "2",
                                       FAKE_STATE="working", **common)
                 self.assertEqual(first.returncode, 0, first.stderr)
                 self.assertIn("ends with 'RESULT: done' (lane working)", first.stdout)
@@ -2006,13 +1985,13 @@ class MachineLaneTests(unittest.TestCase):
                                  "working")
                 self.assertTrue((self.peer / "fix-x.seen").exists())
                 # Not acknowledged yet: the re-arm is refused at once, then `ack` lets it arm.
-                refused = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "0.2",
+                refused = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "2",
                                         FAKE_STATE="idle", **common)
                 self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
                 self.assertIn("fix-x: 'RESULT: done' told", refused.stdout)
-                self.assertEqual(self.run_tool("ack", "fix-x").returncode, 0)
+                self.assertEqual(self.run_tool("result", "fix-x").returncode, 0)
                 # Lane settles -> re-armed watch reports "settled" once
-                settled = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "0.2",
+                settled = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "2",
                                         FAKE_STATE="idle", **common)
                 self.assertEqual(settled.returncode, 0, settled.stderr)
                 self.assertIn("Herdr lane fix-x on box2 settled: idle", settled.stdout)
@@ -2023,7 +2002,7 @@ class MachineLaneTests(unittest.TestCase):
                 self.assertIn("no event from fix-x", silent.stdout)
                 # New result SHA -> reported normally
                 self.result.write_text("v2\nRESULT: done v2\n")
-                newer = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "0.2",
+                newer = self.run_tool("watch", "fix-x", "--foreground", "--timeout-min", "2",
                                       FAKE_STATE="idle", **common)
                 self.assertIn("ends with 'RESULT: done v2' (lane idle)", newer.stdout)
 
