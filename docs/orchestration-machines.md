@@ -229,7 +229,7 @@ SSH failure (255) stays "not reachable over SSH".
   leaving the other files alone. If the route or identity is uncertain, do
   not release, rename or edit the mirror and do not synthesize a marker.
 
-## Lane directories: inventory and prune
+## Lane directories: prune
 
 A lane's directory, `<state dir>/<lane>/` (put files, briefs, `--new-result`
 files), outlives its lane, so released ones pile up (gigabytes and hundreds of
@@ -237,13 +237,15 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
 `lane prune`, and automatic at most once a day (below);
 `start` and `close` never scan a directory themselves.
 
-- `lane inventory [--days N] [--json]` lists every directory with its
-  size and state: `active` (a `.lane` or `.mirror` record exists, an empty
+- `lane prune --dry-run [--days N] [--json]` lists every directory with its
+  state: `active` (a `.lane` or `.mirror` record exists, an empty
   start reservation included: existence, not JSON), `released` (positive
   release evidence), `legacy` (no evidence: listed, never removed),
   `symlink` (never followed) and `quarantine` (left by an interrupted prune),
-  and why `prune` would or would not remove it. Read-only: it writes nothing
-  and only lstats inside a directory.
+  and why `prune` would or would not remove it (JSON: a `dirs` list with
+  `state`, `prunable`, `reason`, `generation`). Read-only, also on a lane's
+  machine: it writes nothing and only lstats inside a directory. Removed in
+  #138: `lane inventory`.
 - `lane prune [--days N] [--dry-run] [--json]` removes a directory only
   when all hold: `<lane>.released` is a regular file for this lane naming
   this machine (`machine: null`; a remote lane's marker on its coordinator
@@ -251,13 +253,12 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   of that name; no live wait armed on it (`.pid`, `.watch`, `.remote-pid`);
   no start or mirror record, delivery record or live wait of another lane
   names a path inside it (a writer's cwd, a `--until-file`, a
-  `--checkpoint-file`, a brief); the name was not started again after the
+  progress file an older send recorded, a brief); the name was not started again after the
   release (its event log here); and no file or directory in it is newer than
   `--days` (default `LANE_PRUNE_DAYS`, 14) or was written after the
   release (the scan stops at the first one). `--dry-run` lists the verdicts
-  without removing anything. `--days` must be finite and not negative. Only
-  `inventory` sizes every directory and prints a total; `prune` sizes only
-  what it removes (or would), so its summary and JSON carry no total.
+  without removing anything. `--days` must be finite and not negative. `prune`
+  sizes only what it removes (or would), so its summary and JSON carry no total.
 - A marker counts only when it is a regular file (not a link) holding
   `v: 1` (an integer), this lane's name, a non-empty generation, a finite
   `released_at` not in the future and an explicit `machine: null`; anything
@@ -266,10 +267,10 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   one).
 - Seen references differ per machine. On a coordinator prune reads every
   lane's start record, delivery record (`.sent`: `--until-file`,
-  `--checkpoint-file`) and the lanes' briefs. On a lane's machine there is no
+  an older send's progress file) and the lanes' briefs. On a lane's machine there is no
   `.sent` and no brief record: prune sees the mirror records (a lane's cwd,
   the result file of a running wait) and the pid files of live remote waits, not
-  another remote lane's `--checkpoint-file` or a brief path that no wait
+  another remote lane's progress file or a brief path that no wait
   names yet. Such cross-lane paths inside another lane's directory are
   unusual (a lane's own files are in its own, active directory); keep them
   out of released directories, or prune on that machine with `--dry-run`
@@ -292,7 +293,7 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   rollback, or an older coordinator that closed the pane itself) never writes
   it, and a missing field means no evidence. `start` and `close` keep a marker
   while its lane directory exists (their flat prune skips it). Directories
-  from before the marker existed stay legacy: inventory shows them; remove one
+  from before the marker existed stay legacy: `prune --dry-run` lists them; remove one
   by hand only after checking it, or leave it.
 - Mixed versions. An older coordinator with a newer lane machine: the older
   coordinator never sends `"confirmed"` (and one that predates `close-mirror`
@@ -316,7 +317,7 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   would: the same survey, scan, recheck, quarantine and rescan, with the
   cutoff `LANE_PRUNE_DAYS` (default 14; a value that is not a finite
   number of at least one day skips the run). Legacy directories (no release
-  evidence) stay inventory-only. Each run appends one line to
+  evidence) stay listed only. Each run appends one line to
   `.auto-prune/log` (the last 200 kept): what it removed with sizes, what it
   kept by state, any directory left in quarantine. `LANE_AUTO_PRUNE=0`
   (or `false`, `no`, `off`) turns it off; the explicit commands stay.

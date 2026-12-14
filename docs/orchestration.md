@@ -486,7 +486,7 @@ nests at most one coordinator level and never broadens authority
   any lane: its project, the authority it holds (its `--allow` and what it may
   answer for you) and how it reports (checkpoints, its result file).
 - **What it may do.** From its own pane it runs `start`, `brief`, `put`,
-  `send`, `wait`, `watch`, `allow`, `ack`, `close`, `quota mark` and
+  `send`, `wait`, `watch`, `allow`, `close`, `quota mark` and
   `prune --dry-run` like a coordinator, on its own lanes only. Each lane it
   starts holds `depth = 2`, `parent = <sub>` and its pane as `coordinator`, and
   never orchestrates, on whichever multiplexer or machine it runs (its
@@ -494,7 +494,7 @@ nests at most one coordinator level and never broadens authority
   It never starts another coordinator lane (`MAX_DEPTH = 2`), never grants a
   capability it does not hold itself (`start --allow`, `lane allow`), never
   drives a lane it did not start, whatever the `lane_ownership` mode, and never
-  passes `--take-over` (refused, its own lanes included). `suspend`, `resume`, a
+  passes `--take-over` (refused, its own lanes included). A
   real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
   write records or lane files (`watch` and `lanes` included: they record a result file and marker in a mirror and a
   `.remote-pid`), create a worktree or fast-forward a checkout (`worktree`, `fresh`) stay a root's.
@@ -529,8 +529,7 @@ nests at most one coordinator level and never broadens authority
   `lane remote` trusts its SSH caller: the ops that write records or lane files refuse a caller whose lane variables are
   set, but a lane that drops them or SSHes to a machine reaches the peer protocol as a root would. A remote sub's lanes
   are recorded on its machine, so the root's `status` and `close --cascade` do not see them from here: close them
-  through the sub, or on that machine. `lane suspend`/`resume` do not know sub-coordinators yet: close or wait out a
-  sub's lanes first. A sub's own workspace, shares (lanes and heavy slots per sub) and handover (`--adopt`) are not part
+  through the sub, or on that machine. A sub's own workspace, shares (lanes and heavy slots per sub) and handover (`--adopt`) are not part
   of this first level (#116, #117).
 
 ## Promoting a lane to coordinator
@@ -542,15 +541,14 @@ takes over the lanes instead, and only when the user asks for it.
 What stays refused, and why:
 
 - **Orchestration from a lane.** `lane` refuses `start`,
-  `brief`, `send`, `wait`, `watch`, `allow`, `put`, `close`, `suspend`,
-  `resume`, `ack`, a quota change and a real `prune` inside a lane (`refuse_in_lane()` in
+  `brief`, `send`, `wait`, `watch`, `allow`, `put`, `close`, a quota change and a real `prune` inside a lane (`refuse_in_lane()` in
   `mux/lib/mux_lane/api.py`): the caller is a lane when `LOOMATIC_LANE` is
   set or when its own pane or block matches a lane's start record. `start`
   exports `LOOMATIC_LANE` into the lane's pane or block, so it stays in the
   harness's process environment (Pi's `lane_wait` included) and in a harness
   restarted there; unsetting it in a shell changes nothing for the running
   harness. `whoami`, `status`, `checkpoint`, `read`, `result`, `history`,
-  `inventory`, `quota list` and `prune --dry-run` stay available. The reason is
+  `quota list` and `prune --dry-run` stay available. The reason is
   the contract's: delegation nests at most one coordinator level, and a lane's
   authority is its brief, not the user's. The one exception is a coordinator
   lane a root started ([sub-coordinators](#sub-coordinators-coordinator-lanes)),
@@ -643,42 +641,16 @@ Preview first (`mux handoff <block-or-pane-id> --adopt-lanes`, the default dry r
 one resumed instance on the target and rewrites `coordinator` on the local lane records. From the resumed coordinator,
 run `lane status` and re-arm `lane watch`/`lane wait` on any working lanes.
 
-### Suspend and resume for maintenance (`lane suspend`, `lane resume`)
+### Maintenance and session resume (`lane start --resume`)
 
-A harness, Rex or Herdr upgrade, a server restart or a reboot that needs zero
-running lanes does not have to lose them (full reference in
-[mux.md](mux.md#suspend-and-resume-lane-suspend-lane-resume)). Run both from a
-terminal that is not one of the coordinators (a plain shell, SSH), or pass
-`--exclude-self` to keep your own coordinator running:
-
-1. **Preview.** `lane suspend --all` (or `lane suspend <lane>...`) prints the
-   plan: every lane's session found, the coordinators that would stop, the
-   waits and watches armed on them; on Herdr each lane's and coordinator's
-   session comes from its `agent_session`, and Codex and agy lanes on Rex take
-   theirs from the lane session hook (`<lane>.session`). A lane or coordinator
-   with no session is refused, printing the manual resume command;
-   `--skip-unresumable` leaves them running and suspends the rest.
-2. **Suspend.** `lane suspend --all --yes` waits up to `--wait-settled`
-   seconds (120) for working lanes, refusing then unless `--interrupt`; stops
-   the waits and watches armed on them; writes the snapshot (0600); closes each
-   lane normally (released: no guard notice; its mux-jobs left as they are) and
-   stops the coordinators last.
-3. **Maintain**, then **resume**: `lane resume --yes` brings each lane and
-   coordinator back on its own multiplexer (`--to rex|herdr` moves them all,
-   `--to herdr` from a Rex snapshot being the break-glass direction). A
-   coordinator Rex already restored is adopted, never started twice; each
-   lane starts again through `lane start --resume` with its recorded flags,
-   for its coordinator. Run the printed
-   `lane watch` commands from each coordinator (and `lane send <lane>
-   'continue'` for a lane suspended mid-turn): resume never types into a
-   coordinator's pane.
-
-Resume by hand what suspend cannot (a lane with no recorded session): in the
-lane's cwd, `codex resume <session-id>` (or `codex resume` for the picker) and
-`agy --conversation <conversation-id>`; never `--last` or `--continue`, which
-pick the newest session in that directory. A single lane can also come back on
-its own with `lane start <name> --kind <kind> --cwd <path> --resume
-<session>`.
+Removed in #138: `lane suspend` and `lane resume` (they exit 2 naming `lane start --resume`). For a harness, Rex or
+Herdr upgrade, a restart or a reboot that needs zero running lanes: let the lanes settle, `lane close` the accepted
+ones, and note each session ID (in the lane's cwd, `codex resume` for the picker, `agy --conversation
+<conversation-id>`; a Codex or agy lane's session is also in `<lane>.session`, written by the lane session hook;
+never `--last` or `--continue`, which pick the newest session in that directory). Afterwards a lane comes back with
+`lane start <name> --kind <kind> --cwd <path> --resume <session>` (full reference:
+[mux.md](mux.md#resuming-a-session-by-hand-lane-start---resume)); every other flag is passed again, and `lane send`
+tells it to continue.
 
 ## Lanes on other machines
 
