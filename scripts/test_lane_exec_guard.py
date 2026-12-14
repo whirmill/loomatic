@@ -1488,6 +1488,93 @@ print(json.dumps({"result": {"process_info": {"shell_pid": PID}}}))
                         context=f"{backend} {phase}",
                     )
 
+    def test_pane_root_probe_uses_fixed_cwd_never_callers_cwd(self) -> None:
+        """Issue #130 AC2: lane_auth.lanes.pane_root() runs its multiplexer probe with a fixed cwd (e.g. '/'),
+        never the caller's cwd, for both Rex and Herdr (recorded routes and legacy routes) and through exec_lane."""
+        probe_log = self.base / "probe-cwd.jsonl"
+        probe_dir = self.base / "probe-cwd-bin"
+        probe_dir.mkdir()
+        shebang = self._python_shebang()
+        # State baked into the probe fakes, never read from caller env (probe_env strips caller env).
+        self.box.write(
+            probe_dir / "rex",
+            shebang
+            + "import json, os\n"
+            + f"LOG = {str(probe_log)!r}\n"
+            + f"PID = {os.getpid()}\n"
+            + 'with open(LOG, "a") as fh:\n'
+            + '    fh.write(json.dumps({"backend": "rex", "cwd": os.getcwd()}) + "\\n")\n'
+            + 'print(json.dumps({"child": {"pid": PID}}))\n',
+        )
+        self.box.write(
+            probe_dir / "herdr",
+            shebang
+            + "import json, os\n"
+            + f"LOG = {str(probe_log)!r}\n"
+            + f"PID = {os.getpid()}\n"
+            + 'with open(LOG, "a") as fh:\n'
+            + '    fh.write(json.dumps({"backend": "herdr", "cwd": os.getcwd()}) + "\\n")\n'
+            + 'print(json.dumps({"result": {"process_info": {"shell_pid": PID}}}))\n',
+        )
+
+        caller_a = self.base / "untrusted-caller-cwd-a"
+        caller_b = self.base / "untrusted-caller-cwd-b"
+        caller_a.mkdir()
+        caller_b.mkdir()
+        state = self.base / "state-probe-cwd"
+        lanes = state / "lane"
+        lanes.mkdir(parents=True)
+
+        cases = (
+            ("rex-recorded", {
+                "pane_id": PANE, "backend": "rex", "allow": ["merge"],
+                "multiplexer": {"program": str(probe_dir / "rex"), "server": REX_SERVER},
+            }, {"XDG_STATE_HOME": str(state), "REX_BLOCK": PANE, "LOOMATIC_LANE": "lane-cwd"}),
+            ("herdr-recorded", {
+                "pane_id": "w1:p2", "backend": "herdr", "allow": ["merge"],
+                "multiplexer": {"program": str(probe_dir / "herdr"), "server": HERDR_SOCKET},
+            }, {"XDG_STATE_HOME": str(state), "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-cwd"}),
+            ("rex-legacy", {
+                "pane_id": PANE, "backend": "rex", "allow": ["merge"],
+            }, {"PATH": str(probe_dir), "HOME": str(self.box.home), "XDG_STATE_HOME": str(state),
+                "REX_BLOCK": PANE, "LOOMATIC_LANE": "lane-cwd"}),
+            ("herdr-legacy", {
+                "pane_id": "w1:p2", "backend": "herdr", "session": "s1", "allow": ["merge"],
+            }, {"PATH": str(probe_dir), "HOME": str(self.box.home), "XDG_STATE_HOME": str(state),
+                "HERDR_PANE_ID": "w1:p2", "LOOMATIC_LANE": "lane-cwd"}),
+        )
+
+        saved_cwd = os.getcwd()
+        base_real = self.base.resolve()
+        try:
+            for label, record, env in cases:
+                (lanes / "lane-cwd.lane").write_text(json.dumps(record))
+                seen_cwds: list[str] = []
+                for caller_dir in (caller_a, caller_b):
+                    os.chdir(caller_dir)
+                    probe_log.write_text("")
+                    pid = lane_authority.pane_root(record, env)
+                    self.assertEqual(pid, os.getpid(), f"{label} ({caller_dir.name}): pane_root returned {pid!r}")
+                    bound = lane_authority.exec_lane(env)
+                    self.assertEqual(bound, ("lane-cwd", {"merge"}), f"{label} ({caller_dir.name}): exec_lane {bound!r}")
+                    entries = [json.loads(line) for line in probe_log.read_text().splitlines() if line.strip()]
+                    self.assertEqual(len(entries), 2, f"{label}: expected 2 probe calls, got {entries!r}")
+                    for entry in entries:
+                        seen_cwds.append(entry["cwd"])
+
+                with self.subTest(case=label):
+                    self.assertEqual(len(set(seen_cwds)), 1,
+                                     f"{label}: probe cwd varied with caller cwd: {seen_cwds!r}")
+                    fixed = seen_cwds[0]
+                    self.assertTrue(os.path.isabs(fixed), f"{label}: probe cwd not absolute: {fixed!r}")
+                    self.assertNotIn(os.path.realpath(fixed),
+                                     {os.path.realpath(caller_a), os.path.realpath(caller_b)},
+                                     f"{label}: probe inherited caller cwd: {fixed!r}")
+                    self.assertFalse(Path(fixed).resolve().is_relative_to(base_real),
+                                     f"{label}: probe cwd stayed inside caller workspace: {fixed!r}")
+        finally:
+            os.chdir(saved_cwd)
+
     def test_a_legacy_record_keeps_the_former_route(self) -> None:
         """A record written before records named their multiplexer (a lane open across the upgrade, a mirror an older peer wrote) has no
         multiplexer route: the guard asks rex/herdr on the caller's PATH, as before, and never fails on it."""

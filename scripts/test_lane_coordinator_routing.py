@@ -15,7 +15,9 @@ Pins:
 """
 from __future__ import annotations
 
+import argparse
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -23,7 +25,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_lane_core import TOOL, LifecycleTestCase, lane_events, no_auto_prune  # noqa: E402
+from test_lane_core import TOOL, LifecycleTestCase, lane_events, lane_module, no_auto_prune  # noqa: E402
 from test_lane_rex import CALLER, LaneRexTestCase  # noqa: E402
 from test_lane_sub_coordinator import (  # noqa: E402
     COORDINATOR_ROUTES,
@@ -154,6 +156,80 @@ class HerdrCoordinatorExplicitRouteTests(LifecycleTestCase):
         self.assertFalse((self.base / "xdg/lane/sub-none.lane").exists())
         assert_missing_coordinator_route_error(self, refused.stderr)
 
+    def test_coordinator_empty_or_whitespace_explicit_flags_refused_without_mutation(self) -> None:
+        """Issue #130 AC4 (Herdr): empty or whitespace-only --model/--effort counts as missing in
+        routing.explicit_plan, refused naming the flag with zero mutation (never a silent harness default)."""
+        missing_cfg = self.base / "empty-config-home"
+        missing_cfg.mkdir()
+        envs = (
+            ("table-without-coordinator", self.routing(REVIEW_ONLY_ROUTES)),
+            ("missing-table", {"XDG_CONFIG_HOME": str(missing_cfg)}),
+        )
+        cases = (
+            ("empty-model", "claude", "", "high", ("--model",)),
+            ("ws-model", "claude", "   \t ", "high", ("--model",)),
+            ("empty-effort", "claude", "claude-opus-5-5", "", ("--effort",)),
+            ("ws-effort", "claude", "claude-opus-5-5", "  \n ", ("--effort",)),
+            ("both-blank", "codex", "  ", "", ("--model", "--effort")),
+        )
+        for env_label, env in envs:
+            for case_label, kind, model, effort, expected_flags in cases:
+                name = f"sub-{case_label}"
+                with self.subTest(table=env_label, case=case_label):
+                    refused = self.run_tool(
+                        "start", name, "--role", "coordinator", "--kind", kind, "--model", model,
+                        "--effort", effort, "--cwd", str(self.cwd), **env,
+                    )
+                    self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+                    for flag in expected_flags:
+                        self.assertIn(flag, refused.stderr, (env_label, case_label, refused.stderr))
+                    self.assertEqual(self.calls_of("tab create"), [], (env_label, case_label))
+                    self.assertFalse((self.base / f"xdg/lane/{name}.lane").exists(), (env_label, case_label))
+
+
+class ExplicitPlanWhitespaceTests(unittest.TestCase):
+    """Issue #130 AC4 (unit): routing.explicit_plan / routing.plan treat empty or whitespace-only
+    --kind, --model or --effort as missing and refuse naming the flag."""
+
+    def test_explicit_plan_refuses_empty_or_whitespace_kind_model_or_effort(self) -> None:
+        routing = lane_module("routing")
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            with_table = base / "with-table/routing.toml"
+            with_table.parent.mkdir(parents=True)
+            with_table.write_text(REVIEW_ONLY_ROUTES)
+            missing_table = base / "no-table/routing.toml"
+
+            cases = (
+                ("empty-kind", "", "claude-opus-5-5", "high", ("--kind",)),
+                ("ws-kind", "   ", "claude-opus-5-5", "high", ("--kind",)),
+                ("empty-model", "claude", "", "high", ("--model",)),
+                ("ws-model", "claude", "\t  ", "high", ("--model",)),
+                ("empty-effort", "claude", "claude-opus-5-5", "", ("--effort",)),
+                ("ws-effort", "claude", "claude-opus-5-5", " \n ", ("--effort",)),
+                ("all-blank", " ", "", "\t", ("--kind", "--model", "--effort")),
+            )
+            for path_label, path in (("table-without-coordinator", with_table), ("missing-table", missing_table)):
+                for label, kind, model, effort, expected_flags in cases:
+                    args = argparse.Namespace(
+                        role="coordinator", kind=kind, model=model, effort=effort,
+                        fallback=False, no_fallback=False, resume=None,
+                    )
+                    with self.subTest(path=path_label, case=label, entry="explicit_plan"):
+                        with self.assertRaises(routing.LaneError) as ctx:
+                            routing.explicit_plan(args, "coordinator", path, False, False, None)
+                        msg = str(ctx.exception)
+                        for flag in expected_flags:
+                            self.assertIn(flag, msg, (path_label, label, msg))
+                        assert_missing_coordinator_route_error(self, msg)
+                    with self.subTest(path=path_label, case=label, entry="plan"):
+                        with self.assertRaises(routing.LaneError) as ctx:
+                            routing.plan(args, path=path)
+                        msg = str(ctx.exception)
+                        for flag in expected_flags:
+                            self.assertIn(flag, msg, (path_label, label, msg))
+                        assert_missing_coordinator_route_error(self, msg)
+
 
 class HerdrExplicitCoordinatorGrantTests(LifecycleTestCase):
     """A coordinator lane started with explicit flags (no [roles.coordinator] route) holds the real sub grant."""
@@ -249,6 +325,82 @@ class RexCoordinatorExplicitRouteTests(LaneRexTestCase):
         self.assertNotEqual(refused_none.returncode, 0, refused_none.stdout + refused_none.stderr)
         self.assertFalse((self.lanes / "sub-none.lane").exists())
         assert_missing_coordinator_route_error(self, refused_none.stderr)
+
+    def test_rex_coordinator_empty_or_whitespace_explicit_flags_refused_without_mutation(self) -> None:
+        """Issue #130 AC4 (Rex): empty or whitespace-only --model/--effort is refused naming the flag."""
+        missing_cfg = self.tmp / "empty-config"
+        missing_cfg.mkdir()
+        for label, kind, model, effort, expected_flags in (
+            ("empty-model", "claude", "", "high", ("--model",)),
+            ("ws-model", "claude", "  \t ", "high", ("--model",)),
+            ("empty-effort", "claude", "claude-opus-5-5", "", ("--effort",)),
+            ("ws-effort", "claude", "claude-opus-5-5", "   ", ("--effort",)),
+        ):
+            name = f"sub-rex-{label}"
+            with self.subTest(case=label):
+                refused = self.lane(
+                    "start", name, "--role", "coordinator", "--kind", kind, "--model", model,
+                    "--effort", effort, "--cwd", str(self.cwd), XDG_CONFIG_HOME=str(missing_cfg),
+                )
+                self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+                for flag in expected_flags:
+                    self.assertIn(flag, refused.stderr, (label, refused.stderr))
+                self.assertFalse((self.lanes / f"{name}.lane").exists(), label)
+
+    def test_rex_local_coordinator_without_guard_route_warns_even_without_allow(self) -> None:
+        """Issue #130 AC6 (Rex local): starting --role coordinator with no --allow when guard_route('rex') is
+        None warns that the lane cannot orchestrate; a non-coordinator lane with no --allow stays silent."""
+        empty_cfg = self.tmp / "empty-cfg-route"
+        empty_cfg.mkdir()
+        # Wrap fake rex so `whoami --json` omits `endpoint`, making guard_route("rex") return None.
+        wrap_executable(
+            self.bin, "rex", "rex-real",
+            "#!/bin/sh\n"
+            'skip=0\n'
+            'sub=""\n'
+            'has_json=0\n'
+            'for arg in "$@"; do\n'
+            '  if [ "$skip" = "1" ]; then\n'
+            '    skip=0\n'
+            '    continue\n'
+            '  fi\n'
+            '  case "$arg" in\n'
+            '    -S|--server|--timeout) skip=1; continue ;;\n'
+            '    --json) has_json=1; continue ;;\n'
+            '    -*) continue ;;\n'
+            '  esac\n'
+            '  if [ -z "$sub" ]; then\n'
+            '    sub="$arg"\n'
+            '  fi\n'
+            'done\n'
+            'if [ "$sub" = "whoami" ] && [ "$has_json" = "1" ]; then\n'
+            '  printf "{}\\n"\n'
+            "  exit 0\n"
+            "fi\n"
+            'exec "${0%/*}/rex-real" "$@"\n',
+        )
+
+        sub = self.lane(
+            "start", "sub-rex-noroute", "--role", "coordinator", "--kind", "claude",
+            "--model", "claude-opus-5-5", "--effort", "high", "--cwd", str(self.cwd),
+            FAKE_AGENT_MODE="idle", XDG_CONFIG_HOME=str(empty_cfg),
+        )
+        self.assertEqual(sub.returncode, 0, sub.stdout + sub.stderr + self.start_evidence("sub-rex-noroute"))
+        self.assertIsNone(self.record("sub-rex-noroute")["multiplexer"])
+        sub_out = sub.stdout + sub.stderr
+        self.assertRegex(sub_out, r"(?i)warning:", sub_out)
+        self.assertRegex(sub_out, r"(?i)orchestrat", sub_out)
+        self.assertIn("sub-rex-noroute", sub_out)
+
+        plain = self.lane(
+            "start", "plain-rex-noroute", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+            FAKE_AGENT_MODE="idle", XDG_CONFIG_HOME=str(empty_cfg),
+        )
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr + self.start_evidence("plain-rex-noroute"))
+        self.assertIsNone(self.record("plain-rex-noroute")["multiplexer"])
+        plain_out = (plain.stdout + plain.stderr).lower()
+        self.assertNotIn("cannot find", plain_out)
+        self.assertNotIn("orchestrat", plain_out)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

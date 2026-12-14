@@ -542,6 +542,67 @@ class MachineLaneTests(unittest.TestCase):
                       "in the text guard only, not at exec time", result.stdout)
         self.assertIsNone(json.loads((self.peer / "fix-x.mirror").read_text())["multiplexer"])
 
+    def test_coordinator_without_guard_route_warns_even_without_allow_while_plain_stays_silent(self) -> None:
+        """Issue #130 AC6 (Herdr remote & local): starting --role coordinator with no --allow prints a warning
+        naming that the lane cannot orchestrate when the multiplexer route is missing (peer guard_route=False
+        at starting.py:661 or local route=None at starting.py:621); non-coordinator lanes with no --allow stay
+        silent."""
+        empty_cfg = self.base / "empty-cfg"
+        empty_cfg.mkdir()
+
+        # 1. Remote coordinator start with no --allow and peer guard_route: False -> must warn.
+        rem_sub = self.run_tool(
+            "start", "sub-rem", "--role", "coordinator", "--kind", "claude", "--model", "claude-opus-5-5",
+            "--effort", "high", "--cwd", str(self.worktree), "--machine", "box2",
+            FAKE_NO_SESSIONS="1", XDG_CONFIG_HOME=str(empty_cfg),
+        )
+        self.assertEqual(rem_sub.returncode, 0, rem_sub.stdout + rem_sub.stderr)
+        self.assertIsNone(json.loads((self.peer / "sub-rem.mirror").read_text())["multiplexer"])
+        rem_sub_out = rem_sub.stdout + rem_sub.stderr
+        with self.subTest(case="remote-coordinator-no-allow"):
+            self.assertRegex(rem_sub_out, r"(?i)warning:", rem_sub_out)
+            self.assertRegex(rem_sub_out, r"(?i)orchestrat", rem_sub_out)
+            self.assertIn("sub-rem", rem_sub_out)
+            self.assertIn("box2", rem_sub_out)
+
+        # 2. Remote non-coordinator start with no --allow and peer guard_route: False -> stays silent.
+        rem_plain = self.run_tool(
+            "start", "plain-rem", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
+            "--share-cwd", FAKE_NO_SESSIONS="1", XDG_CONFIG_HOME=str(empty_cfg),
+        )
+        self.assertEqual(rem_plain.returncode, 0, rem_plain.stdout + rem_plain.stderr)
+        self.assertIsNone(json.loads((self.peer / "plain-rem.mirror").read_text())["multiplexer"])
+        rem_plain_out = (rem_plain.stdout + rem_plain.stderr).lower()
+        with self.subTest(case="remote-plain-no-allow-silent"):
+            self.assertNotIn("cannot find", rem_plain_out)
+            self.assertNotIn("orchestrat", rem_plain_out)
+
+        # 3. Local coordinator start with no --allow and local route is None -> must warn.
+        loc_sub = self.run_tool(
+            "start", "sub-loc", "--role", "coordinator", "--kind", "claude", "--model", "claude-opus-5-5",
+            "--effort", "high", "--cwd", str(self.worktree), "--share-cwd",
+            FAKE_NO_SESSIONS="1", HERDR_SOCKET_PATH="", XDG_CONFIG_HOME=str(empty_cfg),
+        )
+        self.assertEqual(loc_sub.returncode, 0, loc_sub.stdout + loc_sub.stderr)
+        self.assertIsNone(self.record("sub-loc")["multiplexer"])
+        loc_sub_out = loc_sub.stdout + loc_sub.stderr
+        with self.subTest(case="local-coordinator-no-allow"):
+            self.assertRegex(loc_sub_out, r"(?i)warning:", loc_sub_out)
+            self.assertRegex(loc_sub_out, r"(?i)orchestrat", loc_sub_out)
+            self.assertIn("sub-loc", loc_sub_out)
+
+        # 4. Local non-coordinator start with no --allow and local route is None -> stays silent.
+        loc_plain = self.run_tool(
+            "start", "plain-loc", "--kind", "claude", "--cwd", str(self.worktree), "--share-cwd",
+            FAKE_NO_SESSIONS="1", HERDR_SOCKET_PATH="", XDG_CONFIG_HOME=str(empty_cfg),
+        )
+        self.assertEqual(loc_plain.returncode, 0, loc_plain.stdout + loc_plain.stderr)
+        self.assertIsNone(self.record("plain-loc")["multiplexer"])
+        loc_plain_out = (loc_plain.stdout + loc_plain.stderr).lower()
+        with self.subTest(case="local-plain-no-allow-silent"):
+            self.assertNotIn("cannot find", loc_plain_out)
+            self.assertNotIn("orchestrat", loc_plain_out)
+
     def test_an_older_herdr_backend_lane_there_skips_fresh_main_and_leaves_the_dialog(self) -> None:
         tool = self.bin_dir / "git-ff-default"
         tool.write_text("#!/bin/sh\necho never\n")
