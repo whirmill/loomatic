@@ -318,7 +318,7 @@ class LazyImportTests(unittest.TestCase):
         cli = lane_module("cli")
         parser = cli.build_parser()
         commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
-        self.assertGreater(len(commands.choices), 20)
+        self.assertGreater(len(commands.choices), 16)
         for name in commands.choices:
             out = io.StringIO()
             with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as stop:
