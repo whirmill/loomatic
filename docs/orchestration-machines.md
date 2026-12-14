@@ -105,56 +105,34 @@ side as `zsh -lc '…'`.
 
 ## Remote call budget
 
-Each SSH call to the lane's machine costs a connection plus, in a login shell,
-its startup (`zsh -lc`). The short calls share one master
-connection per machine (`ControlMaster=auto` on `%C`, `ControlPersist` 60 s),
-so a run of them pays one handshake: a start's 10 calls cost one connection
-(about half the start's time on a local network), and a later call within 60 s
-none. The held streams (`remote watch`, `remote
-lanes`, `herdr-service --machine`) keep a connection of their own
-(`ControlMaster=no`, `ControlPath=none`): a master's end never cuts a wait,
-and a wait never takes one of its sessions. Closing the coordinator's side
-still ends the remote watcher. Policy, socket directory and limits:
-[docs/mux.md](mux.md#ssh-to-a-lanes-machine-controlmaster). The budget
-(calls; handshakes are one per machine per 60 s):
+Each SSH call to the lane's machine costs a connection plus, in a login shell, its startup (`zsh -lc`). The short calls
+share one master connection per machine, so a run of them pays one handshake; the held streams (`remote watch`,
+`remote lanes`, `herdr-service --machine`) keep a connection of their own, so a master's end never cuts a wait and a wait
+never takes one of its sessions. Policy, socket directory and limits:
+[docs/mux.md](mux.md#ssh-to-a-lanes-machine-controlmaster).
 
-- `start`: 10 SSH calls (15 before): `preflight` (it also answers the
-  `version` fields, lane-heavy's report and the machine's herdr path), the
-  existing-agent check, the workspace list, `fresh`, the tab, its pane name,
-  the mirror `record`, one pane run (the lane marker and the harness defaults
-  in one `export`), the agent start and the model line. A `--wt-branch` start
-  adds `worktree`, a trust dialog its screen reads and key presses; when other lanes of this
-  coordinator are recorded on that machine, the load and one-writer checks
-  each add a pane list (none without them).
-- `status`: one `status-batch` per lane machine (lane-heavy's report and each
-  shown lane's result, checkpoints and own job), instead of `heavy` plus a
-  `result`, `checkpoints` and `job` call per lane. Herdr's own reads (`herdr
-  --machine`: pane list, agent state, screen) are unchanged.
-- A wait that finds the result already there reads it twice (its line, then
-  its text for the local copy); a wait ended by the remote watch reads it once.
+- `start` costs about 10 SSH calls: `preflight` (it also answers the `version` fields, lane-heavy's report and the
+  machine's herdr path), the existing-agent check, the workspace list, `fresh`, the tab, its pane name, the mirror
+  `record`, one pane run (the lane marker and the harness defaults in one `export`), the agent start and the model line.
+  A `--wt-branch` start adds `worktree`, a trust dialog its screen reads and key presses; other lanes of this coordinator
+  recorded on that machine add a pane list each for the load and one-writer checks.
+- `status`: one `status-batch` per lane machine (lane-heavy's report and each shown lane's result, checkpoints and own
+  job). Herdr's own reads (`herdr --machine`: pane list, agent state, screen) are unchanged.
+- A wait that finds the result already there reads it twice (its line, then its text for the local copy); a wait ended
+  by the remote watch reads it once.
 
-Which calls skip the login shell: only the direct Herdr CLI calls on the
-pinned route of `start` (and a legacy close's pane actions), run by the
-absolute herdr path the machine's `preflight` reported; the Herdr CLI needs
-neither the login PATH (`~/.local/bin`) nor `~/.config/zsh/secrets.zsh`.
-Every `lane remote` op keeps `zsh -lc`: `preflight` (the harness login
-check), `fresh` and `worktree` (git fetch credentials), `record` and
-`close-mirror` (harness trust files, Herdr on PATH), `status-batch` and
-`heavy` (`LANE_HEAVY_LANE_BUDGET` lives in secrets.zsh) and the rest
-(`lane` itself and the Herdr it calls are on the login PATH only). A
-machine whose preflight reports no herdr path (an older copy) gets every call
-in a login shell, and its `version` and `heavy` asked on their own; a copy
-that refuses `status-batch` gets the per-lane calls, with the same rows.
+Only the direct Herdr CLI calls on the pinned route of `start` (and a legacy close's pane actions) skip the login shell,
+run by the absolute herdr path the machine's `preflight` reported; every `lane remote` op keeps `zsh -lc` (the harness
+login check, git fetch credentials, harness trust files, `LANE_HEAVY_LANE_BUDGET` in secrets.zsh, the login PATH). A
+machine whose preflight reports no herdr path (an older copy) gets every call in a login shell; a copy that refuses
+`status-batch` gets the per-lane calls, with the same rows.
 
-Every saved machine therefore needs zsh; nothing falls back to another shell,
-since the login PATH and `secrets.zsh` come from it. On a machine where SSH
-works but zsh is missing (umbrelOS drops it on every OS update), the login
-shell's exit 127 triggers one plain `sh -c 'command -v zsh'` probe, and
-`lane --machine`, `mux-service`/`herdr-service --machine`,
-`check_all.py --machine` and the machine report say "zsh is not installed"
-with the fix (install zsh there; on umbrelOS after every OS update: `sudo
-apt-get install -y zsh`) instead of a generic exit 127; an SSH failure (255)
-stays "not reachable over SSH".
+Every saved machine therefore needs zsh; nothing falls back to another shell. Where SSH works but zsh is missing
+(umbrelOS drops it on every OS update), the login shell's exit 127 triggers one plain `sh -c 'command -v zsh'` probe, and
+`lane --machine`, `mux-service`/`herdr-service --machine`, `check_all.py --machine` and the machine report say "zsh is
+not installed" with the fix (install zsh there; on umbrelOS after every OS update: `sudo apt-get install -y zsh`); an
+SSH failure (255) stays "not reachable over SSH".
+
 - `start` also writes `<lane>.mirror` on the lane's machine with the pane,
   generation, session and coordinator metadata. On a current peer, `close`
   matches that mirror and holds a peer name claim before it waits for or
@@ -342,17 +320,8 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   `.auto-prune/log` (the last 200 kept): what it removed with sizes, what it
   kept by state, any directory left in quarantine. `LANE_AUTO_PRUNE=0`
   (or `false`, `no`, `off`) turns it off; the explicit commands stay.
-- Why this trigger: a release is when a directory can become prunable, and a
-  machine with no closes accumulates nothing new to reclaim; the hot paths
-  pay one `stat` (40 to 70 µs measured), never a scan; once a day bounds the
-  cost however many lanes close. Measured on Linux (16 cores) before enabling,
-  on a synthetic state of 200 released directories (9 files each) and 100
-  legacy ones: the run removed the 200 and kept the 100 legacy in 0.7 s on
-  tmpfs (14 MB, `AutoPruneTests` prints it), 1.2 s on ext4 (15.6 MB) and
-  1.1 s on ext4 with a 1 MB file in each (216 MB); a full `inventory` of the
-  same state took under 0.1 s. A busy coordinator's real state has about
-  as many entries; size changes the cost little
-  (unlink, not read).
+- Why this trigger: a release is when a directory can become prunable, and the hot paths pay one `stat`, never a
+  scan; once a day bounds the cost however many lanes close.
 
 ## Clones, worktrees, authority and memory
 
@@ -371,7 +340,7 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   (written there, for example through the same SSH), never in its home or a
   checkout.
 - Their default branches catch up without a timer: `lane
-  start` fast-forwards the lane's checkout ([fresh main](orchestration-coordination.md)); `forge-task
+  start` fast-forwards the lane's checkout ([fresh main](orchestration-coordination.md#startup-steps)); `forge-task
   finish`, after its own fast-forward, reads the saved machines
   afresh ([the saved machine list](orchestration.md#the-saved-machine-list-rex-hosts-and-herdr-machines);
   none is normal and prints nothing) and,
@@ -381,7 +350,7 @@ directories on a busy coordinator). Cleanup is per machine: explicit with
   own `$SOURCES_ROOT/*/*` and at the coordinator checkout's path if it exists there
   (paths are never mapped between machines). It runs `git-ff-default` on them
   (a checkout in use there, by a lane, a service, a Herdr pane or a Rex block, is skipped
-  per [fresh main](orchestration-coordination.md)) and prints one `Machine  <label>: …` line each, skipped with the reason when
+  per [fresh main](orchestration-coordination.md#startup-steps)) and prints one `Machine  <label>: …` line each, skipped with the reason when
   the machine is disabled, unreachable, has no checkout or no `git-ff-default`;
   it never fails the finish. Interactive shells on any machine fast-forward a
   primary checkout on entering it (README, shell notes).

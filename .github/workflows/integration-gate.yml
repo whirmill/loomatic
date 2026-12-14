@@ -1,0 +1,76 @@
+# integration-gate (every push to the `integration` branch, Ubuntu): the full suite, like main-gate, so the feature
+# pull requests merged into integration (which run no pr-gate) are checked asynchronously while more keep merging
+# (docs/orchestration.md, integration branch). A newer push supersedes a running check: the newest tip is the one
+# that matters, and the integration -> main pull request still runs pr-gate (ci.yml) before anything reaches main.
+# Its own workflow and job name, so no skipped `pr-gate` check ever lands on an integration commit. The steps are
+# main-gate's (ci.yml), expanded: keep them in step with it.
+name: integration-gate
+
+on:
+  push:
+    branches: [integration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration-gate:
+    name: integration-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - # uv's managed CPython (python-build-standalone): the same Python and SQLite on every runner, as on the
+        # workstations; Ubuntu's own Python 3.12 and SQLite 3.45 differ in behaviour the tests pin down. The version is
+        # the repository's one pin, .python-version, which the bootstrap installs for the hooks and launchers too.
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9" # config/bootstrap.toml [dependencies.uv]
+          enable-cache: false
+      - name: Install the pinned Python (.python-version) as python3
+        run: |
+          uv python install --default
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - # Node runs the .mjs tests (TypeScript type stripping needs Node >= 23.6); the version Pi is pinned to.
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0" # config/bootstrap.toml [dependencies.pi-coding-agent] node_version
+      - # basedpyright for scripts/check_lane_types.py, which fails in CI without it: the lsp-python pin and npm
+        # cutoff of config/bootstrap.toml.
+        name: Install basedpyright
+        run: npm install --global basedpyright@1.39.9 --before 2026-06-28T00:00:00Z
+      - # A current Git (the lane guard's config-based hooks) and zsh; gh is preinstalled on both images.
+        name: Install tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # Launchpad's API answers 504 now and then: retry before failing.
+          for attempt in 1 2 3; do sudo add-apt-repository -y ppa:git-core/ppa && break
+            [ "$attempt" = 3 ] && exit 1; sleep 30; done
+          sudo apt-get update -q
+          sudo apt-get install -y -q git zsh
+          # The runner image leaves some zsh function directories group-writable, so
+          # compinit refuses them ("insecure directories"); tighten what compaudit lists.
+          zsh -c 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod g-w,o-w
+      - name: Tool versions
+        run: |
+          python3 --version
+          python3 -c 'import sqlite3; print("sqlite", sqlite3.sqlite_version)'
+          node --version
+          git --version
+          zsh --version
+          bash --version | head -n 1
+          gh --version | head -n 1
+      - # pytest, pytest-xdist and ruff, exactly as uv.lock pins them, into .venv on the Python above.
+        name: Install the dev group
+        run: uv sync --locked
+      - name: Lint
+        run: uv run --locked ruff check --output-format github
+      - name: Hermetic gate (full suite)
+        run: uv run --locked python3 scripts/check_all.py

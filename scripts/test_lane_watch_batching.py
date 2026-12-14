@@ -881,36 +881,43 @@ class RexWatchBatchingTests(LaneRexTestCase):
         self.assertIn("Summary (2 events):", out2)
 
     def test_rex_urgent_events_wake_at_once_regardless_of_coalesce_s(self) -> None:
+        # A batch window of 5 min against a bound of 1 min: an urgent wake held for the window would miss the bound
+        # by 4 min, and a loaded machine would have to stall a wake for a full minute to miss it as well (the window
+        # was 25 s against 8 s, which 8 s of load could cross).
+        WINDOW, AT_ONCE = "300", 60.0
         block_a = self.start("lane-a")["pane_id"]
         block_b = self.start("lane-b")["pane_id"]
         res_a, res_b = self.tmp / "lane-a.md", self.tmp / "lane-b.md"
         for name, path in (("lane-a", res_a), ("lane-b", res_b)):
-            sent = self.lane("send", name, f"work:60:{path}:RESULT: done", "--until-file", str(path), "--no-wait")
+            # Held on a gate the test never opens: a timed `work:60` result landed mid-test on a loaded machine
+            # and was told by an earlier watch, so the next watch was refused as "not acknowledged".
+            held = f"hold:{self.tmp / f'{name}.working'}:{self.tmp / f'{name}.gate'}:{path}:RESULT: done"
+            sent = self.lane("send", name, held, "--until-file", str(path), "--no-wait")
             self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
 
         # 1) question checkpoint interrupts a held summary checkpoint on the other lane.
-        proc = self.start_watch("lane-a", "lane-b", "--foreground", "--coalesce-s", "25", "--timeout-min", "0.5")
+        proc = self.start_watch("lane-a", "lane-b", "--foreground", "--coalesce-s", WINDOW, "--timeout-min", "5")
         self.wait_watch_armed(proc, "lane-a")
         self.assertEqual(self.checkpoint_in("lane-a", block_a, "--kind", "summary", "rex held summary").returncode, 0)
         time.sleep(1.3)
         self.assertIsNone(proc.poll(), "Rex watch must hold summary checkpoint")
         t_q = time.monotonic()
         self.assertEqual(self.checkpoint_in("lane-b", block_b, "--kind", "question", "rex urgent question").returncode, 0)
-        out, err = proc.communicate(timeout=20)
+        out, err = proc.communicate(timeout=120)
         self.assertEqual(proc.returncode, 4, out + err)
-        self.assertLess(time.monotonic() - t_q, 8.0)
+        self.assertLess(time.monotonic() - t_q, AT_ONCE)
         self.assertIn("rex held summary", out)
         self.assertIn("rex urgent question", out)
         self.assertIn("Summary (2 events):", out)
 
         # 2) alert checkpoint wakes at once.
-        proc = self.start_watch("lane-a", "lane-b", "--foreground", "--coalesce-s", "25", "--timeout-min", "0.5")
+        proc = self.start_watch("lane-a", "lane-b", "--foreground", "--coalesce-s", WINDOW, "--timeout-min", "5")
         self.wait_watch_armed(proc, "lane-a")
         t_a = time.monotonic()
         self.assertEqual(self.checkpoint_in("lane-a", block_a, "--kind", "alert", "rex urgent alert").returncode, 0)
-        out, err = proc.communicate(timeout=20)
+        out, err = proc.communicate(timeout=120)
         self.assertEqual(proc.returncode, 4, out + err)
-        self.assertLess(time.monotonic() - t_a, 8.0)
+        self.assertLess(time.monotonic() - t_a, AT_ONCE)
         self.assertIn("rex urgent alert", out)
 
         # 3) blocked dialog wakes at once.
@@ -920,10 +927,10 @@ class RexWatchBatchingTests(LaneRexTestCase):
             0,
         )
         t_b = time.monotonic()
-        blocked = self.lane("watch", "lane-blk", "lane-b", "--foreground", "--coalesce-s", "25", "--timeout-min", "0.5")
+        blocked = self.lane("watch", "lane-blk", "lane-b", "--foreground", "--coalesce-s", WINDOW, "--timeout-min", "5")
         self.assertEqual(blocked.returncode, 0, blocked.stdout + blocked.stderr)
         self.assertIn("Allow rm -rf build?", blocked.stdout)
-        self.assertLess(time.monotonic() - t_b, 8.0)
+        self.assertLess(time.monotonic() - t_b, AT_ONCE)
 
         # 4) result wakes at once.
         self.start("lane-res")
@@ -933,10 +940,10 @@ class RexWatchBatchingTests(LaneRexTestCase):
             0,
         )
         t_r = time.monotonic()
-        done = self.lane("watch", "lane-res", "lane-b", "--foreground", "--coalesce-s", "25", "--timeout-min", "0.5")
+        done = self.lane("watch", "lane-res", "lane-b", "--foreground", "--coalesce-s", WINDOW, "--timeout-min", "5")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("ends with 'RESULT: done'", done.stdout)
-        self.assertLess(time.monotonic() - t_r, 8.0)
+        self.assertLess(time.monotonic() - t_r, AT_ONCE)
 
         # 5) failed lane (Pi structured harness error) wakes at once.
         self.start("lane-fail", kind="pi")
@@ -945,11 +952,11 @@ class RexWatchBatchingTests(LaneRexTestCase):
             0,
         )
         t_f = time.monotonic()
-        failed = self.lane("watch", "lane-fail", "lane-b", "--foreground", "--coalesce-s", "25", "--timeout-min", "0.5")
+        failed = self.lane("watch", "lane-fail", "lane-b", "--foreground", "--coalesce-s", WINDOW, "--timeout-min", "5")
         self.assertEqual(failed.returncode, 0, failed.stdout + failed.stderr)
         self.assertIn("settled on a harness error", failed.stdout)
         self.assertIn("insufficient balance", failed.stdout)
-        self.assertLess(time.monotonic() - t_f, 8.0)
+        self.assertLess(time.monotonic() - t_f, AT_ONCE)
 
         # 6) gone lane (harness exited) wakes at once.
         self.start("lane-gone")
@@ -958,10 +965,10 @@ class RexWatchBatchingTests(LaneRexTestCase):
             0,
         )
         t_g = time.monotonic()
-        gone = self.lane("watch", "lane-gone", "lane-b", "--foreground", "--coalesce-s", "25", "--timeout-min", "0.5")
+        gone = self.lane("watch", "lane-gone", "lane-b", "--foreground", "--coalesce-s", WINDOW, "--timeout-min", "5")
         self.assertEqual(gone.returncode, 0, gone.stdout + gone.stderr)
         self.assertIn("no agent in its pane", gone.stdout)
-        self.assertLess(time.monotonic() - t_g, 8.0)
+        self.assertLess(time.monotonic() - t_g, AT_ONCE)
 
     def test_rex_event_stream_default_backstop_summary_then_urgent_state_wakes_at_once(self) -> None:
         """Blocking 1 (Rex event stream): with the default 15 s checkpoint backstop, a lane that emits a
