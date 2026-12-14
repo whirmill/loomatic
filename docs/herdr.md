@@ -1,5 +1,10 @@
 # Herdr preferences and agent integration
 
+Two Herdr programs exist. This page is about the `herdr` TUI: a terminal multiplexer usable from any terminal or
+SSH session, like tmux, and the one Loomatic orchestrates. Herdr's native macOS and iOS apps run on herdr-core, a
+separate program with its own terminals and server, installed by the opt-in `herdr-app` component and not
+orchestrated ([Herdr app and herdr-core](#herdr-app-and-herdr-core)).
+
 Herdr 0.9.5 owns persistent terminals. One **workspace per project**, tabs for
 views within it, panes for splits. A shell `cd` never changes its workspace.
 Native layout remains unchanged; the selected theme is Dracula. Configuration is
