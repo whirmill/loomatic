@@ -36,7 +36,7 @@ from . import ctx
 from .assignment import kickoff
 from .config import ACCESS, ERROR_LINE, ROLES
 from .errors import LaneError
-from .routing import load_table, table_path
+from .routing import EXPLICIT_ROLES, load_table, table_path
 from .state import start_record, state_dir
 
 MIN_S = 300.0  # 5 min
@@ -187,9 +187,24 @@ def declared_fallback(role: str, record: dict | None = None) -> bool | None:
     return route is not None and route.fallback is not None
 
 
+def unrouted(role: str) -> bool:
+    """An EXPLICIT_ROLES role with no route here: no routing table, or one without [roles.<role>] (its lanes start on
+    explicit --kind, --model and --effort, routing.explicit_plan). False for a table that cannot be read."""
+    if role not in EXPLICIT_ROLES:
+        return False
+    path = table_path()
+    if not path.is_file():
+        return True
+    try:
+        return role not in load_table(path)
+    except LaneError:
+        return False
+
+
 def recovery(lane: str, record: dict) -> str:
     """The exact steps that move a failed lane to its role's fallback; nothing runs them automatically. When
-    it already ran on that fallback (there is no second one) or its role declares none, it says so instead."""
+    it already ran on that fallback (there is no second one), its role declares none or has no route at all (a
+    coordinator started on explicit flags), it says so instead."""
     tool = ctx.TOOL
     role = record.get("role")
     manual = ("Never restarted automatically: close it and start the work on another route yourself, or wait for "
@@ -198,6 +213,9 @@ def recovery(lane: str, record: dict) -> str:
         return f" {lane} was started without --role: no declared fallback applies to it. {manual}"
     if isinstance(record.get("fallback"), dict):
         return f" {lane} already ran on role {role}'s declared fallback: there is no second one. {manual}"
+    if unrouted(str(role)):
+        return (f" Role {role} has no route ([roles.{role}]) in {table_path()}: {lane} was started on explicit "
+                f"--kind, --model and --effort, so no declared fallback applies to it. {manual}")
     if declared_fallback(str(role), record) is False:
         usable = (" usable here (a candidate's fallback of the implementer's vendor needs the owner's approval)"
                   if isinstance(record.get("vendors"), dict) else "")

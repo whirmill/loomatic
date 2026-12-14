@@ -153,6 +153,7 @@ def process_ancestors() -> set[int]:
 MUX_ROUTE_KEY = "multiplexer"  # the record's route to its multiplexer (mux_lane/guard_route.py)
 MUX_ENV_PREFIXES = ("REX_", "HERDR_")  # the caller's routing to a multiplexer: never followed for a recorded route
 PROBE_PATH = "/usr/bin:/bin"  # the only PATH a recorded route's probe gets (as process_ancestors' ps)
+PROBE_CWD = "/"  # every probe's working directory, never the caller's (a repository's config, a hostile cwd)
 
 
 def probe_env() -> dict[str, str]:
@@ -215,7 +216,7 @@ def pane_root(record: dict, environ: dict[str, str]) -> int | None:
     """The root process of the record's own pane, as the multiplexer that runs it on this machine reports it now
     (pane_argv: the record's own route, else the legacy one): Rex `block call process` (child.pid: the lane runner,
     which later execs the lane's shell), Herdr `pane process-info` (shell_pid: the pane's shell, which runs the
-    harness). None when it cannot say."""
+    harness). None when it cannot say. The probe runs in PROBE_CWD, whatever the caller's cwd."""
     pane = record.get("pane_id")
     if not isinstance(pane, str) or not pane:
         return None
@@ -225,7 +226,7 @@ def pane_root(record: dict, environ: dict[str, str]) -> int | None:
     argv, env = call
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=MUX_TIMEOUT, check=False,
-                              stdin=subprocess.DEVNULL, env=env)
+                              stdin=subprocess.DEVNULL, env=env, cwd=PROBE_CWD)
         payload = json.loads(done.stdout) if done.returncode == 0 else {}
     except (OSError, subprocess.SubprocessError, ValueError):
         return None

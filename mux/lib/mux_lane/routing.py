@@ -407,12 +407,12 @@ def explicit_plan(args: argparse.Namespace, role: str, path: Path, forced: bool,
                   resume: str | None) -> RoutePlan:
     """An EXPLICIT_ROLES role without [roles.<role>] in `path`: the role is a capability (its record's grant), the
     harness the caller's --kind, --model and --effort, all three; no fallback. Refused without them, naming both
-    ways."""
-    missing = [f"--{name}" for name in FIELDS if getattr(args, name, None) is None]
+    ways: an empty or whitespace-only flag counts as missing, never a silent harness default."""
+    missing = [f"--{name}" for name in FIELDS if not (text_flag(args, name) or "").strip()]
     lacks = f"{path} has no [roles.{role}]" if path.is_file() else f"{path} does not exist (no [roles.{role}])"
     if missing:
         raise LaneError(f"{lacks} and {', '.join(missing)} {'was' if len(missing) == 1 else 'were'} "
-                        f"not passed: add [roles.{role}] to it, or pass --kind, --model and --effort with "
+                        f"not passed (or blank): add [roles.{role}] to it, or pass --kind, --model and --effort with "
                         f"--role {role} (never another role's route instead)")
     if forced:
         raise LaneError(f"--fallback: {lacks}, so no fallback is declared: drop --fallback")
