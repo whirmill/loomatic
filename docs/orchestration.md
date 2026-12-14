@@ -439,7 +439,6 @@ a label it wrote itself, recorded in the plugin's state directory, so a name the
 user, `lane start` or a coordinator set stays. Generic titles (the
 directory name, `Claude Code`, a shell) and any failure do nothing.
 
-
 ## Lane authority
 
 What a lane may do is enforced, not only written in its brief, in two layers that share one capability map: the
@@ -704,7 +703,8 @@ skill because forge-task is installed on its own), this machine's backend first 
   answering `rex server status`, its API revision within the range this machine's rex speaks), each a warning with its
   remedy. A Herdr machine must be reachable in `herdr machine status`, else it is one warning line and is not probed.
   The backend that did not win is a note (a Herdr state other than reachable on a Rex host Herdr saved too, the Rex
-  checks on a Herdr machine Rex saved too); with no backend chosen both are warnings and the machine is still probed.
+  checks on a Herdr machine Rex saved too, and that machine is still probed when its Herdr is not reachable); with no
+  backend chosen both are warnings and the machine is still probed.
   The report also notes a machine where the mux commands are installed but no backend is chosen (`mux backend set
   rex|herdr`).
 - Entries of the other backend name their source (`Machine  box2 (Rex host): …`); this machine's backend's keep their

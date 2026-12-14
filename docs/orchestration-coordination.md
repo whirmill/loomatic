@@ -83,7 +83,7 @@ the coordinator's machine answers `agent_not_found` for it). A lane whose agent 
 recorded pane. It is read-only and also runs inside a lane.
 
 **Never background a lane command with `&`** ([why](orchestration.md#background-jobs-foreground-mux-job-mux-service)).
-A foreground `send` or `wait` run as `… &` inside a compound command refuses (exit 1, nothing sent); `start` only
+A foreground `send`, `wait` or `watch` run as `… &` inside a compound command refuses (exit 1, nothing sent); `start` only
 warns on stderr; a refusal also logs and shows a Herdr notification. Detection: a non-interactive bash, zsh or dash
 starts an asynchronous list with SIGINT and SIGQUIT ignored (POSIX) and Python keeps that inherited `SIG_IGN`; a plain
 command and Claude Code's `run_in_background` keep both at their defaults. Limits: a job of an interactive shell with
@@ -143,7 +143,8 @@ lane "${args[@]}"
     only: …`; if the dialog comes anyway it is answered under the rule (`1. Trust and continue`), else exit 3. When the
     dialog was answered, Codex saves `[projects."<repository root>"] trust_level = "trusted"`; `start` records the
     paths that had no `[projects]` entry yet and whether it stopped on a dialog, and only then does `close` remove those
-    tables if Codex added them, never an empty one nor another line of `config.toml` (checked by parsing; atomic write,
+    tables if Codex added them (only a table holding solely `trust_level`, never an empty one nor another line of
+    `config.toml`; checked by parsing; atomic write,
     mode kept; `Codex no longer trusts …`). Best effort as for agy (`Codex trust cleanup skipped (…)`).
 
 ## Sending and waiting
@@ -273,7 +274,7 @@ All of these work the same for local and remote lanes.
 - `start --cwd <repo> --wt-branch <type>/<slug> [--base origin/main]` makes the lane's Worktrunk worktree on the lane's
   machine after fresh main (`wt -C <repo> switch [--create] … --no-cd --no-hooks --format json`; an existing branch or
   worktree is reused; a branch only origin has is fetched and tracked, and a `--base` other than `origin/<branch>` is
-  then refused) and starts the lane there; the worktree line names the base and upstream. A second live lane in that
+  then refused; `--base` without `--wt-branch` is silently ignored) and starts the lane there; the worktree line names the base and upstream. A second live lane in that
   worktree is refused (`--share-cwd` for a read-only one); without `--wt-branch` a shared cwd only warns.
 - `put <lane> <file>` copies a brief (at most 1 MB) into the lane's directory on its machine and prints the path;
   `send --new-result` allocates `result-<timestamp>.md` there, names it in the prompt (in English, with the `RESULT:`

@@ -23,14 +23,13 @@ every command on it goes there.
   before prompting. Exit code 3 is a startup dialog: handle it as under Questions. Full access removes prompts, not limits.
 - The name is the lane's branch slug. Each writer gets its own Worktrunk worktree on `<type>/<slug>` (`start --wt-branch`
   makes it); worktrees still share refs, databases and ports. A read-only review gets its own pinned worktree
-  (`--wt-branch <branch> --base <sha>`; a branch others wrote: at the default branch, read with `git diff`/`show`, never
+  (`--wt-branch <branch> --base <sha>`: `--base` alone is ignored; a branch others wrote: at the default branch, read with `git diff`/`show`, never
   run). Never split, move or re-layout panes (`mux-layout` is the user's) or reuse a user's session.
 - `start` refuses a taken name or a machine over its load (`--force`); `--allow <caps>` grants only what the brief grants
   (later: `lane allow`). Only a `--role coordinator` lane orchestrates, on its own lanes. `lane-heavy status` shows slots
-  and load: keep to about cores/1.5 lanes while they install or typecheck. A Spotlight warning (`lane-heavy doctor`) goes
-  to the user.
-- `--machine <label>` starts a lane on another machine when the work needs it (cores, OS, services) or the user asks. It sees only its logins and memory, and its cwd,
-  brief and result live there: findings go in its result file; you save them.
+  and load: keep to about cores/1.5 lanes while they install or typecheck. A Spotlight warning (`lane-heavy doctor`) is the user's.
+- `--machine <label>` starts a lane on another machine when the work needs it (cores, OS, services) or the user asks. It
+  sees only its logins and memory; its cwd, brief and result live there: findings go in its result file; you save them.
 
 ## Assignment
 
@@ -46,17 +45,18 @@ owns a worktree or an external system, you do not write to it: send the change t
 
 ## Test authoring
 
-A behavioral change's tests come from a `--role test-author` lane of another vendor (`--implementer-role writer`,
-`--implementer <lane>` or `--implementer-vendor`), never its implementer, even for your direct fix: the test author first
+Behavioral changes get tests from a `--role test-author` lane of another vendor (`--implementer-role writer`, `--implementer <lane>`
+or `--implementer-vendor`), never its implementer, even for your direct fix: the test author first
 in the same worktree (each `lane start --cwd <repo> --wt-branch <branch>`), then the implementer; a net-new interface
-declares a post-impl order. The implementer never weakens, skips or deletes them; disputes come to you. Order, black-box
-brief, kill-check, exemptions and the PR record: `docs/orchestration.md`, "Independent test authoring".
+declares a post-impl order. Brief it from the issue and public interfaces only, never the implementer's diff or
+result. Kill-check: each test fails by assertion (not import/collection error) on base or mutation, passes on
+head. The implementer never weakens, skips or deletes them; disputes come to you. Exemptions and the PR record: `docs/orchestration.md`,
+"Independent test authoring".
 
 ## Waiting
 
 - Send every prompt or relayed reply with `lane send <name> '<text>' --timeout-min <n>` (`--file PATH` for quoted text; Pi:
-  the `lane_wait` tool): it submits, then waits. Re-arm with `lane wait` after answering a dialog or after a timeout you
-  inspected. Wait as your root contract's Processes paragraph says, then end the turn.
+  the `lane_wait` tool): it submits, then waits. Re-arm with `lane wait` after answering a dialog or an inspected timeout. Wait as your root contract's Processes says, then end the turn.
 - A `send` to a working lane replaces its wait; the replaced one exits 5 in Claude Code: not an event, no re-arm. `send
   --no-wait` only submits.
 - Several lanes: `send --no-wait` to each, then one `lane watch <a> <b> ...` (one background command; Pi has no watch: one
@@ -67,14 +67,14 @@ brief, kill-check, exemptions and the PR record: `docs/orchestration.md`, "Indep
   `lane result <name>` (that acknowledges it; until then watch and wait exit 2 unarmed), else the pane (`lane read
   <name>`). Only a lane idle on its own background job is re-armed as is, with `lane wait <name> --until-file <result
   file>` (Pi: `lane_wait` with `result_file`). A checkpoint or a JOB NOTICE (exit 4) leaves the lane as is: act or answer,
-  then re-arm. A timeout is re-armed or reported, never dropped; an `unknown` Codex lane on Herdr runs to its timeout;
+  then re-arm. A timeout is re-armed or reported; an `unknown` Codex lane on Herdr runs to its timeout;
   `idle`/`done` is not proof of success.
 
 ## Questions and acceptance
 
 - On `blocked`, read the dialog in full; never send a blind Enter or default. Answer permission, trust or hook dialogs only
   within the assignment; take login, credentials, billing, account, scope or unknown ones to the user with your question
-  tool, quoted with its options, then select their choice. The user never has to go to a delegated pane.
+  tool, quoted with its options, then select their choice. The user never visits a delegated pane.
 - Read the full result or question (the result file, else `lane read <name>`), answer within scope or ask the user, and
   relay explicit answers. Check the actual diff and rerun proportionate checks; you decide, not a vote. Writers commit
   locally; you merge or cherry-pick and publish.
@@ -83,16 +83,16 @@ brief, kill-check, exemptions and the PR record: `docs/orchestration.md`, "Indep
 
 - Each time you accept a result, go through every lane still open (`lane status`). Close a lane once its result is
   accepted, right away (`lane close <name> --wait` for one still working; `--close-on-done` on a send or wait with a result
-  file). Keep one open only if, in the same turn, you assign it a follow-up that needs its context; tell the user which
+  file). Keep one open only if you assign it, that turn, a follow-up that needs its context; tell the user which
   stay open and why. Deferred work goes in a task-owned file a new lane can start from.
 - Confirm owned CLIs and background writers stopped before replacing a lane or removing its worktree. `lane close` closes
   only lanes `start` created; never close a user pane, a tab, a shared workspace, the session or a multiplexer server.
-  Report anything left running, and account for every owned root's open decisions before finishing.
+  Report anything left running and every owned root's open decisions before finishing.
 
 ## A coordinator out of quota
 
 A lane never becomes the coordinator. Only on the user's request, a new root they open outside every lane adopts the lanes
-(`lane status --all`, one `lane watch`, `lane close --take-over`): `docs/orchestration.md`, "Promoting a lane".
+(`lane status --all`, one `lane watch`, `lane close --take-over`): `docs/orchestration.md`, "Promoting a lane to coordinator".
 
 ## Second opinion across harnesses
 
