@@ -1,7 +1,6 @@
 # Lane authority
 
-The full rules behind [lane authority](orchestration.md#lane-authority) in the orchestration runbook. The
-guard is `~/.local/lib/mux/lane_authority.py` (repository: `mux/lib/lane_authority.py`), the entry point the
+The full rules behind [lane authority](orchestration.md#lane-authority). The guard is `~/.local/lib/mux/lane_authority.py` (repository: `mux/lib/lane_authority.py`), the entry point the
 hooks, shims and pre-push hook run, with its code in the `lane_auth` package beside it
 (`mux/lib/lane_auth/__init__.py` lists the modules).
 
@@ -23,12 +22,9 @@ root contract), whichever client, ORM, migration tool or script makes them;
 `kube-production` already refuses `kubectl exec` and `port-forward` on a
 production context, and a read-only database role is the control that holds. A lane's pane environment carries `LOOMATIC_LANE=<name>` and
 `LOOMATIC_LANE_ALLOW=<cap,...>`, set by `lane start --allow cap1,cap2`.
-A lane started before the project was renamed from dotfiles carried
-`DOTFILES_LANE*` and `hook.dotfiles-lane-guard.*` instead: the guard reads no
-name, capability or interpreter from them any more and counts them as the mark
-of a lane whose name is gone (no capability), its former hook is never the
-lane's pre-push check, and the harness hooks test `LOOMATIC_LANE` alone, so such
-a lane is refused at exec time rather than served as a root; start it again.
+A lane started before the project was renamed from dotfiles carries `DOTFILES_LANE*`: the guard reads nothing from
+them and counts them as the mark of a lane with no name and no capability, so such a lane is refused at exec time
+rather than served as a root; start it again.
 In a session lane start never touched (a coordinator: no
 `LOOMATIC_LANE`, no shims, no lane hook), nothing below changes anything.
 `lane allow <lane> +cap -cap` changes a running lane's capabilities:
@@ -90,9 +86,7 @@ refusal text says not to work around it.
 | `kube-production` | `kubectl`/`helm` against a context or cluster whose name contains `prod`: `--context`, `--kube-context`, `--cluster`, `--kubeconfig`, `KUBECONFIG`, `HELM_KUBECONTEXT`, else the kubeconfig's `current-context` (block or flow YAML, or JSON; a flow value in its contexts the guard cannot read refuses the command); local subcommands (`kubectl config`, `helm template`, `helm repo`, …) and `-h`/`--help` pass, but not `-h` after `--` or after a flag the guard does not know (it may be that flag's value), nor a local-looking subcommand after such a flag |
 | *(always refused, coordinators too)* | Shell backgrounding `&` at the top level or nested (`sh -c`, `eval`, `$(…)`, backticks, `<(…)`), distinguished by the lexer from `&&`, `|&`, `&>`, `&>>`, `>&N`, `<&N`, `>&-`, `<&-`, `;&`, quotes, escapes, comments and heredocs. Refused with per-harness guidance (`mux-job`, `mux-service` and the harness's wait mechanism) in lanes and in coordinator root sessions alike. A coordinator (`LOOMATIC_LANE` unset) gets this rule alone: no capability is checked, and text the guard cannot read, or a guard error, is allowed rather than refused. |
 
-One policy, `~/.local/lib/mux/lane_authority.py` (mux component,
-`mux/lib/lane_authority.py`, its code in the `lane_auth` package beside it; the shim at the former
-`~/.local/lib/herdr/lane_authority.py` is retired by fingerprint), parses the shell text: env prefixes, `&&`/`;`/`|`
+One policy, `~/.local/lib/mux/lane_authority.py` (mux component), parses the shell text: env prefixes, `&&`/`;`/`|`
 chains, reserved words (`{ …; }`, `if …; then …; fi`), wrappers (`env` with `-S`, `exec`, `command`, `nice`, `sudo`, `timeout`/`gtimeout`,
 `time`, `stdbuf`, zsh's `noglob`, `nocorrect` and `-`, `busybox`, `lane-heavy`, `safe-run`, `uv run`,
 the command after `--` of `mux-job run` and of `mux-service`/`herdr-service start` (and its
@@ -191,11 +185,9 @@ inside a lane one that fails sends the command to the guard instead of skipping 
 coordinator gets the neutral answer in each of these cases (exit 0 or the guard's own status, `ask`, or no
 block), so it is never locked out:
 
-- **Claude Code:** a PreToolUse hook on `Bash` in `~/.claude/settings.json`
-  (claude component). Verified live with Claude Code 2.1.332: under
-  `bypassPermissions` both a PreToolUse deny and `permissions.deny` still block,
-  and the hook's deny beats an `allow` rule, so the managed `Bash(gh pr merge *)`
-  allow stays for coordinators.
+- **Claude Code:** a PreToolUse hook on `Bash` in `~/.claude/settings.json` (claude component). Under
+  `bypassPermissions` a PreToolUse deny and `permissions.deny` still block, and the hook's deny beats an `allow` rule,
+  so the managed `Bash(gh pr merge *)` allow stays for coordinators.
 - **Codex:** the same PreToolUse hook on `Bash` in `~/.codex/hooks.json`
   (orchestration component). Codex reports `shell`, `shell_command` and
   `exec_command` as `Bash` and accepts the same deny output. The hook carries
@@ -209,8 +201,8 @@ block), so it is never locked out:
   short of an interpreter hanging before it starts.
   Lanes run with `--dangerously-bypass-hook-trust`, so the hook runs without a
   trust prompt; an interactive Codex asks once to trust it, and again whenever
-  its definition changes (adding `onFailure` changed its hash). `execpolicy`
-  rules cannot read the environment, so they cannot tell a lane from a coordinator.
+  its definition changes. `execpolicy` rules cannot read the environment, so they
+  cannot tell a lane from a coordinator.
 - **Antigravity:** the `loomatic-lane-authority` group, PreToolUse on
   `run_command`, answering `{"decision":"deny",…}` or `{"decision":"ask"}`.
   The hook always exits 0 with an explicit decision: since agy 1.5.25 a user
@@ -235,8 +227,7 @@ a `deny` decision carrying it, Pi a block; a directory or a file without the
 executable bit at the link counts as missing. Outside a lane (a root session)
 every hook answers neutrally when the link is unusable, a backgrounding `&` candidate
 included, so the coordinator is never locked out; the line names the command that records the link again (see
-the README's bootstrap section). Changing that command once changed each hook's
-definition, so an interactive Codex asks once more to trust it.
+the README's bootstrap section).
 
 One more gate does not depend on the harness: `forge-task ready|finish`
 refuses inside a lane without `forge-ready` or `forge-finish`, before any
@@ -244,8 +235,7 @@ forge call.
 
 ## Exec-time guard
 
-The text guard cannot be complete: shell text is too expressive (several
-review rounds still left gaps open). The exec-time guard enforces the same
+The text guard cannot be complete: shell text is too expressive. The exec-time guard enforces the same
 capabilities where the commands execute, inside lanes only:
 
 - **Shims.** `mux/lib/mux_lane/shims` (installed with the lane engine as
@@ -323,8 +313,7 @@ capabilities where the commands execute, inside lanes only:
   so the hook fails closed), and a module import of `lane_authority.py`
   (the Rex lane runner, `mux-service`) reads it from source when its pyc is
   unreadable, as the entry does for the package.
-  The shim adds a few milliseconds per call (about 4 ms on `git rev-parse
-  --git-dir`, git 2.56, median of 50); a coordinator has no shim and pays nothing.
+  A coordinator has no shim and pays nothing.
 - **Pre-push hook.** A shim alone does not cover pushes: git puts its own
   `libexec/git-core` (which holds a `git`) first on PATH for what it runs, so a
   shell alias, `rebase --exec` or `submodule foreach` reaches the real git, and
@@ -402,13 +391,13 @@ bodies, `emulate sh -c`),
 nested shells and launchers (`eval`, `sh -c`, `bash -c`, `zsh -c`, `xargs`,
 `find -exec`, `env`, `nohup`, `timeout`), shell indirection such as
 `X=pu; git ${X}sh`, git, gh or glab aliases (shell aliases that run their
-arguments too), the second review of PR #41's text-guard bypasses (a `cd` in a
+arguments too), the text guard's known bypasses (a `cd` in a
 subshell, pipeline, branch or function, `pushd` and `CDPATH`, `uv --directory`,
 a `--git-dir`/`GIT_DIR` the text guard cannot resolve, an
 unresolved or elided expansion before the subcommand: `gh $1 pr merge`, `glab
 ${UNSET:-} mr merge`, `env -u "$A" $B gh …`) where they reach a shimmed
-program or a push, in the lane, in its service windows and under `direnv exec`
-(`scripts/test_lane_exec_guard.py`, `ServiceAndDirenvTests`), a `gh api` method hidden behind another flag's value
+program or a push, in the lane, in its service windows and under `direnv exec`,
+a `gh api` method hidden behind another flag's value
 (`-X PUT -t --method=GET`), command lines git runs for `-c`/`--config-env`/
 `GIT_CONFIG_*` settings or its command variables, and a lane that removes
 `LOOMATIC_LANE`, rewrites `LOOMATIC_LANE_ALLOW`, hides its state directory
@@ -478,5 +467,4 @@ still catch when the text names it literally):
   call; it has no shim: it runs by path through Python (`python3
   …/forge_task.py`, no `forge-task` command on PATH), which a PATH shim never
   sees. `python3 ~/.local/lib/mux/lane_authority.py exec …`,
-`pre-push`, `lane-env`, `direnv` and `direnv-child` are its entry points; `scripts/test_lane_exec_guard.py`
-tests them with fake programs.
+`pre-push`, `lane-env`, `direnv` and `direnv-child` are its entry points.

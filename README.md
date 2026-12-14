@@ -185,7 +185,7 @@ runs on the default branch after each batch of merges. Details:
 | [repository-map.md](docs/repository-map.md) | layout, bootstrap flow, where each concern lives |
 | [macos-bootstrap-runbook.md](docs/macos-bootstrap-runbook.md), [linux-bootstrap-runbook.md](docs/linux-bootstrap-runbook.md) | platform setup and checks |
 | [pi-harness.md](docs/pi-harness.md), [claude-code.md](docs/claude-code.md), [codex.md](docs/codex.md), [antigravity.md](docs/antigravity.md) | harness runbooks |
-| [orchestration.md](docs/orchestration.md) with [authority](docs/orchestration-authority.md), [coordination](docs/orchestration-coordination.md), [machines](docs/orchestration-machines.md) and [routing](docs/orchestration-routing.md) | root-only delegation on Rex or Herdr: lane authority and the guard, waits and results, lanes on other machines, role routing |
+| [orchestration.md](docs/orchestration.md) with [authority](docs/orchestration-authority.md), [lane commands](docs/orchestration-coordination.md), [machines](docs/orchestration-machines.md) and [routing](docs/orchestration-routing.md) | root-only delegation on Rex or Herdr: lane authority and the guard, lane start/wait/result mechanics, lanes on other machines, role routing |
 | [herdr.md](docs/herdr.md) | Herdr preferences, plugins, services and the optional `herdr-app` component (Herdr desktop app on macOS, herdr-core on Linux) |
 | [mux.md](docs/mux.md) | multiplexer-neutral `lane`, `lane-heavy`, `mux-layout`, `mux-service`, and `mux-job` (background jobs on either backend; Rex/Herdr parity): backend choice, env names, lane on Rex |
 | [notify.md](docs/notify.md) | root notifier: forward a root session's questions to an ntfy server (`mux notify on/off/status/test`), what is sent, privacy |

@@ -25,7 +25,7 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
 
 ## Parity between Rex and Herdr
 
-**Rex and Herdr are peers** (owner decision, 2026-12-11). The rule:
+**Rex and Herdr are peers.** The rule:
 
 - **Core orchestration moves in lockstep.** `lane` (start, send, wait, watch, read, result, checkpoints,
   close, prune, suspend and resume, remote machines), `mux-job`, `mux-service`, `mux-layout`, `lane-heavy`, the
@@ -46,8 +46,8 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
   built-in default backend ([#142](https://github.com/whirmill/loomatic/issues/142); see
   [Backend choice](#backend-choice)).
 
-Known gaps against this rule (found by the audit of 2026-12-11, both directions) are tracked in
-[#141](https://github.com/whirmill/loomatic/issues/141); they are bugs to fix, not capabilities.
+Known gaps against this rule are tracked in [#141](https://github.com/whirmill/loomatic/issues/141); they are bugs
+to fix, not capabilities.
 
 ### Capability differences
 
@@ -645,10 +645,7 @@ lane behaviour are the ones above; its messages and result file say `mux-job` to
   so a Herdr lane's jobs record their generation too.
 - No `--machine`: run `mux-job` on that machine, as on Rex.
 
-Live on Herdr 0.9.5 (2026-12-05, before failed jobs closed their tab): success with auto-close, failure
-keeping the tab, `stop` killing the group (grandchild included), Ctrl-C (exit 130), a tab closed by hand
-(exit 129, `gone`), and a wait woken by an event about a second after the job ended. Tests:
-`scripts/test_mux_herdr_job.py` (a fake herdr whose tabs run a shell that execs the typed line; a fake event
+Tests: `scripts/test_mux_herdr_job.py` (a fake herdr whose tabs run a shell that execs the typed line; a fake event
 bus on a Unix socket).
 
 ## lane on Rex
@@ -679,7 +676,7 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
 - **State.** The harnesses report it themselves (OSC 7501), read with the block's `program_status`
   and followed on `rex events --all --json` (all sessions: a block keeps its ID when it moves):
 
-  | Harness (`app`) | Reports (live, 2026-12-05) |
+  | Harness (`app`) | Reports |
   |---|---|
   | Claude Code (`claude-code`) | `idle` at startup, `working`, `done`, `blocked` with `kind` and the dialog text (its workspace-trust dialog is `blocked`, `permission`, "trust this folder") |
   | Codex (`codex`) | `idle` at startup, `working`, `done` (root records, like the others) |
@@ -740,9 +737,9 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   to its own pane, `--take-over` refused), the status tree and `close --cascade` work the same on Rex and Herdr, locally and with `--machine` (the mirror carries `depth`, `parent` and
   `orchestrate`); [orchestration](orchestration.md#sub-coordinators-coordinator-lanes).
 - **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`mux/lib/mux_lane/guards.py`):
-  `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`
-  (proceed, one line, recorded in the lane history); `enforce` refuses with its way through, `off` is silent.
-  The same on both backends; `lane_admission` and `lane_ownership` use it.
+  `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`; an invalid
+  value reads as `warn`. The same on both backends; `lane_admission` and `lane_ownership` use it, and their modes
+  (`off`, `warn`, `enforce`) are in [orchestration](orchestration.md#lane-ownership).
 - **Close.** `rex block close`, checked gone; the record is released with its generation as on Herdr.
 - **Notices.** Rex has no notification call: what Herdr shows as a notification (a checkpoint, a refused
   async wait, a Codex thread a wait could not wake) is an OSC 9 notification on the caller's terminal, and a
@@ -807,7 +804,7 @@ Every SSH call of the lane tooling to a saved machine (a Herdr machine or a Rex 
   wait): `ControlMaster=no` with `ControlPath=none`, so they never use a master, even one `~/.ssh/config`
   names. A held stream never takes one of the master's sessions, and a master that ends (its persist
   timeout, a dead link, `ssh -O exit`) never cuts it. Closing the local side still ends the remote watcher
-  within about a second, with or without a master (checked live on a Linux machine, 2026-12-08).
+  within about a second, with or without a master.
 - **Socket directory.** `${XDG_STATE_HOME:-~/.local/state}/mux-ssh` (mode 0700), or `/tmp/mux-ssh-<uid>`
   when a long HOME would push the socket past the Unix socket address limit (104 bytes on macOS, with the
   `.<16 random>` suffix ssh binds first; `%C` is 40 hex digits). Either must be a real directory of this
@@ -823,19 +820,14 @@ backgrounded master keeps logging to the caller's stderr, so a captured call wai
 
 ### Lane guard on Rex
 
-Retired and removed (#141). Herdr's laneguard plugin runs on each pane state change; Rex runs no hook then,
-and an `init.lua` action cannot wait for one, so a supervisor (`mux_rex/lane_guard.py`, `lane guard`) once
-followed `rex events` and ran laneguard's checks on Rex. It had been off by default since coordinators arm
-their waits and watches; with it went its opt-in extras (the `LANE_STALL_S` stall notice, the
-`notices.jsonl` spool, the root notifier's `fallback_s` fallback). On Rex: armed `lane wait`/`watch` tell a
-lane's coordinator, `mux-job` and `mux-service` runners notify on the caller's terminal (OSC 9), a service
-window closed by hand is recorded by its own runner and shown by `mux-service list`, and the harness hooks
-notify the user ([notify.md](notify.md)). laneguard keeps its multiplexer seam (`MUX`), so a Rex server hook
-could drive it again (capability table). `lane guard` now only says it is retired, names the stop command
-and exits 2; a `lane-guard` service left running from before is stopped with `mux-service stop lane-guard`.
-The installed `~/.local/lib/mux/mux_rex/lane_guard.py` is retired by fingerprint on the next mux sync
-(`config/retired-paths.json`): an exact copy moves into the bootstrap backup, an edited one stays and is
-reported.
+Retired and removed (#141): Rex runs no hook on a block's state change, so the Rex supervisor that emulated Herdr's
+laneguard plugin (`lane guard`, with its `LANE_STALL_S` stall notice, the `notices.jsonl` spool and the root notifier's
+`fallback_s` fallback) is gone. On Rex: armed `lane wait`/`watch` tell a lane's coordinator, `mux-job` and `mux-service`
+runners notify on the caller's terminal (OSC 9), a service window closed by hand is recorded by its own runner and shown
+by `mux-service list`, and the harness hooks notify the user ([notify.md](notify.md)). laneguard keeps its multiplexer
+seam (`MUX`), so a Rex server hook could drive it again (capability table). `lane guard` only says it is retired, names
+the stop command and exits 2; a `lane-guard` service left running from before is stopped with `mux-service stop
+lane-guard`.
 
 ## Break-glass handoff (`mux handoff`)
 

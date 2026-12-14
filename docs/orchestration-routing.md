@@ -81,12 +81,8 @@ Harness notes (`lane start --help`):
 - `--effort` translates to `--effort` (`claude`, `agy`), `-c model_reasoning_effort=` (`codex`) and
   `--thinking` (`pi`). agy model IDs can carry the effort (`agy models` lists them): leave `effort` out there.
 - `--model` is required for `--kind pi` (`pi auth check --model <MODEL> --json --no-refresh`).
-- A Codex lane in a checkout Codex does not trust yet gets that trust for its session only (`-c
-  projects={...}`, never saved), so its folder-trust dialog does not come, when this machine's Claude trusts a
-  checkout of the same repository: the rule Claude's trust dialog is answered under, and agy lanes get the same
-  session trust ([orchestration](orchestration.md#coordination-procedure-and-limits)). If the dialog comes anyway
-  it is answered under that rule; without the rule `lane start` exits 3 on it. `close` forgets only a trust Codex
-  saved because the lane's start stopped on that dialog.
+- Folder trust for Codex and agy lanes follows one rule, answered or pre-empted for the session only: [workspace
+  trust](orchestration-coordination.md#startup-steps).
 
 ## Operations lanes
 
@@ -115,9 +111,9 @@ never changes shared state.
 - A review never runs on the writer's vendor: route `review` to another vendor than `writer`, and review
   work written by the `review` route's vendor with an explicit `--kind/--model` of another vendor.
 - Every review runs `--read-only` in its own pinned Worktrunk worktree (`--wt-branch review/<slug> --base
-  <commit-sha>`), reading the diff, tests, and acceptance criteria, never the writer's transcript. A branch
-  someone else wrote is reviewed from a default-branch worktree and read with `git diff`/`show`, never
-  checked out or run ([fresh main](orchestration.md)).
+  <commit-sha>`), reading the diff, tests, and acceptance criteria, never the writer's transcript. A branch someone else
+  wrote is reviewed from a default-branch worktree and read as data, never checked out or run
+  ([read-only review worktrees](orchestration-coordination.md#startup-steps)).
 
 ## Test-author routing: relative to the implementer's vendor
 
