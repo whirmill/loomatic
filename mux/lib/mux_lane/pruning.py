@@ -439,9 +439,10 @@ class Scan:
     error: str = ""
 
 
-def scan(root: Path, cutoff: float, released_at: float) -> Scan:
-    """Walk the directory without following symlinks (lstat only: no file is opened or changed),
-    stopping at the first file that blocks removal."""
+def scan(root: Path, cutoff: float, released_at: float, *, full: bool = False) -> Scan:
+    """Walk the directory without following symlinks (lstat only: no file is opened or changed).
+    `full` (kept for scripts/test_lane_prune.py: no command sizes a whole tree since #138): size the whole
+    tree; else stop at the first file that blocks removal."""
     result = Scan()
     stack = [root]
     while stack:
@@ -455,14 +456,18 @@ def scan(root: Path, cutoff: float, released_at: float) -> Scan:
                 entries = []
         except OSError as error:
             result.error = result.error or f"cannot read {current.relative_to(root.parent)} ({error.strerror})"
-            return result
+            if not full:
+                return result
+            continue
         rows: list[tuple[str, os.stat_result]] = [(str(current), info)]  # the directory itself: stated once
         for item in entries:
             try:
                 meta = item.stat(follow_symlinks=False)
             except OSError as error:
                 result.error = result.error or f"cannot read {os.path.relpath(item.path, root.parent)} ({error.strerror})"
-                return result
+                if not full:
+                    return result
+                continue
             if stat.S_ISDIR(meta.st_mode):
                 stack.append(Path(item.path))  # counted when its own turn comes
             else:
@@ -475,7 +480,8 @@ def scan(root: Path, cutoff: float, released_at: float) -> Scan:
                 when = time.strftime("%Y-%m-%d %H:%M", time.localtime(meta.st_mtime))
                 result.fresh = (f"{where} was written after its release ({when})" if meta.st_mtime > released_at
                                 else f"{where} is newer than the cutoff ({when})")
-                return result
+                if not full:
+                    return result
     return result
 
 

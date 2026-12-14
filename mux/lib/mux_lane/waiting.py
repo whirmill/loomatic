@@ -216,10 +216,10 @@ def finished(lane: str, path: Path, marker: dict, note: str, close_on_done: bool
 
 
 def wait_message(lane: str, minutes: float, note: str = "", until_file: Path | None = None,
-                 close_on_done: bool = False, *, snapshot: dict | None) -> str:
+                 close_on_done: bool = False, checkpoints: bool = True, *, snapshot: dict | None) -> str:
     """The wait's outcome; a lane machine that cannot be reached is reported, the lane untouched."""
     try:
-        return lane_wait_message(lane, minutes, note, until_file, close_on_done, snapshot=snapshot)
+        return lane_wait_message(lane, minutes, note, until_file, close_on_done, checkpoints, snapshot=snapshot)
     except LaneError as error:
         ended(lane, "unreachable" if ctx.MACHINE else "error", detail=str(error))
         rearm = rearm_command(lane, until_file)
@@ -229,12 +229,12 @@ def wait_message(lane: str, minutes: float, note: str = "", until_file: Path | N
 
 
 def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | None, close_on_done: bool,
-                      *, snapshot: dict | None) -> str:
+                      checkpoints: bool = True, *, snapshot: dict | None) -> str:
     """Let the lane resume, run the bounded wait and describe its outcome."""
     timeout = round(minutes * 60_000)
     rearm = rearm_command(lane, until_file)
     marker = sent_marker(lane)
-    spec = checkpoint_spec(lane, marker)
+    spec = checkpoint_spec(lane, marker, watched=checkpoints)
     if spec and spec is not marker.get("checkpoints"):
         save_checkpoints(lane, spec)
     if spec:

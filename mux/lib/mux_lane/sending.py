@@ -133,6 +133,9 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 parser.error("--until-file must be an absolute path: it resolves against your cwd, not the lane's")
     elif args.close_on_done and not (args.command == "send" and args.new_result):
         parser.error("--close-on-done needs --until-file: only a RESULT: done line closes a lane")
+    # Checkpoints end every wait; only a caller that sets `no_checkpoints` on the namespace (a test: the flag is
+    # removed since #138) gets the settle-only wait.
+    checkpoints = not getattr(args, "no_checkpoints", False)
     if args.command == "send":
         try:  # the lane_ownership guard (a LaneError: refused, nothing changed)
             if drive := judge("send", args.lane, take_over_lane=args.take_over, here=getattr(args, "here", None)):
@@ -182,7 +185,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             note += (f" {result_file} already ends with {stale[:80]!r} from before this send: only a rewrite "
                      "counts (a new task: send --new-result).")
         try:  # counted before the prompt goes in: every checkpoint after it is new
-            spec = checkpoint_spec(args.lane, marker, fresh=True)
+            spec = checkpoint_spec(args.lane, marker, fresh=True, watched=checkpoints)
         except LaneError as error:
             print(f"{mux_label()} lane {args.lane}: {error}; nothing was sent.", file=None if args.foreground else sys.stderr)
             return 0 if args.foreground else 1
@@ -281,7 +284,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
               + ("" if args.foreground else f" thread={args.thread}")
               + (f" until_file={args.until_file}" if args.until_file else "")
               + (" close_on_done" if args.close_on_done else ""))
-    message = wait_message(args.lane, args.timeout_min, note, args.until_file, args.close_on_done, snapshot=snapshot)
+    message = wait_message(args.lane, args.timeout_min, note, args.until_file, args.close_on_done, checkpoints, snapshot=snapshot)
     log(path, message)
     release_pid()
     seen_pending, ctx.SEEN = list(ctx.SEEN), []

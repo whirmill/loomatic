@@ -104,12 +104,15 @@ def checkpoint_text(texts: list) -> str:
     return " | ".join(" ".join(str(text).split())[:500] for text in texts)[:1500] or "(empty)"
 
 
-def checkpoint_spec(lane: str, marker: dict, fresh: bool = False) -> dict | None:
-    """What this wait watches for checkpoints, with its baseline: the lane's log; None for a lane with no name.
+def checkpoint_spec(lane: str, marker: dict, fresh: bool = False, *, watched: bool = True) -> dict | None:
+    """What this wait watches for checkpoints, with its baseline: the lane's log; None for a lane with no name,
+    or when `watched` is false (the settle-only wait: no command asks for it since #138, a test forces it).
 
     The baseline comes from the send marker when it watched the same thing, else it is counted
     now, on the lane's machine.
     """
+    if not watched:
+        return None
     name = lane if LANE_NAME.fullmatch(lane) else None
     if not name:  # a pane ID: its agent name, which `start` set to the lane name
         with contextlib.suppress(LaneError, KeyError, TypeError):
