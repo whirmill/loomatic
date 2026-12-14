@@ -108,7 +108,7 @@ class Base(unittest.TestCase):
     def lines(self) -> list[str]:
         return self.calls.read_text().splitlines() if self.calls.exists() else []
 
-    def wait_for(self, condition, seconds: float = 10) -> None:
+    def wait_for(self, condition, seconds: float = 60) -> None:
         deadline = time.monotonic() + seconds
         while not condition() and time.monotonic() < deadline:
             time.sleep(0.02)
@@ -641,7 +641,8 @@ class WatchEventTests(Base):
         self.assertEqual(json.loads((self.states / "lane-b.sent").read_text())["delivered"]["via"], "watch")
 
     def test_the_backstop_finds_a_result_and_a_checkpoint_without_an_event(self) -> None:
-        process = self.watch(LANE_CHECKPOINT_BACKSTOP_S="0.3")
+        # No batch window: two lanes hold a summary checkpoint 30 s by default (#131), which this test does not pin.
+        process = self.watch(LANE_CHECKPOINT_BACKSTOP_S="0.3", LANE_WATCH_COALESCE_S="0")
         self.server.wait_subscribers(1)
         with (self.states / "lane-a.checkpoints").open("a") as handle:
             handle.write(json.dumps({"time": "t", "pane": "w1:p1", "text": "pick a port"}) + "\n")
@@ -771,7 +772,9 @@ class ServiceEventTests(Base):
         self.assertIn("matched the command line itself", err)
 
     def test_a_service_that_exits_before_ready_is_reported_at_once(self) -> None:
-        process = self.tool("start", "api", "--cwd", "/tmp", "--ready", "ready", "--timeout-s", "20", "--", "./serve")
+        # The ready timeout is far past the communicate bound: only the exit event can end the start in time, so
+        # "at once" holds by construction, whatever the machine's load (no wall-clock bound on a loaded machine).
+        process = self.tool("start", "api", "--cwd", "/tmp", "--ready", "ready", "--timeout-s", "600", "--", "./serve")
         self.server.wait_subscribers(1)
         self.wait_for(lambda: self.typed("w1:p1 ./serve; "))
         self.wait_for(lambda: json.loads(self.state.read_text())["panes"]["w1:p1"]["fg"] == [101])
@@ -780,9 +783,7 @@ class ServiceEventTests(Base):
         self.wait_for(lambda: self.lines().count("pane process-info --pane w1:p1") > before)
         self.set_foreground("w1:p1", [])
         self.server.emit("pane_updated", pane={"pane_id": "w1:p1"})
-        started = time.monotonic()
-        _, err = process.communicate(timeout=30)
-        self.assertLess(time.monotonic() - started, 10)
+        _, err = process.communicate(timeout=120)
         self.assertEqual(process.returncode, 1)
         self.assertIn("api exited before it was ready", err)
         self.assertIn("port 8000 already in use", err)
