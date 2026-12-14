@@ -91,7 +91,7 @@ migration code.
 
 | Concern | Source of truth |
 |---|---|
-| Root-only orchestration | `mux/skills/orchestration/SKILL.md`, harness instructions, [policy](orchestration.md), [routing](orchestration-routing.md) |
+| Root-only orchestration | `mux/skills/orchestration/SKILL.md`, harness instructions, [policy](orchestration.md), [lane commands](orchestration-coordination.md), [authority](orchestration-authority.md), [machines](orchestration-machines.md), [routing](orchestration-routing.md) |
 | Codex model, features, plugins | `codex/.codex/config.toml` |
 | Method skills | `skills/`, selected for every harness by `skills/selection.toml` (`scripts/skill_selection.py`; an optional skill follows its component: `discord`, `browser-debug`, `semgrep`, `api-probes` with `posting`) |
 | Third-party licences | `THIRD_PARTY_NOTICES.md`, checked by `scripts/check_third_party.py` |
