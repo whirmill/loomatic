@@ -55,7 +55,9 @@ EXPLICIT_ROLES = ("coordinator",)
 def vendor(kind: str | None, model: str | None) -> str | None:
     """The model vendor of a route (one of VENDORS), None when it cannot be told: claude is anthropic and codex
     openai whatever the model; agy by its model ID or display name (gemini-*/"Gemini ..." google, claude-*/"Claude
-    ..." anthropic; no model: None, as agy hosts both); pi by the provider of its <provider>/<model> (PI_VENDORS)."""
+    ..." anthropic; no model: None, as agy hosts both); pi by the provider of its <provider>/<model> (PI_VENDORS), or, for an aggregator (PI_AGGREGATORS), only
+    <aggregator>/<vendor>/<model> exactly (vendor anthropic, google or openai; no extra slash, no whitespace, no
+    empty ':'-separated part of the model): anything else is None."""
     if kind == "claude":
         return "anthropic"
     if kind == "codex":
@@ -67,8 +69,9 @@ def vendor(kind: str | None, model: str | None) -> str | None:
     if kind == "pi":
         provider, slash, rest = name.partition("/")
         if provider in PI_AGGREGATORS:
-            owner, slash, rest = rest.partition("/")
-            return AGGREGATED_VENDORS.get(owner) if slash and rest else None
+            owner, slash, model_part = rest.partition("/")
+            exact = slash and model_part and "/" not in model_part and not any(c.isspace() for c in name)
+            return AGGREGATED_VENDORS.get(owner) if exact and all(model_part.split(":")) else None
         return PI_VENDORS.get(provider) if slash and rest else None
     return None
 
@@ -217,7 +220,8 @@ def checked_candidates(where: str, role: str, entry: object) -> tuple[Route, ...
             if checked is not None and checked.vendor() is None:
                 raise LaneError(f"{label}: cannot tell the model vendor of {checked.shown()} (known: claude, codex, "
                                 f"agy gemini-*/claude-* or \"Gemini ...\"/\"Claude ...\", pi "
-                                f"{'/'.join(PI_VENDORS)}/<model>); a {role} candidate "
+                                f"{'/'.join(PI_VENDORS)}/<model>, "
+                                f"{'/'.join(f'{a}/<vendor>/<model>' for a in PI_AGGREGATORS)}); a {role} candidate "
                                 "needs one, since its pick depends on the implementer's vendor")
         routes.append(route)
     return tuple(routes)

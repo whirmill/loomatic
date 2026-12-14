@@ -98,7 +98,8 @@ substituted, and a running lane is never restarted on another route.
 
 `--role test-author` is relative to the implementer's vendor (claude anthropic, codex
 openai, agy gemini-*/"Gemini ..." google and claude-*/"Claude ..." anthropic, pi by
-provider: google-ai-ultra google, openai-codex and openai openai, anthropic anthropic).
+provider: google-ai-ultra google, openai-codex and openai openai, anthropic anthropic;
+openrouter/<vendor>/<model> and openrouter-alt/<vendor>/<model>: vendor anthropic, google or openai).
 Its table entry is an ordered list, [[roles.test-author]] tables, each a route with at
 most one fallback; every candidate's vendor must be known. It needs --implementer-role
 <role> (that role's route in the table: test first, before the implementer lane
