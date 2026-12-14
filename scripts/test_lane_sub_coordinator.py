@@ -8,7 +8,7 @@ Pins:
 - `refuse_in_lane` fail-closed grant matrix: only an exact depth-1 coordinator record matching caller name,
   pane_id and LOOMATIC_LANE_GENERATION with role=="coordinator", orchestrate is True, depth==1 may orchestrate;
   every missing/forged field, depth-2 lane, ordinary lane, third-level `start --role coordinator` and root-only
-  command (suspend, resume, real prune, quota clear) is refused in one line naming the way through (a root).
+  command (real prune, quota clear) is refused in one line naming the way through (a root).
 - Inherited environment cannot forge depth or leak a sub's LOOMATIC_LANE* grant into its child pane.
 - Delegation never broadens capabilities (`start --allow` and `lane allow` must stay a subset of the sub's allow).
 - Subtree scope: a sub drives only its own children; sibling subs' and root's lanes are refused even with
@@ -596,7 +596,7 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
                          (2, "sub-a", "writer"), child2_rec)
         self.assertFalse(child2_rec.get("orchestrate"), child2_rec)
 
-        # Sub drives its own child through put, brief, send, wait, ack, close.
+        # Sub drives its own child through put, brief, send, wait, result, close.
         self.assertEqual(self.run_tool("put", "child-1", str(self.payload), "--name", "p.txt", **sub_env).returncode, 0)
         briefed = self.run_tool("brief", "child-1", "--task", str(self.task), "--read-only", **sub_env)
         self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
@@ -609,8 +609,8 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
         os.utime(res_file, (future, future))
         waited = self.run_tool("wait", "child-1", "--foreground", "--until-file", str(res_file), **sub_env)
         self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
-        acked = self.run_tool("ack", "child-1", **sub_env)
-        self.assertEqual(acked.returncode, 0, acked.stdout + acked.stderr)
+        read = self.run_tool("result", "child-1", **sub_env)
+        self.assertEqual(read.returncode, 0, read.stdout + read.stderr)
         closed = self.run_tool("close", "child-1", **sub_env)
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertFalse((self.lanes / "child-1.lane").exists())
@@ -638,7 +638,6 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
             ("brief", ("brief", "sub-a", "--task", str(self.task), "--read-only")),
             ("put", ("put", "sub-a", str(self.payload))),
             ("allow", ("allow", "sub-a", "+merge")),
-            ("ack", ("ack", "sub-a")),
             ("close", ("close", "sub-a")),
             ("quota mark", ("quota", "mark", "writer")),
         )
@@ -653,15 +652,14 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
 
         # Unsetting LOOMATIC_LANE inside child-1's pane still refuses (caller_lane pane lookup).
         stripped = {"CLAUDE_CODE_SESSION_ID": "", "HERDR_PANE_ID": child_rec["pane_id"]}
-        for label, argv in (("start", ("start", "grand2", "--kind", "claude", "--cwd", str(self.cwd), "--force")),
-                            ("ack", ("ack", "sub-a"))):
+        for label, argv in (("start", ("start", "grand2", "--kind", "claude", "--cwd", str(self.cwd), "--force")),):
             with self.subTest(stripped=label):
                 res = self.run_tool(*argv, **stripped)
                 self.assert_refused_one_line_root(res, f"depth-2 stripped env {label}")
 
     def test_refuse_in_lane_grant_predicate_matrix_fail_closed(self) -> None:
         """Every single condition of the depth-1 coordinator grant is required; dropping any one refuses.
-        Root-only commands (suspend, resume, real prune, quota clear) remain refused for valid subs."""
+        Real prune and quota clear remain refused for valid subs."""
         sub_rec, sub_env = self.start_sub("sub-a")
         plain = self.run_tool("start", "plain-1", "--kind", "claude", "--cwd", str(self.cwd), "--force")
         self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
@@ -720,9 +718,7 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
                 try_start(env_override, mutated, label)
 
         # Root-only commands stay refused even for a valid depth-1 sub-coordinator.
-        for label, argv in (("suspend", ("suspend", "--all")),
-                            ("resume", ("resume",)),
-                            ("prune", ("prune",)),
+        for label, argv in (("prune", ("prune",)),
                             ("quota clear", ("quota", "clear"))):
             with self.subTest(root_only=label):
                 res = self.run_tool(*argv, **sub_env)
@@ -835,7 +831,6 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
                 ("put", ("put", target, str(self.payload))),
                 ("allow", ("allow", target, "+merge")),
                 ("allow --take-over", ("allow", target, "+merge", "--take-over")),
-                ("ack", ("ack", target)),
                 ("close", ("close", target)),
                 ("close --take-over", ("close", target, "--take-over")),
             ):
@@ -1028,7 +1023,6 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
             ("put", ("put", "child-1", str(self.payload), "--name", "stolen.txt")),
             ("watch", ("watch", "child-1", "--foreground", "--timeout-min", "0.01")),
             ("wait", ("wait", "child-1", "--foreground", "--timeout-min", "0.01")),
-            ("ack", ("ack", "child-1")),
             ("close", ("close", "child-1")),
         )
         for label, argv in commands:
@@ -1074,7 +1068,6 @@ class HerdrSubCoordinatorTests(_SubCoordAssertionsMixin, LifecycleTestCase):
             ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only")),
             ("allow", ("allow", "child-1", "+merge")),
             ("send", ("send", "child-1", "hi", "--no-wait", "--until-file", str(res_file))),
-            ("ack", ("ack", "child-1")),
             ("close", ("close", "child-1")),
         ):
             with self.subTest(real_sub=label):
@@ -1587,7 +1580,6 @@ class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
             ("put", ("put", "child-1", str(self.payload), "--name", "stolen.txt")),
             ("watch", ("watch", "child-1", "--foreground", "--timeout-min", "0.01")),
             ("wait", ("wait", "child-1", "--foreground", "--timeout-min", "0.01")),
-            ("ack", ("ack", "child-1")),
             ("close", ("close", "child-1")),
         )
         for label, argv in commands:
@@ -1624,7 +1616,6 @@ class RexSubCoordinatorTests(_SubCoordAssertionsMixin, LaneRexTestCase):
             ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only")),
             ("allow", ("allow", "child-1", "+merge")),
             ("send", ("send", "child-1", "hi", "--no-wait", "--until-file", str(res_file))),
-            ("ack", ("ack", "child-1")),
             ("close", ("close", "child-1")),
         ):
             with self.subTest(real_sub=label):

@@ -308,7 +308,7 @@ class LifecycleStartTests(LifecycleTestCase):
                         typed_lines[0])
 
     def test_start_resume_per_kind_with_flags_only_from_the_start(self) -> None:
-        # The Herdr side of test_lane_suspend's LaneStartResumeTest: the same harness arguments for each kind,
+        # The per-kind resume arguments match the Herdr backend start path.
         # given to `herdr agent start` after `--` (Herdr runs the kind's own CLI).
         expected = {
             "claude": ["--resume", "s-claude", "--permission-mode", "bypassPermissions", "--no-chrome",

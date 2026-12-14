@@ -1419,8 +1419,8 @@ class SafeRunTests(unittest.TestCase):
                 self.assertRegex(profile, rf'\(deny file-read\* \((?:subpath|literal) "{escaped}"\)\)')
                 self.assertRegex(profile, rf'\(deny file-write\* \((?:subpath|literal) "{escaped}"\)\)')
 
-    def test_masks_antigravity_vast_colab_hf_and_suspend_stores(self) -> None:
-        """carbon-b F9: safe-run must mask Antigravity, Vast, Colab, HuggingFace and lane-suspend credential stores
+    def test_masks_antigravity_vast_colab_and_hf_stores(self) -> None:
+        """carbon-b F9: safe-run must mask Antigravity, Vast, Colab and HuggingFace credential stores
         on both Darwin (Seatbelt) and Linux (bwrap), whether at directory or credential-file granularity."""
         extra_files = (
             ".gemini/oauth_creds.json",
@@ -1428,7 +1428,6 @@ class SafeRunTests(unittest.TestCase):
             ".config/vastai/vast_api_key",
             ".config/colab-cli/token.json",
             ".cache/huggingface/token",
-            ".local/state/lane/.suspend/snapshot.json",
         )
         for rel in extra_files:
             path = self.home / rel

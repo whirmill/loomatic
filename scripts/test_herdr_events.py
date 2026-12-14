@@ -489,11 +489,6 @@ class LaneEventTests(Base):
         self.server.emit("pane_agent_status_changed", pane_id="w1:p1", workspace_id="w1", agent_status="idle")
         self.assertIn("Herdr lane lane-e settled: idle.", self.finish(process))
         self.assertIn("settled: done", self.finish(self.plain(FAKE_AGENT_STATUS="done")))
-        # --no-checkpoints: the plain `herdr agent wait` of before, no subscription.
-        subscribed = len(self.server.requests)
-        self.assertIn("settled: done", self.finish(self.plain("--no-checkpoints")))
-        self.assertEqual(len(self.server.requests), subscribed)
-        self.assertIn("herdr agent wait lane-e --timeout 30000", self.lines())
 
     def test_a_checkpoint_is_also_read_on_a_state_change(self) -> None:
         process = self.start(LANE_CHECKPOINT_BACKSTOP_S="60")
@@ -598,8 +593,9 @@ class WatchEventTests(Base):
                                     "--timeout-min", "0.02"], env=self.env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
         self.assertIn("not armed (not a lane result): 2 result(s)", self.finish(process, 2))
-        subprocess.run([sys.executable, str(LANE), "ack", "lane-a", "lane-b"], env=self.env, check=True,
-                       capture_output=True, timeout=30)
+        for lane in ("lane-a", "lane-b"):
+            subprocess.run([sys.executable, str(LANE), "result", lane], env=self.env, check=True,
+                           capture_output=True, timeout=30)
         process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
                                     "--timeout-min", "0.02"], env=self.env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
@@ -630,8 +626,8 @@ class WatchEventTests(Base):
         self.assertEqual(guard.returncode, 0, guard.stderr)
         self.assertTrue(any("notification show Lane lane-b has a result nobody is waiting for" in line
                             for line in self.lines()))
-        subprocess.run([sys.executable, str(LANE), "ack", "lane-a"], env=self.env, check=True, capture_output=True,
-                       timeout=30)  # the coordinator read lane-a's
+        subprocess.run([sys.executable, str(LANE), "result", "lane-a"], env=self.env, check=True,
+                       capture_output=True, timeout=30)  # the coordinator read lane-a's result
         process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
                                     "--timeout-min", "0.1"], env=self.env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)

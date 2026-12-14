@@ -211,7 +211,7 @@ class LaneRexTestCase(unittest.TestCase):
         return (self.tmp / f"{block}.out").read_text(errors="replace")
 
 
-LaneRexBase = LaneRexTestCase  # its former name, which test_lane_suspend.py imports
+LaneRexBase = LaneRexTestCase
 
 
 class LaneRexTest(LaneRexTestCase):

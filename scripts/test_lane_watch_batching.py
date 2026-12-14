@@ -1243,15 +1243,14 @@ class RemoteWatchBatchingTests(unittest.TestCase):
         same_send_spec = watch.remote_specs(["lane-r"])[0]["checkpoints"]
         self.assertEqual((same_send_spec["log"], same_send_spec["lines"]), (1, 0), same_send_spec)
 
-        # Newer send #2 (time=200.0) with log=2 and a new --checkpoint-file at lines=5: must NOT roll back to 1/0.
-        cp_file = str(self.base / "notes.md")
+        # Newer send #2 (time=200.0) with log=2: must NOT roll back to 1.
         self.make_remote_lane(
             "lane-r",
             sent_time=200.0,
-            checkpoints={"lane": "lane-r", "file": cp_file, "pattern": "^CHECKPOINT", "log": 2, "lines": 5},
+            checkpoints={"lane": "lane-r", "file": None, "pattern": "^CHECKPOINT", "log": 2, "lines": 0},
         )
         next_send_spec = watch.remote_specs(["lane-r"])[0]["checkpoints"]
-        self.assertEqual((next_send_spec["log"], next_send_spec["lines"]), (2, 5), next_send_spec)
+        self.assertEqual((next_send_spec["log"], next_send_spec["lines"]), (2, 0), next_send_spec)
 
         # Newer send #3 (time=300.0) with same file=None and higher log=3: must NOT roll back to 1.
         self.make_remote_lane(
@@ -1324,22 +1323,20 @@ class RemoteWatchBatchingTests(unittest.TestCase):
         """Finding 3: poll_lanes emits checkpoints.kinds, remote summary checkpoints batch without
         duplication across polls, older remote peers omitting `kinds` batch as summaries, and urgent
         remote checkpoints (question/alert) and events (blocked) end a hold at once."""
-        # 1) poll_lanes / lane_row emits `checkpoints.kinds` for typed, legacy, and --checkpoint-file lines.
+        # 1) poll_lanes / lane_row emits `checkpoints.kinds` for typed and legacy checkpoint events.
         self.make_local_lane("lane-k", state="working")
-        cp_file = self.base / "cp-file.md"
-        cp_file.write_text("CHECKPOINT from file\n")
         self.write_checkpoint("lane-k", "typed summary", kind="summary")
         self.write_checkpoint("lane-k", "typed question", kind="question")
         self.write_checkpoint("lane-k", "legacy no kind", kind=None)
         spec = {
             **self.watching.watch_spec("lane-k"),
-            "checkpoints": {"lane": "lane-k", "file": str(cp_file), "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
+            "checkpoints": {"lane": "lane-k", "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
             "baseline": False,
         }
         rows = self.watching.poll_lanes([spec])
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["checkpoints"]["texts"], ["typed summary", "typed question", "legacy no kind", "from file"])
-        self.assertEqual(rows[0]["checkpoints"]["kinds"], ["summary", "question", "summary", "summary"])
+        self.assertEqual(rows[0]["checkpoints"]["texts"], ["typed summary", "typed question", "legacy no kind"])
+        self.assertEqual(rows[0]["checkpoints"]["kinds"], ["summary", "question", "summary"])
 
         # 2) Remote summary batching + self.baselines no-dup + older peer omitting `kinds`.
         self.ledger.stage()

@@ -518,20 +518,20 @@ def test_lane_env_neutral_works_and_herdr_lane_aliases_ignored() -> None:
         home = root / "home"
         home.mkdir()
 
-        # 1. PRUNE_DAYS via `lane inventory --help` (default 14).
-        neutral = subprocess.run([str(LANE), "inventory", "--help"],
+        # 1. PRUNE_DAYS via `lane prune --dry-run --help` (default 14).
+        neutral = subprocess.run([str(LANE), "prune", "--dry-run", "--help"],
                                  env=clean_env(home, LANE_PRUNE_DAYS="3"),
                                  capture_output=True, text=True, timeout=30)
         assert neutral.returncode == 0, neutral.stderr
         assert "(default 3)" in neutral.stdout, neutral.stdout
 
-        legacy_only = subprocess.run([str(LANE), "inventory", "--help"],
+        legacy_only = subprocess.run([str(LANE), "prune", "--dry-run", "--help"],
                                      env=clean_env(home, HERDR_LANE_PRUNE_DAYS="1"),
                                      capture_output=True, text=True, timeout=30)
         assert legacy_only.returncode == 0, legacy_only.stderr
         assert "(default 14)" in legacy_only.stdout, f"HERDR_LANE_PRUNE_DAYS was not ignored: {legacy_only.stdout!r}"
 
-        both = subprocess.run([str(LANE), "inventory", "--help"],
+        both = subprocess.run([str(LANE), "prune", "--dry-run", "--help"],
                               env=clean_env(home, LANE_PRUNE_DAYS="5", HERDR_LANE_PRUNE_DAYS="1"),
                               capture_output=True, text=True, timeout=30)
         assert both.returncode == 0, both.stderr

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """`lane start --role test-author`: relative-vendor routing, candidate table validation, VENDORS output,
-quota recovery and suspend/resume (issue #28).
+quota recovery (issue #28).
 
 Hermetic only: temporary state and config directories, fake routing tables and the Herdr fake of
 test_lane_core.py; never starts a live harness or touches user state.
@@ -514,7 +514,7 @@ class TestAuthorPlanTests(unittest.TestCase):
 
 
 class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
-    """End-to-end start (VENDORS line, records, ledger, fallback), help text, quota and suspend/resume."""
+    """End-to-end start (VENDORS line, records, ledger, fallback), help text and quota."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -653,16 +653,6 @@ class TestAuthorStartQuotaSuspendTests(LifecycleTestCase):
             }))
             text_sv, _ = quota.on_failure("tests-sv", ALLOWANCE, "wait")
             self.assertIn("--implementer-vendor google --same-vendor-approved", text_sv)
-
-    def test_suspend_preserves_vendors_for_resume(self) -> None:
-        suspend = lane_module("suspend")
-        self.assertIn("vendors", suspend.LANE_FIELDS)
-        vendors = {"implementer": "anthropic", "author": "google", "source": "--implementer-vendor"}
-        args = suspend.lane_args({
-            "name": "tests-r", "kind": "pi", "cwd": "/w", "session": "s-1",
-            "role": "test-author", "vendors": vendors,
-        }, "herdr", "w1", None, False)
-        self.assertEqual(args.vendor_pair, vendors)
 
     def test_quota_declared_fallback_and_recovery_respect_same_vendor_drop(self) -> None:
         # carbon-b F11: a test-author candidate whose fallback matches the implementer's vendor has no usable fallback.
