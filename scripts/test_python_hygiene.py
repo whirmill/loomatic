@@ -1137,8 +1137,8 @@ class CheckoutBytecodeTests(Base):
     never on the checkout itself."""
 
     # One quick test of each suite whose guard watches a checkout directory, with the directory it watches.
-    GUARDED = (("colab-llm/lib", "scripts/test_colab_llm.py", "ColabTests.test_opt_in_only"),
-               ("vast-llm/lib", "scripts/test_vast_llm.py",
+    GUARDED = (("tools/gpu/providers/colab/lib", "tools/gpu/tests/test_colab_llm.py", "ColabTests.test_opt_in_only"),
+               ("tools/gpu/providers/vast/lib", "tools/gpu/tests/test_vast_llm.py",
                 "VastLlmTests.test_repository_profiles_are_valid_and_consistent"),
                ("mux/lib/mux_rex", "scripts/test_mux_rex_layout.py", "MuxRexLayoutTest.test_no_bytecode_in_repository"),
                ("mux/lib", "scripts/test_mux_rex_service.py", "RexServiceTest.test_launcher_runs_the_rex_backend"))
@@ -1163,6 +1163,20 @@ class CheckoutBytecodeTests(Base):
     def caches(self) -> list[str]:
         return sorted(str(path.relative_to(self.checkout)) for path in self.checkout.rglob("__pycache__"))
 
+    def pythonpath(self, script: str) -> str:
+        """The module path pytest gives script: the `pythonpath` of the nearest pyproject.toml with a pytest table,
+        relative to it (a moved member's tests import their modules and the bootstrap through it, #174)."""
+        folder = (self.checkout / script).parent
+        while True:
+            config = folder / "pyproject.toml"
+            if config.is_file():
+                table = tomllib.loads(config.read_text()).get("tool", {}).get("pytest", {}).get("ini_options")
+                if table is not None:
+                    return os.pathsep.join(str(folder / entry) for entry in table.get("pythonpath", []))
+            if folder == self.checkout:
+                return ""
+            folder = folder.parent
+
     def test_an_install_writes_no_bytecode_into_the_checkout(self) -> None:
         self.assertEqual(self.caches(), [])
         done = subprocess.run([sys.executable, str(self.checkout / "scripts/bootstrap.py"), "install", "--yes",
@@ -1182,7 +1196,8 @@ class CheckoutBytecodeTests(Base):
         for _, script, test in self.GUARDED:
             with self.subTest(test=test):
                 done = subprocess.run([sys.executable, str(self.checkout / script), test], cwd=self.checkout,
-                                      capture_output=True, text=True, env=self.env, timeout=300)
+                                      capture_output=True, text=True, timeout=300,
+                                      env={**self.env, "PYTHONPATH": self.pythonpath(script)})
                 self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-2000:])
                 self.assertIn("Ran 1 test", done.stderr)
         self.assertEqual(self.caches(), sorted(planted), "nothing else wrote bytecode")
