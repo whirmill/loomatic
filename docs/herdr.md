@@ -329,7 +329,7 @@ python3 installer/sync.py doctor --components herdr-app --dependencies herdr-app
 ```
 
 The install writes `~/.local/state/loomatic/herdr-app.installed` (nothing with `--skip-dependency-install`),
-so `--changed-since installed` keeps the component where it is installed. Rex.app comes
+so the post-merge configuration-only sync keeps the component where it is installed. Rex.app comes
 the same way, from its `rex-app` cask with `--adopt`, but with the default `rex` component
 ([rex.md](rex.md#install), [same result, different mechanism](mux.md#same-result-different-mechanism)).
 Hermetic tests: `installer/tests/test_herdr_app_bootstrap.py`.

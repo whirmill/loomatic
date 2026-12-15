@@ -23,7 +23,7 @@ Test: `tools/discord/tests/test_discord_cli.py` (hermetic, fake HTTP).
    is reported) and `~/.local/lib/discord/discord_cli`, and the harnesses synced in the same
    run get the `discord` skill. A harness synced later gets it too while
    the component is installed: its install writes the marker `~/.local/state/loomatic/discord.installed`, which also
-   keeps it current in later `install --changed-since installed` runs; machines without it never get it. Once the
+   keeps it current in the later configuration-only syncs (the post-merge one); machines without it never get it. Once the
    marker and the install record no longer name it, the next harness sync moves an unedited copy of the skill into
    the bootstrap backup (Codex removes its own through its receipt) and keeps an edited one.
 2. Put the bot token in `~/.config/zsh/secrets.zsh` (machine-local, never
