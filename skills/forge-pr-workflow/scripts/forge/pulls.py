@@ -15,9 +15,13 @@ QUEUE_QUERY = """query($owner:String!,$name:String!,$number:Int!){repository(own
 pullRequest(number:$number){mergeQueueEntry{state position}}}}"""
 
 
-def checks_verdict(repo: Repo, number: int, allow_none: bool) -> str:
+def checks_verdict(repo: Repo, number: int, allow_none: bool, develop: bool = False) -> str:
+    """The checks on a PR's head, or Stop. A PR into the develop branch needs none (no CI runs there) and ignores
+    required_checks (the promotion PR's), but any check that is pending, failed or canceled still stops."""
     result = run("gh", "pr", "checks", str(number), "-R", repo.slug, "--json", "name,state,bucket", check=False)
     none = "no checks reported" in result.stderr + result.stdout
+    if none and develop:
+        return "none reported (none required into the develop branch)"
     if none and not repo.required_checks:
         if not allow_none:
             raise Stop("the PR has no checks at all; the user decides (rerun with --allow-no-checks once accepted)")
@@ -26,6 +30,13 @@ def checks_verdict(repo: Repo, number: int, allow_none: bool) -> str:
         checks = [] if none else json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise Stop(f"cannot read checks: {(result.stderr or result.stdout).strip()}") from error
+    if develop:
+        failing = [f"{c['name']}: {c['bucket']}" for c in checks if c["bucket"] not in ("pass", "skipping")]
+        if failing:
+            raise Stop("checks pending, failed or canceled (into the develop branch none is required, but none "
+                       "may fail):\n  " + "\n  ".join(failing))
+        skipped = sum(c["bucket"] == "skipping" for c in checks)
+        return f"none required into the develop branch; {len(checks) - skipped} passed, {skipped} skipped"
     if not repo.required_checks:
         blocking = [f"{c['name']}: {c['bucket']}" for c in checks if c["bucket"] != "pass"]
         if blocking:
@@ -72,8 +83,10 @@ def author_args(repo: Repo) -> list[str]:
     return ["--author-email", email]
 
 
-def merge(repo: Repo, pr: dict[str, Any], settings: dict[str, Any], head: str) -> str:
-    if repo.merge_queue:
+def merge(repo: Repo, pr: dict[str, Any], settings: dict[str, Any], head: str, queue: bool = True) -> str:
+    """Merge at head; through the merge queue only when the policy has one and the PR targets the default
+    branch (queue)."""
+    if repo.merge_queue and queue:
         # The queue picks the strategy and merges after its own checks.
         if not queued(repo, pr["number"]):
             run("gh", "pr", "merge", str(pr["number"]), "-R", repo.slug, "--match-head-commit", head)

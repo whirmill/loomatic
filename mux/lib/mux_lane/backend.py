@@ -49,6 +49,21 @@ def no_choice() -> str:
             "MUX_BACKEND=rex|herdr")
 
 
+def pick_workspace(rows: list, value: str, key: str, what: str, listing: str) -> str:
+    """`lane start --workspace value` as the ID (`key`) of one of `rows` (`what`: "Herdr workspace", "Rex session"):
+    an exact ID first, else the one row labeled `value`; a missing or ambiguous label is refused naming it and
+    `listing`, the command that lists them, before anything is created."""
+    rows = [row for row in rows if isinstance(row, dict) and isinstance(row.get(key), str) and row[key]]
+    matches = [row for row in rows if row[key] == value] or [row for row in rows if row.get("label") == value]
+    where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
+    if not matches:
+        raise LaneError(f"--workspace {value}: no {what}{where} has that ID or label: pick one from `{listing}`")
+    if len(matches) > 1:
+        ids = ", ".join(row[key] for row in matches[:5])
+        raise LaneError(f"--workspace {value}: {len(matches)} {what}s{where} have that label ({ids}): pass the ID")
+    return matches[0][key]
+
+
 @dataclass
 class Event:
     """One normalized event about lane panes.
@@ -100,6 +115,8 @@ class LaneBackend(Protocol):
     def own_pane(self) -> dict: ...
 
     def own_pane_env(self) -> str | None: ...
+
+    def resolve_workspace(self, value: str) -> str: ...
 
     def panes(self, local: bool = False) -> list[dict]: ...
 

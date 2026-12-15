@@ -349,8 +349,16 @@ rent GPUs. They are not default components and spend money only when you start t
   login and refuses an API key unless a machine opts in through its `config.local.toml`; checked in
   `scripts/test_codex_config_render.py`.
 - `mux/lib/mux_lane/routing.py`: a role has one route and at most one fallback, never a fallback of a fallback
-  or the primary itself; a Pi fallback names a provider in `PI_SUBSCRIPTIONS`; `xhigh`/`max` in the table is
-  refused; `scripts/test_lane_start.py` (`test_role_refusals_create_nothing`).
+  or the primary itself; a Pi fallback names a provider in `PI_SUBSCRIPTIONS`; an effort above `max_effort` in
+  the table is refused; `scripts/test_lane_start.py` (`test_role_refusals_create_nothing`).
+- Billing settings ([billing settings](orchestration-routing.md#billing-settings)): the routing table's
+  `[billing]` (`metered` default `deny`, `max_effort` default `high`, `[[billing.listed]]` routes) and
+  `routing.check_billing`, the one validator every attempted route of `lane start` passes before its login
+  check, so a metered route, an effort above the cap or an ambiguous Pi route never starts without the
+  user's setting; `scripts/test_lane_billing.py`. The harness billing defaults above are overridable only
+  through `~/.config/loomatic/billing.local.toml` (Claude, Antigravity) and `config.local.toml` (Codex), each
+  reported, root-only values reapplied last and any non-billing key refused
+  (`scripts/billing_config.py`; `scripts/test_billing_overrides.py`).
 - `mux/lib/mux_lane/starting.py`: `logged_out()` decides the positive "not logged in" answer, `routed_check()`
   takes the fallback and prints `FALLBACK:`; `mux/lib/mux_lane/quota.py` writes markers only from `lane wait`
   and `lane watch` on a structured quota error. `scripts/test_lane_fallback.py` covers the table's
@@ -384,7 +392,7 @@ is a default dependency).
 
 **Status.** The rule and the table of capability differences are in
 [`docs/mux.md`](mux.md#parity-between-rex-and-herdr). Until the tracking issues close:
-- there is no built-in default backend (issue #142): when nothing selects one (no session, no `MUX_BACKEND`,
+- there is no built-in default backend: when nothing selects one (no session, no `MUX_BACKEND`,
   no machine choice from `mux backend set`, `bootstrap.py install --mux-backend` or the overlay), the commands
   that create something (`lane start`, `mux-job run`, `mux-service start`, `mux-layout`) exit 2 naming
   `mux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
@@ -552,5 +560,5 @@ test can still fail where the change itself does not show it.
 These principles can change; they change on purpose. A change that weakens one (a new MCP server, a
 default backend, an automatic fallback, a committed machine-local value) says so explicitly in its issue and
 pull request, and the owner decides. Update this page, the contract source and the enforcing test (where one
-exists) in the same change. When an issue named here as a goal (#141, #142) closes, or a goal's advisory
+exists) in the same change. When an issue named here as a goal (#141) closes, or a goal's advisory
 part becomes enforced, update the matching **Goal** or **Status** text in the same change.

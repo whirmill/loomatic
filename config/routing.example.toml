@@ -16,8 +16,7 @@
 #   a missing CLI, a timeout, an invalid model or a failed fallback stops the start, and a running lane is
 #   never restarted on another route.
 # - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort.
-# - `effort` is never xhigh or max here (refused); an explicit --effort on the command line stays the
-#   user's own choice.
+# - `effort` is never above [billing] max_effort (below; default high), here or on the command line.
 # - Explicit --model and --effort on the command line win over the table and pin the primary (no automatic
 #   fallback); an explicit --kind must be the role's own.
 # - A pi route needs `model` (Pi's login check needs it). agy model IDs may carry the effort, so leave
@@ -26,6 +25,23 @@
 #
 # The values below are a neutral starting point: every role runs on its harness's own default model, except
 # the Pi routes, which need a model. Replace <provider>/<model> with the account and model you actually use.
+
+# Billing settings (docs/orchestration-routing.md, "Billing settings"); every start passes them, with or without
+# --role, before its login check, and without this table the same defaults apply.
+# - metered: a metered route is a Pi provider outside PI_SUBSCRIPTIONS (billed per use; an aggregator such as
+#   OpenRouter always). "deny" refuses every one; "listed" allows only a [[billing.listed]] route started by its
+#   role from this table (never with an explicit --model/--effort, --resume or without --role); "allow" allows
+#   them all. A metered route never starts with --machine for now.
+# - max_effort: the highest effort a start may ask for (--effort, a table route, a Pi `:<thinking>` suffix).
+# Set a credit limit on every metered provider key you use.
+[billing]
+metered = "deny"
+max_effort = "high"
+# A listed route, e.g. a review on another vendor through an aggregator (with metered = "listed"):
+# [[billing.listed]]
+# role = "review"
+# provider = "<provider>"
+# model = "<model>"
 
 [roles.writer]   # implementation lanes
 kind = "claude"

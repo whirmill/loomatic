@@ -744,10 +744,18 @@ class LaneTests(unittest.TestCase):
         self.assertIn("checkpoints are not watched", self.log("lane-z"))
 
 
-# lane-heavy status --json with a load and cores the test sets (FAKE_LOAD, FAKE_CORES).
+# lane-heavy status --json with a load and cores the test sets (FAKE_LOAD, FAKE_CORES; FAKE_LOAD5 the 5-minute load,
+# else FAKE_LOAD), and the measured CPU fields only when asked: FAKE_CPU (busy percentage; FAKE_RISE the rise margin)
+# or FAKE_CPU_NOTE (a failed sample).
 FAKE_HEAVY = """import json, os
-print(json.dumps({"max": 3, "slots": [], "load": [float(os.environ.get("FAKE_LOAD", "0.5"))] * 3,
-                  "cores": int(os.environ.get("FAKE_CORES", "8")), "lane_budget": int(os.environ.get("FAKE_BUDGET", "5"))}))
+load = float(os.environ.get("FAKE_LOAD", "0.5"))
+report = {"max": 3, "slots": [], "load": [load, float(os.environ.get("FAKE_LOAD5") or load), load],
+          "cores": int(os.environ.get("FAKE_CORES", "8")), "lane_budget": int(os.environ.get("FAKE_BUDGET", "5"))}
+if os.environ.get("FAKE_CPU") or os.environ.get("FAKE_CPU_NOTE"):
+    report.update({"cpu_busy_pct": float(os.environ["FAKE_CPU"]) if os.environ.get("FAKE_CPU") else None,
+                   "cpu_sample_s": 1.0, "cpu_max_pct": 90.0, "load_rise_pct": float(os.environ.get("FAKE_RISE", "10")),
+                   **({"cpu_note": os.environ["FAKE_CPU_NOTE"]} if os.environ.get("FAKE_CPU_NOTE") else {})})
+print(json.dumps(report))
 """
 
 
@@ -825,7 +833,7 @@ model = "gemini-4-neon-high"
 
 [roles.ops]
 kind = "pi"
-model = "openrouter/deepseek/deepseek-v4.1-flash"
+model = "openai-codex/gpt-6.1-sol"
 effort = "high"
 """
 

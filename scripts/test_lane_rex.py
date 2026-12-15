@@ -183,9 +183,9 @@ class LaneRexTestCase(unittest.TestCase):
     def record(self, name: str) -> dict:
         return json.loads((self.lanes / f"{name}.lane").read_text())
 
-    def start(self, name: str, kind: str = "claude", mode: str = "idle", **env: str) -> dict:
-        done = self.lane("start", name, "--kind", kind, "--cwd", str(self.cwd), "--allow", "merge",
-                         FAKE_AGENT_MODE=mode, **env)
+    def start(self, name: str, kind: str = "claude", mode: str = "idle", model: str | None = None, **env: str) -> dict:
+        done = self.lane("start", name, "--kind", kind, *(["--model", model] if model else []), "--cwd", str(self.cwd),
+                         "--allow", "merge", FAKE_AGENT_MODE=mode, **env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence(name))
         return self.record(name)
 
@@ -222,8 +222,10 @@ class LaneRexTest(LaneRexTestCase):
         shims = str(ROOT / "mux/lib/mux_lane/shims")
         for kind, mode in (("claude", "idle"), ("codex", "idle"), ("pi", "idle"), ("agy", "idle")):
             with self.subTest(kind=kind):
-                done = self.lane("start", f"guard-{kind}", "--kind", kind, "--cwd", str(self.cwd), "--share-cwd",
-                                 FAKE_AGENT_MODE=mode)  # Pi without --model: its login is not checked
+                # Pi on a subscription provider: a pi start without <provider>/<model> is refused (#160).
+                model = ["--model", "openai-codex/gpt-6.1-sol"] if kind == "pi" else []
+                done = self.lane("start", f"guard-{kind}", "--kind", kind, *model, "--cwd", str(self.cwd),
+                                 "--share-cwd", FAKE_AGENT_MODE=mode)
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                 seen = self.agent_env(self.record(f"guard-{kind}")["pane_id"])
                 self.assertEqual((seen["LOOMATIC_LANE_SHIMS"], seen["former_lane_keys"]), (shims, []))
@@ -235,6 +237,40 @@ class LaneRexTest(LaneRexTestCase):
                 self.assertEqual(pairs, {("hook.loomatic-lane-guard.event", "pre-push"),
                                          ("hook.loomatic-lane-guard.command", "pre-push"),
                                          ("hook.loomatic-lane-guard.enabled", "true")})
+
+    def test_opus_non_coordinator_start_passes_autocompact_and_records_it_on_rex(self) -> None:
+        started = self.lane(
+            "start", "opus-rex", "--kind", "claude", "--model", "claude-opus-5-5",
+            "--cwd", str(self.cwd),
+        )
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        record = self.record("opus-rex")
+        argv = self.agent_env(record["pane_id"])["argv"]
+        self.assertEqual(argv.count("--autocompact"), 1, argv)
+        self.assertEqual(argv[argv.index("--autocompact") + 1], "600k")
+        self.assertEqual(record.get("autocompact"), "600k")
+
+    def test_start_workspace_label_resolves_to_its_session_id_on_rex(self) -> None:
+        # `--workspace <label>` on Rex: the record keeps the session ID (send needs one), the window opens there.
+        other = "session:02-other"
+        with self.edit_state() as state:
+            state["sessions"] = [{"session_id": SESSION, "label": "test"}, {"session_id": other, "label": "other"}]
+        started = self.lane("start", "lane-label", "--kind", "claude", "--cwd", str(self.cwd), "--workspace", "other",
+                            FAKE_AGENT_MODE="idle")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertEqual(self.record("lane-label")["workspace_id"], other)
+        opened = [call for call in self.calls() if call[:2] == ["window", "new"] or call[:1] == ["new"]]
+        self.assertEqual(opened[-1][opened[-1].index("-s") + 1], other)
+
+    def test_start_workspace_unknown_label_is_refused_before_anything_is_created_on_rex(self) -> None:
+        opened = [call for call in self.calls() if call[:2] == ["window", "new"] or call[:1] == ["new"]]
+        refused = self.lane("start", "lane-nowhere", "--kind", "claude", "--cwd", str(self.cwd),
+                            "--workspace", "nowhere", FAKE_AGENT_MODE="idle")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn("--workspace nowhere: no Rex session has that ID or label", refused.stderr)
+        self.assertEqual([call for call in self.calls() if call[:2] == ["window", "new"] or call[:1] == ["new"]],
+                         opened)
+        self.assertEqual(sorted(path.name for path in self.lanes.glob("lane-nowhere*")), [])
 
     def test_start_records_a_rex_lane_and_holds_the_harness_until_its_record(self) -> None:
         done = self.lane("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd), "--allow", "merge",

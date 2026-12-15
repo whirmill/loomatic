@@ -58,7 +58,8 @@ Codex `--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trus
 Antigravity (`agy`) `--dangerously-skip-permissions` in its Default agent mode, `--settings
 '{"agentMode":""}'`, never `auto`; Pi as configured, its one-time
 Radius intro marked shown by the managed settings) and prints the model line from its screen to check. A start that stops
-on a dialog exits 3: read the dialog in full.
+on a dialog exits 3: read the dialog in full. A Claude lane on an Opus --model whose role is not coordinator also
+gets `--autocompact 600k` (its record keeps `autocompact`); a coordinator keeps the full window.
 
 `--role writer|review|ops|coordinator` takes the kind, model and effort from that
 role's route in the machine's routing table, ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml
@@ -68,6 +69,12 @@ route it took, once. Explicit --model and --effort win and pin that route; an ex
 a pi route without a model and an xhigh or max effort in the table are refused before
 anything is created; only `--role coordinator` without [roles.coordinator] (or without a
 table) starts instead on explicit --kind, --model and --effort, all three, with no fallback.
+
+Every start, with or without --role, passes the table's [billing] settings (the defaults
+without a table) before its login check: an effort or Pi `:<thinking>` suffix above
+max_effort (default high), a pi --model without <provider>/<model>, and a metered route (a Pi
+provider billed per use) unless `metered` allows it ("deny" by default, "listed", "allow")
+are refused before anything is created; a metered route never starts with --machine.
 
 `--role coordinator` starts a coordinator lane (a sub-coordinator): its record holds
 orchestrate=true and its depth (a root's lane 1), so it may start, brief, send to, wait on,
@@ -111,9 +118,14 @@ checkpoint stay available.
 
 Before it creates anything, `start` reads the target machine's lane-heavy
 report (here, or `lane remote heavy` there) and prints its load line; it
-refuses when the 1-minute load is above the cores or this machine's live lanes
-there (starts in flight included) reach lane-heavy's lane budget (about
-cores/1.5), unless --force. The check and the start's reservation hold one
+refuses, unless --force, when that machine's measured CPU use (a 1 s sample)
+is at or above LANE_HEAVY_MAX_CPU_PCT (default 90), when its 1-minute load is
+above the cores and rising over the 5-minute load by more than
+LANE_HEAVY_LOAD_RISE_PCT (default 10%), or when this machine's live lanes there
+(starts in flight included) reach lane-heavy's lane budget (about cores/1.5).
+The load line names the signal that refused. Without a CPU sample (sampling
+failed or off, an older lane-heavy) it applies the load-average rule: the
+1-minute load above the cores. The check and the start's reservation hold one
 lock, so concurrent starts cannot all pass. The live count there (its lanes,
 their distinct live coordinators and the lanes mirrored there from other
 machines, shown in the load line and by lane-heavy status) reaching the budget

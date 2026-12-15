@@ -13,7 +13,7 @@ rendered or left machine-local.
 | `config/profile.example.toml` | the documented user profile (reply and lane language, each contract's account/model phrase); the real one is machine-local in `~/.config/loomatic/profile.toml` |
 | `config/routing.example.toml` | the documented lane routing table (`lane start --role`); the real one is machine-local in `~/.config/mux/routing.toml` |
 | `config/retired-paths.json` | fingerprints of formerly managed files, per component (see [Retiring managed files](#retiring-managed-files)) |
-| `scripts/` | bootstrap engine (`bootstrap.py`, the command line over `bootstrap_app/`: `core.py` with the `CUSTOM_KINDS` registry of custom component kinds, `selection.py`, `components.py`, `dependencies.py`, `install.py`, `local.py`, `overlay.py`, `probes.py` and the per-harness `codex.py`, `pi.py`, `npm.py`; `bootstrap_manifest.py`, `bootstrap_pins.py`, `bootstrap_downloads.py` and `bootstrap_preview.py` for the manifest, pins, verified downloads and preview, `bootstrap_journal.py` runner and rollback journal, `bootstrap_backups.py` per-run backup directory and retention, `loomatic_paths.py` the state paths, receipt and stamp names, managed shim header and `LOOMATIC_*` operator knobs, `bootstrap_tui.py` selector, `bootstrap_platforms/`, `bootstrap_sync.py`), per-harness config helpers (`pi_config.py`, `harness_config.py` shared by the harness installers, `claude_config.py`, `antigravity_config.py`, `engram_config.py`, `worktrunk_config.py`, `orchestration_config.py`, `render_codex_config.py`), the agent-integration steps of the multiplexers (`rex_agents.py`, `herdr_agents.py`), `retired_paths.py`, Codex skill tools, `check_*.py`/`check_*.mjs` validators and `test_*.py`/`test_*.mjs` regressions |
+| `scripts/` | bootstrap engine (`bootstrap.py`, the command line over `bootstrap_app/`: `core.py` with the `CUSTOM_KINDS` registry of custom component kinds, `selection.py`, `components.py`, `dependencies.py`, `install.py`, `local.py`, `overlay.py`, `probes.py` and the per-harness `codex.py`, `pi.py`, `npm.py`; `bootstrap_manifest.py`, `bootstrap_pins.py`, `bootstrap_downloads.py` and `bootstrap_preview.py` for the manifest, pins, verified downloads and preview, `bootstrap_journal.py` runner and rollback journal, `bootstrap_backups.py` per-run backup directory and retention, `loomatic_paths.py` the state paths, receipt and stamp names, managed shim header and `LOOMATIC_*` operator knobs, `bootstrap_tui.py` selector, `bootstrap_platforms/`, `bootstrap_sync.py`), per-harness config helpers (`pi_config.py`, `harness_config.py` shared by the harness installers, `billing_config.py` the harness billing overrides, `claude_config.py`, `antigravity_config.py`, `engram_config.py`, `worktrunk_config.py`, `orchestration_config.py`, `render_codex_config.py`), the agent-integration steps of the multiplexers (`rex_agents.py`, `herdr_agents.py`), `retired_paths.py`, Codex skill tools, `check_*.py`/`check_*.mjs` validators and `test_*.py`/`test_*.mjs` regressions |
 | `zsh/`, `nvim/` | shell and editor sources |
 | `git/` | base `.gitconfig`, `.gitconfig.local.example`, `bin/agent-aware-ssh-sign`, `bin/git-ff-default` (fast-forward a default branch, only when safe) |
 | `ssh/` | base `config` plus `config.local.example` |
@@ -38,7 +38,7 @@ rendered or left machine-local.
 | `docs/` | runbooks and focused notes (index in the README; `bootstrap.md` is the bootstrap reference) |
 | `.agents/forge.toml` | this repository's forge settings for `forge-task` (owning remote, required checks, the `[post_merge]` command) |
 | `pyproject.toml`, `uv.lock` | the Python test and lint environment (`uv run --locked pytest`, `uv run ruff check`) |
-| `.github/workflows/ci.yml` | CI: the hermetic gate on GitHub-hosted runners, in three tiers (`pr-gate`, `main-gate`, `full-gate`; see [validation](bootstrap.md#validation)) |
+| `.github/workflows/ci.yml` | CI: the hermetic gate on GitHub-hosted runners, in two tiers (`pr-gate` on the `develop -> main` promotion pull request, `full-gate` nightly; see [validation](bootstrap.md#validation)) |
 | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` | overview and docs index, contribution and vulnerability-reporting policy, MIT licence, third-party licences |
 | `AGENTS.md` | the repository guidelines agents read in this checkout |
 
@@ -106,8 +106,8 @@ List the shared skills Codex gets (skills/selection.toml) with `python3 scripts/
 ## Validation
 
 `python3 scripts/check_all.py` is the gate, run locally and in CI
-(`.github/workflows/ci.yml`; a pull request runs the `--impacted` selection of
-`scripts/impacted_tests.toml`): pytest over `scripts/`
+(`.github/workflows/ci.yml`; a promotion pull request into main runs the full
+suite): pytest over `scripts/`
 (`pyproject.toml`, `scripts/conftest.py`; pytest-xdist, `--jobs N|auto`) with
 the source validators, hermetic tests with temporary homes and a bootstrap
 dry-run; `uv run ruff check` lints. Focused
