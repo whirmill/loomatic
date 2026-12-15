@@ -395,7 +395,8 @@ def check_billing(args: argparse.Namespace, billing: Billing | None = None) -> s
     if billing.metered == "listed":
         role = getattr(args, "role", None)
         explicit = () if plan is None else plan.explicit if plan.routed else FIELDS
-        why = ("it was started without --role" if plan is None or not plan.routed
+        why = ("it was started without --role" if plan is None
+               else f"role {role} has no table route (explicit --kind, --model, --effort)" if not plan.routed
                else "--resume is never a listed route" if resume is not None
                else f"explicit --{', --'.join(explicit)} override the role's route" if explicit
                else None)
