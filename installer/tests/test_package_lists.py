@@ -27,6 +27,7 @@ from unittest import mock
 import bootstrap
 from bootstrap import BootstrapApp, BootstrapError, load_manifest
 from bootstrap_app.dependencies import PENDING_EXIT
+from bootstrap_app.overlay import OVERLAY_MANIFEST, SelectionCatalog, load_overlay
 from bootstrap_manifest import validate_manifest
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
@@ -36,28 +37,65 @@ ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "installer"
 CUTOFF = "2026-12-01T00:00:00Z"
 # Inventory rows moved so far: component -> its entries per list (row numbers of docs/bootstrap.md's inventory).
+MISE_ENTRY = {"brew": ["mise"], "distro": ["mise"]}  # mise itself: the Brewfile on macOS, the distro on Linux
 PACKAGES = {
     "posting": {"uv": ["posting"]},  # row 6
-    "lazydocker": {"mise": ["aqua:jesseduffield/lazydocker"], "brew": ["mise"], "distro": ["mise"]},  # row 7
+    "lazydocker": {"mise": ["aqua:jesseduffield/lazydocker"], **MISE_ENTRY},  # row 7
     "harlequin": {"uv": ["harlequin"]},  # row 9
+    # The optional toolkit: rows 31, 35, 36, 43 (lazygit, nvim's too), 44, 45, 46 and 72 (gitleaks), then the opt-in
+    # tools: rows 8 (dive), 62 (tfswitch) and 75-82 (82: 1password-cli, a manual step on Linux).
+    "toolkit": {"brew": ["mise", "bat", "btop", "watch", "direnv", "tree", "pv", "lazygit"],
+                "distro": ["mise", "bat", "btop", "procps-ng", "direnv", "tree", "pv", "lazygit"],
+                "mise": ["aqua:gitleaks/gitleaks"]},
+    "nvim": {"brew": ["lazygit"], "distro": ["lazygit"]},
+    "dive": {"mise": ["aqua:wagoodman/dive"], **MISE_ENTRY},
+    "tfswitch": {"mise": ["github:warrensbox/terraform-switcher"], **MISE_ENTRY},
+    "pandoc": {"brew": ["pandoc"], "distro": ["pandoc-cli"]},
+    "act": {"mise": ["aqua:nektos/act"], **MISE_ENTRY},
+    "psql": {"brew": ["libpq"], "distro": ["postgresql-libs"]},
+    "redis-cli": {"brew": ["redis"], "distro": ["valkey"]},
+    "hadolint": {"mise": ["aqua:hadolint/hadolint"], **MISE_ENTRY},
+    "ty": {"uv": ["ty"]},
+    "bash": {"brew": ["bash"]},
+    "1password-cli": {"brew": ["1password-cli"]},
 }
 # The lists' entries, exactly.
-BREW = {"installer/Brewfile": ['brew "mise"'], "installer/Brewfile.optional": []}
-DISTRO = ["mise"]
-MISE = {"aqua:jesseduffield/lazydocker": "0.25.2"}
+BREW = {"installer/Brewfile": ['brew "mise"'],
+        "installer/Brewfile.optional": ['brew "bash"', 'brew "bat"', 'brew "btop"', 'brew "direnv"', 'brew "lazygit"',
+                                        'brew "libpq"', 'brew "pandoc"', 'brew "pv"', 'brew "redis"', 'brew "tree"',
+                                        'brew "watch"', 'cask "1password-cli"']}
+DISTRO = ["mise", "bat", "btop", "direnv", "lazygit", "pandoc-cli", "postgresql-libs", "procps-ng", "pv", "tree", "valkey"]
+MISE = {"aqua:gitleaks/gitleaks": "8.30.1", "aqua:hadolint/hadolint": "2.16.1", "aqua:jesseduffield/lazydocker": "0.25.2",
+        "aqua:nektos/act": "0.2.99", "aqua:wagoodman/dive": "0.13.1", "github:warrensbox/terraform-switcher": "1.21.0"}
 # Each mise key's locked downloads are its upstream's own release assets.
-MISE_URLS = {"aqua:jesseduffield/lazydocker": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/"}
+MISE_URLS = {"aqua:jesseduffield/lazydocker": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/",
+             "aqua:gitleaks/gitleaks": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/",
+             "aqua:hadolint/hadolint": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/",
+             "aqua:nektos/act": "https://github.com/nektos/act/releases/download/v0.2.99/",
+             "aqua:wagoodman/dive": "https://github.com/wagoodman/dive/releases/download/v0.13.1/",
+             "github:warrensbox/terraform-switcher": "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/"}
 # The manifest dependencies a component still takes for its package lists (uv runs uv-tools.toml until it moves).
-COMPONENT_DEPENDENCIES = {"posting": ["uv"], "harlequin": ["uv"], "lazydocker": None}
+COMPONENT_DEPENDENCIES = {"posting": ["uv"], "harlequin": ["uv"], "lazydocker": None, "toolkit": None, "dive": None,
+                          "tfswitch": None, "pandoc": None, "act": None, "psql": None, "redis-cli": None,
+                          "hadolint": None, "ty": ["uv"], "bash": None, "1password-cli": None}
 UV = {
     "posting": {"package": "posting==2.11.1", "python": "3.13", "exclude-newer": CUTOFF},
     "harlequin": {"package": "harlequin==2.18.0", "python": "3.13", "exclude-newer": CUTOFF,
                   "with": ["harlequin-postgres==1.6.0"]},
+    "ty": {"package": "ty==1.4.0", "python": "3.13", "exclude-newer": "2026-12-11T00:00:00Z"},
 }
 # Optional groups are opt-in components, never a platform default or an alias (G7).
-OPT_IN = ("posting", "lazydocker", "harlequin")
+OPT_IN = ("posting", "lazydocker", "harlequin", "toolkit", "dive", "tfswitch", "pandoc", "act", "psql", "redis-cli",
+          "hadolint", "ty", "bash", "1password-cli")
 # Former manifest dependencies whose install code left with their move.
-MOVED = ("posting", "lazydocker", "harlequin")
+MOVED = ("posting", "lazydocker", "harlequin", "bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit",
+         "dive", "tfswitch", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "1password-cli")
+# [retired.dependencies]: each former dependency name or alias of the moved rows -> the components carrying it now
+# (an overlay or --dependencies naming one selects them; docs/bootstrap.md, "Retired dependency names").
+RETIRED = {**{name: ["toolkit"] for name in ("toolkit", "base", "full", "bat", "btop", "watch", "direnv", "tree", "pv",
+                                             "gitleaks", "lazygit")},
+           **{name: [name] for name in ("dive", "tfswitch", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty",
+                                        "bash", "1password-cli")}}
 LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
 MISE_DIRS = ("MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR", "MISE_CONFIG_DIR")
 # The system tools the install and the fakes use, linked into a directory of their own: no system directory is on
@@ -138,6 +176,11 @@ class PackageListTableTests(unittest.TestCase):
         for name in OPT_IN:
             for platform, names in manifest["defaults"]["components"].items():
                 self.assertNotIn(name, names, f"{name} is a {platform} default")
+        self.assertEqual(manifest.get("retired", {}).get("dependencies"), RETIRED)
+        # One line per key, sorted: each group's pull request adds its own lines (merges stay line-local).
+        lines = [line.split(" = ")[0] for line in (INSTALLER / "manifest.toml").read_text().partition(
+            "[retired.dependencies]\n")[2].partition("\n\n")[0].splitlines()]
+        self.assertEqual(lines, sorted(RETIRED), "[retired.dependencies]: one line per key, sorted")
         lists = package_lists()
         self.assertEqual(lists.problems(lists.load(ROOT), manifest), [])
 
@@ -146,7 +189,7 @@ class PackageListTableTests(unittest.TestCase):
         # mise 2026.11.8 reads lockfile format 4 at most (docs/bootstrap.md, "mise rules"): never mise lock --upgrade.
         self.assertLessEqual(lock["lockfile_version"], 4)
         for key, version in MISE.items():
-            locked = [entry for entry in lock["tools"][key] if entry["version"] == version]
+            locked = [entry for entry in lock["tools"].get(key, []) if entry["version"] == version]
             self.assertEqual(len(locked), 1, key)
             for platform in LOCK_PLATFORMS:
                 entry = locked[0].get(f"platforms.{platform}", {})
@@ -529,8 +572,10 @@ class PackageStepTests(unittest.TestCase):
         (repo / "installer").mkdir(parents=True)
         for name in ("linux-packages.txt", "mise.toml", "mise.lock", "uv-tools.toml"):
             shutil.copy(INSTALLER / name, repo / "installer" / name)
-        (repo / "installer/Brewfile").write_text('brew "mise"\nbrew "fixture-core"\n')
-        (repo / "installer/Brewfile.optional").write_text('# optional\ncask "fixture-optional"\n')
+        # The real lists plus one fixture entry each (the other entries stay claimed by their components).
+        (repo / "installer/Brewfile").write_text((INSTALLER / "Brewfile").read_text() + 'brew "fixture-core"\n')
+        (repo / "installer/Brewfile.optional").write_text((INSTALLER / "Brewfile.optional").read_text()
+                                                          + 'cask "fixture-optional"\n')
         manifest = load_manifest(INSTALLER / "manifest.toml")
         for name in ("fixture-core", "fixture-optional"):
             manifest["components"][name] = {**manifest["components"]["lazydocker"], "packages": {"brew": [name]}}
@@ -547,6 +592,48 @@ class PackageStepTests(unittest.TestCase):
                 log = self.log.read_text().splitlines()
                 self.assertRegex(log[0], r"^brew bundle install --no-upgrade --file=\S+/Brewfile$")
                 self.assertEqual(log[1:], [line])  # the bundle's whole Brewfile, then no other call
+
+    def test_the_toolkit_installs_from_the_distro_check_and_mise(self) -> None:
+        self.missing = "btop procps-ng"
+        code, output = self.install(self.linux(), "toolkit")
+        self.assertEqual(code, PENDING_EXIT, output[-3000:])
+        # mise on PATH satisfies its entry: pacman checks the rest, and the installer never runs sudo.
+        self.assertEqual(self.calls("pacman"), ["pacman -T bat btop procps-ng direnv tree pv lazygit"])
+        self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
+        self.assertIn("sudo pacman -S --needed btop procps-ng;", output.strip().splitlines()[-1])
+        # Its mise key does not wait on the distro packages: gitleaks installs from the lock.
+        self.assertIn("mise install --locked aqua:gitleaks/gitleaks", self.calls("mise "))
+        self.assertFalse((self.home / ".local/state/loomatic/toolkit.installed").exists())
+
+    def test_macos_bundles_the_toolkit_from_both_brewfiles(self) -> None:
+        code, output = self.install(self.macos(), "toolkit")
+        self.assertEqual(code, 0, output[-3000:])
+        bundle = self.calls("brew bundle")
+        self.assertEqual(len(bundle), 1, self.calls())
+        log = self.log.read_text().splitlines()
+        start = log.index(bundle[0]) + 1
+        self.assertEqual(log[start:start + 8], ['brew "mise"', 'brew "bat"', 'brew "btop"', 'brew "watch"',
+                                                'brew "direnv"', 'brew "tree"', 'brew "pv"', 'brew "lazygit"'])
+        self.assertIn("mise install --locked aqua:gitleaks/gitleaks", self.calls("mise "))
+        self.assertTrue((self.home / ".local/state/loomatic/toolkit.installed").is_file())
+
+    def test_a_retired_dependency_name_on_the_command_line_selects_its_component(self) -> None:
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            code, output = self.main(self.linux(), ["install", "--yes", "--home", str(self.home), "--components", "git",
+                                                    "--dependencies", "dive,ty"])
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertIn("mise install --locked aqua:wagoodman/dive", self.calls("mise "))
+        self.assertEqual([call for call in self.calls("uv ") if " tool install " in call],
+                         ["uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-11T00:00:00Z ty==1.4.0"])
+        for name in ("dive", "ty"):
+            self.assertIn(f"[bootstrap] Deprecated: --dependencies: {name!r} is no longer a dependency: the package "
+                          f"lists install it with the component {name}", errors.getvalue())
+            self.assertIn(name, self.record()["components"])
+        # A name no dependency, alias or retired entry has still fails closed.
+        code, output = self.main(self.linux(), ["install", "--yes", "--home", str(self.home), "--dependencies",
+                                                "no-such-tool"])
+        self.assertEqual((code, output.strip()), (1, "bootstrap error: Unknown selection item: no-such-tool"))
 
     def test_the_configuration_only_sync_runs_no_package_step(self) -> None:
         code, output = self.install(self.linux(), "lazydocker,posting,harlequin", extra=("--skip-dependency-install",))
@@ -572,6 +659,80 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(self.log.read_text(), "")
         self.assertIn("$ mise install --locked aqua:jesseduffield/lazydocker", output)
         self.assertIn("Would check the distro packages mise (pacman -T)", output)
+
+
+class RetiredDependencyNameTests(unittest.TestCase):
+    """[retired.dependencies]: a former dependency name or alias in an overlay's [selection] dependencies selects the
+    components that carry its packages now, with one deprecation line each; an unknown name still fails closed."""
+
+    FORMER = ["full", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch", "1password-cli", "dive"]
+
+    def overlay(self, root: Path, dependencies: list[str]) -> Path:
+        overlay = root / "overlay"
+        overlay.mkdir(exist_ok=True)
+        (overlay / OVERLAY_MANIFEST).write_text(f"format = 1\n[selection]\ndependencies = {json.dumps(dependencies)}\n")
+        return overlay
+
+    def test_an_overlay_naming_former_dependencies_loads_and_selects_their_components(self) -> None:
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            home = root / "home"
+            home.mkdir()
+            overlay = self.overlay(root, self.FORMER)
+            plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(manifest))
+            # full keeps its members (dependencies) and selects the toolkit; each opt-in tool its own component.
+            self.assertEqual(plan.selection.components, ("toolkit", *self.FORMER[1:]))
+            self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
+            app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=True)
+            errors = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+                app.set_overlay(overlay, None)
+                components, _ = app.add_overlay_selection(["git"], [], components_given=False, dependencies_given=False)
+            self.assertEqual(components, ["git", "toolkit", *self.FORMER[1:]])
+            # One deprecation line per former name, on stderr, naming the new spelling.
+            notices = errors.getvalue().splitlines()
+            self.assertEqual([line.split("'")[1] for line in notices], self.FORMER, notices)
+            self.assertIn("[bootstrap] Deprecated: overlay: [selection] dependencies: 'full' is no longer a dependency: "
+                          "the package lists install it with the component toolkit", notices[0])
+            self.assertIn("name toolkit in [selection] components and drop 'full'", notices[0])
+
+    def test_an_unknown_or_removed_name_still_fails_closed(self) -> None:
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        for name, expected in (("no-such-tool", "unknown 'no-such-tool'"), ("chafa", "'chafa' was removed from Loomatic")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw).resolve()
+                overlay = self.overlay(root, ["dive", name])
+                with self.assertRaises(BootstrapError) as raised:
+                    load_overlay(overlay, root, env={}, catalog=SelectionCatalog.of(manifest))
+                self.assertIn(expected, str(raised.exception))
+
+    def test_a_home_that_installed_the_former_dependencies_has_their_component(self) -> None:
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        toolkit = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
+        for dependencies, expected in ((toolkit + ["dive", "git"], ["toolkit", "dive"]),
+                                       # lazygit alone (nvim's) is not the toolkit.
+                                       (["lazygit", "git"], [])):
+            with self.subTest(dependencies), tempfile.TemporaryDirectory() as raw:
+                home = Path(raw).resolve()
+                record = home / ".local/state/loomatic/installed.json"
+                record.parent.mkdir(parents=True)
+                record.write_text(json.dumps({"format": 1, "components": ["git"], "dependencies": dependencies}))
+                app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=True)
+                self.assertEqual(app.installed_opt_in_components(), expected)
+
+    def test_the_manifest_refuses_an_inconsistent_retired_entry(self) -> None:
+        for entries, problem in (({"git": ["toolkit"]}, "retired.dependencies.git"),  # still a dependency
+                                 ({"nvim": []}, "retired.dependencies.nvim"),  # an alias needs its carriers
+                                 ({"gone": ["no-such-component"]}, "retired.dependencies.gone")):
+            with self.subTest(entries):
+                manifest = load_manifest(INSTALLER / "manifest.toml")
+                manifest.setdefault("retired", {}).setdefault("dependencies", {}).update(entries)
+                self.assertTrue(any(issue.startswith(problem) for issue in validate_manifest(manifest)),
+                                validate_manifest(manifest))
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        manifest.get("retired", {}).get("dependencies", {}).pop("dive", None)  # dive adopts a name nothing maps to it
+        self.assertTrue(any(issue.startswith("components.dive.adopts_dependencies") for issue in validate_manifest(manifest)))
 
 
 class PackageSelectionTests(unittest.TestCase):

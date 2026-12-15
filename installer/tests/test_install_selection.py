@@ -8,10 +8,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from bootstrap import CUSTOM_KINDS, BootstrapApp, load_manifest, parse_args
 from bootstrap_manifest import PINNED_COMPONENTS
@@ -23,6 +25,11 @@ SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "s
                                                                      "type": "file"}]}}}
 # SINGLE with a dependencies table, so a recorded dependency is a known name the record keeps.
 WITH_GIT = {**SINGLE, "dependencies": {"git": {}}}
+
+
+def ensure(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
 
 
 class InstallRecordTests(unittest.TestCase):
@@ -59,13 +66,13 @@ class InstallRecordTests(unittest.TestCase):
 
     def test_the_record_drops_names_the_manifest_no_longer_has(self) -> None:
         self.write_record({"format": 1, "components": ["ghostty", "tmux", "vast-llm", "zsh"],
-                           "dependencies": ["btop", "ghostty-font", "tmux"]})
+                           "dependencies": ["jq", "ghostty-font", "tmux"]})
         with contextlib.redirect_stdout(io.StringIO()):
             self.app().write_install_record(components=["herdr"], dependencies=["git"])
         written = json.loads(self.record.read_text())
-        # A partial install keeps every still-known opt-in (vast-llm) and dependency (btop); tmux is gone too.
+        # A partial install keeps every still-known opt-in (vast-llm) and dependency (jq); tmux is gone too.
         self.assertEqual((written["components"], written["dependencies"]),
-                         (["herdr", "vast-llm", "zsh"], ["btop", "git"]))
+                         (["herdr", "vast-llm", "zsh"], ["git", "jq"]))
 
     def test_a_record_an_earlier_loomatic_wrote_is_migrated_in_place(self) -> None:
         # The first configuration-only run on a home an earlier Loomatic installed keeps the machine's selection, read
@@ -189,6 +196,55 @@ class OptInConfigTests(unittest.TestCase):
                     backups = [path for path in app.backup_dir.rglob(local.name) if path.is_file()]
                     self.assertEqual([path.read_text() for path in backups], ["local\n"])
                     self.assertEqual(app.installed_opt_in_components(), [name])
+
+
+class RetiredPackageNoticeTests(unittest.TestCase):
+    """The once-only notice for the retired chafa and yaml-tools dependencies, moved unchanged from
+    test_toolkit_bootstrap.py when the toolkit moved to the package lists (#171, 8a)."""
+
+    def test_chafa_and_yaml_tools_are_retired_with_a_once_only_notice(self) -> None:
+        data = MANIFEST
+        ensure(not {"chafa", "yaml-tools"} & set(data["dependencies"]), "chafa or yaml-tools is still a dependency")
+        for name, config in data["dependencies"].items():
+            for installer in config.get("installers", {}).values():
+                ensure(installer.get("method") != "python-user", f"{name} still installs with pip --user")
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            home, system = root / "home", root / "usr/bin"
+            system.mkdir(parents=True)
+            for command in ("chafa", "yamllint"):
+                (system / command).write_text("#!/bin/sh\n")
+                (system / command).chmod(0o755)
+            user_site = root / "user-site"
+            (user_site / "yamllint").mkdir(parents=True)
+            app = BootstrapApp(repo_root=REPO, home=home, manifest=data, dry_run=False)
+            record = app.install_record_path()
+            record.parent.mkdir(parents=True)
+            record.write_text(json.dumps({"format": 1, "components": ["zsh"], "dependencies": ["git", "chafa", "yaml-tools"]}))
+
+            def notices(installers: list[str]) -> list[str]:
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), patch.dict("os.environ", {"PATH": str(system)}), \
+                        patch.object(app.platform, "available_installers", return_value=installers), \
+                        patch("site.getusersitepackages", return_value=str(user_site)), \
+                        patch("subprocess.run", side_effect=AssertionError("a process ran")):
+                    app.report_retired_packages()
+                return [line.split("remove them with: ", 1)[1] for line in output.getvalue().splitlines()
+                        if "remove them with: " in line]
+
+            pip = notices(["brew"])[-1]
+            ensure(notices(["brew"])[0] == "brew uninstall chafa" and "-m pip uninstall --break-system-packages yamllint PyYAML" in pip,
+                   f"macOS: {notices(['brew'])}")
+            ensure(notices(["apt-get"])[:2] == ["sudo apt-get remove chafa", "sudo apt-get remove yamllint python3-yaml"],
+                   f"apt: {notices(['apt-get'])}")
+            ensure(notices(["pacman"])[:2] == ["sudo pacman -Rs chafa", "sudo pacman -Rs yamllint python-yaml"],
+                   f"pacman: {notices(['pacman'])}")
+            with contextlib.redirect_stdout(io.StringIO()):
+                app.write_install_record(components=["zsh"], dependencies=["git"])
+            ensure(notices(["brew"]) == [], "the notice repeats after the record dropped chafa and yaml-tools")
+        ensure(subprocess.run(["git", "grep", "-l", "-E", r"^[[:space:]]*(import yaml|from yaml import)", "--", "*.py",
+                               ":!scripts/test_*"], cwd=REPO,
+                              capture_output=True, text=True).stdout == "", "a script imports PyYAML, which no default installs")
 
 
 class ComponentRegistryTests(unittest.TestCase):

@@ -93,20 +93,25 @@ def fake_package_tools(directory: Path, calls: Path) -> str:
 
 def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, object]:
     """A home an earlier Loomatic installed, its package artifacts missing (no pinned CPython, no antigen, no Pi
-    node_modules): a pinned selection (zsh, git, pi), a remembered overlay, installed opt-ins (ssh; semgrep of the
-    dependencies kind; posting and lazydocker, whose packages come from the package lists, lazydocker of the
-    dependencies kind) and the hooks' Python recorded on this interpreter. Returns the install record."""
+    node_modules): a pinned selection (zsh, git, pi), a remembered overlay whose [selection] still names retired
+    dependency names (full and the former opt-in tools, which select components now), installed opt-ins (ssh; semgrep
+    of the dependencies kind; posting, lazydocker and toolkit, whose packages come from the package lists, lazydocker
+    and toolkit of the dependencies kind) and the hooks' Python recorded on this interpreter. Returns the install
+    record."""
     overlay.mkdir()
-    (overlay / "loomatic-overlay.toml").write_text('format = 1\n[files]\n"~/.gitconfig.local" = "gitconfig.local"\n')
+    (overlay / "loomatic-overlay.toml").write_text(
+        'format = 1\n[files]\n"~/.gitconfig.local" = "gitconfig.local"\n[selection]\ndependencies = ["full", '
+        '"pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch", "1password-cli", "dive"]\n')
     (overlay / "gitconfig.local").write_text("[user]\n\tname = Overlay Fixture\n")
     record: dict[str, object] = {
-        "format": 1, "repo": str(ROOT), "components": ["git", "lazydocker", "pi", "posting", "semgrep", "ssh", "zsh"],
+        "format": 1, "repo": str(ROOT),
+        "components": ["git", "lazydocker", "pi", "posting", "semgrep", "ssh", "toolkit", "zsh"],
         "dependencies": ["git", "semgrep", "zsh"], "pinned_components": ["zsh", "git", "pi"],
         "overlay": {"path": str(overlay)}, **({"commit": head} if head else {}),
     }
     (home / INSTALL_RECORD).parent.mkdir(parents=True, exist_ok=True)
     (home / INSTALL_RECORD).write_text(json.dumps(record))
-    for name in ("ssh", "semgrep", "posting", "lazydocker"):
+    for name in ("ssh", "semgrep", "posting", "lazydocker", "toolkit"):
         (home / f".local/state/loomatic/{name}.installed").write_text(f"{name} installed by loomatic bootstrap\n")
     (home / RECORDED).parent.mkdir(parents=True, exist_ok=True)
     (home / RECORDED).symlink_to(sys.executable)
@@ -269,6 +274,9 @@ class SyncEntryTests(unittest.TestCase):
                 for key in ("components", "dependencies", "pinned_components", "overlay"):
                     self.assertEqual(kept.get(key), record.get(key), key)
                 self.assertTrue((home / ".config/posting/config.yaml").is_file())
+                # The overlay's retired dependency names load: one deprecation line each, naming the new spelling.
+                retired = [line for line in done.stderr.splitlines() if line.startswith("[bootstrap] Deprecated: ")]
+                self.assertEqual(len(retired), 11, retired)
                 # One line per skipped effect, naming the explicit command; the package lists' steps (brew bundle,
                 # the distro-package check, mise install, uv tool install) are one effect.
                 skipped = [line for line in done.stdout.splitlines() if line.startswith("[bootstrap] Configuration only: ")]
@@ -307,6 +315,13 @@ class SyncEntryTests(unittest.TestCase):
                                                               "--components lazydocker --dependencies none")],
                        home, path, extra=NO_NETWORK)
         self.assertIn("mise install --locked aqua:jesseduffield/lazydocker",
+                      calls.read_text() if calls.exists() else "", (explicit.stdout + explicit.stderr)[-4000:])
+        # The toolkit's too, its mise key (gitleaks) among them.
+        calls.unlink(missing_ok=True)
+        explicit = run(["zsh", "-f", "-c", POST_MERGE.replace("--skip-dependency-install",
+                                                              "--components toolkit --dependencies none")],
+                       home, path, extra=NO_NETWORK)
+        self.assertIn("mise install --locked aqua:gitleaks/gitleaks",
                       calls.read_text() if calls.exists() else "", (explicit.stdout + explicit.stderr)[-4000:])
 
 
