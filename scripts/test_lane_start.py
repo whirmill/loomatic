@@ -61,6 +61,38 @@ class LifecycleStartTests(LifecycleTestCase):
                          f"LOOMATIC_LANE_GENERATION={generation['lane-codex']}")
         self.assertIn("model: Opus 5.5", self.run_tool("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd)).stdout)
 
+    def test_opus_non_coordinator_starts_pin_autocompact_and_records_it(self) -> None:
+        cases = (
+            ("opus-default", "claude", "Opus 5.5", None, True),
+            ("opus-explicit-role", "claude", "claude-opus-5-5", "writer", True),
+            ("coordinator", "claude", "opus", "coordinator", False),
+            ("sonnet", "claude", "claude-sonnet-5-5", None, False),
+            ("haiku", "claude", "claude-haiku-5-5", None, False),
+            ("no-model", "claude", None, None, False),
+            ("codex-opus", "codex", "opus", None, False),
+            ("pi-opus", "pi", "openrouter/anthropic/claude-opus-5.5", None, False),
+            ("agy-opus", "agy", "opus", None, False),
+        )
+        env = self.routing(self.ROUTES)
+        for name, kind, model, role, expected in cases:
+            with self.subTest(name=name):
+                args = ["start", name, "--kind", kind, "--cwd", str(self.cwd)]
+                if model is not None:
+                    args.extend(("--model", model))
+                if role is not None:
+                    args.extend(("--role", role))
+                if kind in ("codex", "pi") or role == "coordinator":
+                    args.extend(("--effort", "high"))
+                args.append("--force")
+                result = self.run_tool(*args, **(env if role == "writer" else {}))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                start = self.calls_of("agent start")[-1]
+                self.assertEqual(start.count("--autocompact"), 1 if expected else 0, start)
+                if expected:
+                    self.assertIn("--autocompact 600k", start)
+                record = json.loads((Path(self.tmp.name) / f"xdg/lane/{name}.lane").read_text())
+                self.assertEqual(record.get("autocompact"), "600k" if expected else None)
+
     def test_a_lane_tab_shell_starts_with_the_lane_marker(self) -> None:
         # The marker is in the new tab's environment from its creation (herdr tab create --env), before its shell's
         # first prompt and before start_agent's export: the zsh direnv hook stays off, so no .envrc loads there.

@@ -224,6 +224,17 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertIn(f"agy no longer trusts {real}", closed.stdout)
         self.assertEqual(json.loads(settings.read_text()), {"trustedWorkspaces": ["/elsewhere"], "other": 1})
 
+    def test_a_non_coordinator_opus_lane_on_the_host_starts_with_autocompact_and_records_it(self) -> None:
+        # Issue #142 on a Rex host: the host's runner gets the one --autocompact 600k, the record and mirror keep it.
+        done = self.lane("start", "opus-host", "--kind", "claude", "--model", "claude-opus-5-5",
+                         "--cwd", str(self.cwd), "--machine", "box2")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = self.agent_env_in(self.peer_dir, self.record("opus-host")["pane_id"])["argv"]
+        self.assertEqual(argv.count("--autocompact"), 1, argv)
+        self.assertEqual(argv[argv.index("--autocompact") + 1], "600k")
+        self.assertEqual(self.record("opus-host").get("autocompact"), "600k")
+        self.assertEqual(self.mirror("opus-host").get("autocompact"), "600k")
+
     def test_a_role_start_on_the_host_takes_the_fallback_its_login_check_there_calls_for(self) -> None:
         """`start --role` on a Rex host: the primary's login check runs there and answers logged out, the
         fallback gets its own preflight there, and the host's runner runs the fallback's harness."""

@@ -236,6 +236,18 @@ class LaneRexTest(LaneRexTestCase):
                                          ("hook.loomatic-lane-guard.command", "pre-push"),
                                          ("hook.loomatic-lane-guard.enabled", "true")})
 
+    def test_opus_non_coordinator_start_passes_autocompact_and_records_it_on_rex(self) -> None:
+        started = self.lane(
+            "start", "opus-rex", "--kind", "claude", "--model", "claude-opus-5-5",
+            "--cwd", str(self.cwd),
+        )
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        record = self.record("opus-rex")
+        argv = self.agent_env(record["pane_id"])["argv"]
+        self.assertEqual(argv.count("--autocompact"), 1, argv)
+        self.assertEqual(argv[argv.index("--autocompact") + 1], "600k")
+        self.assertEqual(record.get("autocompact"), "600k")
+
     def test_start_records_a_rex_lane_and_holds_the_harness_until_its_record(self) -> None:
         done = self.lane("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd), "--allow", "merge",
                          FAKE_AGENT_MODE="idle")
