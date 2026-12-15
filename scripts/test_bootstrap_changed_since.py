@@ -142,6 +142,32 @@ class ChangedSinceTests(unittest.TestCase):
                 self.commit(source)
                 self.assertEqual(set(self.picked(base)), components)
 
+    def test_moved_dotfiles_pick_the_components_that_install_them(self) -> None:
+        # The configuration trees live in dotfiles/<tool> (#174): a change to one still syncs the component that
+        # installs it (the manifest's sync roots, the harness and Worktrunk installers' own sources); the moved
+        # configuration tests install nothing.
+        for name in ("nvim", "ssh", "harlequin", "posting"):
+            self.mark(name)  # opt-in: picked only where installed
+        for source, components in (("dotfiles/zsh/.zshrc", {"zsh"}), ("dotfiles/zsh/.config/zsh/env.zsh", {"zsh"}),
+                                   ("dotfiles/nvim/.config/nvim/init.lua", {"nvim"}),
+                                   ("dotfiles/git/.gitconfig", {"git"}), ("dotfiles/ssh/.ssh/config", {"ssh"}),
+                                   ("dotfiles/claude/.claude/settings.json", {"claude"}),
+                                   ("dotfiles/claude/retired-settings.toml", {"claude"}),
+                                   ("dotfiles/codex/.codex/config.toml", {"codex"}),
+                                   ("dotfiles/antigravity/.gemini/antigravity-cli/settings.json", {"antigravity"}),
+                                   ("dotfiles/rex/.config/rex/init.lua", {"rex"}),
+                                   ("dotfiles/herdr/.config/herdr/config.toml", {"herdr"}),
+                                   ("dotfiles/worktrunk/.config/worktrunk/config.toml", {"worktrunk"}),
+                                   ("dotfiles/harlequin/.config/harlequin/config.toml", {"harlequin"}),
+                                   ("dotfiles/posting/.config/posting/config.yaml", {"posting"}),
+                                   ("tests/dotfiles/test_zsh_startup.py", set()),
+                                   ("tests/dotfiles/nvim_runtime_smoke.lua", set())):
+            with self.subTest(source=source):
+                base = self.git("rev-parse", "HEAD")
+                self.write(source, f"# {base}\n")
+                self.commit(source)
+                self.assertEqual(set(self.picked(base)), components)
+
     def test_installer_modules_and_retired_paths_count(self) -> None:
         base = self.git("rev-parse", "HEAD")
         self.write("scripts/worktrunk_config.py", "# changed\n")

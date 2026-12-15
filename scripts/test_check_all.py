@@ -213,6 +213,20 @@ def test_a_moved_mux_source_calls_for_the_runtime_checks_that_cover_it() -> None
         assert check_all.selected({path}, "") == [], path
 
 
+def test_a_moved_dotfiles_tree_calls_for_the_runtime_checks_that_cover_it() -> None:
+    # The configuration trees left claude/, worktrunk/, herdr/, antigravity/ and rex/ for dotfiles/<tool> (#174); each
+    # still calls for the check its former path did, the trees no check covers and the moved tests for none.
+    for path, checks in (("dotfiles/claude/.claude/settings.json", ["claude"]),
+                         ("dotfiles/worktrunk/.config/worktrunk/config.toml", ["worktrunk"]),
+                         ("dotfiles/herdr/.config/herdr/config.toml", ["herdr"]),
+                         ("dotfiles/antigravity/.gemini/antigravity-cli/settings.json", ["antigravity"]),
+                         ("dotfiles/rex/.config/rex/init.lua", ["rex"])):
+        assert check_all.selected({path}, "") == checks, path
+    for path in ("dotfiles/zsh/.zshrc", "dotfiles/codex/.codex/config.toml", "dotfiles/nvim/.config/nvim/init.lua",
+                 "tests/dotfiles/test_zsh_startup.py"):
+        assert check_all.selected({path}, "") == [], path
+
+
 def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"dotfiles/rex/init.lua", "dotfiles/worktrunk/x"}, ""))
     monkeypatch.setattr(check_all.shutil, "which", lambda name: "/bin/true" if name == "wt" else None)
