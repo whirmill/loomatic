@@ -1719,6 +1719,18 @@ time.sleep(10)
         self.assertIn(f"Worktree {dev} kept: develop is the long-lived develop branch\n", result.stdout)
         self.assertIn("Branch   develop kept, local and remote", result.stdout)
 
+    def test_finish_promotion_resume_reports_a_remote_develop_branch_deleted_elsewhere(self) -> None:
+        self.config('develop = "develop"\n')
+        self.promotion_pr()
+        self.assertEqual(self.finish().returncode, 0)
+        self.git("update-ref", "-d", "refs/heads/develop", cwd=self.origin)
+        resumed = self.finish()
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn("already merged", resumed.stdout)
+        self.assertNotIn("Branch   develop kept, local and remote", resumed.stdout)
+        self.assertIn(f"Branch   develop MISSING on origin (kept locally): restore it with `git push origin "
+                      f"{self.head}:refs/heads/develop`", resumed.stdout)
+
     def test_finish_promotion_pr_refuses_delete_branches_before_merge(self) -> None:
         self.config('develop = "develop"\n')
         dev = self.promotion_pr()

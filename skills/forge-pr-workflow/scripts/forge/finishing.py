@@ -150,7 +150,20 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
         if here:
             lines.append(here.result())
     if promotion:
+        # Reported as observed, not assumed: a promotion merged elsewhere (a resume) may have lost the remote branch
+        # to GitHub's head-branch deletion.
+        remote_tip = run("git", "ls-remote", repo.remote, f"refs/heads/{branch}", cwd=default_path,
+                         check=False).stdout.split()
+        has_local = run("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=default_path,
+                        check=False).stdout.strip()
+        where = ", ".join(name for name, there in (("local", has_local), ("remote", remote_tip)) if there)
+        branch_line = f"Branch   {branch} kept, {where.replace(', ', ' and ')}" if where else ""
+        if not remote_tip:
+            branch_line = (f"Branch   {branch} MISSING on {repo.remote}"
+                           f"{' (kept locally)' if has_local else ''}: restore it with `git push {repo.remote} "
+                           f"{args.head}:refs/heads/{branch}` and check that the repository does not delete head "
+                           "branches on merge")
         return lines + [f"Worktree {feature_path or 'none'} kept: {branch} is the long-lived develop branch",
-                        f"Branch   {branch} kept, local and remote"]
+                        branch_line]
     lines += remove_worktree(repo, branch, args.head, feature_path, default_path, args.delete_branches)
     return lines
