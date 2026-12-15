@@ -279,6 +279,26 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.calls_of("agent start")), 3)
 
+    def test_a_refused_send_to_a_new_pane_is_retried(self) -> None:
+        # A new tab's shell before its line editor is up: herdr refuses the long start line (pane_send_failed,
+        # canonical mode) and asks to retry; the start waits and types it again, once.
+        result = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), FAKE_SEND_FAIL="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.calls_of("pane run")), 2)
+        typed = next(p for p in self.panes() if p["label"] == "lane-r")["typed"]
+        self.assertEqual(len(typed), 1)
+        self.assertTrue(typed[0].startswith(" export LOOMATIC_LANE=lane-r"), typed[0])
+        self.assertEqual(len(self.calls_of("agent start")), 1)
+
+    def test_any_other_send_failure_fails_the_start_at_once(self) -> None:
+        result = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd), FAKE_SEND_FAIL="1",
+                               FAKE_SEND_CODE="pane_not_found")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("pane_not_found", result.stderr)
+        self.assertEqual(len(self.calls_of("pane run")), 1)
+        self.assertEqual(self.calls_of("agent start"), [])
+        self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
+
     def test_a_failed_start_closes_the_pane_it_created(self) -> None:
         result = self.run_tool("start", "lane-f", "--kind", "claude", "--cwd", str(self.cwd), FAKE_START="broken")
         self.assertEqual(result.returncode, 1)
@@ -493,6 +513,21 @@ class LifecycleStartTests(LifecycleTestCase):
                      "● I'll wait for the build; the API is not available until it starts.",
                      "● The usage limit docs say 5 requests per second", "> "):
             self.assertFalse(lane.ERROR_LINE.match(line), line)
+
+    def test_agy_quota_refusal_is_a_harness_error_and_its_replies_are_not(self) -> None:
+        # Herdr reads agy's refused turn as done: only the screen's warning-signed banner says it failed.
+        lane = lane_module("config")
+        engine = lane_module("engine")
+        quota = ("⚠ Individual quota reached. Please upgrade your subscription to increase your limits. "
+                 "Resets in 58h18m25s.")
+        self.assertTrue(lane.ERROR_LINE.match(quota))
+        self.assertEqual(engine.harness_error(["> review the patch", quota, "Error ID: 7f3c2a", "> "]), quota)
+        reply = ["> review the patch", "I checked the quota handling: the individual quota reached its limit in the",
+                 "test fixture, so the refusal path is covered.", "Individual quota reached is the banner agy shows.",
+                 "Error ID: is printed below it.", "RESULT: done", "> "]
+        for line in reply:
+            self.assertFalse(lane.ERROR_LINE.match(line), line)
+        self.assertIsNone(engine.harness_error(reply))
 
     def test_a_wedged_herdr_is_a_bounded_error(self) -> None:
         slow = Path(self.tmp.name) / "slow"
