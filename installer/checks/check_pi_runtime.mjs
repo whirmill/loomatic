@@ -113,7 +113,7 @@ assert(skillNames.includes('orchestration'),'Shared orchestration skill must be 
 assert.equal(loader.getSkills().skills.find(s=>s.name==='engram-memory')?.filePath,path.join(root,'packages/pi-engram-memory/skills/engram-memory/SKILL.md'));
 // The shared skills skills/selection.toml selects for this home (an optional one only where its component is installed).
 const whitelist=JSON.parse(execFileSync('python3',['-B','-c',
- 'import json,sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]+"/scripts");import skill_selection;'+
+ 'import json,sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]+"/installer/lib/loomatic_installer");import skill_selection;'+
  'print(json.dumps([name for name,_ in skill_selection.selected(Path(sys.argv[1]),Path(sys.argv[2]))]))',
  repo,os.homedir()],{encoding:'utf8'}));
 for(const name of whitelist){
