@@ -21,7 +21,7 @@ globalThis.fetch=async()=>{throw new Error('Offline check: network blocked')};
 process.env.PI_OFFLINE='1';
 
 assert(fs.existsSync(path.join(pkg,'index.ts')),`pi-render is not installed in ${root}: ${remedy}`);
-const lockfile=fs.readFileSync(path.join(repo,'pi/.pi/agent/packages/pi-render/package-lock.json'));
+const lockfile=fs.readFileSync(path.join(repo,'pi-packages/pi-render/package-lock.json'));
 assert(fs.readFileSync(path.join(pkg,'package-lock.json')).equals(lockfile),`the installed pi-render lockfile differs from the repository: ${remedy}`);
 assert(fs.existsSync(path.join(pkg,'node_modules/@shikijs/primitive/package.json')),`pi-render has no node_modules (Shiki): ${remedy}`);
 const lock=JSON.parse(lockfile);

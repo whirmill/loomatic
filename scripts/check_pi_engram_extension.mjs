@@ -20,7 +20,7 @@ const sdk=resolvePiSdk();
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-engram-ext-')));
 // The package as the bootstrap assembles it (#174): its cli/ from tools/engram/lib, its skill from skills/.
 const pkg=path.join(base,'package');
-fs.cpSync(path.join(repo,'pi/.pi/agent/packages/engram-memory'),pkg,{recursive:true});
+fs.cpSync(path.join(repo,'pi-packages/pi-engram-memory'),pkg,{recursive:true});
 fs.cpSync(path.join(repo,'tools/engram/lib'),path.join(pkg,'cli'),{recursive:true,filter:s=>!s.includes('__pycache__')});
 fs.cpSync(path.join(repo,'skills/engram-memory'),path.join(pkg,'skills/engram-memory'),{recursive:true});
 const cli=path.join(pkg,'cli/engram_memory.py');
