@@ -270,7 +270,8 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
 - Slots and waiters record their lane (`LOOMATIC_LANE`, else the lane whose record names the Herdr pane or Rex block)
   and project (the Git repository holding the current directory, the main repository for a worktree).
 - `status` lists each busy slot (PID, pane or block, lane, project, cwd, command, time held), the waiters in queue
-  order (`--json`: `lane`, `project`, `seq`), the load average against the core count and the lane budget:
+  order (`--json`: `lane`, `project`, `seq`), the load average against the core count (`load`: 1, 5 and 15 minutes),
+  the measured CPU use (`cpu_busy_pct`, below) and the lane budget:
   `int(cores / 1.5)`, or `LANE_HEAVY_LANE_BUDGET` (a whole number, at least 1; `lane_budget_source`; an invalid value
   is ignored with a note, `lane_budget_note`), and the live count `lane start` holds against it (`live`).
 - **Lane start admission** (#105). The budget counts what loads the machine: its live lanes (starts in flight
@@ -280,13 +281,30 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   concurrent starts against K free places admit at most K; an entry is flock-ed while it runs, so a killed start stops
   counting, and a second concurrent start of the same name is refused as a duplicate. The count lists each
   multiplexer once within one 20 s deadline: a missing, down or wedged server counts no live pane. The lanes alone at
-  the budget, or the load above the cores, are refused as before; the wider count is the gated `lane_admission`
+  the budget, or the load rule below, are refused as before; the wider count is the gated `lane_admission`
   guard: `warn` by default (the start proceeds, prints one line naming the refusal and how to enforce it, and records
   an `admission` event), `enforce` refuses, `off` is silent (`[guards] lane_admission` in
   `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml`, or `MUX_GUARD_LANE_ADMISSION` for one call). `--force` passes any
   budget refusal and is recorded the same way. A start on another machine reads that machine's count from its
   preflight report plus its own lanes there not yet shown as mirrors. `lane status` shows the slot a lane's pane holds
   and the busy count.
+- **Load rule** (measured CPU first, the load average as the predictive signal). `lane-heavy status` samples the CPU
+  use over `LANE_HEAVY_CPU_SAMPLE_S` (default 1 s, at most 10, 0 turns it off): Linux reads `/proc/stat` twice (busy
+  is the total minus idle and iowait, so tasks waiting on I/O do not count); macOS runs `iostat -n 0 -c 2 -w N`
+  (100 minus the idle of the window's row, whole seconds; it costs about 1.0 s wall and no measurable CPU, where
+  `top -l 2 -n 0 -s 1` took 1.4-1.5 s and about 0.35 s of system CPU walking every process, and prints malformed
+  decimals). `lane start` refuses a machine when (1) its measured CPU is at or above `LANE_HEAVY_MAX_CPU_PCT`
+  (default 90), or (2) its 1-minute load is above the cores and rising, above the 5-minute load by more than
+  `LANE_HEAVY_LOAD_RISE_PCT` percent (default 10): work that is starting has not shown in the sample yet, while the
+  load average alone lags after a burst and on Linux counts tasks in uninterruptible I/O. A high load that is flat or
+  falling with the CPU under the threshold is admitted. The load line names the signal that refused, e.g. `load on
+  tuxedo: CPU 42% busy (1 s sample), load 38.3 on 16 cores (5-min 40.1, not rising), ...`. Without a sample (it
+  failed or is off, or that machine's lane-heavy predates it) the start falls back to the load-average rule, the
+  1-minute load above the cores, and the line ends `CPU not sampled (<why>): the load-average rule`. The thresholds
+  are the target machine's (its report carries `cpu_max_pct` and `load_rise_pct`); the defaults are the author's,
+  set the variables in that machine's shell environment (`secrets.zsh`, as `LANE_HEAVY_LANE_BUDGET`). Busy
+  `lane-heavy` slots stay reported as the explicit signal of heavy work in flight. The gate's hermetic environment
+  sets `LANE_HEAVY_CPU_SAMPLE_S=0`, so no test samples the real machine.
 
 Rules for lanes (skill and every assignment): heavy local commands, that is
 pnpm/npm install, tsc or typecheck, lint, prisma generate and local builds when
@@ -294,7 +312,7 @@ the assignment allows them, run through `lane-heavy`, and lanes prefer focused
 checks (one package, the changed files) and leave full suites to CI. The
 coordinator reads `lane-heavy status` before opening lanes and, while lanes
 install and typecheck, keeps to about cores/1.5 lanes (7 on 11 cores), opening
-none while the 1-minute load exceeds the core count. There is deliberately no
+none while `lane-heavy status` says to open no new lane (the load rule above). There is deliberately no
 PATH wrapper that intercepts `pnpm` or `tsc` in lanes: shims are invasive and
 hide what runs.
 
