@@ -43,14 +43,8 @@ from bootstrap_app.core import (  # re-exported: tests and tools import them fro
 )
 from bootstrap_manifest import pinned_components
 from bootstrap_backups import BACKUP_ROOT, KEEP_RUNS, prune_backups, run_backup_dir  # re-exported
-from bootstrap_journal import (  # re-exported
-    BootstrapError,
-    ConfigurationJournal,
-    JournalEntry,
-    Runner,
-    RunResult,
-    shlex_quote,
-)
+from bootstrap_journal import ConfigurationJournal, JournalEntry  # re-exported
+from runner import BootstrapError, Runner, RunResult, shlex_quote  # re-exported
 from bootstrap_tui import BootstrapTUI, SelectionAborted, should_launch_tui  # re-exported
 from loomatic_paths import knob_value
 

@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from bootstrap import BootstrapApp, load_manifest
-from bootstrap_journal import BootstrapError, RunResult
+from runner import BootstrapError, RunResult
 from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 

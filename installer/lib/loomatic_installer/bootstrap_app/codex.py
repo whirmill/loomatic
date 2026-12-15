@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 import skill_selection
 from loomatic_paths import RECEIPT_NAME

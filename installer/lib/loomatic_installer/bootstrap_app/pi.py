@@ -7,7 +7,7 @@ import os
 import shutil
 from pathlib import Path
 
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from loomatic_paths import LOCK_STAMP_NAME
 from render_contracts import INSTALLED, installed_contract

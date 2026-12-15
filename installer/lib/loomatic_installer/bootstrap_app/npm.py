@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import bootstrap_downloads  # called through the module: one patch point for tests
-from bootstrap_journal import PROBE_TIMED_OUT, PROBE_TIMEOUT_ENV, BootstrapError, RunResult, probe_timeout, shlex_quote
+from runner import PROBE_TIMED_OUT, PROBE_TIMEOUT_ENV, BootstrapError, RunResult, probe_timeout, shlex_quote
 from bootstrap_sync import atomic_write_bytes
 from loomatic_paths import is_managed_shim, shim_header
 

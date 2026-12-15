@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 from bootstrap import BootstrapApp  # noqa: E402
-from bootstrap_journal import BootstrapError  # noqa: E402
+from runner import BootstrapError  # noqa: E402
 from bootstrap_manifest import validate_manifest  # noqa: E402
 from gate_python import system_path  # noqa: E402
 

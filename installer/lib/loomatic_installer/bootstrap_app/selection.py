@@ -13,12 +13,13 @@ from typing import Any
 
 from bootstrap_backups import run_backup_dir
 from bootstrap_manifest import PINNED_COMPONENTS, installed_marker, pinned_components, recorded_components
-from bootstrap_journal import BootstrapError, ConfigurationJournal, Runner
+from bootstrap_journal import ConfigurationJournal
 from bootstrap_platforms import detect_platform
 from bootstrap_sync import atomic_write_bytes
 from codex_source_inventory import CodexSourceInventory
 import render_contracts
 import retired_paths
+from runner import BootstrapError, Runner
 import skill_selection
 
 from .core import CUSTOM_KINDS, ENGINE, INSTALLER_CORE, INSTALL_RECORD, dedupe, split_selector

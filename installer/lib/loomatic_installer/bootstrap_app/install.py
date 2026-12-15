@@ -15,10 +15,11 @@ from types import FrameType
 from typing import Any
 
 from bootstrap_backups import KEEP_RUNS, prune_backups
-from bootstrap_journal import BootstrapError, ConfigurationJournal
+from bootstrap_journal import ConfigurationJournal
 from harness_config import (FORMER_HOOK_PYTHON, HOOK_PYTHON, bootstrap_python, former_hook_python_plan,
                             record_hook_python, retire_former_hook_python)
 from render_codex_config import render_codex_config
+from runner import BootstrapError
 import colab_llm
 import loomatic_paths
 import retired_paths

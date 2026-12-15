@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from bootstrap_journal import RunResult
+from runner import RunResult
 from bootstrap_manifest import validate_manifest
 from harness_config import hook_python_problem
 from loomatic_paths import is_managed_shim

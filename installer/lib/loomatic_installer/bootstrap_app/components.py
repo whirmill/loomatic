@@ -6,7 +6,7 @@ import pwd
 import shutil
 from pathlib import Path
 
-from bootstrap_journal import PROBE_TIMED_OUT, BootstrapError
+from runner import PROBE_TIMED_OUT, BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from pi_config import (
     ASK_USER_CONFIG, ASK_USER_SOURCE, merge_ask_user_question as merge_pi_ask_user,

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import bootstrap_downloads  # called through the module: one patch point for tests
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 
 from .core import expand_user_path

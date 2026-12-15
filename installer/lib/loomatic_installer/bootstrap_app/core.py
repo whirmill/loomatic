@@ -105,7 +105,7 @@ ENTRY_POINT = "installer/sync.py"
 INSTALLER_CORE = (ENTRY_POINT, f"{ENGINE}/bootstrap.py", f"{ENGINE}/bootstrap_journal.py", f"{ENGINE}/bootstrap_tui.py",
                   f"{ENGINE}/bootstrap_backups.py", f"{ENGINE}/bootstrap_sync.py", f"{ENGINE}/bootstrap_downloads.py",
                   f"{ENGINE}/bootstrap_manifest.py", f"{ENGINE}/retired_paths.py", f"{ENGINE}/skill_selection.py",
-                  f"{ENGINE}/loomatic_paths.py",
+                  f"{ENGINE}/loomatic_paths.py", f"{ENGINE}/runner.py",
                   *(f"{ENGINE}/bootstrap_app/{path.name}" for path in sorted(Path(__file__).parent.glob("*.py"))),
                   *(f"{ENGINE}/bootstrap_platforms/{path.name}"
                     for path in sorted((Path(__file__).parents[1] / "bootstrap_platforms").glob("*.py"))))

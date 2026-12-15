@@ -7,7 +7,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from bootstrap_sync import (
     apply_directory_sync_plan,
     atomic_write_bytes,

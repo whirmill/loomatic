@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 import billing_config
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from render_contracts import INSTALLED as CONTRACTS, PROFILE, parse_profile
 

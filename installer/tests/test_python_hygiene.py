@@ -526,7 +526,7 @@ class RecordTests(Base):
         import io
         import tomllib
         from bootstrap import BootstrapApp
-        from bootstrap_journal import BootstrapError
+        from runner import BootstrapError
         manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
         app = BootstrapApp(repo_root=ROOT, home=self.home, manifest=manifest, dry_run=False)
         seen: list[tuple[str, bool]] = []

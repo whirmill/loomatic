@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import bootstrap_downloads  # called through the module: one patch point for tests
-from bootstrap_journal import BootstrapError, RunResult, shlex_quote
+from runner import BootstrapError, RunResult, shlex_quote
 from bootstrap_sync import atomic_write_bytes
 
 from .core import parse_version, version_at_least

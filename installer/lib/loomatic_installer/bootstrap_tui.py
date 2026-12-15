@@ -8,7 +8,7 @@ import sys
 import textwrap
 from typing import Any
 
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from loomatic_paths import knob_value
 
 
