@@ -179,7 +179,7 @@ the default branch after each promotion. Details:
 | Document | Scope |
 |---|---|
 | [principles.md](docs/principles.md) | the principles behind the setup: what, why, what was rejected, where each is enforced |
-| [bootstrap.md](docs/bootstrap.md) | commands, preview, install behaviour, components, dependencies, harness pins, Git and SSH, validation, shell notes |
+| [bootstrap.md](docs/bootstrap.md) | commands, preview, install behaviour, components, dependencies, harness pins, [package sources](docs/bootstrap.md#package-sources) (the stage 8 inventory and bootstrap order), Git and SSH, validation, shell notes |
 | [repository-map.md](docs/repository-map.md) | layout, bootstrap flow, where each concern lives |
 | [macos-bootstrap-runbook.md](docs/macos-bootstrap-runbook.md), [linux-bootstrap-runbook.md](docs/linux-bootstrap-runbook.md) | platform setup and checks |
 | [pi-harness.md](docs/pi-harness.md), [claude-code.md](docs/claude-code.md), [codex.md](docs/codex.md), [antigravity.md](docs/antigravity.md) | harness runbooks |
