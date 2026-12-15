@@ -272,6 +272,25 @@ class SkillSelectionTests(unittest.TestCase):
                     skill_selection.load(repo)
                 self.assertIsInstance(caught.exception, ValueError)
 
+    def test_an_external_source_must_resolve_to_a_file_inside_tools(self) -> None:
+        # Resolved paths, not only their text: a directory, a missing file or a symlink leading out of tools/ is
+        # refused before any sync.
+        cases = {
+            "directory": ("tools/demo/lib", None),
+            "missing": ("tools/demo/lib/missing.py", None),
+            "symlinked directory": ("tools/outside-dir/secret.py", ("tools/outside-dir", "outside")),
+            "symlinked file": ("tools/demo/lib/link.py", ("tools/demo/lib/link.py", "outside/secret.py")),
+        }
+        for label, (source, link) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as raw:
+                repo = self.assembly_repo(Path(raw), f'["SKILL.md", {{ path = "scripts/x.py", source = "{source}" }}]')
+                (repo / "outside").mkdir()
+                (repo / "outside/secret.py").write_text("secret\n")
+                if link:
+                    (repo / link[0]).symlink_to(repo / link[1])
+                with self.assertRaisesRegex(ValueError, "is not a file under tools/"):
+                    skill_selection.load(repo)
+
     def test_an_external_source_is_installed_at_its_path_inside_the_skill(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()

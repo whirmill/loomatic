@@ -122,6 +122,14 @@ def load(repo: Path) -> Selection:
         optional[_name(name)] = (entry["component"], files)
         if external:
             sources[name] = external
+    root = (repo / EXTERNAL_ROOT).resolve()
+    for name, mapping in sources.items():
+        for source in mapping.values():
+            # Resolved, not only lexical: a symlink must not lead outside tools/, and the source must be a file.
+            real = (repo / source).resolve()
+            if not real.is_relative_to(root) or not real.is_file():
+                raise ValueError(f"Invalid skill selection source for {name}: {source!r} is not a file under "
+                                 f"{EXTERNAL_ROOT}/")
     return Selection(skills, optional, sources)
 
 
