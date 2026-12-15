@@ -183,9 +183,9 @@ class LaneRexTestCase(unittest.TestCase):
     def record(self, name: str) -> dict:
         return json.loads((self.lanes / f"{name}.lane").read_text())
 
-    def start(self, name: str, kind: str = "claude", mode: str = "idle", **env: str) -> dict:
-        done = self.lane("start", name, "--kind", kind, "--cwd", str(self.cwd), "--allow", "merge",
-                         FAKE_AGENT_MODE=mode, **env)
+    def start(self, name: str, kind: str = "claude", mode: str = "idle", model: str | None = None, **env: str) -> dict:
+        done = self.lane("start", name, "--kind", kind, *(["--model", model] if model else []), "--cwd", str(self.cwd),
+                         "--allow", "merge", FAKE_AGENT_MODE=mode, **env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence(name))
         return self.record(name)
 
@@ -222,8 +222,10 @@ class LaneRexTest(LaneRexTestCase):
         shims = str(ROOT / "mux/lib/mux_lane/shims")
         for kind, mode in (("claude", "idle"), ("codex", "idle"), ("pi", "idle"), ("agy", "idle")):
             with self.subTest(kind=kind):
-                done = self.lane("start", f"guard-{kind}", "--kind", kind, "--cwd", str(self.cwd), "--share-cwd",
-                                 FAKE_AGENT_MODE=mode)  # Pi without --model: its login is not checked
+                # Pi on a subscription provider: a pi start without <provider>/<model> is refused (#160).
+                model = ["--model", "openai-codex/gpt-6.1-sol"] if kind == "pi" else []
+                done = self.lane("start", f"guard-{kind}", "--kind", kind, *model, "--cwd", str(self.cwd),
+                                 "--share-cwd", FAKE_AGENT_MODE=mode)
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                 seen = self.agent_env(self.record(f"guard-{kind}")["pane_id"])
                 self.assertEqual((seen["LOOMATIC_LANE_SHIMS"], seen["former_lane_keys"]), (shims, []))

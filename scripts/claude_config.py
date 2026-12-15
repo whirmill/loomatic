@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import billing_config
 from render_contracts import INSTALLED, installed_contract
 import skill_selection
 from harness_config import (RetiredKeys, Write, drop_legacy_hooks, drop_retired_entries, drop_retired_keys, json_write,
@@ -80,9 +81,17 @@ def drop_retired(settings: dict[str, Any], baseline: dict[str, Any], retired: Re
     drop_retired_keys(settings, baseline, retired.keys, label="Claude")
 
 
+# Root-only orchestration and Engram: the baseline's values reasserted after a billing override (merge_settings).
+ROOT_ONLY_DENY = "Agent"
+ROOT_ONLY_LEAVES = ("autoMemoryEnabled",)
+
+
 def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
-                   retired: RetiredSettings = RetiredSettings()) -> dict[str, Any]:
-    """Own baseline leaves only; preserve unrelated permissions, hooks and plugins; drop retired settings."""
+                   retired: RetiredSettings = RetiredSettings(),
+                   billing: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Own baseline leaves only; preserve unrelated permissions, hooks and plugins; drop retired settings. Then the
+    machine's billing override (billing_config: its [claude] leaves, checked) over the baseline, and last the
+    baseline's root-only values again (the Agent denial, native memories off), which no override changes."""
     if current.get("apiKeyHelper"):
         raise ValueError("Preserving local Claude apiKeyHelper; remove it manually before subscription setup")
     result = copy.deepcopy(current)
@@ -114,6 +123,13 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
     for field, rules in unions.items():
         result["permissions"][field] = rules
     drop_retired(result, baseline, retired)
+    if billing:
+        billing_config.apply_claude(result, billing)
+    for key in ROOT_ONLY_LEAVES:
+        if key in baseline:
+            result[key] = copy.deepcopy(baseline[key])
+    if ROOT_ONLY_DENY in unions.get("deny", ()) and ROOT_ONLY_DENY not in result["permissions"]["deny"]:
+        result["permissions"]["deny"].append(ROOT_ONLY_DENY)
     if any(not isinstance(value, str) for value in result.get("env", {}).values()):
         raise ValueError("Claude env values must be strings")
     return result
@@ -272,6 +288,11 @@ def settings_drift(home, spec):  # untyped on purpose: shipped as source (see be
     return drift
 
 
+def billing_notes(repo: Path, home: Path) -> list[str]:
+    """The Claude billing defaults this home's billing override changes (install log, doctor)."""
+    return billing_config.harness_notes(home, "claude", read_settings(repo / "claude/.claude/settings.json"))
+
+
 def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[Write]:
     configured = os.environ.get("CLAUDE_CONFIG_DIR")
     if configured and Path(configured).expanduser().resolve() != (home / ".claude").resolve():
@@ -283,7 +304,8 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
         safe_target(target, home)
     current = read_settings(settings)
     merged = merge_settings(current, read_settings(repo / "claude/.claude/settings.json"),
-                            retired_settings(repo / RETIRED_SETTINGS))
+                            retired_settings(repo / RETIRED_SETTINGS),
+                            billing_config.load_overrides(home).get("claude"))
     guard, notify = lane_guard_hooks(home, "claude"), notify_hooks(home)
     # An earlier sync wrote the guard on the former interpreter link, and both groups with an earlier lane marker
     # (harness_config.earlier_forms): replaced, never doubled.

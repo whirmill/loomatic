@@ -54,7 +54,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         # Started from outside any pane (no coordinator) into another workspace: not this caller's.
         self.run_tool("start", "lane-o", "--kind", "codex", "--cwd", str(self.cwd), "--workspace", "w2",
                       CLAUDE_CODE_SESSION_ID="other", HERDR_PANE_ID="w9:p9")
-        self.run_tool("start", "lane-g", "--kind", "pi", "--cwd", str(self.cwd))
+        self.run_tool("start", "lane-g", "--kind", "pi", "--model", "openai-codex/gpt-6.1-sol", "--cwd", str(self.cwd))
         self.run_tool("wait", "lane-s", "--until-file", str(self.result_file("RESULT: done\n")))
         state = json.loads(self.state.read_text())
         state["panes"] = [p for p in state["panes"] if p.get("agent") != "lane-g"]

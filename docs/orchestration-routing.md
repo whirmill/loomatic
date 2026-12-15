@@ -24,14 +24,85 @@ name roles and never models.
   `--kind` must be the role's own (its model and effort belong to that kind).
 - **Refused before anything is created:** an unknown or retired role, a missing table or entry, a key other than `kind`,
   `model`, `effort` and one `fallback` table (an alternative, a list, a fallback of a fallback), a `pi` route
-  without a model (Pi's login check needs one) and `xhigh` or `max` effort in the table. An explicit `--effort` on the command line stays the
-  user's own decision.
+  without a model (Pi's login check needs one) and an effort above the table's `max_effort`
+  ([billing settings](#billing-settings)), in the table or on the command line.
 - **Only the declared fallback:** a role has one route and at most one fallback the user declared. Beyond the
   [fallback rules](#declared-fallback-and-quota-markers), a failed harness, login, model or quota fails the
   start as it would with the same explicit flags; nothing picks another role's route, model, provider or
   effort (see [failure](#provider-or-model-failure-stop-and-ask)).
 - Roles without a route (a researcher, a one-off) start with explicit `--kind/--model/--effort`.
 - Always check the `model:` line `lane start` prints before running `lane brief` and `lane send`.
+
+## Billing settings
+
+Every policy limit on what a lane may spend is a setting, with prudent defaults; raising one is the user's
+decision on that machine. They live in two places.
+
+**Lane routes: `[billing]` in the routing table** (the same machine-local `routing.toml`):
+
+```toml
+[billing]
+metered = "deny"      # "deny" (default), "listed" or "allow"
+max_effort = "high"   # default high
+
+[[billing.listed]]    # with metered = "listed": one approved metered route per entry
+role = "review"
+provider = "<provider>"
+model = "<model>"
+```
+
+- **Metered route:** a Pi provider outside `PI_SUBSCRIPTIONS` (`google-ai-ultra`, `openai-codex`) is billed per
+  use, an aggregator such as OpenRouter always. A `claude`, `codex` or `agy` route runs on its CLI's subscription
+  login (the harness billing defaults below).
+- **One validator** (`routing.check_billing`) checks every attempted route of `lane start` before its login check:
+  the role's route, explicit `--kind/--model/--effort`, `--resume` and a declared fallback alike, and the same
+  defaults apply without a table. Refused, with nothing created and no login run here or on another machine:
+  - a Pi `--model` without `<provider>/<model>` (Pi would pick its own default: ambiguous), and a resumed Pi
+    session without one (unresolvable);
+  - an `--effort`, a table effort or a Pi `--model <provider>/<model>:<thinking>` suffix above `max_effort`, or
+    an effort no harness knows;
+  - a metered route unless `metered` allows it: `deny` refuses every one; `listed` allows only a
+    `[[billing.listed]]` route started by that role from the table (the same provider with another role, model,
+    an explicit `--model` or `--effort`, a resume or a start without `--role` is refused); `allow` allows them
+    all, printing a `billing:` line;
+  - a metered route with `--machine`, whatever `metered` says: until remote forwarding lands, a listed review
+    route starts on the coordinator's own machine.
+- **Credit limits:** set a credit limit on every metered provider key you use (OpenRouter and other providers
+  offer one per key), so a listed or allowed route cannot spend more than you decided.
+
+**Harness billing defaults: installed, overridable.** The installer writes them into each harness's settings:
+Claude Code's effort cap (`maxEffortLevel: "high"`), fast mode off, the subscription login
+(`forceLoginMethod: "claudeai"`), no native fallback model (`fallbackModel: []`) and blanked API credential
+variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, the Bedrock, Vertex and Foundry
+switches); Antigravity's AI credits off (`useG1Credits: false`); Codex's ChatGPT login
+(`forced_login_method = "chatgpt"`). A machine that decides otherwise overrides them machine-locally:
+
+- Claude Code and Antigravity: `~/.config/loomatic/billing.local.toml` (an
+  [overlay](bootstrap.md) target), read only by the installer's mergers, never by a harness:
+
+  ```toml
+  [claude]
+  maxEffortLevel = "xhigh"   # low, medium, high, xhigh or max
+  fastMode = false
+  forceLoginMethod = "claudeai"
+  fallbackModel = []
+
+  [claude.env]               # true: blanked (default); false: left to the environment
+  ANTHROPIC_API_KEY = true
+
+  [antigravity]
+  useG1Credits = false
+  ```
+
+  Only these billing settings are taken; any other key or value (a permission, a hook, a credential value) is
+  refused before anything is written. A credential never goes in this file: `[claude.env]` only says whether
+  the installer blanks the variable.
+- Codex: `~/.codex/config.local.toml`, as before.
+
+The override wins over the baseline inside each merger; root-only orchestration does not move: Claude's
+`Agent` denial and native memories off, Codex's `multi_agent`, `multi_agent_v2` and memories off are applied
+last, and a conflicting value in `config.local.toml` is reported as not applied. Every overridden default is
+reported in the install log and in `bootstrap.py doctor` (`billing`).
 
 ## Roles
 
@@ -71,7 +142,8 @@ Harness notes (`lane start --help`):
 
 - `--effort` translates to `--effort` (`claude`, `agy`), `-c model_reasoning_effort=` (`codex`) and
   `--thinking` (`pi`). agy model IDs can carry the effort (`agy models` lists them): leave `effort` out there.
-- `--model` is required for `--kind pi` (`pi auth check --model <MODEL> --json --no-refresh`).
+- `--model <provider>/<model>` is required for `--kind pi` (`pi auth check --model <MODEL> --json --no-refresh`;
+  [billing settings](#billing-settings)).
 - Folder trust for Codex and agy lanes follows one rule, answered or pre-empted for the session only: [workspace
   trust](orchestration-coordination.md#startup-steps).
 

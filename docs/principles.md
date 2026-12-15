@@ -342,8 +342,16 @@ rent GPUs. They are not default components and spend money only when you start t
   login and refuses an API key unless a machine opts in through its `config.local.toml`; checked in
   `scripts/test_codex_config_render.py`.
 - `mux/lib/mux_lane/routing.py`: a role has one route and at most one fallback, never a fallback of a fallback
-  or the primary itself; a Pi fallback names a provider in `PI_SUBSCRIPTIONS`; `xhigh`/`max` in the table is
-  refused; `scripts/test_lane_start.py` (`test_role_refusals_create_nothing`).
+  or the primary itself; a Pi fallback names a provider in `PI_SUBSCRIPTIONS`; an effort above `max_effort` in
+  the table is refused; `scripts/test_lane_start.py` (`test_role_refusals_create_nothing`).
+- Billing settings ([billing settings](orchestration-routing.md#billing-settings)): the routing table's
+  `[billing]` (`metered` default `deny`, `max_effort` default `high`, `[[billing.listed]]` routes) and
+  `routing.check_billing`, the one validator every attempted route of `lane start` passes before its login
+  check, so a metered route, an effort above the cap or an ambiguous Pi route never starts without the
+  user's setting; `scripts/test_lane_billing.py`. The harness billing defaults above are overridable only
+  through `~/.config/loomatic/billing.local.toml` (Claude, Antigravity) and `config.local.toml` (Codex), each
+  reported, root-only values reapplied last and any non-billing key refused
+  (`scripts/billing_config.py`; `scripts/test_billing_overrides.py`).
 - `mux/lib/mux_lane/starting.py`: `logged_out()` decides the positive "not logged in" answer, `routed_check()`
   takes the fallback and prints `FALLBACK:`; `mux/lib/mux_lane/quota.py` writes markers only from `lane wait`
   and `lane watch` on a structured quota error. `scripts/test_lane_fallback.py` covers the table's
