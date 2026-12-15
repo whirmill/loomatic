@@ -5,7 +5,7 @@
                                        --components, --skip-dependency-install, --home, --mux-backend, ...)
   sync.py preview|doctor|list|pins|deps ...   the engine's other commands, unchanged
   sync.py render-contracts [--write]   check (or regenerate) the rendered root contracts from contracts/
-  sync.py verify                       reserved (stage 7f: the runtime probes of installer/checks)
+  sync.py verify [--changed [REF]]     the installed-runtime probes of installer/checks (lib/loomatic_installer/verify.py)
 
 Standard library only: it puts its own lib/ on sys.path (no uv, no virtual environment), and stops with one line on
 a Python older than 3.11 (macOS's /usr/bin/python3 is 3.9).
@@ -27,6 +27,8 @@ import os  # noqa: E402
 LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "loomatic_installer")
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
+# The runtime probes, which verify imports (check_claude_runtime.pinned_claude, check_rex_runtime.missing_rex_cli).
+CHECKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "checks")
 
 RENDER_CONTRACTS = "render-contracts"
 VERIFY = "verify"
@@ -41,12 +43,14 @@ def main(argv: "list[str] | None" = None) -> int:
         sys.argv = [f"{program} {RENDER_CONTRACTS}", *args[1:]]
         return render_contracts.main()
     if args[:1] == [VERIFY]:
-        print(f"{program} {VERIFY}: reserved for stage 7f (the runtime probes of installer/checks); "
-              "run python3 scripts/check_all.py --changed --runtime-only meanwhile", file=sys.stderr)
-        return 2
+        if CHECKS not in sys.path:
+            sys.path.append(CHECKS)
+        import verify
+
+        return verify.main(args[1:], program=f"{program} {VERIFY}")
     if args[:1] in (["-h"], ["--help"]):
         print(f"{program} {RENDER_CONTRACTS} [--write|--print HARNESS|--installed]: the root contracts; "
-              f"{program} {VERIFY}: reserved (stage 7f). The engine's commands:\n")
+              f"{program} {VERIFY} [--changed [REF]]: the installed-runtime probes. The engine's commands:\n")
     import bootstrap
 
     sys.argv = [program, *args]

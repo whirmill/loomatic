@@ -96,9 +96,19 @@ class SyncEntryTests(unittest.TestCase):
         printed = self.sync("render-contracts", "--print", "claude")
         self.assertEqual(printed.returncode, 0, printed.stderr)
         self.assertEqual(printed.stdout, (ROOT / "dotfiles/claude/.claude/CLAUDE.md").read_text())
+
+    def test_sync_verify_runs_the_runtime_probes_on_the_standard_library_alone(self) -> None:
+        # No harness on this PATH: every probe of installer/checks is reported skipped, never passing, and verify
+        # passes (stage 7f; it replaced check_all.py --changed --runtime-only).
         verify = self.sync("verify")
-        self.assertEqual(verify.returncode, 2)
-        self.assertIn("reserved for stage 7f", verify.stderr)
+        self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+        self.assertEqual(verify.stdout.splitlines()[-1],
+                         "[verify] passed (runtime checks passed: none; skipped (not passing): pi, claude, worktrunk, "
+                         "herdr, antigravity, rex)")
+        # --changed selects by the changes since REF: an unknown ref is refused with its own exit.
+        unknown = self.sync("verify", "--changed", "no-such-ref-for-verify")
+        self.assertEqual(unknown.returncode, 2, unknown.stdout + unknown.stderr)
+        self.assertIn("cannot list the changes since no-such-ref-for-verify", unknown.stderr)
 
     def test_the_former_entry_points_forward_to_sync(self) -> None:
         for stub, args, expected in (
