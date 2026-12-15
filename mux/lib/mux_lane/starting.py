@@ -24,7 +24,7 @@ from .api import (
 from .backend import current, record_backend, using
 from .backend_herdr import guard_refusal
 from .checkouts import cwd_taken, lane_fresh_main, make_worktree
-from .config import ACCESS, LANE_ARGS, LANE_ENV, MAX_DEPTH, ORCHESTRATING_DEPTH
+from .config import ACCESS, LANE_ARGS, LANE_ENV, max_depth
 from .errors import LaneError, LoginFailed
 from .guard_route import ROUTE_KEY, guard_route
 from .guards import guard_mode
@@ -348,10 +348,30 @@ def load_check(name: str, force: bool, report: dict | None = None) -> str:
 
 
 def lane_depth(role: str | None) -> dict:
-    """The new lane's depth fields: its coordinator is a coordinator lane (ctx.SUB) or a root."""
-    if ctx.SUB is not None:
-        return {"depth": MAX_DEPTH, "parent": ctx.SUB.name}
-    return {"depth": ORCHESTRATING_DEPTH, **({"orchestrate": True} if role == "coordinator" else {})}
+    """The new lane's depth fields: one deeper than its coordinator, a coordinator lane (ctx.SUB, its `parent`) or a
+    root (depth 0); `orchestrate` (the grant api.coordinator_grant reads) only with role coordinator."""
+    parent = {"depth": ctx.SUB.depth + 1, "parent": ctx.SUB.name} if ctx.SUB is not None else {"depth": 1}
+    return {**parent, **({"orchestrate": True} if role == "coordinator" else {})}
+
+
+def depth_refusal(name: str, role: str | None) -> str | None:
+    """Why this start goes deeper than LANE_MAX_DEPTH allows, or None: the caller (a root, depth 0, or the
+    coordinator lane ctx.SUB at its depth d) starts lanes when d <= LANE_MAX_DEPTH and a coordinator lane only
+    when d + 1 <= LANE_MAX_DEPTH. Checked before anything is created (cli)."""
+    limit = max_depth()
+    if limit is None:
+        return (f"{name}: LANE_MAX_DEPTH is not a whole number >= 0; nothing was started (unset it for the default, "
+                f"one level below the root)")
+    depth = ctx.SUB.depth if ctx.SUB is not None else 0
+    who = f"coordinator lane {ctx.SUB.name}" if ctx.SUB is not None else "a root"
+    if depth > limit:
+        return (f"{name}: {who} is at depth {depth}, beyond LANE_MAX_DEPTH={limit}, so it starts no lanes; "
+                f"start {name} from a root coordinator or a coordinator lane above it")
+    if role == "coordinator" and depth + 1 > limit:
+        where = "from a root coordinator, or " if ctx.SUB is not None else ""
+        return (f"{name}: a coordinator lane started by {who} would be at depth {depth + 1}, beyond "
+                f"LANE_MAX_DEPTH={limit}; start {name} {where}without --role coordinator")
+    return None
 
 
 def unrouted_grants(allow: list[str], orchestrates: bool) -> str | None:
@@ -578,9 +598,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # never in the log, the ledger or the output).
                 **({"model": args.model} if args.model else {}), **({"effort": args.effort} if args.effort else {}),
                 **({"role": role} if (role := getattr(args, "role", None)) else {}),  # resolved already (routing.py)
-                # Delegation nests at most one coordinator level: a root's lane is depth 1 (a coordinator lane's
-                # grant to orchestrate, `orchestrate`, only with role coordinator), a coordinator lane's is depth 2,
-                # its `parent` named, and never orchestrates (api.coordinator_grant reads these, scope.py too).
+                # Its place in the tree: depth (a root's lane 1, a coordinator lane's one deeper, `parent` named)
+                # and, with role coordinator, the grant to orchestrate (api.coordinator_grant reads these, the
+                # status tree and close --cascade the `parent`; depth_refusal bounded the depth).
                 **lane_depth(role),
                 # The role's primary it switched from and why (routed_check): shown by status, history, result.
                 **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),

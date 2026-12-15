@@ -41,14 +41,14 @@ def status(args: argparse.Namespace) -> int:
     if ctx.LAUNCHER_BACKEND:
         here.live(ctx.LAUNCHER_BACKEND)
     mine = caller_lane(here)
-    # A coordinator lane (its record grants it) lists itself and its own lanes; any other lane only itself.
+    # A coordinator lane (its record grants it) lists itself and the lanes under it; any other lane only itself.
     sub = coordinator_grant(mine, here)[0] if mine else None
     records = [(name, record, False) for name, record in lane_records()]
     if mine:
-        children = [row for row in records if sub is not None and is_child(sub.name, sub.pane, row[1])]
+        below = descendants([(sub.name, {"pane_id": sub.pane})], records) if sub is not None else []
         records = [row for row in records if row[0] == mine and not row[1].get("machine")] or [
             (name, record, True) for name, record in lane_records(".mirror") if name == mine]
-        records += children
+        records += below
     # (machine label, "" here; multiplexer) -> live panes, None if unreachable
     panes: dict[tuple[str, str], set[str] | None] = {}
     heavy: dict[str, dict | None] = {}
@@ -66,10 +66,11 @@ def status(args: argparse.Namespace) -> int:
             if not ours and not ((orphaned or not coordinator) and workspace == own["workspace_id"]):
                 continue
         shown.append((name, record, mirror, coordinator, orphaned))
-    if not (args.all or mine or not own):  # the tree: the lanes of the caller's coordinator lanes too
+    if not (args.all or mine or not own):  # the tree: the lanes under the caller's coordinator lanes too
+        tops = [row for row in shown if not row[1].get("machine")]
+        unshown = [(name, record, False) for name, record in lane_records() if name not in {row[0] for row in shown}]
         shown += [(name, record, False, record.get("coordinator"), here.alive(record.get("coordinator")) is False)
-                  for name, record in lane_records() if name not in {row[0] for row in shown}
-                  and any(is_child(row[0], row[1].get("pane_id"), record) for row in shown if not row[1].get("machine"))]
+                  for name, record, _ in descendants(tops, unshown)]
     shown = tree_order(shown)
     # One `status-batch` per lane machine: its heavy report and every shown lane's result, checkpoints
     # and job in one SSH call; None (a peer without the op) falls back to the per-lane calls.
@@ -159,7 +160,7 @@ def status(args: argparse.Namespace) -> int:
         rows.append({"lane": name, "machine": label or None, "pane_id": pane, "kind": record.get("kind"),
                      "branch": record.get("branch"),  # recorded by a --wt-branch start: no multiplexer call
                      "role": record.get("role"), "fallback": record.get("fallback"),  # the route start took
-                     # its place in the tree: 1 a root's lane, 2 a coordinator lane's (`parent`); none recorded: 1
+                     # its place in the tree: 1 a root's lane, its coordinator lane's + 1 below (`parent`); none: 1
                      "depth": depth if type(depth := record.get("depth")) is int else 1,
                      "parent": record.get("parent"),
                      "state": state, "coordinator": coordinator, "orphaned": orphaned,
@@ -237,19 +238,38 @@ def status(args: argparse.Namespace) -> int:
     return 0
 
 
+def descendants(tops: list[tuple], rows: list[tuple]) -> list[tuple]:
+    """The rows (name, record, ...) under the coordinator lanes `tops` (each (name, record with its pane_id, ...)),
+    down the tree (scope.is_child), each once; a local coordinator lane's lanes only (a remote one's are on its
+    machine)."""
+    found: list[tuple] = []
+    seen = {top[0] for top in tops}
+    level = list(tops)
+    while level:
+        level = [row for row in rows if row[0] not in seen
+                 and any(is_child(top[0], top[1].get("pane_id"), row[1]) for top in level)]
+        seen.update(row[0] for row in level)
+        found += level
+        level = [row for row in level if not row[1].get("machine")]
+    return found
+
+
 def tree_order(shown: list[tuple]) -> list[tuple]:
-    """Rows in order, each coordinator lane's own lanes right after it (scope.is_child)."""
+    """Rows in order, each coordinator lane's own lanes right after it (scope.is_child), down the tree."""
     placed: set[str] = set()
     ordered: list[tuple] = []
-    for row in shown:
-        if row[0] in placed or any(is_child(other[0], other[1].get("pane_id"), row[1]) for other in shown):
-            continue
+
+    def place(row: tuple) -> None:
         ordered.append(row)
         placed.add(row[0])
         for child in shown:
             if child[0] not in placed and is_child(row[0], row[1].get("pane_id"), child[1]):
-                ordered.append(child)
-                placed.add(child[0])
+                place(child)
+
+    for row in shown:
+        if row[0] in placed or any(is_child(other[0], other[1].get("pane_id"), row[1]) for other in shown):
+            continue
+        place(row)
     return ordered + [row for row in shown if row[0] not in placed]
 
 

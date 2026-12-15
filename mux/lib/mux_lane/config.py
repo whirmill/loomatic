@@ -146,10 +146,19 @@ ROLES = ("writer", "review", "ops", "coordinator")
 # Roles a routing table may no longer route, each with the issue that retired it: a table that still has one is
 # refused naming it (routing.load_table), as any unknown role is.
 RETIRED_ROLES = {"test-author": "#155", "harness-verify": "#155"}
-# A coordinator lane (`start --role coordinator`, from a root) is depth 1 and may orchestrate lanes of its own,
-# depth 2, which never orchestrate: delegation nests at most one coordinator level (docs/principles.md 5).
-ORCHESTRATING_DEPTH = 1
-MAX_DEPTH = 2
+# How deep coordinator lanes nest (docs/principles.md 5): a root's lanes are depth 1, a coordinator lane's lanes
+# its depth + 1. A coordinator lane at depth d starts lanes when d <= LANE_MAX_DEPTH, and a coordinator lane only
+# when d + 1 <= LANE_MAX_DEPTH (a root is depth 0); the default, 1, is one level below the root: a root's coordinator
+# lanes start plain lanes only (starting.depth_refusal). A value that is not a whole number >= 0 is refused there.
+MAX_DEPTH_DEFAULT = 1
+
+
+def max_depth() -> int | None:
+    """LANE_MAX_DEPTH, read at each start; None when it is not a whole number >= 0 (a start refuses it)."""
+    value = (lane_env("MAX_DEPTH") or str(MAX_DEPTH_DEFAULT)).strip()
+    return int(value) if value.isdigit() and value.isascii() else None
+
+
 ACCESS = {
     "agy": ["--dangerously-skip-permissions"],
     "claude": ["--permission-mode", "bypassPermissions", "--no-chrome"],
