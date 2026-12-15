@@ -93,6 +93,24 @@ class LifecycleStartTests(LifecycleTestCase):
                 record = json.loads((Path(self.tmp.name) / f"xdg/lane/{name}.lane").read_text())
                 self.assertEqual(record.get("autocompact"), "600k" if expected else None)
 
+    def test_start_workspace_label_resolves_to_its_id(self) -> None:
+        # `--workspace <label>`: the record keeps the workspace's ID (later calls need an ID), the tab opens there.
+        lanes = Path(self.tmp.name) / "xdg/lane"
+        started = self.run_tool("start", "lane-label", "--kind", "claude", "--cwd", str(self.cwd), "--workspace", "other")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertEqual(json.loads((lanes / "lane-label.lane").read_text())["workspace_id"], "w2")
+        self.assertIn("--workspace w2 ", self.calls_of("tab create")[-1])
+
+    def test_start_workspace_unknown_label_is_refused_before_anything_is_created(self) -> None:
+        lanes = Path(self.tmp.name) / "xdg/lane"
+        tabs = self.calls_of("tab create")
+        refused = self.run_tool("start", "lane-nowhere", "--kind", "claude", "--cwd", str(self.cwd),
+                                "--workspace", "nowhere")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn("--workspace nowhere: no Herdr workspace has that ID or label", refused.stderr)
+        self.assertEqual(self.calls_of("tab create"), tabs)
+        self.assertEqual(sorted(path.name for path in lanes.glob("lane-nowhere*")), [])
+
     def test_a_lane_tab_shell_starts_with_the_lane_marker(self) -> None:
         # The marker is in the new tab's environment from its creation (herdr tab create --env), before its shell's
         # first prompt and before start_agent's export: the zsh direnv hook stays off, so no .envrc loads there.

@@ -799,6 +799,9 @@ elif (group, verb) == ("tab", "create"):
             "env": dict(args[at + 1].split("=", 1) for at, word in enumerate(args[:-1]) if word == "--env")}
     state["panes"].append(pane)
     out({"tab": {"tab_id": pane["tab_id"]}, "root_pane": {"pane_id": pane["pane_id"]}})
+elif (group, verb) == ("workspace", "list"):  # the state's own, else the coordinator's w1 and another, w2
+    out({"workspaces": state.get("workspaces") or [{"workspace_id": "w1", "label": "project", "number": 1},
+                                                   {"workspace_id": "w2", "label": "other", "number": 2}]})
 elif (group, verb) == ("pane", "rename"):
     next(p for p in state["panes"] if p["pane_id"] == args[2])["label"] = args[3]
     out({"pane": {}})
