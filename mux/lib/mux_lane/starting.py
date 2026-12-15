@@ -433,6 +433,8 @@ def start(args: argparse.Namespace) -> int:
         if own:
             coordinator, coordinator_workspace = own["pane_id"], own["workspace_id"]
     else:
+        if args.workspace:  # an ID or a label: the record keeps the ID, which every later call needs
+            args.workspace = current().resolve_workspace(args.workspace)
         answer = routed_check(args)
         login, cwd = answer["login"], answer["cwd"]
         if not args.workspace:
@@ -446,6 +448,8 @@ def start(args: argparse.Namespace) -> int:
         coordinator = ctx.SUB.pane
         coordinator_workspace = ctx.SUB.workspace or (None if args.machine else args.workspace)
     with pinned_herdr(session, target=target) if args.machine and not rex else contextlib.nullcontext():
+        if args.machine and args.workspace:  # resolved there, before anything is created there
+            args.workspace = current().resolve_workspace(args.workspace)
         return start_on_route(args, record, cwd, login, coordinator, coordinator_workspace, heavy)
 
 

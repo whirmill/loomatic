@@ -663,7 +663,8 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   and a call that names no recorded lane use the launcher's backend. `--machine HOST` runs the lane on
   a Rex host (below).
 - **Start.** `lane start` opens a window labeled after the lane in your session (the one holding
-  `$REX_BLOCK`; else `--workspace SESSION`), without focus, labels its block the same, and passes the
+  `$REX_BLOCK`; else `--workspace SESSION`, a session's ID or unique label, recorded as its ID; an unknown one
+  is refused before anything is created), without focus, labels its block the same, and passes the
   lane's environment with `rex window new --env`: `LOOMATIC_LANE`, `LOOMATIC_LANE_ALLOW`,
   `LOOMATIC_LANE_GENERATION` and the harness defaults (a lean Claude lane). The window runs
   `mux_rex/lane_runner.py` through your interactive login shell. The runner waits for the lane's start
