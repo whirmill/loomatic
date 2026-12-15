@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -134,6 +135,23 @@ class SyncEntryTests(unittest.TestCase):
             with self.subTest(probe=probe.name):
                 loaded = run([sys.executable, "-I", "-S", "-B", "-c", code, str(probe)], self.home, self.path)
                 self.assertEqual(loaded.returncode, 0, loaded.stderr[-2000:])
+
+    def test_the_pi_sdk_probes_import_files_that_exist(self) -> None:
+        # The Node probes left scripts/ for installer/checks (#174): each relative import (the Pi test kit's
+        # pi_sdk.mjs and lane_markers.mjs) still names a file, and each repository root they derive is the checkout.
+        probes = sorted((ROOT / "installer/checks").glob("check_*.mjs"))
+        self.assertGreaterEqual(len(probes), 7, probes)
+        for probe in probes:
+            with self.subTest(probe=probe.name):
+                text = probe.read_text()
+                imports = re.findall(r"""from\s+['"](\.{1,2}/[^'"]+)['"]""", text)
+                self.assertTrue(imports, "no relative import")
+                for relative in imports:
+                    self.assertTrue((probe.parent / relative).resolve().is_file(), relative)
+                for relative in re.findall(r"""new URL\(\s*['"](\.{1,2}/[^'"]*)['"]\s*,\s*import\.meta\.url""", text):
+                    self.assertEqual((probe.parent / relative).resolve(), ROOT, relative)
+                for relative in re.findall(r"""fileURLToPath\(import\.meta\.url\)\),\s*['"](\.\.[^'"]*)['"]\)""", text):
+                    self.assertEqual((probe.parent / relative).resolve(), ROOT, relative)
 
     def test_both_post_merge_commands_sync_this_tree_from_zsh_with_an_old_python3(self) -> None:
         command = tomllib.loads((ROOT / ".agents/forge.toml").read_text())["post_merge"]["command"]
