@@ -30,12 +30,12 @@ from pathlib import Path
 
 import antigravity_config
 
-ROOT = Path(__file__).resolve().parents[1]
-SYNC = "python3 scripts/bootstrap.py install --yes --packages antigravity --skip-dependency-install"
+ROOT = Path(__file__).resolve().parents[2]
+SYNC = "python3 installer/sync.py install --yes --packages antigravity --skip-dependency-install"
 
 
 def dependency() -> dict:
-    return tomllib.loads((ROOT / "config/bootstrap.toml").read_text())["dependencies"]["antigravity-cli"]
+    return tomllib.loads((ROOT / "installer/manifest.toml").read_text())["dependencies"]["antigravity-cli"]
 
 
 def managed_binary(home: Path, config: dict) -> Path:

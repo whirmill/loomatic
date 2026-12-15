@@ -5,7 +5,7 @@ Each run backs up under ~/.local/state/loomatic/backups/<YYYYmmdd-HHMMSS>[-<labe
 beneath it mirroring the home; the directory appears only when the run backs something up.
 After a successful run only the KEEP_RUNS most recent run directories stay. Retention removes
 nothing but real run directories directly under the root, never follows a symlink, and leaves
-the root alone when it is itself a symlink. scripts/bootstrap.py re-exports every name here.
+the root alone when it is itself a symlink. bootstrap.py (beside it) re-exports every name here.
 """
 from __future__ import annotations
 

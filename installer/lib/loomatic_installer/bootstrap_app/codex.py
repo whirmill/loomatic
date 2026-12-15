@@ -191,7 +191,7 @@ class CodexMixin:
         source_root = self.repo_root / "dotfiles/codex/.codex"
         target_root = self.home / ".codex"
         self.ensure_directory(target_root)
-        # The root contract, rendered with this home's profile (scripts/render_contracts.py).
+        # The root contract, rendered with this home's profile (installer/sync.py render-contracts).
         self.sync_rendered(installed_contract(self.repo_root, self.home, "codex"), target_root / "AGENTS.md",
                            source=source_root / "AGENTS.md", backup=False)
         self.sync_file(

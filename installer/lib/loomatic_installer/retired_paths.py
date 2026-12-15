@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One fingerprint retirement manifest for every bootstrap component.
 
-config/retired-paths.json maps a component name (claude, codex, pi, ...) to
+installer/legacy/retired-paths.json maps a component name (claude, codex, pi, ...) to
 "~/"-relative targets that component formerly installed. A file lists the
 SHA-256 of each formerly managed revision; a directory maps every relative file
 to its SHA-256, or to the list of its formerly managed revisions' SHA-256. A
@@ -21,7 +21,7 @@ from typing import Any
 
 from harness_config import ENV_PYTHON_SHEBANG, INSTALLED_LAUNCHER_LINE
 
-MANIFEST = "config/retired-paths.json"
+MANIFEST = "installer/legacy/retired-paths.json"
 
 
 def load(repo: Path) -> dict[str, dict[str, Any]]:

@@ -10,7 +10,7 @@ def _is_preview(argv: list[str]) -> bool:
 
 
 # Set this before any file-backed import (including __future__) so no command writes import caches into the
-# checkout: a standalone preview, and every install, whose imports reach scripts/ and the kits' libraries
+# checkout: a standalone preview, and every install, whose imports reach installer/lib and the kits' libraries
 # (tools/gpu/providers/{colab,vast,azure}/lib), where the bytecode guards of their tests would find them.
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
@@ -275,8 +275,8 @@ def select_pinning(app: BootstrapApp, args: argparse.Namespace, packages_raw: st
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
-    repo_root = Path(__file__).resolve().parents[1]
-    manifest = load_manifest(repo_root / "config/bootstrap.toml")
+    repo_root = Path(__file__).resolve().parents[3]
+    manifest = load_manifest(repo_root / "installer/manifest.toml")
 
     if args.command == "preview":
         from bootstrap_preview import build_preview, print_preview

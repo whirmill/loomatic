@@ -49,7 +49,7 @@ class CustomKind:
     which installer module renders it, and how sync, doctor and the rollback journal handle it."""
 
     sources: tuple[str, ...]  # repository paths whose change needs a sync (--changed-since)
-    installer: str  # module that renders its files (a scripts/ name, or a repository path outside scripts/); its imports count too
+    installer: str  # module that renders its files (an installer/lib/loomatic_installer name, or a repository path outside it); its imports count too
     style: str  # codex, pi: BootstrapApp methods; managed: module.plan writes with backups; kit: module.plan + apply
     module: ModuleType | None = None
     label: str = ""
@@ -60,14 +60,16 @@ class CustomKind:
 
 # The GPU kits' Pi package (#174), which each kit installs whole.
 GPU_PACKAGE = f"{pi_config.PACKAGES_SOURCE}/pi-gpu"
+# Each harness's retirement list (installer/legacy/<harness>/retired-settings.toml, #174) is one of its sources, as it was
+# beside its configuration tree.
 CUSTOM_KINDS: dict[str, CustomKind] = {
     "sync_codex": CustomKind(("dotfiles/codex", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"),
                              "render_codex_config.py", "codex"),
-    "sync_pi": CustomKind(("dotfiles/pi", pi_config.PACKAGES_SOURCE, "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts", "tools/gpu/catalog",
+    "sync_pi": CustomKind(("dotfiles/pi", "installer/legacy/pi", pi_config.PACKAGES_SOURCE, "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts", "tools/gpu/catalog",
                            pi_config.SAFE_RUN_SOURCE, pi_config.PI_MEMORY_SOURCE, "tools/engram/lib"), "pi_config.py", "pi"),
-    "sync_claude": CustomKind(("dotfiles/claude", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"), "claude_config.py",
+    "sync_claude": CustomKind(("dotfiles/claude", "installer/legacy/claude", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"), "claude_config.py",
                               "managed", claude_config, "Claude", skills=True),
-    "sync_antigravity": CustomKind(("dotfiles/antigravity", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts",
+    "sync_antigravity": CustomKind(("dotfiles/antigravity", "installer/legacy/antigravity", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts",
                                     orchestration_config.SKILL, engram_config.SKILL_SOURCE),
                                    "antigravity_config.py", "managed", antigravity_config, "Antigravity",
                                    preflight=True, skills=True),
@@ -93,12 +95,15 @@ CUSTOM_KINDS: dict[str, CustomKind] = {
 # The installer itself, split across modules, with the shared modules every component's sync, download and
 # retirement goes through: a change to any of them makes --changed-since sync every default and installed
 # opt-in component and install the used dependencies that are missing.
-INSTALLER_CORE = ("scripts/bootstrap.py", "scripts/bootstrap_journal.py", "scripts/bootstrap_tui.py",
-                  "scripts/bootstrap_backups.py", "scripts/bootstrap_sync.py", "scripts/bootstrap_downloads.py",
-                  "scripts/bootstrap_manifest.py", "scripts/retired_paths.py", "scripts/skill_selection.py",
-                  "scripts/loomatic_paths.py",
-                  *(f"scripts/bootstrap_app/{path.name}" for path in sorted(Path(__file__).parent.glob("*.py"))),
-                  *(f"scripts/bootstrap_platforms/{path.name}"
+# The engine's modules (installer/lib/loomatic_installer, #174), by repository path, and its entry point.
+ENGINE = "installer/lib/loomatic_installer"
+ENTRY_POINT = "installer/sync.py"
+INSTALLER_CORE = (ENTRY_POINT, f"{ENGINE}/bootstrap.py", f"{ENGINE}/bootstrap_journal.py", f"{ENGINE}/bootstrap_tui.py",
+                  f"{ENGINE}/bootstrap_backups.py", f"{ENGINE}/bootstrap_sync.py", f"{ENGINE}/bootstrap_downloads.py",
+                  f"{ENGINE}/bootstrap_manifest.py", f"{ENGINE}/retired_paths.py", f"{ENGINE}/skill_selection.py",
+                  f"{ENGINE}/loomatic_paths.py",
+                  *(f"{ENGINE}/bootstrap_app/{path.name}" for path in sorted(Path(__file__).parent.glob("*.py"))),
+                  *(f"{ENGINE}/bootstrap_platforms/{path.name}"
                     for path in sorted((Path(__file__).parents[1] / "bootstrap_platforms").glob("*.py"))))
 
 def split_selector(raw: str) -> list[str]:

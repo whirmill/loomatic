@@ -16,7 +16,7 @@ It checks, in this home ($HOME):
 
 Every rex call passes --autostart=false and a timeout, and none changes anything. A drifted shim or
 init.lua (installed copy differs from the repository) is a warning: `bootstrap.py install` syncs them.
-`check_all.py --changed` runs it for changes under rex/, tools/mux/ and scripts/rex_*, and reports it as
+`check_all.py --changed` runs it for changes under rex/, tools/mux/ and installer/lib/loomatic_installer/rex_*, and reports it as
 skipped when rex is not on PATH, or when it is only the managed shim finding no Rex CLI (a Mac without Rex.app:
 missing_rex_cli). Run by hand there, it still fails with that remedy.
 """
@@ -31,7 +31,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 INIT_SOURCE = ROOT / "dotfiles/rex/.config/rex/init.lua"
 SHIM_SOURCE = ROOT / "tools/helpers/bin/rex"
 MUX_LIB_SOURCE = ROOT / "tools/mux/lib"
@@ -42,7 +42,7 @@ MUX_LIB = ".local/lib/mux"
 # other tools/mux/lib entry but the other backend's is shared, and a stale one is a warning.
 OWN = ("mux_rex", "mux_job")
 OTHER_BACKEND = ("mux_herdr",)
-PIN = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())["dependencies"]["rex"]["pinned_version"]
+PIN = tomllib.loads((ROOT / "installer/manifest.toml").read_text())["dependencies"]["rex"]["pinned_version"]
 # command -> flags the mux helpers (mux_rex, the Rex lane backend, rex_agents) pass; each must stay in its --help.
 CLI = {
     ("ls",): ("--json", "--short"),
@@ -67,10 +67,10 @@ CLI = {
 AGENTS = ("claude", "codex", "pi")
 SETTLED = {"current", "unsupported"}
 TIMEOUT_S = 30
-SYNC = "python3 scripts/bootstrap.py install --yes --skip-dependency-install"
+SYNC = "python3 installer/sync.py install --yes --skip-dependency-install"
 # Rex.app from its Homebrew cask (an app installed by hand is adopted); without Homebrew, by hand from
 # https://www.superlogical.com/rex/download.
-INSTALL_APP = "python3 scripts/bootstrap.py deps install --yes --dependencies rex-app"
+INSTALL_APP = "python3 installer/sync.py deps install --yes --dependencies rex-app"
 
 
 class CheckError(Exception):
@@ -131,7 +131,7 @@ def check_version(binary: str, warnings: list[str], platform: str = sys.platform
         raise CheckError(f"rex version --json reported no rex_version: {result.stdout.strip()[:200]}")
     if version != PIN:
         if platform.startswith("linux"):
-            raise CheckError(f"rex {version} is not the pinned rex {PIN}: reinstall the pin (python3 scripts/bootstrap.py "
+            raise CheckError(f"rex {version} is not the pinned rex {PIN}: reinstall the pin (python3 installer/sync.py "
                              "deps install --yes --dependencies rex)")
         warnings.append(f"Rex.app reports rex {version}, the Linux pin is {PIN}: move the pin with it (docs/rex.md)")
     return version
@@ -244,7 +244,7 @@ def main() -> int:
     binary = shutil.which("rex")
     if not binary:
         print("[check_rex_runtime] rex is not on PATH; install the rex component, its CLI shim and Rex.app from "
-              "the rex-app cask (python3 scripts/bootstrap.py install --yes --components rex)", file=sys.stderr)
+              "the rex-app cask (python3 installer/sync.py install --yes --components rex)", file=sys.stderr)
         return 1
     warnings: list[str] = []
     shim = home / SHIM

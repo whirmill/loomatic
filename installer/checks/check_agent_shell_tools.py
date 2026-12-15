@@ -12,8 +12,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
 # Homebrew upgrades these tools on its own: accept the pinned floor or any newer
 # version. Semgrep's regex is its exact uv-tool pin, so only its number is read.
 MINIMUM_ONLY = ("semgrep",)

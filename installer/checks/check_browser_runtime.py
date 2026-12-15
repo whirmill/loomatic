@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Verify installed pinned browser config isolation without launching a browser."""
 import importlib.util,tempfile,json,subprocess,os,pathlib,sys
-R=pathlib.Path(__file__).resolve().parents[1];H=R/'skills/browser-debug/scripts/browser_session.py'
+R=pathlib.Path(__file__).resolve().parents[2];H=R/'skills/browser-debug/scripts/browser_session.py'
 spec=importlib.util.spec_from_file_location('helper',H);m=importlib.util.module_from_spec(spec);sys.modules['helper']=m;spec.loader.exec_module(m)
 import shutil
 cli=shutil.which('playwright-cli')
-if not cli: raise SystemExit('Install the browser-debug component first: python3 scripts/bootstrap.py install --yes --components browser-debug')
+if not cli: raise SystemExit('Install the browser-debug component first: python3 installer/sync.py install --yes --components browser-debug')
 assert subprocess.check_output([cli,'--version'],text=True).strip()=='0.1.25', 'Verify adapter compatibility before upgrading the CLI'
 node_executable = shutil.which("node")
 entry = pathlib.Path(cli).resolve()

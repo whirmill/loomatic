@@ -35,7 +35,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "dotfiles/claude/.claude/settings.json"
 # The calling Claude session's own variables: a nested probe must start as a fresh session.
 SESSION = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT",
@@ -44,7 +44,7 @@ SESSION = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", 
 
 def pinned_claude() -> tuple[str | None, str]:
     """The installed claude when it is the pinned version and signed in, else None and why."""
-    dependency = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())["dependencies"]["claude-code"]
+    dependency = tomllib.loads((ROOT / "installer/manifest.toml").read_text())["dependencies"]["claude-code"]
     claude = shutil.which("claude")
     if not claude:
         return None, "claude is not installed"

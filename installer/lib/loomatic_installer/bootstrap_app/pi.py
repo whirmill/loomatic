@@ -104,7 +104,7 @@ class PiMixin:
         self.remove_retired_pi_npm_copies(command or "pi")
 
     def remove_retired_pi_npm_copies(self, pi: str) -> None:
-        """Uninstall the npm copy of a retired package (dotfiles/pi/retired-settings.toml) with `pi remove`.
+        """Uninstall the npm copy of a retired package (installer/legacy/pi/retired-settings.toml) with `pi remove`.
 
         Pi never removes an npm package that left settings. Only the exact formerly managed version goes,
         and only while settings reference that package in no form (a kept entry keeps its copy). Settings
@@ -112,7 +112,7 @@ class PiMixin:
         the directory, not the exit code, says whether it went.
         """
         agent = self.home / ".pi/agent"
-        retired = retired_settings(self.repo_root / "dotfiles/pi/retired-settings.toml")
+        retired = retired_settings(self.repo_root / "installer/legacy/pi/retired-settings.toml")
         current = load_pi_settings(agent / "settings.json") if (agent / "settings.json").is_file() else {}
         referenced = {package_identity(item if isinstance(item, str) else str(item.get("source", "")))
                       for item in current.get("packages", [])}

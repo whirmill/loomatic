@@ -26,7 +26,7 @@ from bootstrap_manifest import recorded_components
 from loomatic_paths import INSTALL_RECORD, STATE
 
 SELECTION = "skills/selection.toml"
-MANIFEST = "config/bootstrap.toml"
+MANIFEST = "installer/manifest.toml"
 # Where each harness that copies exact files keeps the shared skills (Codex mirrors whole directories under a
 # receipt, ~/.codex/skills/.loomatic-managed.json, and retires an unselected one itself: exact_copy over assembled).
 TARGETS = {"pi": ".pi/agent/skills", "claude": ".claude/skills", "antigravity": ".gemini/config/skills"}

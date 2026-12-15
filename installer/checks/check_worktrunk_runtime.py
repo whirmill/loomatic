@@ -18,12 +18,12 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 # The test kit's lane_markers.py, whether or not this interpreter is the workspace's.
 sys.path.append(str(ROOT / "tests/testkit/src"))
 
 from lane_markers import without_lane_markers  # noqa: E402
-MANIFEST = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
 CONFIG = ROOT / "dotfiles/worktrunk/.config/worktrunk/config.toml"
 BRANCH = "test/runtime-check"
 

@@ -30,7 +30,7 @@ try {
   process.env.HOME = home;
   process.env.PI_CODING_AGENT_DIR = path.join(home, 'custom-agent');
   globalThis.fetch = () => {throw new Error('Network forbidden in Vast check');};
-  execFileSync('python3', [path.join(repo, 'scripts/bootstrap.py'), 'install', '--yes',
+  execFileSync('python3', [path.join(repo, 'installer/sync.py'), 'install', '--yes',
     '--home', home, '--packages', 'vast-llm', '--dependencies', 'none', '--skip-dependency-install'],
   {env: {...process.env, VAST_LLM_PORT: '18081', UV_PYTHON_DOWNLOADS: 'never'}, stdio: ['ignore', 'pipe', 'pipe']});
   const settings = JSON.parse(fs.readFileSync(path.join(process.env.PI_CODING_AGENT_DIR, 'settings.json'), 'utf8'));

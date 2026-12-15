@@ -6,7 +6,7 @@ from pathlib import Path
 
 # The gpu kits' planners (colab_llm, vast_llm, azure_llm), which the mixins import, live with their kits in
 # tools/gpu/install.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/gpu/install"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/gpu/install"))
 
 from .codex import CodexMixin
 from .components import ComponentsMixin

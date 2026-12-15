@@ -21,7 +21,7 @@ import render_contracts
 import retired_paths
 import skill_selection
 
-from .core import CUSTOM_KINDS, INSTALLER_CORE, INSTALL_RECORD, dedupe, split_selector
+from .core import CUSTOM_KINDS, ENGINE, INSTALLER_CORE, INSTALL_RECORD, dedupe, split_selector
 from .overlay import removed_names
 
 
@@ -117,31 +117,31 @@ class SelectionMixin:
         config = self.components[name]
         roots = tuple(root["source"] for root in config.get("sync_roots", []))
         if name == "rex":  # it also runs rex skill setup
-            roots += ("scripts/rex_agents.py",)
+            roots += (f"{ENGINE}/rex_agents.py",)
         if name == "herdr":  # it also runs herdr integration install
-            roots += ("scripts/herdr_agents.py",)
+            roots += (f"{ENGINE}/herdr_agents.py",)
         custom = CUSTOM_KINDS.get(config["kind"])
         return roots + (custom.sources if custom else ())
 
     def installer_paths(self, module: str) -> set[str]:
-        """The installer module (a scripts/ module name, or the repository path of one outside scripts/: the gpu
-        kits' planners in tools/gpu/install) and every module it imports from its own directory or scripts/,
+        """The installer module (a module name of the engine, ENGINE, or the repository path of one outside it: the
+        gpu kits' planners in tools/gpu/install) and every module it imports from its own directory or ENGINE,
         transitively: a change to any of them changes what the component writes (the harness installers take
         their lane hook and shared writers from harness_config)."""
         if "/" in module and (module.startswith("/") or ".." in module.split("/")):
             raise ValueError(f"installer module {module!r} must be a repository-relative path without '..'")
         seen: set[str] = set()
-        pending = [module if "/" in module else f"scripts/{module}"]
+        pending = [module if "/" in module else f"{ENGINE}/{module}"]
         while pending:
             path = pending.pop()
-            if path in seen or path == "scripts/bootstrap.py":
+            if path in seen or path == f"{ENGINE}/bootstrap.py":
                 continue
             seen.add(path)
             try:
                 tree = ast.parse((self.repo_root / path).read_text())
             except (OSError, SyntaxError, ValueError):
                 continue
-            folders = dict.fromkeys((path.rpartition("/")[0], "scripts"))
+            folders = dict.fromkeys((path.rpartition("/")[0], ENGINE))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     imported = [alias.name for alias in node.names]
@@ -312,10 +312,10 @@ class SelectionMixin:
         return str(commit)
 
     def manifests_at(self, ref: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
-        """config/bootstrap.toml at ref and at the pinned HEAD, or None when either is missing or unreadable."""
+        """installer/manifest.toml at ref and at the pinned HEAD, or None when either is missing or unreadable."""
         found = []
         for rev in (ref, self.pinned_head() or "HEAD"):
-            shown = subprocess.run(["git", "-C", str(self.repo_root), "show", f"{rev}:config/bootstrap.toml"],
+            shown = subprocess.run(["git", "-C", str(self.repo_root), "show", f"{rev}:installer/manifest.toml"],
                                    capture_output=True, text=True)
             try:
                 found.append(tomllib.loads(shown.stdout) if shown.returncode == 0 else None)
@@ -420,7 +420,7 @@ class SelectionMixin:
         return bool(paths.intersection(INSTALLER_CORE))
 
     def components_changed_since(self, ref: str) -> list[str]:
-        """Default and installed opt-in components whose sources, installer modules (with the scripts/ modules
+        """Default and installed opt-in components whose sources, installer modules (with the engine modules
         they import), retired paths or manifest table changed since ref (`installed`: the commit the last full
         install recorded); every one of them when the installer core changed (a files sync is idempotent)."""
         ref = self.resolve_changed_since(ref)
@@ -437,7 +437,7 @@ class SelectionMixin:
             after = retired_paths.load(self.repo_root)
             retired = {name for name in set(before) | set(after) if before.get(name) != after.get(name)}
         tables: set[str] = set()
-        if "config/bootstrap.toml" in paths:
+        if "installer/manifest.toml" in paths:
             manifests = self.manifests_at(ref)
             tables = self.changed_tables(*manifests, "components") if manifests else set()
         chosen = []

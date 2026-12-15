@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The small portable Pi whitelist and non-destructive settings merge.
 
-Sync also removes what the baseline no longer manages, listed in dotfiles/pi/retired-settings.toml
+Sync also removes what the baseline no longer manages, listed in installer/legacy/pi/retired-settings.toml
 (retired_settings): settings keys, models, skill exclusions, packages, web-search.json
 keys and models.json models, each only while it holds exactly the formerly managed entry or value.
 """
@@ -45,12 +45,12 @@ GPU_PACKAGE = "./packages/pi-gpu"
 GPU_EXTENSIONS = {kit: f"{kit}/index.ts" for kit in GPU_KITS}
 # Until #174 each kit was its own package (its plain source when enabled, {"source": ..., "extensions": []} inactive),
 # and pi-loomatic-core and pi-engram-memory were loomatic-core and engram-memory: sync migrates their exact former
-# entries (migrate_packages; dotfiles/pi/retired-settings.toml lists them).
+# entries (migrate_packages; installer/legacy/pi/retired-settings.toml lists them).
 FORMER_GPU_PACKAGES = {kit: f"./packages/pi-{kit}" for kit in GPU_KITS}
 RENAMED_PACKAGES = {"./packages/loomatic-core": "./packages/pi-loomatic-core",
                     "./packages/engram-memory": "./packages/pi-engram-memory"}
 
-RETIRED_SETTINGS = Path(__file__).resolve().parents[1] / "dotfiles/pi/retired-settings.toml"
+RETIRED_SETTINGS = Path(__file__).resolve().parents[3] / "installer/legacy/pi/retired-settings.toml"
 # safe-run lives with the other helper commands (tools/helpers, #174); the Pi component installs it.
 SAFE_RUN_SOURCE = "tools/helpers/bin/safe-run"
 # pi-memory lives with the memory CLI (tools/engram, #174); the Pi component installs it.
@@ -175,7 +175,7 @@ def migrate_packages(packages: list[Any]) -> list[Any]:
     the pi-gpu entry's filter: the active form (the plain source) adds its kit's extension, the inactive one (the
     baseline's `"extensions": []`) adds none; the first of them becomes the pi-gpu entry when there is none yet, and
     an existing pi-gpu entry keeps its place and other options. Any other form of a former package is the user's and
-    stays (dotfiles/pi/retired-settings.toml retires only the exact entries)."""
+    stays (installer/legacy/pi/retired-settings.toml retires only the exact entries)."""
     def former_kit(item: Any) -> str | None:
         return next((kit for kit, source in FORMER_GPU_PACKAGES.items()
                      if same_json(item, source) or same_json(item, {"source": source, "extensions": []})), None)
@@ -207,7 +207,7 @@ def package_identity(source: str) -> str:
 
 @dataclass(frozen=True)
 class RetiredSettings:
-    """What the Pi baseline once managed (dotfiles/pi/retired-settings.toml)."""
+    """What the Pi baseline once managed (installer/legacy/pi/retired-settings.toml)."""
     keys: RetiredKeys = ()
     models: tuple[str, ...] = ()
     skills: tuple[str, ...] = ()
@@ -239,7 +239,7 @@ def retired_settings(path: Path = RETIRED_SETTINGS) -> RetiredSettings:
 def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
                    retired: RetiredSettings | None = None) -> dict[str, Any]:
     """Update owned keys, preserving unrelated entries and package options; drop retired ones (default:
-    dotfiles/pi/retired-settings.toml)."""
+    installer/legacy/pi/retired-settings.toml)."""
     retired = retired_settings() if retired is None else retired
     result = copy.deepcopy(current)
     if not isinstance(result.get("modelThinkingLevels", {}), dict):
@@ -313,7 +313,7 @@ def load_settings(path: Path) -> dict[str, Any]:
 def merge_models(current: dict[str, Any], baseline: dict[str, Any],
                  retired: RetiredSettings | None = None) -> dict[str, Any]:
     """Seed selected metadata without replacing credentials or local providers; drop retired models (default:
-    dotfiles/pi/retired-settings.toml models_json) while the installed entry still equals a formerly managed table. A
+    installer/legacy/pi/retired-settings.toml models_json) while the installed entry still equals a formerly managed table. A
     changed or extended model stays, silently, like any local one; providers are never removed."""
     retired = retired_settings() if retired is None else retired
     managed_ids = {(name, model.get("id")) for name, provider in baseline["providers"].items()
@@ -357,7 +357,7 @@ WEB_ACCESS_CONFLICTS = ("searchProvider", "searchRouting")
 def merge_web_access(current: dict[str, Any], baseline: dict[str, Any],
                      retired: RetiredSettings | None = None) -> dict[str, Any]:
     """Apply managed pi-web-access defaults over a local web-search.json; drop retired keys (default:
-    dotfiles/pi/retired-settings.toml web_search_keys)."""
+    installer/legacy/pi/retired-settings.toml web_search_keys)."""
     retired = retired_settings() if retired is None else retired
     result = {key: copy.deepcopy(value) for key, value in current.items() if key not in WEB_ACCESS_CONFLICTS}
     deep_merge(result, baseline)

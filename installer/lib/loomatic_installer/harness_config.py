@@ -4,7 +4,7 @@
 A planned file write and the filter keeping the pending ones, the JSON object reader,
 writer and hook-group merge, the interpreter every managed hook runs on (HOOK_PYTHON, recorded by each
 install), the retired hook scripts' cleanup (drop_hook_matching), safe target checks, and the retired-settings
-list each harness keeps next to its baseline (`<harness>/retired-settings.toml`): sync
+list each harness keeps (`installer/legacy/<harness>/retired-settings.toml`): sync
 removes a retired key or list entry only while it holds exactly a formerly managed
 value, and refuses one the baseline still manages. Every installer
 module that imports this one is re-synced by `install --changed-since` when it
@@ -332,7 +332,7 @@ def pending(desired: list[Write]) -> list[Write]:
 
 # Hook scripts no component installs any more: sync removes their managed invocations (drop_hook_matching)
 # from Claude Code's settings.json and Codex's hooks.json; the scripts themselves retire by fingerprint
-# (config/retired-paths.json). The foreground advice (#159); the lane authority guard (#167), whose path keeps, for
+# (installer/legacy/retired-paths.json). The foreground advice (#159); the lane authority guard (#167), whose path keeps, for
 # one release, an always-allow stub (tools/mux/lib/lane_authority.py) for the sessions started before the sync, which
 # hold the guard's hook (a framed hook refuses an answer without the guard's decided token).
 RETIRED_HOOK_SCRIPTS = (".local/lib/mux/foreground_advice.py", ".local/lib/mux/lane_authority.py")

@@ -5,7 +5,7 @@ The settings merge also owns hook groups: the root notifier's (notify_hooks: Pre
 Notification on permission prompts), which forward a root session's question to ntfy when `mux notify on`
 (docs/notify.md) and do nothing in a lane; a retired hook script's managed group goes
 (harness_config.RETIRED_HOOK_SCRIPTS: the foreground advice, #159, and the lane authority guard, #167). Sync also drops the settings keys and permission
-rules the baseline no longer manages (dotfiles/claude/retired-settings.toml), each only while it holds
+rules the baseline no longer manages (installer/legacy/claude/retired-settings.toml), each only while it holds
 a formerly managed value.
 """
 from __future__ import annotations
@@ -42,7 +42,7 @@ def paths(repo: Path, home: Path) -> list[Path]:
     return [target for _, target in source_files(repo, home)] + [home / ".claude/settings.json"]
 
 
-RETIRED_SETTINGS = "dotfiles/claude/retired-settings.toml"
+RETIRED_SETTINGS = "installer/legacy/claude/retired-settings.toml"
 
 
 @dataclass(frozen=True)
@@ -54,7 +54,7 @@ class RetiredSettings:
 
 
 def retired_settings(path: Path) -> RetiredSettings:
-    """Read dotfiles/claude/retired-settings.toml: `keys` ([[keys]] path + values), `allow` and `deny` rule lists."""
+    """Read installer/legacy/claude/retired-settings.toml: `keys` ([[keys]] path + values), `allow` and `deny` rule lists."""
     data = load_retired(path, ("keys",), ("allow", "deny"), label="Claude")
     for field in ("allow", "deny"):
         if any(not isinstance(rule, str) for rule in data[field]):
@@ -157,7 +157,7 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
     for source, target in pairs:
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"Missing or symlinked Claude source file: {source}")
-        # The root contract is rendered with this home's profile (scripts/render_contracts.py).
+        # The root contract is rendered with this home's profile (installer/sync.py render-contracts).
         content = installed_contract(repo, home, "claude") if target == home / INSTALLED["claude"] else source.read_bytes()
         desired.append(Write(target, content, 0o755 if source.suffix == ".py" else 0o644))
     # Preserves byte representation and mtime when the semantic value already matches.

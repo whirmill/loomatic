@@ -68,14 +68,14 @@ def isolated_environment(root: Path, config_source: Path) -> dict[str, str]:
 
 
 def validate_toolchain(repo_root: Path, home: Path) -> str:
-    manifest = load_manifest(repo_root / "config/bootstrap.toml")
+    manifest = load_manifest(repo_root / "installer/manifest.toml")
     app = BootstrapApp(repo_root=repo_root, home=home, manifest=manifest, dry_run=False)
     missing = [name for name in TOOLCHAIN_DEPENDENCIES if not app.is_dependency_present(name, app.dependencies[name])]
     if missing:
         raise BootstrapError(
             "Neovim toolchain is incomplete: "
             + ", ".join(missing)
-            + ". Run: python3 scripts/bootstrap.py deps install --dependencies nvim --yes"
+            + ". Run: python3 installer/sync.py deps install --dependencies nvim --yes"
         )
     resolved = shutil.which("nvim")
     local = home / ".local/bin/nvim"
@@ -98,7 +98,7 @@ def run_commands(commands: list[list[str]], *, env: dict[str, str], dry_run: boo
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument("--home", type=Path, default=Path.home(), help="Home used for dependency probes only.")
     parser.add_argument("--xdg-root", type=Path, help="Keep the isolated XDG tree at this path instead of a temporary directory.")
     parser.add_argument("--live", action="store_true", help="Use the current XDG directories instead of an isolated copy.")

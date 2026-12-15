@@ -30,8 +30,8 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
 
 # command -> flags the helpers pass
 CLI = {
@@ -85,7 +85,7 @@ PLUGINS = ("loomatic.autoname", "loomatic.laneguard")
 LEGACY_PLUGINS = ("dotfiles.autoname", "dotfiles.laneguard")
 # JSON fields a row carries only when set (an agent's session, a name): outside Herdr no row may have one.
 OPTIONAL = ("label", "agent_session")
-SYNC = "python3 scripts/bootstrap.py install --yes --skip-dependency-install"
+SYNC = "python3 installer/sync.py install --yes --skip-dependency-install"
 CONFIG = ".config/herdr/config.toml"
 CONFIG_SOURCE = ROOT / "dotfiles/herdr/.config/herdr/config.toml"
 MUX_LIB_SOURCE = ROOT / "tools/mux/lib"

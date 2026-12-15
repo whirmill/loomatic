@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The bootstrap's error type, its command runner and the configuration journal that rolls back
-managed paths when a later component fails. scripts/bootstrap.py re-exports every name here."""
+managed paths when a later component fails. bootstrap.py (beside it) re-exports every name here."""
 from __future__ import annotations
 
 import contextlib

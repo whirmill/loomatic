@@ -4,7 +4,7 @@
 The root contract goes to ~/.gemini/GEMINI.md and the shared skills to
 ~/.gemini/config/skills, both as real files (orchestration comes from ~/.agents/skills,
 which agy also reads). settings.json gets only the
-baseline's top-level leaves and loses the keys dotfiles/antigravity/retired-settings.toml
+baseline's top-level leaves and loses the keys installer/legacy/antigravity/retired-settings.toml
 lists, while they hold a formerly managed value; hooks.json gets four named groups this component
 owns, named loomatic-* (Engram recall at SessionStart, a PreToolUse hook denying native
 subagents, the root notifier as a PreToolUse hook on ask_question, which forwards a root
@@ -38,13 +38,13 @@ CONTRACT = ("dotfiles/antigravity/.gemini/GEMINI.md", ".gemini/GEMINI.md")
 SKILLS_TARGET = ".gemini/config/skills"
 # Skills whose canonical source lives with their own component. Not orchestration: agy reads ~/.agents/skills natively
 # (1.5.28), where the orchestration component installs it, so a copy here was a second skill of the same name
-# (system review carbon-a #3; the former copy is retired by fingerprint, config/retired-paths.json).
+# (system review carbon-a #3; the former copy is retired by fingerprint, installer/legacy/retired-paths.json).
 EXTRA_SKILLS = (
     (SKILL_SOURCE, "engram-memory"),
 )
 SETTINGS_SOURCE = "dotfiles/antigravity/.gemini/antigravity-cli/settings.json"
 SETTINGS = ".gemini/antigravity-cli/settings.json"
-RETIRED_SETTINGS = "dotfiles/antigravity/retired-settings.toml"
+RETIRED_SETTINGS = "installer/legacy/antigravity/retired-settings.toml"
 HOOKS = ".gemini/config/hooks.json"
 ENGRAM_GROUP = "loomatic-engram"
 ROOT_ONLY_GROUP = "loomatic-root-only"
@@ -88,7 +88,7 @@ def paths(repo: Path, home: Path) -> list[Path]:
 
 
 def retired_settings(path: Path) -> RetiredKeys:
-    """The keys of dotfiles/antigravity/retired-settings.toml, each with every value the baseline once gave it."""
+    """The keys of installer/legacy/antigravity/retired-settings.toml, each with every value the baseline once gave it."""
     return load_retired(path, ("keys",), (), label="Antigravity")["keys"]
 
 
@@ -151,7 +151,7 @@ def plan(repo: Path, home: Path, *, preflight: bool = False, optional: Iterable[
     for source, target in pairs:
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"Missing or symlinked Antigravity source file: {source}")
-        # The root contract is rendered with this home's profile (scripts/render_contracts.py).
+        # The root contract is rendered with this home's profile (installer/sync.py render-contracts).
         content = installed_contract(repo, home, "antigravity") if target == home / CONTRACT[1] else source.read_bytes()
         desired.append(Write(target, content, 0o755 if source.suffix == ".py" else 0o644))
     if rex_stub is not None:

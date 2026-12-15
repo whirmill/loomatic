@@ -18,7 +18,7 @@ class InventoryError(RuntimeError):
 
 
 def repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
+    return Path(__file__).resolve().parents[3]
 
 
 def load_toml(path: Path) -> dict[str, Any]:

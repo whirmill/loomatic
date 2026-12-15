@@ -4,10 +4,10 @@
 A template line `{{common/<name>.md}}` is replaced by that fragment. `{{<table>.<key>}}` takes a profile
 value; a line starting `{{if bilingual}}` or `{{unless bilingual}}` is kept, without the prefix, only when
 the user's and the lane language differ, or only when they are the same. The profile is
-~/.config/loomatic/profile.toml (config/profile.example.toml documents it); a missing file, table or key takes
+~/.config/loomatic/profile.toml (contracts/profile.example.toml documents it); a missing file, table or key takes
 DEFAULTS. The committed contracts are the render without a profile (English, no owner model or
 account); bootstrap renders the installed ones with the machine's profile. Edit contracts/, then run
-`python3 scripts/render_contracts.py --write`; without --write it only checks that the committed files are
+`python3 installer/sync.py render-contracts --write`; without --write it only checks that the committed files are
 current. `--print HARNESS [--profile PATH]` prints one render; `--installed [--home DIR]` checks the
 installed contracts under a home against that home's profile.
 """
@@ -21,7 +21,7 @@ import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / "contracts"
 TARGETS = {
     "claude": ROOT / "dotfiles/claude/.claude/CLAUDE.md",
@@ -151,7 +151,7 @@ def main() -> int:
         if args.installed:
             drift = installed_drift(args.home)
             if drift:
-                print("differ from the profile's render, run bootstrap.py install: " + ", ".join(drift), file=sys.stderr)
+                print("differ from the profile's render, run installer/sync.py install: " + ", ".join(drift), file=sys.stderr)
                 return 1
             path = profile_path(args.home)
             print(f"installed contracts match {path if path.exists() else 'the defaults'}")
@@ -169,7 +169,7 @@ def main() -> int:
             else:
                 stale.append(str(target.relative_to(ROOT)))
     if stale:
-        print("stale, edit contracts/ and run scripts/render_contracts.py --write: " + ", ".join(stale), file=sys.stderr)
+        print("stale, edit contracts/ and run python3 installer/sync.py render-contracts --write: " + ", ".join(stale), file=sys.stderr)
         return 1
     return 0
 

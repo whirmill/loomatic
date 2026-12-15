@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The interactive curses selector of the bootstrap. scripts/bootstrap.py re-exports every name here."""
+"""The interactive curses selector of the bootstrap. bootstrap.py (beside it) re-exports every name here."""
 from __future__ import annotations
 
 import argparse

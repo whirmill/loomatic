@@ -31,7 +31,7 @@ try {
   process.env.COLAB_LLM_SESSION = 'llm';
   process.env.COLAB_BIN = path.join(home, '.local/bin/colab');
   globalThis.fetch = () => {throw new Error('Network forbidden in Colab check');};
-  execFileSync('python3', [path.join(repo, 'scripts/bootstrap.py'), 'install', '--yes',
+  execFileSync('python3', [path.join(repo, 'installer/sync.py'), 'install', '--yes',
     '--home', home, '--packages', 'colab-llm', '--dependencies', 'none', '--skip-dependency-install'],
   {env: {...process.env, COLAB_LLM_PORT: '18000', UV_PYTHON_DOWNLOADS: 'never'}, stdio: ['ignore', 'pipe', 'pipe']});
   // Installing the component enables its extension alone: Pi's loader, on these settings, loads only /colab (and
