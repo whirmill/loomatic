@@ -19,8 +19,8 @@ root CLI sessions through [Rex or Herdr orchestration](orchestration.md).
 ```sh
 python3 installer/sync.py install --yes --packages pi,mux,herdr,orchestration --dependencies pi-coding-agent,worktrunk,agent-search,agent-shell,agent-checks
 python3 installer/sync.py install --yes --packages pi,orchestration --skip-dependency-install
-uv run pytest installer/tests/test_pi_bootstrap.py scripts/test_pi_package_manifests.py installer/tests/test_orchestration.py \
-  tools/engram/tests/test_pi_engram_memory.py scripts/test_pi_browser_helper.py
+uv run pytest installer/tests/test_pi_bootstrap.py tests/repo/test_pi_package_manifests.py installer/tests/test_orchestration.py \
+  tools/engram/tests/test_pi_engram_memory.py tests/repo/test_pi_browser_helper.py
 python3 installer/checks/check_agent_shell_tools.py
 node pi-packages/pi-loomatic-core/test/test_pi_rex_status.mjs  # one of the pi-packages/*/test/*.mjs package tests
 node installer/checks/check_pi_runtime.mjs

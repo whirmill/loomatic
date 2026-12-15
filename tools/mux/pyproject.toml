@@ -26,12 +26,16 @@ loomatic-installer = { workspace = true }
 [tool.pytest.ini_options]
 # tests: check_lane_types (imported by the conformance contracts); tests/lane and tests/tools: the shards import each
 # other's helpers (test_lane_core, test_herdr_events, ...). ../../installer/lib/loomatic_installer: the suites
-# that install through the engine or read its modules (`from bootstrap import ...`, harness_config), before
-# ../../scripts (check_all, bytecode_snapshot until 7f), whose forwarding stub bootstrap.py must not shadow it.
-pythonpath = ["lib", "tests", "tests/fakes", "tests/lane", "tests/tools", "../../installer/lib/loomatic_installer",
-              "../../scripts"]
+# that install through the engine or read its modules (`from bootstrap import ...`, harness_config).
+pythonpath = ["lib", "tests", "tests/fakes", "tests/lane", "tests/tools", "../../installer/lib/loomatic_installer"]
 testpaths = ["tests"]
 
 [tool.loomatic]
 # Runtime couplings to other Loomatic CLIs: none (the rex CLI its Rex backend runs is the Rex app's).
 uses = []
+# reads: the repository trees and files its suites still read in place outside the unit, declared temporary inputs of
+# its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths), each dropped by the stage-8 fixture
+# conversion that frees its last reader; with them the docs its suites compare (a test input: test_ci_paths.py finds
+# each), so a change to any other doc alone runs pr-gate only.
+reads = ["docs/mux.md", "docs/orchestration-coordination.md", "docs/orchestration.md", "dotfiles/codex",
+         "pi-packages/pi-loomatic-core", "skills/orchestration", "tools/helpers"]

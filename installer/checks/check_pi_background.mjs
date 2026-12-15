@@ -7,7 +7,7 @@
 // when no call runs, the widget follows running jobs (these and this pane's mux-job jobs), /jobs shows output,
 // focuses a mux-job job's own pane (its Rex block, its Herdr tab) and stops jobs, and a session's end stops its jobs silently.
 // Temporary state directories only; the Pi SDK comes from the pinned runtime (PI_SDK_DIR or `pi` on PATH), so it runs
-// with check_all.py's Pi runtime checks; scripts/test_pi_background.mjs is the hermetic test on a stub SDK.
+// with installer/sync.py verify's Pi probes; pi-packages/pi-loomatic-core/test/test_pi_background.mjs is the hermetic test on a stub SDK.
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { registerHooks } from "node:module";

@@ -537,7 +537,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
         claude_config.merge_settings({}, BASELINE, claude_config.retired_settings(REPO / claude_config.RETIRED_SETTINGS))
 
     def test_runtime_skill_probe_reads_the_context_table(self) -> None:
-        """The skill drift probe itself runs the installed claude (check_claude_runtime.py, check_all --changed);
+        """The skill drift probe itself runs the installed claude (check_claude_runtime.py, installer/sync.py verify);
         here only its reading of `/context` output."""
         sample = ("## Context Usage\n\n### Memory Files\n\n| Type | Path | Tokens |\n|---|---|---|\n| User | x | 1 |\n\n"
                   "### Skills\n\n| Skill | Source | Tokens |\n|-------|--------|--------|\n"

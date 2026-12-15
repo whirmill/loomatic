@@ -1,5 +1,6 @@
-"""check_gate_python.py's reach: every test root (scripts/, the test kits, tests/repo and each workspace member's tests,
-tools/*/tests, whichever members exist) and the shared helper modules at their current paths."""
+"""check_gate_python.py's reach: every test root (the test kits, tests/repo, tests/dotfiles, installer/tests, each workspace
+member's tests, tools/*/tests, and each Pi package's Python-driven tests, whichever exist) and the shared helper modules
+at their current paths."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -25,6 +26,13 @@ def test_the_moved_configuration_tests_are_scanned() -> None:
     # The zsh, config precedence and Neovim suites left scripts/ for tests/dotfiles (#174): still scanned there.
     tests = set((ROOT / "tests/dotfiles").glob("test_*.py"))
     assert ROOT / "tests/dotfiles/test_zsh_agent_shell.py" in tests
+    assert tests <= set(check_gate_python.scanned()), sorted(path.name for path in tests)
+
+
+def test_the_pi_packages_python_tests_are_scanned() -> None:
+    # pi-gpu's job-shell and one-kit-home suites (pi-packages/pi-gpu/test, #174) start launchers and fakes too.
+    tests = set(ROOT.glob("pi-packages/*/test/test_*.py"))
+    assert ROOT / "pi-packages/pi-gpu/test/test_gpu_job_shell.py" in tests
     assert tests <= set(check_gate_python.scanned()), sorted(path.name for path in tests)
 
 

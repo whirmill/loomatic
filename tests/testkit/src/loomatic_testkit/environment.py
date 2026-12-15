@@ -1,4 +1,4 @@
-"""The environment of the source checks: what the pytest plugin gives every test and check_all.py gives the suite.
+"""The environment of the source checks: what the pytest plugin gives every test (and its processes).
 
 source_environment() sets what a source check needs (no bytecode, no global Git config, no Rex or Herdr agent setup,
 no terminal notice); hermetic_env() then drops what a caller would leak into it (lane markers, XDG base directories,

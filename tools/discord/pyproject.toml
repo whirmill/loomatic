@@ -25,3 +25,8 @@ testpaths = ["tests"]
 [tool.loomatic]
 # Runtime couplings to other Loomatic CLIs: none.
 uses = []
+# reads: the repository trees and files its suites still read in place outside the unit, declared temporary inputs of
+# its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths), each dropped by the stage-8 fixture
+# conversion that frees its last reader; with them the docs its suites compare (a test input: test_ci_paths.py finds
+# each), so a change to any other doc alone runs pr-gate only.
+reads = []

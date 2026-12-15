@@ -942,49 +942,50 @@ Validate on the machine where you make the change; this workstation gate is the
 reference before a merge:
 
 ```sh
-python3 scripts/check_all.py                 # the hermetic suite (pytest -n auto), with one retry of failures
-uv run pytest -n auto                        # the same suite, without the retry
+uv run pytest tools/forge -n auto            # one unit's tests, with its own configuration (tools/<unit>, installer,
+                                             # tests/dotfiles, pi-packages/pi-gpu/test; a mux shard: tools/mux/tests/lane)
 uv run pytest tools/forge/tests/test_forge_task.py     # the focused tests of an area (-k, ::Class::test as usual)
+uv run pytest tests/repo -n auto             # the repository-level tests (bare `uv run pytest`: tests/repo, tests/testkit)
+node --test pi-packages/pi-render/test/test_*.mjs      # a Pi package's hermetic Node tests (a clean environment)
 uv run ruff check                            # lint (pyproject.toml [tool.ruff])
-node installer/checks/check_pi_runtime.mjs            # when Pi is installed
-node installer/checks/check_pi_packages.mjs
-node installer/checks/check_pi_engram_extension.mjs
-python3 installer/checks/check_worktrunk_runtime.py   # after a Worktrunk bump or hook change
-python3 installer/checks/check_antigravity_runtime.py # when agy is installed (offline, read-only)
-python3 installer/checks/check_rex_runtime.py         # when Rex is installed (offline, never starts a server)
-python3 installer/checks/check_herdr_runtime.py       # when Herdr is installed
-python3 installer/checks/check_claude_runtime.py      # when Claude Code is installed
-node installer/checks/check_pi_render.mjs             # Pi's tool rows, when Pi is installed
-node installer/checks/check_pi_background.mjs         # Pi's background jobs, when Pi is installed
+python3 installer/sync.py verify             # every installed-runtime probe of installer/checks
+python3 installer/sync.py verify --changed   # only those the changes since origin/main call for
 ```
 
-The suite is pytest's, configured in the root `pyproject.toml` (the uv workspace
-root, not a package itself: its `dev` group pins pytest, pytest-xdist and ruff
-exactly and installs the test kit, `tests/testkit`, from the workspace, locked in
-`uv.lock`; `uv sync --locked` is enough) and the mux suites' `tools/mux/tests/conftest.py`. It collects
-every `test_*.py` of its `testpaths` (`scripts/` and, during the stage 7
-restructuring, each moved test location: `tests/testkit`, `tests/pi-testkit`, `tests/repo` and each member's `tools/<unit>/tests`):
-unittest `TestCase` classes and pytest functions alike. One shim,
-`scripts/test_script_checks.py`, runs as one subprocess test each what pytest
-does not collect itself (`scripts/script_checks.py` lists them): every
-`test_*.mjs` of `scripts/` and `tests/pi-testkit/` with the PATH Node, the source-only gate scripts
-(`check_*.py`, plain scripts by design) and the bootstrap dry run in a temporary
-home; it also fails on a test file pytest finds
-no test in and on tracked bytecode. The suite never installs dependencies, logs
-in, starts MCP servers or runs model inference. Run the focused tests of the area
-you changed; the runbooks list them.
+Each unit's tests run with the unit's own pytest configuration (its
+`pyproject.toml`'s `[tool.pytest.ini_options]`; `tests/dotfiles`, `tests/pi-testkit`
+and `pi-packages/pi-gpu/test` use the root one), on the workspace's environment:
+the root `pyproject.toml` is the uv workspace root (not a package itself: its
+`dev` group pins pytest, pytest-xdist and ruff exactly and installs the
+installer's engine and the test kit, `tests/testkit`, from the workspace, locked
+in `uv.lock`; `uv sync --locked` is enough). Every test file sits in its unit
+(`tools/<unit>/tests`, `installer/tests`, `pi-packages/<name>/test`) or under
+`tests/` (`tests/repo/test_test_files.py` checks it, and that pytest finds a test
+in each): unittest `TestCase` classes and pytest functions alike. The root
+`testpaths` are the repository-level suites, `tests/repo` and the test kit's own
+tests: the root contracts, skills, Codex and third-party checks, the source-only
+gate scripts (`tests/repo/check_*.py` and the test kit's `check_gate_python.py`,
+plain scripts by design, run as `tests/repo/test_gate_scripts.py` cases), the
+bootstrap dry run of the real manifest (`tests/repo/test_real_manifest.py`) and
+the CI path closures (`tests/repo/test_ci_paths.py`). The mux unit's own gate,
+`tools/mux/tests/check_lane_types.py`, runs in its workflow with basedpyright.
+The `test_*.mjs` (each Pi package's `test/`, `tests/pi-testkit`) run with
+`node --test`, in a clean environment (a multiplexer pane's variables leak into
+them). The suites never install dependencies, log in, start MCP servers or run
+model inference. Run the focused tests of the area you changed; the runbooks
+list them.
 
 The test kit (`loomatic-testkit`, `tests/testkit`) ships the pytest plugin,
 registered through its `pytest11` entry point so pytest loads it once in any run
 of the workspace's environment: it gives every test, and every process a test
-starts, the hermetic environment (`loomatic_testkit.environment.hermetic_env`,
-which `check_all.py` uses too) and a temporary `HOME`: no bytecode written, no
-global Git config, no Rex agent setup or terminal notice, no lane markers, no XDG
-base directories, `LANE_HEAVY_DIR_REQUIRED=1`; and it records the failed tests
-for the gate's retry. The kit also ships, as top-level modules, `gate_python`,
-`lane_markers` and `history_fixtures` (their users import them by name), and
-`loomatic_testkit/check_gate_python.py`. `tools/mux/tests/conftest.py` keeps what only
-the mux suites need: one `FAKE_REX_RUN` id per run and, when the session ends,
+starts, the hermetic environment (`loomatic_testkit.environment.hermetic_env`)
+and a temporary `HOME`: no bytecode written, no global Git config, no Rex agent
+setup or terminal notice, no lane markers, no XDG base directories,
+`LANE_HEAVY_DIR_REQUIRED=1`. The kit also ships, as top-level modules,
+`gate_python`, `lane_markers`, `history_fixtures` and `bytecode_snapshot` (their
+users import them by name), and `loomatic_testkit/check_gate_python.py`.
+`tools/mux/tests/conftest.py` keeps what only the mux suites need: one
+`FAKE_REX_RUN` id per run and, when the session ends,
 `fakes/check_fake_rex_orphans.py` failing the run if a fake-rex process of that id is
 left. The Node twin is `tests/pi-testkit` (an npm workspace of the root
 `package.json`, locked in `package-lock.json`): `pi_sdk.mjs`, which the Pi
@@ -996,82 +997,90 @@ A test that gives a process a PATH with the system directories builds it with
 `#!/usr/bin/env python3` fakes, launchers and hooks the test starts run on the
 gate's Python. On macOS `/usr/bin/python3` is the Command Line Tools' Python
 3.9, which can crash at start on a busy gate machine and show a "Python quit
-unexpectedly" dialog. `check_gate_python.py` (the test kit's, in the gate) fails on a
-test that spells `/usr/bin` itself; `# gate-python: <reason>` on the literal's
-line exempts a string that is never a PATH.
-
-`check_all.py` is a thin wrapper around that suite. It runs pytest from its own
-interpreter when that has pytest and pytest-xdist, else through `uv run
---locked` (the dev group). `--jobs N|auto` (default `auto`, one worker per CPU)
-is pytest-xdist's `-n`; `--jobs 1` runs without workers. Arguments after `--` go
-to pytest unchanged (`check_all.py -- tools/forge/tests/test_forge_task.py -k finish`). A
-failed run is retried once (`--no-retry`: never): only the failed tests, without
-workers, by the ids the test kit's plugin records (a unittest `subTest`'s failure
-included, which pytest's own `--last-failed` misses), each named on a `[check_all] RETRY <test>`
-line. Passing then, they are flaky: the gate passes and ends with one
-`[check_all] FLAKY <test>` line each; failing again, it ends with `[check_all]
-FAILED <tests>`.
+unexpectedly" dialog. `check_gate_python.py` (the test kit's, a `tests/repo`
+case) fails on a test that spells `/usr/bin` itself; `# gate-python: <reason>`
+on the literal's line exempts a string that is never a PATH.
 
 A restructuring pull request (stage 7: sources move, installed homes must not
-change) proves it with `python3 scripts/compare_staged_homes.py --base <base> [--head HEAD]`:
+change) proves it with `python3 tests/repo/compare_staged_homes.py --base <base> [--head HEAD]`:
 it exports each revision in turn with `git archive` and installs it from and
 into the same temporary paths (`install --yes --skip-dependency-install`, the
 test kit's hermetic environment), then compares the homes file by file (kind,
 executable bit, content, link target; the install record and backups left out). Exit 0 equal, 1 different (each path
 listed), 2 an install failed.
 
-CI (`.github/workflows/ci.yml`) runs `uv sync --locked`, `uv run --locked ruff
-check` and the gate in two tiers on GitHub-hosted runners:
+CI (`.github/workflows/`) runs on GitHub-hosted runners, on ready pull requests
+into `main` (drafts run nothing; the pull request's head commit is checked out,
+so the tree a job tested is the head SHA its run reports) and nightly:
 
-- `pr-gate` (`ubuntu-latest`, ready pull requests into `main`; drafts run no
-  CI; the check the main ruleset and `.agents/forge.toml` require): the full
-  suite, with the whole history (`fetch-depth: 0`) for the history-backed
-  retirement tests. Feature pull requests target `develop` and run no CI;
-  each plan stage reaches `main` with one `develop -> main` promotion pull
-  request, the one `pr-gate` checks
+- `pr-gate.yml` (`ubuntu-latest`, always; the check the main ruleset and
+  `.agents/forge.toml`'s `required_checks` require): ruff, `uv lock --check`,
+  `npm ci --dry-run`, `pytest tests/repo tests/testkit tests/pi-testkit` and
+  `node --test` on `tests/pi-testkit`, with the whole history (`fetch-depth: 0`)
+  for the history-backed cases.
+- `unit-<name>.yml` (`ubuntu-latest`), one per unit: the mux shards
+  (`tools/mux/tests/lane`, `tools/mux/tests/tools`), engram, forge, gpu, discord,
+  helpers, installer, dotfiles (`tests/dotfiles`) through `_python-unit.yml`,
+  and the Pi packages pi-loomatic-core, pi-engram-memory, pi-render and pi-gpu
+  through `_node-unit.yml` (`npm ci`, the package's manifest, `node --test` on its
+  hermetic tests, pi-gpu's Python-driven tests). Each runs when a change reaches
+  the unit's closure: its `on.pull_request.paths`, which
+  `tests/repo/test_ci_paths.py` keeps equal to the closure the manifests declare
+  (the unit's directory, the `reads` of its `[tool.loomatic]` table or package
+  `"loomatic"` field, the members it depends on through its dev group and
+  `uses`, the files its workflow installs from) and to its
+  `[[expected_jobs]]` entry of `.agents/forge.toml`, which `forge-task finish`
+  requires. The `reads` include the docs a unit's suites compare (mux's
+  `docs/mux.md`, `docs/orchestration.md`, `docs/orchestration-coordination.md`),
+  which `test_ci_paths.py` finds; a change to any other doc runs only
+  `pr-gate`; a promotion pull request, which changes every unit, runs them all.
+  Feature pull requests target
+  `develop` and run no CI; each plan stage reaches `main` with one
+  `develop -> main` promotion pull request
   ([the develop flow](orchestration.md#gating-pull-requests-the-develop-flow)).
-- `full-gate` (`macos-latest` and `ubuntu-latest`, nightly and on
-  `workflow_dispatch`): the full suite on both platforms.
+  Units with history-backed cases (mux, installer) check out the whole history
+  until stage 8c; elsewhere they skip, and `-ra` lists each skip.
+- `nightly.yml` (`macos-latest` and `ubuntu-latest`, nightly and on
+  `workflow_dispatch`): every unit and the repository suites through the same
+  reusable workflows, ruff, and `installer/sync.py verify` on a fixture home.
 
-With workers, pytest-xdist distributes with `--dist=worksteal`. The workflow
-has read-only repository permissions, runs no secrets and no
-`pull_request_target`, and pins every action by commit SHA. It installs only
-what the suite needs:
+With workers, pytest-xdist distributes with `--dist=worksteal`. The workflows
+have read-only repository permissions, run no secrets and no
+`pull_request_target`, and pin every action by commit SHA. They install only
+what the suites need:
 
 | Dependency | Why | How |
 |---|---|---|
-| CPython 3.14 (uv-managed, SQLite 3.5x) | the gate and the tests; Ubuntu's Python 3.12 and SQLite 3.45 behave differently where tests pin behaviour (argparse, mimetypes, pathlib, WAL checkpoints) | `astral-sh/setup-uv` (uv 0.13.9, the bootstrap pin), `uv python install 3.14 --default` |
-| pytest, pytest-xdist, ruff | the runner and the lint | `uv sync --locked` (the `dev` group of `pyproject.toml`, `uv.lock`) |
-| Node 24.24.0 | the `.mjs` tests (TypeScript type stripping) | `actions/setup-node`, the version Pi is pinned to |
-| basedpyright 1.39.9 | `check_lane_types.py`, which fails in CI without it (a workstation without it skips) | npm, the `lsp-python` pin and `--before` cutoff |
+| CPython 3.14 (uv-managed, SQLite 3.5x) | the tests; Ubuntu's Python 3.12 and SQLite 3.45 behave differently where tests pin behaviour (argparse, mimetypes, pathlib, WAL checkpoints) | `astral-sh/setup-uv` (uv 0.13.9, the bootstrap pin), `uv python install --default` (`.python-version`) |
+| pytest, pytest-xdist, ruff, the test kit | the runner and the lint | `uv sync --locked` (the `dev` group of `pyproject.toml`, `uv.lock`) |
+| Node 24.24.0 | the `.mjs` tests and the Pi extensions the suites load (TypeScript type stripping) | `actions/setup-node`, the version Pi is pinned to; `npm ci` for the Pi packages |
+| basedpyright 1.39.9 | `check_lane_types.py` and the mux conformance tests, which fail in CI without it (a workstation without it skips) | npm, the `lsp-python` pin and `--before` cutoff (unit-mux's tools shard) |
 | Git 2.43+ | Worktrunk and the git fixtures | Ubuntu 24.04's; macOS: Homebrew |
-| zsh | the shell startup tests | apt; macOS: system zsh |
+| zsh | the shell startup tests and the zsh-driven fakes (dotfiles, mux, installer, forge, gpu) | apt, with the `compaudit` permission fix; macOS: system zsh |
+| bash 4+, coreutils `timeout` | the kits' flows on macOS (nightly) | Homebrew |
 | gh | the tool-versions step reports it; the tests use fakes | preinstalled on both runner images |
 
-`--changed [REF]` (default origin/main) adds, after the suite, the
-installed-runtime checks the paths changed since REF call for (Pi, Claude Code,
-Worktrunk, Antigravity, Herdr, Rex; `RUNTIME` in `scripts/check_all.py` maps
-each to its paths, and a change to the mux launchers, modules or orchestration skill
-(`tools/mux/bin/`, `tools/mux/lib/`, `skills/orchestration/`) calls for both the Herdr
-and the Rex check; `installer/lib/loomatic_installer/harness_config.py` calls for every harness's; a
-`installer/manifest.toml` change counts when its diff names the tool as a whole
-word; a missing runtime is reported as skipped, never as passing). On the
-default branch right after a merge or a pull (HEAD at REF) the changes are
-those of HEAD's last commit, a merge's whole branch, not none. They need an installed workstation and do not run in CI; a
-failed one is retried once too. Retirement tests that rebuild formerly installed
-files from pre-snapshot Git history skip in a clone without it, saying so.
-
-`--changed [REF] --runtime-only` is a promotion pull request's local gate: it
-runs only what CI cannot, the runtime checks the changes need; CI's `pr-gate`
-runs the full suite and is its gate on the head commit. A feature pull request
-into `develop`, which runs no CI, takes the full `--changed` instead. The last line is
-`[check_all] RUNTIME-ONLY passed (...)`, naming the runtime checks that passed
-and those skipped (never passing), or `[check_all] RUNTIME-ONLY FAILED at
-<check>`. It is refused without `--changed` and with `--jobs` or pytest
-arguments. The
-[develop flow](orchestration.md#gating-pull-requests-the-develop-flow) gates
-promotion pull requests this way, with CI green on the head commit, and runs
-the full gate on the default branch after each promotion.
+`installer/sync.py verify` runs the installed-runtime probes of
+`installer/checks` (Pi, Claude Code, Worktrunk, Antigravity, Herdr, Rex;
+`installer/lib/loomatic_installer/verify.py`); a missing runtime is reported as
+skipped, never as passing, and a failed probe is retried once. With
+`--changed [REF]` (default origin/main) only the probes the paths changed since
+REF call for run (`RUNTIME` in `verify.py` maps each to its paths, and a change to
+the mux launchers, modules or orchestration skill (`tools/mux/bin/`,
+`tools/mux/lib/`, `skills/orchestration/`) calls for both the Herdr and the Rex
+probe; `installer/lib/loomatic_installer/harness_config.py` calls for every
+harness's; an `installer/manifest.toml` change counts when its diff names the
+tool as a whole word). On the default branch right after a merge or a pull
+(HEAD at REF) the changes are those of HEAD's last commit, a merge's whole
+branch, not none. The last line is `[verify] passed (...)`, naming the probes
+that passed and those skipped (never passing), or `[verify] FAILED at <probe>`.
+The probes need an installed workstation; CI runs the command only on a fixture
+home without harnesses. The
+[develop flow](orchestration.md#gating-pull-requests-the-develop-flow) gates a
+promotion pull request with `verify --changed` on the workstation and CI green on
+its head commit, and runs it again on the default branch after each promotion.
+Retirement tests that rebuild formerly installed files from pre-snapshot Git
+history skip in a clone without it, saying so.
 
 ## Shell, editor and terminal notes
 

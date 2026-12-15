@@ -2,8 +2,8 @@
 
 [`installer/sync.py`](../installer/sync.py) is the reproducible path for a
 fresh Linux machine. Linux is the secondary tier: Linux-only issues are fixed when
-they are observed. CI's pull request gate runs on Linux (`pr-gate`), and the
-nightly `full-gate` on macOS and Linux. Run the workstation gate on the Linux machine itself after a
+they are observed. CI's pull request workflows run on Linux (`pr-gate` and the
+unit workflows), and the `nightly` one on macOS and Linux. Run the workstation gate on the Linux machine itself after a
 change made there.
 
 ## What the script does
@@ -210,14 +210,14 @@ see [Linux: sign in for headless use](antigravity.md#linux-sign-in-for-headless-
 ## Validation
 
 ```sh
-python3 scripts/check_all.py
+uv run pytest tests/repo -n auto                                  # the source checks and the bootstrap dry run
 uv run pytest installer/tests/test_bootstrap_symlink_safety.py   # a focused area
-python3 scripts/check_all.py --changed --runtime-only    # the installed-runtime checks a change calls for
+python3 installer/sync.py verify --changed                        # the installed-runtime probes a change calls for
 ```
 
-`check_all.py` validates sources and dry-runs bootstrap with a temporary home; it
+`tests/repo` validates sources and dry-runs bootstrap with a temporary home; it
 installs nothing and uses no logins, MCP servers or inference. The runtime
-checks run offline against what this machine has installed
+probes run offline against what this machine has installed
 ([validation](bootstrap.md#validation)).
 
 ## Backups

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SKILL = Path(__file__).resolve().parents[1] / "skills/browser-debug"
+SKILL = Path(__file__).resolve().parents[2] / "skills/browser-debug"
 
 
 def load_helper():

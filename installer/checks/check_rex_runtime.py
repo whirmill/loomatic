@@ -16,7 +16,7 @@ It checks, in this home ($HOME):
 
 Every rex call passes --autostart=false and a timeout, and none changes anything. A drifted shim or
 init.lua (installed copy differs from the repository) is a warning: `bootstrap.py install` syncs them.
-`check_all.py --changed` runs it for changes under rex/, tools/mux/ and installer/lib/loomatic_installer/rex_*, and reports it as
+`installer/sync.py verify --changed` runs it for changes under dotfiles/rex/, tools/mux/ and installer/lib/loomatic_installer/rex_*, and reports it as
 skipped when rex is not on PATH, or when it is only the managed shim finding no Rex CLI (a Mac without Rex.app:
 missing_rex_cli). Run by hand there, it still fails with that remedy.
 """

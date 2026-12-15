@@ -94,13 +94,13 @@ CI runs the hermetic gate on GitHub-hosted runners; run the workstation gate, wi
 installed-runtime checks, on the machine you bootstrapped:
 
 ```sh
-python3 scripts/check_all.py
-python3 scripts/check_all.py --changed --runtime-only   # the installed-runtime checks a change calls for
+uv run pytest tests/repo -n auto            # the source checks and the bootstrap dry run
+python3 installer/sync.py verify --changed   # the installed-runtime probes a change calls for
 ```
 
-`check_all.py` runs source validators, hermetic tests and a bootstrap dry-run in a
-temporary home. `--changed` adds the installed-runtime checks (Pi, Claude Code,
-Worktrunk, Antigravity, Herdr, Rex), which run offline against what this machine
+`tests/repo` runs the source validators, hermetic tests and a bootstrap dry-run in a
+temporary home. `installer/sync.py verify` runs the installed-runtime probes (Pi, Claude Code,
+Worktrunk, Antigravity, Herdr, Rex; `--changed`: those the change calls for), which run offline against what this machine
 has installed; the full list, to run one by hand, is in
 [validation](bootstrap.md#validation).
 Focused checks per area are listed in the harness runbooks.

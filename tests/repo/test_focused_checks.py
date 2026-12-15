@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "skills/implementation/scripts/focused_checks.py"
 FAKE = """#!/bin/sh
 [ "$1" = --version ] && echo "yq (https://github.com/mikefarah/yq/) version v4" && exit 0

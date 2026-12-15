@@ -15,7 +15,7 @@ FORBIDDEN = re.compile(r"claude|anthropic|gemini|antigravity", re.IGNORECASE)
 
 
 def root() -> Path:
-    return Path(__file__).resolve().parents[1]
+    return Path(__file__).resolve().parents[2]
 
 
 def fail(message: str) -> None:

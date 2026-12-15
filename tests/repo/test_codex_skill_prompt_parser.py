@@ -68,7 +68,7 @@ class CodexSkillPromptParserTests(unittest.TestCase):
             metadata.write_text('interface:\n  allow_implicit_invocation: false\npolicy:\n  allow_implicit_invocation: true\n')
             if not implicit_invocation_allowed(skill):
                 raise AssertionError("only the policy block decides implicit invocation")
-        repo = Path(__file__).resolve().parents[1]
+        repo = Path(__file__).resolve().parents[2]
         if implicit_invocation_allowed(repo / "skills/finish-pr"):
             raise AssertionError("finish-pr must stay explicit-only in Codex")
 

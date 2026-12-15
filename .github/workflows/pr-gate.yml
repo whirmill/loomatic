@@ -1,0 +1,78 @@
+# pr-gate: the repository-level gate of every ready pull request into main (stage 7f, #174), with no path filter: it
+# always runs. Ruff, the lock checks (uv.lock and package-lock.json), the repository tests and the test kits' own
+# (tests/repo: the root contracts, skills, Codex and third-party gates, the real manifest's dry run, the CI path closures
+# of tests/repo/test_ci_paths.py; tests/testkit; tests/pi-testkit's Python and Node tests). Each unit's suites run in
+# its unit-<name>.yml workflow when a change reaches the unit (all of them on a promotion pull request, which changes
+# everything); forge-task finish requires those through .agents/forge.toml's [[expected_jobs]]. The job name `pr-gate`
+# is the check the main ruleset and .agents/forge.toml's required_checks require: keep it. Feature pull requests target
+# `develop` and run no CI (docs/orchestration.md, the develop flow); each plan stage reaches main with one
+# `develop -> main` promotion pull request. Drafts run nothing (marking one ready starts it); the pull request's head
+# commit is checked out, so the tree it tested is the head SHA its run reports. No secret, login or model call.
+name: pr-gate
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr-gate:
+    name: pr-gate
+    if: ${{ github.event.pull_request.draft == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The whole history: check_gate_python.py's history-backed case needs it until stage 8c.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      # uv's managed CPython at the repository's one pin, .python-version, as on the workstations.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9" # installer/manifest.toml [dependencies.uv]
+          enable-cache: false
+      - name: Install the pinned Python (.python-version) as python3
+        run: |
+          uv python install --default
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Node runs the Node test kit's tests (TypeScript type stripping needs Node >= 23.6); the version Pi is pinned to.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
+
+      - name: Tool versions
+        run: |
+          python3 --version
+          python3 -c 'import sqlite3; print("sqlite", sqlite3.sqlite_version)'
+          node --version
+          npm --version
+          git --version
+
+      # pytest, pytest-xdist, ruff and the test kit, exactly as uv.lock pins them, into .venv on the Python above.
+      - name: Install the dev group
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run --locked ruff check --output-format github
+
+      - name: Lock files
+        run: |
+          uv lock --check
+          npm ci --dry-run --no-audit --no-fund
+
+      - name: Repository tests and test kits
+        run: uv run --locked pytest tests/repo tests/testkit tests/pi-testkit -n auto --dist=worksteal -ra
+
+      - name: Node test kit
+        run: node --test tests/pi-testkit/test_*.mjs

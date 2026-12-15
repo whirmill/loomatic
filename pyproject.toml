@@ -38,26 +38,27 @@ loomatic-installer = { workspace = true }
 
 [tool.pytest.ini_options]
 minversion = "9.0"
-# scripts/ and, until 7f retires these additions (stage 7 rules), each moved test location.
-testpaths = ["scripts", "tests/testkit", "tests/pi-testkit", "tools/discord/tests", "tools/gpu/tests",
-             "tools/helpers/tests", "tools/forge/tests", "tools/engram/tests", "tools/mux/tests", "tests/repo",
-             "tests/dotfiles", "pi-packages/pi-gpu/test", "installer/tests"]
-# Each moved member's module directories (its own pytest `pythonpath`), until 7f retires these additions. The installer's
-# engine comes before scripts/, whose one-release forwarding stubs (bootstrap.py, render_contracts.py) must never
-# shadow the engine's modules of those names; installer/checks: the runtime probes the suites import; scripts/ for
-# the gate's helpers still there (check_all, bytecode_snapshot, codex_source_inventory).
-# tools/mux/tests and its shards: the mux suites import check_lane_types, the fakes and each other's helpers.
-pythonpath = ["installer/lib/loomatic_installer", "installer/checks",
-              "scripts", "tools/discord/lib", "tools/gpu/providers/colab/lib", "tools/gpu/providers/vast/lib",
-              "tools/gpu/providers/azure/lib", "tools/gpu/install", "tools/gpu/eval", "tools/helpers/lib",
-              "tools/forge/lib", "tools/engram/lib", "tools/engram/bench", "tools/mux/lib", "tools/mux/tests",
-              "tools/mux/tests/fakes", "tools/mux/tests/lane", "tools/mux/tests/tools"]
-# The unittest suites, the pytest-style tests and the subprocess shim (scripts/test_script_checks.py) that runs
-# the Node tests and the gate scripts; check_*.py gates stay plain scripts. The hermetic environment comes from the
-# test kit's plugin (tests/testkit, loaded by its pytest11 entry point).
+# The root suites (pr-gate): the repository-level tests and the test kit's own. Each unit runs its own tests with its
+# own configuration (`uv run pytest tools/<unit>`, `installer`; the unit-*.yml workflows); the paths without one use
+# this one (`uv run pytest tests/dotfiles`, `tests/pi-testkit`, `pi-packages/pi-gpu/test`). No pythonpath: the engine's
+# modules and the test kit's come from the workspace's editable installs (the dev group), a test's own directory from
+# pytest's prepend import mode.
+testpaths = ["tests/repo", "tests/testkit"]
+# The unittest suites and the pytest-style tests; the check_*.py gates stay plain scripts (tests/repo/test_gate_scripts.py
+# runs them). The hermetic environment comes from the test kit's plugin (tests/testkit, loaded by its pytest11 entry
+# point).
 python_files = ["test_*.py"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "-p", "no:legacypath"]
 xfail_strict = true
+
+[tool.loomatic.dotfiles]
+# The dotfiles unit (unit-dotfiles.yml): the configuration behavior tests of tests/dotfiles, on this configuration and the
+# dev group (the installer's engine and the test kit). Its declarations, as each workspace member's [tool.loomatic]
+# (tests/repo/test_ci_paths.py): uses, the Loomatic CLIs its configuration runs (the zsh startup runs mux's
+# git-ff-default); reads, what its suites read in place (the configuration trees under dotfiles/).
+tests = "tests/dotfiles"
+uses = ["mux"]
+reads = ["dotfiles"]
 
 [tool.ruff]
 # `uv run ruff check` (the dev group pins the bootstrap's ruff, installer/manifest.toml [dependencies.ruff]). Lint only:

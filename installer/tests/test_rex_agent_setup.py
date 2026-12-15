@@ -112,7 +112,7 @@ class RexAgentSetupTests(unittest.TestCase):
                                               "CODEX_HOME": str(root / "elsewhere"), "LOOMATIC_PROBE_TIMEOUT": "20"})
         environment.start()
         self.addCleanup(environment.stop)
-        # check_all.py switches the step off for every source check; these tests run it against the fake.
+        # the test kit's plugin switches the step off for every source check; these tests run it against the fake.
         for name in ("FAKE_REX_EXIT", "FAKE_REX_GARBAGE", "FAKE_REX_SLEEP", "REX_APP", rex_agents.SWITCH):
             os.environ.pop(name, None)
 

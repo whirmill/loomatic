@@ -117,34 +117,37 @@ origin/develop`). Each plan stage reaches `main` with one `develop -> main` prom
 gate runs once, where it can:
 
 - A lane runs the focused tests of the area it changed (the brief names them;
-  `uv run pytest scripts/test_<area>.py`, under `lane-heavy`).
-- A feature pull request into `develop` runs no CI (`.github/workflows/ci.yml`
-  starts only on pull requests into `main`; no push starts it). Before its
-  merge: the focused tests, the local gate on its branch, `python3
-  scripts/check_all.py --changed` under `lane-heavy` (the full suite and the
-  runtime checks its diff needs), and the review. `forge-task finish` merges it
+  `uv run pytest tools/<unit>/tests/test_<area>.py` or `installer/tests/...`,
+  under `lane-heavy`).
+- A feature pull request into `develop` runs no CI (the workflows start only on
+  pull requests into `main`; no push starts them). Before its merge: the focused
+  tests, on its branch under `lane-heavy` the tests of every unit the change
+  reaches (`uv run pytest tools/<unit> -n auto`, `installer`, `tests/dotfiles`;
+  a unit's `unit-<name>.yml` paths say which) and the repository tests (`uv run
+  pytest tests/repo -n auto`), and the review. `forge-task finish` merges it
   into `develop` with the head pinned: no check is required but a pending,
   failed or canceled one stops it, no issue closes and no machine syncs.
-- The promotion pull request runs CI's one required check, `pr-gate` (Ubuntu:
-  ruff and the full suite on its head commit; the main ruleset also requires
-  an up-to-date branch). The coordinator runs the local part on `develop`:
-  `python3 scripts/check_all.py --changed --runtime-only` (under `lane-heavy`;
-  from Rex the Herdr check uses the running Herdr server, or the CLI help only
-  when none runs, and says which), the runtime checks the diff since
-  origin/main needs and no pytest suite; it ends with `[check_all]
-  RUNTIME-ONLY passed (...)` or `[check_all] RUNTIME-ONLY FAILED at <check>`,
-  after any `[check_all] FLAKY` line, and refuses `--jobs` and pytest
-  arguments. Its `forge-task finish` closes the stage's issues and runs the
-  `[post_merge]` sync on the saved machines.
-- `full-gate` runs the full suite on macOS and Ubuntu nightly and on demand
+- The promotion pull request runs CI on its head commit: `pr-gate`, the main
+  ruleset's one required check (Ubuntu: ruff, the lock checks, the repository
+  tests and the test kits; the ruleset also requires an up-to-date branch),
+  and every unit workflow the change reaches (Ubuntu), which `forge-task
+  finish` requires through `.agents/forge.toml`'s `[[expected_jobs]]`. The
+  coordinator runs the local part on `develop`: `python3 installer/sync.py
+  verify --changed` (under `lane-heavy`; from Rex the Herdr probe uses the
+  running Herdr server, or the CLI help only when none runs, and says which),
+  the installed-runtime probes the diff since origin/main needs; it ends with
+  `[verify] passed (...)` or `[verify] FAILED at <probe>`, after any
+  `[verify] FLAKY` line. Its `forge-task finish` closes the stage's issues and
+  runs the `[post_merge]` sync on the saved machines.
+- `nightly` runs every unit on macOS and Ubuntu nightly and on demand
   (`workflow_dispatch`).
-- After each promotion merges, the full gate runs on `main`: `python3
-  scripts/check_all.py --changed`. A failure there stops the next promotion
+- After each promotion merges, the runtime probes run on `main`: `python3
+  installer/sync.py verify --changed`. A failure there stops the next promotion
   until it is fixed.
 
-CI (generic GitHub-hosted runners, no saved machines) runs the whole suite,
-`uv run --locked python3 scripts/check_all.py` (pytest-xdist, one worker per
-CPU).
+CI (generic GitHub-hosted runners, no saved machines) runs each unit's suite
+with pytest-xdist, one worker per CPU (`.github/workflows/`,
+[validation](bootstrap.md#validation)).
 
 ## Tests and review
 
