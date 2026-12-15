@@ -1,8 +1,8 @@
 """Pin freshness: each pinned_version in the manifest against the latest upstream release.
 
 A maintenance report, never part of the gate: it reads the manifest, makes at most one
-unauthenticated request per upstream source (GitHub releases, the npm registry, PyPI, the
-Go module proxy, Rex's release index), and changes nothing. Moving a pin stays a repository change,
+unauthenticated request per upstream source (GitHub releases, the npm registry, PyPI,
+Rex's release index), and changes nothing. Moving a pin stays a repository change,
 together with its URLs, digests and resolution cutoff (uv --exclude-newer, npm --before),
 which the report shows as they are.
 """
@@ -23,7 +23,6 @@ GITHUB_RELEASE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/releases/downlo
 # Pins whose upstream the default installer does not name (vendor download hosts).
 UPSTREAM_OVERRIDES: dict[str, tuple[str, str]] = {
     "claude-code": ("npm", "@anthropic-ai/claude-code"),
-    "lsp-terraform": ("github", "hashicorp/terraform-ls"),  # releases.hashicorp.com; GitHub tags the same versions
     "antigravity-cli": ("none", "no public release index for its storage.googleapis.com archives"),
     "rex": ("superlogical", "rex/stable"),  # its artifacts are addressed by commit; the index names the version
 }

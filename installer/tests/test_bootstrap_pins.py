@@ -107,6 +107,9 @@ class BootstrapPinsTests(unittest.TestCase):
             ensure((source.url is None) == (kind == "none"), f"{name}: url {source.url}")
             if source.url:
                 ensure(source.url.startswith("https://"), f"{name}: {source.url}")
+        # An override names a pin the manifest still has (a removed one leaves with its pin).
+        stale = set(bootstrap_pins.UPSTREAM_OVERRIDES) - set(pinned)
+        ensure(not stale, f"UPSTREAM_OVERRIDES names no pinned dependency: {sorted(stale)}")
         npm = upstream_source("claude-code", manifest["dependencies"]["claude-code"]).url
         ensure(npm == "https://registry.npmjs.org/-/package/@anthropic-ai%2Fclaude-code/dist-tags", f"npm url {npm}")
 
