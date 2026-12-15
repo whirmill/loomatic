@@ -482,7 +482,7 @@ below the root) and never broadens authority
 - **Close.** `lane close <sub>` is refused while the sub still owns lanes, unless
   `--cascade` (closes them first, a nested sub's lanes before that sub; one that
   does not close, a working one for example, leaves the sub open) or you close
-  them yourself.
+  them yourself. `--cascade --force` closes working or `unknown` lanes too.
   `send`/`wait --close-on-done` on a sub that still owns lanes leaves it open
   the same way and names them; close it with `lane close <sub> --cascade`.
 - **Out of quota or crash.** A root drives a sub or a sub's lane directly
@@ -539,7 +539,7 @@ Procedure (user-invoked):
    coordinator. The briefs still name the old coordinator pane, and the lane
    guard (laneguard on Herdr) addresses its coordinator notices to it, so the
    new root relies on its own waits.
-6. **Accept and close.** As usual, with `lane close <name>`. A lane that should go on with
+6. **Accept and close.** As usual, with `lane close <name>` (`--force` for one still working or `unknown`). A lane that should go on with
    coordinator work finishes its own assignment and is closed; that work
    starts again in a root, from a task-owned file.
 

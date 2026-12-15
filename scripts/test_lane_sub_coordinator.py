@@ -233,6 +233,26 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
         closes = self.calls_of("pane close")
         self.assertLess(closes.index(f"herdr pane close {child_rec['pane_id']}"),
                         closes.index(f"herdr pane close {sub_rec['pane_id']}"), closes)
+        # #159: --force with --cascade applies to the lanes it closes first: a working one closes too.
+        forced_rec, forced_env = self.start_sub("sub-f")
+        working_rec, _ = self.start_child(forced_env, "child-f")
+        self.set_status("child-f", "working")
+        refused = self.run_tool("close", "sub-f", "--cascade")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+        self.assertIn("child-f: still working", refused.stdout)
+        self.assertIn("--force", refused.stdout)
+        self.assertTrue((self.lanes / "sub-f.lane").exists())
+        self.calls.unlink(missing_ok=True)
+        forced = self.run_tool("close", "sub-f", "--cascade", "--force")
+        self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+        self.assertIn("child-f: pane", forced.stdout)
+        self.assertFalse((self.lanes / "child-f.lane").exists())
+        self.assertFalse((self.lanes / "sub-f.lane").exists())
+        closes = self.calls_of("pane close")
+        self.assertLess(closes.index(f"herdr pane close {working_rec['pane_id']}"),
+                        closes.index(f"herdr pane close {forced_rec['pane_id']}"), closes)
+        forced_child = [json.loads(line) for line in (self.lanes / "child-f.events").read_text().splitlines()][-1]
+        self.assertEqual((forced_child["ev"], forced_child.get("forced")), ("close", True))
 
     def test_a_lanes_question_wakes_its_coordinator_lane_at_each_level(self) -> None:
         _, sub_env = self.start_sub("sub-a")

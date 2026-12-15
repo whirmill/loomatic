@@ -985,6 +985,29 @@ class MachineLaneTests(unittest.TestCase):
         closed = self.run_tool("close", "fix-x")
         self.assertIn("fix-x: pane w1:p2 on box2 closed and released", closed.stdout)
 
+    def test_close_force_closes_a_working_lane_there_and_an_unknown_one_needs_it(self) -> None:
+        # #159 through the peer's close-mirror: `force` in its payload, honored only by a peer that says close_force.
+        self.start()
+        unknown = self.run_tool("close", "fix-x", FAKE_STATE="unknown")
+        self.assertEqual(unknown.returncode, 1, unknown.stdout + unknown.stderr)
+        self.assertIn("its state is unknown", unknown.stdout)
+        self.assertIn("--force", unknown.stdout)
+        self.assertNotIn("box2: herdr pane close w1:p2", self.lines())
+        mirrors = sum("remote close-mirror" in line for line in self.lines())
+        old = self.run_tool("close", "fix-x", "--force", FAKE_STATE="working", FAKE_RELEASE="nojobs")
+        self.assertEqual(old.returncode, 1, old.stdout + old.stderr)
+        self.assertIn("fix-x: its lane engine on box2 predates close --force (sync the mux component there); left open",
+                      old.stdout)
+        self.assertEqual(sum("remote close-mirror" in line for line in self.lines()), mirrors)  # nothing sent there
+        self.assertTrue((self.state / "lane/fix-x.lane").exists())
+        forced = self.run_tool("close", "fix-x", "--force", FAKE_STATE="working")
+        self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+        self.assertIn("fix-x: pane w1:p2 on box2 closed and released (--force)", forced.stdout)
+        close = [line for line in self.lines() if "remote close-mirror" in line][-1]
+        self.assertIn("force", close)
+        last = json.loads((self.state / "lane/fix-x.events").read_text().splitlines()[-1])
+        self.assertEqual((last["ev"], last["machine"], last.get("forced")), ("close", "box2", True))
+
     def test_close_logs_its_event_here_even_when_the_release_there_fails(self) -> None:
         self.start()
         events = self.state / "lane/fix-x.events"

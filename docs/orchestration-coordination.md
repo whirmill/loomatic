@@ -51,7 +51,12 @@ below and prints the model line from its screen. Every root inside Herdr also na
   ([routing](orchestration-routing.md)), and no trust automation beyond the rule below.
 
 `lane close` closes only panes `start` recorded (`<lane>.lane`), never the tab; it refuses a working lane (`--wait`
-waits up to 10 min for it to stop) and a lane that still owns a running `mux-job` (`--stop-jobs`); it deletes the lane's done jobs and files its failed, stopped
+waits up to 10 min for it to stop), one whose state is `unknown` (no report and nothing read off its screen: it may still
+work; `--wait` waits for idle, done or blocked) and a lane that still owns a running `mux-job` (`--stop-jobs`).
+`--force` closes a working or `unknown` lane too: closing its pane stops its harness, the release is a normal close's,
+its history event says `forced`; with `--cascade` it applies to the lanes closed first, and with `--wait` it closes
+once the wait times out; a remote lane's peer must advertise `close_force` (sync it), else `--force` is refused before
+anything is touched. A close deletes the lane's done jobs and files its failed, stopped
 and gone ones in `<lane>/jobs/<name>/` (0700) before the release, on the lane's machine ([mux-job](mux.md#mux-job)).
 Close local lanes from their original Herdr session.
 
@@ -196,7 +201,9 @@ that line, at `blocked` or at the timeout, never at idle or done.
   waits on the lane's recorded result file and says so, so a relayed answer never falls back to the plain settled wait.
 - A lane writes its `RESULT:` line before its turn ends, so once the line is there the wait gives the lane up to 5 min
   to reach idle, done or blocked and reports that state (still working after that: stop it or `close --wait`).
-  `--close-on-done` closes a recorded lane whose line is `RESULT: done` and whose state is idle or done, never after BLOCKED.
+  `--close-on-done` closes a recorded lane whose line is `RESULT: done` and whose state is idle or done, never after BLOCKED
+  and never on an `unknown` state: it waits up to 5 min more for idle, done or blocked, else leaves the lane open and
+  says so (inspect it, then `lane close --wait` or `--force`).
 - Screen tails may be incomplete: read the complete result file (`lane result <lane>`: the file from the lane's machine
   with a complete / stale / in progress / missing header, bounded to 200 lines) rather than clipped output.
 - Delegated roots return BLOCKED with evidence and choices. The coordinator reads the actual question and answers

@@ -84,6 +84,7 @@ yourself. Details: `docs/orchestration.md`, "Tests and review".
   accepted, right away (`lane close <name> --wait` for one still working; `--close-on-done` on a send or wait with a result
   file). Keep one open only if you assign it, that turn, a follow-up that needs its context; tell the user which
   stay open and why. Deferred work goes in a task-owned file a new lane can start from.
+- `close` and `--close-on-done` refuse an `unknown` lane (it may work): inspect it, then `--wait`, or `--force`.
 - Confirm owned CLIs and background writers stopped before replacing a lane or removing its worktree. `lane close` closes
   only lanes `start` created; never close a user pane, a tab, a shared workspace, the session or a multiplexer server.
   Report anything left running and every owned root's open decisions before finishing.

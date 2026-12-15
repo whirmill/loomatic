@@ -43,6 +43,9 @@ SETTLE_MS = 300_000
 CLOSE_WAIT_MIN = 10
 # Anything but working: a Codex lane read from its screen may stay `unknown`.
 SETTLED_UNTIL = ("idle", "done", "blocked", "unknown")
+# What a close takes as settled without --force: `unknown` (no report, nothing read off its screen) may still
+# work, so close and --close-on-done wait for one of these instead (#159).
+KNOWN_SETTLED = ("idle", "done", "blocked")
 SETTLED = tuple(arg for state in SETTLED_UNTIL for arg in ("--until", state))  # as herdr agent wait flags
 SUBMIT_MS = 60_000
 START_READY_S = 15

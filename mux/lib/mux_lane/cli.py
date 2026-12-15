@@ -103,7 +103,12 @@ def build_parser() -> argparse.ArgumentParser:
                             "writer per worktree), else refused; without it a shared cwd only warns")
     end = commands.add_parser("close", help="close accepted lanes")
     end.add_argument("names", nargs="+")
-    end.add_argument("--wait", action="store_true", help="wait for a working lane to stop, then close it")
+    end.add_argument("--wait", action="store_true",
+                     help="wait for a working lane to stop (an unknown one to reach idle, done or blocked), "
+                          "then close it")
+    end.add_argument("--force", action="store_true",
+                     help="close a working or unknown lane too, stopping its harness (with --cascade, its "
+                          "lanes too; with --wait, once the wait times out); history records it as forced")
     end.add_argument("--timeout-min", type=float, default=CLOSE_WAIT_MIN,
                      help=f"bound for --wait (default {CLOSE_WAIT_MIN})")
     end.add_argument("--stop-jobs", action="store_true",

@@ -182,9 +182,11 @@ def version_fields() -> dict:
     rex_mirror: this copy keeps Rex mirrors (their block on this machine's Rex server) and closes them there.
     lane_jobs: its close-mirror handles the lane's mux-jobs here (`jobs` in its payload), and its
     status-batch rows and poll rows carry them.
-    hook_session: its `session` op answers a Codex or agy mirror's session from its lane session hook here."""
+    hook_session: its `session` op answers a Codex or agy mirror's session from its lane session hook here.
+    close_force: its close-mirror closes a working or `unknown` lane when its payload says `force`, and
+    refuses an `unknown` one without it."""
     return {"protocol": REMOTE_PROTOCOL, "guarded_close": True, "guarded_close_session": True, "rex_mirror": True,
-            "lane_jobs": True, "hook_session": True}
+            "lane_jobs": True, "hook_session": True, "close_force": True}
 
 
 def status_batch(specs: object) -> dict:
@@ -449,14 +451,15 @@ def close_mirror(lane: str, pane: str | None, data: str | None, timeout_ms: int)
             # The lane's mux-jobs, on this machine: "close" refuses while one runs, "stop" stops them;
             # no `jobs` (an older coordinator): left as they are.
             jobs = spec.get("jobs") if spec.get("jobs") in ("close", "stop") else None
+            force = spec.get("force") is True  # the coordinator's --force (close_force in version_fields)
             stopped: list[str] = []
             with on_route(session):
-                wait_to_close(lane, pane, timeout_ms, follow_moves=follow_moves)
+                wait_to_close(lane, pane, timeout_ms, follow_moves=follow_moves, force=force)
                 check()
                 try:
                     closed_pane = close_pane(lane, pane, check, follow_moves=follow_moves,
                                              before=(lambda: stopped.append(lane_jobs.close_gate(lane, jobs)))
-                                             if jobs else None)
+                                             if jobs else None, force=force)
                 except lane_jobs.JobsRunning as refusal:
                     return {"ok": False, "closed": False, "released": False, "error": str(refusal),
                             "jobs_running": True}
