@@ -202,7 +202,9 @@ end
                 continue
             label = path.relative_to(config_root).as_posix() if path.is_relative_to(config_root) else path.name
             for line in path.read_text(encoding="utf-8").splitlines():
-                if "dotfiles" in line:
+                # The repository paths of the config and the smoke (dotfiles/nvim, tests/dotfiles, #174) are not the
+                # retired namespace.
+                if "dotfiles" in re.sub(r"\b(?:tests/)?dotfiles/(?=nvim/|nvim_runtime_smoke\.lua)", "", line):
                     leftovers.append(f"{label}: {line.strip()}")
         ensure(not leftovers, "dotfiles identifiers remain in the Neovim namespace:\n" + "\n".join(leftovers))
 
