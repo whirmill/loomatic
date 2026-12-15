@@ -150,18 +150,18 @@ class RexAppCaskTests(unittest.TestCase):
 class RexAppRemedyTests(unittest.TestCase):
     def test_a_host_without_rex_installs_the_cask_on_macos_and_the_server_on_linux(self) -> None:
         """The remedy for a host without rex (docs/rex.md): `deps install --dependencies rex-app` on a Mac, which
-        names the download page when Homebrew is missing, and `--dependencies rex` on Linux."""
-        for platform, dependency in (("darwin", "rex-app"), ("linux", "rex")):
+        names the download page when Homebrew is missing, and `--dependencies rex` on Linux; each refuses the
+        other's platform."""
+        for platform, dependency, other in (("darwin", "rex-app", "rex"), ("linux", "rex", "rex-app")):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as raw:
                 app = app_for(Path(raw), platform, dry_run=True)
-                installs: list[str] = []
-                app.platform.available_installers = lambda: []
-                app.is_dependency_present = lambda name, config: False
-                app.install_dependency = lambda name: installs.append(name)
-                app.print_next_steps = lambda selected: None
-                app.apply_install(components=[], dependencies=[dependency], skip_dependency_install=False,
-                                  deps_only=True)
-                self.assertEqual(installs, [dependency])
+                app.is_dependency_present = lambda name, config: True  # past the platform check, nothing installs
+                try:
+                    app.install_dependency(dependency)
+                except BootstrapError as error:
+                    self.fail(f"{dependency} is not installable on {platform}: {error}")
+                with self.assertRaisesRegex(BootstrapError, f"{other} is installed on .* only, not {platform}"):
+                    app.install_dependency(other)
         hint = manifest()["dependencies"]["rex-app"]["installers"]["darwin"]["without_homebrew"]
         self.assertIn(DOWNLOAD, hint)
 
