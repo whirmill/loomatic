@@ -156,11 +156,11 @@ class ChangedSinceTests(unittest.TestCase):
         self.assertEqual(kinds, set(CUSTOM_KINDS))
         for kind, custom in CUSTOM_KINDS.items():
             with self.subTest(kind=kind):
-                self.assertTrue((REPO / "scripts" / custom.installer).is_file())
+                self.assertTrue((REPO / (custom.installer if "/" in custom.installer else f"scripts/{custom.installer}")).is_file())
                 self.assertIn(custom.style, ("codex", "pi", "managed", "kit"))
                 self.assertEqual(custom.module is None, custom.style in ("codex", "pi"))
                 if custom.module is not None:
-                    self.assertEqual(Path(custom.module.__file__).name, custom.installer)
+                    self.assertEqual(Path(custom.module.__file__).name, Path(custom.installer).name)
                     self.assertTrue(custom.label)
                 for source in custom.sources:
                     self.assertTrue((REPO / source).exists(), source)
@@ -170,10 +170,17 @@ class ChangedSinceTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertIn("scripts/harness_config.py", app.installer_paths(CUSTOM_KINDS[kind].installer))
 
+    def test_an_installer_path_outside_the_repository_is_refused(self) -> None:
+        app = BootstrapApp(repo_root=REPO, home=self.root / "home", manifest=MANIFEST, dry_run=True)
+        for module in ("/etc/passwd", "../outside/planner.py", "tools/../../outside.py"):
+            with self.subTest(module=module), self.assertRaises(ValueError):
+                app.installer_paths(module)
+        self.assertIn("tools/gpu/install/vast_llm.py", app.installer_paths("tools/gpu/install/vast_llm.py"))
+
     def test_opt_in_components_only_where_installed(self) -> None:
         base = self.git("rev-parse", "HEAD")
-        self.write("vast-llm/bin/vast-llm", "#!/bin/sh\n")
-        self.write("scripts/colab_llm.py", "# changed\n")
+        self.write("tools/gpu/providers/vast/vast-llm", "#!/bin/sh\n")
+        self.write("tools/gpu/install/colab_llm.py", "# changed\n")
         self.write("antigravity/.gemini/x", "x\n")
         self.write("posting/.config/posting/config.yaml", "theme: dark\n")
         self.commit("opt-in sources")
@@ -349,7 +356,7 @@ class ChangedSinceTests(unittest.TestCase):
 
     def test_recorded_opt_in_components_count_as_installed(self) -> None:
         base = self.git("rev-parse", "HEAD")
-        self.write("vast-llm/bin/vast-llm", "#!/bin/sh\n")
+        self.write("tools/gpu/providers/vast/vast-llm", "#!/bin/sh\n")
         self.commit("opt-in source")
         self.assertNotIn("vast-llm", self.picked(base))
         record = self.root / "home/.local/state/loomatic/installed.json"
@@ -460,7 +467,7 @@ class ChangedSinceTests(unittest.TestCase):
             "format": 1, "commit": base, "components": [*defaults, "vast-llm"], "dependencies": [],
         }))
         self.mark("vast-llm")
-        self.write("vast-llm/bin/vast-llm", "#!/bin/sh\necho updated\n")
+        self.write("tools/gpu/providers/vast/vast-llm", "#!/bin/sh\necho updated\n")
         head = self.commit("update vast-llm")
         self.assertIn("vast-llm", self.picked("installed"))
 

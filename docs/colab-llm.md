@@ -1,9 +1,9 @@
 # Colab (macOS and Linux)
 
 An **optional** component, not part of the default bootstrap. The kit is versioned
-in [`colab-llm/`](../colab-llm/): it does not depend on a download folder, on
+in [`tools/gpu/providers/colab/`](../tools/gpu/providers/colab/): it does not depend on a download folder, on
 symlinks into the checkout or on the old installer. Provenance and differences:
-[PROVENANCE.md](../colab-llm/PROVENANCE.md).
+[PROVENANCE.md](../tools/gpu/providers/colab/PROVENANCE.md).
 
 ```text
 pi → /colab → colab-llm → Google Colab CLI → remote GPU running vLLM
@@ -322,8 +322,8 @@ files neither stops remote runtimes nor revokes credentials.
 ## Reproducible checks without a real installation
 
 ```bash
-uv run pytest scripts/test_colab_llm.py scripts/test_bootstrap_atomicity.py scripts/test_pi_bootstrap.py
-shellcheck colab-llm/colab-llm colab-llm/lib/proxy.sh colab-llm/remote/*.sh
+uv run pytest tools/gpu/tests/test_colab_llm.py scripts/test_bootstrap_atomicity.py scripts/test_pi_bootstrap.py
+shellcheck tools/gpu/providers/colab/colab-llm tools/gpu/providers/colab/lib/proxy.sh tools/gpu/providers/colab/remote/*.sh
 node scripts/check_colab_llm.mjs  # needs the pinned Pi SDK already installed
 ```
 

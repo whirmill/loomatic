@@ -48,7 +48,7 @@ class CustomKind:
     which installer module renders it, and how sync, doctor and the rollback journal handle it."""
 
     sources: tuple[str, ...]  # repository paths whose change needs a sync (--changed-since)
-    installer: str  # scripts/ module that renders its files; the scripts/ modules it imports count too
+    installer: str  # module that renders its files (a scripts/ name, or a repository path outside scripts/); its imports count too
     style: str  # codex, pi: BootstrapApp methods; managed: module.plan writes with backups; kit: module.plan + apply
     module: ModuleType | None = None
     label: str = ""
@@ -59,7 +59,7 @@ class CustomKind:
 
 CUSTOM_KINDS: dict[str, CustomKind] = {
     "sync_codex": CustomKind(("codex", "skills", "contracts"), "render_codex_config.py", "codex"),
-    "sync_pi": CustomKind(("pi", "skills", "contracts", "llm-catalog", pi_config.SAFE_RUN_SOURCE), "pi_config.py", "pi"),
+    "sync_pi": CustomKind(("pi", "skills", "contracts", "tools/gpu/catalog", pi_config.SAFE_RUN_SOURCE), "pi_config.py", "pi"),
     "sync_claude": CustomKind(("claude", "skills", "contracts"), "claude_config.py", "managed",
                               claude_config, "Claude", skills=True),
     "sync_antigravity": CustomKind(("antigravity", "skills", "contracts", "mux/skills", engram_config.SKILL_SOURCE),
@@ -72,13 +72,16 @@ CUSTOM_KINDS: dict[str, CustomKind] = {
                                  worktrunk_config, "Worktrunk", preflight=True, home_paths=True),
     "sync_orchestration": CustomKind(("mux/skills",), "orchestration_config.py", "managed",
                                      orchestration_config, "Orchestration", preflight=True, home_paths=True),
-    "sync_colab_llm": CustomKind(("colab-llm", "llm-catalog"), "colab_llm.py", "kit", colab_llm, "Colab"),
-    # vast-llm ships colab_profiles.py too.
-    "sync_vast_llm": CustomKind(("vast-llm", "llm-catalog", "colab-llm/lib/colab_profiles.py"), "vast_llm.py", "kit",
-                                vast_llm, "vast-llm"),
+    "sync_colab_llm": CustomKind(("tools/gpu/providers/colab", "tools/gpu/catalog"), "tools/gpu/install/colab_llm.py",
+                                 "kit", colab_llm, "Colab"),
+    # vast-llm ships colab_profiles.py and the shared flow too.
+    "sync_vast_llm": CustomKind(("tools/gpu/providers/vast", "tools/gpu/lib/flow.sh", "tools/gpu/catalog",
+                                 "tools/gpu/providers/colab/lib/colab_profiles.py"), "tools/gpu/install/vast_llm.py",
+                                "kit", vast_llm, "vast-llm"),
     # azure-llm ships vast-llm's instance scripts, profiles, flow and bench, and colab_profiles.py.
-    "sync_azure_llm": CustomKind(("azure-llm", "vast-llm", "llm-catalog", "colab-llm/lib/colab_profiles.py"),
-                                 "azure_llm.py", "kit", azure_llm, "azure-llm"),
+    "sync_azure_llm": CustomKind(("tools/gpu/providers/azure", "tools/gpu/providers/vast", "tools/gpu/lib/flow.sh",
+                                  "tools/gpu/catalog", "tools/gpu/providers/colab/lib/colab_profiles.py"),
+                                 "tools/gpu/install/azure_llm.py", "kit", azure_llm, "azure-llm"),
 }
 # The installer itself, split across modules, with the shared modules every component's sync, download and
 # retirement goes through: a change to any of them makes --changed-since sync every default and installed

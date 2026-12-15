@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the deterministic, source-only repository validation gate: pytest over its testpaths, around it.
 
-The suite is pytest's (pyproject.toml's testpaths: scripts/, tests/testkit, tests/pi-testkit; the testkit's pytest
+The suite is pytest's (pyproject.toml's testpaths: scripts/ and the moved stage 7 test locations; the testkit's pytest
 plugin and scripts/conftest.py): the unittest and pytest tests, and through one shim (scripts/test_script_checks.py)
 the Node tests (scripts/test_*.mjs, tests/pi-testkit/test_*.mjs), the source-only gate scripts (check_*.py) and the
 bootstrap dry run. Every test gets the hermetic environment
