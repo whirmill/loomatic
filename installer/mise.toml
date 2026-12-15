@@ -1,0 +1,7 @@
+# Loomatic's pinned tools from mise (docs/bootstrap.md, "Package sources" and "mise rules"): an exact version and an
+# explicit backend per key, locked in mise.lock beside it with the oldest mise in use (lockfile format 4; never
+# `mise lock --upgrade`). An explicit `installer/sync.py install` runs `mise install --locked` with only the keys its
+# selected components name (a component's `packages.mise` in installer/manifest.toml) and links their executables
+# into ~/.local/bin; the configuration-only sync never does.
+[tools]
+"aqua:jesseduffield/lazydocker" = "0.25.2"

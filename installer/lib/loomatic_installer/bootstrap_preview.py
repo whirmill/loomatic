@@ -55,6 +55,8 @@ def build_preview(
             "destinations": destinations,
             "managed_sections": config.get("managed_sections", []),
             "dependencies": selection.component_dependencies([name]),
+            # The package-list entries it names (installer/Brewfile, linux-packages.txt, mise.toml, uv-tools.toml).
+            "packages": {source: list(entries) for source, entries in (config.get("packages") or {}).items()},
         }
 
     candidate_names = selection.dependency_closure([
@@ -113,6 +115,9 @@ def print_preview(report: dict[str, Any], output_format: str) -> None:
             print(f"    Managed categories: {', '.join(config['managed_sections'])}")
         if config["dependencies"]:
             print(f"    Component dependencies: {', '.join(config['dependencies'])}")
+        if config["packages"]:
+            print("    Package lists: " + "; ".join(f"{source} {', '.join(entries)}"
+                                                   for source, entries in config["packages"].items()))
     print(f"Dependency candidates (selection: {report['selection']['dependencies'].replace('_', ' ')}):")
     if not report["dependencies"]:
         print("  (none)")

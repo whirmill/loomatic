@@ -57,6 +57,9 @@ class SelectionMixin:
         # unattended run cannot use): name -> (installer, packages), or ("", the pending requirements it waits on).
         self.pending_sudo: dict[str, tuple[str, list[str]]] = {}
         self._sudo_usable: bool | None = None
+        # linux-packages.txt entries an explicit install found missing (packages.py): it never installs them; the
+        # end of the run names the sudo command and it exits 75 (PENDING_EXIT).
+        self.pending_packages: list[str] = []
 
     def ensure_directory(self, path: Path) -> None:
         if self.runner.dry_run:

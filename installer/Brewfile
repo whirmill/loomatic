@@ -1,0 +1,5 @@
+# Loomatic's macOS packages for the default selection (docs/bootstrap.md, "Package sources"): unpinned items only,
+# plus mise, which installs the pinned ones from installer/mise.toml. An explicit `installer/sync.py install` runs
+# `brew bundle --no-upgrade` with the entries its selected components name (a component's `packages.brew` in
+# installer/manifest.toml); the configuration-only sync never does. Homebrew itself is a manual prerequisite.
+brew "mise"

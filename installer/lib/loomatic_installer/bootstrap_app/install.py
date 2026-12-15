@@ -385,6 +385,7 @@ class InstallMixin:
         prune_backups(self.home, keep=KEEP_RUNS, current=self.backup_dir, dry_run=self.runner.dry_run,
                       log=self.runner.log)
         self.report_pending_sudo()  # last, so it is the line a post-merge summary shows
+        self.report_pending_packages()
 
     def _apply_install(
         self,
@@ -440,9 +441,12 @@ class InstallMixin:
         if not skip_dependency_install:
             for dependency in dependencies:
                 self.install_dependency(dependency)
+            # The package lists after the manifest's dependencies (uv among them), before any configuration is written.
+            self.install_package_lists(selected_components)
         elif not deps_only:
             self.runner.log(f"{CONFIGURATION_ONLY} dependency installation skipped; an explicit install runs it: "
                             f"{EXPLICIT_INSTALL}")
+            self.report_skipped_package_lists(selected_components)
 
         installed = [] if skip_dependency_install else list(dependencies)
         if deps_only:

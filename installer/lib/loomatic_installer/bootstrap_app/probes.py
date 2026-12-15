@@ -40,6 +40,10 @@ class ProbesMixin:
             "supply_chain": {"ok": True, "issues": []},
         }
         manifest_issues = validate_manifest(self.manifest)
+        # The package lists a selected component installs from must agree with the manifest and mise.lock; the
+        # configuration-only sync reads none of them.
+        if not self.skip_dependency_install:
+            manifest_issues += self.package_list_problems(selected_components)
         checks["supply_chain"] = {"ok": not manifest_issues, "issues": manifest_issues}
         issues.extend(manifest_issues)
 

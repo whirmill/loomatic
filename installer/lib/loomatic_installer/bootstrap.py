@@ -333,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
             skip_dependency_install=False,
             deps_only=True,
         )
-        return PENDING_EXIT if app.pending_sudo else 0
+        return PENDING_EXIT if app.pending_sudo or app.pending_packages else 0
 
     app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
     select_overlay(app, args)
@@ -405,7 +405,7 @@ def main(argv: list[str] | None = None) -> int:
         deps_only=args.deps_only,
     )
     # Package-manager steps left for an interactive run: synced otherwise, but not complete (forge-task: pending).
-    return PENDING_EXIT if app.pending_sudo else 0
+    return PENDING_EXIT if app.pending_sudo or app.pending_packages else 0
 
 
 if __name__ == "__main__":
