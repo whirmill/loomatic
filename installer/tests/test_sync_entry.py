@@ -219,7 +219,7 @@ class SyncEntryTests(unittest.TestCase):
         self.assertEqual(command, POST_MERGE)
 
     def test_every_post_merge_command_syncs_the_recorded_selection_with_no_package_effect(self) -> None:
-        # Each post-merge string a finish may still run (the policy before the merge), as forge-task runs it: a
+        # The post-merge string a finish runs (the policy before the merge), as forge-task runs it: a
         # noninteractive `zsh -f -c` whose PATH python3 is 3.9, fakes of the package tools first on PATH recording
         # any call, on an upgraded home whose package artifacts are missing.
         head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", "HEAD"],

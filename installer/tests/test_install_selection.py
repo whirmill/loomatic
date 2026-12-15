@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bootstrap import CUSTOM_KINDS, BootstrapApp, load_manifest
+from bootstrap import CUSTOM_KINDS, BootstrapApp, load_manifest, parse_args
 from bootstrap_manifest import PINNED_COMPONENTS
 from loomatic_paths import INSTALL_RECORD
 
@@ -20,6 +20,8 @@ REPO = Path(__file__).resolve().parents[2]
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed",
                                                                      "type": "file"}]}}}
+# SINGLE with a dependencies table, so a recorded dependency is a known name the record keeps.
+WITH_GIT = {**SINGLE, "dependencies": {"git": {}}}
 
 
 class InstallRecordTests(unittest.TestCase):
@@ -75,21 +77,26 @@ class InstallRecordTests(unittest.TestCase):
                    "repo": str(repo), "components": ["single"], "dependencies": ["git"],
                    PINNED_COMPONENTS: ["single"], "overlay": overlay}
         self.write_record(earlier)
-        app = self.app(repo=repo, manifest=SINGLE)
+        app = self.app(repo=repo, manifest=WITH_GIT)
         self.assertEqual(app.pinned_selection(), ["single"])
         with contextlib.redirect_stdout(io.StringIO()):
             app.apply_install(components=["single"], dependencies=[], skip_dependency_install=True, deps_only=False)
         migrated = json.loads(self.record.read_text())
         self.assertNotIn("commit", migrated)
-        self.assertEqual({key: migrated[key] for key in ("format", "repo", "components", PINNED_COMPONENTS, "overlay")},
-                         {key: earlier[key] for key in ("format", "repo", "components", PINNED_COMPONENTS, "overlay")})
-        self.assertEqual(self.app(repo=repo, manifest=SINGLE).pinned_selection(), ["single"])
+        kept = ("format", "repo", "components", "dependencies", PINNED_COMPONENTS, "overlay")
+        self.assertEqual({key: migrated[key] for key in kept}, {key: earlier[key] for key in kept})
+        self.assertEqual(self.app(repo=repo, manifest=WITH_GIT).pinned_selection(), ["single"])
         # Migrated once: a repeat run leaves it byte-identical.
         before = self.record.read_bytes()
         with contextlib.redirect_stdout(io.StringIO()):
-            self.app(repo=repo, manifest=SINGLE).apply_install(components=["single"], dependencies=[],
+            self.app(repo=repo, manifest=WITH_GIT).apply_install(components=["single"], dependencies=[],
                                                                skip_dependency_install=True, deps_only=False)
         self.assertEqual(self.record.read_bytes(), before)
+
+    def test_the_retired_partial_sync_option_is_refused(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+            parse_args(["install", "--changed-since", "installed"])
+        self.assertEqual(stop.exception.code, 2)
 
     def mark(self, name: str) -> None:
         """Write the state file a bootstrap install of opt-in component name leaves behind."""

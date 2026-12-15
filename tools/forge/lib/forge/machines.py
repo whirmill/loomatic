@@ -200,7 +200,7 @@ def supervise(path, command, timeout, grace, out):
             if term is True:
                 return "timeout-term"
             if term is None:
-                # If visibility failed, don't spin or skip the rollback grace. We can
+                # If visibility failed, don't spin or skip the SIGTERM grace. We can
                 # still signal this pinned group, but cannot confirm it stopped.
                 time.sleep(max(0, term_deadline - time.monotonic()))
             signal_group(anchor.pid, signal.SIGKILL)
