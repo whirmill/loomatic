@@ -942,7 +942,7 @@ root, not a package itself: its `dev` group pins pytest, pytest-xdist and ruff
 exactly and installs the test kit, `tests/testkit`, from the workspace, locked in
 `uv.lock`; `uv sync --locked` is enough) and `scripts/conftest.py`. It collects
 every `test_*.py` of its `testpaths` (`scripts/` and, during the stage 7
-restructuring, each moved test location: `tests/testkit`, `tests/pi-testkit`):
+restructuring, each moved test location: `tests/testkit`, `tests/pi-testkit`, `tools/discord/tests`):
 unittest `TestCase` classes and pytest functions alike. One shim,
 `scripts/test_script_checks.py`, runs as one subprocess test each what pytest
 does not collect itself (`scripts/script_checks.py` lists them): every
