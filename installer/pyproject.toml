@@ -28,11 +28,11 @@ only-include = ["lib/loomatic_installer"]
 sources = ["lib/loomatic_installer"]
 
 [tool.pytest.ini_options]
-# The engine's modules first: ../scripts holds the one-release forwarding stubs bootstrap.py and render_contracts.py,
-# which must never shadow the engine's modules of those names. checks: the suites import the runtime probes
-# (check_claude_runtime, check_rex_runtime, ...); tests: the frozen hook fixtures (hook_fixtures); ../scripts: the
-# helpers still there until 7f (bytecode_snapshot, codex_source_inventory).
-pythonpath = ["lib/loomatic_installer", "checks", "tests", "../scripts"]
+# The engine's modules (never ../scripts, whose one-release forwarding stubs bootstrap.py and render_contracts.py
+# must not shadow the engine's modules of those names). checks: the suites import the runtime probes
+# (check_claude_runtime, check_rex_runtime, ...); tests: the frozen hook fixtures (hook_fixtures). bytecode_snapshot
+# comes from the test kit.
+pythonpath = ["lib/loomatic_installer", "checks", "tests"]
 testpaths = ["tests"]
 
 [tool.loomatic]

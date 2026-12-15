@@ -580,22 +580,20 @@ class HermeticGuardTests(unittest.TestCase):
             self.assertTrue(marker.exists())
 
     def test_the_gate_runs_every_test_with_the_guard(self) -> None:
-        import check_all
+        from loomatic_testkit.environment import hermetic_env
 
-        env = check_all.hermetic_env({"LANE_HEAVY_DIR": "/shared/heavy", "LANE_HEAVY_DIR_REQUIRED": "", "PATH": "/bin"})
+        env = hermetic_env({"LANE_HEAVY_DIR": "/shared/heavy", "LANE_HEAVY_DIR_REQUIRED": "", "PATH": "/bin"})
         self.assertEqual(env, {"PATH": "/bin", "LANE_HEAVY_DIR_REQUIRED": "1", "LANE_HEAVY_CPU_SAMPLE_S": "0"})
-        source = (ROOT / "scripts/check_all.py").read_text()
-        self.assertIn("pytest_suite(args.jobs, args.pytest_args, hermetic_env(env)", source)
-        # A bare `pytest` run gets the same environment from the test kit's plugin.
+        # Every pytest run (a unit workflow's, a lane's, the nightly's) gets that environment from the test kit's plugin.
         self.assertIn("hermetic_env(", (ROOT / "tests/testkit/src/loomatic_testkit/plugin.py").read_text())
 
     def test_every_test_that_runs_the_real_tool_sets_a_directory(self) -> None:
         # A test that runs the repository's lane-heavy must also set LANE_HEAVY_DIR; the gate's guard then
         # catches a call that slips through without it (lane swallows a failing status). Only a path that
-        # resolves the executable counts; a bare source path used as data (check_all's registry map) does not.
+        # resolves the executable counts; a bare source path used as data (a registry map) does not.
         runs_tool = re.compile(r'with_name\("lane-heavy"\)|/\s*"tools/mux/bin/lane-heavy"')
-        tests = [*(ROOT / "scripts").glob("test_*.py"), *(ROOT / "installer/tests").glob("test_*.py"),
-                 *(ROOT / "tools").glob("*/tests/**/test_*.py")]
+        tests = [*(ROOT / "tests").glob("**/test_*.py"), *(ROOT / "installer/tests").glob("test_*.py"),
+                 *(ROOT / "tools").glob("*/tests/**/test_*.py"), *(ROOT / "pi-packages").glob("*/test/test_*.py")]
         users = [path for path in sorted(tests) if runs_tool.search(path.read_text())]
         self.assertIn(Path(__file__).resolve(), users)
         missing = [path.name for path in users if "LANE_HEAVY_DIR" not in path.read_text()]

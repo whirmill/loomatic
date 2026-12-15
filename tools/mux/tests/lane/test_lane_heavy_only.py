@@ -8,7 +8,7 @@ Covers:
 - `lane-heavy` without the `herdr` component: default slot dir `/tmp/lane-heavy-<uid>` (via `status --json`),
   and a command in a slot sees `LANE_HEAVY_SLOT` and NOT `HERDR_HEAVY_SLOT`.
 - Env policy: neutral `LANE_HEAVY_*` take effect and legacy `HERDR_HEAVY_*` alone have no effect (MAX,
-  LANE_BUDGET, DIR, DIR_REQUIRED, SLOT, WAIT_MIN, POLL_S, NICE, BIN, and `check_all.hermetic_env`).
+  LANE_BUDGET, DIR, DIR_REQUIRED, SLOT, WAIT_MIN, POLL_S, NICE, BIN, and the test kit's `hermetic_env`).
 - `wt-hydrate`: outside a slot re-execs through `lane-heavy` only; with `lane-heavy` absent refuses (exit 69)
   naming `lane-heavy` and the `mux` component; ignores `HERDR_HEAVY_SLOT`.
 - Texts: `lane help all`, `lane-heavy --help`, `lane-heavy` error/timeout messages, `lane status`, and
@@ -384,7 +384,7 @@ def test_lane_heavy_dir_required_slot_and_wait_env_ignore_legacy() -> None:
 
 def test_heavy_report_and_hermetic_guard_use_lane_heavy_env_only() -> None:
     """`mux_lane.api.heavy_report()` honors `LANE_HEAVY_BIN` and ignores `HERDR_HEAVY_BIN`;
-    `check_all.hermetic_env()` sets `LANE_HEAVY_DIR_REQUIRED=1` and drops `LANE_HEAVY_DIR`."""
+    the test kit's `hermetic_env()` sets `LANE_HEAVY_DIR_REQUIRED=1` and drops `LANE_HEAVY_DIR`."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"
@@ -421,9 +421,8 @@ def test_heavy_report_and_hermetic_guard_use_lane_heavy_env_only() -> None:
         )
 
         guard_code = (
-            f"import json, sys; sys.path.insert(0, {str(REPO / 'scripts')!r}); "
-            "import check_all; "
-            "print(json.dumps(check_all.hermetic_env({'LANE_HEAVY_DIR': '/shared/heavy', "
+            "import json; from loomatic_testkit.environment import hermetic_env; "
+            "print(json.dumps(hermetic_env({'LANE_HEAVY_DIR': '/shared/heavy', "
             "'LANE_HEAVY_DIR_REQUIRED': '', 'PATH': '/bin'})))"
         )
         guard = subprocess.run(

@@ -1,8 +1,8 @@
 # The gpu unit (stage 7 layout, #174): the Colab, Vast and Azure kits (providers/), their shared flow (lib/flow.sh),
 # model catalog (catalog/) and agentic eval (eval/), and the bootstrap planners that install them (install/). Not a
 # package: nothing is built from here; the kits run on the standard library only. Its tests import the kits' modules
-# through `pythonpath`, and the installer's engine (installer/lib/loomatic_installer, before ../../scripts, whose
-# forwarding stub bootstrap.py must not shadow it); ../../scripts for bytecode_snapshot until 7f.
+# through `pythonpath`, and the installer's engine (installer/lib/loomatic_installer); bytecode_snapshot comes from the
+# test kit.
 [project]
 name = "loomatic-gpu"
 version = "0"
@@ -24,7 +24,7 @@ loomatic-installer = { workspace = true }
 minversion = "9.0"
 testpaths = ["tests"]
 pythonpath = ["providers/colab/lib", "providers/vast/lib", "providers/azure/lib", "install", "eval",
-              "../../installer/lib/loomatic_installer", "../../scripts"]
+              "../../installer/lib/loomatic_installer"]
 python_files = ["test_*.py"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "-p", "no:legacypath"]
 xfail_strict = true
