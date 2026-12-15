@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      # The whole history: a history-backed migration test needs it (the full-gate's shallow clone does not).
+      # The whole history: a history-backed migration test needs it (on the full-gate's shallow clone it is skipped).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
