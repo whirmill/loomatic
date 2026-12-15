@@ -85,6 +85,21 @@ class BillingOverrideTests(unittest.TestCase):
         self.assertNotIn("billing:", log)
         self.assertFalse(self.agy_settings()["useG1Credits"])
 
+    def test_the_managed_settings_cap_the_effort_and_never_pin_a_level_that_beats_effort(self) -> None:
+        # CLAUDE_CODE_EFFORT_LEVEL outranks --effort, so it ran every lane at high: the installed settings carry
+        # the cap (maxEffortLevel, which clamps --effort) and a starting effortLevel (which --effort changes), and an
+        # earlier sync's pin is removed; a value the user set there by hand stays.
+        root = self.home / ".claude"
+        root.mkdir()
+        (root / "settings.json").write_text(json.dumps({"env": {"CLAUDE_CODE_EFFORT_LEVEL": "high"}}))
+        self.install_claude()
+        settings = self.claude_settings()
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", settings["env"])
+        self.assertEqual((settings["maxEffortLevel"], settings["effortLevel"]), ("high", "high"))
+        (root / "settings.json").write_text(json.dumps({"env": {"CLAUDE_CODE_EFFORT_LEVEL": "low"}}))
+        self.install_claude()
+        self.assertEqual(self.claude_settings()["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "low")
+
     def test_a_claude_override_of_each_billing_default_wins_and_is_logged(self) -> None:
         self.billing(CLAUDE_OVERRIDE)
         log = self.install_claude()
