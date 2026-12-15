@@ -107,7 +107,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         # A home as the mux and herdr components install it.
         self.home = self.dir / "home"
         (self.home / ".config/herdr").mkdir(parents=True)
-        shutil.copy(ROOT / "herdr/.config/herdr/config.toml", self.home / ".config/herdr/config.toml")
+        shutil.copy(ROOT / "dotfiles/herdr/.config/herdr/config.toml", self.home / ".config/herdr/config.toml")
         (self.home / ".local/lib/mux").mkdir(parents=True)
         for entry in sorted((ROOT / "tools/mux/lib").iterdir()):
             if entry.is_dir() and entry.name != "__pycache__":
@@ -205,7 +205,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         (self.home / ".config/herdr/config.toml").write_text("[ui]\n")
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("config.toml differs from herdr/.config/herdr/config.toml; sync it", result.stderr)
+        self.assertIn("config.toml differs from dotfiles/herdr/.config/herdr/config.toml; sync it", result.stderr)
         self.assertIn("passed with 1 warning", result.stdout)
         (self.home / ".config/herdr/config.toml").unlink()
         self.run_check()

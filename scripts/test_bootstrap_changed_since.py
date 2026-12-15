@@ -169,7 +169,7 @@ class ChangedSinceTests(unittest.TestCase):
 
     def test_paths_with_spaces_and_non_ascii_pick_their_component(self) -> None:
         # `git diff --name-only` split on whitespace lost a config path with a space (47c2ecf).
-        spaced = "nvim/.config/nvim/after/ftplugin/with space.lua"
+        spaced = "dotfiles/nvim/.config/nvim/after/ftplugin/with space.lua"
         self.mark("nvim")  # opt-in: picked only where installed
         for path, component in ((spaced, "nvim"), ("tools/mux/lib/mux_lane/données à part.py", "mux")):
             with self.subTest(path=path):
@@ -237,8 +237,8 @@ class ChangedSinceTests(unittest.TestCase):
         base = self.git("rev-parse", "HEAD")
         self.write("tools/gpu/providers/vast/vast-llm", "#!/bin/sh\n")
         self.write("tools/gpu/install/colab_llm.py", "# changed\n")
-        self.write("antigravity/.gemini/x", "x\n")
-        self.write("posting/.config/posting/config.yaml", "theme: dark\n")
+        self.write("dotfiles/antigravity/.gemini/x", "x\n")
+        self.write("dotfiles/posting/.config/posting/config.yaml", "theme: dark\n")
         self.commit("opt-in sources")
         names = ("vast-llm", "colab-llm", "posting", "lazydocker")
         picked = self.picked(base)
@@ -353,19 +353,19 @@ class ChangedSinceTests(unittest.TestCase):
         app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(app.components_changed_since("installed"), ["herdr"])
-            self.write("git/.gitconfig", "[x]\n")
+            self.write("dotfiles/git/.gitconfig", "[x]\n")
             moved = self.commit("lands while the run syncs")
             self.assertEqual(app.components_changed_since(base), ["herdr"])  # the run keeps its pinned HEAD
             app.write_install_record(components=["herdr"], dependencies=[], advance=True)
         self.assertEqual(json.loads(record.read_text())["commit"], diffed)
         self.assertEqual(self.picked("installed"), ["git"])  # the next run picks up what this one missed
         # A run without --changed-since records the HEAD it started at.
-        self.write("git/.gitconfig", "[y]\n")
+        self.write("dotfiles/git/.gitconfig", "[y]\n")
         self.commit("again")
         with contextlib.redirect_stdout(io.StringIO()):
             app = BootstrapApp(repo_root=self.repo, home=self.root / "home", manifest=MANIFEST, dry_run=False)
             started = app.pinned_head()
-            self.write("git/.gitconfig", "[z]\n")
+            self.write("dotfiles/git/.gitconfig", "[z]\n")
             self.assertNotEqual(self.commit("during a full install"), started)
             app.write_install_record(components=["git"], dependencies=[], advance=True)
         self.assertEqual(json.loads(record.read_text())["commit"], started)
@@ -382,7 +382,7 @@ class ChangedSinceTests(unittest.TestCase):
         alias = 'agent-shell = ["uv",'
         self.assertIn(alias, text)
         self.write("config/bootstrap.toml", text.replace(alias, 'agent-shell = ["kubectl", "uv",', 1))
-        self.write("claude/.claude/x", "x\n")
+        self.write("dotfiles/claude/.claude/x", "x\n")
         self.commit("kubectl joins the toolbelt")
         self.assertEqual(self.deps(base), ["kubectl"])
         self.assertIn("claude", self.picked(base))
@@ -557,7 +557,7 @@ class ChangedSinceTests(unittest.TestCase):
         }))
         self.write("tools/mux/bin/herdr-service", "#!/bin/sh\necho missed\n")
         c2 = self.commit("change herdr")
-        self.write("git/.gitconfig", "[user]\n\tname = t\n")
+        self.write("dotfiles/git/.gitconfig", "[user]\n\tname = t\n")
         c3 = self.commit("change git")
 
         code, synced, output = self.run_cli_install_stubbed("--changed-since", c2)

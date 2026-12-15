@@ -158,7 +158,7 @@ class BillingOverrideTests(unittest.TestCase):
         self.billing('[claude]\npermissions = { deny = [] }\n')
         with self.assertRaisesRegex(ValueError, "is no billing setting"):
             claude_config.plan(REPO, self.home)
-        baseline = claude_config.read_settings(REPO / "claude/.claude/settings.json")
+        baseline = claude_config.read_settings(REPO / "dotfiles/claude/.claude/settings.json")
         merged = claude_config.merge_settings({"permissions": {"deny": []}, "autoMemoryEnabled": True}, baseline,
                                               billing={"maxEffortLevel": "max"})
         self.assertIn("Agent", merged["permissions"]["deny"])

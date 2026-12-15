@@ -542,7 +542,7 @@ class BootstrapManifestTests(unittest.TestCase):
             not (root / ".agents/skills/customize-opencode").exists(),
             "retired OpenCode customization skill remains",
         )
-        editor = (root / "nvim/.config/nvim/lua/loomatic/plugins/editor.lua").read_text(encoding="utf-8")
+        editor = (root / "dotfiles/nvim/.config/nvim/lua/loomatic/plugins/editor.lua").read_text(encoding="utf-8")
         ensure("dmtrKovalenko/fff.nvim" in editor, "fff.nvim editor integration was removed")
 
     def test_hanging_probes_end_at_the_bound_and_count_as_absent(self) -> None:

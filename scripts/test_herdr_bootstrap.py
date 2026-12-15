@@ -22,7 +22,7 @@ from history_fixtures import former_blob
 
 REPO = Path(__file__).resolve().parents[1]
 MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
-SOURCE = REPO / "herdr/.config/herdr/config.toml"
+SOURCE = REPO / "dotfiles/herdr/.config/herdr/config.toml"
 
 
 class HerdrBootstrapTests(unittest.TestCase):

@@ -139,9 +139,9 @@ class RootOrchestrationTests(unittest.TestCase):
     def test_harness_baselines_are_root_only(self) -> None:
         pi = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
         self.assertFalse(any("subagent" in str(item) for item in pi["packages"]))
-        claude = json.loads((ROOT / "claude/.claude/settings.json").read_text())
+        claude = json.loads((ROOT / "dotfiles/claude/.claude/settings.json").read_text())
         self.assertIn("Agent", claude["permissions"]["deny"])
-        codex = tomllib.loads((ROOT / "codex/.codex/config.toml").read_text())
+        codex = tomllib.loads((ROOT / "dotfiles/codex/.codex/config.toml").read_text())
         self.assertIs(codex["features"]["multi_agent"], False)
         self.assertIs(codex["features"]["multi_agent_v2"], False)
 

@@ -2,7 +2,7 @@
 """Antigen cache refresh during zsh bootstrap (issue #49).
 
 When the zsh component's sync changes ~/.zshrc, or when an existing ~/.antigen/init.zsh records
-bundles that the managed zsh/.zshrc no longer bundles, the install moves ~/.antigen/init.zsh and
+bundles that the managed dotfiles/zsh/.zshrc no longer bundles, the install moves ~/.antigen/init.zsh and
 ~/.antigen/init.zsh.zwc into the run's backup directory (home-relative layout) so Antigen rebuilds
 the cache at the next shell. A matching cache is left alone when ~/.zshrc is unchanged, and a dry
 run touches nothing. Hermetic: temporary homes only.
@@ -20,26 +20,26 @@ from pathlib import Path
 
 from bootstrap import BACKUP_ROOT, BootstrapApp
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text(encoding="utf-8"))
 ANTIGEN_DIRECTIVE = re.compile(r"^\s*antigen\s+(use|bundle|theme)\s+([^\s#]+)")
 FAKE_ZWC = b"\x07\x06\x05\x04fake-antigen-zwc"
 
 
 def managed_antigen_directives() -> list[tuple[str, str]]:
-    """Active `antigen use|bundle|theme` directives in the managed zsh/.zshrc."""
+    """Active `antigen use|bundle|theme` directives in the managed dotfiles/zsh/.zshrc."""
     directives: list[tuple[str, str]] = []
-    for line in (REPO / "zsh/.zshrc").read_text(encoding="utf-8").splitlines():
+    for line in (REPO / "dotfiles/zsh/.zshrc").read_text(encoding="utf-8").splitlines():
         match = ANTIGEN_DIRECTIVE.match(line)
         if match:
             directives.append((match.group(1), match.group(2)))
     if not directives:
-        raise AssertionError("expected antigen directives in zsh/.zshrc")
+        raise AssertionError("expected antigen directives in dotfiles/zsh/.zshrc")
     return directives
 
 
 def render_antigen_cache(home: Path, *, extra_omz_plugins: tuple[str, ...] = ()) -> str:
-    """Render an Antigen v2 init.zsh cache for the managed zsh/.zshrc plus any extra oh-my-zsh plugins."""
+    """Render an Antigen v2 init.zsh cache for the managed dotfiles/zsh/.zshrc plus any extra oh-my-zsh plugins."""
     bundles_root = home / ".antigen/bundles"
     sources: list[str] = []
     records: list[str] = []
@@ -176,7 +176,7 @@ class AntigenCacheRefreshTests(unittest.TestCase):
 
             app, _ = self.install(home)
 
-            self.assertEqual((home / ".zshrc").read_bytes(), (REPO / "zsh/.zshrc").read_bytes())
+            self.assertEqual((home / ".zshrc").read_bytes(), (REPO / "dotfiles/zsh/.zshrc").read_bytes())
             self.assertEqual((app.backup_dir / ".zshrc").read_text(encoding="utf-8"), old_zshrc)
             self.assertFalse(cache.exists(), "changing ~/.zshrc must move ~/.antigen/init.zsh to backup")
             self.assertFalse(zwc.exists(), "changing ~/.zshrc must move ~/.antigen/init.zsh.zwc to backup")
@@ -194,7 +194,7 @@ class AntigenCacheRefreshTests(unittest.TestCase):
 
             app, _ = self.install(home)
 
-            self.assertEqual((home / ".zshrc").read_bytes(), (REPO / "zsh/.zshrc").read_bytes())
+            self.assertEqual((home / ".zshrc").read_bytes(), (REPO / "dotfiles/zsh/.zshrc").read_bytes())
             self.assertFalse(cache.exists(), "installing ~/.zshrc must move an existing ~/.antigen/init.zsh to backup")
             self.assertFalse(zwc.exists(), "installing ~/.zshrc must move an existing ~/.antigen/init.zsh.zwc to backup")
             self.assertEqual((app.backup_dir / ".antigen/init.zsh").read_text(encoding="utf-8"), current_text)

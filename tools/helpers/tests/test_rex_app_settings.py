@@ -14,7 +14,7 @@ from gate_python import system_path
 
 ROOT = Path(__file__).resolve().parents[3]
 TOOL = ROOT / "tools/helpers/bin/rex-app-settings"
-MANAGED = ROOT / "rex/.config/rex/app-settings.toml"
+MANAGED = ROOT / "dotfiles/rex/.config/rex/app-settings.toml"
 
 FAKE_REX = """#!/bin/sh
 # client ls --json prints $FAKE_CLIENTS; `-C ID do ACTION --args JSON` is logged, or refused like Rex.app.

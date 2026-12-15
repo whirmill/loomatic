@@ -32,7 +32,7 @@ REPO = Path(__file__).resolve().parents[1]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
 TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"],
             *MANIFEST["aliases"]["dependencies"]["agent-checks"]]
-BASELINE = claude_config.read_settings(REPO / "claude/.claude/settings.json")
+BASELINE = claude_config.read_settings(REPO / "dotfiles/claude/.claude/settings.json")
 # The never-used Claude Code tools the baseline removes from every session's context, and the skills left
 # without their tool (RemoteTrigger backs /schedule, per the tools reference).
 LEAN_TOOLS_DENY = ["RemoteTrigger", "ShareOnboardingGuide", "PublishPlugin", "DesignSync", "PushNotification"]
@@ -129,7 +129,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
                 for directive in ("Default Sol/high", "Astra/high", "agent:council", "subagent.skills", "ROUTING.md"):
                     self.assertNotIn(directive, text, f"Non-native Claude routing in {source}")
         self.assertFalse(any("/agents/" in str(target) for _, target in pairs))
-        self.assertFalse((REPO / "claude/.claude/agents").exists())
+        self.assertFalse((REPO / "dotfiles/claude/.claude/agents").exists())
 
     def test_discord_skill_follows_the_discord_component(self) -> None:
         """The optional discord skill comes with the discord component (selected in the run, or installed before) and
@@ -473,7 +473,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
                 self.assertEqual(claude_config.read_settings(settings)["hooks"]["PreToolUse"], [group, *rest], groups)
 
     def test_settings_turn_background_updates_off(self) -> None:
-        baseline = json.loads((REPO / "claude/.claude/settings.json").read_text())
+        baseline = json.loads((REPO / "dotfiles/claude/.claude/settings.json").read_text())
         # Documented switch (code.claude.com/docs/en/setup#disable-auto-updates); autoUpdates
         # is a ~/.claude.json preference, not a settings.json key.
         self.assertEqual(baseline["env"]["DISABLE_AUTOUPDATER"], "1")

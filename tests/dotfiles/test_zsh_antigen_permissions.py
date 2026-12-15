@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from bootstrap import BootstrapApp, load_manifest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = load_manifest(ROOT / "config/bootstrap.toml")
 GROUP_OTHER_WRITE = stat.S_IWGRP | stat.S_IWOTH
 

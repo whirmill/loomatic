@@ -60,7 +60,7 @@ def run(root_arg: Path) -> int:
     platform_home = root_arg / "platform-home"
     repo = repo_root()
     # An opt-in component with a platform-specific target, behind a legacy stow-style symlink.
-    harlequin_repo_config = repo / "harlequin/.config/harlequin/config.toml"
+    harlequin_repo_config = repo / "dotfiles/harlequin/.config/harlequin/config.toml"
     harlequin_target = (
         platform_home / "Library/Application Support/harlequin/config.toml"
         if sys.platform == "darwin"
@@ -77,10 +77,10 @@ def run(root_arg: Path) -> int:
 
     (fake_home / ".antigen/antigen.zsh").touch()
 
-    os.symlink(repo / "codex/.codex", fake_home / ".codex")
-    os.symlink(repo / "nvim/.config/nvim", fake_home / ".config/nvim")
-    os.symlink(repo / "ssh/.ssh", fake_home / ".ssh")
-    os.symlink(repo / "zsh/.config/zsh", fake_home / ".config/zsh")
+    os.symlink(repo / "dotfiles/codex/.codex", fake_home / ".codex")
+    os.symlink(repo / "dotfiles/nvim/.config/nvim", fake_home / ".config/nvim")
+    os.symlink(repo / "dotfiles/ssh/.ssh", fake_home / ".ssh")
+    os.symlink(repo / "dotfiles/zsh/.config/zsh", fake_home / ".config/zsh")
 
     log(f"Running bootstrap against fake HOME rooted at {fake_home}")
     run_bootstrap(fake_home, "default,nvim,ssh")  # nvim and ssh are opt-in
@@ -174,8 +174,8 @@ trust_level = "trusted"
     )
 
     for repo_file in [
-        repo / "codex/.codex/AGENTS.md",
-        repo / "nvim/.config/nvim/lua/loomatic/statusline.lua",
+        repo / "dotfiles/codex/.codex/AGENTS.md",
+        repo / "dotfiles/nvim/.config/nvim/lua/loomatic/statusline.lua",
     ]:
         ensure(repo_file.exists(), f"Bootstrap removed tracked repo file: {repo_file.relative_to(repo)}")
 
@@ -188,14 +188,14 @@ trust_level = "trusted"
         directory.mkdir(parents=True, exist_ok=True)
 
     (nested_home / ".antigen/antigen.zsh").touch()
-    os.symlink(repo / "nvim/.config/nvim/lua", nested_home / ".config/nvim/lua")
-    os.symlink(repo / "nvim/.config/nvim/init.lua", nested_home / ".config/nvim/init.lua")
-    os.symlink(repo / "nvim/.config/nvim/README.md", nested_home / ".config/nvim/README.md")
+    os.symlink(repo / "dotfiles/nvim/.config/nvim/lua", nested_home / ".config/nvim/lua")
+    os.symlink(repo / "dotfiles/nvim/.config/nvim/init.lua", nested_home / ".config/nvim/init.lua")
+    os.symlink(repo / "dotfiles/nvim/.config/nvim/README.md", nested_home / ".config/nvim/README.md")
 
     log(f"Running bootstrap against nested-symlink HOME rooted at {nested_home}")
     run_bootstrap(nested_home, "default,nvim")  # nvim is opt-in
 
-    ensure((repo / "nvim/.config/nvim/lua/loomatic/health.lua").exists(), "Bootstrap removed tracked repo file in nested symlink scenario")
+    ensure((repo / "dotfiles/nvim/.config/nvim/lua/loomatic/health.lua").exists(), "Bootstrap removed tracked repo file in nested symlink scenario")
     ensure(not (nested_home / ".config/nvim/README.md").is_symlink(), "Nested repo-backed file symlink was not materialized before bootstrap")
     ensure(not (nested_home / ".config/nvim/init.lua").is_symlink(), "Nested repo-backed file symlink was not materialized before bootstrap")
     ensure(

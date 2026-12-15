@@ -17,10 +17,10 @@ import check_codex_plugins as plugins
 class PluginCheckerTests(unittest.TestCase):
     def test_baseline_launches_no_global_mcp_server(self) -> None:
         # The live invariant of the retired check_codex_mcp.py: an empty [mcp_servers] and no plugin overrides.
-        baseline = (Path(__file__).resolve().parents[1] / "codex/.codex/config.toml").read_text()
+        baseline = (Path(__file__).resolve().parents[1] / "dotfiles/codex/.codex/config.toml").read_text()
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
-            config = root / "codex/.codex/config.toml"
+            config = root / "dotfiles/codex/.codex/config.toml"
             config.parent.mkdir(parents=True)
             config.write_text(baseline)
             plugins.configured_plugins(root)
@@ -143,9 +143,9 @@ class PluginCheckerTests(unittest.TestCase):
                              {"github@openai-curated-remote", "code-review@openai-bundled"})
         with tempfile.TemporaryDirectory() as raw:
             fixture = Path(raw)
-            (fixture / "codex/.codex").mkdir(parents=True)
-            text = (root / "codex/.codex/config.toml").read_text().replace("apps = false", "apps = true")
-            (fixture / "codex/.codex/config.toml").write_text(text)
+            (fixture / "dotfiles/codex/.codex").mkdir(parents=True)
+            text = (root / "dotfiles/codex/.codex/config.toml").read_text().replace("apps = false", "apps = true")
+            (fixture / "dotfiles/codex/.codex/config.toml").write_text(text)
             with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
                 plugins.configured_plugins(fixture)
             self.assertIn("features.apps = false", error.getvalue())
