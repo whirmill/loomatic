@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -110,6 +111,7 @@ class BootstrapSyncTests(unittest.TestCase):
         # persistent effects; an unchanged HOME alone cannot detect private reads.
         guarded_entrypoint = """
 import os
+import re
 import sys
 
 # Load the guard's helpers without caches. The entry point runs with bytecode
@@ -192,7 +194,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 "PATH": str(protected / "bin"),
                 "PI_CODING_AGENT_DIR": str(outside), "CLAUDE_CONFIG_DIR": str(outside),
                 "OPENROUTER_API_KEY": private, "VAST_API_KEY": private,
-                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "agent-checks",
+                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure,agent-checks",
             }
 
             def run_preview(*args: str, home_in_env: bool = False) -> subprocess.CompletedProcess[str]:
@@ -203,10 +205,14 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 ], env=env, capture_output=True, text=True, timeout=20)
 
             flags = ("--home", str(linked_home), "--format", "json",
-                     "--components", "pi,claude harlequin,nvim vast-llm kubernetes-azure,pi")
+                     "--components", "pi,claude harlequin,nvim vast-llm,pi")
             result = run_preview("preview", *flags, home_in_env=True)
             ensure(result.returncode == 0, result.stderr)
-            ensure(not result.stderr, "preview printed unexpected diagnostics")
+            # The retired dependency name (kubernetes-azure, [retired.dependencies]) prints its one deprecation line.
+            deprecation = ("[bootstrap] Deprecated: --dependencies: 'kubernetes-azure' is no longer a dependency: the "
+                           "package lists install it with the component kubernetes-azure")
+            ensure(len(result.stderr.splitlines()) == 1 and result.stderr.startswith(deprecation),
+                   f"preview printed unexpected diagnostics: {result.stderr}")
             for command in [("preview",), ("--", "preview")]:
                 explicit_home = run_preview(*command, *flags)
                 if command[0] == "--" and not argparse_accepts_separator_before_subcommand():
@@ -216,7 +222,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
                            f"unexpected argparse result on Python {sys.version.split()[0]}: {explicit_home.stderr}")
                     continue
                 ensure(explicit_home.returncode == 0, explicit_home.stderr)
-                ensure(explicit_home.stdout == result.stdout and not explicit_home.stderr,
+                ensure(explicit_home.stdout == result.stdout and explicit_home.stderr == result.stderr,
                        f"unset HOME changed the {command!r} preview result")
                 missing_home = run_preview(*command)
                 ensure(missing_home.returncode == 2 and not missing_home.stdout and
@@ -229,8 +235,9 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure(report["selection"] == {"components": "explicit", "dependencies": "explicit"},
                    "flag or environment selection was lost")
             components = report["components"]
+            # kubernetes-azure: the component carrying the retired dependency name.
             ensure(set(components) == {"pi", "claude", "harlequin", "nvim", "vast-llm", "kubernetes-azure"},
-                   "preview did not use the explicit component selection")
+                   "preview did not use the explicit component selection and the retired name's carrier")
             ensure(components["claude"]["destinations"][0]["path"] == str(linked_home / ".claude"),
                    "Claude's declared root was not projected lexically")
             ensure("settings" in components["pi"]["managed_sections"], "Pi's managed categories were lost")
@@ -280,6 +287,39 @@ exec(code, {'__name__': '__main__', '__file__': script})
             text = output.getvalue()
             ensure(text.count("(none)") == 2 and "not a diff" in text, "text preview omitted empty selections or caveats")
             ensure(not home.exists(), "preview created a missing HOME")
+
+    def test_preview_selects_the_components_carrying_retired_dependency_names(self) -> None:
+        # [retired.dependencies]: a former dependency (kubectl) or a kept alias part of which moved (full) selects
+        # the components carrying it, as install does, with one deprecation line on stderr (#171, 8a).
+        manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[3] / "installer/manifest.toml")
+        full = set(manifest["aliases"]["dependencies"]["full"])
+        cases = {"kubectl": ("kubernetes-azure", set()), "full": ("toolkit", full)}
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw) / "home"
+            for name, (carrier, members) in cases.items():
+                for output_format in ("json", "text"):
+                    with self.subTest(name=name, format=output_format):
+                        output, errors = io.StringIO(), io.StringIO()
+                        with patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(output), \
+                                contextlib.redirect_stderr(errors), patch.object(
+                                    bootstrap.BootstrapApp, "__init__",
+                                    side_effect=AssertionError("preview entered the installer")):
+                            code = bootstrap.main(["preview", "--home", str(home), "--packages", "none",
+                                                   "--dependencies", name, "--format", output_format])
+                        self.assertEqual(code, 0, errors.getvalue())
+                        self.assertEqual(len(errors.getvalue().splitlines()), 1, errors.getvalue())
+                        self.assertIn(f"[bootstrap] Deprecated: --dependencies: {name!r} ", errors.getvalue())
+                        if output_format == "json":
+                            report = json.loads(output.getvalue())
+                            self.assertEqual(list(report["components"]), [carrier])
+                            self.assertEqual({dep for dep, config in report["dependencies"].items()
+                                              if config["selected"]}, members)
+                        else:
+                            text = output.getvalue()
+                            self.assertIn(f"\n  {carrier} [dependencies]: ", text)
+                            for member in members:
+                                self.assertRegex(text, rf"\n  {re.escape(member)}( = [^ ]+| >= [^ ]+)? \(selected")
+            self.assertFalse(home.exists(), "preview created a missing HOME")
 
     def test_directory_plan_inventories_each_root_once(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

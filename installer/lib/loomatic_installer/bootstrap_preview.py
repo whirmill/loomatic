@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from bootstrap_app.core import split_selector
+from bootstrap_app.core import dedupe, split_selector
 from bootstrap_app.selection import SelectionMixin
 from bootstrap_platforms import detect_platform
 
@@ -16,6 +16,8 @@ class _ManifestSelection(SelectionMixin):
         # install run (no home, repo inventory, runner or probes).
         self.manifest = manifest
         self.platform = detect_platform()
+        # Components carrying the retired dependency names resolve_dependencies was given ([retired.dependencies]).
+        self.retired_dependency_components: list[str] = []
 
 
 def _destination(declared: str, home: Path) -> dict[str, Any]:
@@ -35,6 +37,8 @@ def build_preview(
     selection = _ManifestSelection(manifest)
     selected_components = selection.resolve_components(components_raw)
     selected_dependencies = selection.resolve_dependencies(dependencies_raw)
+    # A retired dependency name selects the components that carry it now, as install does.
+    selected_components = dedupe([*selected_components, *selection.retired_dependency_components])
     components = {}
     for name in selected_components:
         config = selection.components[name]
