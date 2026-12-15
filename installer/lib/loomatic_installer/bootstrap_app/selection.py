@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from bootstrap_backups import run_backup_dir
-from bootstrap_manifest import PINNED_COMPONENTS, installed_marker, pinned_components, recorded_components
+from bootstrap_manifest import (PINNED_COMPONENTS, installed_marker, pinned_components, recorded_components,
+                                retired_dependencies, retired_dependency_notice, warn_deprecated)
 from bootstrap_platforms import detect_platform
 from bootstrap_sync import atomic_write_bytes
 from codex_source_inventory import CodexSourceInventory
@@ -68,6 +69,8 @@ class SelectionMixin:
         self.withheld_components: list[str] = []
         # The --dependencies selector the run was given, if any: a rerun that names components keeps it.
         self.explicit_dependencies: str | None = None
+        # Components carrying the retired dependency names --dependencies gave ([retired.dependencies]).
+        self.retired_dependency_components: list[str] = []
 
     def ensure_directory(self, path: Path) -> None:
         if self.runner.dry_run:
@@ -260,7 +263,7 @@ class SelectionMixin:
                 required.extend(implied.get(component, []))
         dependencies = manifest.get("dependencies", {})
         for component in sorted(selected):
-            # Components such as kubernetes-azure name the dependencies they install; one limited to some
+            # Components such as posting (uv) name the dependencies they install; one limited to some
             # platforms (`platforms`, herdr-app's cask or herdr-core) only there.
             required.extend(name for name in manifest.get("components", {}).get(component, {}).get("dependencies", [])
                             if self.platform.key in dependencies.get(name, {}).get("platforms", [self.platform.key]))
@@ -309,6 +312,19 @@ class SelectionMixin:
         )
 
     def resolve_dependencies(self, raw: str | None) -> list[str]:
+        """The dependencies raw selects. A retired name ([retired.dependencies]) selects none: it is dropped with a
+        deprecation line, and the components carrying it go to retired_dependency_components (install adds them)."""
+        retired = retired_dependencies(self.manifest)
+        tokens = split_selector(raw or "")
+        moved = [token for token in tokens
+                 if token in retired and token not in self.dependencies and token not in self.dependency_aliases()]
+        for token in moved:
+            warn_deprecated(retired_dependency_notice(token, retired[token], "--dependencies", "--components"))
+            self.retired_dependency_components = dedupe([*self.retired_dependency_components, *retired[token]])
+        if moved:
+            kept = [token for token in tokens if token not in moved]
+            # Only retired names: no dependency of the run's own (not the defaults, as an empty selector would be).
+            raw = ",".join(kept) if kept else "none"
         return self._resolve_named_selection(
             raw,
             defaults=self.default_dependencies(),

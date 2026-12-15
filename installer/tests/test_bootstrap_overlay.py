@@ -424,6 +424,42 @@ class OverlayTests(unittest.TestCase):
             with self.assertRaisesRegex(BootstrapError, f"unknown '{token}'"):
                 self.load()
 
+    def test_retired_dependency_names_select_the_components_carrying_them_with_a_deprecation_line(self) -> None:
+        # [retired.dependencies]: a former dependency name -> the components carrying it now (empty: a manual step).
+        manifest = {**SELECTABLE, "retired": {"dependencies": {"old-tool": ["extra"], "old-pair": ["kit", "other"],
+                                                               "manual-tool": []}}}
+        self.manifest('[selection]\ndependencies = ["tool", "old-tool", "manual-tool"]\n'
+                      '[machines.box2.selection]\ndependencies = ["old-pair"]\n')
+        catalog = SelectionCatalog.of(manifest)
+        try:
+            common = load_overlay(self.overlay, self.home, env={}, catalog=catalog).selection
+        except BootstrapError as error:
+            self.fail(f"a retired dependency name was refused: {error}")
+        self.assertEqual((common.components, common.dependencies), (("extra",), ("tool",)))
+        self.assertEqual(len(common.deprecations), 2, common.deprecations)
+        self.assertIn("overlay: [selection] dependencies: 'old-tool' is no longer a dependency: the package lists "
+                      "install it with the component extra", common.deprecations[0])
+        self.assertIn("name extra in [selection] components and drop 'old-tool'", common.deprecations[0])
+        self.assertIn("'manual-tool' is no longer a dependency: it is a documented manual step now",
+                      common.deprecations[1])
+        box2 = load_overlay(self.overlay, self.home, machine="box2", env={}, catalog=catalog).selection
+        self.assertEqual(box2.components, ("extra", "kit", "other"))
+        self.assertIn("[machines.box2.selection] dependencies: 'old-pair'", box2.deprecations[-1])
+        # Logged once each, on stderr, when the overlay is set.
+        errors = io.StringIO()
+        with quiet(), contextlib.redirect_stderr(errors):
+            self.app(manifest, dry_run=True).set_overlay(self.overlay, None)
+        self.assertEqual([line.split(": ", 2)[:2] for line in errors.getvalue().splitlines()],
+                         [["[bootstrap] Deprecated", "overlay"]] * 2)
+        # A retired name only for dependencies, and any other unknown name still fails closed.
+        for text, pattern in (('[selection]\ncomponents = ["old-tool"]\n', "components: unknown 'old-tool'"),
+                              ('[selection]\ndependencies = ["old-tool", "nope"]\n', "dependencies: unknown 'nope'")):
+            with self.subTest(text=text):
+                self.manifest(text)
+                with self.assertRaisesRegex(BootstrapError, pattern):
+                    load_overlay(self.overlay, self.home, env={}, catalog=catalog)
+
+
     def test_the_selection_shape_is_checked(self) -> None:
         for text, pattern in (
                 ('[selection]\ncomponents = ["extra"]\nfiles = ["x"]\n', r"\[selection\]: unknown keys files"),
