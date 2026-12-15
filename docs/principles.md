@@ -16,7 +16,7 @@ issue that tracks it when there is one.
 - **Root contract:** the instruction file a harness always loads at start. Loomatic renders four of them from
   the sources in [`contracts/`](../contracts/) and installs them as `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
   `~/.pi/agent/AGENTS.md` and `~/.gemini/GEMINI.md` (the committed copies sit under `dotfiles/claude/`,
-  `dotfiles/codex/`, `pi/` and `dotfiles/antigravity/`). The `AGENTS.md` at the top of this repository is not one of them: it is this
+  `dotfiles/codex/`, `dotfiles/pi/` and `dotfiles/antigravity/`). The `AGENTS.md` at the top of this repository is not one of them: it is this
   repository's own hand-written guidelines.
 - **Multiplexer:** the terminal program that holds many sessions in panes and tabs. Loomatic works with two,
   [Rex](rex.md) and [Herdr](herdr.md).

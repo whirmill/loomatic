@@ -1,4 +1,4 @@
-# Settings the Pi baseline (pi/.pi/agent/settings.json and web-search.json) once managed and no longer
+# Settings the Pi baseline (dotfiles/pi/.pi/agent/settings.json and web-search.json) once managed and no longer
 # does. Sync removes each only while the installed entry or value is exactly a formerly managed one; anything
 # the user changed or added stays, and an entry the baseline still manages is an error. When you remove
 # something from the baseline, list it here.
@@ -11,7 +11,7 @@
 # skills: managed skills entries (the "-<path>" exclusions) the baseline dropped.
 # packages: packages entries exactly as the baseline last wrote them ("npm:name@version", or the table).
 # [[web_search_keys]]: like [[keys]], for web-search.json.
-# [[models_json]]: a models.json model (pi/.pi/agent/models.json) the baseline dropped, removed while the
+# [[models_json]]: a models.json model (dotfiles/pi/.pi/agent/models.json) the baseline dropped, removed while the
 # installed entry equals one of its former tables exactly (a model you changed or extended stays; write numbers
 # as models.json does: 1 and 1.0 differ). Its
 # provider is never removed, even when left with no models.

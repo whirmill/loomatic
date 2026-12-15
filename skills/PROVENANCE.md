@@ -25,7 +25,7 @@ its public snapshot.
 | skills/frontend-design | codex/.codex/skills/frontend-skill | openai/skills (.curated/frontend-skill), Apache-2.0 (LICENSE.txt) | Accessibility core merged; agents/openai.yaml dropped |
 | skills/frontend-design/references/WCAG.md | codex/.codex/skills/accessibility | addyosmani/web-quality-skills; upstream license applies | Copied unchanged; A11Y-PATTERNS.md not copied |
 | project-resources/azure-devops-pipeline-triage | codex/.codex/skills/azure-devops-pipeline-triage | first-party | Project-scoped; delegation section replaced |
-| prompts/handoff.md | codex/.codex/skills/orchestration-workflow/assets/handoff.md | first-party | Reduced to a prompt template |
+| dotfiles/pi/.pi/agent/prompts/handoff.md | codex/.codex/skills/orchestration-workflow/assets/handoff.md | first-party | Reduced to a prompt template |
 
 Not adapted: onepassword-environments (intentionally MCP-only), orchestration
 helpers and contract v2 (unused), Codex agent profiles, bundles and openai.yaml.

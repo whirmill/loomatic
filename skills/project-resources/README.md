@@ -39,7 +39,7 @@ or `railway skills install`: they would also write ~/.pi/agent/skills.
 From the project repository root, with `R` pointing at this directory:
 
 ```sh
-R=/path/to/loomatic/pi/project-resources
+R=/path/to/loomatic/skills/project-resources
 name=azure-devops-pipeline-triage
 mkdir -p .pi/skills && cp -R "$R/$name" .pi/skills/
 exclude="$(git rev-parse --git-path info/exclude)"
