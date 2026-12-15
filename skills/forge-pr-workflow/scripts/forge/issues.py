@@ -121,7 +121,9 @@ def move_status(repo: Repo, args: argparse.Namespace) -> list[str]:
 def open_pr(repo: Repo, args: argparse.Namespace) -> list[str]:
     branch = git("rev-parse", "--abbrev-ref", "HEAD")
     default = gh_json("repo", "view", repo.slug, "--json", "defaultBranchRef")["defaultBranchRef"]["name"]
-    if branch in ("HEAD", default):
+    # The configured develop branch when the repository has one (a promotion PR into main is opened by hand).
+    base = args.base or repo.develop or default
+    if branch in ("HEAD", default, repo.develop, base):
         raise Stop(f"run open from the task branch, not {branch}")
     issue = view_issue(repo, args.issue)
     head = git("rev-parse", "HEAD")
@@ -141,11 +143,11 @@ def open_pr(repo: Repo, args: argparse.Namespace) -> list[str]:
         handle.write(body)
     try:
         url = run("gh", "pr", "create", "-R", repo.slug, "--draft", "--title", args.title, "--body-file", handle.name,
-                  "--head", branch, "--base", default).stdout.strip().splitlines()[-1]
+                  "--head", branch, "--base", base).stdout.strip().splitlines()[-1]
     finally:
         os.unlink(handle.name)
     run("gh", "issue", "comment", str(args.issue), "-R", repo.slug, "--body", f"Draft PR: {url}")
-    return [f"PR       draft created with `{link}`: {url}", f"Issue    #{issue['number']} commented with the PR link"]
+    return [f"PR       draft created into {base} with `{link}`: {url}", f"Issue    #{issue['number']} commented with the PR link"]
 
 
 def closing_numbers(repo: Repo, pr: dict[str, Any]) -> list[int]:

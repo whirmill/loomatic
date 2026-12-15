@@ -57,14 +57,27 @@ def remove_worktree(repo: Repo, branch: str, head: str, path: Path | None, defau
     return lines
 
 
+def after_develop_merge(repo: Repo, develop: str, default: str, path: Path | None, default_path: Path,
+                        merged_sha: str) -> list[str]:
+    """After a merge into the develop branch: no issue is closed, no machine fast-forwarded and no post_merge
+    run (main has not changed); only this machine's develop is brought to the merge."""
+    if path:
+        local = fast_forward(repo, develop, path, merged_sha)
+        where = f"{develop} == {repo.remote}/{develop} == {local[:12]} in {path}"
+    else:
+        git("fetch", repo.remote, f"+refs/heads/{develop}:refs/remotes/{repo.remote}/{develop}", cwd=default_path)
+        where = f"{repo.remote}/{develop} fetched at {git('rev-parse', f'{repo.remote}/{develop}', cwd=default_path)[:12]}"
+    return [f"Develop  {where}",
+            f"Issue    none closed, no machine fast-forwarded and no post_merge run: {default} has not changed",
+            f"Promote  the change reaches {default} with the stage's promotion PR ({develop} -> {default})"]
+
+
 def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
     settings = gh_json("repo", "view", repo.slug, "--json",
                        "defaultBranchRef,deleteBranchOnMerge,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed")
     default = settings["defaultBranchRef"]["name"]
     pr = view_pr(repo, args.pr)
     branch = pr["headRefName"]
-    if pr["baseRefName"] != default:
-        raise Stop(f"PR #{args.pr} targets {pr['baseRefName']}, not the default branch {default}; ask the user")
     if len(args.head) >= 7 and pr["headRefOid"].startswith(args.head.lower()):
         args.head = pr["headRefOid"]
     if pr["headRefOid"] != args.head:
@@ -77,11 +90,19 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
         else:
             repo = head_config(repo, pr, args.head, args.repo)
         announce(repo, args.command)
+    # A PR into the configured develop branch merges there only: main gets it with the stage's promotion PR.
+    develop = repo.develop if repo.develop and pr["baseRefName"] == repo.develop else None
+    if pr["baseRefName"] != default and not develop:
+        also = f" or the develop branch {repo.develop}" if repo.develop else ""
+        raise Stop(f"PR #{args.pr} targets {pr['baseRefName']}, not the default branch {default}{also}; ask the user")
     trees = worktrees()
     default_path = trees.get(default)
     if not default_path:
         raise Stop(f"no worktree has {default} checked out")
     require_clean(default_path, "default")
+    develop_path = trees.get(develop) if develop else None
+    if develop_path:
+        require_clean(develop_path, "develop")
     feature_path = trees.get(branch)
     if feature_path:
         require_clean(feature_path, "feature")
@@ -103,9 +124,12 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
         if pr["isDraft"]:
             run("gh", "pr", "ready", str(args.pr), "-R", repo.slug)
             lines.append("Ready    marked ready for review")
-        lines.append(f"Checks   {checks_verdict(repo, args.pr, args.allow_no_checks)}")
-        merged = merge(repo, pr, settings, args.head)
+        lines.append(f"Checks   {checks_verdict(repo, args.pr, args.allow_no_checks, develop=bool(develop))}")
+        merged = merge(repo, pr, settings, args.head, queue=not develop)
     lines.append(f"Merged   {merged}")
+    if develop:
+        return lines + after_develop_merge(repo, develop, default, develop_path, default_path, merged.split()[0]) + \
+            remove_worktree(repo, branch, args.head, feature_path, default_path, args.delete_branches)
     lines += close_issues(repo, pr, merged)
     local_default = fast_forward(repo, default, default_path, merged.split()[0])
     lines.append(f"Default  {default} == {repo.remote}/{default} == {local_default[:12]} in {default_path}")
