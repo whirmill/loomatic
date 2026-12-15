@@ -627,7 +627,7 @@ overlay's `[selection]` or `--components`.
 
 | Component | Source | Installs to |
 |---|---|---|
-| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`, and its dependencies: the Neovim toolchain (`neovim tree-sitter c-compiler make unzip tar curl ripgrep fd`), the default language servers (`lsp` alias), `stylua`, `ruff`, `lazygit` |
+| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`, and its dependencies: the Neovim toolchain (`neovim tree-sitter c-compiler make unzip tar curl ripgrep fd`), the default language servers (`lsp` alias), `stylua`, `ruff`, and `lazygit` from the package lists |
 | `ssh` | `dotfiles/ssh/` | `~/.ssh/config` |
 
 Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
@@ -637,7 +637,10 @@ packages run each launcher job with `mux-job`, from the default `mux` component:
 `discord` ([Discord bot CLI](discord.md)),
 `browser-debug` ([Playwright CLI](browser-tools-and-process-lifecycle.md)), `semgrep` (Semgrep with local rules),
 `posting` ([API client](posting.md)),
-and `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)).
+`lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)),
+`toolkit` (the people tools, [above](#install-behavior) and in the [package lists](#package-sources)), and the
+stack-specific tools `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli` and
+`dive` ([Opt-in tools](#opt-in-tools)).
 The configuration-only sync keeps an opt-in component current only where
 it is installed: the install record names it, or its installed marker exists.
 The marker is `~/.local/state/loomatic/<component>.installed`, written by the
@@ -662,7 +665,7 @@ record entry or an adopted dependency) and retires it elsewhere: an exact copy
 goes to the bootstrap backup, an edited copy stays and is reported. Selecting
 such a component alone (`--components browser-debug`) also syncs the installed
 harnesses in the same run, so the skill arrives at once. A dependencies-kind
-component (`browser-debug`, `semgrep`, `lazydocker`, `kubernetes-azure`) is only
+component (`browser-debug`, `semgrep`, `lazydocker`, `toolkit`, `kubernetes-azure`) is only
 its dependencies: with `--skip-dependency-install` one the home does not have yet
 is neither marked, recorded nor enabled (one it has stays, with its skill). No contract and no always-installed skill says "if
 installed"; the contracts keep only tool-neutral rules (static analyzers with
@@ -673,20 +676,21 @@ in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repos
 Default dependencies are minimal: `git zsh herdr`; Linux adds `rex`, the pinned Rex server and CLI binary, so a
 Linux machine can be a Rex host. Loomatic installs what its defaults and the agents need, and nothing for people
 alone; everything else is opt-in, through the overlay's
-[`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own) or `--dependencies`:
+[`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own), `--components` or `--dependencies`:
 - the `nvim` component brings the editor's toolchain, the default language servers (`lsp` alias,
-  [Language servers](#language-servers)), `stylua`, `ruff` and `lazygit`;
-- the `toolkit` alias is the people tools (`bat btop watch direnv tree pv gitleaks lazygit`);
-- the `full` alias is every former default (the `base` toolchain `git zsh curl neovim tree-sitter c-compiler make
-  unzip tar ripgrep fd bat fzf jq timeout watch direnv nvm gh lazygit btop tree pv herdr`, the `lsp` alias,
-  `gitleaks`, `yamllint`, the `agent-shell` tools and `ruff`) plus `playwright-cli`, which otherwise comes with the
-  opt-in `browser-debug` component;
+  [Language servers](#language-servers)), `stylua`, `ruff` and `lazygit` (from the package lists);
+- the `toolkit` component is the people tools (`bat btop watch direnv tree pv lazygit`, and `gitleaks` from mise),
+  from the [package lists](#package-sources);
+- the `full` alias is every former default still a dependency (the `base` toolchain `git zsh curl neovim tree-sitter
+  c-compiler make unzip tar ripgrep fd fzf jq timeout nvm gh herdr`, the `lsp` alias, `yamllint`, the `agent-shell`
+  tools and `ruff`) plus `playwright-cli`, which otherwise comes with the opt-in `browser-debug` component; naming
+  `full` (or `base`) also selects the `toolkit` component ([Retired dependency names](#retired-dependency-names));
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
 components and dependencies, so `nvim` and `ssh` stay synced; the recorded dependencies are updated by an explicit
 install that selects them (`deps install --dependencies <names>`); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
-`components = ["nvim", "ssh"]`, `dependencies = ["full"]` restores the former default set).
+`components = ["nvim", "ssh", "toolkit"]`, `dependencies = ["full"]` restores the former default set).
 Harness components also pull their own CLIs (`claude-code`, `codex-cli`,
 `pi-coding-agent`, `antigravity-cli`, `worktrunk`) and the agent toolbelt every root contract names:
 `agent-search` (`ripgrep fd jq fzf gh`) and `agent-shell`, plus `agent-checks` (`timeout yamllint`, the
@@ -705,16 +709,15 @@ manager. Notable install paths:
   or `openssl` (macOS and Linux ship one).
 - On macOS `timeout` comes from Homebrew `coreutils`, which links it unprefixed
   and g-prefixes only the tools macOS already has; `gnubin` stays off `PATH`, so
-  the BSD tools are not shadowed. Linux already ships it in `coreutils`. `watch`
-  is the Homebrew formula on macOS and `procps` on Linux.
-- `lazygit` comes from Homebrew, dnf, pacman or yay when missing; with apt
-  (Ubuntu 24.04 and Debian 12 have no package) or without a supported package
-  manager it is the pinned, SHA-256-verified 0.67.0 release under
-  `~/.local/share/lazygit/0.67.0`, linked from `~/.local/bin`.
-- `btop` (the resource monitor `mux-layout ops` opens) comes from the native
-  package manager, installed only when missing: btop publishes Linux builds
-  only, so a pinned release could not cover macOS, and every supported
-  distribution packages it.
+  the BSD tools are not shadowed. Linux already ships it in `coreutils`.
+- The `toolkit` component's tools come from the [package lists](#package-sources): `bat`, `btop` (the resource
+  monitor `mux-layout ops` opens), `watch`, `direnv`, `tree`, `pv` and `lazygit` (`nvim`'s too) unpinned, from
+  `installer/Brewfile.optional` on macOS (`brew bundle --no-upgrade` keeps an installed version) and the distribution
+  on Linux (`watch` is `procps-ng`; checked, a missing one named with its `sudo pacman -S` and exit 75); `gitleaks`
+  8.30.1 (secret scanning: `gitleaks git` over history, `gitleaks git --staged` or `gitleaks dir` before a commit)
+  from `installer/mise.toml`, locked in `installer/mise.lock`, linked from `~/.local/bin/gitleaks`. The bootstrap
+  installs only the CLIs and adds no hook or CI job. A former archive install's `~/.local/bin` link moves to the run's
+  backup; its `~/.local/share/<tool>/<version>` directory is left for manual removal.
 - The `agent-shell` tools come from Homebrew when it is available (macOS), which
   keeps upgrading them; the manifest version is only a floor. Without Homebrew
   they are pinned, checksum-verified upstream releases under
@@ -728,12 +731,8 @@ manager. Notable install paths:
   linked from `~/.local/bin/ruff`; only that managed copy satisfies the pin
   (`bootstrap.py pins --dependencies ruff` reports a newer release). The
   bootstrap installs the CLI only and configures no project for it.
-- `gitleaks` 8.30.1 (secret scanning: `gitleaks git` over history, `gitleaks git --staged` or
-  `gitleaks dir` before a commit) is an exact, SHA-256-verified release pin under
-  `~/.local/share/gitleaks/8.30.1`; the bootstrap installs only the CLI and adds no hook or CI job.
 - `yamllint` 1.38.0 (the YAML linter the implementation skill's focused checks run) is an exact
   uv tool like `ruff` (`--exclude-newer 2026-01-14T00:00:00Z`), linked from `~/.local/bin/yamllint`.
-- `tree` and `pv` come from the native package manager, installed only when missing.
 - The `nvim` alias guarantees Neovim `0.12+` and tree-sitter CLI `0.26.1+`; on
   Linux an older distro Neovim is shadowed by a checksum-verified `0.12.6` archive.
 - On Linux, as on macOS, Claude Code, Codex, agy, Worktrunk and `herdr` always
@@ -784,47 +783,72 @@ same npm package, named for the four servers it gives.
 
 ### Opt-in tools
 
-Stack-specific tools are dependencies outside every default and alias: install one on the machines that need it
-with `deps install --dependencies <names>`, or list them under `dependencies` in your overlay's
+Stack-specific tools are opt-in components, one per tool, outside every default: install one on the machines that
+need it with `install --yes --components <names>`, or list them under `components` in your overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own) (per machine under
-`[machines.<label>.selection]`), never in this manifest; an explicit install (`install --yes` with the overlay,
-or `deps install`) keeps them current there afterwards (the post-merge sync installs no dependency). The release tools are exact, SHA-256-verified pins under `~/.local/share/<tool>/<version>`, linked
-from `~/.local/bin`, where only the managed copy satisfies the pin; the package-manager tools install only when
-missing and keep any version.
+`[machines.<label>.selection]`), never in this manifest; an explicit install (`install --yes` with the overlay) keeps
+them current there afterwards (the post-merge sync installs no package). They come from the
+[package lists](#package-sources): the pinned ones from `installer/mise.toml` (`mise install --locked`, checked against
+`installer/mise.lock`) or `installer/uv-tools.toml`, the unpinned ones from `installer/Brewfile.optional` on macOS and
+the distribution (`installer/linux-packages.txt`, checked, never installed with `sudo`) on Linux.
 
-| Dependency | Tool | How |
-|---|---|---|
-| `pandoc` | document converter | native package (`pandoc-cli` on Arch); no LaTeX engine |
-| `act` | GitHub Actions run locally in Docker (needs a running Docker) | act 0.2.99 release |
-| `psql` | PostgreSQL client for databases outside Docker | Homebrew `libpq` (keg-only, put on `PATH` by `env.zsh`), `postgresql-client` (apt), `postgresql` (dnf), `postgresql-libs` (pacman, yay) |
-| `redis-cli` | Redis/Valkey client for servers outside Docker | Homebrew `redis` (not started), `redis-tools` (apt), `redis` (dnf), `valkey` (pacman, yay); `valkey-cli` also counts |
-| `hadolint` | Dockerfile linter | hadolint 2.16.1 release |
-| `ty` | Astral's Python type checker | uv tool `ty==1.4.0` (`--exclude-newer 2026-12-11T00:00:00Z`) |
-| `bash` | bash 4+ on macOS (`/bin/bash` is 3.2) | Homebrew `bash`, macOS only; probed in the C locale |
-| `tfswitch` | Terraform version switcher | tfswitch 1.21.0 release |
-| `1password-cli` | 1Password CLI `op` | Homebrew cask `1password-cli` on macOS; the 2.43.0 zip from cache.agilebits.com on Linux (SHA-256 recorded at pin time: 1Password publishes a detached `op.sig`, no checksum file) |
-| `dive` | Docker image layer explorer, beside `lazydocker` | dive 0.13.1 release |
+| Component | Tool | macOS | Linux |
+|---|---|---|---|
+| `pandoc` | document converter; no LaTeX engine | Homebrew `pandoc` | distro `pandoc-cli` |
+| `act` | GitHub Actions run locally in Docker (needs a running Docker) | mise `aqua:nektos/act` 0.2.99 | same |
+| `psql` | PostgreSQL client for databases outside Docker | Homebrew `libpq` (keg-only, put on `PATH` by `env.zsh`) | distro `postgresql-libs` |
+| `redis-cli` | Redis/Valkey client for servers outside Docker | Homebrew `redis` (not started) | distro `valkey` (`valkey-cli`, and its `redis-cli` link) |
+| `hadolint` | Dockerfile linter | mise `aqua:hadolint/hadolint` 2.16.1 | same |
+| `ty` | Astral's Python type checker | uv tool `ty==1.4.0` (`exclude-newer 2026-12-11T00:00:00Z`) | same |
+| `bash` | bash 4+ on macOS (`/bin/bash` is 3.2) | Homebrew `bash` | nothing (the distribution's bash) |
+| `tfswitch` | Terraform version switcher | mise `github:warrensbox/terraform-switcher` 1.21.0 | same |
+| `1password-cli` | 1Password CLI `op` | Homebrew cask `1password-cli` | manual: 1Password's documented Linux install ([Bootstrap order](#full-profile-arch-family-linux)) |
+| `dive` | Docker image layer explorer, beside `lazydocker` | mise `aqua:wagoodman/dive` 0.13.1 | same |
 
-Loomatic never runs `op`: its dependency has no version probe, so neither install nor doctor executes it, and
-nothing signs in or reads a secret with it. The stack-specific language servers are opt-in the same way
-([Language servers](#language-servers)), and so are `k9s`, `stern` and `argocd`, through the `kubernetes-azure`
-component. Everything above at once, for example:
+Loomatic never runs `op`: nothing probes it, signs in or reads a secret with it. The stack-specific language servers
+are opt-in through their dependencies ([Language servers](#language-servers)), and so are `k9s`, `stern` and
+`argocd`, through the `kubernetes-azure` component. Everything above at once, for example:
 
 ```sh
-python3 installer/sync.py deps install --yes --dependencies \
-  lsp-extra,pandoc,act,psql,redis-cli,hadolint,ty,bash,tfswitch,1password-cli,dive
-python3 installer/sync.py install --yes --components kubernetes-azure --dependencies none
+python3 installer/sync.py deps install --yes --dependencies lsp-extra
+python3 installer/sync.py install --yes --components \
+  kubernetes-azure,pandoc,act,psql,redis-cli,hadolint,ty,bash,tfswitch,1password-cli,dive
 ```
 
-(`bash` is macOS only: drop it on Linux; an overlay `[selection]` that names it leaves it out there by itself.)
 The same set as an overlay selection:
 
 ```toml
 [selection]
-components = ["kubernetes-azure"]
-dependencies = ["lsp-extra", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch",
-                "1password-cli", "dive"]
+components = ["kubernetes-azure", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch",
+              "1password-cli", "dive"]
+dependencies = ["lsp-extra"]
 ```
+
+### Retired dependency names
+
+When a group's packages move to the package lists (#171, stage 8a), its former dependency names and aliases become
+opt-in components. `installer/manifest.toml`'s `[retired.dependencies]` maps each former name to the components that
+carry it now (an empty list: a documented manual step). `--dependencies` and an overlay's `[selection]` `dependencies`
+still accept a retired name: it selects those components, and the install prints one deprecation line naming the new
+spelling, for example:
+
+```text
+[bootstrap] Overlay selection [selection] dependencies: 'dive' is a retired dependency name: it selects the component dive now; name it under components instead (docs/bootstrap.md, "Retired dependency names")
+```
+
+A name that is still an alias keeps its other members (`full` and `base` select their remaining dependencies and the
+`toolkit` component). Move the names from `dependencies` to `components` in your overlay when convenient; a name
+that is neither a dependency, an alias nor a retired name still fails closed. `deps install` installs no component:
+it names the `install --components` command instead. A home whose install record lists every former dependency a
+component adopts (`adopts_dependencies`) counts as having that component, so its selection carries over.
+
+| Former name | Now selects |
+|---|---|
+| `toolkit`, `bat`, `btop`, `watch`, `direnv`, `tree`, `pv`, `gitleaks`, `lazygit` | the `toolkit` component |
+| `full`, `base` (still aliases) | their remaining members and the `toolkit` component |
+| `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli`, `dive` | the component of the same name |
+
+Each group's pull request adds its own former names to the table (one line per key, sorted).
 
 ### Kubernetes on Azure (opt-in)
 
@@ -934,7 +958,8 @@ Moving a pin is a repository change followed by a bootstrap on every machine.
 ## Package sources
 
 **Status: the stage 8 target (#171), partly the installer's behavior.** The package lists and the steps that read
-them exist; the first 8a pull request moved rows 6, 7 and 9 (posting, lazydocker, harlequin). Until each other 8a
+them exist; the first 8a pull request moved rows 6, 7 and 9 (posting, lazydocker, harlequin), the optional-toolkit one rows 8,
+31, 35, 36, 43 to 46, 62, 72 and 75 to 82 (the `toolkit` component and the opt-in tools; lazygit for `nvim` too). Until each other 8a
 pull request moves its group, `installer/manifest.toml` installs the rest as the sections above describe. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
@@ -1046,7 +1071,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 5 | antigravity-cli | default (antigravity) | mise `http:antigravity-cli` 1.5.28, `rename_exe = "agy"` | same | — | F4: url and sha256 per platform |
 | 6 | posting | opt-in | uv `posting==2.11.1` | same | — | PyPI, `exclude-newer` |
 | 7 | lazydocker | opt-in | mise `aqua:jesseduffield/lazydocker` 0.25.2 | same | — | Lock sha256 |
-| 8 | dive | opt-in | mise `aqua:wagoodman/dive` 0.13.1 | same | — | aqua checksum |
+| 8 | dive | opt-in (dive) | mise `aqua:wagoodman/dive` 0.13.1 | same | — | aqua checksum |
 | 9 | harlequin | opt-in | uv `harlequin==2.18.0`, with its extras | same | — | PyPI |
 | 10 | kubectl | opt-in (kubernetes-azure) | mise `aqua:kubernetes/kubernetes/kubectl` 1.37.4 | same | — | aqua checksum |
 | 11 | helm | opt-in (kubernetes-azure) | mise `aqua:helm/helm` 4.3.3 | same | — | aqua checksum |
@@ -1100,7 +1125,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 59 | lsp-tailwind | opt-in (lsp-extra) | mise `npm:@tailwindcss/language-server` 0.16.0 | same | — | F6 sidecar; cutoff 2026-07-18 |
 | 60 | lsp-go | opt-in (lsp-extra) | mise `go:golang.org/x/tools/gopls` 0.25.0 | same | — | Go checksum database; the host's Go |
 | 61 | lsp-terraform | opt-in (lsp-extra) | mise `aqua:hashicorp/terraform-ls` 0.39.1 | same | — | aqua checksum |
-| 62 | tfswitch | opt-in | mise `github:warrensbox/terraform-switcher` 1.21.0 | same | — | Lock sha256 |
+| 62 | tfswitch | opt-in (tfswitch) | mise `github:warrensbox/terraform-switcher` 1.21.0 | same | — | Lock sha256 |
 | 63 | lsp-sql | opt-in (lsp-extra) | mise `github:supabase-community/postgres-language-server` 0.28.2 | same | — | Lock sha256 |
 | 64 | worktrunk | default (every harness) | mise `aqua:max-sixty/worktrunk` 0.84.0 | same | — | aqua checksum; cosign or attestations at lock |
 | 65 | uv | default (agent-shell) | BF `uv` | mise `aqua:astral-sh/uv` 0.13.9 (F12) | — | GitHub attestations at lock; a distro uv may lag the minimum |
@@ -1113,14 +1138,14 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 72 | gitleaks | opt-in (toolkit) | mise `aqua:gitleaks/gitleaks` 8.30.1 | same | — | Lock sha256 |
 | 73 | yamllint | default (agent-checks) | uv `yamllint==1.38.0` | same | — | PyPI |
 | 74 | glab | default (agent-shell) | BF `glab` | mise `aqua:gitlab.com/gitlab-org/cli` 1.131.0 | — | aqua checksum; bumped by hand |
-| 75 | pandoc | opt-in | BFO `pandoc` | distro `pandoc-cli` | — | |
-| 76 | act | opt-in | mise `aqua:nektos/act` 0.2.99 | same | — | Lock sha256 |
-| 77 | psql | opt-in | BFO `libpq` | distro `postgresql-libs` | — | |
-| 78 | redis-cli | opt-in | BFO `redis` | distro `valkey` | — | |
-| 79 | hadolint | opt-in | mise `aqua:hadolint/hadolint` 2.16.1 | same | — | GitHub attestations at lock |
-| 80 | ty | opt-in | uv `ty==1.4.0` | same | — | PyPI |
-| 81 | bash | opt-in, macOS | BFO `bash` | n/a | n/a | |
-| 82 | 1password-cli | opt-in | BFO cask `1password-cli` | manual (F8) | — | 1Password publishes signatures, no checksum |
+| 75 | pandoc | opt-in (pandoc) | BFO `pandoc` | distro `pandoc-cli` | — | |
+| 76 | act | opt-in (act) | mise `aqua:nektos/act` 0.2.99 | same | — | Lock sha256 |
+| 77 | psql | opt-in (psql) | BFO `libpq` | distro `postgresql-libs` | — | |
+| 78 | redis-cli | opt-in (redis-cli) | BFO `redis` | distro `valkey` | — | |
+| 79 | hadolint | opt-in (hadolint) | mise `aqua:hadolint/hadolint` 2.16.1 | same | — | GitHub attestations at lock |
+| 80 | ty | opt-in (ty) | uv `ty==1.4.0` | same | — | PyPI |
+| 81 | bash | opt-in (bash), macOS | BFO `bash` | n/a | n/a | |
+| 82 | 1password-cli | opt-in (1password-cli) | BFO cask `1password-cli` | manual (F8) | — | 1Password publishes signatures, no checksum |
 | 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.186.0` | same | — | PyPI |
 
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
@@ -1457,7 +1482,7 @@ history skip in a clone without it, saying so.
   creates an absent directory, and a dry run only reports it. Bundles Antigen
   clones later (the first interactive shell, `antigen update`) get the umask's
   mode until the next sync.
-- direnv (opt-in, `toolkit` alias) is hooked into your interactive TTY shells
+- direnv (opt-in, `toolkit` component) is hooked into your interactive TTY shells
   only: an `.envrc` you have `direnv allow`ed loads on `cd` into its directory
   (or a subdirectory) and unloads on leaving, so a per-client tool identity
   (for example a dedicated `AZURE_CONFIG_DIR` or `KUBECONFIG`) never changes the

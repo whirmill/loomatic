@@ -53,8 +53,8 @@ itself is not installed or configured by either component.
 lazydocker                    # the local daemon (DOCKER_HOST, else the default socket)
 ```
 
-Beside it, the opt-in `dive` dependency (dive 0.13.1, an exact SHA-256-verified
-release pin, `python3 installer/sync.py deps install --dependencies dive --yes`)
+Beside it, the opt-in `dive` component (dive 0.13.1 from `installer/mise.toml`,
+locked in `installer/mise.lock`, `python3 installer/sync.py install --yes --components dive`)
 explores an image's layers and wasted space: `dive <image>`.
 
 No managed config: its colors follow the terminal's palette (Dracula in Rex
