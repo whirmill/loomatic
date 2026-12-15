@@ -30,20 +30,26 @@ Reference: <https://antigravity.google/docs/>.
 python3 installer/sync.py install --yes --packages antigravity,engram-memory,orchestration
 # Configuration only; no installation, login or model call.
 python3 installer/sync.py install --yes --packages antigravity --skip-dependency-install
-python3 installer/sync.py doctor --components antigravity --dependencies antigravity-cli,worktrunk
+python3 installer/sync.py doctor --components antigravity --dependencies worktrunk
 ```
 
-The installer downloads the pinned official 1.5.28 archive (macOS and Linux
-glibc, x64/ARM64; SHA-256 recorded from the release manifest's SHA-512-verified
-download) into `~/.local/share/antigravity/1.5.28` and links `~/.local/bin/agy`.
-It skips the upstream `agy install` shell setup: `~/.local/bin` is already on
-`PATH` through the managed zsh. The pin is exact and identical on every machine,
-and only that managed copy satisfies it: `~/.local/bin/agy` must link into
-`~/.local/share/antigravity/1.5.28` and report 1.5.28. Any other `agy` is replaced,
-even at 1.5.28: an older, newer or unmanaged one is reported, and a different
-`~/.local/bin/agy` (the upstream installer's plain copy) moves to the bootstrap
-backup. A pinned
-directory a self-update rewrote in place is reinstalled from the verified archive.
+The CLI comes from the package lists ([package sources](bootstrap.md#package-sources), F4):
+`installer/mise.toml` names the `http:antigravity-cli` key at 1.5.28 with each
+platform's official archive URL and SHA-256 (macOS and Linux glibc, x64/ARM64;
+recorded from the release manifest's SHA-512-verified download, kept by hand at
+each pin bump), and an explicit install runs `mise install --locked`, which checks
+the archive against them and `installer/mise.lock`, renames its `antigravity`
+executable to `agy` and installs it under mise's installs
+(`~/.local/share/mise/installs/http-antigravity-cli/1.5.28/agy`), linked from
+`~/.local/bin/agy`. It skips the upstream `agy install` shell setup: `~/.local/bin`
+is already on `PATH` through the managed zsh. The pin is exact and identical on
+every machine. A different `~/.local/bin/agy` (the upstream installer's plain copy,
+the former archive install's link into `~/.local/share/antigravity/<version>`)
+moves to the run's backup. `check_antigravity_runtime.py` accepts only an `agy`
+that links into mise's install and reports 1.5.28: mise does not reinstall a
+version it has, so a copy a self-update rewrote in place (self-update is off, see
+below) shows there as a version mismatch. The configuration-only sync installs
+nothing.
 
 As a default component it has no installed marker, like `pi`, `claude` and
 `codex`: the post-merge configuration-only sync keeps it current on every machine.

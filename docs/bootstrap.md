@@ -76,7 +76,7 @@ installs: moving a pin stays a manifest change (version, URLs, SHA-256, cutoff).
 
 ```sh
 LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes   # headless host
-python3 installer/sync.py doctor --components claude --dependencies claude-code,worktrunk
+python3 installer/sync.py doctor --components claude --dependencies worktrunk
 ```
 
 ### Preview a selection
@@ -697,8 +697,8 @@ A home installed before the minimal defaults keeps what it has: the install reco
 components and dependencies, so `nvim` and `ssh` stay synced; the recorded dependencies are updated by an explicit
 install that selects them (`deps install --dependencies <names>`); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
 `components = ["nvim", "ssh", "toolkit"]`, `dependencies = ["full"]` restores the former default set).
-Harness components also pull their own CLIs (`claude-code`, `codex-cli`,
-`pi-coding-agent`, `antigravity-cli`, `worktrunk`) and the agent toolbelt every root contract names:
+Harness components also pull their own CLIs (`pi-coding-agent` and `worktrunk` as dependencies; Claude Code, Codex
+and agy from `installer/mise.toml`, [package sources](#package-sources)) and the agent toolbelt every root contract names:
 `agent-search` (`ripgrep fd jq fzf gh`) and `agent-shell`, plus `agent-checks` (`timeout yamllint`, the
 implementation skill's focused checks). The contracts send
 agents shell-first with bounded output (`rg -l/-c/-m`, `| head`), `fd | fzf
@@ -874,6 +874,7 @@ component adopts (`adopts_dependencies`) counts as having that component, so its
 | `lsp`, `lsp-markdown`, `lsp-web`, `lsp-js-ts`, `lsp-lua`, `lsp-python`, `lsp-bash`, `lsp-docker`, `lsp-compose`, `lsp-yaml`, `lsp-toml`, `stylua` | the `nvim` component |
 | `lsp-extra`, `lsp-go`, `lsp-terraform`, `lsp-sql`, `lsp-tailwind` | the `lsp-extra` component |
 | `lsp-rust` | nothing: a manual step ([Language servers](#language-servers)) |
+| `claude-code`, `codex-cli`, `antigravity-cli` | the `claude`, `codex` and `antigravity` components (default harnesses whose CLIs come from `installer/mise.toml`) |
 
 Each group's pull request adds its own former names to the table (one line per key, sorted).
 
@@ -948,10 +949,15 @@ logins stay user-owned.
 
 Pins exist so every machine runs the same versions. Claude Code 2.1.341, Codex
 0.177.1, Pi 1.9.1, Antigravity CLI (agy) 1.5.28, herdr 0.9.5 and Worktrunk 0.84.0
-are exact on macOS and Linux alike, always from the pinned official artifacts: a
-pin is met only by the bootstrap-managed copy, `~/.local/bin/<command>` (first on
-`PATH`) linking into the managed install and reporting the pinned version. Every
-artifact except Pi is the official release for that version, SHA-256 verified and
+are exact on macOS and Linux alike, always from the pinned official artifacts.
+Claude Code, Codex and agy come from `installer/mise.toml` ([package sources](#package-sources)):
+an explicit install runs `mise install --locked`, each archive checked against `installer/mise.lock`'s
+sha256, and links their executables from `~/.local/bin` (a different `~/.local/bin/<command>`
+moves to the run's backup); `check_claude_runtime.py` and `check_antigravity_runtime.py` check
+the pinned version (agy's also that `~/.local/bin/agy` links into mise's install). For herdr,
+Worktrunk and Pi a pin is met only by the bootstrap-managed copy, `~/.local/bin/<command>` (first on
+`PATH`) linking into the managed install and reporting the pinned version. herdr's and Worktrunk's
+artifacts are the official release for that version, SHA-256 verified and
 unpacked under `~/.local/share/<tool>/<version>`. Pi is the pinned npm package,
 `npm install -g --prefix ~/.local --before 2026-12-11T00:00:00Z @earendil-works/pi-coding-agent@1.9.1`
 into `~/.local/lib/node_modules/@earendil-works/pi-coding-agent`, run by the npm of
@@ -966,7 +972,8 @@ moves into the run's backup directory under
 `~/.local/state/loomatic/backups/`, never deleted in place. Package-manager and
 self-installer copies (Homebrew casks and formulae such as `herdr` and
 `pi-coding-agent` on macOS, distro or AUR packages on Linux, Codex's standalone
-package, Claude Code's native-installer versions) are not uninstalled; they stay
+package, Claude Code's native-installer versions, the former `~/.local/share/claude-code`,
+`codex` and `antigravity` archive installs) are not uninstalled; they stay
 shadowed, so a package upgrade or an updater never decides what runs, and `bootstrap.py doctor` lists each pin with
 the managed path and the shadowed copies under "Pinned versions".
 
@@ -987,7 +994,8 @@ them exist; the first 8a pull requests moved rows 6, 7 and 9 (posting, lazydocke
 kubernetes-azure toolchain, az-log-analytics to a manual step), the language servers, rows 47-61 and 63 (row 51,
 lsp-rust, became a manual step), and the optional toolkit, rows 8, 31, 35, 36, 43 to 46, 62, 72 and 75 to 82 (the
 `toolkit` component and the opt-in tools; lazygit for `nvim` too). Until each other 8a pull request moves its group,
-`installer/manifest.toml` installs the rest as the sections above describe. This section
+`installer/manifest.toml` installs the rest as the sections above describe. The harness CLIs, rows 1, 4 and 5
+(codex-cli, claude-code, antigravity-cli), moved too; Pi and playwright-cli (rows 18 and 19) move with Node. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's

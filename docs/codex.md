@@ -14,22 +14,26 @@ separate runtime checkout).
 python3 installer/sync.py install --yes --packages codex,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
 python3 installer/sync.py install --yes --packages codex,orchestration --skip-dependency-install
-python3 installer/sync.py doctor --components codex --dependencies codex-cli,worktrunk
+python3 installer/sync.py doctor --components codex --dependencies worktrunk
 codex login status   # user-owned login; bootstrap never logs in
 ```
 
-Like Claude Code, the CLI is the `codex-cli` dependency, pinned exactly and
-identically on every machine: macOS (arm64/x64) and Linux musl (x86_64/ARM64) install
-the official 0.177.1 `codex-package` archive (the CLI with its bundled `rg` and
-helpers) under `~/.local/share/codex/0.177.1`, SHA-256 verified from the release's
-`codex-package_SHA256SUMS`, and link `~/.local/bin/codex` to it. Only that managed
-copy satisfies the pin: `~/.local/bin/codex` must link into
-`~/.local/share/codex/0.177.1` and report exactly 0.177.1. Any other `codex` is
-replaced, even at 0.177.1: an older, newer or unmanaged one is reported, and a
-different `~/.local/bin/codex` (such as the standalone `install.sh` link into
-`~/.codex/packages/standalone`) moves to the bootstrap backup. The standalone
-package and a Homebrew cask are never removed; `bootstrap.py doctor` lists
-shadowed copies under "Pinned versions".
+Like Claude Code, the CLI comes from the package lists ([package sources](bootstrap.md#package-sources)),
+pinned exactly and identically on every machine: `installer/mise.toml` names
+`aqua:openai/codex` 0.177.1, and an explicit install runs `mise install --locked`,
+which installs the official 0.177.1 `codex-package` archive (the CLI with its
+bundled `rg` and helpers) for macOS (arm64/x64) or Linux musl (x86_64/ARM64)
+whole under mise's installs (`~/.local/share/mise/installs/aqua-openai-codex/0.177.1`),
+checked against the sha256 `installer/mise.lock` records (the release's
+`codex-package_SHA256SUMS` values), and links its executables (`codex`,
+`codex-exec-server`, `codex-code-mode-host`) from `~/.local/bin`. A different
+`~/.local/bin/codex` (the standalone `install.sh` link into
+`~/.codex/packages/standalone`, the former archive install's link into
+`~/.local/share/codex/<version>`) moves to the run's backup. The standalone
+package, a Homebrew cask and a former `~/.local/share/codex` are never removed.
+The configuration-only sync installs nothing. Moving the pin: the version in
+`installer/mise.toml`, then `mise lock` with the oldest mise in use
+([mise rules](bootstrap.md#mise-rules)).
 
 Updates are off on two paths, each through its own documented setting:
 
@@ -53,7 +57,7 @@ installs dependencies, in the account's real home and not in dry-run:
    `~/.local/state/loomatic/backups/`
    (upstream prunes older releases after a new selection);
 2. runs `<pinned package>/bin/codex app-server daemon update --from-cli --yes`
-   from `~/.local/share/codex/0.177.1` (or the 0.177.1 package `codex` resolves to).
+   from the 0.177.1 package `~/.local/bin/codex` (else `codex` on `PATH`) resolves to, mise's install.
    This is the official "copy and pin this CLI package" command
    (`codex-rs/cli/src/main.rs`, `app-server-daemon/src/prepare_install.rs`): it
    copies the package into `packages/app-server-daemon/releases/local-<digest>-<target>`,
@@ -66,8 +70,8 @@ No daemon (no selected package and no daemon pid/log files): nothing happens and
 none is started. Already pinned: nothing happens. A failure is logged as a
 WARNING with the backup path and the restore steps. Files-only syncs
 (`--skip-dependency-install`) and temporary `--home` runs only report it.
-`bootstrap.py doctor` shows the daemon package under the Codex pin ("app-server
-daemon package: <version>[, latest channel] at <release>").
+`bootstrap.py doctor` with the codex component shows the daemon package ("Codex
+app-server daemon package: <version>[, latest channel] at <release>").
 
 Bootstrap syncs only repo-managed files into `~/.codex` as real files:
 
