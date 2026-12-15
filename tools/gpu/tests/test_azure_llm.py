@@ -1092,7 +1092,7 @@ class ComponentTests(unittest.TestCase):
         for platform in ("darwin", "linux", "default"):
             self.assertNotIn("azure-llm", MANIFEST["defaults"]["components"][platform])
         baseline = json.loads((REPO / "pi/.pi/agent/settings.json").read_text())
-        self.assertIn({"source": "./packages/pi-azure", "extensions": []}, baseline["packages"])
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": []}, baseline["packages"])  # the kits' package (#174)
 
     def test_install_is_file_only_idempotent_and_seeds_an_empty_pin(self) -> None:
         agent = self.home / ".pi/agent"
@@ -1110,7 +1110,7 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual((agent / "packages/pi-gpu/gpu-job.ts").read_bytes(),
                          (REPO / "pi-packages/pi-gpu/gpu-job.ts").read_bytes())
         settings = json.loads((agent / "settings.json").read_text())
-        self.assertIn("./packages/pi-azure", settings["packages"])
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": ["azure/index.ts"]}, settings["packages"])
         models = json.loads((agent / "models.json").read_text())["providers"]
         self.assertEqual(models["zai"], {"apiKey": "keep-me"})
         self.assertEqual(models["azure"]["baseUrl"], "http://127.0.0.1:18082/v1")
@@ -1139,8 +1139,8 @@ class ComponentTests(unittest.TestCase):
                 patch("subprocess.run", side_effect=AssertionError("external bootstrap command")):
             app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=True, deps_only=False)
         settings = json.loads((self.home / ".pi/agent/settings.json").read_text())
-        self.assertIn("./packages/pi-azure", settings["packages"])
-        self.assertNotIn({"source": "./packages/pi-azure", "extensions": []}, settings["packages"])
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": ["azure/index.ts"]}, settings["packages"])
+        self.assertNotIn({"source": "./packages/pi-gpu", "extensions": []}, settings["packages"])
 
     def test_modified_installed_file_is_preserved(self) -> None:
         self.install()

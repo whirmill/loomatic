@@ -101,7 +101,7 @@ class PiBootstrapTests(unittest.TestCase):
             home = Path(raw).resolve()
             settings = home / ".pi/agent/settings.json"
             settings.parent.mkdir(parents=True)
-            entry = {"source": "./packages/pi-colab", "extensions": ["+index.ts"], "skills": []}
+            entry = {"source": "./packages/pi-gpu", "extensions": ["colab/index.ts"], "skills": []}
             settings.write_text(json.dumps({"packages": [entry]}))
             self.install(self.app(home))
             self.assertIn(entry, load_settings(settings)["packages"])
@@ -113,11 +113,12 @@ class PiBootstrapTests(unittest.TestCase):
             home = Path(raw).resolve()
             settings = home / ".pi/agent/settings.json"
             settings.parent.mkdir(parents=True)
-            settings.write_text(json.dumps({"packages": ["./packages/pi-vast"]}))  # as the vast-llm component writes it
+            enabled = {"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]}  # as the vast-llm component writes it
+            settings.write_text(json.dumps({"packages": [enabled]}))
             self.install(self.app(home))
             packages = load_settings(settings)["packages"]
-            self.assertIn("./packages/pi-vast", packages)
-            self.assertNotIn({"source": "./packages/pi-vast", "extensions": []}, packages)
+            self.assertIn(enabled, packages)
+            self.assertNotIn({"source": "./packages/pi-gpu", "extensions": []}, packages)
 
     def test_combined_sync_rollback_restores_pi_owned_colab_paths(self) -> None:
         for colab_first in (False, True):

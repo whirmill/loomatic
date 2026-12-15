@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pi_config import package_identity, source_roots
+from pi_config import PACKAGE_FILES, package_identity, source_roots
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ROOT / "pi-packages"
@@ -106,26 +106,30 @@ class PackageManifestTests(unittest.TestCase):
         self.assertEqual(set(info["files"]), sources - {"package.json", "test"})  # test/: its hermetic tests
 
     def test_gpu_kits_share_one_unpackaged_dependency_free_runner(self):
-        common = PACKAGES / "pi-gpu-common"
-        self.assertEqual({path.name for path in common.iterdir()}, {"gpu-job.ts"})
+        common = PACKAGES / "pi-gpu"
+        # One package: the three kits' extensions and the runner, which is not an extension; every file is installed.
+        info = json.loads((common / "package.json").read_text())
+        self.assertEqual(info["pi"], {"extensions": ["./colab/index.ts", "./vast/index.ts", "./azure/index.ts"]})
+        self.assertEqual({path.relative_to(common).as_posix() for path in common.rglob("*")
+                          if path.is_file() and path.relative_to(common).parts[0] != "test"},
+                         set(PACKAGE_FILES["pi-gpu"]))
         source = (common / "gpu-job.ts").read_text()
         imports = re.findall(r'^import (type )?.* from "([^"]+)";$', source, re.MULTILINE)
         # Pi loads .ts directly: Node built-ins only, plus Pi's own types (erased at load).
         self.assertEqual({name for kind, name in imports if not kind and not name.startswith("node:")}, set())
         self.assertEqual({name for kind, name in imports if kind}, {"@earendil-works/pi-coding-agent"})
         baseline = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
-        self.assertNotIn("./packages/pi-gpu-common", package_sources(baseline))
-        for kit in ("pi-azure", "pi-vast", "pi-colab"):
-            index = (PACKAGES / kit / "index.ts").read_text()
-            self.assertIn('from "../pi-gpu-common/gpu-job.ts";', index, kit)
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": []}, baseline["packages"])
+        for kit in ("azure", "vast", "colab"):
+            index = (common / kit / "index.ts").read_text()
+            self.assertIn('from "../gpu-job.ts";', index, kit)
             for moved in ("setInterval", '"mux-job"', "env -i", "MUX_BACKEND", "function active(", "tmux"):
                 self.assertNotIn(moved, index, f"{kit} duplicates the shared runner's {moved}")
         # The Pi baseline syncs the runner with the kits it serves.
         with tempfile.TemporaryDirectory() as home:
             targets = {target for _, target, _ in source_roots(ROOT, Path(home), optional=())}
-            for kit in ("pi-azure", "pi-vast", "pi-colab", "pi-gpu-common"):
-                for path in (PACKAGES / kit).iterdir():
-                    self.assertIn(Path(home) / ".pi/agent/packages" / kit / path.name, targets)
+            for name in PACKAGE_FILES["pi-gpu"]:
+                self.assertIn(Path(home) / ".pi/agent/packages/pi-gpu" / name, targets)
 
     def test_native_delegation_is_off(self):
         baseline = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())

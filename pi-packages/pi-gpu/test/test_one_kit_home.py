@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The GPU kits' shared mux-job runner (pi-packages/pi-gpu) reaches a home that enables one kit.
+"""The GPU kits' Pi package (pi-packages/pi-gpu) and its shared mux-job runner reach a home that enables one kit.
 
-Each opt-in component (azure-llm, vast-llm, colab-llm) installs into a temporary home on its own; the installed
-kit is then loaded with node from that home. It reattaches a recorded, finished job through the shared runner, and
+Each opt-in component (azure-llm, vast-llm, colab-llm) installs into a temporary home on its own; the extension the
+pi-gpu entry's filter selects (exactly the kit's own) is then loaded with node from that home. It reattaches a recorded, finished job through the shared runner, and
 starts a job through a fake `mux-job` that really runs the job's command (so the job's environment is the one the
 runner builds: an allowlist, never an unrelated exported secret). With no mux backend the kit refuses. Split from
 test_pi_gpu_common.py (#174; its job-shell half is test_gpu_job_shell.py). No network, Azure, Vast, Colab, Rex,
@@ -25,6 +25,7 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True  # importing the kits' source modules must not dirty the checkout
 from bootstrap import BootstrapApp  # noqa: E402
+from pi_config import PACKAGE_FILES, source_of  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
@@ -147,11 +148,19 @@ class OneKitHomeTests(unittest.TestCase):
                 home.mkdir(parents=True)
                 self.install(home, component)
                 agent = home / ".pi/agent"
-                self.assertEqual(sorted(path.name for path in (agent / "packages").iterdir()), sorted(["pi-gpu-common", package]))
-                for source in COMMON.iterdir():
-                    self.assertEqual((agent / "packages/pi-gpu-common" / source.name).read_bytes(), source.read_bytes())
-                self.assertFalse((agent / "packages/pi-gpu-common/package.json").exists(), "the runner is not a Pi package")
-                self.assertIn(f"./packages/{package}", json.loads((agent / "settings.json").read_text())["packages"])
+                # The whole pi-gpu package, its runner included, and nothing else.
+                self.assertEqual(sorted(path.name for path in (agent / "packages").iterdir()), ["pi-gpu"])
+                for file in PACKAGE_FILES["pi-gpu"]:
+                    self.assertEqual((agent / "packages/pi-gpu" / file).read_bytes(), (COMMON / file).read_bytes(), file)
+                manifest = json.loads((agent / "packages/pi-gpu/package.json").read_text())
+                self.assertNotIn("./gpu-job.ts", manifest["pi"]["extensions"], "the runner is not an extension")
+                # Exactly the kit's own extension loads: the entry's filter (Pi's exact package-relative paths; the
+                # Pi SDK probes check_vast_llm.mjs and check_colab_llm.mjs load it with Pi's loader) selects only it.
+                entries = [item for item in json.loads((agent / "settings.json").read_text())["packages"]
+                           if source_of(item) == "./packages/pi-gpu"]
+                self.assertEqual(entries, [{"source": "./packages/pi-gpu", "extensions": [f"{package}/index.ts"]}])
+                self.assertEqual([path.removeprefix("./") for path in manifest["pi"]["extensions"]
+                                  if path.removeprefix("./") in entries[0]["extensions"]], [f"{package}/index.ts"])
 
                 jobs = home / ".local/state" / state
                 jobs.mkdir(parents=True)
@@ -160,6 +169,7 @@ class OneKitHomeTests(unittest.TestCase):
                 (jobs / f"{stem}.log").write_text(f"preparing\n[{marker}] exit 0\n")
                 out = self.drive(home, package, command, "reattach")
                 self.assertIn(command, out["commands"])
+                self.assertFalse({"azure", "vast", "colab"} - {command} & set(out["commands"]), out["commands"])
                 self.assertEqual(out["hooks"][:2], ["session_start", "session_shutdown"])
                 self.assertIn("status", out["completions"])
                 # The reattached job ends through the shared runner: notice, record removed, no model switch.

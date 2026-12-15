@@ -1581,7 +1581,7 @@ class ComponentTests(unittest.TestCase):
         for platform in ("darwin", "linux", "default"):
             self.assertNotIn("vast-llm", MANIFEST["defaults"]["components"][platform])
         baseline = json.loads((REPO / "pi/.pi/agent/settings.json").read_text())
-        self.assertIn({"source": "./packages/pi-vast", "extensions": []}, baseline["packages"])
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": []}, baseline["packages"])  # the kits' package (#174)
 
     def test_install_is_file_only_idempotent_and_enables_pi(self) -> None:
         agent = self.home / ".pi/agent"
@@ -1599,7 +1599,8 @@ class ComponentTests(unittest.TestCase):
         # The shared runner its index.ts imports comes with the kit (pi-packages/pi-gpu/test/test_one_kit_home.py loads it).
         self.assertEqual((agent / "packages/pi-gpu/gpu-job.ts").read_bytes(),
                          (REPO / "pi-packages/pi-gpu/gpu-job.ts").read_bytes())
-        self.assertIn("./packages/pi-vast", json.loads((agent / "settings.json").read_text())["packages"])
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]},
+                      json.loads((agent / "settings.json").read_text())["packages"])
         models = json.loads((agent / "models.json").read_text())["providers"]
         self.assertEqual(models["zai"], {"apiKey": "keep-me"})
         self.assertEqual(models["vast"]["baseUrl"], "http://127.0.0.1:18081/v1")
@@ -1624,11 +1625,10 @@ class ComponentTests(unittest.TestCase):
 
     def test_both_kits_installed_together_are_idempotent(self) -> None:
         import colab_llm
-        from colab_profiles import enable_package
+        from pi_config import enable_gpu_kit
         agent = self.home / ".pi/agent"
         agent.mkdir(parents=True)
-        baseline = ["npm:first@1", {"source": "./packages/pi-colab", "extensions": []},
-                    {"source": "./packages/pi-vast", "extensions": []}, "npm:last@1"]
+        baseline = ["npm:first@1", {"source": "./packages/pi-gpu", "extensions": []}, "npm:last@1"]
         (agent / "settings.json").write_text(json.dumps({"theme": "keep", "packages": baseline}))
         app = BootstrapApp(repo_root=REPO, home=self.home, manifest=MANIFEST, dry_run=False)
         with contextlib.redirect_stdout(io.StringIO()), \
@@ -1637,13 +1637,15 @@ class ComponentTests(unittest.TestCase):
             for _ in range(2):
                 app.apply_install(components=["colab-llm", "vast-llm"], dependencies=[], skip_dependency_install=True, deps_only=False)
         settings = json.loads((agent / "settings.json").read_text())
-        self.assertEqual(settings["packages"], ["npm:first@1", "./packages/pi-colab", "./packages/pi-vast", "npm:last@1"])
+        self.assertEqual(settings["packages"], ["npm:first@1", {"source": "./packages/pi-gpu", "extensions": ["colab/index.ts", "vast/index.ts"]},
+                                                "npm:last@1"])
         self.assertEqual(settings["theme"], "keep")
         self.assertEqual(colab_llm.plan(REPO, self.home), [])
         self.assertEqual(vast_llm.plan(REPO, self.home), [])
-        # The helper: in place, deduplicated, appended only when absent.
-        self.assertEqual(enable_package({"packages": ["a", "./x", {"source": "./x"}]}, "./x")["packages"], ["a", "./x"])
-        self.assertEqual(enable_package({}, "./x")["packages"], ["./x"])
+        # The helper: in place, deduplicated, appended only when absent (loading that kit alone).
+        self.assertEqual(enable_gpu_kit({"packages": ["a", {"source": "./packages/pi-gpu", "extensions": []}, {"source": "./packages/pi-gpu"}]}, "vast")["packages"],
+                         ["a", {"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]}])
+        self.assertEqual(enable_gpu_kit({}, "vast")["packages"], [{"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]}])
 
     def install_into(self, home: Path, components: tuple[str, ...]) -> None:
         app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False)
