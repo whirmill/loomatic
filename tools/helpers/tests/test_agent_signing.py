@@ -14,8 +14,8 @@ from pathlib import Path
 
 from bootstrap import BootstrapApp, load_manifest
 
-REPO = Path(__file__).resolve().parents[1]
-SIGNER = REPO / "git/bin/agent-aware-ssh-sign"
+REPO = Path(__file__).resolve().parents[3]
+SIGNER = REPO / "tools/helpers/bin/agent-aware-ssh-sign"
 HARNESSES = ("codex", "claude", "pi", "antigravity")
 PROCESS = {"antigravity": "agy"}  # the CLI binary, when it differs from the key name
 

@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "rex/bin/rex-app-settings"
+ROOT = Path(__file__).resolve().parents[3]
+TOOL = ROOT / "tools/helpers/bin/rex-app-settings"
 MANAGED = ROOT / "rex/.config/rex/app-settings.toml"
 
 FAKE_REX = """#!/bin/sh

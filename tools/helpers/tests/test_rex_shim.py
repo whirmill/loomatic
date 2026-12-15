@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
-SHIM = ROOT / "rex/bin/rex"
+ROOT = Path(__file__).resolve().parents[3]
+SHIM = ROOT / "tools/helpers/bin/rex"
 BUNDLED = "Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 # Where Rex.app installs the server it runs (and REX_BIN_DIR points), under HOME.
 SERVER_COPY = "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"

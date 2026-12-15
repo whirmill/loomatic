@@ -13,9 +13,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[3]
 
-SAFE_RUN = REPO / "pi/bin/safe-run"
+SAFE_RUN = REPO / "tools/helpers/bin/safe-run"
 # The stores safe-run masks: (path under HOME, created as a directory). Names only; the test home holds empty stand-ins.
 SAFE_RUN_SECRETS = (
     (".ssh", True), (".gnupg", True), ("Library/Keychains", True), (".aws", True), (".netrc", False),
@@ -26,7 +26,7 @@ SAFE_RUN_SECRETS = (
 
 
 class SafeRunTests(unittest.TestCase):
-    """pi/bin/safe-run: the private TMPDIR and the masked secret stores, through --dry-run (no sandbox runs)."""
+    """tools/helpers/bin/safe-run: the private TMPDIR and the masked secret stores, through --dry-run (no sandbox runs)."""
 
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
