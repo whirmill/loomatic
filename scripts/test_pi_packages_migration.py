@@ -189,7 +189,7 @@ class StagedUpgradeTests(unittest.TestCase):
                                capture_output=True)
         if probe.returncode != 0:
             self.skipTest(f"pre-change commit {PRE_CHANGE[:12]} is not in this clone (shallow checkout)")
-        self.base = Path(tempfile.mkdtemp())
+        self.base = Path(tempfile.mkdtemp()).resolve()  # macOS: /var is a symlink the installer refuses
         self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
         self.old_repo = self.base / "old"
         self.old_repo.mkdir()
