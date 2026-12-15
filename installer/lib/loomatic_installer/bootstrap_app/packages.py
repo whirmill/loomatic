@@ -181,7 +181,7 @@ class PackagesMixin:
                                      "installer/mise.toml: install mise (docs/bootstrap.md, \"Bootstrap order\") and "
                                      f"rerun {EXPLICIT_INSTALL}")
         with tempfile.TemporaryDirectory(prefix="bootstrap-mise-") as directory:
-            scratch = Path(directory)
+            scratch = Path(directory).resolve()  # macOS: /var is a symlink; MISE_CEILING_PATHS compares resolved paths
             env = self.mise_environment(scratch)
             # From an empty directory: no project mise.toml or .tool-versions of the user's joins the run.
             cwd = scratch / "work"
