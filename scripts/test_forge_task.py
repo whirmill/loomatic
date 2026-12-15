@@ -1603,6 +1603,40 @@ time.sleep(10)
             self.assertEqual(result.returncode, 1, value)
             self.assertIn("develop must be a branch name other than the default branch main", result.stderr)
 
+    def test_finish_config_from_head_on_a_develop_pr_that_adds_the_key_merges_and_resumes(self) -> None:
+        # Bootstrap: main has no develop key and the PR into develop adds it. Once merged, its config is on
+        # develop, not on main, so a resume reads the head again instead of falling back to main's policy.
+        self.git("push", "-q", "origin", "main:develop")
+        state = self.state()
+        state["prs"]["9"]["baseRefName"] = "develop"
+        self.save(state)
+        self.config('develop = "develop"\n', on_head=True)
+        refused = self.finish()
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("PR #9 targets develop, not the default branch main; ask the user", refused.stderr)
+        result = self.finish("--config-from-head")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Config   feat/x@{self.head[:12]} (PR head, --config-from-head)\n", result.stdout)
+        merged = self.state()["prs"]["9"]["mergeCommit"]["oid"]
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop", cwd=self.origin), merged)
+        self.assertIn("Promote  the change reaches main", result.stdout)
+        resumed = self.run_tool("finish", "9", "--head", self.head, "--config-from-head", cwd=self.main)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn(f"Config   feat/x@{self.head[:12]} (PR head, --config-from-head)\n", resumed.stdout)
+        self.assertIn(f"Merged   {merged} (already merged)", resumed.stdout)
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "merge"]]), 1)
+
+    def test_finish_config_from_head_resume_into_main_keeps_the_default_branch_policy(self) -> None:
+        # A PR merged into the default branch put its config there: a resume reads main, not the head.
+        self.config('develop = "develop"\n', on_head=True)
+        result = self.finish("--config-from-head")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        resumed = self.run_tool("finish", "9", "--head", self.head, "--config-from-head", cwd=self.main)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn("(--config-from-head unused: the PR is merged, the default branch holds its config)",
+                      resumed.stdout)
+        self.assertIn("(already merged)", resumed.stdout)
+
     # the promotion PR (develop -> main): develop outlives it
 
     def promotion_pr(self) -> Path:

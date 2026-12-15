@@ -85,7 +85,9 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
     if pr["state"] == "CLOSED":
         raise Stop(f"PR #{args.pr} is closed without merge")
     if args.config_from_head:
-        if pr["state"] == "MERGED":
+        # A PR merged into the default branch put its config there; one merged into develop did not, so its
+        # head is read again on a resume.
+        if pr["state"] == "MERGED" and pr["baseRefName"] == default:
             repo.source += " (--config-from-head unused: the PR is merged, the default branch holds its config)"
         else:
             repo = head_config(repo, pr, args.head, args.repo)
