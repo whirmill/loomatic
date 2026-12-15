@@ -24,11 +24,29 @@ ROOT = Path(__file__).resolve().parents[2]
 SYNC = ROOT / "installer/sync.py"
 STUB = ROOT / "scripts/bootstrap.py"
 RENDER_STUB = ROOT / "scripts/render_contracts.py"
-# The post-merge command of the forge policy before the move: a finish still runs it once, on the merged tree.
+# The post-merge commands of the forge policy: forge-task finish runs the one of the policy as it was before the merge,
+# on the merged tree, so every former one still syncs this tree. Before the move (7e) and before the configuration-only
+# sync (8.1, #171): `--changed-since installed` is a one-release alias of the configuration-only sync.
 FORMER_POST_MERGE = ('py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; '
                      '"$py" scripts/bootstrap.py install --yes --changed-since installed')
+CHANGED_SINCE_POST_MERGE = FORMER_POST_MERGE.replace("scripts/bootstrap.py", "installer/sync.py")
+POST_MERGE = ('py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; '
+              '"$py" installer/sync.py install --yes --skip-dependency-install')
 RECORDED = ".local/lib/loomatic/python3"
 INSTALL_RECORD = ".local/state/loomatic/installed.json"
+PINNED_PYTHON_DIR = ".local/share/loomatic/python"
+# The package tools a configuration-only sync must never run: each fake records its call (git only a clone).
+PACKAGE_TOOLS = ("uv", "brew", "mise", "npm", "curl", "sudo")
+FAKE_TOOL = "#!/bin/sh\nprintf '%s\\n' \"{name} $*\" >> '{calls}'\nexit 0\n"
+FAKE_GIT = """#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = clone ]; then printf '%s\\n' "git $*" >> '{calls}'; exit 0; fi
+done
+exec '{real}' "$@"
+"""
+# Any download through Python's urllib (antigen's, a release archive's) fails fast instead of reaching the network.
+NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
+                                                      "all_proxy", "ALL_PROXY")}
 # A python3 that runs the script it is given as Python 3.9 would see itself, on the real interpreter: macOS's
 # /usr/bin/python3 (the same fake as test_python_hygiene.py's).
 FAKE_OLD = """#!/bin/sh
@@ -54,9 +72,46 @@ def tool_path(directory: Path, *tools: str, python3: str | None = None) -> str:
     return str(directory)
 
 
-def run(command: list[str], home: Path, path: str, cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
-    env = {"HOME": str(home), "PATH": path, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+def run(command: list[str], home: Path, path: str, cwd: Path = ROOT,
+        extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    env = {"HOME": str(home), "PATH": path, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", **(extra or {})}
     return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=300)
+
+
+def fake_package_tools(directory: Path, calls: Path) -> str:
+    """A directory of fakes for PACKAGE_TOOLS and git (a pass-through but for clone), each recording into `calls`."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in PACKAGE_TOOLS:
+        (directory / name).write_text(FAKE_TOOL.format(name=name, calls=calls))
+        (directory / name).chmod(0o755)
+    real_git = shutil.which("git")
+    if real_git is None:
+        raise AssertionError("git is not on PATH: these tests need it")
+    (directory / "git").write_text(FAKE_GIT.format(calls=calls, real=os.path.realpath(real_git)))
+    (directory / "git").chmod(0o755)
+    return str(directory)
+
+
+def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, object]:
+    """A home an earlier Loomatic installed, its package artifacts missing (no pinned CPython, no antigen, no Pi
+    node_modules): a pinned selection (zsh, git, pi), a remembered overlay, two installed opt-ins (ssh, and semgrep of
+    the dependencies kind) and the hooks' Python recorded on this interpreter. Returns the install record."""
+    overlay.mkdir()
+    (overlay / "loomatic-overlay.toml").write_text('format = 1\n[files]\n"~/.gitconfig.local" = "gitconfig.local"\n')
+    (overlay / "gitconfig.local").write_text("[user]\n\tname = Overlay Fixture\n")
+    record: dict[str, object] = {
+        "format": 1, "repo": str(ROOT), "components": ["git", "pi", "semgrep", "ssh", "zsh"],
+        "dependencies": ["git", "semgrep", "zsh"], "pinned_components": ["zsh", "git", "pi"],
+        "overlay": {"path": str(overlay)}, **({"commit": head} if head else {}),
+    }
+    (home / INSTALL_RECORD).parent.mkdir(parents=True, exist_ok=True)
+    (home / INSTALL_RECORD).write_text(json.dumps(record))
+    for name in ("ssh", "semgrep"):
+        (home / f".local/state/loomatic/{name}.installed").write_text(f"{name} installed by loomatic bootstrap\n")
+    (home / RECORDED).parent.mkdir(parents=True, exist_ok=True)
+    (home / RECORDED).symlink_to(sys.executable)
+    (home / ".gitconfig").write_text("[user]\n\tname = Before The Sync\n")
+    return record
 
 
 class SyncEntryTests(unittest.TestCase):
@@ -163,41 +218,91 @@ class SyncEntryTests(unittest.TestCase):
                 for relative in re.findall(r"""fileURLToPath\(import\.meta\.url\)\),\s*['"](\.\.[^'"]*)['"]\)""", text):
                     self.assertEqual((probe.parent / relative).resolve(), ROOT, relative)
 
-    def test_both_post_merge_commands_sync_this_tree_from_zsh_with_an_old_python3(self) -> None:
+    def test_the_policy_post_merge_is_the_configuration_only_sync(self) -> None:
+        # From 8.1 (#171) forge-task finish runs the configuration-only sync: the recorded-Python prefix stays.
         command = tomllib.loads((ROOT / ".agents/forge.toml").read_text())["post_merge"]["command"]
-        # Only the entry point's path changed: the recorded-Python prefix and the installed-scope sync stay.
-        self.assertEqual(command, FORMER_POST_MERGE.replace("scripts/bootstrap.py", "installer/sync.py"))
+        self.assertEqual(command, POST_MERGE)
+
+    def test_every_post_merge_command_syncs_the_recorded_selection_with_no_package_effect(self) -> None:
+        # Each post-merge string a finish may still run (the policy before the merge), as forge-task runs it: a
+        # noninteractive `zsh -f -c` whose PATH python3 is 3.9, fakes of the package tools first on PATH recording
+        # any call, on an upgraded home whose package artifacts are missing.
         head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", "HEAD"],
-                              capture_output=True, text=True).stdout.strip()
-        if not head:
-            self.skipTest("not a Git checkout: --changed-since installed needs a commit")
-        path = tool_path(self.base / "old-bin", "git", "zsh", "sh", "env",
-                         python3=FAKE_OLD.format(real=os.path.realpath(sys.executable)))
+                              capture_output=True, text=True).stdout.strip() or None
+        calls = self.base / "calls.log"
+        old = tool_path(self.base / "old-bin", "zsh", "sh", "env",
+                        python3=FAKE_OLD.format(real=os.path.realpath(sys.executable)))
+        path = os.pathsep.join((fake_package_tools(self.base / "fakes", calls), old))
         probe = self.base / "probe.py"
         probe.write_text("import sys\nprint(tuple(sys.version_info[:2]))\n")
         self.assertEqual(run(["python3", str(probe)], self.home, path).stdout.strip(), "(3, 9)")
-        recorded = self.home / RECORDED
-        recorded.parent.mkdir(parents=True)
-        record = self.home / INSTALL_RECORD
-        record.parent.mkdir(parents=True)
-        for name, shell_command, program in (("former", FORMER_POST_MERGE, "bootstrap"), ("new", command, "sync")):
+        pin = (ROOT / ".python-version").read_text().strip()
+        for name, shell_command, program in (("before 7e", FORMER_POST_MERGE, "bootstrap"),
+                                             ("before 8.1", CHANGED_SINCE_POST_MERGE, "sync"),
+                                             ("policy", POST_MERGE, "sync")):
             with self.subTest(command=name):
-                # The machine's last install recorded this commit and its 3.11+ Python: nothing changed since.
-                recorded.unlink(missing_ok=True)
-                recorded.symlink_to(sys.executable)
-                record.write_text(json.dumps({"format": 1, "commit": head, "components": [], "dependencies": []}))
-                done = run(["zsh", "-f", "-c", shell_command], self.home, path)
-                self.assertEqual(done.returncode, 0, done.stdout[-3000:] + done.stderr[-3000:])
-                self.assertIn(f"Components changed since installed ({head[:12]}): none", done.stdout)
-                self.assertIn("Bootstrap completed.", done.stdout)
-                self.assertEqual(json.loads(record.read_text())["repo"], str(ROOT))
+                home = self.base / f"home-{name.replace(' ', '-')}"
+                home.mkdir()
+                record = upgraded_home(home, self.base / f"overlay-{name.replace(' ', '-')}", head)
+                calls.unlink(missing_ok=True)
+                done = run(["zsh", "-f", "-c", shell_command], home, path, extra=NO_NETWORK)
+                output = done.stdout + done.stderr
+                self.assertEqual(done.returncode, 0, output[-4000:])
+                self.assertFalse(calls.exists() and calls.read_text(), calls.read_text() if calls.exists() else "")
+                # The configuration synced: the pinned selection, both installed opt-ins and the remembered overlay,
+                # with a backup of the file it replaced.
+                for relative, source in ((".gitconfig", "dotfiles/git/.gitconfig"), (".zshrc", "dotfiles/zsh/.zshrc"),
+                                         (".ssh/config", "dotfiles/ssh/.ssh/config")):
+                    self.assertEqual((home / relative).read_bytes(), (ROOT / source).read_bytes(), relative)
+                self.assertTrue((home / ".pi/agent/AGENTS.md").is_file())
+                # The installed opt-in of the dependencies kind stays selected: its shared skill is synced.
+                self.assertTrue((home / ".pi/agent/skills/semgrep/SKILL.md").is_file())
+                self.assertIn("Overlay Fixture", (home / ".gitconfig.local").read_text())
+                backups = [item for item in (home / ".local/state/loomatic/backups").rglob(".gitconfig")
+                           if item.is_file() and "Before The Sync" in item.read_text()]
+                self.assertEqual(len(backups), 1, output[-4000:])
+                # No package effect: no pinned CPython, no antigen, no Pi package dependencies.
+                self.assertFalse((home / PINNED_PYTHON_DIR).exists())
+                self.assertFalse((home / ".antigen/antigen.zsh").exists())
+                self.assertEqual(list((home / ".pi").rglob("node_modules")), [])
+                self.assertEqual(os.readlink(home / RECORDED), sys.executable)
+                # The record keeps the machine's selection.
+                kept = json.loads((home / INSTALL_RECORD).read_text())
+                for key in ("components", "dependencies", "pinned_components", "overlay", "commit"):
+                    self.assertEqual(kept.get(key), record.get(key), key)
+                # One line per skipped effect, naming the explicit command.
+                skipped = [line for line in done.stdout.splitlines() if line.startswith("[bootstrap] Configuration only: ")]
+                for effect in ("dependency installation", f"CPython {pin}", "antigen", "npm ci"):
+                    named = [line for line in skipped if effect in line]
+                    self.assertEqual(len(named), 1, f"{effect}: {skipped}")
+                    self.assertIn("installer/sync.py ", named[0])
+                self.assertEqual(len(skipped), 4, skipped)
+                retired = [line for line in done.stdout.splitlines() if "--changed-since is retired" in line]
+                self.assertEqual(len(retired), 0 if name == "policy" else 1, done.stdout[-4000:])
                 # Without a recorded Python the PATH python3 (3.9) runs it: one line naming the fix, nothing else.
-                recorded.unlink()
-                refused = run(["zsh", "-f", "-c", shell_command], self.home, path)
+                (home / RECORDED).unlink()
+                refused = run(["zsh", "-f", "-c", shell_command], home, path, extra=NO_NETWORK)
                 self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
                 self.assertEqual(refused.stdout, "")
                 self.assertEqual(len(refused.stderr.splitlines()), 1, refused.stderr)
                 self.assertIn(f"{program}: needs Python 3.11+ (tomllib), not 3.9.6", refused.stderr)
+                (home / RECORDED).symlink_to(sys.executable)
+        # An explicit install on the same home still runs the package effects: the dependencies' package tools, and
+        # (its dependencies present) the pinned CPython through uv and antigen's download (refused here: no network).
+        calls.unlink(missing_ok=True)
+        explicit = run(["zsh", "-f", "-c", POST_MERGE.replace(" --skip-dependency-install", "")], home, path,
+                       extra=NO_NETWORK)
+        self.assertTrue(calls.exists() and calls.read_text().strip(),
+                        f"an explicit install ran no package tool: {(explicit.stdout + explicit.stderr)[-4000:]}")
+        calls.unlink()
+        explicit = run(["zsh", "-f", "-c", POST_MERGE.replace("--skip-dependency-install",
+                                                              "--components zsh,git --dependencies none")],
+                       home, path, extra=NO_NETWORK)
+        output = (explicit.stdout + explicit.stderr)[-4000:]
+        self.assertIn(f"uv python install {pin} --install-dir {home / PINNED_PYTHON_DIR}",
+                      calls.read_text() if calls.exists() else "", output)
+        self.assertIn("Downloading verified file from https://raw.githubusercontent.com/zsh-users/antigen/",
+                      explicit.stdout, output)
 
 
 if __name__ == "__main__":

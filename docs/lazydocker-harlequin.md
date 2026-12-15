@@ -179,5 +179,5 @@ Run `uv tool uninstall harlequin`, delete `~/.local/bin/lazydocker` and
 `~/.local/share/lazydocker`, the Harlequin config above and the markers
 `~/.local/state/loomatic/lazydocker.installed` and `harlequin.installed`, then
 drop the names from `components` and `dependencies` in
-`~/.local/state/loomatic/installed.json` so `--changed-since` stops
-reinstalling them.
+`~/.local/state/loomatic/installed.json` so the post-merge configuration-only sync
+stops syncing them.

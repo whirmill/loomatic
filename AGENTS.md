@@ -48,9 +48,9 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 
 ## Commands
 
-- `python3 installer/sync.py install --yes [--skip-dependency-install]`: install or refresh into `$HOME`.
-- `python3 installer/sync.py install --yes --changed-since installed`: sync only what changed since the last
-  full install.
+- `python3 installer/sync.py install --yes [--skip-dependency-install]`: install or refresh into `$HOME`;
+  `--skip-dependency-install` is the configuration-only sync of the machine's recorded selection (no package
+  effect), the one the post-merge runs.
 - `uv run pytest tools/<unit>` (`installer`, `tests/dotfiles`; `-n auto` for the whole unit): a unit's tests, with
   its own configuration; `uv run pytest tests/repo` (or bare `uv run pytest`: `tests/repo` and `tests/testkit`) for
   the repository-level tests; `node --test pi-packages/<name>/test/test_*.mjs` for a Pi package's; `uv run ruff check`

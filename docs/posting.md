@@ -114,8 +114,8 @@ palette (`ctrl+p`).
 Run `uv tool uninstall posting`, delete the config above and
 `~/.local/state/loomatic/posting.installed`, then drop `"posting"` from
 `components` and `dependencies` in `~/.local/state/loomatic/installed.json` so
-`--changed-since` stops reinstalling it (either the marker or the record keeps
-it installed).
+the post-merge configuration-only sync stops syncing it (either the marker or the
+record keeps it installed).
 
 The former opt-in `httpie` component was removed. Where it was installed, run
 `uv tool uninstall httpie`, delete `~/.config/httpie/config.json` and

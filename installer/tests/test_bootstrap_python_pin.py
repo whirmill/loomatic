@@ -914,16 +914,20 @@ class BootstrapPinBase(unittest.TestCase):
         report_version: str | None = None,
         extra_env: dict[str, str] | None = None,
         checkout: bool = False,
+        configuration_only: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         """The bootstrap's install of `components` from the fixture repository, or with `checkout` from the
-        checkout itself (its manifest and sources)."""
+        checkout itself (its manifest and sources). The fixture manifest has no dependency, so its install is an
+        explicit one, which installs the pinned CPython, unless `configuration_only`; a checkout install is
+        configuration only (--skip-dependency-install: its dependencies are not installed, nor is the pinned
+        CPython)."""
         target_home = home or self.home
         cmd = [
             sys.executable,
             str(INSTALLER_ENTRY if checkout else self.bootstrap),
             "install",
             "--yes",
-            "--skip-dependency-install",
+            *(["--skip-dependency-install"] if checkout or configuration_only else []),
             "--home",
             home_arg if home_arg is not None else str(target_home),
             "--components",
@@ -1030,6 +1034,43 @@ class SuccessfulPinTests(BootstrapPinBase):
         self.assertEqual(os.readlink(link), first_target, "Rerun changed HOOK_PYTHON target")
         self.assertNotRegex(f"{second.stdout}\n{second.stderr}", re.compile(r"\bwarning\b", re.IGNORECASE),
                             f"Idempotent rerun should not warn:\n{second.stdout}\n{second.stderr}")
+
+
+class ConfigurationOnlyPinTests(BootstrapPinBase):
+    """A configuration-only install (--skip-dependency-install, #171 8.1) never runs `uv python install`: it uses a
+    verified pinned CPython already there, else keeps the link's working target, naming the explicit install."""
+
+    def python_installs(self) -> list[dict[str, Any]]:
+        return [call for call in self.read_uv_calls() if _uv_subcommand(call["argv"])[:2] == ["python", "install"]]
+
+    def test_configuration_only_install_keeps_the_link_and_never_installs_the_pin(self) -> None:
+        preseeded = self.make_preseeded_python()
+        result = self.run_bootstrap_install(components=FIXTURE_COMPONENT, configuration_only=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
+        self.assertEqual(self.python_installs(), [], "a configuration-only install ran `uv python install`")
+        self.assertFalse(self.loomatic_python.exists(), f"{self.loomatic_python} was created")
+        link = self.assert_hook_python_not_dangling()
+        self.assertEqual(os.readlink(link), str(preseeded))
+        named = [line for line in result.stdout.splitlines()
+                 if line.startswith(f"[bootstrap] Configuration only: CPython {self.pin} ")]
+        self.assertEqual(len(named), 1, result.stdout[-2000:])
+        self.assertIn("an explicit install puts it there: installer/sync.py install --yes", named[0])
+        self.assertNotRegex(result.stdout + result.stderr, re.compile(r"\bwarning\b", re.IGNORECASE))
+
+    def test_configuration_only_install_uses_a_verified_pin_already_installed(self) -> None:
+        first = self.run_bootstrap_install(components=FIXTURE_COMPONENT)
+        self.assertEqual(first.returncode, 0, first.stderr + first.stdout[-2000:])
+        link = self.assert_hook_python_not_dangling()
+        pinned = os.readlink(link)
+        self.assertTrue(Path(pinned).is_relative_to(self.loomatic_python), pinned)
+        link.unlink()
+        link.symlink_to(sys.executable)
+        self.clear_uv_log()
+        again = self.run_bootstrap_install(components=FIXTURE_COMPONENT, configuration_only=True)
+        self.assertEqual(again.returncode, 0, again.stderr + again.stdout[-2000:])
+        self.assertEqual(self.python_installs(), [])
+        self.assertEqual(os.readlink(link), pinned, "the verified pinned CPython was not used")
+        self.assertNotIn("Configuration only: CPython", again.stdout)
 
 
 class FailureModeTests(BootstrapPinBase):
@@ -1872,7 +1913,7 @@ class PinHardeningTests(BootstrapPinBase):
                 "import bootstrap_app.python_pin as pp; "
                 "pp.UV_INSTALL_TIMEOUT_S = 1.5; "
                 "import bootstrap; "
-                f"sys.exit(bootstrap.main(['install', '--yes', '--skip-dependency-install', "
+                f"sys.exit(bootstrap.main(['install', '--yes', "
                 f"'--home', {str(home_c)!r}, '--components', {FIXTURE_COMPONENT!r}]))"
             )
             res_c = subprocess.run(

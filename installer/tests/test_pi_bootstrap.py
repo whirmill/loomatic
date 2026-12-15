@@ -510,7 +510,8 @@ class PiBootstrapTests(unittest.TestCase):
             app.runner.log = logs.append
             self.install(app)
             self.assertFalse([call for call in calls if "ci" in call])
-            self.assertTrue(any(line.startswith("Skipped npm ci for local Pi packages (pi-render)") for line in logs), logs)
+            self.assertTrue(any(line.startswith("Configuration only: skipped npm ci for local Pi packages (pi-render)")
+                                and "installer/sync.py install --yes --components pi" in line for line in logs), logs)
             target = home / ".pi/agent/packages/pi-render"
             self.assertEqual({str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()},
                              {"package.json", "package-lock.json", "README.md", "NOTICE", "index.ts",

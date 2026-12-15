@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Loomatic's installer: the command line over the engine in installer/lib/loomatic_installer.
 
-  sync.py install --yes [...]          install or refresh into $HOME (every flag of the engine's install: --changed-since,
-                                       --components, --skip-dependency-install, --home, --mux-backend, ...)
+  sync.py install --yes [...]          install or refresh into $HOME (every flag of the engine's install: --components,
+                                       --skip-dependency-install (configuration only), --home, --mux-backend, ...)
   sync.py preview|doctor|list|pins|deps ...   the engine's other commands, unchanged
   sync.py render-contracts [--write]   check (or regenerate) the rendered root contracts from contracts/
   sync.py verify [--changed [REF]]     the installed-runtime probes of installer/checks (lib/loomatic_installer/verify.py)

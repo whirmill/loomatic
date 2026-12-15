@@ -502,15 +502,18 @@ class BootstrapManifestTests(unittest.TestCase):
                 "components": {"zsh": {"kind": "sync", "sync_roots": [{"source": "selected"}]}},
                 "dependencies": {"antigen": {}, "unrelated": {}},
             }
-            zsh_app = BootstrapApp(repo_root=root, home=root / "home", manifest=zsh_manifest, dry_run=True)
-            zsh_probes: list[str] = []
-            zsh_app.is_dependency_present = lambda name, config: zsh_probes.append(name) or True
-            zsh_app.sync_component = lambda name: None
-            zsh_app.clear_zsh_runtime_artifacts = lambda: None
-            zsh_app.ensure_local_templates = lambda selected: None
-            zsh_app.print_next_steps = lambda selected: None
-            zsh_app.apply_install(components=["zsh"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            ensure(zsh_probes == ["antigen", "antigen"], f"zsh implicit Antigen preflight changed: {zsh_probes}")
+            # An explicit install preflights the zsh component's implicit Antigen and installs it; a configuration-only
+            # one (#171, 8.1) preflights no dependency and only checks Antigen is there, to name it when it is not.
+            for skip, expected in ((False, ["antigen", "antigen"]), (True, ["antigen"])):
+                zsh_app = BootstrapApp(repo_root=root, home=root / "home", manifest=zsh_manifest, dry_run=True)
+                zsh_probes: list[str] = []
+                zsh_app.is_dependency_present = lambda name, config, probes=zsh_probes: probes.append(name) or True
+                zsh_app.sync_component = lambda name: None
+                zsh_app.clear_zsh_runtime_artifacts = lambda: None
+                zsh_app.ensure_local_templates = lambda selected: None
+                zsh_app.print_next_steps = lambda selected: None
+                zsh_app.apply_install(components=["zsh"], dependencies=[], skip_dependency_install=skip, deps_only=False)
+                ensure(zsh_probes == expected, f"zsh implicit Antigen preflight changed (skip={skip}): {zsh_probes}")
 
     def test_nvm_prerequisite_is_installable_in_order(self) -> None:
         root = Path(__file__).resolve().parents[2]

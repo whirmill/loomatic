@@ -7,8 +7,8 @@ install), the retired hook scripts' cleanup (drop_hook_matching), safe target ch
 list each harness keeps (`installer/legacy/<harness>/retired-settings.toml`): sync
 removes a retired key or list entry only while it holds exactly a formerly managed
 value, and refuses one the baseline still manages. Every installer
-module that imports this one is re-synced by `install --changed-since` when it
-changes (bootstrap follows imports).
+module that imports this one counts as a source of the components it renders
+(bootstrap follows imports).
 """
 from __future__ import annotations
 
