@@ -98,7 +98,7 @@ so machine-local files never land in this checkout. Generated zsh caches
 (`~/.zcompdump`) are cleared after sync. Antigen does not rebuild its bundle
 cache when `~/.zshrc` changes, so retired bundles would keep loading: when the
 zsh component's sync changes `~/.zshrc`, or when an existing
-`~/.antigen/init.zsh` records bundles other than those the managed `zsh/.zshrc`
+`~/.antigen/init.zsh` records bundles other than those the managed `dotfiles/zsh/.zshrc`
 declares (its `_ANTIGEN_BUNDLE_RECORD`), the sync moves `~/.antigen/init.zsh`
 and `~/.antigen/init.zsh.zwc` into the run's backup (`.antigen/` beneath it) and
 Antigen rebuilds the cache at the next shell. A matching cache stays, one
@@ -577,18 +577,18 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 
 | Component | Source | Installs to |
 |---|---|---|
-| `zsh` | `zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh` |
-| `rex` | `rex/`, `tools/helpers/bin/{rex,rex-app-settings}` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
-| `git` | `git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default` |
-| `codex` | `codex/.codex/` | managed files in `~/.codex` |
+| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh` |
+| `rex` | `dotfiles/rex/`, `tools/helpers/bin/{rex,rex-app-settings}` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
+| `git` | `dotfiles/git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default` |
+| `codex` | `dotfiles/codex/.codex/` | managed files in `~/.codex` |
 | `pi` | `pi/`, `tools/helpers/bin/safe-run` | managed files in `~/.pi/agent`, `~/.config/rpiv-ask-user-question/config.json`, Pi helpers in `~/.local/bin` |
-| `claude` | `claude/` | managed files in `~/.claude` |
-| `antigravity` | `antigravity/` | managed files in `~/.gemini` ([Antigravity](antigravity.md)) |
-| `herdr` | `herdr/.config/herdr/`, `tools/mux/bin/herdr-{layout,service,job}`, `tools/helpers/bin/via-mac-egress`, `tools/mux/herdr-plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-layout`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
+| `claude` | `dotfiles/claude/` | managed files in `~/.claude` |
+| `antigravity` | `dotfiles/antigravity/` | managed files in `~/.gemini` ([Antigravity](antigravity.md)) |
+| `herdr` | `dotfiles/herdr/.config/herdr/`, `tools/mux/bin/herdr-{layout,service,job}`, `tools/helpers/bin/via-mac-egress`, `tools/mux/herdr-plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-layout`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
 | `mux` | `tools/mux/bin/`, `tools/mux/lib/` | `~/.local/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux`, `~/.local/lib/mux` (with the Herdr library `herdr_shared.py` and `herdr_events.py`; [neutral commands](mux.md)) |
 | `orchestration` | `skills/orchestration/` | shared skill for Pi/Codex (`~/.agents/skills`) and Claude, the Codex lane hooks in `~/.codex/hooks.json` (Antigravity gets its copy from the `antigravity` component) |
 | `engram-memory` | `tools/engram/` (`bin/agent-memory`, `hooks/`, `lib/`), `skills/engram-memory/` | `agent-memory` CLI, hooks and skill for Codex and Claude |
-| `worktrunk` | `worktrunk/`, `tools/helpers/bin/wt-hydrate` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate` |
+| `worktrunk` | `dotfiles/worktrunk/`, `tools/helpers/bin/wt-hydrate` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate` |
 
 Opt-in former defaults, kept where a home already has them: `install --yes` without `--components` also syncs a
 component marked `former_default` when its marker exists or the install record names it, with no overlay change, and
@@ -597,8 +597,8 @@ overlay's `[selection]` or `--components`.
 
 | Component | Source | Installs to |
 |---|---|---|
-| `nvim` | `nvim/` | `~/.config/nvim`, and its dependencies: the Neovim toolchain (`neovim tree-sitter c-compiler make unzip tar curl ripgrep fd`), the default language servers (`lsp` alias), `stylua`, `ruff`, `lazygit` |
-| `ssh` | `ssh/` | `~/.ssh/config` |
+| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`, and its dependencies: the Neovim toolchain (`neovim tree-sitter c-compiler make unzip tar curl ripgrep fd`), the default language servers (`lsp` alias), `stylua`, `ruff`, `lazygit` |
+| `ssh` | `dotfiles/ssh/` | `~/.ssh/config` |
 
 Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
 ([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits' Pi
@@ -851,9 +851,9 @@ Homebrew, distro or self-installed copies stay shadowed, even at the same versio
 | Harness | Default model set in | Runbook |
 |---|---|---|
 | Pi 1.9.1 | `pi/.pi/agent/settings.json` | [Pi harness](pi-harness.md) |
-| Claude Code 2.1.341 | `claude/.claude/settings.json` | [Claude Code](claude-code.md) |
-| Codex 0.177.1 | `codex/.codex/config.toml` | [Codex](codex.md) |
-| Antigravity CLI 1.5.28 | `antigravity/.gemini/antigravity-cli/settings.json` | [Antigravity](antigravity.md) |
+| Claude Code 2.1.341 | `dotfiles/claude/.claude/settings.json` | [Claude Code](claude-code.md) |
+| Codex 0.177.1 | `dotfiles/codex/.codex/config.toml` | [Codex](codex.md) |
+| Antigravity CLI 1.5.28 | `dotfiles/antigravity/.gemini/antigravity-cli/settings.json` | [Antigravity](antigravity.md) |
 
 The shipped model and effort values are the author's choices; set your own in those files.
 Which models a harness offers depends on the account you sign in with.
@@ -1054,23 +1054,23 @@ the full gate on the default branch after each promotion.
 
 ## Shell, editor and terminal notes
 
-- `zsh/.config/zsh/env.zsh` is loaded by both `~/.zprofile` and `~/.zshrc`; a
+- `dotfiles/zsh/.config/zsh/env.zsh` is loaded by both `~/.zprofile` and `~/.zshrc`; a
   per-shell marker avoids double work in interactive login shells. Docker
   completions are wired there so login shells get the right `FPATH`.
-- `zsh/.zshenv` appends `~/.local/bin` to PATH, when it is missing, for a shell
+- `dotfiles/zsh/.zshenv` appends `~/.local/bin` to PATH, when it is missing, for a shell
   that is neither interactive nor login (`ssh host cmd`, an app probing for
   `rex` or `herdr`), so the CLIs the bootstrap installs are found there; it only
   appends. Such a shell still loads no
   `env.zsh` or `secrets.zsh`: use `ssh host 'zsh -lc …'` when a command needs
   them.
 - Agent tool shell: Claude Code and Codex (and `agy` on macOS) run tool commands
-  in zsh. The managed startup (`zsh/.zshenv` for non-login shells,
-  `zsh/.zprofile` for login shells) turns on `SH_WORD_SPLIT` and `NO_NOMATCH`
+  in zsh. The managed startup (`dotfiles/zsh/.zshenv` for non-login shells,
+  `dotfiles/zsh/.zprofile` for login shells) turns on `SH_WORD_SPLIT` and `NO_NOMATCH`
   only for non-interactive `-c` / `-lc` command shells carrying an agent or lane
   marker (`CLAUDECODE`, `CODEX_THREAD_ID`, `ANTIGRAVITY_AGENT`,
   `ANTIGRAVITY_CONVERSATION_ID` or `LOOMATIC_LANE`), so bash-style commands
   behave as the harness expects;
-  `zsh/.zshrc` restores stock zsh options while it is sourced and turns them
+  `dotfiles/zsh/.zshrc` restores stock zsh options while it is sourced and turns them
   back on at the end. Interactive shells, zsh scripts, `mux-job` windows and a
   lane's post-exit pane shell keep default zsh semantics. Set
   `LOOMATIC_ZSH_BASH_COMPAT=0` to opt out. Pi, and `agy` on Linux, run bash; the root contract's shell-neutral

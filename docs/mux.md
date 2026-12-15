@@ -213,7 +213,7 @@ do not wrap. Tests: `tools/mux/tests/tools/test_mux_rex_layout.py` (a fake
 
 The pickers are a Rex action in `~/.config/rex/init.lua`. It runs `mux-layout` through a login shell, for the `PATH` with `~/.local/bin` and
 the repository's Python, with `REX_BLOCK` set to the focused pane, and `rex.ui.pick` asks in the
-command palette. The managed `rex/.config/rex/init.lua` carries the action without the key bindings: run it from the command palette ("Layout…", `shift+cmd+p`). Rex's native shortcuts already split (`cmd+d`), move (`alt+shift+cmd+arrow`), zoom (`shift+cmd+enter`) and focus panes; the `rex.bind` lines below, which mirror Herdr's Prefix+Shift+L/M/O/C/I, are optional. Load it with
+command palette. The managed `dotfiles/rex/.config/rex/init.lua` carries the action without the key bindings: run it from the command palette ("Layout…", `shift+cmd+p`). Rex's native shortcuts already split (`cmd+d`), move (`alt+shift+cmd+arrow`), zoom (`shift+cmd+enter`) and focus panes; the `rex.bind` lines below, which mirror Herdr's Prefix+Shift+L/M/O/C/I, are optional. Load it with
 `rex config reload`; try it first with `rex do FILE --action mux_layout command=main-left`.
 
 ```lua

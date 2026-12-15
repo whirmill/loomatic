@@ -59,7 +59,7 @@ login is preserved. The agent never performs login, buys usage, extracts tokens
 or runs a paid smoke prompt. In Claude verify `/status`, `/model`, `/effort` and
 `/memory`: the baseline's model and effort (the
 [README's default models](../README.md#default-models), set in
-`claude/.claude/settings.json`), the expected Claude account, and both
+`dotfiles/claude/.claude/settings.json`), the expected Claude account, and both
 global/project instructions. If the model is unavailable on your plan, stop and
 choose explicitly. Do not enable extra usage or fast mode automatically. Model
 availability, including the 1M context window, depends on the signed-in plan.
@@ -85,12 +85,12 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   Every merge still requires explicit user authority under the global instructions.
   Managed `allow`/`deny` rules are appended to local ones, so removing a rule
   or key from the baseline alone does not revoke it: also list it in
-  `claude/retired-settings.toml` (a key path with every value the baseline gave
+  `dotfiles/claude/retired-settings.toml` (a key path with every value the baseline gave
   it, or the rule). Sync then removes it from `~/.claude/settings.json` only
   while the installed value is exactly a formerly managed one (an object the
   removal empties goes too); a value you changed stays. A retired rule is a
   plain string, so it goes even if you had also added it yourself. Antigravity and Pi keep the same kind of list
-  (`antigravity/retired-settings.toml`, `pi/retired-settings.toml`; shared code in
+  (`dotfiles/antigravity/retired-settings.toml`, `pi/retired-settings.toml`; shared code in
   `scripts/harness_config.py`).
   Conflicting managed files are backed up; settings are private (0600).
 - `attribution: false`: no `Co-Authored-By` trailer in commits and no "Generated
@@ -151,7 +151,7 @@ through `wt switch --create` / `wt remove` ([Worktrunk policy](orchestration.md#
 Effort: `effortLevel=high` is the starting value, which a lane's `--effort` changes, and `maxEffortLevel=high` is
 the cap Claude clamps every request to (`/effort`, `--effort`, a model default). There is no
 `CLAUDE_CODE_EFFORT_LEVEL` pin: it outranks `--effort`, so every lane ran at high whatever it asked for, and sync
-removes the `high` an earlier one wrote (`claude/retired-settings.toml`). The cap is a
+removes the `high` an earlier one wrote (`dotfiles/claude/retired-settings.toml`). The cap is a
 [billing setting](orchestration-routing.md#billing-settings) (`billing.local.toml`), and `lane start` refuses an
 effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off. Model aliases track upstream versions, not immutable model IDs.
 
@@ -222,13 +222,13 @@ repository:
   not override under both its names: a newly synced skill reaches
   every live session until it is added here. `built-in-browser`,
   `chrome-browser`, `computer-use` and `deep-research` were added that way.
-  `check_all.py --changed` runs it when `claude/`, `skills/`, `contracts/`,
+  `check_all.py --changed` runs it when `dotfiles/claude/`, `skills/`, `contracts/`,
   `scripts/claude_config.py`, `scripts/skill_selection.py`, the check itself or
   the Claude Code pin changed, and reports it as
   skipped when claude is missing, not the pinned version or not signed in.
 - Git instructions and the git status snapshot stay (`includeGitInstructions`,
   about 550 tokens).
-- Removing any of these keys later goes through `claude/retired-settings.toml`
+- Removing any of these keys later goes through `dotfiles/claude/retired-settings.toml`
   (a skill is the key path `["skillOverrides", "<name>"]`, value
   `"user-invocable-only"`).
 
@@ -236,7 +236,7 @@ Interactive sessions: claude.ai connectors off by default, Chrome as Claude
 Code's own setting says. Both are chosen at launch, and neither can be turned on
 inside a running session.
 
-- Connectors: `zsh/.config/zsh/env.zsh` exports
+- Connectors: `dotfiles/zsh/.config/zsh/env.zsh` exports
   `ENABLE_CLAUDEAI_MCP_SERVERS=false` unless it is already exported.
   `claude-full` starts one session with them, and `claude-full --continue` (or
   `--resume`) reopens the last conversation with them. To keep them on for a
@@ -285,7 +285,7 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
 - `CLAUDE_CODE_DISABLE_ARTIFACT=1` removes the `Artifact` tool (and with it the
   artifact skills' listing); `CLAUDE_CODE_SEND_FEEDBACK=0` removes
   `SendFeedback`. Both are per launch, like the connectors switch:
-  `zsh/.config/zsh/env.zsh` exports them unless already exported, and
+  `dotfiles/zsh/.config/zsh/env.zsh` exports them unless already exported, and
   `lane start` exports them in a Claude lane's pane or block. They are not the
   settings keys `enableArtifact: false` and `feedbackDrafts: "off"`: a `false`
   in any settings file cannot be turned back on by any other file, flag or
@@ -306,8 +306,8 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
   coordinator in live sessions (`claude` and `claude-full`).
 
 To get a denied tool back for good, remove it from `permissions.deny` in
-`claude/.claude/settings.json` and list it under `deny` in
-`claude/retired-settings.toml` (sync then removes it from
+`dotfiles/claude/.claude/settings.json` and list it under `deny` in
+`dotfiles/claude/retired-settings.toml` (sync then removes it from
 `~/.claude/settings.json`), and set a skill that needs it back to its former
 value.
 
@@ -344,7 +344,7 @@ allows no extra hook without an identified gap and explicit authorization.
 ## Agent tool shell
 
 Claude Code runs tool commands in zsh with bash-like word splitting and no
-`nomatch` errors; `zsh/.zshrc` restores stock options while it is sourced, so
+`nomatch` errors; `dotfiles/zsh/.zshrc` restores stock options while it is sourced, so
 Claude's shell snapshot keeps normal startup semantics. How and where this
 applies, and how to opt out: [agent tool shell](bootstrap.md#shell-editor-and-terminal-notes).
 

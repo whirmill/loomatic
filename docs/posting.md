@@ -37,7 +37,7 @@ keeps the run from installing the default toolchain too. Check it with
 
 | File | Synced to (macOS and Linux) | What it sets |
 |---|---|---|
-| `posting/.config/posting/config.yaml` | `~/.config/posting/config.yaml` | Textual's `dracula` theme (as in Herdr and Rex); variables only from the `--env` files, never from the shell environment (`use_host_environment: false`, Posting's default kept explicit); values of variables named like secrets (`token`, `key`, `password`, `secret`) masked in the URL bar preview |
+| `dotfiles/posting/.config/posting/config.yaml` | `~/.config/posting/config.yaml` | Textual's `dracula` theme (as in Herdr and Rex); variables only from the `--env` files, never from the shell environment (`use_host_environment: false`, Posting's default kept explicit); values of variables named like secrets (`token`, `key`, `password`, `secret`) masked in the URL bar preview |
 
 It is synced as a real file; a conflicting local config is backed up first.
 Posting uses XDG paths on macOS too: with `XDG_CONFIG_HOME` set elsewhere it reads
