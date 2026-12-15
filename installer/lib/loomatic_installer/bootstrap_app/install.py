@@ -24,7 +24,7 @@ import loomatic_paths
 import retired_paths
 import skill_selection
 
-from .core import CUSTOM_KINDS, dedupe, sync_order
+from .core import CONFIGURATION_ONLY, CUSTOM_KINDS, EXPLICIT_INSTALL, dedupe, sync_order
 from .local import ANTIGEN_CACHE
 from .overlay import MUX_BACKEND_LINUX, MUX_BACKEND_MEANING, configured_mux_backend
 
@@ -438,8 +438,8 @@ class InstallMixin:
         self.report_retired_elixir()
         self.report_retired_packages()
         # A dependency left for an interactive run (pending_sudo) is not recorded as installed, and the commit stays
-        # where it was: the next --changed-since install still sees what this run did not bring.
-        # A dependencies-kind component is nothing but its dependencies: a run that skips them does not record it.
+        # where it was. A dependencies-kind component is nothing but its dependencies: a configuration-only run
+        # records only one the home already has (effective_components).
         self.write_install_record(components=[] if deps_only else self.effective_components(components,
                                                                                             skip_dependency_install),
                                   dependencies=[name for name in installed if name not in self.pending_sudo],
@@ -474,7 +474,7 @@ class InstallMixin:
             # --changed-since: only the dependencies whose manifest table changed are installed.
             dependencies = [name for name in dependencies if name in only_dependencies]
             selected_dependencies &= set(only_dependencies)
-        if "zsh" in selected_components:
+        if "zsh" in selected_components and not skip_dependency_install:
             selected_dependencies.add("antigen")
         # A selected dependency may install its prerequisites even when they
         # were not explicitly selected. Preflight only that reachable set.
@@ -509,6 +509,9 @@ class InstallMixin:
         if not skip_dependency_install:
             for dependency in dependencies:
                 self.install_dependency(dependency)
+        elif not deps_only:
+            self.runner.log(f"{CONFIGURATION_ONLY} dependency installation skipped; an explicit install runs it: "
+                            f"{EXPLICIT_INSTALL}")
 
         installed = [] if skip_dependency_install else list(dependencies)
         if deps_only:
@@ -516,7 +519,8 @@ class InstallMixin:
 
         # The pinned CPython (python_pin.py), installed with uv when missing and verified, before the journal: uv's
         # install is an external effect like a dependency's (a rollback restores the link, not that directory), and
-        # a download never runs with the configuration half-written. Any failure there only warns.
+        # a download never runs with the configuration half-written. Any failure there only warns. A
+        # configuration-only run installs nothing: it uses a verified one already there, else keeps the link.
         self._hooks_python = self.hooks_python_target()
         journal: ConfigurationJournal | None = None
         if not self.runner.dry_run:
@@ -550,7 +554,7 @@ class InstallMixin:
 
             if "zsh" in selected_components:
                 # Antigen is an external installer effect and intentionally
-                # cannot be rolled back by the configuration journal.
+                # cannot be rolled back by the configuration journal (a configuration-only run only reports it).
                 self.install_antigen()
                 self.clear_zsh_runtime_artifacts()
             self.ensure_local_templates(selected_components)

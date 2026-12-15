@@ -53,14 +53,16 @@ def make_dir(path: Path, mode: int) -> Path:
     return path
 
 
-def run_zsh_sync(home: Path, *, dry_run: bool = False) -> str:
+def run_zsh_sync(home: Path, *, dry_run: bool = False, explicit: bool = False) -> str:
+    """The zsh component's install: configuration only (no antigen download, #171), or `explicit`, which installs a
+    missing antigen (the zsh component brings no other dependency)."""
     app = BootstrapApp(repo_root=ROOT, home=home, manifest=MANIFEST, dry_run=dry_run)
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
         app.apply_install(
             components=["zsh"],
             dependencies=[],
-            skip_dependency_install=True,
+            skip_dependency_install=not explicit,
             deps_only=False,
         )
     return output.getvalue()
@@ -111,7 +113,7 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="zsh-antigen-fresh-") as raw:
             home = make_dir(Path(raw).resolve() / "home", 0o755)
             with process_umask(0o002), patch("bootstrap_downloads.fetch", return_value=b"# fake antigen\n") as fetch:
-                run_zsh_sync(home)
+                run_zsh_sync(home, explicit=True)
             fetch.assert_called_once_with(installer["url"], sha256=installer["sha256"])
             antigen_dir = home / ".antigen"
             antigen_script = antigen_dir / "antigen.zsh"
@@ -216,13 +218,32 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
                 "bootstrap_downloads.fetch",
                 side_effect=AssertionError("dry run fetched antigen"),
             ):
-                run_zsh_sync(fresh_home, dry_run=True)
+                run_zsh_sync(fresh_home, dry_run=True, explicit=True)
             self.assertFalse((fresh_home / ".antigen").exists(), "dry run created ~/.antigen")
 
             with process_umask(0o002), patch("bootstrap_downloads.fetch", return_value=b"# fresh\n"):
-                run_zsh_sync(fresh_home, dry_run=False)
+                run_zsh_sync(fresh_home, dry_run=False, explicit=True)
             self.assertTrue((fresh_home / ".antigen/antigen.zsh").is_file())
             self.assert_not_group_or_other_writable(fresh_home / ".antigen")
+
+    def test_configuration_only_sync_reports_a_missing_antigen_and_downloads_nothing(self) -> None:
+        # #171, 8.1: the configuration-only sync (skip_dependency_install) never downloads antigen; a missing one is
+        # named, once, with the explicit command that installs it, and the zsh trees are still hardened.
+        with tempfile.TemporaryDirectory(prefix="zsh-antigen-config-only-") as raw:
+            home = make_dir(Path(raw).resolve() / "home", 0o755)
+            make_dir(home / ".docker", 0o755)
+            docker_completions = make_dir(home / ".docker/completions", 0o775)
+            with process_umask(0o002), patch(
+                "bootstrap_downloads.fetch",
+                side_effect=AssertionError("a configuration-only sync downloaded antigen"),
+            ):
+                output = run_zsh_sync(home)
+            self.assertFalse((home / ".antigen").exists())
+            named = [line for line in output.splitlines() if "antigen is not installed" in line]
+            self.assertEqual(len(named), 1, output)
+            self.assertTrue(named[0].startswith("[bootstrap] Configuration only: "), named[0])
+            self.assertIn("installer/sync.py deps install --yes --dependencies antigen", named[0])
+            self.assert_not_group_or_other_writable(docker_completions)
 
     def test_sync_never_touches_directories_outside_home_including_symlinks(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zsh-antigen-outside-") as raw:

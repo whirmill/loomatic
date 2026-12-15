@@ -95,7 +95,12 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              teardown. Explicitly detached descendants are outside its process
              group. Remote summaries show only status and the log path:
              ~/.cache/forge-task/post-merge-<sha12>.log; exit 75 reads as
-             pending (steps left for an interactive run), a warning; never fatal;
+             pending (steps left for an interactive run), a warning; never fatal.
+             With `[post_merge.packages]`, when the merge (its first parent to
+             the merge commit, no rename detection) changes a listed path:
+             `Packages` lines with the install command for here and each
+             machine the loop synced (in its checkout; printed, never run), and
+             `none` with the reason for each machine it skipped;
           8. `wt remove --no-delete-branch <branch>` when the worktree is clean
              (with --delete-branches: `wt remove <branch>`, which deletes only a
              merged branch, and delete the remote branch in one push leased on
@@ -162,5 +167,11 @@ finish --config-from-head.
                            # further keys are steps for `status`; never `done`
   [post_merge]             # after finish's fast-forwards: run in the checkout
   command = "make sync"    # here and on each saved machine (zsh -lc
-  timeout = 900            # there), seconds per machine, at most 3600""",
+  timeout = 900            # there), seconds per machine, at most 3600
+  [post_merge.packages]    # opt-in, for a sync that installs no packages
+  paths = ["Brewfile", "pkgs/*/package-lock.json"]
+  command = "make install" # printed, never run, for each machine the loop
+                           # synced when the merge changes a listed path
+                           # (GitHub `paths` syntax, as expected_jobs);
+                           # unset: no notice""",
 }

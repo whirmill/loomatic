@@ -8,6 +8,8 @@ import shutil
 import stat
 from pathlib import Path
 
+from .core import CONFIGURATION_ONLY
+
 # The zsh completion directories under the home that compinit audits: antigen's tree (its bundles go on fpath)
 # and the fpath entries the managed zsh files add there (dotfiles/zsh/.config/zsh/env.zsh: prepend_fpath).
 ZSH_AUDITED_TREES = (".antigen", ".docker/completions")
@@ -74,7 +76,14 @@ class LocalMixin:
             shutil.copy2(gitconfig, gitconfig_local)
 
     def install_antigen(self) -> None:
-        self.install_dependency("antigen")
+        """Antigen for the managed zsh files, then the completion directories hardened. A configuration-only run
+        (skip_dependency_install) downloads nothing: a missing antigen is named with the command that installs it."""
+        if not getattr(self, "skip_dependency_install", False):
+            self.install_dependency("antigen")
+        elif not self.is_dependency_present("antigen", self.dependencies["antigen"]):
+            self.runner.log(f"{CONFIGURATION_ONLY} antigen is not installed (~/.antigen/antigen.zsh), so the managed "
+                            "zsh loads no plugins; install it with: installer/sync.py deps install --yes "
+                            "--dependencies antigen")
         self.harden_zsh_completion_directories()
 
     def zsh_audited_directories(self) -> list[Path]:

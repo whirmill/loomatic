@@ -8,7 +8,7 @@ How `installer/sync.py` selects, installs and validates components; the
 ```sh
 python3 installer/sync.py                      # interactive TUI in a terminal
 python3 installer/sync.py install --yes        # non-interactive, platform defaults
-python3 installer/sync.py install --yes --skip-dependency-install   # files only
+python3 installer/sync.py install --yes --skip-dependency-install   # configuration only (the post-merge sync)
 python3 installer/sync.py render-contracts [--write]                # check or regenerate the root contracts
 ```
 
@@ -24,6 +24,27 @@ reserved for stage 7f. For one release `scripts/bootstrap.py` and `scripts/rende
 `sync.py` (and `sync.py render-contracts`) with the same arguments, so a post-merge sync that still runs the former
 command works on the new tree; stage 8a removes them once every machine synced.
 
+### Configuration-only sync
+
+`install --yes --skip-dependency-install` is the configuration-only sync (#171, stage 8.1), the one `forge-task finish`
+runs on every machine after a merge (`.agents/forge.toml` `[post_merge]`). Without `--components` it syncs the
+machine's recorded selection: the pinned selection or the platform defaults, every installed opt-in component (those
+of the dependencies kind too, which keep their skills although their dependencies are skipped) and the remembered
+overlay with its selection, as a full sync of their files with backups of what it replaces. It runs no package
+effect: no dependency install, no pinned CPython (a verified one already in `~/.local/share/loomatic/python` is
+used, else the `~/.local/lib/loomatic/python3` link keeps its target while it runs Python 3.11+, else the
+installer's own interpreter; never `uv python install`), no antigen download, no `npm ci` of the local Pi packages.
+Each skipped effect is one `Configuration only:` line naming the explicit command (run from the checkout) that runs
+it: `installer/sync.py install --yes`, `installer/sync.py deps install --yes --dependencies antigen`,
+`installer/sync.py install --yes --components pi`. The install record keeps the machine's selection and its commit;
+a configuration-only run never advances the commit (stage 8b retires it). A dependencies-kind component the home
+does not have yet is neither marked, recorded nor enabled by it.
+
+`--changed-since REF` is retired: for one release it is accepted as this same configuration-only sync (REF is
+ignored, one line says so), so a finish that still runs the former post-merge command (`... install --yes
+--changed-since installed`, the policy as it was before the merge) never fails and never runs a package effect.
+Package updates (a new pin, a new dependency) need an explicit install.
+
 Select components and dependencies explicitly with `--packages`/`--components`
 and `--dependencies` (comma or space separated, `none` to skip), or with the
 `LOOMATIC_PACKAGES` / `LOOMATIC_DEPENDENCIES` environment variables (the other
@@ -38,7 +59,7 @@ selects a different target home.
 `backend` in `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml` (the one `mux
 backend set` writes: inside a Rex or Herdr session the session decides, so it
 applies outside one; [backend choice](mux.md#backend-choice)). It is optional
-and explicit: without it nothing is written, `--yes`, CI and `--changed-since`
+and explicit: without it nothing is written, `--yes`, CI and configuration-only
 runs never ask, and the interactive selector offers it (`m`) only while the
 mux component is selected and no backend is set. Both multiplexers stay
 installed. On Linux, Herdr is the local terminal UI and Rex a server you drive
@@ -155,17 +176,14 @@ completes; its last line, `PENDING (needs sudo in an interactive run): ...`, nam
 the package commands and the command to run in a terminal (`cd <checkout> &&
 python3 installer/sync.py install --yes`). The install then exits 75 (pending,
 which `forge-task finish` reports as a warning), the install record does not list
-the skipped dependencies and its commit does not advance, so the next
-`--changed-since installed` still sees them. An interactive
+the skipped dependencies and its commit does not advance. An interactive
 install prompts for sudo as before; Homebrew needs no sudo (and runs with
 `HOMEBREW_NO_ASK=1`).
 
-The install record's commit moves to the run's HEAD only when the run brought every
-installed component there: an install without `--components` covers the defaults,
+The install record's commit moves to the run's HEAD only when an explicit install brought every
+installed component and its dependencies there: an install without `--components` covers the defaults,
 and keeps the commit when the home has opt-in components it did not sync (it logs
-them), so the next `--changed-since installed` still syncs their changes; a
-`--changed-since REF` run advances it only when REF is the recorded commit or one
-of its ancestors (a newer REF skips the commits between them).
+them); a configuration-only run keeps it. Since stage 8.1 nothing reads it (stage 8b retires it).
 
 ### Pinned selection
 
@@ -188,10 +206,9 @@ runs follow the pin instead of the platform defaults:
   The overlay's selection (`[selection]`, `[machines.<label>.selection]`)
   still adds to it, and the components it installed are recorded, so they stay
   synced.
-- `install --yes --changed-since installed` syncs only the pinned and recorded
-  components whose sources changed (all of them when the installer changed) and
-  installs only their changed dependencies: a change to an unselected default
-  syncs nothing.
+- `install --yes --skip-dependency-install` (the post-merge sync) syncs the pinned
+  selection, the recorded opt-in components and the overlay's selection, never an
+  unselected default, and installs no dependency.
 - `install --yes --components LIST` without `--pin-selection` is a partial
   install: it keeps the pin and the commit. Pinning again replaces the pin.
 - `install --yes --unpin-selection` forgets the pin and installs the platform
@@ -202,7 +219,7 @@ installed on a pinned machine; `--dependencies` chooses others. A pinned name
 the manifest no longer has (removed, retired or unknown) stops every install
 before anything is written, as in `--components`, except one that pins a valid
 list again or passes `--unpin-selection`. `--pin-selection` needs `--components` and
-refuses `--changed-since` and `--deps-only`; it and `--unpin-selection` exclude
+refuses `--deps-only`; it and `--unpin-selection` exclude
 each other.
 
 State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup
@@ -524,14 +541,12 @@ from a `--components` list typed by hand:
   its current one. A label matching no `[machines.<label>]` table, whether it
   holds `files`, `selection` or both, is refused as for the files.
 - **When a selection change lands.** The remembered overlay is reread on every
-  install, but `install --changed-since installed` still syncs only what the
-  install record and the installed markers hold: a newly selected component or
-  dependency is named in its log ("Overlay selection not installed yet") and
-  installed by the next install without `--changed-since`, `--components` and
-  `--dependencies` (`python3 installer/sync.py install --yes`; with
-  `--skip-dependency-install` the selected dependencies are not installed).
-  Once installed it is in the install record, and later `--changed-since`
-  runs keep it current. Removing a name from the selection uninstalls nothing.
+  install without `--components` and `--dependencies`: the configuration-only
+  post-merge sync syncs a newly selected component's files (a dependencies-kind
+  one waits for its dependencies), and the next explicit install
+  (`python3 installer/sync.py install --yes`) installs the selected dependencies.
+  Once installed it is in the install record, and later configuration-only
+  syncs keep it current. Removing a name from the selection uninstalls nothing.
 
 Allowed targets (any other is refused; `ALLOWED_TARGETS` in
 `installer/lib/loomatic_installer/bootstrap_app/overlay.py` is the list):
@@ -581,8 +596,8 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
   `python3 installer/sync.py render-contracts --installed` agrees afterwards.
 - **Remembered.** A successful run stores the overlay's path (and the
   `--overlay-machine` label) in `~/.local/state/loomatic/installed.json`; every
-  later install without `--overlay`, the `--changed-since installed` runs after
-  a merge included, reapplies it (pull your overlay repository yourself first).
+  later install without `--overlay`, the configuration-only sync after a merge
+  included, reapplies it (pull your overlay repository yourself first).
   `--overlay none` forgets it, leaving its installed files in place; a
   remembered overlay that moved stops the install until you pass the new path
   or `none`. `--deps-only` and dry runs apply and record nothing (a
@@ -613,7 +628,7 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 
 Opt-in former defaults, kept where a home already has them: `install --yes` without `--components` also syncs a
 component marked `former_default` when its marker exists or the install record names it, with no overlay change, and
-`--changed-since installed` keeps it current like every installed opt-in; a fresh home gets it only from the
+the configuration-only sync keeps it current like every installed opt-in; a fresh home gets it only from the
 overlay's `[selection]` or `--components`.
 
 | Component | Source | Installs to |
@@ -629,7 +644,7 @@ packages run each launcher job with `mux-job`, from the default `mux` component:
 `browser-debug` ([Playwright CLI](browser-tools-and-process-lifecycle.md)), `semgrep` (Semgrep with local rules),
 `posting` ([API client](posting.md)),
 and `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)).
-`install --changed-since installed` keeps an opt-in component current only where
+The configuration-only sync keeps an opt-in component current only where
 it is installed: the install record names it, or its installed marker exists.
 The marker is `~/.local/state/loomatic/<component>.installed`, written by the
 install only (the manifest check enforces it), never a config path the tool or
@@ -639,7 +654,7 @@ record is no longer found: install it once with `--components <name>`.
 A component that now carries what used to be a plain dependency names it in
 `adopts_dependencies` (`browser-debug` adopts `playwright-cli`, `semgrep` adopts
 `semgrep`): a home whose install record lists every one of them has the
-component, so `--changed-since installed` keeps it (and its skill) without a new
+component, so the configuration-only sync keeps it (and its skill) without a new
 install; the manifest check allows only the opt-in component's own dependencies
 there.
 
@@ -654,8 +669,8 @@ goes to the bootstrap backup, an edited copy stays and is reported. Selecting
 such a component alone (`--components browser-debug`) also syncs the installed
 harnesses in the same run, so the skill arrives at once. A dependencies-kind
 component (`browser-debug`, `semgrep`, `lazydocker`, `kubernetes-azure`) is only
-its dependencies: with `--skip-dependency-install` it is neither marked,
-recorded nor enabled. No contract and no always-installed skill says "if
+its dependencies: with `--skip-dependency-install` one the home does not have yet
+is neither marked, recorded nor enabled (one it has stays, with its skill). No contract and no always-installed skill says "if
 installed"; the contracts keep only tool-neutral rules (static analyzers with
 local rules only).
 To have opt-in items on every machine of yours without typing them, list them
@@ -675,8 +690,8 @@ alone; everything else is opt-in, through the overlay's
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
-components and dependencies, so `nvim` and `ssh` stay synced and `--changed-since installed` keeps the recorded
-dependencies current; nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
+components and dependencies, so `nvim` and `ssh` stay synced; the recorded dependencies are updated by an explicit
+install that selects them (`deps install --dependencies <names>`); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
 `components = ["nvim", "ssh"]`, `dependencies = ["full"]` restores the former default set).
 Harness components also pull their own CLIs (`claude-code`, `codex-cli`,
 `pi-coding-agent`, `antigravity-cli`, `worktrunk`) and the agent toolbelt every root contract names:
@@ -778,8 +793,8 @@ same npm package, named for the four servers it gives.
 Stack-specific tools are dependencies outside every default and alias: install one on the machines that need it
 with `deps install --dependencies <names>`, or list them under `dependencies` in your overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own) (per machine under
-`[machines.<label>.selection]`), never in this manifest; `install --changed-since installed` keeps them current
-there afterwards (the install record names them). The release tools are exact, SHA-256-verified pins under `~/.local/share/<tool>/<version>`, linked
+`[machines.<label>.selection]`), never in this manifest; an explicit install (`install --yes` with the overlay,
+or `deps install`) keeps them current there afterwards (the post-merge sync installs no dependency). The release tools are exact, SHA-256-verified pins under `~/.local/share/<tool>/<version>`, linked
 from `~/.local/bin`, where only the managed copy satisfies the pin; the package-manager tools install only when
 missing and keep any version.
 

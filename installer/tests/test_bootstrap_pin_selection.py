@@ -3,9 +3,10 @@
 
 Hermetic tests through the bootstrap CLI and app entry points (temporary homes, synthetic git repos
 and temporary overlays): pinning a selection records it in installed.json and advances the commit,
-later `install --yes` and `install --yes --changed-since installed` follow the pinned selection
-instead of platform defaults (overlay selection still adds on top), `--unpin-selection` returns the
-machine to defaults, and an unknown component in the pinned selection fails closed.
+later `install --yes` and the configuration-only `install --yes --skip-dependency-install` (and its one-release
+alias `--changed-since installed`, #171) follow the pinned selection instead of platform defaults (overlay selection
+still adds on top), `--unpin-selection` returns the machine to defaults, and an unknown component in the pinned
+selection fails closed.
 """
 from __future__ import annotations
 
@@ -149,6 +150,7 @@ class PinSelectionTests(unittest.TestCase):
             mock.patch.object(BootstrapApp, "sync_component", autospec=True,
                               side_effect=lambda _self, name: synced.append(name)),
             mock.patch.object(BootstrapApp, "install_pi_extensions", return_value=None),
+            mock.patch.object(BootstrapApp, "report_skipped_local_pi_dependencies", return_value=None),
             mock.patch.object(BootstrapApp, "install_antigen", return_value=None),
             mock.patch.object(BootstrapApp, "clear_zsh_runtime_artifacts", return_value=None),
             mock.patch.object(BootstrapApp, "ensure_local_templates", return_value=None),
@@ -242,7 +244,7 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(set(synced), {"zsh", "git"})
         self.assertNotIn("mux", synced)
 
-    def test_changed_since_installed_uses_pinned_selection_for_components_core_and_deps(self) -> None:
+    def test_configuration_only_sync_uses_pinned_selection_and_an_explicit_install_its_dependencies(self) -> None:
         code, synced, _deps, out, err = self.run_cli_install(
             "--components", "zsh,git,mux,nvim", "--pin-selection",
         )
@@ -250,47 +252,26 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
         self.assertEqual(self.read_record()["commit"], self.base)
 
-        # Changes to unselected defaults sync nothing and still advance the recorded commit.
+        # The configuration-only sync (and the retired --changed-since, its alias since 8.1, #171) syncs the
+        # pinned selection, never an unselected default, installs no dependency and keeps the recorded commit.
         self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# updated\n")
-        self.write_repo("tools/mux/bin/herdr-service", "#!/bin/sh\necho updated\n")
-        c2 = self.commit("unselected defaults only")
-        code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
-        self.assertEqual(code, 0, err + out)
-        self.assertEqual(synced, [])
-        self.assertEqual(self.read_record()["commit"], c2)
-
-        # Mixed commit: only the changed pinned components sync.
         self.write_repo("tools/mux/bin/lane", "#!/bin/sh\necho mux\n")
-        self.write_repo("dotfiles/nvim/.config/nvim/init.lua", "-- updated\n")
-        self.write_repo("dotfiles/codex/.codex/AGENTS.md", "# updated\n")
-        c3 = self.commit("mux, nvim, and codex")
-        code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
-        self.assertEqual(code, 0, err + out)
-        self.assertEqual(set(synced), {"mux", "nvim"})
-        self.assertEqual(self.read_record()["commit"], c3)
-
-        # Installer core change: re-syncs the pinned selection only, never unselected defaults.
         self.write_repo("installer/lib/loomatic_installer/bootstrap_sync.py", "# changed\n")
-        c4 = self.commit("installer core")
-        code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
+        self.commit("claude, mux and installer core")
+        for args in (("--changed-since", "installed"), ("--skip-dependency-install",)):
+            with self.subTest(args=args):
+                code, synced, deps, out, err = self.run_cli_install(*args)
+                self.assertEqual(code, 0, err + out)
+                self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
+                self.assertEqual(deps, [])
+                self.assertEqual(self.read_record()["commit"], self.base)
+
+        # An explicit install installs the pinned components' dependencies, never an unselected harness's.
+        code, synced, deps, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
-        self.assertEqual(self.read_record()["commit"], c4)
-
-        # Dependency table bumps: installs a pinned component's dependency, skips an unselected harness's.
-        manifest_text = (self.repo / "installer/manifest.toml").read_text(encoding="utf-8")
-        claude_pin = MANIFEST["dependencies"]["claude-code"]["pinned_version"]
-        nvim_min = MANIFEST["dependencies"]["neovim"]["minimum_version"]
-        updated = manifest_text.replace(f'pinned_version = "{claude_pin}"', 'pinned_version = "9.9.9"', 1)
-        updated = updated.replace(f'minimum_version = "{nvim_min}"', 'minimum_version = "0.99.0"', 1)
-        self.assertNotEqual(updated, manifest_text)
-        self.write_repo("installer/manifest.toml", updated)
-        c5 = self.commit("bump claude-code and neovim")
-        code, _synced, deps, out, err = self.run_cli_install("--changed-since", "installed")
-        self.assertEqual(code, 0, err + out)
         self.assertIn("neovim", deps)
         self.assertNotIn("claude-code", deps)
-        self.assertEqual(self.read_record()["commit"], c5)
 
     def test_overlay_selection_adds_on_top_of_pinned_selection(self) -> None:
         overlay = self.root / "overlay"
@@ -319,16 +300,18 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(record["commit"], c2)
         self.assertEqual(record["overlay"], {"path": str(overlay), "machine": "umbrel"})
 
-        # Remembered overlay + pinned selection: subsequent `--changed-since installed` picks both pinned
-        # and overlay-installed components, while ignoring unselected defaults.
+        # Remembered overlay + pinned selection: the configuration-only sync (and its alias `--changed-since
+        # installed`, #171) picks both pinned and overlay-installed components, while ignoring unselected defaults.
         self.write_repo("dotfiles/posting/.config/posting/config.yaml", "theme: nord\n")
         self.write_repo("dotfiles/git/.gitconfig", "[user]\n\tname = overlay\n")
         self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# ignored\n")
-        c3 = self.commit("posting, git, claude")
-        code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
-        self.assertEqual(code, 0, err + out)
-        self.assertEqual(set(synced), {"git", "posting"})
-        self.assertEqual(self.read_record()["commit"], c3)
+        self.commit("posting, git, claude")
+        for args in (("--changed-since", "installed"), ("--skip-dependency-install",)):
+            with self.subTest(args=args):
+                code, synced, _deps, out, err = self.run_cli_install(*args)
+                self.assertEqual(code, 0, err + out)
+                self.assertEqual(set(synced), {"zsh", "git", "mux", "posting", "lazydocker"})
+                self.assertEqual(self.read_record()["commit"], c2)
 
     def test_unpin_selection_returns_machine_to_defaults(self) -> None:
         code, synced, _deps, out, err = self.run_cli_install("--components", "zsh,git,mux", "--pin-selection")
@@ -349,13 +332,16 @@ class PinSelectionTests(unittest.TestCase):
             f"installed.json still holds pinned selection after --unpin-selection: {record!r}",
         )
 
-        # Subsequent `--changed-since installed` and plain `install --yes` use platform defaults again.
+        # The configuration-only sync (and its alias `--changed-since installed`, #171) and plain `install --yes`
+        # use platform defaults again.
         self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# updated again\n")
-        c3 = self.commit("claude change 2")
-        code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
-        self.assertEqual(code, 0, err + out)
-        self.assertEqual(synced, ["claude"])
-        self.assertEqual(self.read_record()["commit"], c3)
+        self.commit("claude change 2")
+        for args in (("--changed-since", "installed"), ("--skip-dependency-install",)):
+            with self.subTest(args=args):
+                code, synced, _deps, out, err = self.run_cli_install(*args)
+                self.assertEqual(code, 0, err + out)
+                self.assertEqual(set(synced), defaults)
+                self.assertEqual(self.read_record()["commit"], c2)
 
         code, synced, _deps, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)

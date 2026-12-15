@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .core import Repo, Stop, normalize_remote, run
 from .machine_list import KIND, SavedMachine, saved_machines
+from .packages import Synced
 
 # Each machine's two SSH calls: finding its checkouts, then git-ff-default (a whole run is bounded at 45 s).
 # Machines run in parallel, so the step takes at most about LOCATE + FF seconds however many there are.
@@ -322,9 +323,10 @@ def machine_post_merge(target: str, paths: list[str], merged: str, post_merge: t
 
 
 def machine_fast_forward(target: str, origin: str, local_path: Path, merged: str | None = None,
-                         post_merge: tuple[str, float] | None = None) -> str:
+                         post_merge: tuple[str, float] | None = None) -> tuple[str, tuple[str, ...]]:
     """git-ff-default on target's checkouts of origin: its lines, or why it was skipped; then the
-    [post_merge] command when there is one.
+    [post_merge] command when there is one. With the checkouts it synced: none when it was skipped, or when the
+    post-merge command was.
 
     The checkouts are found on that machine, under its own $SOURCES_ROOT/*/* (env.zsh
     exports it in the login zsh; ~/Sources when unset) and at this checkout's path when
@@ -343,46 +345,65 @@ def machine_fast_forward(target: str, origin: str, local_path: Path, merged: str
         elif path and path not in paths and normalize_remote(url) == origin:
             paths.append(path)
     if not paths:
-        return f"skipped (no checkout of {origin} under {root} or at {local_path})"
+        return f"skipped (no checkout of {origin} under {root} or at {local_path})", ()
     result = ssh(target, "command -v git-ff-default >/dev/null || { print -r -- 'git-ff-default not installed'; "
                          "exit 127; }; git-ff-default " + shlex.join(paths), MACHINE_FF_S)
     text = "; ".join(line.strip() for line in result.stdout.splitlines() if line.strip())[:400]
     if result.returncode == 127 and "not installed" in result.stdout:
-        return "skipped (git-ff-default not installed there)"
+        return "skipped (git-ff-default not installed there)", ()
     if result.returncode != 0:
         detail = text or " ".join(result.stderr.split())[-200:] or "no output"
-        return f"skipped (git-ff-default exit {result.returncode}: {detail})"
+        return f"skipped (git-ff-default exit {result.returncode}: {detail})", ()
     text = text or "git-ff-default printed nothing"
     if post_merge and merged:
-        text += "; " + machine_post_merge(target, paths, merged, post_merge)
-    return text
+        ran = machine_post_merge(target, paths, merged, post_merge)
+        text += "; " + ran
+        if ran.startswith("post-merge skipped"):
+            return text, ()
+    return text, tuple(paths)
 
 
 def fast_forward_machines(repo: Repo, path: Path, merged: str | None = None) -> list[str]:
+    """sync_machines' lines."""
+    return sync_machines(repo, path, merged)[0]
+
+
+def sync_machines(repo: Repo, path: Path, merged: str | None = None) -> tuple[list[str], list[Synced]]:
     """The same repository's checkouts on each enabled saved machine (Rex hosts and Herdr machines, this
-    machine's backend first; machine_list), read afresh every run.
+    machine's backend first; machine_list), read afresh every run: the `Machine` lines and each machine's outcome
+    (the checkouts it synced, or why it was skipped).
 
     No saved machine: nothing to report. Never fatal; machines run in parallel.
     """
     listing = saved_machines()
     if not listing.machines:
-        return [f"Machines skipped ({error})" for error in listing.errors.values()]
+        return [f"Machines skipped ({error})" for error in listing.errors.values()], []
     lines = [f"Machines  {KIND[source]}s not listed ({error})" for source, error in listing.errors.items()]
     raw = run("git", "config", "--get", f"remote.{repo.remote}.url", cwd=path, check=False).stdout.strip()
     origin = normalize_remote(raw)
 
-    def one(machine: SavedMachine) -> str:
+    def one(machine: SavedMachine) -> tuple[str, tuple[str, ...]]:
         if not machine.enabled:
-            return f"skipped (disabled in {'Rex' if machine.source == 'rex' else 'Herdr'})"
+            return f"skipped (disabled in {'Rex' if machine.source == 'rex' else 'Herdr'})", ()
         if machine.skipped or not machine.target:
-            return f"skipped ({machine.skipped})"
+            return f"skipped ({machine.skipped})", ()
         if not origin:
-            return f"skipped ({repo.remote} is not a network remote, so no checkout there can be matched)"
+            return f"skipped ({repo.remote} is not a network remote, so no checkout there can be matched)", ()
         try:
             return machine_fast_forward(machine.target, origin, path, merged, repo.post_merge)
         except Stop as error:
-            return f"skipped ({error})"
+            return f"skipped ({error})", ()
 
     with ThreadPoolExecutor(max_workers=min(8, len(listing.machines))) as pool:
         results = list(pool.map(one, listing.machines))
-    return lines + [f"Machine  {machine.name}: {line}" for machine, line in zip(listing.machines, results)]
+    return (lines + [f"Machine  {machine.name}: {line}" for machine, (line, _) in zip(listing.machines, results)],
+            [Synced(machine.name, checkouts, None if checkouts else skip_reason(line))
+             for machine, (line, checkouts) in zip(listing.machines, results)])
+
+
+def skip_reason(line: str) -> str:
+    """Why a machine's line skipped it: the loop's reason, or the post-merge command's."""
+    if line.startswith("skipped (") and line.endswith(")"):
+        return line[len("skipped ("):-1]
+    ran = line.rpartition("; post-merge skipped (")[2]
+    return f"the post-merge command was skipped: {ran[:-1]}" if ran != line else line

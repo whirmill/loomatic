@@ -39,6 +39,8 @@ from pathlib import Path
 
 from harness_config import HOOK_PYTHON, MIN_PYTHON, PINNED_PYTHON_DIR, PYTHON_PIN_FILE, bootstrap_python
 
+from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
+
 UV_INSTALL_TIMEOUT_S = 600  # one CPython download (~30 MB) and its extraction
 VERIFY_TIMEOUT_S = 10  # below the lane authority guard's own deadline: an interpreter this slow is no hook interpreter
 # What the hooks and launchers import from the standard library beyond the builtins (the lane authority guard, Engram's
@@ -252,7 +254,10 @@ class PythonPinMixin:
     def hooks_python_target(self) -> str:
         """The interpreter this install records at ~/HOOK_PYTHON: the pinned CPython, installed with uv when it is
         not there yet and verified; else, after one WARNING (or one line when uv may not download), the fallback.
-        A dry run installs and records nothing: it says which it would do and returns what the link would get."""
+        A configuration-only run (skip_dependency_install) never runs uv: a verified pinned CPython already there,
+        else the fallback (the link's current target while it runs Python MIN_PYTHON+), with one line naming the
+        explicit install. A dry run installs and records nothing: it says which it would do and returns what the
+        link would get."""
         install_dir = self.home / PINNED_PYTHON_DIR
         where = f"~/{PINNED_PYTHON_DIR}"
         try:
@@ -274,6 +279,10 @@ class PythonPinMixin:
                     self.runner.log(f"[dry-run] CPython {pin} ({PYTHON_PIN_FILE}) is installed in {where}: {python}")
                 return str(python)
             rejected.append(str(python))
+        if getattr(self, "skip_dependency_install", False):
+            return self.pin_fallback(f"{'[dry-run] ' if self.runner.dry_run else ''}{CONFIGURATION_ONLY} CPython {pin} "
+                                     f"({PYTHON_PIN_FILE}) is not in {where} and is not installed; an explicit install "
+                                     f"puts it there: {EXPLICIT_INSTALL}", warn=False, rejected=rejected)
         uv = self.uv_executable()
         command = [uv or "uv", "python", "install", pin, "--install-dir", str(install_dir), "--no-bin", "--no-config",
                    "--no-cache", *(["--reinstall"] if rejected else [])]

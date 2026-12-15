@@ -46,7 +46,7 @@ backup. A pinned
 directory a self-update rewrote in place is reinstalled from the verified archive.
 
 As a default component it has no installed marker, like `pi`, `claude` and
-`codex`: `install --changed-since installed` keeps it current on every machine.
+`codex`: the post-merge configuration-only sync keeps it current on every machine.
 
 agy's background self-updater is off: its documented opt-out is the
 `AGY_CLI_DISABLE_AUTO_UPDATE=true` environment variable in the shell profile

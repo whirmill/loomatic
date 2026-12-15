@@ -310,8 +310,8 @@ stays: the Pi component and the other kits install it too), then delete by hand 
 filter and the `colab/*` models of `enabledModels` in
 `<agent-dir>/settings.json`, and `~/.local/state/loomatic/colab-llm.installed`,
 and drop `"colab-llm"` from `components` in
-`~/.local/state/loomatic/installed.json` so `--changed-since installed` stops
-reinstalling it. Do not remove other providers, settings or
+`~/.local/state/loomatic/installed.json` so the post-merge configuration-only sync
+stops reinstalling it. Do not remove other providers, settings or
 auth. Keep configuration and state until you have decided what to keep.
 `uv tool uninstall google-colab-cli` removes the tool, not necessarily the token and
 sessions. To disconnect Google, follow the upstream instructions and revoke consent

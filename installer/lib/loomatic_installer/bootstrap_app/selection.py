@@ -157,10 +157,20 @@ class SelectionMixin:
         return seen
 
     def effective_components(self, components: Iterable[str], skip_dependency_install: bool) -> list[str]:
-        """The selected components a run actually installs: without dependency installation a dependencies-kind
-        component installs nothing (no marker, no record entry, no optional skill it would carry)."""
-        return [name for name in components if not (skip_dependency_install and name in self.components
-                                                    and self.components[name].get("kind") == "dependencies")]
+        """The selected components a run actually installs: without dependency installation (configuration only) a
+        dependencies-kind component the home does not have yet installs nothing (no marker, no record entry, no
+        optional skill it would carry); one it has (recorded or marked) stays in the selection."""
+        if not skip_dependency_install:
+            return list(components)
+        recorded = recorded_components(self.manifest, self.read_install_record())
+
+        def has(name: str, config: dict[str, Any]) -> bool:
+            marker = config.get("installed_marker")
+            return name in recorded or bool(marker and os.path.lexists(marker.replace("~", str(self.home), 1)))
+
+        return [name for name in components if not (name in self.components
+                                                    and self.components[name].get("kind") == "dependencies"
+                                                    and not has(name, self.components[name]))]
 
     def skill_dependents(self, components: Iterable[str], skip_dependency_install: bool) -> list[str]:
         """Installed harnesses this run does not sync that an optional skill newly enabled by its components must

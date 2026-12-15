@@ -218,12 +218,29 @@ start = "In progress"
 ready = "In review"
 merged = "Done"
 
-# After finish fast-forwards main here and on every saved Rex host and Herdr machine: bring each machine's
-# installed dotfiles to the merge from the commit its last install recorded (files of the changed
-# components, and only the dependencies whose manifest table changed). Bounded, never fatal. It runs on the Python
-# the last install recorded (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9). The entry
-# point is installer/sync.py (#174); scripts/bootstrap.py forwards to it for one release (stage 8a removes it), so a
-# finish that still runs the former command (the policy as it was before the merge) syncs the merged tree too.
+# After finish fast-forwards main here and on every saved Rex host and Herdr machine: the configuration-only sync of
+# each machine's recorded selection (its installed components and opt-ins, pinned selection and remembered overlay;
+# no package effect: no dependency install, pinned CPython, antigen download or npm ci, each named with the explicit
+# install command that runs it; #171, 8.1). Bounded, never fatal. It runs on the Python the last install recorded
+# (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9). A finish runs the policy as it was
+# before the merge: the former `--changed-since installed` is accepted for one release as this same sync.
 [post_merge]
-command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes --changed-since installed'
+command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes --skip-dependency-install'
 timeout = 900
+
+# After the post-merge loop (stage 8.2, #171; tools/forge/lib/forge/packages.py): the [post_merge] sync installs no
+# packages, so when the merged diff touches a package list, finish prints this explicit install command for each machine
+# it synced, to run there in its checkout (a machine the loop skipped gets none, with the reason). The installed Pi
+# packages' standalone locks are listed because the configuration-only sync skips their `npm ci`;
+# installer/manifest.toml is a coarse trigger while it still holds dependency tables (stage 8d drops it from the list).
+[post_merge.packages]
+paths = [
+    "installer/Brewfile",
+    "installer/Brewfile.optional",
+    "installer/mise.toml",
+    "installer/uv-tools.toml",
+    "installer/linux-packages.txt",
+    "pi-packages/*/package-lock.json",
+    "installer/manifest.toml",
+]
+command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes'

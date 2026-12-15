@@ -66,12 +66,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     install.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
     install.add_argument("--packages", "--components", dest="packages", help="Space or comma separated component names.")
     install.add_argument("--changed-since", metavar="REF",
-                         help="Sync only the default and already-installed opt-in components whose sources or manifest "
-                              "table changed since REF (all of them when the installer changed), and install only the "
-                              "dependencies whose manifest table changed or that the manifest newly requires; "
-                              "REF `installed` is the commit the last full install recorded in ~/" + INSTALL_RECORD + ".")
+                         help="Retired: accepted for one release as --skip-dependency-install (REF is ignored), the "
+                              "configuration-only sync forge-task's post-merge ran with it.")
     install.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
-    install.add_argument("--skip-dependency-install", action="store_true", help="Skip dependency installation.")
+    install.add_argument("--skip-dependency-install", action="store_true",
+                         help="Configuration only: sync the files of the machine's selection (without --components, "
+                              "the pinned selection or the defaults, every installed opt-in component and the "
+                              "remembered overlay's selection) and run no package effect (no dependency install, "
+                              "pinned CPython, antigen download or npm ci); each skipped one is named with the "
+                              "explicit command that runs it.")
     install.add_argument("--deps-only", action="store_true", help="Install dependencies only.")
     install.add_argument("--dry-run", action="store_true",
                          help="Log planned actions; planning still reads local files and can run commands. "
@@ -81,7 +84,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                          help="Install the machine-local files listed in PATH/loomatic-overlay.toml (a directory of your own, "
                               "outside this repository) over the managed baseline, add its [selection] of optional "
                               "components and dependencies to the defaults (unless --components/--dependencies give "
-                              "the list), and remember PATH in the install record so later installs, --changed-since "
+                              "the list), and remember PATH in the install record so later installs, configuration-only "
                               "ones included, reapply it; `none` forgets it. See docs/bootstrap.md, Overlay.")
     install.add_argument("--overlay-machine", metavar="LABEL",
                          help="Also apply the overlay's [machines.LABEL.files] and [machines.LABEL.selection] "
@@ -89,7 +92,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     pinning = install.add_mutually_exclusive_group()
     pinning.add_argument("--pin-selection", action="store_true",
                          help="Record the --components list as this machine's pinned selection in the install record: "
-                              "later installs without --components and --changed-since installed select it instead of "
+                              "later installs without --components select it instead of "
                               "the platform defaults (an overlay's selection still adds to it). The run advances the record like a full install.")
     pinning.add_argument("--unpin-selection", action="store_true",
                          help="Forget the pinned selection: this install and later ones select the platform defaults.")
@@ -265,8 +268,6 @@ def select_pinning(app: BootstrapApp, args: argparse.Namespace, packages_raw: st
         return
     if not args.pin_selection:
         return
-    if args.changed_since:
-        raise BootstrapError("--pin-selection installs the whole selection; --changed-since syncs only changes")
     if args.deps_only:
         raise BootstrapError("--pin-selection pins components; --deps-only installs none")
     if not split_selector(packages_raw or ""):
@@ -346,52 +347,40 @@ def main(argv: list[str] | None = None) -> int:
         return PENDING_EXIT if app.pending_sudo else 0
 
     app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
-    # The commit the --changed-since diff is taken against and the install record stores, resolved once now.
+    if args.changed_since is not None:  # even an empty REF: never fall through to an install with package effects
+        # forge-task finish runs the post-merge command of the policy as it was before the merge: the former one
+        # (--changed-since installed) is the configuration-only sync for one release (#171, 8.1; 8b removes it).
+        app.runner.log(f"--changed-since is retired: this run is the configuration-only sync of the recorded "
+                       f"selection (install --yes --skip-dependency-install; REF {args.changed_since} is ignored)")
+        args.skip_dependency_install = True
+    # The commit the install record stores, resolved once now.
     app.pinned_head()
     select_overlay(app, args)
     packages_raw = args.packages or knob_value("PACKAGES")
     dependencies_raw = args.dependencies or knob_value("DEPENDENCIES")
-    only_dependencies: list[str] | None = None
     select_pinning(app, args, packages_raw)
     pinned = app.pinned_selection()  # fails closed on a recorded name the manifest does not have
-    if args.changed_since:
-        if args.packages:
-            raise BootstrapError("--changed-since and --packages are exclusive")
-        base = app.resolve_changed_since(args.changed_since)
-        shown = args.changed_since if base == args.changed_since else f"{args.changed_since} ({base[:12]})"
-        components = app.components_changed_since(base)
-        app.runner.log(f"Components changed since {shown}: {', '.join(components) or 'none'}")
-        if dependencies_raw:
-            dependencies = app.resolve_dependencies(dependencies_raw)
-        else:
-            # Only the dependencies whose manifest table (pin, installer, cutoff) changed or that the manifest
-            # newly requires; a component picked by its files does not reinstall its unchanged dependencies.
-            dependencies = only_dependencies = app.dependencies_changed_since(base)
-            if not args.skip_dependency_install:
-                app.runner.log(f"Dependencies changed since {shown}: {', '.join(dependencies) or 'none'}")
-        # It syncs what the home already has; the overlay's selection is not installed here, but named.
-        pending = [f"{kind} {', '.join(names)}" for kind, names in zip(("components", "dependencies"),
-                                                                       app.pending_overlay_selection()) if names]
-        if pending and not args.deps_only:
-            app.runner.log(f"Overlay selection not installed yet: {'; '.join(pending)}. --changed-since syncs only "
-                           "what is installed; the next install without --changed-since, --components or "
-                           "--dependencies installs them")
-    else:
-        components = app.resolve_components(packages_raw)
-        dependencies = app.resolve_dependencies(dependencies_raw)
-        if pinned is not None and not split_selector(packages_raw or ""):
-            app.runner.log(f"Pinned selection: {', '.join(pinned)} (instead of the defaults; --unpin-selection "
-                           "returns to them)")
-            components = list(pinned)
-        elif not split_selector(packages_raw or ""):
-            # A former default this home has stays selected (nvim, ssh), with no overlay change.
-            if kept := [name for name in app.kept_former_defaults() if name not in components]:
-                app.runner.log(f"Former defaults this home has: also syncing {', '.join(kept)}")
-                components = [*components, *kept]
-        # The overlay's [selection] (and this machine's) adds to the platform defaults, unless a list is given.
-        components, dependencies = app.add_overlay_selection(
-            components, dependencies, components_given=bool(split_selector(packages_raw or "")),
-            dependencies_given=bool(split_selector(dependencies_raw or "")))
+    components = app.resolve_components(packages_raw)
+    dependencies = app.resolve_dependencies(dependencies_raw)
+    if pinned is not None and not split_selector(packages_raw or ""):
+        app.runner.log(f"Pinned selection: {', '.join(pinned)} (instead of the defaults; --unpin-selection "
+                       "returns to them)")
+        components = list(pinned)
+    elif not split_selector(packages_raw or ""):
+        # A former default this home has stays selected (nvim, ssh), with no overlay change.
+        if kept := [name for name in app.kept_former_defaults() if name not in components]:
+            app.runner.log(f"Former defaults this home has: also syncing {', '.join(kept)}")
+            components = [*components, *kept]
+    if args.skip_dependency_install and not args.deps_only and not split_selector(packages_raw or ""):
+        # Configuration only: the machine's recorded selection, every opt-in component it has included (those of
+        # the dependencies kind too, although their dependencies are skipped).
+        if installed := [name for name in app.installed_opt_in_components() if name not in components]:
+            app.runner.log(f"Installed opt-in components: also syncing {', '.join(installed)}")
+            components = [*components, *installed]
+    # The overlay's [selection] (and this machine's) adds to the platform defaults, unless a list is given.
+    components, dependencies = app.add_overlay_selection(
+        components, dependencies, components_given=bool(split_selector(packages_raw or "")),
+        dependencies_given=bool(split_selector(dependencies_raw or "")))
 
     mux_backend = args.mux_backend
     if mux_backend and args.deps_only:
@@ -428,29 +417,24 @@ def main(argv: list[str] | None = None) -> int:
             app.runner.log(f"A selected component carries an optional skill: also syncing {', '.join(dependents)}")
             components = [*components, *dependents]
 
-    # The recorded commit moves only when every installed component is brought to HEAD: a --changed-since run
-    # whose REF is the recorded commit or older (a newer REF skips the commits between them), or a selection
-    # covering the defaults and every opt-in component this home has (a plain install syncs the defaults only, so
-    # on a home with opt-ins it keeps the commit: the next --changed-since installed still picks their changes).
+    # The recorded commit moves only when every installed component and its dependencies are brought to HEAD: a
+    # selection covering the defaults and every opt-in component this home has, with dependencies (a
+    # configuration-only run keeps it; 8b retires the commit).
     if args.pin_selection:
         advance = True  # a pin starts the record afresh: this run installs the whole selection
-    elif args.changed_since:
-        advance = app.changed_since_covers_record(base)
-        if not advance:
-            app.runner.log(f"--changed-since {args.changed_since} is not the recorded install commit or older: the "
-                           "install record keeps its commit, so --changed-since installed still syncs what came before")
+    elif args.skip_dependency_install:
+        advance = False
     else:
         advance = set(app.base_components()) <= set(components)
         if advance and (skipped := [name for name in app.installed_opt_in_components() if name not in components]):
             advance = False
             app.runner.log(f"Installed opt-in components this run does not sync: {', '.join(skipped)}; the install "
-                           "record keeps its commit, so --changed-since installed still syncs their changes")
+                           "record keeps its commit")
     app.apply_install(
         components=components,
         dependencies=dependencies,
         skip_dependency_install=args.skip_dependency_install,
         deps_only=args.deps_only,
-        only_dependencies=only_dependencies,
         advance_record=advance,
     )
     # Package-manager steps left for an interactive run: synced otherwise, but not complete (forge-task: pending).

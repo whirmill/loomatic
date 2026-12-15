@@ -138,7 +138,9 @@ gate runs once, where it can:
   the installed-runtime probes the diff since origin/main needs; it ends with
   `[verify] passed (...)` or `[verify] FAILED at <probe>`, after any
   `[verify] FLAKY` line. Its `forge-task finish` closes the stage's issues and
-  runs the `[post_merge]` sync on the saved machines.
+  runs the `[post_merge]` sync on the saved machines; when the promotion
+  changes a package list (`[post_merge.packages]`), it prints the explicit
+  install command for each machine it synced, which the owner runs there.
 - `nightly` runs every unit on macOS and Ubuntu nightly and on demand
   (`workflow_dispatch`).
 - After each promotion merges, the runtime probes run on `main`: `python3
