@@ -5,3 +5,26 @@
 # into ~/.local/bin; the configuration-only sync never does.
 [tools]
 "aqua:jesseduffield/lazydocker" = "0.25.2"
+# The language servers (nvim's defaults, the lsp-extra component's opt-ins). Each npm: key is locked through aube
+# (the .mise/locks sidecars beside mise.lock); its minimum_release_age is the former `npm install --before` cutoff,
+# the day after its publish (typescript's: the later of the two js-ts packages), and gates the whole transitive graph
+# at lock time. They run on the node on PATH.
+"npm:vscode-langservers-extracted" = { version = "4.10.0", minimum_release_age = "2024-05-09T00:00:00Z" }
+"npm:typescript" = { version = "7.0.2", minimum_release_age = "2026-07-09T00:00:00Z" }
+"npm:typescript-language-server" = { version = "5.3.0", minimum_release_age = "2026-07-09T00:00:00Z" }
+"npm:basedpyright" = { version = "1.39.9", minimum_release_age = "2026-06-28T00:00:00Z" }
+"npm:bash-language-server" = { version = "5.8.1", minimum_release_age = "2026-09-20T00:00:00Z" }
+"npm:dockerfile-language-server-nodejs" = { version = "0.15.0", minimum_release_age = "2025-10-16T00:00:00Z" }
+"npm:@microsoft/compose-language-service" = { version = "1.0.0", minimum_release_age = "2026-07-30T00:00:00Z" }
+"npm:yaml-language-server" = { version = "2.0.0", minimum_release_age = "2026-10-17T00:00:00Z" }
+"npm:@tailwindcss/language-server" = { version = "0.16.0", minimum_release_age = "2026-07-18T00:00:00Z" }
+"github:JohnnyMorganz/StyLua" = "2.6.0"
+"aqua:hashicorp/terraform-ls" = "0.39.1"
+"github:supabase-community/postgres-language-server" = "0.28.2"
+# Built with the host's Go, verified by the Go checksum database (no download to lock); Go itself is the user's.
+"go:golang.org/x/tools/gopls" = "0.25.0"
+
+# taplo publishes no digest for its release assets (F10): mise checks each download against these as well as the lock.
+[tools."github:tamasfe/taplo"]
+version = "0.10.0"
+platforms = { linux-arm64 = { checksum = "sha256:033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07bccdcc3" }, linux-x64 = { checksum = "sha256:8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156" }, macos-arm64 = { checksum = "sha256:713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d" }, macos-x64 = { checksum = "sha256:898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2" } }

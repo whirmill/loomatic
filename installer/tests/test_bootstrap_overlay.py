@@ -534,6 +534,32 @@ class OverlayTests(unittest.TestCase):
         self.assertNotIn("lazydocker", explicit.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
 
+    def test_cli_an_overlay_naming_the_former_language_server_dependencies_still_loads_and_syncs(self) -> None:
+        # The language servers left the manifest's dependencies for the package lists (#171): an overlay that still
+        # names them (or the former lsp and lsp-extra aliases) selects the nvim or lsp-extra component instead, one
+        # deprecation line per name; lsp-rust, now a manual step, selects nothing.
+        self.manifest('[selection]\ndependencies = ["lsp", "lsp-go", "lsp-rust"]\n'
+                      '[machines.box2.selection]\ndependencies = ["lsp-extra", "stylua"]\n')
+        synced = self.run_bootstrap("--overlay", str(self.overlay), "--overlay-machine", "box2")
+        self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])
+        deprecated = [line for line in synced.stderr.splitlines() if line.startswith("[bootstrap] Deprecated: ")]
+        self.assertEqual([line.split("'")[1] for line in deprecated], ["lsp", "lsp-go", "lsp-rust", "lsp-extra", "stylua"],
+                         synced.stderr)
+        self.assertIn("documented manual step", deprecated[2])
+        self.assertIn("Overlay selection [selection] and [machines.box2.selection]: components nvim, lsp-extra "
+                      "added to the defaults", synced.stdout)
+        self.assertTrue((self.home / ".config/nvim/init.lua").is_file())  # nvim's configuration syncs
+        # lsp-extra is not on this home yet: the configuration-only sync neither marks nor records it.
+        self.assertIn("nvim", self.record()["components"])
+        self.assertNotIn("lsp-extra", self.record()["components"])
+        # --dependencies naming them selects the components too.
+        planned = self.run_bootstrap("--dry-run", "--components", "git", "--dependencies", "lsp-terraform,git",
+                                     "--overlay", "none")
+        self.assertEqual(planned.returncode, 0, planned.stderr + planned.stdout[-2000:])
+        self.assertIn("'lsp-terraform' is no longer a dependency: the package lists install it with the component "
+                      "lsp-extra", planned.stderr)
+        self.assertIn("Retired dependency names: also installing lsp-extra", planned.stdout)
+
     def test_cli_refuses_an_unknown_selection_name_before_any_write(self) -> None:
         self.manifest('[selection]\ncomponents = ["posting", "no-such-tool"]\n')
         refused = self.run_bootstrap("--overlay", str(self.overlay))

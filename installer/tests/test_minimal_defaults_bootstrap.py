@@ -53,24 +53,23 @@ HARNESS_CLIS = {
     "antigravity": "antigravity-cli",
 }
 
+# The language servers and StyLua are nvim's package-list entries (test_package_lists.py); nvm is the Node they run on.
 NVIM_DEPENDENCIES = [
     "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "curl", "ripgrep", "fd",
-    "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python",
-    "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml",
-    "stylua", "ruff", "lazygit",
+    "ruff", "lazygit", "nvm",
 ]
+# A few of nvim's package-list entries: an install that does not select nvim names none of them.
+NVIM_PACKAGE_ENTRIES = ("npm:basedpyright", "github:JohnnyMorganz/StyLua", "marksman", "lua-language-server")
 TOOLKIT_DEPENDENCIES = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
 FULL_DEPENDENCIES = [
     "git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar",
     "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh",
     "lazygit", "btop", "tree", "pv", "herdr",
-    "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python",
-    "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml",
-    "stylua", "gitleaks", "yamllint", "playwright-cli",
+    "gitleaks", "yamllint", "playwright-cli",
     "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab",
 ]
 FRESH_HOME_EXCLUDED_DEPENDENCIES = {
-    "lazygit", "bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "ruff", "stylua",
+    "lazygit", "bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "ruff",
 }
 
 
@@ -424,14 +423,15 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             home.mkdir()
             write_install_record(home, commit=head, components=["zsh", "ssh"], dependencies=["git"])
 
-            synced, deps, _ = self.dry_run_selection(home)
+            synced, deps, output = self.dry_run_selection(home)
             self.assertIn("ssh", synced, "recorded ssh was dropped by install --yes")
             self.assertNotIn("nvim", synced, "unrecorded nvim was selected by install --yes")
             self.assertFalse(
-                {"neovim", "ruff", "stylua", "lazygit"} & set(deps),
+                {"neovim", "ruff", "lazygit"} & set(deps),
                 f"unrecorded nvim dependencies were selected: {set(deps)}",
             )
-            self.assertFalse(any(dep.startswith("lsp-") for dep in deps), f"lsp-* selected without nvim: {deps}")
+            self.assertFalse([entry for entry in NVIM_PACKAGE_ENTRIES if entry in output],
+                             "nvim's language servers selected without nvim")
 
             result = self.run_cli_install_skip_deps(home)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
@@ -472,7 +472,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as raw:
                 home = Path(raw).resolve() / "home"
                 home.mkdir()
-                synced, deps, _ = self.dry_run_selection(home, platform_key=key)
+                synced, deps, output = self.dry_run_selection(home, platform_key=key)
 
                 self.assertEqual(list(home.iterdir()), [], f"dry-run on {key} wrote into the fresh home")
                 self.assertNotIn("nvim", synced, f"fresh home on {key} selected nvim")
@@ -485,8 +485,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                     forbidden & dep_set,
                     f"fresh home on {key} selected excluded dependencies: {sorted(forbidden & dep_set)}",
                 )
-                lsp_selected = sorted(dep for dep in dep_set if dep.startswith("lsp-"))
-                self.assertEqual(lsp_selected, [], f"fresh home on {key} selected lsp-* dependencies: {lsp_selected}")
+                lsp_selected = [entry for entry in NVIM_PACKAGE_ENTRIES if entry in output]
+                self.assertEqual(lsp_selected, [], f"fresh home on {key} selected language servers: {lsp_selected}")
 
                 self.assertTrue(
                     set(expected_core_deps) <= dep_set,
@@ -582,7 +582,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             self.assertIn("ssh", added_components)
             newly_added_deps = set(added_dependencies) - set(base_dependencies)
             self.assertTrue(
-                {"bat", "btop", "lazygit", "gitleaks", "neovim", "lsp-markdown", "ruff", "stylua", "playwright-cli"}
+                {"bat", "btop", "lazygit", "gitleaks", "neovim", "ruff", "playwright-cli"}
                 <= newly_added_deps,
                 f"full alias did not add expected non-default tools: {sorted(newly_added_deps)}",
             )
