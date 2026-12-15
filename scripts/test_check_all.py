@@ -174,6 +174,14 @@ def test_a_moved_helper_calls_for_the_runtime_check_of_its_component() -> None:
     assert check_all.selected({"tools/helpers/bin/agent-aware-ssh-sign"}, "") == []
 
 
+def test_the_moved_forge_scripts_call_for_the_runtime_check_of_each_harness_that_installs_them() -> None:
+    # forge-task left skills/forge-pr-workflow/scripts for tools/forge/lib (#174); it still calls for the checks of the
+    # harnesses with runtime checks that install the skill, as skills/ did.
+    for path in ("tools/forge/lib/forge_task.py", "tools/forge/lib/forge/finishing.py"):
+        assert check_all.selected({path}, "") == check_all.selected({"skills/forge-pr-workflow/SKILL.md"}, "") \
+            == ["pi", "claude", "antigravity"], path
+
+
 def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"rex/init.lua", "worktrunk/x"}, ""))
     monkeypatch.setattr(check_all.shutil, "which", lambda name: "/bin/true" if name == "wt" else None)

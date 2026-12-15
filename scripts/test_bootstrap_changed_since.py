@@ -86,6 +86,16 @@ class ChangedSinceTests(unittest.TestCase):
                 self.commit(source)
                 self.assertEqual(self.picked(base), [component])
 
+    def test_the_moved_forge_scripts_sync_every_harness(self) -> None:
+        # forge-task lives in tools/forge/lib (#174) and is assembled into the forge-pr-workflow skill of every harness:
+        # a change to it still syncs each of them.
+        for source in ("tools/forge/lib/forge_task.py", "tools/forge/lib/forge/core.py"):
+            with self.subTest(source=source):
+                base = self.git("rev-parse", "HEAD")
+                self.write(source, f"# {base}\n")
+                self.commit(source)
+                self.assertEqual(set(self.picked(base)), {"pi", "claude", "codex", "antigravity"})
+
     def test_installer_modules_and_retired_paths_count(self) -> None:
         base = self.git("rev-parse", "HEAD")
         self.write("scripts/worktrunk_config.py", "# changed\n")

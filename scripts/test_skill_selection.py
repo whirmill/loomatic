@@ -206,6 +206,36 @@ class SkillSelectionTests(unittest.TestCase):
             record(home, dependencies=["playwright-cli"])
             self.assertEqual(self.app(home).skill_dependents(["browser-debug"], False), [])  # already enabled
 
+    def test_every_harness_installs_the_forge_scripts_from_tools_forge_lib(self) -> None:
+        # forge-task moved to tools/forge/lib (#174); the forge-pr-workflow skill keeps scripts/forge_task.py and
+        # scripts/forge/* in every harness, sync after sync, and every file of the tool is assembled into it.
+        lib = REPO / "tools/forge/lib"
+        tool = {path.relative_to(lib).as_posix() for path in lib.rglob("*")
+                if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"}
+        self.assertIn("forge_task.py", tool)
+        self.assertIn("forge/__init__.py", tool)
+        selection = skill_selection.load(REPO)
+        self.assertEqual(selection.sources["forge-pr-workflow"],
+                         {f"scripts/{item}": f"tools/forge/lib/{item}" for item in sorted(tool)})
+        for name, sources in selection.sources.items():  # each assembled source syncs every harness
+            for source in sources.values():
+                self.assertTrue(any(source.startswith(f"{root}/") for root in skill_selection.ASSEMBLED_SOURCES),
+                                (name, source))
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            for _ in range(2):
+                self.install(home, list(HARNESSES))
+                for harness, directory in SKILL_DIRS.items():
+                    installed = home / directory / "forge-pr-workflow"
+                    with self.subTest(harness=harness):
+                        self.assertEqual({path.relative_to(installed).as_posix() for path in installed.rglob("*")
+                                          if path.is_file()}, {"SKILL.md", *(f"scripts/{item}" for item in tool)})
+                        for item in tool:
+                            self.assertEqual((installed / "scripts" / item).read_bytes(), (lib / item).read_bytes(),
+                                             item)
+                        self.assertEqual((installed / "SKILL.md").read_bytes(),
+                                         (REPO / "skills/forge-pr-workflow/SKILL.md").read_bytes())
+
     def assembly_repo(self, root: Path, files: str) -> Path:
         """A repository whose skill demo has its own SKILL.md and agents/ metadata and maps files from tools/."""
         repo = root / "repo"
