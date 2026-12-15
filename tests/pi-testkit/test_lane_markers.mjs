@@ -13,7 +13,7 @@ import { dropLaneMarkers, withoutLaneMarkers } from "./lane_markers.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
-const scripts = path.join(root, "scripts");
+const checks = path.join(root, "installer/checks");
 const testkit = path.join(root, "tests/testkit/src");
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "lane-markers-")));
 try {
@@ -75,7 +75,7 @@ try {
 	assert.deepEqual(sorted(live), sorted(expected));
 
 	// The runtime checks that build a fake environment drop the markers before building it.
-	const source = (name, directory = scripts) => readFileSync(path.join(directory, name), "utf8");
+	const source = (name, directory = checks) => readFileSync(path.join(directory, name), "utf8");
 	for (const name of ["check_pi_packages.mjs", "check_pi_engram_extension.mjs"])
 		assert.match(source(name), /^dropLaneMarkers\(\);$/m, `${name} drops the lane markers`);
 	assert.match(source("check_worktrunk_runtime.py"), /env = without_lane_markers\(os\.environ\) \|/);
