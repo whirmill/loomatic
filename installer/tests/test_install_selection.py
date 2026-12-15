@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -122,6 +123,72 @@ class InstallRecordTests(unittest.TestCase):
         self.assertNotIn("kubernetes-azure", installed)
         self.write_record({"format": 1, "components": ["lazydocker"], "dependencies": []})
         self.assertIn("lazydocker", self.app().installed_opt_in_components())
+
+
+class OptInConfigTests(unittest.TestCase):
+    """The opt-in posting and harlequin components' managed configs: synced as real files to their per-platform
+    paths, a local copy backed up, the sync marking the component installed. Moved unchanged from
+    test_posting_bootstrap.py and test_lazydocker_harlequin_bootstrap.py when their packages moved to the package
+    lists (#171, 8a; test_package_lists.py covers the packages)."""
+
+    POSTING = ("dotfiles/posting/.config/posting/config.yaml", "~/.config/posting/config.yaml")
+    HARLEQUIN = "dotfiles/harlequin/.config/harlequin/config.toml"
+    HARLEQUIN_TARGETS = {"darwin": "~/Library/Application Support/harlequin/config.toml",
+                         "linux": "~/.config/harlequin/config.toml"}
+
+    def test_the_components_sync_their_configs_and_mark_themselves(self) -> None:
+        for name in ("posting", "harlequin", "lazydocker"):
+            self.assertEqual(MANIFEST["components"][name]["installed_marker"],
+                             f"~/.local/state/loomatic/{name}.installed", name)
+        posting = MANIFEST["components"]["posting"]
+        source, target = self.POSTING
+        self.assertEqual((posting["kind"], posting["targets"]), ("sync", [target]))
+        roots = posting["sync_roots"]
+        self.assertTrue(len(roots) == 1 and roots[0]["source"] == source and roots[0]["target"] == target
+                        and roots[0]["type"] == "file" and roots[0]["backup"] and "platform" not in roots[0], roots)
+        harlequin = MANIFEST["components"]["harlequin"]
+        self.assertEqual(harlequin["kind"], "sync")
+        self.assertEqual(sorted(harlequin["targets"]), sorted(self.HARLEQUIN_TARGETS.values()))
+        roots = {root["platform"]: root for root in harlequin["sync_roots"]}
+        self.assertTrue(len(harlequin["sync_roots"]) == 2 and set(roots) == set(self.HARLEQUIN_TARGETS), roots)
+        for platform, root in roots.items():
+            self.assertTrue(root["source"] == self.HARLEQUIN and root["target"] == self.HARLEQUIN_TARGETS[platform]
+                            and root["type"] == "file" and root["backup"], root)
+        lazydocker = MANIFEST["components"]["lazydocker"]
+        self.assertEqual((lazydocker["kind"], lazydocker["targets"]), ("dependencies", [lazydocker["installed_marker"]]))
+
+    def test_the_managed_configs_keep_their_guards(self) -> None:
+        posting = (REPO / self.POSTING[0]).read_text()
+        for line in ("theme: dracula", "use_host_environment: false", "hide_secrets_in_value_preview: true"):
+            self.assertIn(line, posting)
+        text = (REPO / self.HARLEQUIN).read_text()
+        self.assertEqual(tomllib.loads(text), {"default_profile": "local", "profiles": {
+            "local": {"adapter": "postgres", "host": "127.0.0.1", "theme": "dracula"}}})
+        # The exact table above admits no user, password, passfile or conn_str key; no URL hides in a comment either.
+        self.assertNotIn("://", text)
+
+    def test_the_configs_sync_to_the_platform_path_with_a_backup(self) -> None:
+        for platform in ("darwin", "linux"):
+            for name, source, target in (("posting", *self.POSTING),
+                                         ("harlequin", self.HARLEQUIN, self.HARLEQUIN_TARGETS[platform])):
+                with self.subTest(platform=platform, name=name), tempfile.TemporaryDirectory() as raw:
+                    home = Path(raw).resolve()
+                    app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False)
+                    app.platform.key = platform
+                    self.assertNotIn(name, app.installed_opt_in_components())  # not on a fresh home
+                    local = home / target[2:]
+                    local.parent.mkdir(parents=True)
+                    local.write_text("local\n")
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        app.sync_component(name)
+                    self.assertEqual(local.read_text(), (REPO / source).read_text())
+                    self.assertFalse(local.is_symlink())
+                    if name == "harlequin":
+                        other = next(path for key, path in self.HARLEQUIN_TARGETS.items() if key != platform)
+                        self.assertFalse((home / other[2:]).exists(), "the other platform's path was written")
+                    backups = [path for path in app.backup_dir.rglob(local.name) if path.is_file()]
+                    self.assertEqual([path.read_text() for path in backups], ["local\n"])
+                    self.assertEqual(app.installed_opt_in_components(), [name])
 
 
 class ComponentRegistryTests(unittest.TestCase):

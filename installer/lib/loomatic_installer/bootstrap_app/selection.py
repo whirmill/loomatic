@@ -57,6 +57,17 @@ class SelectionMixin:
         # unattended run cannot use): name -> (installer, packages), or ("", the pending requirements it waits on).
         self.pending_sudo: dict[str, tuple[str, list[str]]] = {}
         self._sudo_usable: bool | None = None
+        # linux-packages.txt entries an explicit install found missing (packages.py): it never installs them; the
+        # end of the run names the sudo command and it exits 75 (PENDING_EXIT).
+        self.pending_packages: list[str] = []
+        # mise.toml keys an explicit install skipped because mise itself is pending (packages.py).
+        self.deferred_mise_keys: list[str] = []
+        # Selected components whose package step is pending (deferred_components), and those of them the home does not
+        # have yet: neither marked nor recorded as installed by this run.
+        self.pending_components: list[str] = []
+        self.withheld_components: list[str] = []
+        # The --dependencies selector the run was given, if any: a rerun that names components keeps it.
+        self.explicit_dependencies: str | None = None
 
     def ensure_directory(self, path: Path) -> None:
         if self.runner.dry_run:
@@ -111,15 +122,19 @@ class SelectionMixin:
         optional skill it would carry); one it has (recorded or marked) stays in the selection."""
         if not skip_dependency_install:
             return list(components)
-        recorded = recorded_components(self.manifest, self.read_install_record())
-
-        def has(name: str, config: dict[str, Any]) -> bool:
-            marker = config.get("installed_marker")
-            return name in recorded or bool(marker and os.path.lexists(marker.replace("~", str(self.home), 1)))
-
         return [name for name in components if not (name in self.components
                                                     and self.components[name].get("kind") == "dependencies"
-                                                    and not has(name, self.components[name]))]
+                                                    and not self.has_component(name))]
+
+    def has_component(self, name: str) -> bool:
+        """Whether the home has component name: the install record names it or its installed_marker exists."""
+        marker = self.components.get(name, {}).get("installed_marker")
+        return (name in recorded_components(self.manifest, self.read_install_record())
+                or bool(marker and os.path.lexists(marker.replace("~", str(self.home), 1))))
+
+    def is_own_home(self) -> bool:
+        """Whether --home is this user's home (through a symlinked path too, as /var and /private/var on macOS)."""
+        return self.home.resolve() == Path.home().resolve()
 
     def skill_dependents(self, components: Iterable[str], skip_dependency_install: bool) -> list[str]:
         """Installed harnesses this run does not sync that an optional skill newly enabled by its components must

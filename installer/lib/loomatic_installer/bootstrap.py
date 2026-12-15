@@ -333,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
             skip_dependency_install=False,
             deps_only=True,
         )
-        return PENDING_EXIT if app.pending_sudo else 0
+        return PENDING_EXIT if app.pending_sudo or app.pending_packages else 0
 
     app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
     select_overlay(app, args)
@@ -343,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
     pinned = app.pinned_selection()  # fails closed on a recorded name the manifest does not have
     components = app.resolve_components(packages_raw)
     dependencies = app.resolve_dependencies(dependencies_raw)
+    if split_selector(dependencies_raw or ""):
+        app.explicit_dependencies = ",".join(split_selector(dependencies_raw))  # a pending rerun keeps it
     if pinned is not None and not split_selector(packages_raw or ""):
         app.runner.log(f"Pinned selection: {', '.join(pinned)} (instead of the defaults; --unpin-selection "
                        "returns to them)")
@@ -405,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
         deps_only=args.deps_only,
     )
     # Package-manager steps left for an interactive run: synced otherwise, but not complete (forge-task: pending).
-    return PENDING_EXIT if app.pending_sudo else 0
+    return PENDING_EXIT if app.pending_sudo or app.pending_packages else 0
 
 
 if __name__ == "__main__":

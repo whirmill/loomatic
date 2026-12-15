@@ -375,16 +375,19 @@ class InstallMixin:
             raise BootstrapError(str(error)) from error
         self.report_retired_elixir()
         self.report_retired_packages()
-        # A dependency left for an interactive run (pending_sudo) is not recorded as installed. A dependencies-kind
+        # A dependency left for an interactive run (pending_sudo) is not recorded as installed, nor is a component
+        # whose package step is pending and that the home did not have (withheld_components). A dependencies-kind
         # component is nothing but its dependencies: a configuration-only run records only one the home already has
         # (effective_components).
-        self.write_install_record(components=[] if deps_only else self.effective_components(components,
-                                                                                            skip_dependency_install),
+        recorded = [] if deps_only else [name for name in self.effective_components(components, skip_dependency_install)
+                                         if name not in self.withheld_components]
+        self.write_install_record(components=recorded,
                                   dependencies=[name for name in installed if name not in self.pending_sudo])
         # Only a successful run prunes: a failed one keeps every backup it may need.
         prune_backups(self.home, keep=KEEP_RUNS, current=self.backup_dir, dry_run=self.runner.dry_run,
                       log=self.runner.log)
         self.report_pending_sudo()  # last, so it is the line a post-merge summary shows
+        self.report_pending_packages()
 
     def _apply_install(
         self,
@@ -440,9 +443,13 @@ class InstallMixin:
         if not skip_dependency_install:
             for dependency in dependencies:
                 self.install_dependency(dependency)
+            # The package lists after the manifest's dependencies (uv among them), before any configuration is written.
+            self.install_package_lists(selected_components)
+            self._run_components -= set(self.withheld_components)  # it brings none of its optional skills yet
         elif not deps_only:
             self.runner.log(f"{CONFIGURATION_ONLY} dependency installation skipped; an explicit install runs it: "
                             f"{EXPLICIT_INSTALL}")
+            self.report_skipped_package_lists(selected_components)
 
         installed = [] if skip_dependency_install else list(dependencies)
         if deps_only:

@@ -14,34 +14,38 @@ running in Docker on 127.0.0.1:
 
 ```sh
 python3 installer/sync.py install --yes --components lazydocker,harlequin --dependencies none
-python3 installer/sync.py doctor --components lazydocker,harlequin --dependencies lazydocker,harlequin
 ```
 
 Neither is a platform default or in a dependency alias; `--dependencies none`
-keeps the run from installing the default toolchain too, and
-`--skip-dependency-install` installs neither tool (it still syncs Harlequin's
-config). Docker itself is not installed or configured by either component.
+keeps the run from installing the default toolchain too. Both install from the
+package lists ([package sources](bootstrap.md#package-sources)) on an explicit
+install only: the configuration-only sync (`--skip-dependency-install`, the
+post-merge) installs neither tool (it still syncs Harlequin's config). Docker
+itself is not installed or configured by either component.
 
-- **lazydocker** is the official release archive for macOS arm64/x64 and Linux
-  x64/arm64, SHA-256 as in the release's `checksums.txt`, unpacked under
-  `~/.local/share/lazydocker/0.25.2` and linked from `~/.local/bin/lazydocker`.
-  The component syncs no files: its only trace is the install marker
-  `~/.local/state/loomatic/lazydocker.installed`.
-- **Harlequin** is `uv tool install --with harlequin-postgres==1.6.0
-  harlequin==2.18.0` on Python 3.13 with `--exclude-newer 2026-12-01T00:00:00Z`,
-  so every machine resolves the same transitive set (psycopg with its bundled
-  libpq, DuckDB, Textual; wheels only on all four platforms, no compiler or
-  system libpq needed). The environment is `~/.local/share/uv/tools/harlequin`,
-  linked from `~/.local/bin/harlequin` and `hsql`.
-- Only these managed copies satisfy the pins: a Homebrew or distro copy stays
-  installed and shadowed (doctor lists it), and a different `~/.local/bin`
-  command moves to the bootstrap backup. `harlequin --version` lists the
-  installed adapters, and the pin holds only when it shows both harlequin
-  2.18.0 and postgres 1.6.0, so a missing or different adapter is reinstalled.
-- Moving a pin is a repository change (`python3 installer/sync.py pins
-  --dependencies lazydocker,harlequin` reports when one is behind upstream).
-  The adapter's pin is written twice in `installer/manifest.toml`, in the
-  installer's `with` and in harlequin's `version_regex`: move both together.
+- **lazydocker** is `aqua:jesseduffield/lazydocker` 0.25.2 in
+  `installer/mise.toml`, installed with `mise install --locked`: the official
+  release archive for macOS arm64/x64 and Linux x64/arm64, checked against the
+  sha256 `installer/mise.lock` records for it, then linked from
+  `~/.local/bin/lazydocker` (another file there moves to the bootstrap backup).
+  mise itself comes from `installer/Brewfile` on macOS; on Linux a missing mise
+  is reported with `sudo pacman -S --needed mise` (or install it with its
+  documented installer) and the run exits 75. The component syncs no files: its
+  only trace is the install marker `~/.local/state/loomatic/lazydocker.installed`.
+  A home that had the former archive install keeps
+  `~/.local/share/lazydocker/0.25.2`, no longer used: remove it by hand.
+- **Harlequin** is `uv tool install --python 3.13 --exclude-newer
+  2026-12-01T00:00:00Z --with harlequin-postgres==1.6.0 harlequin==2.18.0`, the
+  entry of `installer/uv-tools.toml`, so every machine resolves the same
+  transitive set (psycopg with its bundled libpq, DuckDB, Textual; wheels only on
+  all four platforms, no compiler or system libpq needed). The environment is
+  `~/.local/share/uv/tools/harlequin`, linked from `~/.local/bin/harlequin` and
+  `hsql`. uv reinstalls when the pin or the adapter's pin changes; a
+  `~/.local/bin` command uv does not manage stops the install (uv names it).
+- Moving a pin is a repository change: lazydocker's in `installer/mise.toml`,
+  then `mise lock` with the oldest mise in use (never `--upgrade`); Harlequin's
+  and its adapter's in `installer/uv-tools.toml`. `mise outdated` and `uv tool
+  list --outdated` show newer releases.
 
 ## lazydocker
 
@@ -137,11 +141,12 @@ remote `-h`: a database on another host is outside the contract.
 
 Installed: `postgres` (harlequin-postgres 1.6.0), plus `duckdb` and `sqlite`,
 which ship with Harlequin itself; `harlequin --version` lists them. To add one
-(for example MySQL), add its package at an exact version to the installer's
-`with` list in `installer/manifest.toml` (`with = ["harlequin-postgres==1.6.0",
+(for example MySQL), add its package at an exact version to harlequin's `with`
+list in `installer/uv-tools.toml` (`with = ["harlequin-postgres==1.6.0",
 "harlequin-mysql==<version>"]`), check that it resolves with wheels under the
-same cutoff on macOS and Linux, extend the test's expected installer, and
-reinstall with `--components harlequin`. Adding an adapter only on one machine
+same cutoff on macOS and Linux, extend the table of
+`installer/tests/test_package_lists.py`, and reinstall with `--components
+harlequin`. Adding an adapter only on one machine
 (`uv tool install --with ...`) is overwritten by the next pinned install.
 
 ### Key bindings that matter
@@ -175,8 +180,10 @@ history keep the SQL you typed, so keep literal secrets out of queries.
 
 ## Remove
 
-Run `uv tool uninstall harlequin`, delete `~/.local/bin/lazydocker` and
-`~/.local/share/lazydocker`, the Harlequin config above and the markers
+Run `uv tool uninstall harlequin`, delete `~/.local/bin/lazydocker` (and
+`~/.local/share/lazydocker`, left by the former archive install; `mise uninstall
+aqua:jesseduffield/lazydocker@0.25.2` removes mise's copy, and the next explicit install
+that runs mise removes a `~/.local/bin` link it left dangling), the Harlequin config above and the markers
 `~/.local/state/loomatic/lazydocker.installed` and `harlequin.installed`, then
 drop the names from `components` and `dependencies` in
 `~/.local/state/loomatic/installed.json` so the post-merge configuration-only sync

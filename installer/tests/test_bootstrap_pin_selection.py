@@ -148,6 +148,7 @@ class PinSelectionTests(unittest.TestCase):
                               side_effect=lambda _self, name: installed_deps.append(name)),
             mock.patch.object(BootstrapApp, "sync_component", autospec=True,
                               side_effect=lambda _self, name: synced.append(name)),
+            mock.patch.object(BootstrapApp, "install_package_lists", return_value=None),
             mock.patch.object(BootstrapApp, "install_pi_extensions", return_value=None),
             mock.patch.object(BootstrapApp, "report_skipped_local_pi_dependencies", return_value=None),
             mock.patch.object(BootstrapApp, "install_antigen", return_value=None),

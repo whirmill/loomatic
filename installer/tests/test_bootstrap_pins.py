@@ -30,9 +30,6 @@ EXPECTED_SOURCES = {
     "herdr": ("github", "herdrdev/herdr"),
     "worktrunk": ("github", "max-sixty/worktrunk"),
     "rex": ("superlogical", "rex/stable"),
-    "posting": ("pypi", "posting"),
-    "lazydocker": ("github", "jesseduffield/lazydocker"),
-    "harlequin": ("pypi", "harlequin"),
     "ruff": ("pypi", "ruff"),
     "lsp-toml": ("github", "tamasfe/taplo"),
     "stylua": ("github", "JohnnyMorganz/StyLua"),
@@ -102,9 +99,6 @@ def fixtures(manifest: dict[str, object]) -> dict[str, object]:
         url["herdr"]: b"not json",
         url["worktrunk"]: {"name": "no tag"},
         url["rex"]: {"product": "rex", "channel": "stable", "version": pin["rex"]},
-        url["posting"]: {"info": {"version": pin["posting"]}},
-        url["lazydocker"]: {"tag_name": f"v{pin['lazydocker']}"},
-        url["harlequin"]: {"info": {"version": "2.18.1"}},
         url["ruff"]: {"info": {"version": pin["ruff"]}},
         url["lsp-go"]: {"Version": "v0.99.0", "Time": "2026-12-04T19:54:01Z"},
         url["yamllint"]: {"info": {"version": pin["yamllint"]}},
@@ -157,8 +151,7 @@ class BootstrapPinsTests(unittest.TestCase):
         expected = {"codex-cli": "behind", "claude-code": "current", "antigravity-cli": "unknown", "kubectl": "current",
                     "helm": "ahead", "kubelogin": "unknown", "azure-cli": "behind", "az-log-analytics": "behind",
                     "pi-coding-agent": "current", "herdr": "unknown", "worktrunk": "unknown", "rex": "current",
-                    "posting": "current",
-                    "lazydocker": "current", "harlequin": "behind", "ruff": "current", "lsp-go": "behind", "yamllint": "current", "ty": "current",
+                    "ruff": "current", "lsp-go": "behind", "yamllint": "current", "ty": "current",
                     **{name: "current" for name in CURRENT}}
         ensure({name: report.status for name, report in reports.items()} == expected,
                f"statuses: {({name: report.status for name, report in reports.items()})}")
@@ -176,10 +169,9 @@ class BootstrapPinsTests(unittest.TestCase):
         ruff = manifest["dependencies"]["ruff"]["installers"]["default"]["exclude_newer"]
         ensure(reports["ruff"].cutoff == {"flag": "uv --exclude-newer", "value": ruff}, "ruff uv cutoff")
         ensure(reports["herdr"].cutoff is None, "no cutoff for archives")
-        ensure(reports["lazydocker"].cutoff is None, "no cutoff for the exact release pin")
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
-        ensure(f"uv --exclude-newer {azure}" in text and "5 of 31 pins behind upstream" in text, text)
+        ensure(f"uv --exclude-newer {azure}" in text and "4 of 28 pins behind upstream" in text, text)
         ensure("kubelogin: HTTP 403 (rate limited)" in text, text)
 
     def test_dependency_filter_and_unknown_names(self) -> None:
@@ -207,7 +199,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source", "cutoff"], output)
         ensure([line.split()[0] for line in lines[1:3]] == ["kubectl", "helm"], output)
         code, output = run_cli(["pins"], FakeHTTP({}))
-        ensure(code == 0 and "0 of 31 pins behind upstream" in output and "network error" in output, output)
+        ensure(code == 0 and "0 of 28 pins behind upstream" in output and "network error" in output, output)
 
 
 if __name__ == "__main__":

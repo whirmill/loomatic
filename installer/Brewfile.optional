@@ -1,0 +1,4 @@
+# Loomatic's macOS packages for opt-in components (docs/bootstrap.md, "Package sources"): unpinned items only. An
+# explicit `installer/sync.py install` installs an entry only when a selected component names it (its
+# `packages.brew` in installer/manifest.toml); the configuration-only sync never does. No entry yet: the 8a pull
+# requests (#171) move the optional toolkit here.

@@ -17,6 +17,8 @@ FLOATING_URL_MARKERS = ("/latest/", "/main/", "/master/", "/HEAD/")
 MANAGED_METHODS = {"archive-release", "uv-tool", "npm-global"}
 # A dependency limited to some platforms (`platforms`) names these bootstrap platform keys.
 PLATFORMS = {"darwin", "linux"}
+# The package lists a component's `packages` names entries of (package_lists.SOURCES).
+PACKAGE_SOURCES = ("brew", "distro", "mise", "uv")
 
 
 def _is_digest(value: object) -> bool:
@@ -259,8 +261,17 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             issues.append(f"components.{name}.npm_before must be a UTC timestamp like 2026-11-03T00:00:00Z "
                           "on the sync_pi component")
     for name, component in manifest.get("components", {}).items():
+        # The package-list entries it installs (package_lists.py checks them against the lists themselves).
+        packages = component.get("packages")
+        if packages is not None and (not isinstance(packages, dict) or not packages or any(
+                source not in PACKAGE_SOURCES or not isinstance(entries, list) or not entries
+                or any(not isinstance(entry, str) or not entry for entry in entries)
+                for source, entries in packages.items())):
+            issues.append(f"components.{name}.packages must map {', '.join(PACKAGE_SOURCES)} to non-empty lists "
+                          "of package-list entries")
+    for name, component in manifest.get("components", {}).items():
         wanted = component.get("dependencies")
-        if wanted is None and component.get("kind") != "dependencies":
+        if wanted is None and (component.get("kind") != "dependencies" or component.get("packages")):
             continue
         if not isinstance(wanted, list) or not wanted or any(not isinstance(item, str) for item in wanted):
             issues.append(f"components.{name}.dependencies must be a non-empty list of dependency names")

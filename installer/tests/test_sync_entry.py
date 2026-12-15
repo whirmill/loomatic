@@ -31,7 +31,7 @@ RECORDED = ".local/lib/loomatic/python3"
 INSTALL_RECORD = ".local/state/loomatic/installed.json"
 PINNED_PYTHON_DIR = ".local/share/loomatic/python"
 # The package tools a configuration-only sync must never run: each fake records its call (git only a clone).
-PACKAGE_TOOLS = ("uv", "brew", "mise", "npm", "curl", "sudo")
+PACKAGE_TOOLS = ("uv", "brew", "mise", "npm", "curl", "sudo", "pacman")
 FAKE_TOOL = "#!/bin/sh\nprintf '%s\\n' \"{name} $*\" >> '{calls}'\nexit 0\n"
 FAKE_GIT = """#!/bin/sh
 for arg in "$@"; do
@@ -69,7 +69,11 @@ def tool_path(directory: Path, *tools: str, python3: str | None = None) -> str:
 
 def run(command: list[str], home: Path, path: str, cwd: Path = ROOT,
         extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    env = {"HOME": str(home), "PATH": path, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", **(extra or {})}
+    # mise's directories named explicitly under the temporary home: a fake mise is first on PATH, but a real one never
+    # reaches the user's ~/.local/share/mise either.
+    mise = {"MISE_DATA_DIR": str(home / ".local/share/mise"), "MISE_CACHE_DIR": str(home / ".cache/mise"),
+            "MISE_STATE_DIR": str(home / ".local/state/mise"), "MISE_CONFIG_DIR": str(home / ".config/mise")}
+    env = {"HOME": str(home), "PATH": path, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", **mise, **(extra or {})}
     return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=300)
 
 
@@ -89,19 +93,20 @@ def fake_package_tools(directory: Path, calls: Path) -> str:
 
 def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, object]:
     """A home an earlier Loomatic installed, its package artifacts missing (no pinned CPython, no antigen, no Pi
-    node_modules): a pinned selection (zsh, git, pi), a remembered overlay, two installed opt-ins (ssh, and semgrep of
-    the dependencies kind) and the hooks' Python recorded on this interpreter. Returns the install record."""
+    node_modules): a pinned selection (zsh, git, pi), a remembered overlay, installed opt-ins (ssh; semgrep of the
+    dependencies kind; posting and lazydocker, whose packages come from the package lists, lazydocker of the
+    dependencies kind) and the hooks' Python recorded on this interpreter. Returns the install record."""
     overlay.mkdir()
     (overlay / "loomatic-overlay.toml").write_text('format = 1\n[files]\n"~/.gitconfig.local" = "gitconfig.local"\n')
     (overlay / "gitconfig.local").write_text("[user]\n\tname = Overlay Fixture\n")
     record: dict[str, object] = {
-        "format": 1, "repo": str(ROOT), "components": ["git", "pi", "semgrep", "ssh", "zsh"],
+        "format": 1, "repo": str(ROOT), "components": ["git", "lazydocker", "pi", "posting", "semgrep", "ssh", "zsh"],
         "dependencies": ["git", "semgrep", "zsh"], "pinned_components": ["zsh", "git", "pi"],
         "overlay": {"path": str(overlay)}, **({"commit": head} if head else {}),
     }
     (home / INSTALL_RECORD).parent.mkdir(parents=True, exist_ok=True)
     (home / INSTALL_RECORD).write_text(json.dumps(record))
-    for name in ("ssh", "semgrep"):
+    for name in ("ssh", "semgrep", "posting", "lazydocker"):
         (home / f".local/state/loomatic/{name}.installed").write_text(f"{name} installed by loomatic bootstrap\n")
     (home / RECORDED).parent.mkdir(parents=True, exist_ok=True)
     (home / RECORDED).symlink_to(sys.executable)
@@ -263,13 +268,15 @@ class SyncEntryTests(unittest.TestCase):
                 kept = json.loads((home / INSTALL_RECORD).read_text())
                 for key in ("components", "dependencies", "pinned_components", "overlay"):
                     self.assertEqual(kept.get(key), record.get(key), key)
-                # One line per skipped effect, naming the explicit command.
+                self.assertTrue((home / ".config/posting/config.yaml").is_file())
+                # One line per skipped effect, naming the explicit command; the package lists' steps (brew bundle,
+                # the distro-package check, mise install, uv tool install) are one effect.
                 skipped = [line for line in done.stdout.splitlines() if line.startswith("[bootstrap] Configuration only: ")]
-                for effect in ("dependency installation", f"CPython {pin}", "antigen", "npm ci"):
+                for effect in ("dependency installation", f"CPython {pin}", "antigen", "npm ci", "package lists"):
                     named = [line for line in skipped if effect in line]
                     self.assertEqual(len(named), 1, f"{effect}: {skipped}")
                     self.assertIn("installer/sync.py ", named[0])
-                self.assertEqual(len(skipped), 4, skipped)
+                self.assertEqual(len(skipped), 5, skipped)
                 # Without a recorded Python the PATH python3 (3.9) runs it: one line naming the fix, nothing else.
                 (home / RECORDED).unlink()
                 refused = run(["zsh", "-f", "-c", shell_command], home, path, extra=NO_NETWORK)
@@ -294,6 +301,13 @@ class SyncEntryTests(unittest.TestCase):
                       calls.read_text() if calls.exists() else "", output)
         self.assertIn("Downloading verified file from https://raw.githubusercontent.com/zsh-users/antigen/",
                       explicit.stdout, output)
+        # And the package lists' steps for a component that names their entries (mise install --locked here).
+        calls.unlink(missing_ok=True)
+        explicit = run(["zsh", "-f", "-c", POST_MERGE.replace("--skip-dependency-install",
+                                                              "--components lazydocker --dependencies none")],
+                       home, path, extra=NO_NETWORK)
+        self.assertIn("mise install --locked aqua:jesseduffield/lazydocker",
+                      calls.read_text() if calls.exists() else "", (explicit.stdout + explicit.stderr)[-4000:])
 
 
 if __name__ == "__main__":

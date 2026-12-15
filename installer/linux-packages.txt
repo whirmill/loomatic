@@ -1,0 +1,6 @@
+# Loomatic's Linux (Arch-family) distribution packages, one per line (docs/bootstrap.md, "Package sources").
+# The installer never runs sudo: an explicit `installer/sync.py install` checks the entries its selected
+# components name (a component's `packages.distro` in installer/manifest.toml) with `pacman -T`, prints the exact
+# `sudo pacman -S --needed ...` for what is missing and exits 75; the configuration-only sync checks nothing.
+# mise also counts as present when a mise from its documented installer is on PATH.
+mise

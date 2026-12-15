@@ -171,6 +171,9 @@ class ComponentsMixin:
         marker = config.get("installed_marker")
         if not marker or self.runner.dry_run:
             return
+        if name in self.withheld_components:
+            self.runner.log(f"{name}: not marked installed, its package step is pending (see the PENDING line)")
+            return
         target = expand_user_path(marker, self.home)
         # Its text is for a reader: the selection and skill selection read only its existence, and a repeat
         # install rewrites one whose text differs.

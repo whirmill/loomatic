@@ -106,7 +106,7 @@ class DependenciesMixin:
                 waiting.append(f"{name} (needs {', '.join(packages)})")
         commands = "; ".join(" ".join(self.platform.install_packages_command(installer, list(dict.fromkeys(packages))))
                              for installer, packages in by_installer.items())
-        home = "" if self.home == Path.home() else f" --home {shlex_quote(str(self.home))}"
+        home = "" if self.is_own_home() else f" --home {shlex_quote(str(self.home))}"
         rerun = f"cd {shlex_quote(str(self.repo_root))} && python3 installer/sync.py install --yes{home}"
         also = f"; and after them {', '.join(waiting)}" if waiting else ""
         self.runner.log(f"PENDING (needs sudo in an interactive run): {commands}{also}. Everything else is synced; "
@@ -199,13 +199,6 @@ class DependenciesMixin:
                 index += 1
         if resolved and index < len(command) and command[index] in config.get("detect_commands", []):
             command[index] = str(resolved)
-        elif index < len(command) and command[index].startswith("~/"):
-            # A tool without a version flag (Posting) is asked through its managed environment's interpreter;
-            # without that environment the command found is not the managed pin.
-            interpreter = self.home / command[index][2:]
-            if not interpreter.is_file():
-                return False
-            command[index] = str(interpreter)
         result = self.runner.run(command, capture_output=True, check=False, probe=True)
         if isinstance(result, RunResult):
             return True
