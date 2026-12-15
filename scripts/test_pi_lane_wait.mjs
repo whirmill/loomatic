@@ -629,12 +629,12 @@ try {
 			"lane_wait exposes only the supported parameters",
 		);
 
-		// In a delegated lane, lane_wait remains hidden while job_wait stays registered.
+		// In a delegated lane, lane_wait registers too (#167: any lane may send to and wait on lanes).
 		const prevLane = process.env.LOOMATIC_LANE;
 		process.env.LOOMATIC_LANE = "lane-worker";
 		try {
 			const laneInst = track();
-			assert.deepEqual([...laneInst.tools.keys()], ["job_wait"], "delegated lane registers only job_wait");
+			assert.deepEqual([...laneInst.tools.keys()], ["job_wait", "lane_wait"], "a delegated lane registers both");
 		} finally {
 			if (prevLane === undefined) delete process.env.LOOMATIC_LANE;
 			else process.env.LOOMATIC_LANE = prevLane;

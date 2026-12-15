@@ -457,36 +457,34 @@ class RexServiceTest(unittest.TestCase):
         self.assertIsNone(self.record("refused"), "a window that was not created leaves no record")
         self.stop("api")
 
-    def test_a_lane_service_runs_with_the_lanes_exec_time_guard(self) -> None:
+    def test_a_lane_service_runs_with_the_lanes_markers(self) -> None:
         """Issue #56: started from a lane, the record keeps the lane and the runner gives the command the lane's
-        exec-time guard (its shims first on PATH, its pre-push hook), whatever the window's environment holds."""
-        shims = LIB / "mux_lane/shims"
+        markers (LOOMATIC_LANE, LOOMATIC_LANE_SERVICE), whatever the window's environment holds (#167: no exec-time
+        guard, so no shims and no pre-push hook)."""
         gate = self.tmp / "printed"
-        probe = ("printf '%s\\n' \"${PATH%%:*}\" \"$LOOMATIC_LANE\" \"$GIT_CONFIG_KEY_0\" \"[$LOOMATIC_LANE_ALLOW]\" "
-                 "\"$LOOMATIC_LANE_SERVICE\" \"[$DOTFILES_LANE$DOTFILES_LANE_ALLOW$DOTFILES_LANE_SERVICE]\"; "
+        probe = ("printf '%s\\n' \"$LOOMATIC_LANE\" \"[${GIT_CONFIG_KEY_0-}]\" \"[${LOOMATIC_LANE_SHIMS-}]\" "
+                 "\"$LOOMATIC_LANE_SERVICE\" \"[$DOTFILES_LANE$DOTFILES_LANE_SERVICE]\"; "
                  f": > {shlex.quote(str(gate))}; exec sleep 600")
         # Started from a lane: the window gets its markers under the current names only.
-        done = self.start("web", "sh", "-c", probe, LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW="merge")
+        done = self.start("web", "sh", "-c", probe, LOOMATIC_LANE="lane-x")
         self.assertEqual(done.returncode, 0, done.stderr)
-        # No allow list recorded, and none in the window (security review of PR #68, finding 1).
-        self.assertEqual(self.record("web")["lane"], {"name": "lane-x", "allow": ""})
+        self.assertEqual(self.record("web")["lane"], {"name": "lane-x"})
         self.wait_for(gate.exists, what="the service's output")
         token = self.record("web")["token"]  # the runner's own lines carry it: the header, the exit line
         lines = [line for line in OSC.sub("", self.output("block:01")).splitlines() if line.strip() and token not in line]
-        self.assertEqual(lines[:6], [str(shims), "lane-x", "hook.loomatic-lane-guard.event", "[]", "1",
-                                     "[]"], lines)
+        self.assertEqual(lines[:5], ["lane-x", "[]", "[]", "1", "[]"], lines)
         # A coordinator's restart keeps the lane the service was started for; a coordinator's own service has none.
         restarted = self.cli("restart", "web")
         self.assertEqual(restarted.returncode, 0, restarted.stderr)
-        self.assertEqual(self.record("web")["lane"], {"name": "lane-x", "allow": ""})
+        self.assertEqual(self.record("web")["lane"], {"name": "lane-x"})
         # A lane whose name is gone (env -u LOOMATIC_LANE) still starts a lane's service: the unnamed marker, from
-        # its _SHIMS, or from a former variable of a lane started before the rename.
-        for marker in ({"LOOMATIC_LANE_SHIMS": str(shims)}, {"DOTFILES_LANE": "lane-x"}):
+        # the _SHIMS of a lane started before the guard's retirement, or from a former variable of a lane started
+        # before the rename.
+        for marker in ({"LOOMATIC_LANE_SHIMS": "/old/shims"}, {"DOTFILES_LANE": "lane-x"}):
             with self.subTest(marker=marker):
-                unnamed = self.start("esc", "sh", "-c", "exec sleep 600", LOOMATIC_LANE="",
-                                     LOOMATIC_LANE_ALLOW="merge", **marker)
+                unnamed = self.start("esc", "sh", "-c", "exec sleep 600", LOOMATIC_LANE="", **marker)
                 self.assertEqual(unnamed.returncode, 0, unnamed.stderr)
-                self.assertEqual(self.record("esc")["lane"], {"name": "(unnamed)", "allow": ""})
+                self.assertEqual(self.record("esc")["lane"], {"name": "(unnamed)"})
                 self.stop("esc")
         self.assertEqual(self.start("api", "sh", "-c", "exec sleep 600").returncode, 0)
         self.assertNotIn("lane", self.record("api"))
@@ -534,7 +532,7 @@ class RexServiceTest(unittest.TestCase):
                 self.assertEqual(done.stdout.strip(), "remote ran: zsh -lc 'env MUX_BACKEND=rex "
                                  f"MUX_SERVICE_MACHINE=Box2 mux-service {remote}'", done.stderr)
         # From a lane: its name goes as the hidden --lane-guard on start and restart, never its allow list.
-        lane = {"LOOMATIC_LANE": "lane-x", "LOOMATIC_LANE_ALLOW": "merge"}
+        lane = {"LOOMATIC_LANE": "lane-x"}
         started = self.cli("start", "web", "--machine", "box2", "--cwd", "/srv", "--", "npm", "run", "dev", **env, **lane)
         self.assertIn("mux-service start web --cwd /srv --lane-guard=lane-x -- npm run dev'", started.stdout)
         restarted = self.cli("restart", "web", "--machine", "box2", **env, **lane)
@@ -563,7 +561,7 @@ class RexServiceTest(unittest.TestCase):
         self.assertIn("restart it: mux-service restart web --machine box2", again.stderr)
         restarted = self.cli("restart", "web", "--lane-guard=lane-x", "--lane-allow=merge", **host)
         self.assertEqual(restarted.returncode, 0, restarted.stderr)
-        self.assertEqual(self.record("web")["lane"], {"name": "lane-x", "allow": ""})
+        self.assertEqual(self.record("web")["lane"], {"name": "lane-x"})  # an older caller's --lane-allow: ignored
         self.assertEqual(self.cli("stop", "web", **host).returncode, 0)
         self.assertIn("\trestart: mux-service restart web --machine box2", self.cli("list", **host).stdout)
 
@@ -1471,32 +1469,10 @@ class RunnerFinishTest(unittest.TestCase):
             self.assertNotIn("runner_started", rec)
             self.assertFalse(self.service.runner_alive(rec))
 
-    def test_finish_refuses_unguarded_shell_when_lane_service_guard_fails(self) -> None:
-        """carbon-b F6: when service_guard_env fails for a lane-owned Rex service, Runner.finish must fail closed
-        (exit 126, never exec an unguarded interactive login shell), matching herdr-service."""
-        name, token = "lane-guard-fail", "tok-lane-fail"
-        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state_home)}):
-            self.service.write_record(name, {
-                "backend": "rex", "block_id": "block:12", "window_id": "window:12",
-                "session_id": SESSION, "cwd": str(self.tmp), "command": ["true"],
-                "token": token, "runner_pid": os.getpid(), "runner_started": "Mon Dec  7 02:00:10 2026",
-                "lane": {"name": "lane-x", "allow": ""},
-            })
-            runner = self.service.Runner(name, token, ["true"])
-            with mock.patch.object(self.service.mux_shared, "service_guard_env",
-                                   side_effect=RuntimeError("missing lane shims")), \
-                 mock.patch.object(self.service.os, "execv",
-                                   side_effect=AssertionError("os.execv must not open an unguarded shell")), \
-                 mock.patch.object(self.service.os, "execve",
-                                   side_effect=AssertionError("os.execve must not open an unguarded shell")):
-                code = runner.finish(126)
-            self.assertEqual(code, 126)
-
-    def test_finish_applies_lane_guard_env_before_execing_shell(self) -> None:
-        """carbon-b F6: a lane-owned Rex service's post-exit login shell must carry the lane's exec-time guard
-        even when the runner's outer environment lacks LOOMATIC_LANE."""
-        name, token = "lane-guard-ok", "tok-lane-ok"
-        shims = str(LIB / "mux_lane/shims")
+    def test_finish_applies_the_lane_markers_before_execing_shell(self) -> None:
+        """carbon-b F6: a lane-owned Rex service's post-exit login shell carries the lane's markers even when the
+        runner's outer environment lacks LOOMATIC_LANE."""
+        name, token = "lane-markers", "tok-lane-ok"
         clean = {k: v for k, v in os.environ.items()
                  if not k.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_"))}
         clean["XDG_STATE_HOME"] = str(self.state_home)
@@ -1513,17 +1489,14 @@ class RunnerFinishTest(unittest.TestCase):
                 "backend": "rex", "block_id": "block:13", "window_id": "window:13",
                 "session_id": SESSION, "cwd": str(self.tmp), "command": ["true"],
                 "token": token, "runner_pid": os.getpid(), "runner_started": "Mon Dec  7 02:00:10 2026",
-                "lane": {"name": "lane-x", "allow": ""},
+                "lane": {"name": "lane-x"},
             })
             runner = self.service.Runner(name, token, ["true"])
             with mock.patch.object(self.service.os, "execv", side_effect=fake_execv), \
                  mock.patch.object(self.service.os, "execve", side_effect=fake_execve):
                 runner.finish(0)
         self.assertEqual(len(seen_env), 1)
-        self.assertEqual(seen_env[0].get("LOOMATIC_LANE"), "lane-x")
-        self.assertEqual(seen_env[0].get("LOOMATIC_LANE_ALLOW"), "")
-        self.assertEqual(seen_env[0].get("LOOMATIC_LANE_SHIMS"), shims)
-        self.assertEqual((seen_env[0].get("PATH") or "").split(os.pathsep)[0], shims)
+        self.assertEqual((seen_env[0].get("LOOMATIC_LANE"), seen_env[0].get("LOOMATIC_LANE_SERVICE")), ("lane-x", "1"))
 
 
 def setUpModule() -> None:

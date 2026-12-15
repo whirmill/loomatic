@@ -153,7 +153,6 @@ zsh_nvm_apply_bin() {
     unset NVM_BIN NVM_INC
   fi
   [[ -n "${REX_BIN_DIR:-}" ]] && path=("$REX_BIN_DIR" "${(@)path:#$REX_BIN_DIR}")
-  (( ${+functions[zsh_lane_shims_first]} )) && zsh_lane_shims_first
   export PATH
   rehash
 }
@@ -231,13 +230,13 @@ zsh_nvm_find_bin() {
 
 # Whether this shell may `nvm install` a missing .nvmrc version: the user's
 # interactive TTY shells (ZSH_HAS_TTY, from .zshrc) only, never an agent's
-# (CLAUDECODE, CODEX_THREAD_ID, ANTIGRAVITY_*) or a lane's (LOOMATIC_LANE,
-# LOOMATIC_LANE_SHIMS); LOOMATIC_NVM_AUTO_INSTALL=0 turns it off.
+# (CLAUDECODE, CODEX_THREAD_ID, ANTIGRAVITY_*) or a lane's (LOOMATIC_LANE);
+# LOOMATIC_NVM_AUTO_INSTALL=0 turns it off.
 zsh_nvm_auto_install_allowed() {
   emulate -L zsh
   local name
   (( ${ZSH_HAS_TTY:-0} )) && [[ -o interactive && "${LOOMATIC_NVM_AUTO_INSTALL:-1}" != 0 ]] || return 1
-  [[ -z "${LOOMATIC_LANE:-}${LOOMATIC_LANE_SHIMS:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}" ]] || return 1
+  [[ -z "${LOOMATIC_LANE:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}" ]] || return 1
   for name in ${(k)parameters[(I)ANTIGRAVITY_*]}; do
     [[ -n "${(P)name}" ]] && return 1
   done
@@ -572,22 +571,6 @@ if [[ -z "${ZSH_ENV_SECRETS_LOADED:-}" ]]; then
   fi
 fi
 export SOURCES_ROOT="${SOURCES_ROOT:-$HOME/Sources}"
-
-# Inside a delegated lane only: the lane's exec-time guard shims
-# for git, gh, kubectl and helm ($LOOMATIC_LANE_SHIMS, set only by lane start,
-# so also with LOOMATIC_LANE removed) go first on PATH,
-# after every other PATH change (secrets.zsh's too), once. Outside a lane
-# nothing changes. .zshrc calls this again at its end.
-zsh_lane_shims_first() {
-  emulate -L zsh
-  local shims=${LOOMATIC_LANE_SHIMS:-}
-  # The lane's shim directory only (it holds lane-shim.sh, as lane-shim.sh, mux_shared and lane_markers check):
-  # any other directory (LOOMATIC_LANE_SHIMS=/usr/bin) never comes first.
-  [[ -n "$shims" && -f "$shims/lane-shim.sh" ]] || return 0
-  # Under emulate -L zsh (no GLOB_SUBST) the unquoted name is matched literally, glob characters included.
-  path=("$shims" "${(@)path:#$shims}")
-}
-zsh_lane_shims_first
 
 # The retired delta component's lazygit overlay exported LG_CONFIG_FILE and
 # recorded its value in ZSH_DELTA_LG_CONFIG_FILE. A shell that inherits them

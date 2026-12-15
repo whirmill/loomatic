@@ -1,7 +1,6 @@
 """The bootstrap application: BootstrapApp, assembled from one mixin per concern."""
 from __future__ import annotations
 
-from .bytecode import BytecodeMixin
 from .codex import CodexMixin
 from .components import ComponentsMixin
 from .dependencies import DependenciesMixin
@@ -18,6 +17,6 @@ from .selection import SelectionMixin
 
 
 class BootstrapApp(SelectionMixin, ProbesMixin, FilesMixin, LocalMixin, CodexMixin, ComponentsMixin, PiMixin,
-                   DownloadsMixin, NpmMixin, DependenciesMixin, OverlayMixin, BytecodeMixin, PythonPinMixin,
+                   DownloadsMixin, NpmMixin, DependenciesMixin, OverlayMixin, PythonPinMixin,
                    InstallMixin):
     """One install, doctor or listing run for a home."""

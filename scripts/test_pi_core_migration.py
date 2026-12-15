@@ -106,8 +106,10 @@ class RetirementManifestTests(unittest.TestCase):
             core = {target.relative_to(Path(raw) / ".pi/agent/packages/loomatic-core").as_posix()
                     for _, target, _ in pi_config.source_roots(REPO, Path(raw))
                     if target.is_relative_to(Path(raw) / ".pi/agent/packages/loomatic-core")}
-        # loomatic-core is herdr-lane-wait plus pi-rex-status's index.ts as rex-status.ts.
-        self.assertEqual(set(entries["~/.pi/agent/packages/herdr-lane-wait"]), core - {"rex-status.ts"})
+        # loomatic-core is herdr-lane-wait plus pi-rex-status's index.ts as rex-status.ts, less lane-authority.ts
+        # (retired with the lane authority guard, #167).
+        self.assertEqual(set(entries["~/.pi/agent/packages/herdr-lane-wait"]),
+                         (core - {"rex-status.ts"}) | {"lane-authority.ts"})
         self.assertEqual(set(entries["~/.pi/agent/packages/pi-rex-status"]), {"package.json", "README.md", "index.ts"})
         for files in entries.values():
             for digest in files.values():

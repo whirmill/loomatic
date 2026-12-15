@@ -23,8 +23,9 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 - Root-only orchestration: no native subagents, agent teams, custom schedulers or API bridges; delegation
   never broadens authority and nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1, one
   level below the root: a sub-coordinator lane); the coordinator owns authority and acceptance.
-- Fail closed where a mistake is costly: never loosen a refusal (lane authority guard, routing, overlay,
-  profile, hook Python) to make something pass.
+- Fail closed where a mistake is costly (billing settings, secrets, irreversible forge actions: server-enforced
+  where available, the owner's approval elsewhere): never loosen a refusal (routing, overlay, profile, hook Python)
+  to make something pass.
 - No paid usage, `xhigh`/`max` effort or automatic model/provider fallback without the user's decision; the
   one exception is a subscription fallback the user declared for `lane start --role`, always reported, never
   moving a running lane.

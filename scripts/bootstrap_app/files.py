@@ -91,8 +91,8 @@ class FilesMixin:
         Only the topmost removed paths are copied (a removed directory carries its
         contents).  The live root is left untouched: the root swap removes them, so a
         failure before it loses nothing, and the journal restores the root on rollback.
-        A transient Python cache (__pycache__, .pyc) is not the user's: the bootstrap
-        compiles it after the swap (bootstrap_app/bytecode.py), so it is dropped unsaved.
+        A transient Python cache (__pycache__, .pyc) is not the user's, so it is dropped
+        unsaved.
         """
         removed = set(removals)
         for relative in sorted(removals, key=lambda item: (len(item.parts), item.as_posix())):

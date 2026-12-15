@@ -70,11 +70,10 @@ is forwarded unchanged. The output and exit code are the remote command's; an
 unreachable machine exits 255 with SSH's message.
 
 From a delegated lane, `start` records the lane (`lane`: its name, or "(unnamed)") and `run` gives the command
-that lane's exec-time guard (LOOMATIC_LANE, an empty LOOMATIC_LANE_ALLOW: no capability in a service window, the
-shims first on PATH, the pre-push hook), or the start is refused when the guard cannot be set up here; `restart`
-keeps the recorded lane. Once that command is over for good, the pane's shell becomes a login shell with the same
-guard (the hidden `shell`, exec'd in the `always` block), as the Rex runner's. With --machine (or any abbreviation of it) the lane goes to the remote herdr-service as
-the hidden --lane-guard option, which an older one refuses (docs/orchestration.md, exec-time guard).
+that lane's markers (LOOMATIC_LANE, LOOMATIC_LANE_SERVICE); `restart` keeps the recorded lane. Once that command is
+over for good, the pane's shell becomes a login shell with the same markers (the hidden `shell`, exec'd in the
+`always` block), as the Rex runner's. With --machine (or any abbreviation of it) the lane goes to the remote
+herdr-service as the hidden --lane-guard option, which an older one refuses.
 
 Records: ${XDG_STATE_HOME:-~/.local/state}/herdr-service/<name>.json.
 """
@@ -255,7 +254,7 @@ class Herdr(core.Backend):
         if args.action == "closed":
             return closed(args.pane, args.name, args.token)
         if args.action == "shell":
-            return guarded_shell(args.name, args.lane)
+            return lane_shell(args.name, args.lane)
         return super().hidden(args)
 
 
@@ -458,7 +457,7 @@ def typed_line(name: str, data: dict) -> str:
     run = f"{prefix}{shlex.join([tool, 'run', name, *token, '--'])} {shlex.join(data['command'])}"
     hook = f"{prefix}{shlex.join([tool, 'exited', name])} $? {shlex.join(token)} --proto {PROTO}"
     # A lane's service: once its command is over for good (in `always`, so after a Ctrl-C too) the pane's shell
-    # becomes one with the lane's exec-time guard, as the Rex runner's login shell keeps it (guarded_shell).
+    # becomes one with the lane's markers, as the Rex runner's login shell keeps them (lane_shell).
     lane = data.get("lane")
     shell = (f"exec {shlex.join([tool, 'shell', name, *token, '--lane', str(lane.get('name') or '')])}"
              if isinstance(lane, dict) else "")
@@ -476,12 +475,11 @@ def find_workspace(target: str) -> tuple[str | None, str | None]:
 
 def start_lane(name: str, given: dict | None) -> dict | None:
     """The lane this start runs its command for (ServiceCore.start_lane, mux_shared.service_lane): the caller's,
-    else `given` (a restart's recorded lane, or --lane-guard from a caller on another machine); its exec-time guard
-    must be usable here, or no start."""
+    else `given` (a restart's recorded lane, or --lane-guard from a caller on another machine)."""
     return CORE.start_lane(name, given)
 
 
-given_lane = core.given_lane  # --lane-guard's lane; --lane-allow is never trusted
+given_lane = core.given_lane  # --lane-guard's lane; --lane-allow is ignored
 
 
 def start(args: argparse.Namespace) -> int:
@@ -500,7 +498,7 @@ def start(args: argparse.Namespace) -> int:
         spec: dict = {"cwd": cwd, "command": args.command, "ready": args.ready, "timeout_s": args.timeout_s,
                       "respawn": args.respawn, "machine": MACHINE}
         if lane is not None:
-            spec["lane"] = lane  # `run` runs the command with the lane's exec-time guard
+            spec["lane"] = lane  # `run` runs the command with the lane's markers
         if args.workspace and args.workspace != DEFAULT_WORKSPACE_LABEL:  # "services" is the unpinned default
             wid, label = find_workspace(args.workspace)
             spec["workspace_id"] = wid or args.workspace
@@ -839,7 +837,7 @@ def relaunch(name: str, data: dict, workspace: str | None, given: dict | None) -
     """Restart the recorded service `data` (under its operation lock): stopped when its pane lives, launched again."""
     spec = dict(data.get("retry_spec") or launch_spec(data))
     # The caller's lane, else the one a caller elsewhere forwarded, else the recorded one: a service a lane
-    # started keeps its guard when restarted.
+    # started keeps its lane when restarted.
     lane = start_lane(name, given or spec.get("lane"))
     spec.pop("lane", None)
     if lane is not None:
@@ -902,14 +900,8 @@ def run_command(name: str, token: str, command: list[str]) -> int:
 
     signal.signal(signal.SIGHUP, on_hangup)
     env = None
-    if data.get("lane") is not None:  # started from a lane: the command runs with its exec-time guard
-        try:
-            env = {**os.environ, **herdr_shared.service_guard_env(data["lane"])}
-        except RuntimeError as error:
-            done.set()
-            print(f"herdr-service {name}: not running the command: it was started from a lane, but {error}",
-                  file=sys.stderr)
-            return 126
+    if data.get("lane") is not None:  # started from a lane: the command runs with its markers
+        env = {**os.environ, **herdr_shared.service_lane_env(data["lane"])}
     try:
         child = subprocess.Popen(command, env=env)
     except OSError as error:
@@ -948,16 +940,11 @@ def pane_gone(name: str, token: str) -> None:
            f"Restart: herdr-service restart {name}{via(current)}")
 
 
-def guarded_shell(name: str, lane: str) -> int:
-    """A lane service's pane shell once its command is over: the login shell, with the lane's exec-time guard
-    (LOOMATIC_LANE, no capability, the shims first on PATH, the pre-push hook), as on Rex. A guard that cannot be
-    set up opens no shell (the pane's shell ends)."""
+def lane_shell(name: str, lane: str) -> int:
+    """A lane service's pane shell once its command is over: the login shell, with the lane's markers
+    (LOOMATIC_LANE, LOOMATIC_LANE_SERVICE), as on Rex."""
     env = dict(os.environ)
-    try:
-        env.update(herdr_shared.service_guard_env({"name": lane or herdr_shared.UNNAMED_LANE, "allow": ""}))
-    except RuntimeError as error:
-        print(f"herdr-service {name}: no shell here: it ran for a lane, but {error}", file=sys.stderr)
-        return 126
+    env.update(herdr_shared.service_lane_env({"name": lane or herdr_shared.UNNAMED_LANE}))
     shell = env.get("SHELL") or "/bin/zsh"
     sys.stdout.flush()
     try:

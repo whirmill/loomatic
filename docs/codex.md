@@ -153,13 +153,9 @@ Worktrees follow the shared [Worktrunk policy](orchestration.md#worktrunk):
 `wt` only, `<type>/<slug>` branches, template paths; Codex Desktop worktrees are
 not used for repository work. The `worktrunk` component adds activity-marker
 hooks to `~/.codex/hooks.json`; Codex asks once to trust them. The
-`orchestration` component adds a PreToolUse hook on `Bash` there that runs
-the lane authority guard: inside a delegated lane it refuses commands the lane was
-not granted, outside one it does nothing
-([lane authority](orchestration.md#lane-authority)). It runs fail-closed
-(`"onFailure": "block"`, Codex 0.173+): a guard that fails inside a lane blocks
-the command. Sync replaces the group running that command in place (an older
-group without `onFailure` included), keeping every other hook. It also adds a
+`orchestration` component drops the retired lane authority guard's PreToolUse
+group there, in every form a sync wrote
+([lane authority](orchestration.md#lane-authority)), keeping every other hook. It adds a
 SessionStart hook running the lane session hook (`mux/lib/lane_session.py`):
 inside a lane it writes the lane's own Codex session (`session_id`, the one
 Herdr's integration reads too) to `<state dir>/<lane>.session` (0600), the

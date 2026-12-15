@@ -68,12 +68,9 @@ background sync at most once a minute per project (another project's sync
 never holds it back; a busy sync lock is retried by the next trigger); it pulls, imports, exports, commits and
 pushes, never holds the memory lock during network calls and never blocks a
 session. Concurrent manifests are unioned on rebase.
-Inside a delegated lane (`LOOMATIC_LANE`, or the lane's git shims on PATH) a
-sync pulls, imports, exports and commits in the shared clone but does not push:
-the lane's git guard refuses a push to the memory repository's `main` as a merge.
-It records `push: deferred (lane)`, which recall treats as
-healthy; the next sync outside a lane pushes the commits it left. A deferred sync
-does not advance `last_ok` and does not clear a rekey's pending push.
+A delegated lane syncs like any session, its push included (#167: the lane's git guard that refused it is
+retired). A state an older sync wrote inside a lane, `push: deferred (lane)`, still reads as healthy but not
+pushed until the next sync.
 Other machines' repository paths never travel.
 
 Updates travel as new notes, not revisions. Engram core 3.4.0's chunk export

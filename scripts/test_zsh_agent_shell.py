@@ -526,7 +526,7 @@ class ZshAgentShellTests(unittest.TestCase):
 
             # The user's TTY shell: the early export before the instant prompt, then the hook.
             self.assertEqual(run_tty_zsh(probe, env), "HOOK=on:early")
-            for marker in ("LOOMATIC_LANE", "LOOMATIC_LANE_SHIMS", "CLAUDECODE", "CODEX_THREAD_ID",
+            for marker in ("LOOMATIC_LANE", "CLAUDECODE", "CODEX_THREAD_ID",
                            "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID"):
                 with self.subTest(tty_marker=marker):
                     self.assertEqual(run_tty_zsh(probe, {**env, marker: "1"}), "HOOK=off:none")

@@ -12,16 +12,10 @@ Every command first prints `Config <remote>/<branch>@<sha12>`: the policy read
 from the owning remote's default branch, never from the current worktree.
 Exit 0 when done; 1 with a "needs a human" message on stderr; 2 on bad usage.
 It never forces, resets, rebases or changes repository settings.
-
-Inside a delegated lane (LOOMATIC_LANE, set by lane start),
-`ready` and `finish` refuse unless the lane holds `forge-ready` or `forge-finish`
-(LOOMATIC_LANE_ALLOW, or the lane record's `allow` once `lane allow` changed it):
-the coordinator runs them or grants them.
 """
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -30,7 +24,6 @@ sys.dont_write_bytecode = True  # no __pycache__ in the repository or the instal
 from forge.core import CONFIG, Stop  # noqa: E402
 from forge.finishing import finish  # noqa: E402
 from forge.issues import move_status, open_pr, start, track  # noqa: E402
-from forge.lanes import lane_refusal  # noqa: E402
 from forge.policy import announce, load_repo  # noqa: E402
 from forge.pulls import ready  # noqa: E402
 from forge.texts import HELP  # noqa: E402
@@ -78,10 +71,6 @@ def main() -> int:
     p.add_argument("--config-from-head", action="store_true",
                    help=f"only for a PR that changes {CONFIG}: use the policy at --head, not the default branch's")
     args = parser.parse_args()
-    refusal = lane_refusal(args.command, dict(os.environ))
-    if refusal:
-        print(f"forge-task {args.command}: needs a human: {refusal}", file=sys.stderr)
-        return 1
     try:
         repo = load_repo(args.repo)
         if not getattr(args, "config_from_head", False):

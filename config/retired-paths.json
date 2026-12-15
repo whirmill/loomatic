@@ -26,6 +26,60 @@
       "381b8f97920466213608bb11f5678fe868354a9ca6befe07a8711f8f722c661d",
       "dc4de683ccb411976eef600cd4295e4a1e3d5a852d7f6d343245171e37ec12f7"
     ],
+    "~/.local/lib/mux/lane_auth/__init__.py": "969e415585c58debe8257195977392921a2460552d56c0a8987cd47f87028509",
+    "~/.local/lib/mux/lane_auth/base.py": [
+      "5494c7136331c479888db0da697ca6cdece1e2cb071ed405c01b32faab383a6e",
+      "c2a1414d662d8473b23fcc9911b88b55e47ac3a434fc79bd767339f780ddb7a0"
+    ],
+    "~/.local/lib/mux/lane_auth/cli.py": [
+      "5b0a868e16b2b5b2ccb5f069d3917e64e4eab5ac68c0d181cad8d420a52a0472",
+      "89ed40ca9259370a4a5f54a3ad3822a4b7634d3c9bea51745ba4df0574094140",
+      "cf76bd2c4f915789cbf20f5b44462d318ecec25929d15b8e828c8d89bd743054",
+      "e4ca6d4fd9377f745cfc45d033592623ff8307def22c8db9c17f59e444f85635"
+    ],
+    "~/.local/lib/mux/lane_auth/exec_env.py": [
+      "245a3b711017cae1be3ff58fe86983e43feae25459c511542d40456b89db3fcb",
+      "29ec128c0214b5bff8c5aacf4287213d88e85df81edfaac7529c62e84dd8917d",
+      "8935615ddf400d43a95f59622133950cd2f85f1817e46135a03b71f8a0f31498",
+      "bd5c4430aa170454a214701e5360d041e9a36ce2d0aae83e890d6ff07c0377ae"
+    ],
+    "~/.local/lib/mux/lane_auth/forges.py": [
+      "7292e3f44b66d35e6257238cece3eda1c53cf598eafd4c6cf8199e8b387b6893",
+      "9367aa9b766ac9362639e6b00a74da689427c1dcb56d25bb358d464782a95a82"
+    ],
+    "~/.local/lib/mux/lane_auth/git_args.py": "fc03619a28809736f264b91ec95011b6e4806a3c7b01448373e81239ebbc0670",
+    "~/.local/lib/mux/lane_auth/guard.py": [
+      "5a5ec50e2868b5aa7db9b4daf1cb31d21c2e3bd7a19ca61485acf5e100164523",
+      "84ff70ca92e9121a48e65717c67bdf13c37e469c2d687cdf9474232e5274b9b3",
+      "d595548d7ff7b20b2e9693c8000f778b152894e4e09c63ca1c3c166833c8a9e1",
+      "f4726b282ffa34ca50f321ab475fd6d33dddde64470d26c540d0bd8807c6348e"
+    ],
+    "~/.local/lib/mux/lane_auth/guard_exec.py": "aafc9914e8810043ab885b2c2426b3788bfbf64cbc16c39bc4b04fb18e35c42b",
+    "~/.local/lib/mux/lane_auth/guard_git.py": [
+      "0448fb219f6e87c43967a0e579fc8d5f8aa4cbd69ed896b6221f29c72eaceeb8",
+      "267968a2c5d4c84e5ad538680c93bcbbb377f2dc08a2ebab3f11324a93437a7c",
+      "6ae57a64fba75930812796ae3a73ba1692b9da66f71c96c102ff760920e16491",
+      "9270ed7afad00a62561954300b48432b03ca8975fc412e8b9497e9b55d8df899"
+    ],
+    "~/.local/lib/mux/lane_auth/kubeconfig.py": "259138bd5afd858bff5614e1bf255f169d74b67df29f5fc8ee822462cde4d0ea",
+    "~/.local/lib/mux/lane_auth/lanes.py": [
+      "1da96eb35ce9b44d5b1ed7828c7069e4c6ff7932287203627d1231ebb2f59e51",
+      "25daa62091c6364752849198e6c15578d6034a2069e3043872b73d90320acc77",
+      "342da783e84d314aeedd3da0c3ff9521975c65da5d0216be445b29fe310b9ed4",
+      "5c2eb3c5afee8e77d9e23f9ec57cf5637ce0d55b35ca8de97a94c547e109f495",
+      "6b518991cd30dd532ae60a1852a561ad914c1c3d58757bde21bf6f9ba396cef6",
+      "8fcdb2c83be46ae06975d44860be0b10eed675773ac8584e0f701af7033a2d5c"
+    ],
+    "~/.local/lib/mux/lane_auth/lexer.py": "c4e0ce2d2c0e6dd2e5cbd9c214130f7465f8c0618639ab7a336956682b877900",
+    "~/.local/lib/mux/lane_auth/reasons.py": [
+      "a27c3dad74f83c5df49dded87103fd9ed3618efea7bed0169424b96e02f64ae6",
+      "b44ce1cae54a8560cb0623059d5952f3bba0457bbe7b6a41dd54e67484bb966f"
+    ],
+    "~/.local/lib/mux/lane_auth/words.py": "04b84434c0dc581185b2b6cc24a37f0153a246c4da3e7222d00bad94049e654d",
+    "~/.local/lib/mux/lane_auth/wrappers.py": [
+      "22a4e20b389fde50b403695a705a9204a0191890dc2f83d70faabe5a50a85f75",
+      "c268b880cb63090560e1c41c158a14cdecebc2e5025a7a3e465c42c64c3cf953"
+    ],
     "~/.local/lib/mux/mux_dispatch/handoff.py": [
       "4cf534caf3879ff0ecfc9e7d88018a7d53d6b6ac89f102b60994c7039592d4bc",
       "a94a885277ce363bcd071e4bd00abbc9bfed172e46b12d36f2758c625f96abdf",
@@ -90,6 +144,12 @@
       "wake.ts": "ed2f64dc32a95f50cc0acea2b2a02ff501203440c53e9e54a0df7ef3579e833d"
     },
     "~/.pi/agent/packages/loomatic-core/foreground-advice.ts": "2b6bc4dce1ce4a9a09c1a334caad8b478856aeb98ad45a835c014c3c853f46b5",
+    "~/.pi/agent/packages/loomatic-core/lane-authority.ts": [
+      "0145ae4db8cfa460d10f9350a7cfd2766b71fc75eec491525a24797a1feac601",
+      "3a4941bcd6bd95806bf88665afa203e6b8d3e231af3908bf385632cbbc6fa3c3",
+      "597c0a5b001c060031dd7e103eff7c003fe546855ddfb815f8f46bc7ea3feec1",
+      "b651cda91fdf2d5a786f6009a158678d46bdb4b9f7f40defbfb232ff8133bd47"
+    ],
     "~/.pi/agent/packages/pi-rex-status": {
       "README.md": "2f6b1d2e340e9fa8cc0570b21986ec3464b4aec297ff0da01af538e85749edab",
       "index.ts": "bfd69ab3fcf16cc887a35111c123c12feab99913db9593f4372e9dc1a621a7fc",

@@ -341,7 +341,7 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertEqual(fields["quota"]["key"], key)
         self.assertIn(f"QUOTA: {key} reports Google AI Ultra allowance; marker set until", text)
         self.assertIn("1. lane close rev-a; 2. lane start rev-a --role review --fallback --cwd /w/tree "
-                      "--machine box2 --allow merge; 3. lane send rev-a --until-file /s/rev-a/result-1.md "
+                      "--machine box2; 3. lane send rev-a --until-file /s/rev-a/result-1.md "
                       "'You are a delegated root for coordinator pane block:00. Read and follow /s/rev-a/brief-1.md.",
                       text)
         self.assertNotIn("--wt-branch", text)
@@ -627,14 +627,14 @@ class FallbackStartTests(LifecycleTestCase):
                 refused = self.mark(*args)
                 self.assertEqual(refused.returncode, 1)
                 self.assertIn(words, refused.stderr)
-        # A lane may list markers, never set or clear them.
+        # A lane lists, sets and clears markers like a root (#167).
         inside = {"LOOMATIC_LANE": "rev-x"}
         self.assertEqual(self.mark(**inside).returncode, 0)
-        for args in (("mark", "codex"), ("clear",)):
-            refused = self.mark(*args, **inside)
-            self.assertEqual(refused.returncode, 1)
-            self.assertIn("refused inside lane rev-x", refused.stderr)
+        done = self.mark("mark", "codex", **inside)
+        self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("cleared 2 quota marker(s)", self.mark("clear").stdout)
+        self.assertEqual(self.mark("mark", "codex", **inside).returncode, 0)
+        self.assertIn("cleared 1 quota marker(s)", self.mark("clear", **inside).stdout)
         # The printed lower bound is itself accepted; LANE_QUOTA_HOURS past 24 h is clamped as --hours would be.
         self.assertEqual(self.mark("mark", "codex", "--hours", "0.08333").returncode, 0)
         clamped = self.mark("mark", "claude", LANE_QUOTA_HOURS="48")
@@ -717,7 +717,7 @@ class QuotaWaitRexTests(LaneRexTestCase):
     def quota_lane(self, name: str) -> dict:
         """A Pi lane on Rex on review's primary route, as `start --role review` records it."""
         done = self.lane("start", name, "--kind", "pi", "--model", "google-ai-ultra/gemini-4-neon", "--cwd",
-                         str(self.cwd), "--allow", "merge", "--share-cwd", FAKE_AGENT_MODE="idle")
+                         str(self.cwd), "--share-cwd", FAKE_AGENT_MODE="idle")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence(name))
         path = self.lanes / f"{name}.lane"
         record = json.loads(path.read_text())
@@ -738,8 +738,8 @@ class QuotaWaitRexTests(LaneRexTestCase):
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn(f"QUOTA: {self.KEY} reports Google AI Ultra allowance; marker set until", done.stdout)
         self.assertIn(f"(lane quota clear {self.KEY} lifts it)", done.stdout)
-        self.assertIn(f"1. lane close rev-p; 2. lane start rev-p --role review --fallback --cwd {shlex.quote(record['cwd'])} "
-                      f"--allow merge; 3. lane send rev-p --until-file {shlex.quote(str(self.tmp / 'result.md'))} "
+        self.assertIn(f"1. lane close rev-p; 2. lane start rev-p --role review --fallback --cwd {shlex.quote(record['cwd'])}"
+                      f"; 3. lane send rev-p --until-file {shlex.quote(str(self.tmp / 'result.md'))} "
                       f"'You are a delegated root", done.stdout)
         [marker] = self.markers()
         self.assertEqual((marker["key"], marker["source"], marker["lane"]), (self.KEY, "wait", "rev-p"))

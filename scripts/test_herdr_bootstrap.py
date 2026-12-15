@@ -6,7 +6,6 @@ import contextlib
 import hashlib
 import io
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -169,12 +168,7 @@ class HerdrBootstrapTests(unittest.TestCase):
 
             installed = home / ".local/lib/mux/mux_lane"
             self.assertEqual(tree(installed), tree(REPO / "mux/lib/mux_lane"))
-            # The lane's exec-time guard shims come with the package, still executable.
-            for name in ("git", "gh", "glab", "kubectl", "helm", "direnv"):
-                self.assertTrue(os.access(installed / "shims" / name, os.X_OK), name)
             # The installed launcher finds the installed package, not the repository's.
-            for cache in list((home / ".local/lib/mux").rglob("__pycache__")):  # the install's: every import misses
-                shutil.rmtree(cache)
             before = bytecode_snapshot.snapshot(home / ".local/lib/mux")
             shown = subprocess.run([sys.executable, str(home / ".local/bin/lane"), "help"],
                                    capture_output=True, text=True, timeout=30)

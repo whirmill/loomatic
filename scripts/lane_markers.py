@@ -1,11 +1,12 @@
-"""An environment without the lane markers the lane exec-time guard recognises.
+"""An environment without the lane markers.
 
-A delegated lane exports LOOMATIC_LANE and its siblings (LOOMATIC_LANE_SHIMS alone marks an unnamed lane), puts its
-shim directory on PATH and injects `hook.loomatic-lane-guard.*` pairs through GIT_CONFIG_KEY_n/VALUE_n. The guard
-also counts the former DOTFILES_LANE* variables and `hook.dotfiles-lane-guard.*` pairs of a lane started before the
-rename to Loomatic as marks of a lane (an unnamed one: mux_shared.FORMER_LANE_VAR). A check that builds its own fake
-environment must behave the same inside and outside a lane, so it drops all of them; the lane itself, and every
-command it runs outside such a check, stays guarded. check_all.hermetic_env (the source checks)
+A delegated lane exports LOOMATIC_LANE and its siblings. A lane started before the lane authority guard's retirement
+(#167) also has its shim directory on PATH (LOOMATIC_LANE_SHIMS alone marks an unnamed lane) and
+`hook.loomatic-lane-guard.*` pairs in GIT_CONFIG_KEY_n/VALUE_n: stripped too until the cutover (every such lane
+closed, the guard's stub removed), then this is trimmed to the LOOMATIC_LANE* variables. The former
+DOTFILES_LANE* variables and `hook.dotfiles-lane-guard.*` pairs of a lane started before the rename to Loomatic mark
+a lane too (an unnamed one: mux_shared.FORMER_LANE_VAR). A check that builds its own fake environment must behave the
+same inside and outside a lane, so it drops all of them. check_all.hermetic_env (the source checks)
 and the runtime checks that build a fake environment share this; lane_markers.mjs is the Node twin
 (test_lane_markers.mjs keeps them equal).
 """

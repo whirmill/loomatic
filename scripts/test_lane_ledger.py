@@ -62,10 +62,10 @@ class RecordWriteTests(unittest.TestCase):
             self.state.write_json(record, {"pane_id": "w1:p1", "allow": ["merge"]})
         self.assertEqual(json.loads(record.read_text()), {"pane_id": "w1:p1", "allow": []})
         self.assertEqual([path.name for path in self.dir.iterdir()], ["lane-f.lane"])
-        self.assertFalse(self.state.set_record_allow(record, "w9:p9", ["merge"]))  # another pane's: untouched
+        # update_record: a failed replace raises and keeps the old record, with no temporary left.
         with unittest.mock.patch.object(self.state.os, "replace", side_effect=OSError("read-only")), \
                 self.assertRaises(OSError):
-            self.state.set_record_allow(record, "w1:p1", ["merge"])
+            self.state.update_record(record, lambda data: data.update(allow=["merge"]))
         self.assertEqual(json.loads(record.read_text())["allow"], [])
         self.assertEqual([path.name for path in self.dir.iterdir()], ["lane-f.lane"])
 
@@ -284,7 +284,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
                     "XDG_STATE_HOME": str(self.state), "FAKE_WAIT": "done", "CODEX_HOME": str(self.base / "codex-home"),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
                     "LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",                     "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "LANE_LOCK_TIMEOUT_S", "LANE_FLUSH_TIMEOUT_S", "LANE_FLUSHER_TIMEOUT_S",
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",                     "LOOMATIC_LANE", "LANE_LOCK_TIMEOUT_S", "LANE_FLUSH_TIMEOUT_S", "LANE_FLUSHER_TIMEOUT_S",
                     "LANE_LOCK_TRACE", "LANE_CODEX_QUEUE_TIMEOUT_S"):
             self.env.pop(key, None)
         self._holders: list[subprocess.Popen[str]] = []

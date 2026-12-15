@@ -25,11 +25,9 @@ carrying its token. A Ctrl-C typed by hand stops it for good. When it
 ends, the runner execs your login shell, so the window stays open with the output on screen.
 
 From a delegated lane (mux_shared.lane_caller), `start` records the lane (`lane`: its name, or "(unnamed)") and
-the runner runs the command, and the login shell it execs afterwards, with that lane's exec-time guard
-(lane_authority.service_env: LOOMATIC_LANE, an empty LOOMATIC_LANE_ALLOW: no capability in a service window, the
-shims first on PATH, the pre-push hook);
-a lane whose guard cannot be set up here does not start (the runner, should it fail later, runs nothing: exit
-126). `restart` keeps the recorded lane (a lane restarting it gives its own). docs/orchestration.md, exec-time guard.
+the runner runs the command, and the login shell it execs afterwards, with that lane's markers
+(mux_shared.service_lane_env: LOOMATIC_LANE, LOOMATIC_LANE_SERVICE). `restart` keeps the recorded lane (a lane
+restarting it gives its own).
 
 Notices: the runner reports the service's state with the program status protocol (OSC 7501), and
 Rex's own Program Activity shows it and notifies: working while it starts, idle once up, error when
@@ -345,7 +343,7 @@ def _create_service_window(session: str, label: str, cwd: Path, name: str, token
 
 def start_lane(args: argparse.Namespace) -> dict[str, str] | None:
     """The lane this start runs its command for (ServiceCore.start_lane): the caller's, else the one given (a
-    restart's recorded lane, or --lane-guard); its exec-time guard must be usable here, or no start."""
+    restart's recorded lane, or --lane-guard)."""
     given = getattr(args, "lane", None)
     if given is None:
         given = core.given_lane(args)  # --lane-allow, from an older caller, is never trusted
@@ -411,7 +409,7 @@ def launch(args: argparse.Namespace) -> int:
         if explicit:
             data["workspace_override"] = True
         if lane is not None:
-            data["lane"] = lane  # the runner runs the command with the lane's exec-time guard
+            data["lane"] = lane  # the runner runs the command with the lane's markers
         if MACHINE:
             data["machine"] = MACHINE  # started through --machine: its hints name the host
         with locked():
@@ -609,7 +607,7 @@ def relaunch(name: str, data: Record, workspace: str | None, given: dict | None)
     if (block_window(data.get("block_id")) or runner_alive(data)) and stop_one(name):
         raise ServiceError(f"{name} did not stop, so it was not restarted")
     # The caller's lane (start_lane), else the one a caller elsewhere forwarded, else the recorded one: a
-    # service a lane started keeps its guard when restarted.
+    # service a lane started keeps its lane when restarted.
     args = argparse.Namespace(name=name, cwd=data["cwd"], ready=data.get("ready"),
                               timeout_s=data.get("timeout_s") or 60, respawn=data.get("respawn"),
                               workspace=target, command=data["command"], lane=given or data.get("lane"))
@@ -703,7 +701,7 @@ class Runner:
         self.interrupts: list[float] = []
         self.hung_up = False
         self.child: subprocess.Popen[bytes] | None = None
-        self.lane: Any = None  # the record's lane once a run read it: the shell after the command keeps its guard
+        self.lane: Any = None  # the record's lane once a run read it: the shell after the command keeps its markers
 
     def say(self, text: str) -> None:
         with _OUT:
@@ -788,14 +786,9 @@ class Runner:
                 self.say(f"run {int(data.get('exits') or 0) + 1} ({marker})")
             threading.Thread(target=watch_up, args=(self.name, self.token, self.block, dict(data), marker, done),
                              daemon=True).start()
-        if data.get("lane") is not None:  # started from a lane: the command runs with its exec-time guard
+        if data.get("lane") is not None:  # started from a lane: the command runs with its markers
             self.lane = data["lane"]
-            try:
-                os.environ.update(mux_shared.service_guard_env(data["lane"]))  # the shell after it keeps it too
-            except RuntimeError as error:
-                done.set()
-                self.say(f"not running the command: it was started from a lane, but {error}")
-                return 126
+            os.environ.update(mux_shared.service_lane_env(data["lane"]))  # the shell after it keeps them too
         try:
             self.child = subprocess.Popen(self.command)
         except OSError as error:
@@ -899,19 +892,13 @@ class Runner:
                     current.pop("runner_started", None)
                     write_record(self.name, current)
             return code
-        return self.guarded_shell(code, data.get("lane") if data and data.get("lane") is not None else self.lane)
+        return self.lane_shell(code, data.get("lane") if data and data.get("lane") is not None else self.lane)
 
-    def guarded_shell(self, code: int, lane: Any) -> int:
+    def lane_shell(self, code: int, lane: Any) -> int:
         """The window's login shell once the command is over; for a service started from a lane, with the lane's
-        exec-time guard (service_guard_env: LOOMATIC_LANE, no capability, the shims first on PATH, the pre-push
-        hook), as herdr-service's guarded_shell. A guard that cannot be set up opens no shell: 126 (fail closed,
-        system review carbon-b F6)."""
+        markers (service_lane_env: LOOMATIC_LANE, LOOMATIC_LANE_SERVICE), as herdr-service's lane_shell."""
         if lane is not None:
-            try:
-                os.environ.update(mux_shared.service_guard_env(lane))  # the shell exec'd below inherits it
-            except RuntimeError as error:
-                self.say(f"no shell here: it ran for a lane, but {error}")
-                return 126
+            os.environ.update(mux_shared.service_lane_env(lane))  # the shell exec'd below inherits them
         shell = os.environ.get("SHELL") or "/bin/zsh"
         sys.stdout.flush()
         try:

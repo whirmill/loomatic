@@ -11,17 +11,15 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
 import herdr_shared
 import mux_heavy
 import mux_shared
-from lane_auth.lanes import MUX_ROUTE_KEY, pane_root, process_ancestors
 
 from . import ctx
-from .backend import LocalPanes, chosen_name, current, current_name, pane_backend, record_backend
+from .backend import LocalPanes, chosen_name, current, current_name, record_backend
 from .backend_herdr import (  # noqa: F401  (Herdr's transport, re-exported for its callers)
     call_bound, herdr, herdr_argv, herdr_json, herdr_session, mirror_route, pane_run, pinned_herdr,
 )
@@ -29,7 +27,7 @@ from .config import LANE_NAME
 from .errors import LaneError
 from .state import lane_records, state_path
 
-UNNAMED_LANE = "(unnamed)"  # a lane whose name is gone (lane_authority.UNNAMED_LANE)
+UNNAMED_LANE = mux_shared.UNNAMED_LANE  # a lane whose name is gone
 
 
 def submit(lane: str, text: str) -> tuple[str | None, str, str | None]:
@@ -152,7 +150,7 @@ def caller_lane(here: LocalPanes | None = None) -> str | None:
     named = mux_shared.lane_var()
     if named:
         return named
-    # A lane started before the rename, or the lane's exec-time guard (which only lane start sets) alone.
+    # A lane started before the rename, or the shims of a lane started before the guard's retirement (#167).
     if mux_shared.in_lane_env() or mux_shared.lane_var("_SHIMS"):
         return UNNAMED_LANE
     # Records whose pane lives on this machine's server (a remote lane's start record does not).
@@ -176,21 +174,20 @@ def caller_lane(here: LocalPanes | None = None) -> str | None:
 
 @dataclass(frozen=True)
 class Sub:
-    """A coordinator lane (a sub-coordinator) the caller runs in, as its own record grants it: its name, its pane
-    (its lanes' `coordinator`), its capabilities (a ceiling for its lanes'), whether that record is a mirror
-    (a sub started from another machine), its pane's workspace (its lanes' `coordinator_workspace`) and its
-    depth (1 for a root's lane; its lanes are one deeper, starting.depth_refusal bounds them)."""
+    """A coordinator lane (a sub-coordinator) the caller runs in, as its own record names it: its name, its pane
+    (its lanes' `coordinator`), whether that record is a mirror (a sub started from another machine), its pane's
+    workspace (its lanes' `coordinator_workspace`) and its depth (1 for a root's lane; its lanes are one deeper,
+    starting.depth_refusal bounds them)."""
     name: str
     pane: str
-    allow: tuple[str, ...]
     mirror: bool
     workspace: str | None = None
     depth: int = 1
 
 
-def grant_record(lane: str) -> tuple[dict | None, bool, str | None]:
-    """The record that may grant lane `lane` orchestration on this machine: its start record when it runs here,
-    else its mirror (a lane started from another machine). (record, is mirror, None) or (None, False, why not)."""
+def role_record(lane: str) -> tuple[dict | None, bool, str | None]:
+    """Lane `lane`'s record on this machine: its start record when it runs here, else its mirror (a lane started
+    from another machine). (record, is mirror, None) or (None, False, why not)."""
     try:
         start = json.loads(state_path(lane, ".lane").read_text())
     except FileNotFoundError:
@@ -210,34 +207,16 @@ def grant_record(lane: str) -> tuple[dict | None, bool, str | None]:
     return (mirror, True, None) if isinstance(mirror, dict) else (None, False, "its mirror record is unreadable")
 
 
-def bound_to_caller(record: dict, *, root_of: Callable[[dict, dict[str, str]], int | None] = pane_root,
-                    ancestors: Callable[[], set[int]] = process_ancestors) -> bool:
-    """Whether the caller runs inside the record's own pane, as the exec-time guard binds a lane (lane_auth.lanes
-    exec_lane): the multiplexer running that pane, asked only through the route the record names (its absolute
-    program and server, never the caller's PATH, LANE_REX, REX_*/HERDR_* or MUX_BACKEND), reports that pane's root
-    process as this process or one of its ancestors. A record without a route, or no answer: not bound (fail
-    closed); a process can leave its pane's tree, never join another's."""
-    if not isinstance(record.get(MUX_ROUTE_KEY), dict):
-        return False
-    root = root_of(record, dict(os.environ))
-    return root is not None and root in ancestors()
-
-
-def coordinator_grant(lane: str, here: LocalPanes | None = None, *,
-                      root_of: Callable[[dict, dict[str, str]], int | None] = pane_root,
-                      ancestors: Callable[[], set[int]] = process_ancestors) -> tuple[Sub | None, str]:
-    """Whether lane `lane` (the caller's) may orchestrate: (Sub, "") only when `lane` is a valid lane name, its own
-    record here names role coordinator, orchestrate true and a depth (a whole number >= 1; how deep it may
-    start lanes is the start's check, starting.depth_refusal), its generation is the caller's
-    LOOMATIC_LANE_GENERATION, its pane is the caller's own and the caller runs inside that pane's process tree
-    (bound_to_caller, through the record's own multiplexer route); else (None, the first condition that failed).
-    Fail closed: records and the process tree, never the environment, grant it (the variables only pick the record
-    to try). `root_of`/`ancestors`: bound_to_caller's seams."""
+def coordinator_lane(lane: str) -> tuple[Sub | None, str]:
+    """Whether lane `lane` (the caller's) is a coordinator lane: (Sub, "") when `lane` is a valid lane name and its
+    own record here names role coordinator, orchestrate true and a depth (a whole number >= 1; how deep it may start
+    lanes is the start's check, starting.depth_refusal); else (None, the first condition that failed). A plain role
+    check (#167): the record decides, the caller's environment only names the lane."""
     if lane == UNNAMED_LANE:
         return None, "its name is gone"
     if not isinstance(lane, str) or not LANE_NAME.fullmatch(lane):
         return None, "LOOMATIC_LANE is not a valid lane name"
-    record, mirror, error = grant_record(lane)
+    record, mirror, error = role_record(lane)
     if record is None:
         return None, str(error)
     depth = record.get("depth")
@@ -245,48 +224,27 @@ def coordinator_grant(lane: str, here: LocalPanes | None = None, *,
         return None, "it is not a coordinator lane"
     if type(depth) is not int or depth < 1:
         return None, f"its record has depth {depth!r}, not a whole number >= 1"
-    generation = mux_shared.lane_var("_GENERATION")
-    if not generation or record.get("generation") != generation:
-        return None, "its LOOMATIC_LANE_GENERATION does not match its record"
     pane = record.get("pane_id")
     if not isinstance(pane, str) or not pane:
         return None, "its record names no pane"
-    own = (here or LocalPanes()).own(pane_backend(pane))
-    if not own or own.get("pane_id") != pane:
-        return None, "the caller's pane is not the one its record names"
-    if not bound_to_caller(record, root_of=root_of, ancestors=ancestors):
-        return None, "the caller does not run inside its record's pane (process tree, through its recorded multiplexer)"
-    allow = record.get("allow")
-    caps = tuple(cap for cap in allow if isinstance(cap, str)) if isinstance(allow, list) else ()
     workspace = record.get("workspace_id")
-    return Sub(lane, pane, caps, mirror, workspace if isinstance(workspace, str) and workspace else None, depth), ""
+    return Sub(lane, pane, mirror, workspace if isinstance(workspace, str) and workspace else None, depth), ""
 
 
-def refuse_in_lane(command: str, *, env_only: bool = False, here: LocalPanes | None = None,
-                   coordinator_ok: bool = False) -> Sub | None:
-    """Only a root coordinator orchestrates: start, send, wait and close are a lane's coordinator's.
-    `coordinator_ok`: a coordinator lane (lane start --role coordinator, from a root) may run this command too,
-    when coordinator_grant says so; it is returned (also as ctx.SUB) and None for a root. `env_only`: judge by
-    the lane variables alone (LOOMATIC_LANE, its _SHIMS, a lane started before the rename; no multiplexer call).
-    `here`: the caller's panes, shared with a later check of the same command (ownership.judge)."""
-    if env_only:
-        lane = mux_shared.lane_var() or (UNNAMED_LANE if mux_shared.in_lane_env() or mux_shared.lane_var("_SHIMS")
-                                         else None)
-    else:
-        lane = caller_lane(here)
+def start_role(here: LocalPanes | None = None) -> Sub | None:
+    """Only the root and coordinator lanes start lanes: None for a root (no lane), the caller's coordinator lane
+    (also as ctx.SUB) for one whose record says so (coordinator_lane); any other lane is refused before anything is
+    created. Every other lane command works from any lane. `here`: the caller's panes (caller_lane)."""
+    lane = caller_lane(here)
     if not lane:
         return None
-    why = "this command is a root coordinator's only"
-    if coordinator_ok and not env_only:
-        sub, why = coordinator_grant(lane, here)
-        if sub is not None:
-            ctx.SUB = sub
-            return sub
+    sub, why = coordinator_lane(lane)
+    if sub is not None:
+        ctx.SUB = sub
+        return sub
     raise LaneError(f"refused inside lane {lane} ({why}): only a root coordinator, or a coordinator lane a root "
-                    f"started ({ctx.TOOL} start --role coordinator), starts, prompts, waits on, acknowledges or "
-                    "closes lanes; ask a root for it. Put what you need in your result file (RESULT: BLOCKED "
-                    f"<question>) or record it with {ctx.TOOL} checkpoint; whoami, status and checkpoint stay "
-                    "available.")
+                    f"started ({ctx.TOOL} start --role coordinator), starts lanes; ask a root for it. Put what you "
+                    f"need in your result file (RESULT: BLOCKED <question>) or record it with {ctx.TOOL} checkpoint.")
 
 
 def lane_screen(name: str) -> list[str] | None:

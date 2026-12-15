@@ -22,7 +22,7 @@ const sdk=resolvePiSdk();
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-package-check-')));
 const previous=process.env.PI_CODING_AGENT_DIR;
 const previousOffline=process.env.PI_OFFLINE;
-const previousEnv={HOME:process.env.HOME,PATH:process.env.PATH,HERDR_ENV:process.env.HERDR_ENV,HERDR_SOCKET_PATH:process.env.HERDR_SOCKET_PATH,LOOMATIC_LANE:process.env.LOOMATIC_LANE,LOOMATIC_LANE_ALLOW:process.env.LOOMATIC_LANE_ALLOW,MUX_BACKEND:process.env.MUX_BACKEND,MUX_JOB_REX:process.env.MUX_JOB_REX,MUX_JOB_POLL_S:process.env.MUX_JOB_POLL_S,XDG_STATE_HOME:process.env.XDG_STATE_HOME};
+const previousEnv={HOME:process.env.HOME,PATH:process.env.PATH,HERDR_ENV:process.env.HERDR_ENV,HERDR_SOCKET_PATH:process.env.HERDR_SOCKET_PATH,LOOMATIC_LANE:process.env.LOOMATIC_LANE,MUX_BACKEND:process.env.MUX_BACKEND,MUX_JOB_REX:process.env.MUX_JOB_REX,MUX_JOB_POLL_S:process.env.MUX_JOB_POLL_S,XDG_STATE_HOME:process.env.XDG_STATE_HOME};
 const originalFetch=globalThis.fetch;
 let network=0;
 try {
@@ -136,10 +136,6 @@ esac
  const herdrStatus=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/herdr-status.ts'));
  assert(herdrStatus,'Herdr status reporter must load from local sources');
  assert.equal(herdrStatus.tools.size,0);
- // The lane authority bridge asks the installed guard (mux component) about each bash call.
- const guard=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/lane-authority.ts'));
- assert(guard,'Lane authority bridge must load from local sources');
- assert.equal(guard.tools.size,0);
  // The root notifier bridge adds no tool; it only watches the question tool's calls.
  const notifier=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/root-notify.ts'));
  assert(notifier,'Root notifier bridge must load from local sources');
@@ -173,18 +169,7 @@ esac
    }
   }
  }
- const toolCall=async(command)=>{let reply;for(const handler of guard.handlers.get('tool_call'))reply=await handler({type:'tool_call',toolName:'bash',toolCallId:'t1',input:{command}},{cwd});return reply};
  delete process.env.LOOMATIC_LANE;
- assert.equal(await toolCall('gh pr merge 7'),undefined,'outside a lane nothing is refused');
- process.env.LOOMATIC_LANE='lane-test';process.env.LOOMATIC_LANE_ALLOW='forge-ready';
- const refused=await toolCall('cd /tmp && gh pr merge 7 --merge');
- assert.equal(refused?.block,true);assert.match(refused.reason,/merge capability.*ask the coordinator/s);
- assert.equal(await toolCall('gh pr view 7'),undefined);
- process.env.LOOMATIC_LANE_ALLOW='merge';
- assert.equal(await toolCall('gh pr merge 7'),undefined,'a granted capability passes');
- process.env.LOOMATIC_LANE_ALLOW='';
- assert.equal((await toolCall('gh pr merge 7'))?.block,true,'an empty allow list grants nothing');
- delete process.env.LOOMATIC_LANE;delete process.env.LOOMATIC_LANE_ALLOW;
  const runtime=loader.getExtensions().runtime;
  const woken=[];const sent=[];runtime.sendMessage=(message,options)=>{woken.push(message.content);sent.push({message,options})};
  const waitEvents=[];bus.on('mux:lane-wait',data=>waitEvents.push(data));
@@ -372,9 +357,9 @@ esac
  for(const command of ['colab','candor','vast','azure'])
   assert.equal(loaded.filter(e=>e.commands.has(command)).length,1,`${command} loads exactly once`);
  assert(loaded.every(e=>e.tools.size===0),'UI packages must not add model tools');
- // A delegated lane (LOOMATIC_LANE, exported by lane start before Pi runs) gets no lane_wait,
- // while the dialog bridge and the lane authority guard stay active there.
- process.env.LOOMATIC_LANE='lane-probe';process.env.LOOMATIC_LANE_ALLOW='';
+ // A delegated lane (LOOMATIC_LANE, exported by lane start before Pi runs) gets lane_wait too (any lane may send
+ // to and wait on lanes, #167), and the dialog bridge stays active there.
+ process.env.LOOMATIC_LANE='lane-probe';
  try {
   const lane=new DefaultResourceLoader({cwd,agentDir:agent,noSkills:true,noThemes:true,eventBus:createEventBus(),
    settingsManager:SettingsManager.inMemory({packages},{projectTrusted:false})});
@@ -383,22 +368,17 @@ esac
   assert.deepEqual(lane.getExtensions().errors,[]);
   const laneExtensions=lane.getExtensions().extensions;
   const extensionAt=file=>laneExtensions.find(e=>e.path===path.join(agent,'packages/loomatic-core',file));
-  assert(!laneExtensions.flatMap(e=>[...e.tools.keys()]).includes('lane_wait'),'A delegated lane must register no lane_wait');
   const laneWaker=extensionAt('index.ts');
   assert(laneWaker,'Herdr lane waker must still load in a lane');
-  assert.deepEqual([...laneWaker.tools.keys()],['job_wait'],'A delegated lane waits on its own mux-job jobs');
+  assert.deepEqual([...laneWaker.tools.keys()],['job_wait','lane_wait'],'A delegated lane waits on its own mux-job jobs and on lanes');
   assert(laneWaker.handlers.has('session_shutdown')&&laneWaker.handlers.has('agent_settled'),'A lane stops its job waits and guards their wakes');
   const laneBridge=extensionAt('blocked.ts');
   assert(laneBridge?.handlers.has('ui_prompt_start')&&laneBridge.handlers.has('ui_prompt_end'),'Dialog bridge must stay active in a lane');
-  const laneGuard=extensionAt('lane-authority.ts');
-  assert(laneGuard?.handlers.has('tool_call'),'Lane authority guard must stay active in a lane');
-  const laneReply=await laneGuard.handlers.get('tool_call')[0]({type:'tool_call',toolName:'bash',toolCallId:'t8',input:{command:'gh pr merge 7'}},{cwd});
-  assert.equal(laneReply?.block,true,'The lane authority guard must refuse an ungranted merge in a lane');
  } finally {
-  delete process.env.LOOMATIC_LANE;delete process.env.LOOMATIC_LANE_ALLOW;
+  delete process.env.LOOMATIC_LANE;
  }
  assert.equal(network,0);
- console.log(JSON.stringify({status:'PASS',installationSource:'bootstrap-local-files',privateRegistryRequired:false,packageInstalls:0,hostCacheDependency:null,nativeSubagents:0,memorySkills:1,exactLocalSkillPath:true,memoryExtensionTools:0,memoryExtensionLoaded:true,localLauncher:true,renderOnlyRenderer:true,laneWaitTool:true,laneWaitResumesFirst:true,laneWaitSignalWakes:true,laneWaitCheckpointWakes:true,laneWaitHiddenInLane:true,jobWaitTool:true,jobWaitKeepsTurn:true,laneWaitOnRex:true,jobWaitOnHerdr:true,lostWakeGuard:true,readOnlyStatus:true,inferenceCalls:0,runtimeNetworkCalls:network},null,2));
+ console.log(JSON.stringify({status:'PASS',installationSource:'bootstrap-local-files',privateRegistryRequired:false,packageInstalls:0,hostCacheDependency:null,nativeSubagents:0,memorySkills:1,exactLocalSkillPath:true,memoryExtensionTools:0,memoryExtensionLoaded:true,localLauncher:true,renderOnlyRenderer:true,laneWaitTool:true,laneWaitResumesFirst:true,laneWaitSignalWakes:true,laneWaitCheckpointWakes:true,laneWaitInLane:true,jobWaitTool:true,jobWaitKeepsTurn:true,laneWaitOnRex:true,jobWaitOnHerdr:true,lostWakeGuard:true,readOnlyStatus:true,inferenceCalls:0,runtimeNetworkCalls:network},null,2));
 } finally {
  if(previous===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=previous;
  if(previousOffline===undefined)delete process.env.PI_OFFLINE;else process.env.PI_OFFLINE=previousOffline;

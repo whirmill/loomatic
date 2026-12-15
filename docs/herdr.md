@@ -112,13 +112,12 @@ See [root-session policy, migration and limits](orchestration.md). This
 adds no scheduler, implicit paid calls or automatic permission handling.
 
 The lane engine is the mux component's `lane` (in-process on Herdr and Rex;
-`mux/lib/mux_lane`, installed in `~/.local/lib/mux`,
-with the lane authority guard `mux/lib/lane_authority.py`). The Herdr library the
+`mux/lib/mux_lane`, installed in `~/.local/lib/mux`). The Herdr library the
 engine, `herdr-service` and `herdr-job` import (`herdr_shared`, `herdr_events`) is
 the mux component's too (`mux/lib`, installed in `~/.local/lib/mux`). The former
 copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
-`herdr_events.py`) and the former guard shim
-`~/.local/lib/herdr/lane_authority.py` are retired by fingerprint
+`herdr_events.py`) and the former guard shim in
+`~/.local/lib/herdr` are retired by fingerprint
 (`config/retired-paths.json`): sync moves an exact copy into the bootstrap backup and
 reports an edited one, which stays.
 
@@ -232,19 +231,13 @@ laneguard plugin with the same restart command. The command runs as a program
 under `run` (not a shell function or alias).
 
 A service started from a delegated lane runs its command with that lane's
-exec-time guard: the record keeps the lane (`lane`: its name, or `(unnamed)` for
-a lane whose name is gone) and `run` gives the command the lane's markers (never
-an empty `LOOMATIC_LANE`, an empty `LOOMATIC_LANE_ALLOW`), its shims first on
-PATH and its pre-push hook, so a gated `git`, `gh`, `glab`, `kubectl` or `helm`
-call there is checked like one in the lane and holds no capability (the window
-is outside the lane's process tree); `lane allow` and `forge-task ready|finish`
-refuse there. When the command is over, the pane's shell is the lane's too: a
-login shell with the same guard (a hidden `shell` action the `always` block
-runs; if the guard cannot be set up, no shell opens and the pane's shell ends),
-as the Rex runner does. A start from a lane whose guard cannot be set up here is refused;
-`--machine` (or any abbreviation of it) forwards the lane's name, never an allow
-list, to the other machine's `herdr-service`, which does the same (an older one,
-which does not know the forwarded option, refuses the start). See [Lane authority](orchestration.md#exec-time-guard).
+markers: the record keeps the lane (`lane`: its name, or `(unnamed)` for a lane
+whose name is gone) and `run` gives the command `LOOMATIC_LANE` (never empty) and
+`LOOMATIC_LANE_SERVICE`. When the command is over, the pane's shell is the lane's
+too: a login shell with the same markers (a hidden `shell` action the `always`
+block runs), as the Rex runner does. `--machine` (or any abbreviation of it)
+forwards the lane's name to the other machine's `herdr-service`, which does the
+same (an older one, which does not know the forwarded option, refuses the start).
 
 Ctrl-C typed by hand in the pane stops the service for good: the
 runner sees it even when the command catches it and exits otherwise (ssh exits

@@ -115,7 +115,6 @@ class HerdrWatchBatchingTests(unittest.TestCase):
             "CODEX_THREAD_ID",
             "CLAUDE_CODE_SESSION_ID",
             "LOOMATIC_LANE",
-            "LOOMATIC_LANE_ALLOW",
             "REX_BLOCK",
             "MUX_BACKEND",
             "LANE_WATCH_COALESCE_S",

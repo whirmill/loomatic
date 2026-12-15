@@ -524,7 +524,7 @@ class ZshNvmAutoInstallTests(unittest.TestCase):
             assert f"INST|{v22}/bin/node|v22.3.0" in output.replace("\r", "").splitlines(), output
 
     def test_non_tty_agent_and_lane_shells_never_auto_install(self) -> None:
-        """Non-TTY shells, agent shells (CLAUDECODE, CODEX_THREAD_ID, ANTIGRAVITY_*) and lane shells (LOOMATIC_LANE, LOOMATIC_LANE_SHIMS) never run `nvm install`."""
+        """Non-TTY shells, agent shells (CLAUDECODE, CODEX_THREAD_ID, ANTIGRAVITY_*) and lane shells (LOOMATIC_LANE) never run `nvm install`."""
         with tempfile.TemporaryDirectory(prefix="zsh-nvm-ai-guards-") as raw:
             root = Path(raw).resolve()
             assert_positive_autoinstall_control(root)
@@ -554,16 +554,12 @@ class ZshNvmAutoInstallTests(unittest.TestCase):
                     assert not v20_dir.exists(), (label, v20_dir)
 
             # 2. Agent and lane markers in a real interactive TTY shell (ZSH_HAS_TTY=1): still never install.
-            shims = home / "lane-shims"
-            shims.mkdir()
-            (shims / "lane-shim.sh").write_text("#!/bin/sh\n", encoding="utf-8")
             marker_cases = (
                 ("CLAUDECODE", {"CLAUDECODE": "1"}),
                 ("CODEX_THREAD_ID", {"CODEX_THREAD_ID": "thread-test"}),
                 ("ANTIGRAVITY_AGENT", {"ANTIGRAVITY_AGENT": "1"}),
                 ("ANTIGRAVITY_CONVERSATION_ID", {"ANTIGRAVITY_CONVERSATION_ID": "conv-test"}),
                 ("LOOMATIC_LANE", {"LOOMATIC_LANE": "1"}),
-                ("LOOMATIC_LANE_SHIMS", {"LOOMATIC_LANE_SHIMS": str(shims), "PATH": system_path(shims, home / "system/bin")}),
             )
             for label, extra in marker_cases:
                 with self.subTest(marker=label):
@@ -582,8 +578,6 @@ class ZshNvmAutoInstallTests(unittest.TestCase):
                     _, has_tty, node_cmd, first_path = m_line.split("|")
                     assert has_tty == "1", (label, m_line)
                     assert node_cmd == f"{v24}/bin/node", (label, m_line)
-                    if label == "LOOMATIC_LANE_SHIMS":
-                        assert first_path == str(shims), (label, m_line)
 
     def test_engines_node_never_triggers_auto_install(self) -> None:
         """Auto-install is `.nvmrc` only: `engines.node` in `package.json` never runs `nvm install`."""

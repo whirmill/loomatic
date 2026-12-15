@@ -18,16 +18,11 @@ below and prints the model line from its screen. Every root inside Herdr also na
   a finished lane) or a live agent of that name on the target server, and creates the record exclusively
   (`O_EXCL`); a failed start removes only what it created. A remote lane's name is unique on the coordinator's
   machine too.
-- **Lane marker.** Before the root starts, `start` types `export LOOMATIC_LANE=<name> LOOMATIC_LANE_ALLOW=<caps>`
-  into the lane's shell, on local and remote lanes. `--allow cap1,cap2` takes `merge`, `forge-ready`,
-  `forge-finish`, `push-mirror`, `push-force` and `kube-production` (unknown ones are refused) and the record keeps
-  them; the hooks and the exec-time guard enforce them ([lane authority](orchestration-authority.md)). The next line
-  sets up that guard (`lane_authority.py lane-env`, on the lane's machine; a Rex lane's runner does the same). Both
-  refuse to start the harness when the guard cannot be set up (fail closed): the Herdr line exits the pane's shell, so
-  the start fails with the pane gone and the cause named (in the lane's log on its machine); the Rex runner exits 1
-  and logs why. A `--machine` peer whose preflight reports no guard, a guard without `lane_env_checked` or a runner
-  without `guard_checked` is refused before anything is created there (sync that machine first).
-- **No orchestration from a lane**: see [Promoting a lane](orchestration.md#promoting-a-lane-to-coordinator).
+- **Lane marker.** Before the root starts, `start` types `export LOOMATIC_LANE=<name> LOOMATIC_LANE_GENERATION=<id>`
+  into the lane's shell, on local and remote lanes (a Rex lane's runner gets them with its window); the hooks,
+  `mux-job` and `mux-service` key on it ([lane authority](orchestration.md#lane-authority)).
+- **No lane starts from a lane** but a coordinator lane's: see
+  [Promoting a lane](orchestration.md#promoting-a-lane-to-coordinator).
 - **Load and budget.** Before creating anything, `start` prints the target machine's lane-heavy line and refuses when
   the load or the lane budget forbids it, unless `--force` ([admission](orchestration.md#heavy-commands-and-machine-load)).
   A refusal lists the idle or done lanes there.
@@ -97,12 +92,12 @@ job control gets its own process group and is not detected; `nohup`, `setsid` or
 hides it; a harness that starts every command with both ignored is refused on every wait: `LANE_ASYNC_OK=1` skips the
 check for it. A detached Codex wait (`--thread`) wakes its thread itself and is not checked.
 
-**zsh: pass optional flags as an array.** `${a:+--allow $a}` expands to one word in zsh, which `lane start` rejects.
-Build the arguments as an array:
+**zsh: pass optional flags as an array.** `${m:+--machine $m}` expands to one word in zsh, which `lane start`
+rejects. Build the arguments as an array:
 
 ```zsh
 args=(start fix-x --kind claude --cwd "$worktree")
-[[ -n $allow ]] && args+=(--allow "$allow")
+[[ -n $machine ]] && args+=(--machine "$machine")
 lane "${args[@]}"
 ```
 
@@ -168,7 +163,7 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
   confirmed (the send record's `submitted`: `working`, `blocked` or `exited`) and no dialog is known since; an
   `unconfirmed` submission or an older record keeps it.
 - Files in `~/.local/state/lane/<lane>.{log,pid,sent,events,lane,checkpoints}`. Every record there except the
-  append-only logs and checkpoints is replaced atomically (temporary file, then `os.replace`), so the guard,
+  append-only logs and checkpoints is replaced atomically (temporary file, then `os.replace`), so
   laneguard, `forge-task` and `git-ff-default` read the old record or the new, never part of one; updates and
   `close`'s removal take a lock on that directory.
 - A missing result after the wait means reading the pane; a timeout is inspected and re-armed or reported.
@@ -281,7 +276,7 @@ All of these work the same for local and remote lanes.
   `send --new-result` allocates `result-<timestamp>.md` there, names it in the prompt (in English, with the `RESULT:`
   rule) and waits on it, so a reused lane never meets the previous task's line.
 - `brief <lane> --task <file>` writes the whole assignment: the coordinator's objective and acceptance, the lane's fields
-  (cwd, branch, ownership, authority, capabilities, skills, checks, services) and the standing rules (`STANDING_RULES` in
+  (cwd, branch, ownership, authority, skills, checks, services) and the standing rules (`STANDING_RULES` in
   `lane`: a lane never loads the skill, and a coordinator rewriting them could drop one), with a new result file;
   `send --brief` submits the kickoff prompt and waits on that file. It refuses a task with no Objective or Acceptance
   section and a writer with no branch. A delegated root loads its own instructions, not the coordinator's conversation:
@@ -289,7 +284,6 @@ All of these work the same for local and remote lanes.
   grants issue, push and draft-PR authority, so the assignment states what it may do: for a writer usually "commit
   locally only"). The assignment names shared or rate-limited services and how lanes use them, and asks for minimal,
   masked reads where data holds secrets, since a transcript keeps whatever a lane prints.
-- `allow <lane> +cap -cap` changes a running lane's capabilities ([authority](orchestration-authority.md)).
 - `watch <a> <b> …` is one wait across lanes, ending at the first fresh unseen result, checkpoint, blocked lane, gone
   agent or settled/quiet lane (once per send); closed lanes are dropped. It never replaces a lane's wait and counts as
   armed for `status` and laneguard while it runs (`<lane>.watch`).

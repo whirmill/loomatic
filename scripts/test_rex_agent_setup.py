@@ -27,7 +27,6 @@ import worktrunk_config
 from bootstrap import BootstrapApp
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
-from harness_config import lane_guard_command
 
 REPO = Path(__file__).resolve().parents[1]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
@@ -143,7 +142,6 @@ class RexAgentSetupTests(unittest.TestCase):
         self.assertEqual(codex_start.count(engram_config.hook_command(self.home, "codex")), 1)
         self.assertIn(worktrunk_config.CLAUDE_MARKER, commands(settings, "UserPromptSubmit"))
         self.assertIn(worktrunk_config.CODEX_WORKING, commands(codex, "UserPromptSubmit"))
-        self.assertIn(lane_guard_command(self.home, "codex"), commands(codex, "PreToolUse"))
 
     def test_install_runs_setup_once_with_a_clean_environment(self) -> None:
         output = self.install(["rex"])

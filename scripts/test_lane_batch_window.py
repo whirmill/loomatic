@@ -967,7 +967,7 @@ class HerdrBatchWindowCliTests(unittest.TestCase):
             "LANE_IDLE_GRACE_S": "600",
             "LANE_AUTO_PRUNE": "0",
         }
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW",
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE",
                     "REX_BLOCK", "MUX_BACKEND", "LANE_WATCH_COALESCE_S"):
             self.env.pop(key, None)
 

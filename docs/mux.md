@@ -19,16 +19,15 @@ Herdr. Rex and Herdr are peers: inside a session that session decides, outside o
 
 A Rex module that is missing makes its command exit 69 on the Rex backend; all of
 them have landed. A tool with no Herdr backend would exit 69 on the Herdr backend and say why
-(none today: the [parity rule](#parity-between-rex-and-herdr)). The lane authority guard unwraps
-`lane-heavy` like `nice`, and checks the command after `--` of `mux-job run` (and `herdr-job run`).
+(none today: the [parity rule](#parity-between-rex-and-herdr)).
 
 ## Parity between Rex and Herdr
 
 **Rex and Herdr are peers.** The rule:
 
 - **Core orchestration moves in lockstep.** `lane` (start, send, wait, watch, read, result, checkpoints,
-  close, prune, remote machines), `mux-job`, `mux-service`, `mux-layout`, `lane-heavy`, the
-  lane authority guard and notifications behave the same on both backends. A change to one of
+  close, prune, remote machines), `mux-job`, `mux-service`, `mux-layout`, `lane-heavy` and
+  notifications behave the same on both backends. A change to one of
   them lands on both in the same change, kept honest by a shared core (`mux_lane`, `mux_job.core`,
   `mux_service.core`, `mux_layout_plan`), one typed lane backend interface (`mux_lane/backend.py`'s
   `LaneBackend` Protocol, which both lane backends implement and `scripts/check_lane_types.py` enforces) and by
@@ -329,10 +328,9 @@ mux-service stop web
   unique under a workspace lock, closing its initial idle shell pane once the service tab opens) and
   keeps `--workspace` / `--session` as the override.
 - **From a lane.** A service started from a delegated lane records the lane, and the runner runs its
-  command (and the login shell it execs afterwards) with that lane's exec-time guard: its markers, shims
-  first on PATH and pre-push hook, whatever the window's environment holds; a start from a lane whose
-  guard cannot be set up here is refused, and `restart` keeps the recorded lane (a lane restarting a
-  service gives it its own). See [the exec-time guard](orchestration.md#exec-time-guard).
+  command (and the login shell it execs afterwards) with that lane's markers (`LOOMATIC_LANE`,
+  `LOOMATIC_LANE_SERVICE`), whatever the window's environment holds, and `restart` keeps the recorded lane (a
+  lane restarting a service gives it its own).
 - **Upgrade path.** A service already running in a caller's session (or workspace) stays listed and
   stoppable and is never duplicated by `start`; `restart` stops it and moves it into `"services"`
   unless it was pinned with `--workspace`/`--session` or an override is passed to `restart`. Legacy
@@ -463,11 +461,9 @@ mux-job prune [--dry-run]
   new generation and its earlier jobs stay its own. A lane re-runs its own names, and the coordinator
   (outside any lane) the names it owns; a record without an owner lane (the coordinator's, or one
   written before owners were recorded) is never guarded.
-- A job with an owner lane runs, on Rex and Herdr alike, with that lane's markers and exec-time guard
-  (`LOOMATIC_LANE`, no capability, `LOOMATIC_LANE_SERVICE`, the shims first on PATH, the pre-push hook), as a
-  service started from a lane does, whatever the fresh window or tab gave it; so a script the job runs meets
-  the lane's refusals, forge-task's lane check included, and the `--keep-open` shell after it keeps them.
-  When that guard cannot be set up the runner runs nothing and opens no shell (exit 126, fail closed).
+- A job with an owner lane runs, on Rex and Herdr alike, with that lane's markers (`LOOMATIC_LANE`,
+  `LOOMATIC_LANE_SERVICE`), as a service started from a lane does, whatever the fresh window or tab gave it, and
+  the `--keep-open` shell after it keeps them.
 - A lane's jobs follow the lane (`mux_lane/lane_jobs.py`), on the machine the lane runs on:
   - `lane close` refuses while the lane owns a running job, naming each (name, duration, summary);
     `--stop-jobs` stops them first (`mux-job stop`, then the close). Once the lane's pane is closed and
@@ -582,9 +578,8 @@ mux-job prune [--dry-run]
   half of it, the current log moves to `<name>.log.1` (replacing the older one) and a new log begins
   with a line saying so. `MUX_JOB_REX` names the `rex` CLI (default: `rex` on PATH, else Rex.app's);
   `run` passes `XDG_STATE_HOME` and the `MUX_JOB_*` knobs that are set to the window.
-- Inside a delegated lane (`LOOMATIC_LANE`) `mux-job` works as anywhere: a job is not a lane, takes no
-  lane budget and needs no capability. The [lane authority guard](orchestration.md#lane-authority)
-  checks the command after `--` of `mux-job run` as if it ran directly, in its `--cwd` (as `env -C`).
+- Inside a delegated lane (`LOOMATIC_LANE`) `mux-job` works as anywhere: a job is not a lane and takes no
+  lane budget.
 - A job that daemonizes out of its process group (`setsid`, a detached server) escapes `stop`, as in
   `mux-service`: run servers as services.
 
@@ -667,13 +662,13 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
 - **Start.** `lane start` opens a window labeled after the lane in your session (the one holding
   `$REX_BLOCK`; else `--workspace SESSION`, a session's ID or unique label, recorded as its ID; an unknown one
   is refused before anything is created), without focus, labels its block the same, and passes the
-  lane's environment with `rex window new --env`: `LOOMATIC_LANE`, `LOOMATIC_LANE_ALLOW`,
+  lane's environment with `rex window new --env`: `LOOMATIC_LANE`,
   `LOOMATIC_LANE_GENERATION` and the harness defaults (a lean Claude lane). The window runs
   `mux_rex/lane_runner.py` through your interactive login shell. The runner waits for the lane's start
   record with its generation (`LANE_START_READY_S`, 30 s; without it, it exits and the window closes),
   runs the harness (the CLI the login check ran) as the terminal's foreground job, and when it exits
   clears the block's program status and execs your login shell: the block stays, like a Herdr pane, and
-  a harness restarted there is still the lane for the authority guard.
+  a harness restarted there is still the lane (its marker stays).
 - **State.** The harnesses report it themselves (OSC 7501), read with the block's `program_status`
   and followed on `rex events --all --json` (all sessions: a block keeps its ID when it moves):
 
@@ -731,8 +726,7 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   worktree and the lane budget count the live lanes of both, and the budget their live coordinators and
   mirrored lanes too ([lane start admission](orchestration.md#heavy-commands-and-machine-load)).
 - **Sub-coordinators.** A coordinator lane (`lane start --role coordinator`, from a root) is engine-level: its
-  grant (its own record, by name, pane and generation, bound to the caller's process tree through the record's
-  `multiplexer` route as the exec-time guard binds a lane), its depth and scope (its lanes' `coordinator` pinned
+  role (its own record's, a plain role check), its depth and scope (its lanes' `coordinator` pinned
   to its own pane), the status tree and `close --cascade` work the same on Rex and Herdr, locally and with `--machine` (the mirror carries `depth`, `parent` and
   `orchestrate`); [orchestration](orchestration.md#sub-coordinators-coordinator-lanes).
 - **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`mux/lib/mux_lane/guards.py`):
@@ -762,7 +756,7 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
 - **No autoname.** Rex titles each tab after its program, and `lane start` labels a lane's window and
   block, so Herdr's autoname plugin has no Rex counterpart.
 - **Hand-made tabs are not lanes.** A Rex tab you open yourself (`rex window new … -- claude`) carries
-  no `LOOMATIC_LANE`, so the lane authority guard does not apply to it and no lane command knows it.
+  no `LOOMATIC_LANE`, so no lane command knows it.
 - **On a Rex host (`lane start --machine HOST`).** HOST is a Rex host (`rex hosts`; set
   one up with `rex server install --label HOST ssh://USER@HOST`) with an `ssh://` endpoint. The lane's
   block lives on that host's Rex server and outlives this machine: every call about it (window, status,
@@ -770,11 +764,9 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   (`LANE_REX_HOST_TIMEOUT_S`); the caller's own block is always asked here. The rest is the Herdr
   remote path, over SSH to the host's `lane remote`: preflight (login and cwd checked there; it
   also names the host's Python, lane runner and harness), the mirror record (`"backend": "rex"`, which
-  the runner there waits for and the authority guard reads), waits and watches (followed on the host's
-  own `rex events`), read, result, put, allow and the guarded close with release evidence. A peer whose
-  `lane remote version` lacks `rex_mirror` is refused (sync the mux component there), and one
-  whose preflight `rex` record lacks `guard_checked` (a lane runner that would start the harness without the lane's
-  exec-time guard) is refused before anything is created (sync the mux component there).
+  the runner there waits for), waits and watches (followed on the host's
+  own `rex events`), read, result, put and the guarded close with release evidence. A peer whose
+  `lane remote version` lacks `rex_mirror` is refused (sync the mux component there).
   The window opens in the host's session named like yours (created, with the lane as its first window,
   when missing; `--workspace` names one there), and the runner checks it runs in the lane's cwd (`--cwd`:
   Rex starts a terminal in the home directory when `-c` names no directory). A host that does not answer
@@ -882,7 +874,7 @@ Tests: `scripts/test_lane_start.py` (`--resume`) and `scripts/test_lane_rex_wait
 | `mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend; `herdr/bin/herdr-job`, herdr component, runs it) |
 | `mux/lib/mux_lane/` | `~/.local/lib/mux/mux_lane/` (the lane engine `lane` runs, with its Herdr and Rex backends) |
 | `mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities and each tool's seams) |
-| `mux/lib/lane_authority.py`, `mux/lib/lane_auth/` | `~/.local/lib/mux/lane_authority.py` (the lane authority guard the harness hooks call) and `~/.local/lib/mux/lane_auth/` (its package: lexer, rules, exec-time shims and `lane-env`) |
+| `mux/lib/lane_authority.py` | `~/.local/lib/mux/lane_authority.py`: the retired lane authority guard's always-allow stub, for one release, for the sessions started before the sync (#167) |
 | `mux/lib/lane_session.py` | `~/.local/lib/mux/lane_session.py` (the lane session hook: a lane's own Codex or agy session) |
 | `mux/lib/mux_heavy.py` | `~/.local/lib/mux/mux_heavy.py` (the `lane-heavy` slot limiter, shared by both backends) |
 | `mux/lib/mux_notify.py` | `~/.local/lib/mux/mux_notify.py` (the root notifier the harness hooks and `mux notify` call, [notify](notify.md)) |
@@ -894,11 +886,7 @@ one (macOS's `/usr/bin/python3` through their `#!/usr/bin/env python3` line), ea
 the bootstrap records (`~/.local/lib/loomatic/python3`), or stops with one line naming the fix. It runs again
 once: the `LOOMATIC_PYTHON_REEXEC` marker it sets stops an old interpreter there (any pid, a forking wrapper
 included), and a launcher on 3.11+ clears it, so `mux-service` or `mux-layout` on the Herdr backend, which
-exec `herdr-*` (started again on the old `python3` by its `#!` line), runs that one again too. The lane shims run
-the guard on the lane's `LOOMATIC_LANE_PYTHON`, else on that one, and refuse without either; a remote Herdr lane
-computes its guard setup (`lane-env`) on the interpreter and guard the remote's preflight reported, and a remote that
-reported none, or one without `lane_env_checked` (its `lane-env` predates the per-shim check and would export a shims
-directory missing `git`), is refused before anything starts (never a `python3` on its PATH): sync that machine first.
+exec `herdr-*` (started again on the old `python3` by its `#!` line), runs that one again too.
 Tests:
 `scripts/test_mux_launchers.py`, `scripts/test_mux_rex_layout.py`, `scripts/test_mux_rex_service.py`, `scripts/test_mux_rex_job.py`,
 `scripts/test_mux_herdr_job.py`,
@@ -920,8 +908,8 @@ without basedpyright on `PATH` it prints one `SKIP` line and passes on a worksta
 `GITHUB_ACTIONS` set), where a skip would leave every pull request unchecked. The watch's message and summary (`watching.py`)
 still branch with `if` chains on the outcome.
 
-Formerly the engine was a package in the herdr component's `~/.local/lib/herdr/`, the guard
-`~/.local/lib/herdr/lane_authority.py` and the Herdr library `~/.local/lib/herdr/herdr_shared.py` and
+Formerly the engine was a package in the herdr component's `~/.local/lib/herdr/`, beside the guard and the Herdr
+library `~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py` (retired by fingerprint by this component, with no fallback import from there). A leftover copy of
 the former package shadows nothing (no code imports it) and can be deleted by hand. The shim that later stood at
 the old guard path is retired by fingerprint (`config/retired-paths.json`): sync moves an exact copy into the
