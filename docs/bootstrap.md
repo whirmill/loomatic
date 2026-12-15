@@ -639,7 +639,7 @@ overlay's `[selection]` or `--components`.
 Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
 ([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits' Pi
 packages run each launcher job with `mux-job`, from the default `mux` component: [GPU kit jobs](pi-harness.md#gpu-kit-jobs)),
-`kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS, herdr-core on Linux](herdr.md#herdr-app-and-herdr-core)),
+`kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS; herdr-core on Linux is a manual step](herdr.md#herdr-app-and-herdr-core)),
 `discord` ([Discord bot CLI](discord.md)),
 `browser-debug` ([Playwright CLI](browser-tools-and-process-lifecycle.md)), `semgrep` (Semgrep with local rules),
 `posting` ([API client](posting.md)),
@@ -679,8 +679,9 @@ local rules only).
 To have opt-in items on every machine of yours without typing them, list them
 in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
-Default dependencies are minimal: `git zsh herdr`; Linux adds `rex`, the pinned Rex server and CLI binary, so a
-Linux machine can be a Rex host. Loomatic installs what its defaults and the agents need, and nothing for people
+Default dependencies are minimal: `git zsh`. The default `herdr` component brings the Herdr TUI and, on Linux, the
+default `rex` component the pinned Rex server and CLI binary, so a Linux machine can be a Rex host, both from the
+[package lists](#package-sources). Loomatic installs what its defaults and the agents need, and nothing for people
 alone; everything else is opt-in, through the overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own), `--components` or `--dependencies`:
 - the `nvim` component brings the editor's toolchain, `ruff` and, from the package lists, `lazygit`, the default
@@ -688,9 +689,9 @@ alone; everything else is opt-in, through the overlay's
 - the `toolkit` component is the people tools (`bat btop watch direnv tree pv lazygit`, and `gitleaks` from mise),
   from the [package lists](#package-sources);
 - the `full` alias is every former default still a dependency (the `base` toolchain `git zsh curl neovim tree-sitter
-  c-compiler make unzip tar ripgrep fd fzf jq timeout nvm gh herdr`, `yamllint`, the `agent-shell` tools and `ruff`)
+  c-compiler make unzip tar ripgrep fd fzf jq timeout nvm gh`, `yamllint`, the `agent-shell` tools and `ruff`)
   plus `playwright-cli`, which otherwise comes with the opt-in `browser-debug` component; naming `full` (or `base`)
-  also selects the `toolkit` component ([Retired dependency names](#retired-dependency-names));
+  also selects the `herdr` and `toolkit` components ([Retired dependency names](#retired-dependency-names));
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
@@ -850,10 +851,11 @@ naming the new spelling, for example:
 ```
 
 A name that is still an alias keeps its key only with carriers, and keeps its other members (`full` and `base` select
-their remaining dependencies and the `toolkit` component); its line says that part moved and to keep the alias:
+their remaining dependencies and the `herdr` and `toolkit` components); its line says that part moved and to keep the
+alias:
 
 ```text
-[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the component toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name toolkit in --components too and keep 'full' for its remaining members
+[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the components herdr, toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name herdr, toolkit in --components too and keep 'full' for its remaining members
 ```
 
 Move the names from `dependencies` to `components` in your overlay when convenient; a name that is neither a
@@ -867,13 +869,15 @@ component adopts (`adopts_dependencies`) counts as having that component, so its
 | Former name | Now selects |
 |---|---|
 | `toolkit`, `bat`, `btop`, `watch`, `direnv`, `tree`, `pv`, `gitleaks`, `lazygit` | the `toolkit` component |
-| `full`, `base` (still aliases) | their remaining members and the `toolkit` component |
+| `full`, `base` (still aliases) | their remaining members and the `herdr` and `toolkit` components |
 | `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli`, `dive` | the component of the same name |
 | `kubernetes-azure`, `kubectl`, `helm`, `kubelogin`, `k9s`, `stern`, `argocd`, `azure-cli` | the `kubernetes-azure` component |
 | `az-log-analytics` | nothing: a manual step ([az-log-analytics](#az-log-analytics)) |
 | `lsp`, `lsp-markdown`, `lsp-web`, `lsp-js-ts`, `lsp-lua`, `lsp-python`, `lsp-bash`, `lsp-docker`, `lsp-compose`, `lsp-yaml`, `lsp-toml`, `stylua` | the `nvim` component |
 | `lsp-extra`, `lsp-go`, `lsp-terraform`, `lsp-sql`, `lsp-tailwind` | the `lsp-extra` component |
 | `lsp-rust` | nothing: a manual step ([Language servers](#language-servers)) |
+| `herdr`, `rex`, `herdr-app` | the component of the same name (`rex`: its server binary on Linux only) |
+| `herdr-core` | nothing: a manual step on Linux ([Full profile, Arch-family Linux](#full-profile-arch-family-linux)) |
 
 Each group's pull request adds its own former names to the table (one line per key, sorted).
 
@@ -947,7 +951,7 @@ logins stay user-owned.
 ### Pinned harnesses
 
 Pins exist so every machine runs the same versions. Claude Code 2.1.341, Codex
-0.177.1, Pi 1.9.1, Antigravity CLI (agy) 1.5.28, herdr 0.9.5 and Worktrunk 0.84.0
+0.177.1, Pi 1.9.1, Antigravity CLI (agy) 1.5.28 and Worktrunk 0.84.0
 are exact on macOS and Linux alike, always from the pinned official artifacts: a
 pin is met only by the bootstrap-managed copy, `~/.local/bin/<command>` (first on
 `PATH`) linking into the managed install and reporting the pinned version. Every
@@ -964,11 +968,12 @@ Any other copy is not trusted, even at the pinned version: an older, newer or
 unmanaged one is reported and replaced, and a different `~/.local/bin/<command>`
 moves into the run's backup directory under
 `~/.local/state/loomatic/backups/`, never deleted in place. Package-manager and
-self-installer copies (Homebrew casks and formulae such as `herdr` and
+self-installer copies (Homebrew casks and formulae such as
 `pi-coding-agent` on macOS, distro or AUR packages on Linux, Codex's standalone
 package, Claude Code's native-installer versions) are not uninstalled; they stay
 shadowed, so a package upgrade or an updater never decides what runs, and `bootstrap.py doctor` lists each pin with
-the managed path and the shadowed copies under "Pinned versions".
+the managed path and the shadowed copies under "Pinned versions". herdr 0.9.5 is no longer such a pin: it is the
+`herdr` component's `installer/mise.toml` entry, linked from `~/.local/bin/herdr` ([Package sources](#package-sources)).
 
 Self-updaters are off through each tool's own documented setting: Claude Code
 `env.DISABLE_AUTOUPDATER` in `~/.claude/settings.json`, Codex
@@ -986,7 +991,9 @@ Moving a pin is a repository change followed by a bootstrap on every machine.
 them exist; the first 8a pull requests moved rows 6, 7 and 9 (posting, lazydocker, harlequin), rows 10-17 (the
 kubernetes-azure toolchain, az-log-analytics to a manual step), the language servers, rows 47-61 and 63 (row 51,
 lsp-rust, became a manual step), and the optional toolkit, rows 8, 31, 35, 36, 43 to 46, 62, 72 and 75 to 82 (the
-`toolkit` component and the opt-in tools; lazygit for `nvim` too). Until each other 8a pull request moves its group,
+`toolkit` component and the opt-in tools; lazygit for `nvim` too), and the Rex and Herdr binaries, rows 2, 3, 40
+and 42 (the Herdr TUI with the `herdr` component, the Rex Linux server with the `rex` component, the Herdr app cask
+with `herdr-app`; row 3, herdr-core on Linux, became a manual step). Until each other 8a pull request moves its group,
 `installer/manifest.toml` installs the rest as the sections above describe. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and

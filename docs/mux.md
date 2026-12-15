@@ -75,8 +75,8 @@ Not gaps; listed so nobody "fixes" them:
 - **App install:** both apps come from their vendors' Homebrew casks with `--adopt` (an app installed by hand
   is adopted, not reinstalled) and update themselves; the bootstrap never upgrades either. Rex.app
   (`rex-app`) comes with the default `rex` component on macOS ([rex.md](rex.md#install)); the Herdr desktop
-  app (`herdr-app`) with the optional `herdr-app` component, which installs herdr-core on Linux and never
-  the lanes' TUI ([herdr.md](herdr.md#herdr-app-and-herdr-core)).
+  app (`herdr-app`) with the optional `herdr-app` component, never the lanes' TUI (herdr-core on Linux is a manual
+  step: [herdr.md](herdr.md#herdr-app-and-herdr-core)).
 - **Agent skill and hooks:** both run from the bootstrap: `rex skill setup` from the `rex` component, and
   `herdr integration install <harness>` from the `herdr` component for each harness set up in the home whose
   integration is missing or outdated (`LOOMATIC_HERDR_AGENT_SETUP=0` skips it).
