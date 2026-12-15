@@ -312,6 +312,30 @@ def test_the_conftest_records_failed_tests_and_subtests_under_xdist(tmp_path: Pa
     assert check_all.failed_tests(cache) == ["test_sample.py::T::test_plain", "test_sample.py::T::test_sub"]
 
 
+def test_a_moved_installer_source_calls_for_the_runtime_checks_that_cover_it() -> None:
+    # The installer's engine left scripts/ for installer/lib/loomatic_installer, its runtime probes for installer/checks
+    # and the harnesses' retirement lists for installer/legacy (#174); each still calls for the checks its former path
+    # did, the entry point, the manifest's path alone and the moved tests for none.
+    engine = "installer/lib/loomatic_installer/"
+    for path, checks in ((f"{engine}claude_config.py", ["claude"]), (f"{engine}pi_config.py", ["pi"]),
+                         (f"{engine}worktrunk_config.py", ["worktrunk"]), (f"{engine}antigravity_config.py", ["antigravity"]),
+                         (f"{engine}rex_agents.py", ["rex"]),
+                         (f"{engine}skill_selection.py", ["pi", "claude", "antigravity"]),
+                         (f"{engine}harness_config.py", ["pi", "claude", "worktrunk", "herdr", "antigravity", "rex"]),
+                         ("installer/checks/check_claude_runtime.py", ["claude"]),
+                         ("installer/checks/check_worktrunk_runtime.py", ["worktrunk"]),
+                         ("installer/checks/check_herdr_runtime.py", ["herdr"]),
+                         ("installer/checks/check_antigravity_runtime.py", ["antigravity"]),
+                         ("installer/checks/check_rex_runtime.py", ["rex"]),
+                         ("installer/checks/check_pi_packages.mjs", ["pi"]),
+                         ("installer/legacy/claude/retired-settings.toml", ["claude"]),
+                         ("installer/legacy/pi/retired-settings.toml", ["pi"]),
+                         ("installer/legacy/antigravity/retired-settings.toml", ["antigravity"])):
+        assert check_all.selected({path}, "") == checks, path
+    for path in ("installer/sync.py", "installer/tests/test_sync_entry.py", "installer/pyproject.toml"):
+        assert check_all.selected({path}, "") == [], path
+
+
 def test_selected_uses_word_boundaries_for_manifest_diff() -> None:
     # fable-b #14: substring matching must not select rex/herdr for unrelated words containing them.
     assert check_all.selected(set(), "+package = 'rexml'\n+description = 'superherdr'\n") == []

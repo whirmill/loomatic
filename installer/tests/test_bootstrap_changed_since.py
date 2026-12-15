@@ -265,6 +265,18 @@ class ChangedSinceTests(unittest.TestCase):
         self.assertLessEqual({"claude-code", "pi-coding-agent", "codex-cli", "worktrunk", "git", "uv"}, set(deps))
         self.assertNotIn("kubectl", deps)
 
+    def test_an_entry_point_change_syncs_every_installed_component(self) -> None:
+        # installer/sync.py, the entry point that took over from scripts/bootstrap.py (#174), is installer core as the
+        # former entry point was.
+        self.assertIn("installer/sync.py", INSTALLER_CORE)
+        self.mark("vast-llm")
+        everything = [*self.app().default_components(), "vast-llm"]
+        base = self.git("rev-parse", "HEAD")
+        self.write("installer/sync.py", "# changed\n")
+        self.commit("entry point")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.app().components_changed_since(base), everything)
+
     def test_the_custom_kind_registry_covers_the_manifest(self) -> None:
         kinds = {config["kind"] for config in MANIFEST["components"].values()} - {"sync", "dependencies"}
         self.assertEqual(kinds, set(CUSTOM_KINDS))

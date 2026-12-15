@@ -314,6 +314,19 @@ class LauncherTests(Base):
         self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
         self.assertIn("bootstrap: needs Python 3.11+ (tomllib), not 3.9.6", result.stderr)
 
+    def test_the_installer_entry_point_names_the_fix_on_an_old_python(self) -> None:
+        # installer/sync.py (#174) checks first, in syntax Python 3.9 reads, and stops with one line, as
+        # scripts/bootstrap.py did before it became a forwarding stub.
+        sync = ROOT / "installer/sync.py"
+        ast.parse(sync.read_text(), feature_version=(3, 9))
+        result = subprocess.run(["python3", str(sync), "--help"], capture_output=True, text=True,
+                                env=self.old_env(), timeout=60)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+        self.assertIn("sync: needs Python 3.11+ (tomllib), not 3.9.6", result.stderr)
+        self.assertIn("brew install python", result.stderr)
+
     def test_plugins_and_shell_launchers_name_the_recorded_python(self) -> None:
         directories = plugin_dirs()
         self.assertTrue(directories, "no Herdr plugin found in the checked components")
