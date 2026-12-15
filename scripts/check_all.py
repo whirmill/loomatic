@@ -11,7 +11,7 @@ pytest and pytest-xdist, else from `uv run --locked` (the pyproject's dev group)
 same suite without the retry and the flags below.
 
 --jobs N|auto (default auto) is pytest-xdist's -n (1: no workers, in process). Arguments after `--` go to pytest
-as they are: `check_all.py -- scripts/test_forge_task.py -k finish` runs a selection (a lane runs the tests of its
+as they are: `check_all.py -- tools/forge/tests/test_forge_task.py -k finish` runs a selection (a lane runs the tests of its
 area this way, or with `uv run pytest` directly).
 
 A failed run is retried once (--no-retry: never): only the failed tests (their ids as the testkit plugin records
