@@ -44,6 +44,7 @@ OSC9 = re.compile(r"\x1b\]9;([^\x07]*)\x07")
 
 sys.dont_write_bytecode = True  # no __pycache__ in the repository
 import fake_rex_hygiene as hygiene  # noqa: E402
+from fake_mux_fixtures import mux_launchers  # noqa: E402
 from mux_job import core as job_core  # noqa: E402
 from mux_rex import job  # noqa: E402
 from gate_python import system_path  # noqa: E402
@@ -1531,8 +1532,11 @@ class RexJobTest(unittest.TestCase):
         self.assertEqual(in_lane.returncode, 0, in_lane.stderr)
         self.assertIn("RESULT: done", self.cli("wait", "lint", "--foreground", program=LAUNCHER,
                                                LOOMATIC_LANE="lane-x", MUX_BACKEND="rex").stdout)
-        # On the Herdr backend mux-job runs herdr-job (test_mux_herdr_job.py): not installed here.
-        herdr = self.cli("status", program=LAUNCHER, MUX_BACKEND="herdr")
+        # On the Herdr backend mux-job runs herdr-job (test_mux_herdr_job.py): not installed here (the repository's
+        # launcher without the Herdr commands beside it, #174).
+        alone = mux_launchers(Path(tempfile.mkdtemp(prefix="mux launchers ")))
+        self.addCleanup(shutil.rmtree, alone, True)
+        herdr = self.cli("status", program=alone / "mux-job", MUX_BACKEND="herdr")
         self.assertEqual(herdr.returncode, 127)
         self.assertIn("mux-job: herdr-job not found: sync the herdr component", herdr.stderr)
         self.assertEqual(self.calls("whoami"), [["whoami", "--json"]])

@@ -11,6 +11,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from fake_mux_fixtures import mux_launchers
 from gate_python import system_path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -19,6 +20,15 @@ LIB = ROOT / "tools/mux/lib"
 NAMES = ("lane", "lane-heavy", "mux-layout", "mux-service", "mux-job", "mux")
 HERDR = {"mux-layout": "herdr-layout", "mux-service": "herdr-service",
          "mux-job": "herdr-job"}
+
+def mux_tree(tree: Path) -> Path:
+    """A copy of the mux launchers and their lib/: tools/mux without the Herdr commands, plugins and tests (#174)."""
+    (tree / "bin").mkdir(parents=True)
+    for name in NAMES:
+        shutil.copy2(BIN / name, tree / "bin" / name)
+    shutil.copytree(LIB, tree / "lib")
+    return tree
+
 
 FAKE_HERDR = """#!/bin/sh
 # Prints its name, arguments and the Herdr env it received, reads stdin, exits with FAKE_STATUS.
@@ -42,15 +52,17 @@ class MuxLaunchersTest(unittest.TestCase):
             path = self.herdr_bin / tool
             path.write_text(FAKE_HERDR)
             path.chmod(0o755)
+        self.launchers = mux_launchers(self.tmp / "launchers")
 
     def env(self, **extra: str) -> dict[str, str]:
         base = {"PATH": system_path(self.herdr_bin), "HOME": str(self.home)}
         return {**base, **extra}
 
-    def run_tool(self, name: str, *args: str, bin_dir: Path = BIN, stdin: str | None = None,
+    def run_tool(self, name: str, *args: str, bin_dir: Path | None = None, stdin: str | None = None,
                  **env: str) -> subprocess.CompletedProcess[str]:
-        # The repository's interpreter (3.11+, tomllib), as the other launcher tests do.
-        return subprocess.run([sys.executable, str(bin_dir / name), *args], env=self.env(**env), input=stdin, text=True,
+        # The repository's interpreter (3.11+, tomllib), as the other launcher tests do; by default the repository's
+        # launchers without the Herdr commands beside them (mux_launchers).
+        return subprocess.run([sys.executable, str((bin_dir or self.launchers) / name), *args], env=self.env(**env), input=stdin, text=True,
                               capture_output=True, check=False)
 
     def backend(self, **env: str) -> dict[str, str]:
@@ -155,7 +167,7 @@ class MuxLaunchersTest(unittest.TestCase):
     def rex_tree(self) -> Path:
         """A copy of mux/ whose Rex job, service and layout modules print their arguments (no rex needed)."""
         tree = self.tmp / "tree"
-        shutil.copytree(BIN.parent, tree)
+        mux_tree(tree)
         for module in ("job", "service", "layout"):
             (tree / f"lib/mux_rex/{module}.py").write_text(
                 f"def main(argv):\n    print('rex {module}', argv)\n    return 0\n")
@@ -305,7 +317,7 @@ class MuxLaunchersTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("mux_dispatch package is missing", done.stderr)
         renamed = self.tmp / "renamed"
-        shutil.copytree(BIN.parent, renamed)
+        mux_tree(renamed)
         os.rename(renamed / "bin/lane", renamed / "bin/lanes")
         done = self.run_tool("lanes", bin_dir=renamed / "bin")
         self.assertEqual(done.returncode, 2)
@@ -397,7 +409,7 @@ class MuxLaunchersTest(unittest.TestCase):
 
     def test_rex_module_plugs_in(self) -> None:
         tree = self.tmp / "tree"
-        shutil.copytree(BIN.parent, tree)
+        mux_tree(tree)
         (tree / "lib/mux_rex").mkdir(exist_ok=True)
         (tree / "lib/mux_rex/__init__.py").write_text("")
         (tree / "lib/mux_rex/layout.py").write_text(textwrap.dedent("""\

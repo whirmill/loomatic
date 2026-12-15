@@ -27,6 +27,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from fake_mux_fixtures import mux_launchers
 from gate_python import system_path
 
 REPO = Path(__file__).resolve().parents[4]
@@ -971,6 +972,9 @@ def test_launcher_passes_env_unchanged_without_mapping_or_override_notes() -> No
             write_script(bin_dir / tool, FAKE_ENV_DUMP_TOOL)
         write_script(bin_dir / "rex", FAKE_REX_ENV_DUMP)
         base_env = clean_env(home, bin_dir)
+        # The repository's launchers without the Herdr commands beside them: the fakes above are what they run (#174).
+        launchers = mux_launchers(root / "launchers")
+        mux_service, mux_job, mux_layout = (launchers / name for name in ("mux-service", "mux-job", "mux-layout"))
 
         # 1. Neutral vars only: passed through unchanged; zero HERDR_SERVICE_*/HERDR_JOB_*/HERDR_CALL_S injected.
         neutral_vars = {
@@ -982,9 +986,9 @@ def test_launcher_passes_env_unchanged_without_mapping_or_override_notes() -> No
             "MUX_CALL_S": "4",
         }
         for launcher, expected_tool in (
-            (MUX_SERVICE, "herdr-service"),
-            (MUX_JOB, "herdr-job"),
-            (MUX_LAYOUT, "herdr-layout"),
+            (mux_service, "herdr-service"),
+            (mux_job, "herdr-job"),
+            (mux_layout, "herdr-layout"),
         ):
             done = subprocess.run([str(launcher), "status"], env={**base_env, **neutral_vars},
                                   capture_output=True, text=True, timeout=30)
@@ -1006,7 +1010,7 @@ def test_launcher_passes_env_unchanged_without_mapping_or_override_notes() -> No
             "MUX_JOB_STOP_S": "3", "HERDR_JOB_STOP_S": "2",
             "MUX_CALL_S": "5", "HERDR_CALL_S": "9",
         }
-        for launcher in (MUX_SERVICE, MUX_JOB, MUX_LAYOUT):
+        for launcher in (mux_service, mux_job, mux_layout):
             done = subprocess.run([str(launcher), "status"], env={**base_env, **conflicting},
                                   capture_output=True, text=True, timeout=30)
             assert done.returncode == 0, f"{launcher.name}: {done.stderr}"
