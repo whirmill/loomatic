@@ -392,7 +392,7 @@ def test_shell_compound_forms_and_wrappers(command: str, category: str, tmp_path
         "mux-service start web -- docker compose up",
         "herdr-service start web -- docker compose up",
         "lane send a 'run pytest'",
-        "lane start --role test-author",
+        "lane start --role review",
         "lane-heavy pytest",
         "lane-heavy npm install",
         # Words in argument or quoted-string positions, never command position.

@@ -823,7 +823,7 @@ effort = "high"
 kind = "agy"
 model = "gemini-4-neon-high"
 
-[roles.harness-verify]
+[roles.ops]
 kind = "pi"
 model = "openrouter/deepseek/deepseek-v4.1-flash"
 effort = "high"
