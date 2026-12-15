@@ -5,9 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
 import re
-import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -102,19 +100,24 @@ class AntigravityBootstrapTests(unittest.TestCase):
             self.assertNotIn(str(home / FORMER_HOOK_PYTHON), hooks.read_text())
 
     def test_groups_under_their_former_dotfiles_names_are_retired_not_doubled(self) -> None:
-        """Review of PR #160 (PR-A2, Family 7): the five groups are named loomatic-*; a sync before the rename left
+        """Review of PR #160 (PR-A2, Family 7): the groups are named loomatic-*; a sync before the rename left
         them as dotfiles-* (their commands testing DOTFILES_LANE alone, on either interpreter link). Sync drops the
         former names (RETIRED_GROUPS) and writes the new ones once, so no hook runs twice; drift names a leftover.
-        Mutation caught: a former name missing from RETIRED_GROUPS."""
-        from hook_fixtures import former_lane_command
+        The lane authority guard's group, under either name, is retired (#167): it goes too. Mutation caught: a
+        former name missing from RETIRED_GROUPS."""
+        from hook_fixtures import former_lane_command, lane_guard_command
         former = {"loomatic-engram": "dotfiles-engram", "loomatic-root-only": "dotfiles-root-only",
-                  "loomatic-lane-authority": "dotfiles-lane-authority", "loomatic-root-notify": "dotfiles-root-notify",
-                  "loomatic-lane-session": "dotfiles-lane-session"}
+                  "loomatic-root-notify": "dotfiles-root-notify", "loomatic-lane-session": "dotfiles-lane-session"}
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             managed = antigravity_config.managed_hooks(home)
             self.assertEqual(set(managed), set(former))
             self.assertTrue(set(former.values()) <= set(antigravity_config.RETIRED_GROUPS))
+            # The retired guard's group as the last sync before its retirement wrote it.
+            guard = {"PreToolUse": [{"matcher": "run_command", "hooks": [
+                {"type": "command", "command": lane_guard_command(home, "agy"), "timeout": 15}]}]}
+            self.assertTrue({"loomatic-lane-authority", "dotfiles-lane-authority"}
+                            <= set(antigravity_config.RETIRED_GROUPS))
 
             def old(node, form):
                 if isinstance(node, dict):
@@ -126,9 +129,11 @@ class AntigravityBootstrapTests(unittest.TestCase):
                 with self.subTest(form=label):
                     hooks = home / antigravity_config.HOOKS
                     hooks.parent.mkdir(parents=True, exist_ok=True)
-                    before = {**HERDR, **{former[name]: old(group, form) for name, group in managed.items()}}
+                    before = {**HERDR, **{former[name]: old(group, form) for name, group in managed.items()},
+                              "dotfiles-lane-authority": old(guard, form)}
                     self.assertIn("${DOTFILES_LANE:-}", json.dumps(before))
                     self.assertNotIn("${LOOMATIC_LANE", json.dumps(before))
+                    before["loomatic-lane-authority"] = guard
                     hooks.write_text(json.dumps(before))
                     self.assertIn("retired hook group dotfiles-lane-authority is still installed",
                                   check_antigravity_runtime.hook_problems(home, before))
@@ -193,43 +198,6 @@ class AntigravityBootstrapTests(unittest.TestCase):
             reply = subprocess.run(["sh", "-c", root_only[0]["hooks"][0]["command"]], capture_output=True, text=True,
                                    check=True).stdout
             self.assertEqual(json.loads(reply)["decision"], "deny")
-            # The lane guard group answers `ask` outside a lane, without the guard or for an allowed command,
-            # and denies inside a lane: an explicit decision every time, since a user hook answering none (or exiting
-            # non-zero) fails open in agy 1.5.25+.
-            lane = groups[antigravity_config.LANE_GROUP]["PreToolUse"]
-            self.assertEqual(lane[0]["matcher"], "run_command")
-            payload = json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "gh pr merge 3",
-                                                                                 "Cwd": str(home)}}})
-            def answer(**env: str) -> dict:
-                # The guard reads the lane's record by the caller's pane or by name under the state home:
-                # never the caller's own lane, pane or home.
-                clean = {key: value for key, value in os.environ.items()
-                         if not key.startswith(("LOOMATIC_LANE", "HERDR_PANE_ID", "REX_BLOCK",
-                                                "XDG_STATE_HOME"))}
-                return json.loads(subprocess.run(["sh", "-c", lane[0]["hooks"][0]["command"]], input=payload,
-                                                 capture_output=True, text=True, check=True,
-                                                 env={**clean, "HOME": str(home), **env}).stdout)
-            self.assertEqual(answer(), {"decision": "ask"})
-            # No guard installed: a lane refuses what it would send to the guard (fail closed), a root asks.
-            missing = answer(LOOMATIC_LANE="l1")
-            self.assertEqual(missing["decision"], "deny", "no guard installed: a lane fails closed")
-            self.assertIn("lane authority guard", missing["reason"])
-            self.assertIn("is not installed", missing["reason"])
-            guard = home / ".local/lib/mux/lane_authority.py"
-            guard.parent.mkdir(parents=True)
-            guard.write_bytes((REPO / "mux/lib/lane_authority.py").read_bytes())
-            shutil.copytree(REPO / "mux/lib/lane_auth", guard.parent / "lane_auth",  # the package the guard loads
-                            ignore=shutil.ignore_patterns("__pycache__"))
-            self.assertEqual(answer(), {"decision": "ask"})
-            denied = answer(LOOMATIC_LANE="l1", LOOMATIC_LANE_ALLOW="push-mirror")
-            self.assertEqual(denied["decision"], "deny")
-            self.assertIn("merge capability", denied["reason"])
-            self.assertEqual(answer(LOOMATIC_LANE="l1", LOOMATIC_LANE_ALLOW="merge"), {"decision": "ask"})
-            # A former allow list beside the lane's own grants nothing.
-            self.assertEqual(answer(LOOMATIC_LANE="l1", LOOMATIC_LANE_ALLOW="push-mirror", DOTFILES_LANE="l1",
-                                    DOTFILES_LANE_ALLOW="merge")["decision"], "deny")
-            guard.unlink()
-            shutil.rmtree(guard.parent / "lane_auth")
             self.assertEqual(settings.stat().st_mode & 0o777, 0o600)
             self.assertEqual((home / ".gemini/oauth_creds.json").read_text(), "{}")
             before = {path: path.stat().st_mtime_ns for path in home.rglob("*") if path.is_file()}
@@ -410,16 +378,15 @@ class AntigravityBootstrapTests(unittest.TestCase):
             reordered = {name: installed[name] for name in reversed(list(installed))}
             self.assertEqual(check_antigravity_runtime.hook_problems(home, reordered), [])
             # Drift: a changed group, a retired group, a missing group, a missing and an edited skill file.
-            changed = {**installed, antigravity_config.LANE_GROUP: {"PreToolUse": []}, "dotfiles-yolo": {}}
+            changed = {**installed, antigravity_config.NOTIFY_GROUP: {"PreToolUse": []}, "dotfiles-yolo": {}}
             self.assertEqual(check_antigravity_runtime.hook_problems(home, changed),
-                             [f"hook group {antigravity_config.LANE_GROUP} differs from the managed one",
+                             [f"hook group {antigravity_config.NOTIFY_GROUP} differs from the managed one",
                               "retired hook group dotfiles-yolo is still installed"])
             missing = {name: group for name, group in installed.items() if name != antigravity_config.ENGRAM_GROUP}
             self.assertEqual(check_antigravity_runtime.hook_problems(home, missing),
                              [f"hook group {antigravity_config.ENGRAM_GROUP} is missing"])
             self.assertEqual(list(managed), [antigravity_config.ENGRAM_GROUP, antigravity_config.ROOT_ONLY_GROUP,
-                                             antigravity_config.LANE_GROUP, antigravity_config.NOTIFY_GROUP,
-                                             antigravity_config.SESSION_GROUP])
+                                             antigravity_config.NOTIFY_GROUP, antigravity_config.SESSION_GROUP])
             skills = home / antigravity_config.SKILLS_TARGET
             (skills / "review/SKILL.md").unlink()
             (skills / "exploration/SKILL.md").write_text("edited\n")

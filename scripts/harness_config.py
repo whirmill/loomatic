@@ -3,8 +3,7 @@
 
 A planned file write and the filter keeping the pending ones, the JSON object reader,
 writer and hook-group merge, the interpreter every managed hook runs on (HOOK_PYTHON, recorded by each
-install), the lane authority guard's hook command, safe target
-checks, and the retired-settings
+install), the retired hook scripts' cleanup (drop_hook_matching), safe target checks, and the retired-settings
 list each harness keeps next to its baseline (`<harness>/retired-settings.toml`): sync
 removes a retired key or list entry only while it holds exactly a formerly managed
 value, and refuses one the baseline still manages. Every installer
@@ -18,7 +17,6 @@ import copy
 import json
 import os
 import re
-import shlex
 import shutil
 import sys
 import tomllib
@@ -31,26 +29,14 @@ KeyPath = tuple[str, ...]
 # (key path, every value the baseline once gave it)
 RetiredKeys = tuple[tuple[KeyPath, tuple[Any, ...]], ...]
 
-# The lane authority guard (mux component, mux/lib/lane_authority.py). Its hook
-# commands return at once outside a lane or when the guard is not installed.
-LANE_GUARD = ".local/lib/mux/lane_authority.py"
 # The lane session hook (mux component, mux/lib/lane_session.py): a Codex or agy lane's own session, recorded
 # for `lane start --resume` by hand. Its hook commands return at once outside a lane or when it is not installed.
 LANE_SESSION = ".local/lib/mux/lane_session.py"
 # Antigravity's neutral PreToolUse answer: `ask` hands the call to the normal permission flow (no prompt for reads,
 # auto-approved under --dangerously-skip-permissions). A user hook that exits non-zero, times out, or answers invalid
 # JSON or no valid `decision` fails open since agy 1.5.25 (its bundled hooks docs), so every managed agy hook exits 0
-# with an explicit decision. Keep in step with lane_authority.py.
+# with an explicit decision.
 AGY_PASS = '{"decision":"ask"}'
-# Two-tier prefilter (capability keywords, then the background `&` check): skip spawning python3 unless (tier 1,
-# inside a lane only) the payload mentions a capability keyword (or, for Claude Code and Codex, JSON-escaped
-# `\u0026`), or (tier 2, lanes and coordinators; agy's Go-escaped payload decoded by AGY_UNESCAPE) it contains `&` and matches
-# a backgrounding `&` candidate (filtering out `&&`, `2>&1`, `>&`, `<&`, `&>`, `|&`, `;&`
-# with `grep -qE`). Accepted gaps are documented in mux/lib/lane_authority.py. `git send-pack` pushes without a
-# pre-push hook: named on its own (`*push*` already holds `http-push`; a pattern for it would never match).
-# `accept`: glab's `mr accept`, a merge the guard refuses (system review fable-b #13).
-LANE_PREFILTER_CASE = "*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*"
-LANE_BG_PREFILTER_ERE = r"(^|[^&><|;])&([^&>]|$)"
 # The one lane marker every managed hook command tests (shell): non-empty inside a lane (LOOMATIC_LANE).
 LANE_SET = "${LOOMATIC_LANE:-}"
 
@@ -246,141 +232,6 @@ class Write:
     mode: int
 
 
-def _lane_keywords(prefilter: str) -> str:
-    """The tier-1 case patterns, each behind the lane marker `L:` (lane_guard_command matches
-    "${lane:+L}:$p" with lane the one marker LANE_SET, so a coordinator's payload, which starts with `:`, never
-    matches them)."""
-    return "|".join(f"L:{pattern}" for pattern in prefilter.split("|"))
-
-
-# Antigravity's payloads are Go encoding/json, which writes `&`, `<` and `>` as \u0026, \u003c and \u003e: decoded
-# back (sed) before the backgrounding `&` regex, so `a && b` and `2>&1` skip python3 there too.
-AGY_UNESCAPE = r"sed -e 's/\\u0026/\&/g' -e 's/\\u003c/</g' -e 's/\\u003e/>/g'"
-
-
-def lane_guard_problem(home: Path, cause: str, guard: str = LANE_GUARD) -> str:
-    """The one line a lane guard hook answers inside a lane when the guard (`guard`, relative to `home`) cannot decide
-    (`cause`: it is not installed, or it failed, timed out or gave no valid answer): the cause and the fix, never a
-    payload."""
-    return (f"Loomatic: the lane authority guard ({home / guard}) {cause}, so this lane refuses the command it "
-            f"would check (fail closed). Rerun python3 scripts/bootstrap.py install --yes --skip-dependency-install "
-            f"from the Loomatic checkout to reinstall it (mux component), or ask the coordinator to run the step.")
-
-
-GUARD_ABSENT = "is not installed"
-GUARD_FAILED = "failed, timed out or gave no valid answer"
-PAYLOAD_UNREAD = "could not be handed the hook's payload (reading it failed)"
-# The hook commands run the guard framed (GUARD_FRAMED, its second argument): it then ends its answer with
-# GUARD_DECIDED on the same line (lane_auth.cli, keep both in step), and inside a lane the hook passes on only an
-# answer that ends with it, so a guard that exits 0 without deciding (an empty or truncated file, an early return, a
-# crash before it prints) is refused rather than read as an allow. Unframed (Pi, a hook an earlier sync wrote, still
-# loaded in a running lane) the guard answers as before.
-GUARD_FRAMED = "--framed"
-GUARD_DECIDED = "loomatic-guard-decided"
-# The hook commands run the guard isolated (python -I, issue #118): no inherited PYTHONPATH, PYTHONPYCACHEPREFIX,
-# PYTHONHOME or user site can run a sitecustomize.py or redirect the guard's bytecode before it decides, as at exec
-# time (lane_auth.exec_env GUARD_FLAGS). A sync before it wrote the guard's run without it.
-GUARD_ISOLATED = "-I"
-# A framed deny is passed on only once the recorded interpreter has parsed it as exactly the decision lane_authority.py
-# prints (one JSON object, these keys, a non-empty reason) and printed it again (json.dumps: one line, valid JSON):
-# invalid, multi-line or foreign JSON would otherwise reach a harness whose user hooks fail open on it (Antigravity's
-# docs say so; Claude Code reads a non-JSON stdout of exit 0 as no decision). Only a deny pays for it: an allow is
-# the token alone, matched by the shell. Written without a single quote (it sits in one in the hook command).
-CLAUDE_DENY_CHECK = (
-    'import json,sys;d=json.loads(sys.argv[1]);h=d.get("hookSpecificOutput") if type(d) is dict else None;'
-    'ok=type(h) is dict and list(d)==["hookSpecificOutput"] and sorted(h)==["hookEventName","permissionDecision",'
-    '"permissionDecisionReason"] and h["hookEventName"]=="PreToolUse" and h["permissionDecision"]=="deny" and '
-    'type(h["permissionDecisionReason"]) is str and h["permissionDecisionReason"]!="";ok or sys.exit(1);'
-    'print(json.dumps(d))')
-AGY_DENY_CHECK = (
-    'import json,sys;d=json.loads(sys.argv[1]);ok=type(d) is dict and sorted(d)==["decision","reason"] and '
-    'd["decision"]=="deny" and type(d["reason"]) is str and d["reason"]!="";ok or sys.exit(1);print(json.dumps(d))')
-AGY_GUARD_ASK = '{"decision": "ask"}'  # the guard's own `ask` (json.dumps' default separators)
-
-
-def lane_guard_command(home: Path, harness: str, guard: str = LANE_GUARD) -> str:
-    """The guard's hook command, for lanes and coordinators alike: on a prefilter skip it exits 0 at once;
-    otherwise it runs the guard isolated (GUARD_ISOLATED) on the recorded interpreter (HOOK_PYTHON), which reads the
-    lane's variables itself (a lane: every capability rule and the `&` rule; a coordinator: the `&` rule alone).
-    Tier 1, the capability keywords (and Claude Code / Codex's JSON-escaped `\\u0026`), applies only inside a lane
-    (LANE_SET); tier 2, a
-    backgrounding `&` candidate (LANE_BG_PREFILTER_ERE, `grep -qE`, after AGY_UNESCAPE for Antigravity), applies to
-    both. So a coordinator spawns python3 only for a payload holding such a candidate.
-    grep and sed run with LC_ALL=C (the patterns are ASCII; a UTF-8 locale makes BSD grep miss and BSD sed fail on
-    bytes that are no UTF-8), and inside a lane a grep or sed that fails (exit 2 or more) sends the command to the
-    guard instead of skipping it.
-
-    Fail closed inside a lane (principle 6): a command the prefilter sends to the guard is refused when the payload
-    cannot be read (PAYLOAD_UNREAD), the guard is not installed (lane_guard_problem, GUARD_ABSENT), its interpreter
-    is unusable (hook_python_missing), or the guard exits non-zero, crashes or answers anything but its framed
-    decision (GUARD_DECIDED: the token alone, an allow; or a deny that CLAUDE_DENY_CHECK / AGY_DENY_CHECK parse and
-    print again; GUARD_FAILED). Claude Code and Codex get exit 2 with the line on stderr (a refusal), Antigravity a
-    deny decision (its `ask` would be approved under --dangerously-skip-permissions, and its user hooks fail open on
-    a non-zero exit or an answer without a valid decision). The guard bounds its own run below the hook's timeout
-    (lane_auth.cli GUARD_DEADLINE_S) and refuses past it. A coordinator keeps the neutral answer for each of these
-    (exit 0, the guard's own exit status, or `ask`), so a root session is never locked out of its shell tool."""
-    target = str(home / guard)
-    python = str(home / HOOK_PYTHON)
-    if "'" in target or "'" in python:
-        raise ValueError("Home path cannot be quoted safely for the lane authority hook command")
-    absent, failed, unread = (lane_guard_problem(home, cause, guard)
-                              for cause in (GUARD_ABSENT, GUARD_FAILED, PAYLOAD_UNREAD))
-    guard_run = f"o=$(printf '%s' \"$p\" | '{python}' {GUARD_ISOLATED} '{target}' {harness} {GUARD_FRAMED}); r=$?"
-    decided = shlex.quote(GUARD_DECIDED)
-    lane = '[ -n "$lane" ]'
-    # Tier 2: grep's status (0 a candidate, 1 none, 2+ an error) in $s; an error sends a lane's command to the guard.
-    candidate = "s=$?; if [ \"$s\" -eq 0 ] || {{ [ \"$s\" -gt 1 ] && {lane}; }}; then g; else {skip}; fi"
-    grep = f"LC_ALL=C grep -qE '{LANE_BG_PREFILTER_ERE}'"
-    if harness == "agy":
-        ask = f"printf '%s\\n' '{AGY_PASS}'"
-
-        def deny(reason: str) -> str:
-            return f"printf '%s\\n' {shlex.quote(json.dumps({'decision': 'deny', 'reason': reason}))}"
-        check = f"d=$('{python}' -I -c '{AGY_DENY_CHECK}' \"${{o%{decided}}}\" 2>/dev/null)"
-        answer = (f"if [ -z \"{LANE_SET}\" ]; then if [ \"$r\" -eq 0 ]; then printf '%s\\n' \"${{o%{decided}}}\"; "
-                  f"else {ask}; fi; "
-                  f"else case \"$r:$o\" in {shlex.quote('0:' + AGY_GUARD_ASK + GUARD_DECIDED)}) "
-                  f"printf '%s\\n' {shlex.quote(AGY_GUARD_ASK)};; "
-                  f"'0:{{'*'}}'{decided}) if {check}; then printf '%s\\n' \"$d\"; else {deny(failed)}; fi;; "
-                  f"*) {deny(failed)};; esac; fi")
-        run = (f"if [ ! -f '{target}' ]; then if [ -n \"{LANE_SET}\" ]; then {deny(absent)}; else {ask}; fi; "
-               f"elif {hook_python_usable(home)}; then {guard_run}; {answer}; "
-               f"elif [ -n \"{LANE_SET}\" ]; then {deny(hook_python_missing(home))}; else {ask}; fi")
-        unescaped = (f"if u=$(printf '%s\\n' \"$p\" | LC_ALL=C {AGY_UNESCAPE}); then printf '%s\\n' \"$u\" | {grep}; "
-                     f"{candidate.format(lane=lane, skip=ask)}; elif {lane}; then g; else {ask}; fi")
-        return (f"g() {{ {run}; }}; lane={LANE_SET}; "
-                f"if p=$(cat); then :; elif {lane}; then {deny(unread)}; exit 0; else {ask}; exit 0; fi; "
-                f"case \"${{lane:+L}}:$p\" in {_lane_keywords(LANE_PREFILTER_CASE)}) g;; "
-                f"*\\&*|*\\\\u0026*) {unescaped};; "
-                f"*) {ask};; esac")
-
-    def refuse(line: str) -> str:
-        return f"printf '%s\\n' {shlex.quote(line)} >&2; exit 2"
-    present = f"[ -f '{target}' ] || {{ [ -n \"{LANE_SET}\" ] || exit 0; {refuse(absent)}; }}"
-    missing = f"[ -n \"{LANE_SET}\" ] || exit 0; {hook_python_refusal(home)}"
-    check = f"o=$('{python}' -I -c '{CLAUDE_DENY_CHECK}' \"${{o%{decided}}}\" 2>/dev/null) || {{ {refuse(failed)}; }}"
-    run = (f"{present}; {hook_python_check(home, missing)}; {guard_run}; "
-           f"if [ -n \"{LANE_SET}\" ]; then case \"$r:$o\" in '0:'{decided}) o=;; '0:{{'*'}}'{decided}) {check};; "
-           f"*) {refuse(failed)};; esac; else o=${{o%{decided}}}; fi; "
-           f"[ -z \"$o\" ] || printf '%s\\n' \"$o\"; exit $r")
-    return (f"g() {{ {run}; }}; lane={LANE_SET}; "
-            f"p=$(cat) || {{ {lane} || exit 0; {refuse(unread)}; }}; "
-            f"case \"${{lane:+L}}:$p\" in {_lane_keywords(LANE_PREFILTER_CASE)}|L:*\\\\u0026*) g;; "
-            f"*\\&*) printf '%s\\n' \"$p\" | {grep}; {candidate.format(lane=lane, skip='exit 0')};; esac")
-
-
-def lane_guard_hooks(home: Path, harness: str) -> dict[str, dict[str, Any]]:
-    """PreToolUse on the shell tool (Claude Code and Codex both name it Bash).
-
-    Codex (0.173+) runs it fail-closed: `onFailure: "block"` (a per-handler key of a command hook) makes a
-    guard that crashes, exits non-zero or times out deny the command instead of letting it run. Outside a
-    lane, without the guard installed, or when the two-tier prefilter skips the command, it exits 0 at once."""
-    hook: dict[str, Any] = {"type": "command", "command": lane_guard_command(home, harness), "timeout": 15}
-    if harness == "codex":
-        hook["onFailure"] = "block"
-    return {"PreToolUse": {"matcher": "^Bash$", "hooks": [hook]}}
-
-
 def lane_session_command(home: Path, harness: str) -> str:
     """The lane session hook's command (codex: SessionStart, agy: PreInvocation): outside a lane, without the hook
     or its interpreter it does nothing (never a refusal: it only records); otherwise it runs the hook, its output
@@ -426,7 +277,7 @@ def notify_command(home: Path, harness: str) -> str:
 
 def notify_hooks(home: Path) -> dict[str, dict[str, Any]]:
     """Claude Code's root notifier groups: the question tool (PreToolUse on AskUserQuestion) and permission prompts
-    (Notification, permission_prompt). Each is a group of its own beside the lane guard's PreToolUse on Bash."""
+    (Notification, permission_prompt). Each is a group of its own."""
     hook = {"type": "command", "command": notify_command(home, "claude"), "timeout": 10}
     return {"PreToolUse": {"matcher": "^AskUserQuestion$", "hooks": [dict(hook)]},
             "Notification": {"matcher": "permission_prompt", "hooks": [dict(hook)]}}
@@ -479,10 +330,12 @@ def pending(desired: list[Write]) -> list[Write]:
             or item.path.stat().st_mode & 0o777 != item.mode]
 
 
-# Hook scripts no component installs any more (#159): sync removes their managed invocations (drop_hook_matching)
+# Hook scripts no component installs any more: sync removes their managed invocations (drop_hook_matching)
 # from Claude Code's settings.json and Codex's hooks.json; the scripts themselves retire by fingerprint
-# (config/retired-paths.json).
-RETIRED_HOOK_SCRIPTS = (".local/lib/mux/foreground_advice.py",)
+# (config/retired-paths.json). The foreground advice (#159); the lane authority guard (#167), whose path keeps, for
+# one release, an always-allow stub (mux/lib/lane_authority.py) for the sessions started before the sync, which hold
+# the guard's hook (a framed hook refuses an answer without the guard's decided token).
+RETIRED_HOOK_SCRIPTS = (".local/lib/mux/foreground_advice.py", ".local/lib/mux/lane_authority.py")
 # A single-quoted absolute path in a hook command, as every sync quoted the paths it wrote.
 QUOTED_PATH = re.compile(r"'(/[^'\s]*)'")
 

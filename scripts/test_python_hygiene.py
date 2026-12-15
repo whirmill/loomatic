@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import engram_config  # noqa: E402
 from harness_config import (  # noqa: E402
-    FORMER_HOOK_PYTHON, HOOK_PYTHON, LANE_GUARD, hook_python_missing, hook_python_problem, lane_guard_command,
+    FORMER_HOOK_PYTHON, HOOK_PYTHON, hook_python_missing, hook_python_problem,
     record_hook_python, retire_former_hook_python,
 )
 
@@ -255,54 +255,7 @@ class LauncherTests(Base):
 
 
 class HookTests(Base):
-    """The lane guard's and Engram's hook commands, through sh as the harnesses run them."""
-
-    def payload(self, harness: str, command: str) -> str:
-        if harness == "agy":
-            return json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": command}},
-                               "workspacePaths": [str(self.base)]})
-        return json.dumps({"tool_name": "Bash", "cwd": str(self.base), "tool_input": {"command": command}})
-
-    def hook(self, harness: str, command: str, **env: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["sh", "-c", lane_guard_command(self.home, harness)], input=self.payload(harness, command),
-                              capture_output=True, text=True, env=self.old_env(**env), timeout=60, cwd=self.base)
-
-    def install_guard(self) -> None:
-        guard = self.home / LANE_GUARD
-        guard.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / "mux/lib/lane_authority.py", guard)
-        shutil.copytree(ROOT / "mux/lib/lane_auth", guard.parent / "lane_auth",  # the package the guard loads
-                        ignore=shutil.ignore_patterns("__pycache__"))
-
-    def test_the_lane_guard_fails_closed_without_the_recorded_python(self) -> None:
-        self.install_guard()
-        missing = hook_python_missing(self.home)
-        for harness in ("claude", "codex"):
-            for command in ("gh pr merge 1", "sleep 1 &"):  # tier 1 and tier 2 of the prefilter
-                result = self.hook(harness, command, LOOMATIC_LANE="lane-x")
-                self.assertEqual((result.returncode, result.stdout), (2, ""), (harness, command, result.stderr))
-                self.assertEqual(result.stderr.strip(), missing)
-            # A command the prefilter skips, and any command outside a lane, never needs it.
-            self.assertEqual(self.hook(harness, "ls -la", LOOMATIC_LANE="lane-x").returncode, 0)
-            self.assertEqual(self.hook(harness, "gh pr merge 1").returncode, 0)
-        for command in ("gh pr merge 1", "sleep 1 &"):
-            result = self.hook("agy", command, LOOMATIC_LANE="lane-x")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(result.stdout), {"decision": "deny", "reason": missing})
-        self.assertEqual(json.loads(self.hook("agy", "ls -la", LOOMATIC_LANE="lane-x").stdout), {"decision": "ask"})
-
-    def test_the_lane_guard_runs_on_the_recorded_python_not_the_old_one_on_path(self) -> None:
-        self.install_guard()
-        self.record()
-        for harness in ("claude", "codex"):
-            refused = self.hook(harness, "gh pr merge 1", LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW="")
-            self.assertEqual(refused.returncode, 0, refused.stderr)
-            decision = json.loads(refused.stdout)["hookSpecificOutput"]["permissionDecision"]
-            self.assertEqual(decision, "deny")
-            allowed = self.hook(harness, "gh pr merge 1", LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW="merge")
-            self.assertEqual((allowed.returncode, allowed.stdout), (0, ""), allowed.stderr)
-        refused = self.hook("agy", "gh pr merge 1", LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW="")
-        self.assertEqual(json.loads(refused.stdout)["decision"], "deny")
+    """Engram's hook commands, through sh as the harnesses run them."""
 
     def test_the_engram_hook_fails_closed_without_the_recorded_python(self) -> None:
         hook = self.home / engram_config.HOOK_TARGET
@@ -333,46 +286,13 @@ class HookTests(Base):
 
     def test_a_directory_at_the_link_fails_closed_in_every_hook(self) -> None:
         # `[ -x ]` holds on a directory, so the hooks ran it (exit 126, which Claude Code takes for
-        # a non-blocking error; Antigravity fell through to ask). The link must be an executable file.
-        self.install_guard()
+        # a non-blocking error). The link must be an executable file.
         link = self.home / HOOK_PYTHON
         link.mkdir(parents=True)
         missing = hook_python_missing(self.home)
-        for harness in ("claude", "codex"):
-            result = self.hook(harness, "gh pr merge 1", LOOMATIC_LANE="lane-x")
-            self.assertEqual((result.returncode, result.stderr.strip()), (2, missing), harness)
-        result = self.hook("agy", "gh pr merge 1", LOOMATIC_LANE="lane-x")
-        self.assertEqual(json.loads(result.stdout), {"decision": "deny", "reason": missing})
         engram = subprocess.run(["sh", "-c", engram_config.hook_command(self.home, "claude")], capture_output=True,
                                 text=True, env=self.old_env(), timeout=30)
         self.assertEqual((engram.returncode, engram.stderr.strip()), (2, missing))
-        shims = ROOT / "mux/lib/mux_lane/shims"
-        env = self.old_env(LOOMATIC_LANE="lane-x", LOOMATIC_LANE_SHIMS=str(shims))
-        env["PATH"] = f"{shims}{os.pathsep}{env['PATH']}"
-        shim = subprocess.run([str(shims / "gh"), "pr", "merge", "1"], capture_output=True, text=True, env=env,
-                              timeout=30, cwd=self.base)
-        self.assertEqual(shim.returncode, 2, shim.stderr)
-        self.assertTrue(shim.stderr.startswith("gh: lane guard: no Python 3.11+ at "), shim.stderr)
-
-    def test_a_root_session_is_never_refused_whatever_is_at_the_link(self) -> None:
-        # The coordinator (LOOMATIC_LANE unset) cannot be locked out of its shell tool: every lane guard hook
-        # answers neutrally before looking at the recorded interpreter, missing or broken.
-        self.install_guard()
-        link = self.home / HOOK_PYTHON
-        for state in ("missing", "directory", "dangling"):
-            if state == "directory":
-                link.mkdir(parents=True)
-            elif state == "dangling":
-                link.rmdir()
-                link.symlink_to(self.base / "gone")
-            for command in ("gh pr merge 1", "git push origin main", "sleep 1 &", "forge-task finish 1", "ls"):
-                for harness in ("claude", "codex"):
-                    result = self.hook(harness, command)
-                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""),
-                                     (state, harness, command))
-                result = self.hook("agy", command)
-                self.assertEqual((result.returncode, json.loads(result.stdout)), (0, {"decision": "ask"}),
-                                 (state, command))
 
     def test_the_fail_closed_line_names_one_command_that_restores_the_link(self) -> None:
         hook = self.home / engram_config.HOOK_TARGET
@@ -386,45 +306,6 @@ class HookTests(Base):
         ran = subprocess.run(["sh", "-c", engram_config.hook_command(self.home, "claude")], capture_output=True,
                              text=True, env=self.old_env(), timeout=30)
         self.assertEqual((ran.returncode, ran.stdout.strip()), (0, "hook ran on claude"), ran.stderr)
-
-    def test_a_remote_lane_without_a_reported_guard_runs_no_python(self) -> None:
-        # The line typed into a remote lane's pane once ran a bare python3 (which the guard then pinned as
-        # LOOMATIC_LANE_PYTHON: 3.9 on macOS failed every shimmed git push), later the recorded link, else python3.
-        # A peer that reported no guard now gets the refusal alone, whatever is installed there: no interpreter runs.
-        sys.path.insert(0, str(ROOT / "mux/lib"))
-        try:
-            from mux_lane import backend_herdr, ctx
-        finally:
-            sys.path.remove(str(ROOT / "mux/lib"))
-        before = ctx.MACHINE
-        ctx.MACHINE = "peer"
-        try:
-            line = backend_herdr.lane_env_line()
-        finally:
-            ctx.MACHINE = before
-        self.write(self.home / ".local/lib/mux/lane_authority.py",
-                   "import sys\nprint('export LOOMATIC_LANE_SHIMS=/tmp')\n")
-        script = f"{line}; printf '%s' \"STARTED ${{LOOMATIC_LANE_SHIMS-unset}}\""
-        for links in ((), (FORMER_HOOK_PYTHON,), (HOOK_PYTHON, FORMER_HOOK_PYTHON)):
-            for relative in (HOOK_PYTHON, FORMER_HOOK_PYTHON):
-                (self.home / relative).unlink(missing_ok=True)
-            for relative in links:
-                self.record(None, relative)
-            shown = subprocess.run(["sh", "-c", script], capture_output=True, text=True, env=self.old_env(),
-                                   timeout=30)
-            self.assertEqual((shown.returncode, shown.stdout), (1, ""), (links, shown.stderr))
-            self.assertIn(backend_herdr.GUARD_SETUP_FAILED, shown.stderr)
-
-    def test_a_lane_shim_without_any_python_refuses(self) -> None:
-        shims = ROOT / "mux/lib/mux_lane/shims"
-        env = self.old_env(LOOMATIC_LANE="lane-x", LOOMATIC_LANE_SHIMS=str(shims))
-        env["PATH"] = f"{shims}{os.pathsep}{env['PATH']}"
-        result = subprocess.run([str(shims / "gh"), "pr", "merge", "1"], capture_output=True, text=True, env=env,
-                                timeout=30, cwd=self.base)
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual(result.stderr.strip(), f"gh: lane guard: no Python 3.11+ at {self.home / HOOK_PYTHON}: "
-                                                "rerun the Loomatic bootstrap with Python 3.11+")
-
 
 class RecordTests(Base):
     def test_record_points_the_link_at_an_absolute_interpreter_once(self) -> None:
@@ -804,7 +685,8 @@ class UpgradeTests(Base):
         import io
         import tomllib
         from bootstrap import BootstrapApp
-        from harness_config import LANE_GUARD, LANE_SESSION, lane_guard_hooks, lane_session_hooks, notify_hooks
+        from harness_config import LANE_SESSION, lane_session_hooks, notify_hooks
+        from hook_fixtures import LANE_GUARD
         home = self.home
         old = pre_move_groups(home)
         # Exactly what the pre-move sync wrote is a managed invocation sync drops (the managed entries rule).
@@ -840,14 +722,14 @@ class UpgradeTests(Base):
             hooks = json.loads(path.read_text())["hooks"]
             return {event: [hook["command"] for group in groups for hook in group["hooks"]]
                     for event, groups in hooks.items()}
-        guard = lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"]
         engram = engram_config.hook_command(home, "claude")
+        # The guard's group is retired (#167): every form of it goes.
         self.assertEqual(commands(settings), {
-            "PreToolUse": ["local-hook", guard, notify_hooks(home)["PreToolUse"]["hooks"][0]["command"]],
+            "PreToolUse": ["local-hook", notify_hooks(home)["PreToolUse"]["hooks"][0]["command"]],
             "Notification": [notify_hooks(home)["Notification"]["hooks"][0]["command"]],
             "SessionStart": ["local-hook", engram], "PostCompact": [engram]})
         self.assertEqual(commands(codex), {
-            "PreToolUse": ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
+            "PreToolUse": ["local-hook"],
             "SessionStart": [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"],
                              engram_config.hook_command(home, "codex")]})
         for path in (settings, codex):
@@ -860,10 +742,10 @@ class UpgradeTests(Base):
         # group's place.
         from unittest import mock
         import claude_config
-        from harness_config import lane_guard_hooks
+        from harness_config import notify_hooks
         home = self.home
-        current = lane_guard_hooks(home, "claude")["PreToolUse"]
-        legacy = pre_move_groups(home)["claude_guard"]
+        current = notify_hooks(home)["PreToolUse"]
+        legacy = pre_move_groups(home)["claude_guard"]  # the retired guard's group (#167), as a pre-move sync wrote it
         mixed = {"matcher": "^Bash$", "hooks": [*legacy["hooks"], {"type": "command", "command": "local-hook"}]}
         settings = home / ".claude/settings.json"
         settings.parent.mkdir(parents=True)
@@ -892,7 +774,8 @@ class UpgradeTests(Base):
         import io
         import tomllib
         from bootstrap import BootstrapApp
-        from harness_config import LANE_GUARD, LANE_SESSION, NOTIFIER, lane_guard_hooks, lane_session_hooks, notify_hooks
+        from harness_config import LANE_SESSION, NOTIFIER, lane_session_hooks, notify_hooks
+        from hook_fixtures import LANE_GUARD
         home = self.home
 
         def group(command: str, timeout: int, matcher: str | None = None, **extra: str) -> dict:
@@ -933,12 +816,11 @@ class UpgradeTests(Base):
                     for event, groups in hooks.items()}
         notify = notify_hooks(home)
         self.assertEqual(commands(settings), {
-            "PreToolUse": ["local-hook", lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"],
-                           notify["PreToolUse"]["hooks"][0]["command"]],
+            "PreToolUse": ["local-hook", notify["PreToolUse"]["hooks"][0]["command"]],
             "Notification": [notify["Notification"]["hooks"][0]["command"]],
             "SessionStart": [engram, "local-hook"], "PostCompact": [engram_config.hook_command(home, "claude")]})
         self.assertEqual(commands(codex), {
-            "PreToolUse": ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
+            "PreToolUse": ["local-hook"],
             "SessionStart": [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"],
                              engram_config.hook_command(home, "codex")]})
         for path in (settings, codex):
@@ -953,7 +835,8 @@ class UpgradeTests(Base):
         import io
         import tomllib
         from bootstrap import BootstrapApp
-        from harness_config import LANE_GUARD, NOTIFIER, lane_guard_hooks, notify_hooks
+        from harness_config import NOTIFIER, notify_hooks
+        from hook_fixtures import LANE_GUARD
         home = self.home
 
         def group(command: str, timeout: int, matcher: str, **extra: str) -> dict:
@@ -985,13 +868,12 @@ class UpgradeTests(Base):
         notify = notify_hooks(home)
         claude_hooks = json.loads(settings.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in claude_hooks["PreToolUse"] for hook in group["hooks"]],
-                         ["local-hook", lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"],
-                          notify["PreToolUse"]["hooks"][0]["command"]])
+                         ["local-hook", notify["PreToolUse"]["hooks"][0]["command"]])
         self.assertEqual([hook["command"] for group in claude_hooks["Notification"] for hook in group["hooks"]],
                          [notify["Notification"]["hooks"][0]["command"]])
         codex_hooks = json.loads(codex.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in codex_hooks["PreToolUse"] for hook in group["hooks"]],
-                         ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
+                         ["local-hook"])
 
 
     # SHA-256 of each hook command a sync during the lane's rename wrote (main d94198f, either lane name), for a home
@@ -1019,9 +901,8 @@ class UpgradeTests(Base):
         import tomllib
         import hook_fixtures
         from bootstrap import BootstrapApp
-        from harness_config import (lane_guard_command, lane_guard_hooks, lane_session_command, lane_session_hooks,
-                                    notify_command, notify_hooks)
-        from hook_fixtures import dual_lane_command
+        from harness_config import lane_session_command, lane_session_hooks, notify_command, notify_hooks
+        from hook_fixtures import dual_lane_command, lane_guard_command, lane_guard_hooks
         makers = {"guard": lane_guard_command, "notify": notify_command, "session": lane_session_command}
         for (kind, harness), digest in self.DURING_RENAME.items():
             with self.subTest(kind=kind, harness=harness):
@@ -1055,13 +936,12 @@ class UpgradeTests(Base):
         notify = notify_hooks(home)
         claude_hooks = json.loads(settings.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in claude_hooks["PreToolUse"] for hook in group["hooks"]],
-                         ["local-hook", lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"],
-                          notify["PreToolUse"]["hooks"][0]["command"]])
+                         ["local-hook", notify["PreToolUse"]["hooks"][0]["command"]])
         self.assertEqual([hook["command"] for group in claude_hooks["Notification"] for hook in group["hooks"]],
                          [notify["Notification"]["hooks"][0]["command"]])
         codex_hooks = json.loads(codex.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in codex_hooks["PreToolUse"] for hook in group["hooks"]],
-                         ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
+                         ["local-hook"])
         self.assertEqual([hook["command"] for group in codex_hooks["SessionStart"] for hook in group["hooks"]],
                          [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"]])
         for path in (settings, codex):
