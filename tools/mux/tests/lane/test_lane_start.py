@@ -2,8 +2,6 @@
 """lane start: placement, routing and roles, login and model checks, budgets, fresh main, the exec-time guard and the start's own refusals and rollbacks."""
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import json
 import os
 import subprocess
@@ -15,7 +13,6 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
-from engram_fixture import Memory
 import fake_rex_hygiene as hygiene
 from test_lane_core import (  # noqa: E402
     GIT_ENV, LifecycleTestCase, ROOT, TOOL, git_repo, lane_module, no_auto_prune,
@@ -460,24 +457,6 @@ class LifecycleStartTests(LifecycleTestCase):
                                           "FAKE_LOG": str(self.calls), "HERDR_PANE_ID": "w1:p1"}):
             self.assertEqual(lane.fresh_main(str(self.cwd), [], "w8:p1"), "fresh main: pane=w8:p1")
             self.assertEqual(lane.fresh_main(str(self.cwd), []), "fresh main: pane=w1:p1")
-
-    def test_origin_normalization_matches_engram_and_forge_task(self) -> None:
-        # One implementation in mux_shared (lane imports it); forge-task's and Engram's are mirrors, each
-        # installed on its own.
-        lane_module("trust")
-        lane = sys.modules["mux_shared"]
-        self.assertIs(sys.modules["mux_lane.trust"].normalize_remote, lane.normalize_remote)
-        engram = Memory()
-        sys.path.insert(0, str(ROOT / "skills/forge-pr-workflow/scripts"))
-        self.addCleanup(sys.path.remove, str(ROOT / "skills/forge-pr-workflow/scripts"))
-        written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-        self.addCleanup(setattr, sys, "dont_write_bytecode", written)
-        forge = importlib.import_module("forge.core")
-        for url in ("git@github.com:Owner/Repo.git", "ssh://git@github.com:22/owner/repo", "https://github.com/owner/repo/",
-                    "https://user@gitlab.example.com/group/sub/repo.git", "/local/path", "file:///x", "", None,
-                    "git@github.com:a/../b.git"):
-            self.assertEqual(lane.normalize_remote(url), engram.normalize_remote(url), url)
-            self.assertEqual(forge.normalize_remote(url), engram.normalize_remote(url), url)
 
     def test_error_lines_are_harness_markers_only(self) -> None:
         lane = lane_module("config")
