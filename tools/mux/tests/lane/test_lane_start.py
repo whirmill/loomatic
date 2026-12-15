@@ -203,6 +203,13 @@ class LifecycleStartTests(LifecycleTestCase):
                 self.assertEqual(self.calls_of("tab create"), [])
                 self.assertFalse((Path(self.tmp.name) / "xdg/lane/lane-z.lane").exists())
 
+    def test_the_missing_table_refusal_names_the_example_where_the_checkout_holds_it(self) -> None:
+        # The example moved with the mux tools (#174): the refusal names the file the Loomatic checkout holds.
+        result = self.run_tool("start", "lane-z", "--role", "writer", "--cwd", str(self.cwd), **self.routing(None))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("copy tools/mux/routing.example.toml from the Loomatic repository", result.stderr)
+        self.assertTrue((ROOT / lane_module("routing").EXAMPLE).is_file())
+
     def test_the_example_routing_table_is_valid_and_neutral(self) -> None:
         routing = lane_module("routing")
         example = ROOT / "tools/mux/routing.example.toml"
