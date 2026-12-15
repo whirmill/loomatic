@@ -1030,8 +1030,11 @@ so the tree a job tested is the head SHA its run reports) and nightly:
   `"loomatic"` field, the members it depends on through its dev group and
   `uses`, the files its workflow installs from) and to its
   `[[expected_jobs]]` entry of `.agents/forge.toml`, which `forge-task finish`
-  requires. A docs-only change runs `pr-gate` alone; a promotion pull request,
-  which changes every unit, runs them all. Feature pull requests target
+  requires. The `reads` include the docs a unit's suites compare (mux's
+  `docs/mux.md`, `docs/orchestration.md`, `docs/orchestration-coordination.md`),
+  which `test_ci_paths.py` finds; a change to any other doc runs only
+  `pr-gate`; a promotion pull request, which changes every unit, runs them all.
+  Feature pull requests target
   `develop` and run no CI; each plan stage reaches `main` with one
   `develop -> main` promotion pull request
   ([the develop flow](orchestration.md#gating-pull-requests-the-develop-flow)).

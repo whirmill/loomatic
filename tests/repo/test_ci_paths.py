@@ -1,17 +1,20 @@
 """The per-unit CI's path filters (stage 7f, #174): each unit workflow runs exactly when a change reaches its closure.
 
 A unit's closure comes from the manifests: its own directory; the `reads` of its [tool.loomatic] table (package.json:
-"loomatic"), the trees its suites still read in place; and the runtime code of every member it depends on, its dev
-group's workspace members and the `uses` CLIs, each with its own `uses` in turn; plus the files its workflow installs
-from (.python-version, pyproject.toml, uv.lock; package.json, package-lock.json) and the workflow files themselves.
+"loomatic"), the trees and the docs its suites still read in place (each doc a suite reads must be declared); and the
+runtime code of every member it depends on, its dev group's workspace members (a Pi package's Python-driven tests: the
+root dev group's) and the `uses` CLIs, each with its own `uses` in turn; plus the files its workflow installs from
+(.python-version, pyproject.toml, uv.lock; package.json, package-lock.json) and the workflow files themselves, without
+a pattern another one covers.
 Each unit workflow's `on.pull_request.paths` (read by a narrow reader of the one canonical block form the workflows
 use, failing on any other form; no YAML dependency), that closure and the unit's [[expected_jobs]] entry of
 .agents/forge.toml (forge-task finish's expected-jobs check) must be equal, and every unit workflow has an entry. The
-workflows also run every test of their unit, pr-gate always runs, a docs-only change runs no unit, and no pull request
-workflow names macOS (nightly.yml runs every unit on Ubuntu and macOS).
+workflows also run every test of their unit, pr-gate always runs, a change to a doc no unit reads runs no unit, and
+no pull request workflow names macOS (nightly.yml runs every unit on Ubuntu and macOS).
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -122,10 +125,45 @@ def closure(unit: Unit) -> list[str]:
         paths |= {*NODE_FILES, f".github/workflows/{NODE_UNIT}"}
         if unit.deps:  # the pinned Python, as python3 for the CLIs it runs
             paths.add(".python-version")
-        if has_python_tests(unit):  # and its Python-driven tests, on the locked dev group
+        if has_python_tests(unit):  # and its Python-driven tests, on the locked root dev group (the test kit's plugin)
             paths |= set(PYTHON_FILES)
+            for dep in root_dev_deps():
+                paths |= {pattern(directory) for directory in runtime(dep, members)}
     paths.add(f".github/workflows/unit-{unit.name}.yml")
-    return sorted(paths)
+    # Without a pattern another already covers (the installer's .github/workflows/** has its own workflow files).
+    return sorted(path for path in paths if not any(other != path and other.endswith("/**")
+                                                    and path.startswith(other[:-2]) for other in paths))
+
+
+def root_dev_deps() -> list[str]:
+    """The root dev group's workspace members (the engine and the test kit): what `uv sync --locked` installs at the
+    root, for the suites without a configuration of their own (tests/dotfiles, a Pi package's Python-driven tests)."""
+    members = python_members()
+    names = {toml(path / "pyproject.toml")["project"]["name"]: short for short, path in members.items()}
+    return workspace_dev_deps(toml(ROOT / "pyproject.toml"), names)
+
+
+# A unit's in-place doc reads: a Python path join of an upper-case module constant (ROOT, REPO, ...) with a "docs"
+# string (a temporary repository's are lower-case names: repo, self.a), or a Node join or resolve from `root`.
+NODE_DOC_READ = re.compile(r"""(?:join|resolve)\(\s*root\s*,\s*["'](docs(?:/[^"']*)?)["']""")
+
+
+def doc_reads(unit: Unit) -> set[str]:
+    """The repository docs a unit's code and suites read in place (every .py and .mjs under its directory)."""
+    found: set[str] = set()
+    directory = ROOT / unit.directory
+    for path in directory.rglob("*.py"):
+        if "node_modules" in path.parts:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), str(path))):
+            if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and isinstance(node.left, ast.Name)
+                    and node.left.id.isupper() and isinstance(node.right, ast.Constant)
+                    and isinstance(node.right.value, str) and re.match(r"docs(/|$)", node.right.value)):
+                found.add(node.right.value.rstrip("/"))
+    for path in directory.rglob("*.mjs"):
+        if "node_modules" not in path.parts:
+            found |= {match.rstrip("/") for match in NODE_DOC_READ.findall(path.read_text(encoding="utf-8"))}
+    return found
 
 
 # The narrow readers: the one canonical form the workflows use, anything else fails.
@@ -161,11 +199,15 @@ class Job:
     id: str
     name: str = ""
     uses: str = ""
+    condition: str = ""  # `    if:`
+    runs_on: str = ""  # `    runs-on:`
+    matrix_os: str = ""  # `    strategy:` / `      matrix:` / `        os:`
     inputs: dict[str, str] = field(default_factory=dict)
 
 
 def jobs(text: str, name: str) -> list[Job]:
-    """The jobs of a workflow: `  <id>:` with its `    name:`, `    uses:` and `    with:` / `      <input>: <value>`."""
+    """The jobs of a workflow: `  <id>:` with its `    name:`, `    uses:`, `    if:`, `    runs-on:`, the
+    `        os:` of its matrix and `    with:` / `      <input>: <value>`."""
     lines = text.splitlines()
     assert "jobs:" in lines, f"{name}: no jobs"
     found: list[Job] = []
@@ -176,9 +218,12 @@ def jobs(text: str, name: str) -> list[Job]:
         if match := re.match(r"^  ([\w-]+):$", line):
             found.append(Job(match.group(1)))
             within = False
-        elif match := re.match(r"^    (name|uses): (.+)$", line):
-            setattr(found[-1], match.group(1), match.group(2).strip().strip('"'))
+        elif match := re.match(r"^    (name|uses|if|runs-on): (.+)$", line):
+            key = {"if": "condition", "runs-on": "runs_on"}.get(match.group(1), match.group(1))
+            setattr(found[-1], key, match.group(2).strip().strip('"'))
             within = False
+        elif match := re.match(r"^        os: (.+)$", line):
+            found[-1].matrix_os = match.group(1).strip()
         elif line == "    with:":
             within = True
         elif within and (match := re.match(r"^      ([\w-]+): (.+)$", line)):
@@ -255,7 +300,8 @@ def test_the_unit_workflow_runs_every_test_of_its_unit_on_ubuntu_for_ready_pull_
     assert called
     for job in called:
         assert job.uses == f"./.github/workflows/{PYTHON_UNIT if unit.kind == 'python' else NODE_UNIT}", job
-        assert "github.event.pull_request.draft == false" in text, f"{file}: drafts must be skipped"
+        guard = "${{ github.event.pull_request.draft == false }}"
+        assert job.condition == guard, f"{file} {job.id}: drafts run nothing"
     if unit.kind == "python":
         run = [path for job in called for path in job.inputs["pytest-paths"].split()]
         tests = [path for root in unit.tests for path in (ROOT / root).rglob("test_*.py")]
@@ -332,21 +378,46 @@ def test_forge_task_reads_the_table_and_matches_each_tracked_file_as_the_closure
         assert selected[f".github/workflows/unit-{name}.yml"] == [f for f in files if matches(f, patterns)], name
 
 
-def test_a_docs_only_change_runs_no_unit_workflow() -> None:
-    for path in ("docs/mux.md", "docs/orchestration.md", "README.md", "AGENTS.md", "CONTRIBUTING.md"):
+def test_a_docs_only_change_runs_no_unit_workflow_unless_a_unit_reads_the_doc() -> None:
+    for path in ("docs/bootstrap.md", "docs/rex.md", "README.md", "AGENTS.md", "CONTRIBUTING.md"):
         assert [name for name, unit in UNITS.items() if matches(path, closure(unit))] == [], path
+    for path in ("docs/mux.md", "docs/orchestration.md", "docs/orchestration-coordination.md"):
+        assert [name for name, unit in UNITS.items() if matches(path, closure(unit))] == ["mux"], path
+
+
+@pytest.mark.parametrize("name", sorted(UNITS))
+def test_the_docs_a_unit_reads_are_in_its_closure(name: str) -> None:
+    # A doc its suites compare (docs/mux.md's capability table, docs/orchestration.md's defaults) is a test input: a
+    # change to it alone runs the unit, through the `reads` of its manifest.
+    patterns = closure(UNITS[name])
+    missing = sorted(path for path in doc_reads(UNITS[name])
+                     if not (matches(path, patterns) or f"{path}/**" in patterns))
+    assert missing == [], f"{name}: declare these docs in its manifest's reads"
+
+
+def test_the_doc_read_finder_sees_the_mux_suites_reads() -> None:
+    assert doc_reads(UNITS["mux"]) >= {"docs/mux.md", "docs/orchestration.md", "docs/orchestration-coordination.md"}
+    assert {name for name, unit in UNITS.items() if doc_reads(unit)} == {"mux"}
 
 
 def test_the_closures_follow_the_declarations() -> None:
     # A shared kit or the engine reaches every unit that imports it; a used CLI the units that run it; the installer
     # its declared in-place reads.
     for name, unit in UNITS.items():
-        if unit.kind == "python":
+        if unit.kind == "python" or has_python_tests(unit):
             assert "tests/testkit/**" in closure(unit), name
+    assert "tests/testkit/**" in closure(UNITS["pi-gpu"])
     assert "tools/mux/**" in closure(UNITS["forge"]) and "tools/mux/**" in closure(UNITS["pi-gpu"])
     assert "installer/**" in closure(UNITS["mux"]) and "installer/**" not in closure(UNITS["discord"])
     assert {"skills/**", "dotfiles/**", "contracts/**", "tools/**", "pi-packages/**"} <= set(closure(UNITS["installer"]))
     assert "tools/mux/**" not in closure(UNITS["pi-render"])
+
+
+@pytest.mark.parametrize("name", sorted(UNITS))
+def test_no_closure_pattern_is_covered_by_another(name: str) -> None:
+    patterns = closure(UNITS[name])
+    assert [path for path in patterns if matches(path.removesuffix("/**"), [other for other in patterns
+                                                                            if other != path])] == [], name
 
 
 @pytest.mark.parametrize("text, problem", [

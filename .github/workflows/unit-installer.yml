@@ -13,8 +13,6 @@ on:
     paths:
       - ".agents/forge.toml"
       - ".github/workflows/**"
-      - ".github/workflows/_python-unit.yml"
-      - ".github/workflows/unit-installer.yml"
       - ".python-version"
       - "contracts/**"
       - "dotfiles/**"

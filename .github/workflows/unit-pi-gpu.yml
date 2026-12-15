@@ -18,6 +18,7 @@ on:
       - "package.json"
       - "pi-packages/pi-gpu/**"
       - "pyproject.toml"
+      - "tests/testkit/**"
       - "tools/gpu/**"
       - "tools/mux/**"
       - "uv.lock"
