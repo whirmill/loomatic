@@ -3,12 +3,10 @@ from __future__ import annotations
 
 import contextlib
 import io
-import json
 import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -49,20 +47,6 @@ def rex_tarball(version: str) -> bytes:
 
 HARNESS_PINS = {"claude-code":"2.1.341", "codex-cli": "0.177.1", "pi-coding-agent": "1.9.1",
                 "antigravity-cli": "1.5.28", "herdr": "0.9.5", "worktrunk": "0.84.0"}
-
-
-# The editor tools without a managed pin install exact versions too, as found on the
-# reference machine; only presence is probed, so an installed copy of any version is kept.
-EXACT_TOOL_PINS = {
-    "lsp-web": ["vscode-langservers-extracted@4.10.0"],
-    "lsp-js-ts": ["typescript@7.0.2", "typescript-language-server@5.3.0"],
-    "lsp-python": ["basedpyright@1.39.9"],
-    "lsp-bash": ["bash-language-server@5.8.1"],
-    "lsp-docker": ["dockerfile-language-server-nodejs@0.15.0"],
-    "lsp-compose": ["@microsoft/compose-language-service@1.0.0"],
-    "lsp-yaml": ["yaml-language-server@2.0.0"],
-    "lsp-tailwind": ["@tailwindcss/language-server@0.16.0"],
-}
 
 
 def fake_command(directory: Path, name: str, body: str) -> Path:
@@ -330,30 +314,6 @@ class BootstrapManifestTests(unittest.TestCase):
                     ensure(bool(installer.get("before")), f"{where} lacks npm's --before cutoff")
                 # pip --user --break-system-packages left with yaml-tools: Python tools are uv tools now.
                 ensure(installer.get("method") != "python-user", f"{where} installs into the user's Python with pip")
-        for name, packages in EXACT_TOOL_PINS.items():
-            config = dependencies[name]
-            default = config["installers"]["default"]
-            ensure((default.get("packages") or [default.get("package")]) == packages, f"{name} pins {default}")
-            # A pinned_version would make the probe replace any other version; these keep what is installed.
-            ensure("pinned_version" not in config and not config.get("managed_only"), f"{name} must stay presence-probed")
-        with tempfile.TemporaryDirectory() as raw:
-            app = BootstrapApp(repo_root=root, home=Path(raw), manifest=manifest, dry_run=False)
-            app.resolved_dependency_command = lambda command: f"/opt/fixture/bin/{command}"
-            app.run_dependency_installer = lambda *args: (_ for _ in ()).throw(AssertionError(f"reinstalled {args[0]}"))
-            logged: list[str] = []
-            with (patch.object(app.runner, "run", return_value=SimpleNamespace(returncode=0, stdout="", stderr="")),
-                  patch.object(app.runner, "log", side_effect=logged.append)):
-                for name in EXACT_TOOL_PINS:
-                    app.install_dependency(name)
-            ensure(all(f"{name} already present" in logged for name in EXACT_TOOL_PINS), f"probe output: {logged}")
-            names = ",".join(EXACT_TOOL_PINS)
-            result = subprocess.run([sys.executable, str(root / "installer/sync.py"), "doctor", "--home", raw,
-                                     "--components", "none", "--dependencies", names, "--format", "json"],
-                                    capture_output=True, text=True, check=True)
-            report = json.loads(result.stdout)
-            ensure(report["supply_chain"] == {"issues": [], "ok": True}, f"doctor rejects the manifest: {report['supply_chain']}")
-            ensure(set(report["dependencies"]) == set(EXACT_TOOL_PINS), f"doctor reported {sorted(report['dependencies'])}")
-            ensure(all(entry["installable"] for entry in report["dependencies"].values()), f"doctor: {report['dependencies']}")
 
     def test_opt_in_components_need_an_installed_marker(self) -> None:
         def manifest(**component: object) -> dict[str, object]:

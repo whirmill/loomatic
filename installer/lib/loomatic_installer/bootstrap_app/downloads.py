@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import contextlib
-import gzip
 import os
 import secrets
 import shutil
@@ -207,13 +206,7 @@ class DownloadsMixin:
         with self.staged_directory(install_root) as staging:
             staged = staging / binary_path
             if raw_binary:
-                # Upstream ships the executable itself, not an archive: as is, or gzip-compressed alone (a .gz that
-                # is not a .tar.gz, as taplo ships). The digest is the download's, checked before decompression.
-                if url.endswith(".gz") and not url.endswith(".tar.gz"):
-                    try:
-                        data = gzip.decompress(data)
-                    except (OSError, EOFError) as error:
-                        raise BootstrapError(f"{url} is not a gzip-compressed executable: {error}") from error
+                # Upstream ships the executable itself, not an archive.
                 atomic_write_bytes(staged, data, mode=0o755)
             else:
                 bootstrap_downloads.extract_archive(data, staging, suffix=url)

@@ -2,7 +2,8 @@
 """Hermetic black-box tests for minimal bootstrap defaults (issue #25, phase B).
 
 Covers default components and dependencies, the harness agent-checks toolbelt,
-opt-in nvim/ssh markers and dependencies, the toolkit and full aliases,
+opt-in nvim/ssh markers and dependencies, the full alias and the toolkit component its former
+alias and tools select ([retired.dependencies]),
 existing-install preservation (install --yes, configuration only),
 fresh-home dry-run selection, and overlay [selection] installation.
 """
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import bootstrap
@@ -53,25 +55,36 @@ HARNESS_CLIS = {
     "antigravity": "antigravity-cli",
 }
 
+# The language servers and StyLua are nvim's package-list entries (test_package_lists.py); nvm is the Node they run on.
 NVIM_DEPENDENCIES = [
     "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "curl", "ripgrep", "fd",
-    "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python",
-    "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml",
-    "stylua", "ruff", "lazygit",
+    "ruff", "nvm",
 ]
-TOOLKIT_DEPENDENCIES = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
+# A few of nvim's package-list entries: an install that does not select nvim names none of them.
+NVIM_PACKAGE_ENTRIES = ("npm:basedpyright", "github:JohnnyMorganz/StyLua", "marksman", "lua-language-server")
+# nvim's package lists (#171, 8a): lazygit, the default language servers and StyLua.
+NVIM_PACKAGES = {
+    "brew": ["lazygit", "lua-language-server", "marksman", "mise"],
+    "distro": ["lazygit", "lua-language-server", "marksman", "mise"],
+    "mise": ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server",
+             "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs",
+             "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo",
+             "github:JohnnyMorganz/StyLua"],
+}
+# The former toolkit alias's tools: the toolkit component carries them now, and each former name selects it.
+TOOLKIT_FORMER = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
 FULL_DEPENDENCIES = [
     "git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar",
-    "ripgrep", "fd", "bat", "fzf", "jq", "timeout", "watch", "direnv", "nvm", "gh",
-    "lazygit", "btop", "tree", "pv", "herdr",
-    "lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python",
-    "lsp-bash", "lsp-docker", "lsp-compose", "lsp-yaml", "lsp-toml",
-    "stylua", "gitleaks", "yamllint", "playwright-cli",
+    "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr",
+    "yamllint", "playwright-cli",
     "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab",
 ]
-FRESH_HOME_EXCLUDED_DEPENDENCIES = {
-    "lazygit", "bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "ruff", "stylua",
-}
+FRESH_HOME_EXCLUDED_DEPENDENCIES = {"ruff"}
+
+
+def ensure(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
 
 
 def manifest() -> dict:
@@ -280,6 +293,21 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                     f"{harness} install missed toolbelt: {installed}",
                 )
 
+    # Moved unchanged from test_toolkit_bootstrap.py when the toolkit moved to the package lists (#171, 8a).
+    def test_yamllint_is_a_standalone_pinned_uv_tool(self) -> None:
+        data = manifest()
+        config = data["dependencies"]["yamllint"]
+        ensure(config["pinned_version"] == "1.38.0" and config["managed_only"] is True and config["requires"] == ["uv"],
+               f"yamllint pin: {config}")
+        ensure(config["installers"] == {"default": {"method": "uv-tool", "package": "yamllint==1.38.0", "python": "3.13",
+                                                    "exclude_newer": "2026-01-14T00:00:00Z"}},
+               f"yamllint installer: {config['installers']}")
+        with tempfile.TemporaryDirectory() as raw:
+            app = BootstrapApp(repo_root=REPO, home=Path(raw), manifest=data, dry_run=False)
+            for output, exact in (("yamllint 1.38.0\n", True), ("yamllint 1.37.1\n", False)):
+                with patch.object(app.runner, "run", return_value=SimpleNamespace(returncode=0, stdout=output, stderr="")):
+                    ensure(app.dependency_command_check_passes(config) == exact, f"yamllint probe for {output!r}")
+
     # Criterion 4
     def test_nvim_component_marker_and_dependencies(self) -> None:
         data = manifest()
@@ -296,6 +324,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         )
         for dep in NVIM_DEPENDENCIES:
             self.assertIn(dep, data["dependencies"], f"nvim dependency {dep} missing from [dependencies]")
+        self.assertEqual(nvim.get("packages"), NVIM_PACKAGES)
 
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
@@ -354,21 +383,25 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             )
 
     # Criterion 6
-    def test_toolkit_dependency_alias(self) -> None:
+    def test_the_former_toolkit_alias_and_tools_select_the_toolkit_component(self) -> None:
         data = manifest()
-        aliases = data["aliases"]["dependencies"]
-        self.assertIn("toolkit", aliases, "toolkit alias is missing from [aliases.dependencies]")
-        self.assertExactListMembers(aliases["toolkit"], TOOLKIT_DEPENDENCIES, "aliases.dependencies.toolkit")
-        for dep in TOOLKIT_DEPENDENCIES:
-            self.assertIn(dep, data["dependencies"], f"toolkit dependency {dep} missing from [dependencies]")
-        for platform, defaults in data["defaults"]["dependencies"].items():
-            self.assertFalse(
-                set(TOOLKIT_DEPENDENCIES) & set(defaults),
-                f"toolkit tools must not be default dependencies on {platform}: {set(TOOLKIT_DEPENDENCIES) & set(defaults)}",
-            )
+        self.assertNotIn("toolkit", data["aliases"]["dependencies"])
+        toolkit = data["components"].get("toolkit", {})
+        self.assertEqual(toolkit.get("kind"), "dependencies")
+        self.assertEqual(toolkit.get("adopts_dependencies"), TOOLKIT_FORMER)
+        for platform, defaults in data["defaults"]["components"].items():
+            self.assertNotIn("toolkit", defaults, f"toolkit is a default component on {platform}")
+        for name in ("toolkit", "base", "full", *TOOLKIT_FORMER):
+            self.assertNotIn(name, data["dependencies"])
+            self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), ["toolkit"], name)
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=REPO, home=Path(raw).resolve(), manifest=data, dry_run=True)
-            self.assertExactListMembers(app.resolve_dependencies("toolkit"), TOOLKIT_DEPENDENCIES, "resolve toolkit")
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                self.assertEqual(app.resolve_dependencies("toolkit,bat"), [])
+            self.assertEqual(app.retired_dependency_components, ["toolkit"])
+            self.assertIn("--dependencies: 'toolkit' is no longer a dependency: the package lists install it with the "
+                          "component toolkit", errors.getvalue())
 
     # Criterion 7
     def test_full_alias_keeps_pre_phase_b_contents_as_defaults_shrink(self) -> None:
@@ -385,7 +418,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         self.assertExactListMembers(darwin_defaults, DEFAULT_DEPENDENCIES_DARWIN, "defaults.dependencies.darwin")
         full_set = set(aliases["full"])
         self.assertLess(set(darwin_defaults), full_set)
-        self.assertTrue(set(aliases.get("toolkit", [])) <= full_set and bool(aliases.get("toolkit")))
+        # The toolkit's tools left full for the toolkit component, which full now also selects.
+        self.assertEqual(data.get("retired", {}).get("dependencies", {}).get("full"), ["toolkit"])
         self.assertTrue(set(aliases.get("agent-checks", [])) <= full_set and bool(aliases.get("agent-checks")))
         nvim_deps = data["components"]["nvim"].get("dependencies", [])
         self.assertTrue(set(nvim_deps) <= full_set and bool(nvim_deps))
@@ -424,14 +458,15 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             home.mkdir()
             write_install_record(home, commit=head, components=["zsh", "ssh"], dependencies=["git"])
 
-            synced, deps, _ = self.dry_run_selection(home)
+            synced, deps, output = self.dry_run_selection(home)
             self.assertIn("ssh", synced, "recorded ssh was dropped by install --yes")
             self.assertNotIn("nvim", synced, "unrecorded nvim was selected by install --yes")
             self.assertFalse(
-                {"neovim", "ruff", "stylua", "lazygit"} & set(deps),
+                {"neovim", "ruff", "lazygit"} & set(deps),
                 f"unrecorded nvim dependencies were selected: {set(deps)}",
             )
-            self.assertFalse(any(dep.startswith("lsp-") for dep in deps), f"lsp-* selected without nvim: {deps}")
+            self.assertFalse([entry for entry in NVIM_PACKAGE_ENTRIES if entry in output],
+                             "nvim's language servers selected without nvim")
 
             result = self.run_cli_install_skip_deps(home)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
@@ -472,7 +507,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as raw:
                 home = Path(raw).resolve() / "home"
                 home.mkdir()
-                synced, deps, _ = self.dry_run_selection(home, platform_key=key)
+                synced, deps, output = self.dry_run_selection(home, platform_key=key)
 
                 self.assertEqual(list(home.iterdir()), [], f"dry-run on {key} wrote into the fresh home")
                 self.assertNotIn("nvim", synced, f"fresh home on {key} selected nvim")
@@ -485,8 +520,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                     forbidden & dep_set,
                     f"fresh home on {key} selected excluded dependencies: {sorted(forbidden & dep_set)}",
                 )
-                lsp_selected = sorted(dep for dep in dep_set if dep.startswith("lsp-"))
-                self.assertEqual(lsp_selected, [], f"fresh home on {key} selected lsp-* dependencies: {lsp_selected}")
+                lsp_selected = [entry for entry in NVIM_PACKAGE_ENTRIES if entry in output]
+                self.assertEqual(lsp_selected, [], f"fresh home on {key} selected language servers: {lsp_selected}")
 
                 self.assertTrue(
                     set(expected_core_deps) <= dep_set,
@@ -502,7 +537,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                 )
 
     # Criterion 10 (overlay with nvim, ssh, toolkit)
-    def test_overlay_selection_installs_nvim_ssh_and_toolkit_alias(self) -> None:
+    def test_overlay_selection_installs_nvim_ssh_and_the_former_toolkit_alias(self) -> None:
         data = manifest()
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
@@ -518,16 +553,15 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                 plan = load_overlay(overlay, dry_home, env={}, catalog=SelectionCatalog.of(data))
             except BootstrapError as error:
                 self.fail(f"overlay [selection] naming nvim, ssh and toolkit was rejected: {error}")
-            self.assertEqual(plan.selection.components, ("nvim", "ssh"))
-            self.assertExactListMembers(list(plan.selection.dependencies), TOOLKIT_DEPENDENCIES, "overlay toolkit")
+            # The former alias selects the toolkit component, which carries its tools now.
+            self.assertEqual(plan.selection.components, ("nvim", "ssh", "toolkit"))
+            self.assertEqual(plan.selection.dependencies, ())
+            self.assertEqual(len(plan.selection.deprecations), 1, plan.selection.deprecations)
 
             synced, deps, _ = self.dry_run_selection(dry_home, "--overlay", str(overlay))
             self.assertIn("nvim", synced)
             self.assertIn("ssh", synced)
-            self.assertTrue(
-                set(TOOLKIT_DEPENDENCIES) <= set(deps),
-                f"overlay toolkit deps missing: {set(TOOLKIT_DEPENDENCIES) - set(deps)}",
-            )
+            self.assertIn("toolkit", synced)
             self.assertTrue(
                 set(NVIM_DEPENDENCIES) <= set(deps),
                 f"overlay nvim component deps missing: {set(NVIM_DEPENDENCIES) - set(deps)}",
@@ -561,7 +595,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             home = root / "home"
             home.mkdir()
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(data))
-            self.assertEqual(plan.selection.components, ("nvim", "ssh"))
+            # full keeps its members and also selects the toolkit component, its former tools' carrier.
+            self.assertEqual(plan.selection.components, ("nvim", "ssh", "toolkit"))
             self.assertExactListMembers(list(plan.selection.dependencies), FULL_DEPENDENCIES, "overlay full")
 
             # Confirm the overlay actually adds nvim, ssh, and the non-default full tools over minimal defaults.
@@ -580,9 +615,10 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             self.assertNotIn("ssh", base_components)
             self.assertIn("nvim", added_components)
             self.assertIn("ssh", added_components)
+            self.assertIn("toolkit", added_components)
             newly_added_deps = set(added_dependencies) - set(base_dependencies)
             self.assertTrue(
-                {"bat", "btop", "lazygit", "gitleaks", "neovim", "lsp-markdown", "ruff", "stylua", "playwright-cli"}
+                {"neovim", "ruff", "playwright-cli"}
                 <= newly_added_deps,
                 f"full alias did not add expected non-default tools: {sorted(newly_added_deps)}",
             )

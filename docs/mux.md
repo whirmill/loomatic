@@ -284,8 +284,8 @@ and `herdr-layout` place the panes.
 Each pane is an interactive shell in the current directory with the tool's command typed into it (Rex:
 the shell block's `initial_input`; Herdr: `pane.send_input` with Enter), so quitting the tool leaves a shell
 there. A tool that is not installed, lazygit outside a Git worktree, or no mux-job log yet, makes its pane
-print a note instead, naming the fix (lazygit, Neovim, btop and watch are opt-in: the `nvim` component and the
-`toolkit` alias; btop's note names the bootstrap command and the system package manager): the preset still opens, with exit status 0,
+print a note instead, naming the fix (lazygit, Neovim, btop and watch are opt-in: the `nvim` and `toolkit`
+components; btop's note names the bootstrap command and the system package manager): the preset still opens, with exit status 0,
 and the report line ends with `a note instead of: <panes>`. Panes are labeled `<preset>:<tool>`
 (`review:nvim`, `ops:logs`). A preset already open (a tab of its label) is not opened again: the command says
 so and changes nothing. Closing the panes or the tab is the user's, as for any pane.
@@ -902,7 +902,7 @@ The engine's closed sets of states are enums in `tools/mux/lib/mux_lane/kinds.py
 acknowledged). The string ones are `StrEnum`, so the records, events and rows that carry them stay plain
 strings. A function that branches on one is an exhaustive `match` ending in `assert_never` (`waiting.outcome`,
 `waiting.submission_confirmed`, `ledger.unacked`), and `tools/mux/tests/check_lane_types.py` (in the gate) runs
-basedpyright (the lsp-python dependency, opt-in with the nvim component; CI installs the same pin) over the modules
+basedpyright (`npm:basedpyright` of `installer/mise.toml`, opt-in with the nvim component; CI installs the same pin) over the modules
 holding them, failing on any diagnostic, and proves its reach with a probe that leaves one member of each enum out;
 without basedpyright on `PATH` it prints one `SKIP` line and passes on a workstation, and fails in CI (`CI` or
 `GITHUB_ACTIONS` set), where a skip would leave every pull request unchecked. The watch's message and summary (`watching.py`)

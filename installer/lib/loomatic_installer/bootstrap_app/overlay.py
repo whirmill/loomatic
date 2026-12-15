@@ -12,8 +12,8 @@ An overlay is a directory (often a private Git repository, never this one) holdi
     "~/.config/mux/routing.toml" = "box2/routing.toml"
 
     [selection]                          # optional components and dependencies to install with the defaults
-    components = ["posting"]
-    dependencies = ["kubernetes-azure"]  # a dependency or a dependency alias
+    components = ["posting", "toolkit"]
+    dependencies = ["agent-checks"]      # a dependency or a dependency alias
 
     [machines.box2.selection]            # added to [selection] with --overlay-machine box2
     components = ["lazydocker"]
@@ -37,11 +37,12 @@ import os
 import sys
 import tomllib
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import billing_config
+from bootstrap_manifest import retired_dependencies, retired_dependency_notice, warn_deprecated
 from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from render_contracts import INSTALLED as CONTRACTS, PROFILE, parse_profile
@@ -143,6 +144,9 @@ class SelectionCatalog:
 
     components: Mapping[str, tuple[str, ...]]
     dependencies: Mapping[str, tuple[str, ...]]
+    # [retired.dependencies]: a former dependency name or alias -> the components that carry it now (empty: a
+    # documented manual step), accepted with a deprecation line.
+    retired_dependencies: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @classmethod
     def of(cls, manifest: Mapping[str, Any]) -> SelectionCatalog:
@@ -159,7 +163,8 @@ class SelectionCatalog:
                         known[old] = (name,)
             return known
         aliases = manifest.get("aliases", {}).get("dependencies", {})
-        return cls(names("components", {}), names("dependencies", aliases if isinstance(aliases, dict) else {}))
+        return cls(names("components", {}), names("dependencies", aliases if isinstance(aliases, dict) else {}),
+                   retired_dependencies(manifest))
 
 
 @dataclass(frozen=True)
@@ -170,6 +175,7 @@ class OverlaySelection:
     components: tuple[str, ...] = ()
     dependencies: tuple[str, ...] = ()
     sections: tuple[str, ...] = ()  # the sections that contributed, for the log
+    deprecations: tuple[str, ...] = ()  # one line per retired dependency name it mapped ([retired.dependencies])
 
     def __bool__(self) -> bool:
         return bool(self.components or self.dependencies)
@@ -291,14 +297,16 @@ def file_table(value: object, section: str) -> dict[str, object]:
 
 def selection_table(value: object, section: str, catalog: SelectionCatalog | None) -> dict[str, tuple[str, ...]]:
     """[section] as kind -> the manifest names it selects. Only components and dependencies lists of names are
-    accepted; with a catalog every name must be one the manifest knows (refused with the valid ones)."""
+    accepted; with a catalog every name must be one the manifest knows (refused with the valid ones), or a retired
+    dependency name ([retired.dependencies]), which selects the components carrying it instead (its lines under
+    "deprecations")."""
     if not isinstance(value, dict):
         raise BootstrapError(f"overlay: [{section}] must be a table with components and dependencies lists")
     unknown = sorted(set(value) - set(SELECTION_KINDS))
     if unknown:
         raise BootstrapError(f"overlay: [{section}]: unknown keys {', '.join(unknown)} "
                              f"(known: {', '.join(SELECTION_KINDS)})")
-    chosen: dict[str, tuple[str, ...]] = {}
+    chosen: dict[str, tuple[str, ...]] = {"deprecations": ()}
     for kind in SELECTION_KINDS:
         names = value.get(kind, [])
         if not isinstance(names, list) or any(not isinstance(name, str) or not name.strip() for name in names):
@@ -307,6 +315,16 @@ def selection_table(value: object, section: str, catalog: SelectionCatalog | Non
             chosen[kind] = tuple(names)
             continue
         known: Mapping[str, tuple[str, ...]] = getattr(catalog, kind)
+        retired = catalog.retired_dependencies if kind == "dependencies" else {}
+        # A retired alias (full) also keeps selecting its remaining members.
+        moved = [name for name in names if name in retired]  # never a dependency (validate_manifest), maybe an alias
+        if moved:
+            carriers = tuple(component for name in moved for component in retired[name])
+            chosen["components"] = tuple(dict.fromkeys((*chosen["components"], *carriers)))
+            chosen["deprecations"] = tuple(retired_dependency_notice(
+                name, retired[name], f"overlay: [{section}] dependencies", f"[{section}] components",
+                alias=name in known) for name in moved)
+            names = [name for name in names if name not in moved or name in known]
         missing = [name for name in names if name not in known]
         if removed := removed_names(kind, missing):
             # Fail closed like any unknown name, but name the removal and the fix.
@@ -390,7 +408,8 @@ def load_overlay(root: Path, home: Path, *, machine: str | None = None,
     selection = OverlaySelection(
         components=tuple(dict.fromkeys(name for _, table in applied for name in table["components"])),
         dependencies=tuple(dict.fromkeys(name for _, table in applied for name in table["dependencies"])),
-        sections=tuple(section for section, table in applied if table["components"] or table["dependencies"]))
+        sections=tuple(section for section, table in applied if table["components"] or table["dependencies"]),
+        deprecations=tuple(line for _, table in applied for line in table.get("deprecations", ())))
     return OverlayPlan(root, machine, tuple(files), selection)
 
 
@@ -427,6 +446,8 @@ class OverlayMixin:
         known = f" (machine {machine})" if machine else ""
         self.runner.log(f"Overlay {self.overlay.root}{known}: "
                         f"{', '.join(item.target_name for item in self.overlay.files) or 'no files'}")
+        for line in self.overlay.selection.deprecations:
+            warn_deprecated(line)
         if machine is not None and not any(item.section != "files" for item in self.overlay.files):
             # Only an overlay with no machine tables at all, or an empty one for this label: load_overlay refuses
             # a label that matches none of them.

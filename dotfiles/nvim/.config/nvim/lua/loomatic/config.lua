@@ -81,8 +81,8 @@ M.indent_parsers = {
 
 -- Every language server Neovim knows. A server is enabled only while its executable is on PATH (or in
 -- Mason's bin), except a default one that Mason is about to install. The defaults come from the bootstrap
--- (`lsp` alias in config/bootstrap.toml) and have a Mason package below, which fills one in only where it
--- is missing; the opt-in servers (`lsp-extra` alias) have none, so Mason never downloads them.
+-- (the nvim component's package lists) and have a Mason package below, which fills one in only where it
+-- is missing; the opt-in servers (the lsp-extra component) have none, so Mason never downloads them.
 M.servers = {
   ts_ls = { executable = 'typescript-language-server' },
   html = { executable = 'vscode-html-language-server' },
@@ -117,7 +117,7 @@ M.servers = {
   bashls = { executable = 'bash-language-server' },
   dockerls = { executable = 'docker-langserver' },
   docker_compose_language_service = { executable = 'docker-compose-langserver' },
-  -- Opt-in: enabled only when installed (bootstrap deps install --dependencies lsp-extra).
+  -- Opt-in: enabled only when installed (bootstrap install --components lsp-extra; rust-analyzer by hand).
   rust_analyzer = { executable = 'rust-analyzer' },
   gopls = { executable = 'gopls' },
   terraformls = { executable = 'terraform-ls' },

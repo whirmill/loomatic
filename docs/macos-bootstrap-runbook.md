@@ -17,8 +17,8 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
 2. Installs missing dependencies through Homebrew: the minimal defaults (`git`, `zsh`, `herdr`) and what the
    harnesses bring (the `agent-search`, `agent-shell` and `agent-checks` tools; `yamllint` is an exact uv tool
    pin, never Homebrew). The `nvim` component adds Neovim `0.12+`, tree-sitter CLI `0.26.1+`, the language
-   servers, `stylua`, `ruff` and `lazygit`; the `toolkit` alias (`bat btop watch direnv tree pv gitleaks
-   lazygit`; `gitleaks` is an exact release pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
+   servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks
+   lazygit` from the package lists; `gitleaks` is an exact mise pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
    official artifacts, not Homebrew; global npm packages (Pi) go to `~/.local`
    with `--prefix` when npm's global prefix is Homebrew's, so they never write
    into brew-owned paths such as a `pi-coding-agent` formula's
@@ -47,10 +47,11 @@ opt-in language servers) install only on request: the list, how each installs an
 
 ## Kubernetes on Azure (opt-in)
 
-The `kubernetes-azure` component installs the AKS toolchain from its official darwin-arm64/x64
-artifacts at the same pins as Linux (kubectl, helm, kubelogin, k9s, stern, argocd, azure-cli); Homebrew's
-`kubernetes-cli`, `helm`, `k9s`, `stern`, `argocd` and `azure-cli` (and Docker Desktop's kubectl) stay installed
-and shadowed by the pinned copies in `~/.local/bin`. Pins, install and check commands:
+The `kubernetes-azure` component installs the AKS toolchain at the same pins as Linux, from the package lists
+(kubectl, helm, kubelogin, k9s, stern and argocd with `mise install --locked`, mise from `installer/Brewfile`;
+azure-cli from `installer/uv-tools.toml`); Homebrew's `kubernetes-cli`, `helm`, `k9s`, `stern`, `argocd` and
+`azure-cli` (and Docker Desktop's kubectl) stay installed and shadowed by the pinned copies in `~/.local/bin`. The
+log-analytics az extension is a manual step. Pins and commands:
 [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
 
 ## Fresh machine

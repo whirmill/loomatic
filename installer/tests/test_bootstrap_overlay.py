@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 
 from bootstrap import BootstrapApp, BootstrapError, load_manifest
 from bootstrap_app.overlay import OVERLAY_MANIFEST, OverlaySelection, SelectionCatalog, load_overlay
+from bootstrap_manifest import validate_manifest
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
@@ -424,6 +425,70 @@ class OverlayTests(unittest.TestCase):
             with self.assertRaisesRegex(BootstrapError, f"unknown '{token}'"):
                 self.load()
 
+    def test_retired_dependency_names_select_the_components_carrying_them_with_a_deprecation_line(self) -> None:
+        # [retired.dependencies]: a former dependency name -> the components carrying it now (empty: a manual step).
+        manifest = {**SELECTABLE, "retired": {"dependencies": {"old-tool": ["extra"], "old-pair": ["kit", "other"],
+                                                               "manual-tool": []}}}
+        self.manifest('[selection]\ndependencies = ["tool", "old-tool", "manual-tool"]\n'
+                      '[machines.box2.selection]\ndependencies = ["old-pair"]\n')
+        catalog = SelectionCatalog.of(manifest)
+        try:
+            common = load_overlay(self.overlay, self.home, env={}, catalog=catalog).selection
+        except BootstrapError as error:
+            self.fail(f"a retired dependency name was refused: {error}")
+        self.assertEqual((common.components, common.dependencies), (("extra",), ("tool",)))
+        self.assertEqual(len(common.deprecations), 2, common.deprecations)
+        self.assertIn("overlay: [selection] dependencies: 'old-tool' is no longer a dependency: the package lists "
+                      "install it with the component extra", common.deprecations[0])
+        self.assertIn("name extra in [selection] components and drop 'old-tool'", common.deprecations[0])
+        self.assertIn("'manual-tool' is no longer a dependency: it is a documented manual step now",
+                      common.deprecations[1])
+        box2 = load_overlay(self.overlay, self.home, machine="box2", env={}, catalog=catalog).selection
+        self.assertEqual(box2.components, ("extra", "kit", "other"))
+        self.assertIn("[machines.box2.selection] dependencies: 'old-pair'", box2.deprecations[-1])
+        # Logged once each, on stderr, when the overlay is set.
+        errors = io.StringIO()
+        with quiet(), contextlib.redirect_stderr(errors):
+            self.app(manifest, dry_run=True).set_overlay(self.overlay, None)
+        self.assertEqual([line.split(": ", 2)[:2] for line in errors.getvalue().splitlines()],
+                         [["[bootstrap] Deprecated", "overlay"]] * 2)
+        # A retired name only for dependencies, and any other unknown name still fails closed.
+        for text, pattern in (('[selection]\ncomponents = ["old-tool"]\n', "components: unknown 'old-tool'"),
+                              ('[selection]\ndependencies = ["old-tool", "nope"]\n', "dependencies: unknown 'nope'")):
+            with self.subTest(text=text):
+                self.manifest(text)
+                with self.assertRaisesRegex(BootstrapError, pattern):
+                    load_overlay(self.overlay, self.home, env={}, catalog=catalog)
+
+    def test_a_retired_alias_keeps_its_members_and_selects_its_carriers(self) -> None:
+        # An alias whose packages partly moved (full's toolkit tools) keeps its key with the components carrying them.
+        manifest = {**SELECTABLE, "retired": {"dependencies": {"pair": ["extra"]}}}
+        self.assertNotIn("retired.dependencies.pair is still a dependency or an alias", validate_manifest(manifest))
+        self.manifest('[selection]\ndependencies = ["pair"]\n')
+        selection = load_overlay(self.overlay, self.home, env={}, catalog=SelectionCatalog.of(manifest)).selection
+        self.assertEqual((selection.components, selection.dependencies), (("extra",), ("tool", "git")))
+        self.assertEqual(len(selection.deprecations), 1, selection.deprecations)
+        app = self.app(manifest, dry_run=True)
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(app.resolve_dependencies("pair"), ["tool", "git"])
+        self.assertEqual(app.retired_dependency_components, ["extra"])
+        self.assertIn("--dependencies: 'pair'", errors.getvalue())
+        # Without carriers an alias key would only hide the alias: refused.
+        self.assertIn("retired.dependencies.pair is still a dependency or an alias",
+                      validate_manifest({**SELECTABLE, "retired": {"dependencies": {"pair": []}}}))
+
+    def test_a_component_adopts_the_former_dependencies_mapped_to_it(self) -> None:
+        # A home whose record lists every former dependency a component adopts has the component.
+        components = {**SELECTABLE["components"], "extra": {"kind": "dependencies", "adopts_dependencies": ["old-tool"]}}
+        manifest = {**SELECTABLE, "components": components, "retired": {"dependencies": {"old-tool": ["extra"]}}}
+        self.assertEqual([issue for issue in validate_manifest(manifest) if "adopts_dependencies" in issue], [])
+        unmapped = {**manifest, "retired": {"dependencies": {"old-tool": ["kit"]}}}
+        self.assertTrue([issue for issue in validate_manifest(unmapped) if "extra.adopts_dependencies" in issue])
+        record = self.home / ".local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"format": 1, "components": ["base"], "dependencies": ["git", "old-tool"]}))
+        self.assertEqual(self.app(manifest, dry_run=True).installed_opt_in_components(), ["extra"])
+
     def test_the_selection_shape_is_checked(self) -> None:
         for text, pattern in (
                 ('[selection]\ncomponents = ["extra"]\nfiles = ["x"]\n', r"\[selection\]: unknown keys files"),
@@ -475,7 +540,7 @@ class OverlayTests(unittest.TestCase):
     # The command line, with the real manifest
 
     def real_selection(self) -> None:
-        self.manifest('[selection]\ncomponents = ["posting"]\ndependencies = ["kubectl"]\n'
+        self.manifest('[selection]\ncomponents = ["posting"]\ndependencies = ["jq"]\n'
                       '[machines.box2.selection]\ncomponents = ["lazydocker"]\n')
 
     def test_cli_dry_run_plans_defaults_and_selection_and_writes_nothing(self) -> None:
@@ -484,7 +549,7 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(planned.returncode, 0, planned.stderr + planned.stdout[-2000:])
         self.assertIn("Overlay selection [selection] and [machines.box2.selection]: components posting, lazydocker "
                       "added to the defaults", planned.stdout)
-        self.assertIn("dependencies kubectl added to the defaults", planned.stdout)
+        self.assertIn("dependencies jq added to the defaults", planned.stdout)
         self.assertIn(f"{self.home}/.config/posting/config.yaml", planned.stdout)  # its sync is planned
         self.assertIn("lazydocker syncs no files", planned.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
@@ -497,6 +562,65 @@ class OverlayTests(unittest.TestCase):
         self.assertNotIn(".config/posting", explicit.stdout)
         self.assertNotIn("lazydocker", explicit.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_cli_an_overlay_naming_the_former_aks_dependencies_still_loads_and_syncs(self) -> None:
+        # The AKS toolchain left the manifest's dependencies for the package lists (#171): an overlay that still
+        # names them (or the former kubernetes-azure alias) selects the kubernetes-azure component instead, one
+        # deprecation line per name; az-log-analytics, now a manual step, selects nothing.
+        self.manifest('[selection]\ndependencies = ["kubernetes-azure", "kubectl", "az-log-analytics"]\n'
+                      '[machines.box2.selection]\ndependencies = ["helm"]\n')
+        # The configuration-only sync (the post-merge's) of the defaults with the overlay's selection.
+        synced = self.run_bootstrap("--overlay", str(self.overlay), "--overlay-machine", "box2")
+        self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])
+        deprecated = [line for line in synced.stderr.splitlines() if line.startswith("[bootstrap] Deprecated: ")]
+        self.assertEqual([line.split("'")[1] for line in deprecated],
+                         ["kubernetes-azure", "kubectl", "az-log-analytics", "helm"], synced.stderr)
+        self.assertIn("documented manual step", deprecated[2])
+        self.assertIn("Overlay selection [selection] and [machines.box2.selection]: components kubernetes-azure "
+                      "added to the defaults", synced.stdout)
+        # Not on this home yet: the configuration-only sync neither marks nor records it (an explicit install does).
+        self.assertNotIn("kubernetes-azure", self.record()["components"])
+        self.assertEqual(self.record()["overlay"], {"path": str(self.overlay), "machine": "box2"})
+        self.assertTrue((self.home / ".gitconfig").is_file())
+
+    def test_cli_retired_dependency_names_select_their_component(self) -> None:
+        planned = self.run_bootstrap("--dry-run", "--components", "git", "--dependencies", "kubectl,git")
+        self.assertEqual(planned.returncode, 0, planned.stderr + planned.stdout[-2000:])
+        self.assertIn("[bootstrap] Deprecated: --dependencies: 'kubectl' is no longer a dependency: the package lists "
+                      "install it with the component kubernetes-azure", planned.stderr)
+        self.assertIn("name kubernetes-azure in --components and drop 'kubectl'", planned.stderr)
+        self.assertIn("Retired dependency names: also installing kubernetes-azure", planned.stdout)
+        self.assertIn("kubernetes-azure syncs no files", planned.stdout)
+        refused = self.run_bootstrap("--dry-run", "--components", "git", "--dependencies", "kubectl,no-such-tool")
+        self.assertEqual(refused.returncode, 1, refused.stdout[-2000:])
+        self.assertIn("Unknown selection item: no-such-tool", refused.stderr)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_cli_an_overlay_naming_the_former_language_server_dependencies_still_loads_and_syncs(self) -> None:
+        # The language servers left the manifest's dependencies for the package lists (#171): an overlay that still
+        # names them (or the former lsp and lsp-extra aliases) selects the nvim or lsp-extra component instead, one
+        # deprecation line per name; lsp-rust, now a manual step, selects nothing.
+        self.manifest('[selection]\ndependencies = ["lsp", "lsp-go", "lsp-rust"]\n'
+                      '[machines.box2.selection]\ndependencies = ["lsp-extra", "stylua"]\n')
+        synced = self.run_bootstrap("--overlay", str(self.overlay), "--overlay-machine", "box2")
+        self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])
+        deprecated = [line for line in synced.stderr.splitlines() if line.startswith("[bootstrap] Deprecated: ")]
+        self.assertEqual([line.split("'")[1] for line in deprecated], ["lsp", "lsp-go", "lsp-rust", "lsp-extra", "stylua"],
+                         synced.stderr)
+        self.assertIn("documented manual step", deprecated[2])
+        self.assertIn("Overlay selection [selection] and [machines.box2.selection]: components nvim, lsp-extra "
+                      "added to the defaults", synced.stdout)
+        self.assertTrue((self.home / ".config/nvim/init.lua").is_file())  # nvim's configuration syncs
+        # lsp-extra is not on this home yet: the configuration-only sync neither marks nor records it.
+        self.assertIn("nvim", self.record()["components"])
+        self.assertNotIn("lsp-extra", self.record()["components"])
+        # --dependencies naming them selects the components too.
+        planned = self.run_bootstrap("--dry-run", "--components", "git", "--dependencies", "lsp-terraform,git",
+                                     "--overlay", "none")
+        self.assertEqual(planned.returncode, 0, planned.stderr + planned.stdout[-2000:])
+        self.assertIn("'lsp-terraform' is no longer a dependency: the package lists install it with the component "
+                      "lsp-extra", planned.stderr)
+        self.assertIn("Retired dependency names: also installing lsp-extra", planned.stdout)
 
     def test_cli_refuses_an_unknown_selection_name_before_any_write(self) -> None:
         self.manifest('[selection]\ncomponents = ["posting", "no-such-tool"]\n')
@@ -542,7 +666,7 @@ class OverlayTests(unittest.TestCase):
                 self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])
                 self.assertNotIn("Overlay selection not installed yet", synced.stdout)
                 self.assertIn("components lazydocker added to the defaults", synced.stdout)
-                self.assertIn("dependencies kubectl added to the defaults", synced.stdout)
+                self.assertIn("dependencies jq added to the defaults", synced.stdout)
                 self.assertIn("Installed opt-in components: also syncing posting", synced.stdout)
                 self.assertIn("lazydocker syncs no files; its dependencies are skipped", synced.stdout)
                 self.assertNotIn("Would install", synced.stdout)

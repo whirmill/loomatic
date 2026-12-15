@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import sys
+from collections.abc import Mapping
 from typing import Any
 
 from loomatic_paths import STATE
@@ -11,7 +13,6 @@ NON_PACKAGE = {
     "download-binary",
     "gh-release",
     "nvm-install-script",
-    "az-extension",
 }
 FLOATING_URL_MARKERS = ("/latest/", "/main/", "/master/", "/HEAD/")
 MANAGED_METHODS = {"archive-release", "uv-tool", "npm-global"}
@@ -77,6 +78,50 @@ def recorded_components(manifest: dict[str, Any], record: dict[str, Any]) -> set
     return found
 
 
+def retired_dependencies(manifest: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    """[retired.dependencies]: each former dependency name or alias -> the components that carry it now (an empty
+    tuple: it is a documented manual step). A --dependencies or overlay [selection] dependencies entry naming one is
+    accepted with a deprecation line (retired_dependency_notice); validate_manifest checks the table."""
+    retired = manifest.get("retired")
+    table = retired.get("dependencies") if isinstance(retired, dict) else None
+    if not isinstance(table, dict):
+        return {}
+    return {name: tuple(item for item in carriers if isinstance(item, str))
+            for name, carriers in table.items() if isinstance(carriers, list)}
+
+
+def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, instead: str, *,
+                              alias: bool = False, no_components: str | None = None) -> str:
+    """The deprecation line for retired dependency name used in where (--dependencies, an overlay selection).
+    alias: name is still a dependency alias (full, base) whose other members it keeps selecting, so the line never
+    says to drop it. no_components: the run selects no component for it (deps install, install --deps-only, doctor),
+    said in that phrase ("deps install installs no component"); the line names the install command instead of
+    claiming the carriers were selected."""
+    if not carriers:
+        return (f"{where}: {name!r} is no longer a dependency: it is a documented manual step now (docs/bootstrap.md, "
+                f"\"Package sources\"), so nothing is selected for it; drop it")
+    listed = ", ".join(carriers)
+    command = f"installer/sync.py install --yes --components {','.join(carriers)}"
+    if alias:
+        moved = (f"{where}: {name!r} is still a dependency alias, but part of it is no longer a dependency: the package "
+                 f"lists install that part with the component {listed} (docs/bootstrap.md, \"Package sources\")")
+        if no_components:
+            return (f"{moved}; {no_components}, so only the alias's remaining members are selected; install that part "
+                    f"with {command}")
+        return (f"{moved}, selected alongside the alias's remaining members; name {listed} in {instead} too and keep "
+                f"{name!r} for its remaining members")
+    moved = (f"{where}: {name!r} is no longer a dependency: the package lists install it with the component {listed} "
+             f"(docs/bootstrap.md, \"Package sources\")")
+    if no_components:
+        return f"{moved}; {no_components}, so nothing is selected for it; install it with {command}"
+    return f"{moved}, selected instead; name {listed} in {instead} and drop {name!r}"
+
+
+def warn_deprecated(message: str) -> None:
+    """One deprecation line, on stderr: a JSON report on stdout stays parseable."""
+    print(f"[bootstrap] Deprecated: {message}", file=sys.stderr)
+
+
 def validate_manifest(manifest: dict[str, Any]) -> list[str]:
     issues: list[str] = []
     dependencies = manifest.get("dependencies", {})
@@ -106,9 +151,7 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             except re.error:
                 issues.append(f"dependencies.{name}.version_regex is invalid")
             version = str(config[bound])
-            # A pin may name a pre-release exactly (az extensions ship 1.0.0b3); a minimum stays numeric.
-            pre_release = bound == "pinned_version" and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+[ab][0-9]+", version)
-            if not pre_release and (not version.split(".") or any(not part.isdigit() for part in version.split("."))):
+            if not version.split(".") or any(not part.isdigit() for part in version.split(".")):
                 issues.append(f"dependencies.{name}.{bound} must be dotted numeric")
         if config.get("pinned_version"):
             for installer_name, installer in config.get("installers", {}).items():
@@ -238,14 +281,17 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                                    or any(not isinstance(item, str) or item in manifest.get("components", {})
                                           or item == name for item in former)):
             issues.append(f"components.{name}.renamed_from must be a non-empty list of former names no component has")
+    retired_names = retired_dependencies(manifest)
     for name, component in manifest.get("components", {}).items():
-        # An existing home whose install record lists these dependencies counts as having the component.
+        # An existing home whose install record lists these dependencies counts as having the component: its own,
+        # or former ones [retired.dependencies] maps to it.
         adopts = component.get("adopts_dependencies")
         if adopts is not None and (not isinstance(adopts, list) or not adopts or any(
-                not isinstance(item, str) or item not in (component.get("dependencies") or []) for item in adopts)
+                not isinstance(item, str) or (item not in (component.get("dependencies") or [])
+                                              and name not in retired_names.get(item, ())) for item in adopts)
                 or name in defaults):
             issues.append(f"components.{name}.adopts_dependencies must be a non-empty list of the opt-in "
-                          "component's own dependencies")
+                          "component's own dependencies or former ones [retired.dependencies] maps to it")
     for name, component in manifest.get("components", {}).items():
         # A former default: an install without --components keeps it where the home has it (its marker or record).
         former_default = component.get("former_default")
@@ -299,4 +345,19 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
 
     for name in dependencies:
         visit(name)
+    # [retired.dependencies]: a former name or alias only (never a current one), each mapped to components.
+    retired = manifest.get("retired", {})
+    table = retired.get("dependencies", {}) if isinstance(retired, dict) else None
+    if not isinstance(retired, dict) or set(retired) - {"dependencies"} or not isinstance(table, dict):
+        issues.append("retired must hold only a dependencies table (former name = [components carrying it])")
+        table = {}
+    aliases = manifest.get("aliases", {}).get("dependencies", {})
+    for name, carriers in table.items():
+        # An alias may keep a key while it lists carriers: its packages that moved (full's toolkit tools).
+        if name in dependencies or name in aliases and not carriers:
+            issues.append(f"retired.dependencies.{name} is still a dependency or an alias")
+        if not isinstance(carriers, list) or any(not isinstance(item, str) or item not in manifest.get("components", {})
+                                                 for item in carriers):
+            issues.append(f"retired.dependencies.{name} must list the component names carrying it (empty: a "
+                          "documented manual step)")
     return issues

@@ -4,3 +4,15 @@
 # `sudo pacman -S --needed ...` for what is missing and exits 75; the configuration-only sync checks nothing.
 # mise also counts as present when a mise from its documented installer is on PATH.
 mise
+bat
+btop
+direnv
+lazygit
+lua-language-server
+marksman
+pandoc-cli
+postgresql-libs
+procps-ng
+pv
+tree
+valkey

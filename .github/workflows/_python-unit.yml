@@ -64,8 +64,8 @@ jobs:
         with:
           node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
 
-      # basedpyright for tools/mux/tests/check_lane_types.py, which fails in CI without it: the lsp-python pin and npm
-      # cutoff of installer/manifest.toml.
+      # basedpyright for tools/mux/tests/check_lane_types.py, which fails in CI without it: the npm:basedpyright pin of
+      # installer/mise.toml and its minimum_release_age as npm's cutoff.
       - name: Install basedpyright
         if: ${{ inputs.basedpyright }}
         run: npm install --global basedpyright@1.39.9 --before 2026-06-28T00:00:00Z

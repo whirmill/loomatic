@@ -13,8 +13,8 @@ change made there.
    server binary, [Rex server](#rex-server-linux-only)) and what the harnesses bring (the
    `agent-search`, `agent-shell` and `agent-checks` tools). The opt-in `nvim` component adds Neovim
    `0.12+`, tree-sitter CLI `0.26.1+`, a C compiler, `make`, archive tools, language servers, `stylua`,
-   `ruff` and `lazygit`; the `toolkit` alias (`bat btop watch direnv tree pv gitleaks lazygit`) and
-   `full` (every former default) are opt-in too.
+   `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
+   package lists) and `full` (every former default) are opt-in too.
 2. Installs `antigen` to `~/.antigen/antigen.zsh` and `nvm` to `~/.nvm` with the
    official pinned `install.sh` and `PROFILE=/dev/null`, so repo-managed shell
    files stay authoritative.
@@ -118,10 +118,11 @@ opt-in language servers) install only on request: the list, how each installs an
 
 ## Kubernetes on Azure (opt-in)
 
-The `kubernetes-azure` component installs the AKS toolchain from its official linux-amd64/arm64
-artifacts at the same pins as macOS (kubectl, helm, kubelogin, k9s, stern, argocd, azure-cli), with no
-pacman, AUR, apt or sudo; distro packages stay installed and shadowed. Pins, install and check commands:
-[Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
+The `kubernetes-azure` component installs the AKS toolchain at the same pins as macOS, from the package lists
+(kubectl, helm, kubelogin, k9s, stern and argocd with `mise install --locked`; azure-cli from
+`installer/uv-tools.toml`); the installer runs no sudo: a missing distro `mise` is reported with its `sudo pacman -S`
+command (exit 75). Distro packages stay installed and shadowed; the log-analytics az extension is a manual step.
+Pins and commands: [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
 
 ## Fresh machine
 

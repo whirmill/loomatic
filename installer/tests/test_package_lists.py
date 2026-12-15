@@ -14,6 +14,7 @@ import importlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import tempfile
@@ -27,6 +28,7 @@ from unittest import mock
 import bootstrap
 from bootstrap import BootstrapApp, BootstrapError, load_manifest
 from bootstrap_app.dependencies import PENDING_EXIT
+from bootstrap_app.overlay import OVERLAY_MANIFEST, SelectionCatalog, load_overlay
 from bootstrap_manifest import validate_manifest
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
@@ -36,49 +38,213 @@ ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "installer"
 CUTOFF = "2026-12-01T00:00:00Z"
 # Inventory rows moved so far: component -> its entries per list (row numbers of docs/bootstrap.md's inventory).
+NVIM_MISE = ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright",
+             "npm:bash-language-server", "npm:dockerfile-language-server-nodejs",
+             "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo",
+             "github:JohnnyMorganz/StyLua"]  # rows 48, 49, 52-58
+LSP_EXTRA_MISE = ["go:golang.org/x/tools/gopls", "aqua:hashicorp/terraform-ls",
+                  "github:supabase-community/postgres-language-server", "npm:@tailwindcss/language-server"]  # 59-61, 63
+MISE_ENTRY = {"brew": ["mise"], "distro": ["mise"]}  # mise itself: the Brewfile on macOS, the distro on Linux
 PACKAGES = {
     "posting": {"uv": ["posting"]},  # row 6
-    "lazydocker": {"mise": ["aqua:jesseduffield/lazydocker"], "brew": ["mise"], "distro": ["mise"]},  # row 7
+    "lazydocker": {"mise": ["aqua:jesseduffield/lazydocker"], **MISE_ENTRY},  # row 7
     "harlequin": {"uv": ["harlequin"]},  # row 9
+    # rows 10-16; row 17 (az-log-analytics) is a manual step (docs/bootstrap.md, "az-log-analytics")
+    "kubernetes-azure": {"mise": ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin",
+                                  "aqua:derailed/k9s", "aqua:stern/stern", "aqua:argoproj/argo-cd"],
+                         "uv": ["azure-cli"], "brew": ["mise"], "distro": ["mise"]},
+    # Rows 43 (lazygit, the toolkit's too), 47 and 50 (marksman, lua-language-server) from Brewfile.optional and the
+    # distro, the rest from mise.
+    "nvim": {"brew": ["lazygit", "lua-language-server", "marksman", "mise"],
+             "distro": ["lazygit", "lua-language-server", "marksman", "mise"], "mise": NVIM_MISE},
+    "lsp-extra": {"brew": ["mise"], "distro": ["mise"], "mise": LSP_EXTRA_MISE},
+    # The optional toolkit: rows 31, 35, 36, 43 (lazygit, nvim's too), 44, 45, 46 and 72 (gitleaks), then the opt-in
+    # tools: rows 8 (dive), 62 (tfswitch) and 75-82 (82: 1password-cli, a manual step on Linux).
+    "toolkit": {"brew": ["mise", "bat", "btop", "watch", "direnv", "tree", "pv", "lazygit"],
+                "distro": ["mise", "bat", "btop", "procps-ng", "direnv", "tree", "pv", "lazygit"],
+                "mise": ["aqua:gitleaks/gitleaks"]},
+    "dive": {"mise": ["aqua:wagoodman/dive"], **MISE_ENTRY},
+    "tfswitch": {"mise": ["github:warrensbox/terraform-switcher"], **MISE_ENTRY},
+    "pandoc": {"brew": ["pandoc"], "distro": ["pandoc-cli"]},
+    "act": {"mise": ["aqua:nektos/act"], **MISE_ENTRY},
+    "psql": {"brew": ["libpq"], "distro": ["postgresql-libs"]},
+    "redis-cli": {"brew": ["redis"], "distro": ["valkey"]},
+    "hadolint": {"mise": ["aqua:hadolint/hadolint"], **MISE_ENTRY},
+    "ty": {"uv": ["ty"]},
+    "bash": {"brew": ["bash"]},
+    "1password-cli": {"brew": ["1password-cli"]},
 }
 # The lists' entries, exactly.
-BREW = {"installer/Brewfile": ['brew "mise"'], "installer/Brewfile.optional": []}
-DISTRO = ["mise"]
-MISE = {"aqua:jesseduffield/lazydocker": "0.25.2"}
-# Each mise key's locked downloads are its upstream's own release assets.
-MISE_URLS = {"aqua:jesseduffield/lazydocker": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/"}
-# The manifest dependencies a component still takes for its package lists (uv runs uv-tools.toml until it moves).
-COMPONENT_DEPENDENCIES = {"posting": ["uv"], "harlequin": ["uv"], "lazydocker": None}
+BREW = {"installer/Brewfile": ['brew "mise"'],
+        "installer/Brewfile.optional": ['brew "bash"', 'brew "bat"', 'brew "btop"', 'brew "direnv"', 'brew "lazygit"',
+                                        'brew "libpq"', 'brew "lua-language-server"', 'brew "marksman"', 'brew "pandoc"',
+                                        'brew "pv"', 'brew "redis"', 'brew "tree"', 'brew "watch"',
+                                        'cask "1password-cli"']}
+DISTRO = ["mise", "bat", "btop", "direnv", "lazygit", "lua-language-server", "marksman", "pandoc-cli", "postgresql-libs",
+          "procps-ng", "pv", "tree", "valkey"]
+
+
+def npm(version: str, cutoff: str) -> dict[str, str]:
+    """An npm: key: its exact version and, as minimum_release_age, the former npm --before cutoff (F6)."""
+    return {"version": version, "minimum_release_age": cutoff}
+
+
+MISE = {
+    "aqua:gitleaks/gitleaks": "8.30.1",
+    "aqua:hadolint/hadolint": "2.16.1",
+    "aqua:jesseduffield/lazydocker": "0.25.2",
+    "aqua:nektos/act": "0.2.99",
+    "aqua:wagoodman/dive": "0.13.1",
+    "github:warrensbox/terraform-switcher": "1.21.0",
+    "aqua:kubernetes/kubernetes/kubectl": "1.37.4",
+    "aqua:helm/helm": "4.3.3",
+    "aqua:Azure/kubelogin": "0.2.22",
+    "aqua:derailed/k9s": "0.60.0",
+    "aqua:stern/stern": "1.35.0",
+    "aqua:argoproj/argo-cd": "3.6.6",
+    "npm:vscode-langservers-extracted": npm("4.10.0", "2024-05-09T00:00:00Z"),
+    "npm:typescript": npm("7.0.2", "2026-07-09T00:00:00Z"),
+    "npm:typescript-language-server": npm("5.3.0", "2026-07-09T00:00:00Z"),
+    "npm:basedpyright": npm("1.39.9", "2026-06-28T00:00:00Z"),
+    "npm:bash-language-server": npm("5.8.1", "2026-09-20T00:00:00Z"),
+    "npm:dockerfile-language-server-nodejs": npm("0.15.0", "2025-10-16T00:00:00Z"),
+    "npm:@microsoft/compose-language-service": npm("1.0.0", "2026-07-30T00:00:00Z"),
+    "npm:yaml-language-server": npm("2.0.0", "2026-10-17T00:00:00Z"),
+    "npm:@tailwindcss/language-server": npm("0.16.0", "2026-07-18T00:00:00Z"),
+    "github:JohnnyMorganz/StyLua": "2.6.0",
+    "aqua:hashicorp/terraform-ls": "0.39.1",
+    "github:supabase-community/postgres-language-server": "0.28.2",
+    "go:golang.org/x/tools/gopls": "0.25.0",
+    # taplo's assets publish no digest (F10): its four sha256 sit in mise.toml too (the former manifest's).
+    "github:tamasfe/taplo": {"version": "0.10.0", "platforms": {
+        "linux-arm64": {"checksum": "sha256:033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07bccdcc3"},
+        "linux-x64": {"checksum": "sha256:8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156"},
+        "macos-arm64": {"checksum": "sha256:713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d"},
+        "macos-x64": {"checksum": "sha256:898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2"}}},
+}
+# The executable the fake mise installs for a key, as its release does; any other key gets one named after its last
+# segment.
+EXECUTABLES = {"aqua:jesseduffield/lazydocker": "lazydocker", "aqua:kubernetes/kubernetes/kubectl": "kubectl",
+               "aqua:helm/helm": "helm", "aqua:Azure/kubelogin": "kubelogin", "aqua:derailed/k9s": "k9s",
+               "aqua:stern/stern": "stern", "aqua:argoproj/argo-cd": "argocd"}
+# Each release-backed mise key's locked downloads are its upstream's own release assets: Azure/kubelogin's, never
+# int128's (F11).
+MISE_URLS = {
+    "aqua:jesseduffield/lazydocker": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/",
+    "aqua:gitleaks/gitleaks": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/",
+    "aqua:hadolint/hadolint": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/",
+    "aqua:nektos/act": "https://github.com/nektos/act/releases/download/v0.2.99/",
+    "aqua:wagoodman/dive": "https://github.com/wagoodman/dive/releases/download/v0.13.1/",
+    "github:warrensbox/terraform-switcher":
+        "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/",
+    "aqua:kubernetes/kubernetes/kubectl": "https://dl.k8s.io/v1.37.4/bin/",
+    "aqua:helm/helm": "https://get.helm.sh/helm-v4.3.3-",
+    "aqua:Azure/kubelogin": "https://github.com/Azure/kubelogin/releases/download/v0.2.22/",
+    "aqua:derailed/k9s": "https://github.com/derailed/k9s/releases/download/v0.60.0/",
+    "aqua:stern/stern": "https://github.com/stern/stern/releases/download/v1.35.0/",
+    "aqua:argoproj/argo-cd": "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/",
+    "github:tamasfe/taplo": "https://github.com/tamasfe/taplo/releases/download/0.10.0/",
+    "github:JohnnyMorganz/StyLua": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/",
+    "aqua:hashicorp/terraform-ls": "https://releases.hashicorp.com/terraform-ls/0.39.1/",
+    "github:supabase-community/postgres-language-server":
+        "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/",
+}
+# The sha256 the former manifest pinned for each release download: mise.lock holds exactly the same artifacts.
+FORMER_SHA256 = {
+    "github:tamasfe/taplo": MISE["github:tamasfe/taplo"]["platforms"],  # type: ignore[index]
+    "github:JohnnyMorganz/StyLua": {
+        "macos-arm64": "dab9b66d340ca5ffc8225211f1dcf89b84783e09b8cbec8c518497eba81f3c42",
+        "macos-x64": "90779aa873837b2dff8eb3361bd27950303914c24265a59cae0a0d0629d71585",
+        "linux-x64": "a485f72bbfa22e4642e77a84b5edc2611a5cab7477b34e2e709dd8f78e919895",
+        "linux-arm64": "8e67539e5fdf7a81cd03cf592b0df18d3bb96ee17a5ea5d9bf67b86387b903b0"},
+    "aqua:hashicorp/terraform-ls": {
+        "macos-arm64": "07748aa989fc3b9f6e4538ff83bc2e607ebc20c7587ce6556ae555d631e70b1b",
+        "macos-x64": "25814afdbec9163de4ad8db58960195b9fc65ddc5405a5df7163bbdbd08b5325",
+        "linux-x64": "fe2a158e4a1a8ec8047dae9e06c439b468412aa579929ba28b2e1258cedef9c0",
+        "linux-arm64": "a72a6d9f72580cfc30cc06d3c973fd5f55790f62e3ddb195998435070d9af36d"},
+    "github:supabase-community/postgres-language-server": {
+        "macos-arm64": "e6d113284280977265e9d9000a47d9600d0fb58fe6d5d076726328678f5a66ec",
+        "macos-x64": "8c709d766ea9c6715a150dbca7c9c0e07dc0b6e585ba329449b0a22839921eca",
+        "linux-x64": "82ff82e39be65824378afa5d02626a1b42e8d8e48f97cb4938e4d477c8a9be52",
+        "linux-arm64": "7be7de3660df047fd712f8fca4d6c42ecf1515daad952715eb02e29053ce256c"},
+}
+# Keys locked without a per-platform download: npm: through an aube sidecar beside mise.lock (its whole graph, an
+# sha512 per tarball), go: built from source with the host's Go and its checksum database.
+NPM_SIDECARS = {key: f".mise/locks/npm-{key[4:].lstrip('@').replace('/', '-')}/{value['version']}"
+                for key, value in MISE.items() if key.startswith("npm:") and isinstance(value, dict)}
+GO_KEYS = ("go:golang.org/x/tools/gopls",)
+# The manifest dependencies a component still takes for its package lists (uv runs uv-tools.toml until it moves; the
+# npm language servers run on nvm's Node until Node moves to mise).
+COMPONENT_DEPENDENCIES = {"posting": ["uv"], "harlequin": ["uv"], "lazydocker": None, "kubernetes-azure": ["uv"],
+                          "lsp-extra": ["nvm"],
+                          "nvim": ["neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "curl", "ripgrep",
+                                   "fd", "ruff", "nvm"],
+                          "toolkit": None, "dive": None, "tfswitch": None, "pandoc": None, "act": None, "psql": None,
+                          "redis-cli": None, "hadolint": None, "ty": ["uv"], "bash": None, "1password-cli": None}
+# Former dependency names and aliases -> the components now carrying them ([retired.dependencies]; [] = a manual step,
+# docs/bootstrap.md "az-log-analytics" and "Bootstrap order"; "Retired dependency names").
+RETIRED = {
+    **{name: ["toolkit"] for name in ("toolkit", "base", "full", "bat", "btop", "watch", "direnv", "tree", "pv",
+                                      "gitleaks", "lazygit")},
+    **{name: [name] for name in ("dive", "tfswitch", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash",
+                                 "1password-cli")},
+    "argocd": ["kubernetes-azure"], "az-log-analytics": [], "azure-cli": ["kubernetes-azure"], "helm": ["kubernetes-azure"],
+    "k9s": ["kubernetes-azure"], "kubectl": ["kubernetes-azure"], "kubelogin": ["kubernetes-azure"],
+    "kubernetes-azure": ["kubernetes-azure"],
+    "lsp": ["nvim"], "lsp-bash": ["nvim"], "lsp-compose": ["nvim"], "lsp-docker": ["nvim"],
+    "lsp-extra": ["lsp-extra"], "lsp-go": ["lsp-extra"], "lsp-js-ts": ["nvim"], "lsp-lua": ["nvim"],
+    "lsp-markdown": ["nvim"], "lsp-python": ["nvim"], "lsp-rust": [], "lsp-sql": ["lsp-extra"],
+    "lsp-tailwind": ["lsp-extra"], "lsp-terraform": ["lsp-extra"], "lsp-toml": ["nvim"], "lsp-web": ["nvim"],
+    "lsp-yaml": ["nvim"], "stern": ["kubernetes-azure"], "stylua": ["nvim"],
+}
+# Former dependency aliases: what they named moved, the names themselves were no dependency. full and base stay
+# aliases of their remaining members (a retired alias key needs carriers).
+RETIRED_ALIASES = ("kubernetes-azure", "lsp", "lsp-extra", "toolkit", "base", "full")
+KEPT_ALIASES = ("base", "full")
 UV = {
     "posting": {"package": "posting==2.11.1", "python": "3.13", "exclude-newer": CUTOFF},
     "harlequin": {"package": "harlequin==2.18.0", "python": "3.13", "exclude-newer": CUTOFF,
                   "with": ["harlequin-postgres==1.6.0"]},
+    # az extension add runs pip in az's environment (the manual az-log-analytics step).
+    "azure-cli": {"package": "azure-cli==2.94.1", "python": "3.13", "exclude-newer": "2026-12-09T00:00:00Z",
+                  "with": ["pip==26.3"]},
+    "ty": {"package": "ty==1.4.0", "python": "3.13", "exclude-newer": "2026-12-11T00:00:00Z"},
 }
 # Optional groups are opt-in components, never a platform default or an alias (G7).
-OPT_IN = ("posting", "lazydocker", "harlequin")
-# Former manifest dependencies whose install code left with their move.
-MOVED = ("posting", "lazydocker", "harlequin")
+OPT_IN = ("posting", "lazydocker", "harlequin", "kubernetes-azure", "nvim", "lsp-extra", "toolkit", "dive", "tfswitch",
+          "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "1password-cli")
+# Former manifest dependencies whose install code left with their move (az-log-analytics and lsp-rust: to manual steps).
+MOVED = ("posting", "lazydocker", "harlequin", *(name for name in RETIRED if name not in RETIRED_ALIASES), "lsp-extra")
 LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
 MISE_DIRS = ("MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR", "MISE_CONFIG_DIR")
 # The system tools the install and the fakes use, linked into a directory of their own: no system directory is on
 # PATH, so a real mise, uv, brew, pacman or sudo of the machine is never found.
-SYSTEM_TOOLS = ("sh", "env", "cat", "mkdir", "chmod", "basename", "git", "ls")
+SYSTEM_TOOLS = ("sh", "env", "cat", "mkdir", "chmod", "basename", "git", "ls", "tr")
 # Any download through Python's urllib fails fast instead of reaching the network.
 NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
                                                       "all_proxy", "ALL_PROXY")}
 
 # Each fake appends its argv to $FAKE_LOG; mise also its view of the environment and working directory, its whole
 # environment at install ($FAKE_LOG.env) and what its configuration directory holds ($FAKE_LOG.config-dir). It installs
-# under $MISE_DATA_DIR/installs, as mise does.
+# under $MISE_DATA_DIR/installs, as mise does: a key of EXECUTABLES as its release does (<name>/<version>), any other
+# key as one executable named after the key's last segment, in a directory named after the key.
 FAKE = """#!/bin/sh
 printf '%s\\n' "$(basename "$0") $*" >> "$FAKE_LOG"
 """
 FAKE_MISE = FAKE + """printf 'mise-env %s %s %s %s\\n' "$MISE_GLOBAL_CONFIG_FILE" "$MISE_LOCKED" "$MISE_DATA_DIR" "$PWD" >> "$FAKE_LOG"
 installs="$MISE_DATA_DIR/installs"
+tool() {
+  case "$1" in
+""" + "".join(f"    {key}) echo {name} {MISE[key]} ;;\n" for key, name in EXECUTABLES.items()) + """    *) name="${1##*/}"; echo "${name#*:}" "$(printf %s "$1" | tr ':/@' '___')" ;;
+  esac
+}
 case "$1" in
-  install) env > "$FAKE_LOG.env"; ls -A "$MISE_CONFIG_DIR" > "$FAKE_LOG.config-dir"
-    mkdir -p "$installs/lazydocker/0.25.2" && printf '#!/bin/sh\\necho lazydocker\\n' > "$installs/lazydocker/0.25.2/lazydocker" && chmod 755 "$installs/lazydocker/0.25.2/lazydocker" && printf 'license\\n' > "$installs/lazydocker/0.25.2/LICENSE" ;;
-  bin-paths) echo "$installs/lazydocker/0.25.2" ;;
+  install) env > "$FAKE_LOG.env"; ls -A "$MISE_CONFIG_DIR" > "$FAKE_LOG.config-dir"; shift 2
+    for key in "$@"; do
+      set -- $(tool "$key"); dir="$installs/$1/$2"
+      mkdir -p "$dir" && printf '#!/bin/sh\\necho %s\\n' "$1" > "$dir/$1" && chmod 755 "$dir/$1" && printf 'license\\n' > "$dir/LICENSE"
+    done ;;
+  bin-paths) set -- $(tool "$2"); echo "$installs/$1/$2" ;;
 esac
 """
 FAKE_UV = FAKE + """[ "$1" = "--version" ] && echo "uv 0.13.9"
@@ -138,6 +304,19 @@ class PackageListTableTests(unittest.TestCase):
         for name in OPT_IN:
             for platform, names in manifest["defaults"]["components"].items():
                 self.assertNotIn(name, names, f"{name} is a {platform} default")
+        # A retired name maps to the components now carrying it, and is no dependency any more; an alias only while it
+        # keeps carriers (full, base).
+        self.assertEqual(manifest["retired"]["dependencies"], RETIRED)
+        for name, components in RETIRED.items():
+            self.assertNotIn(name, manifest["dependencies"])
+            if name not in KEPT_ALIASES:
+                self.assertNotIn(name, manifest["aliases"]["dependencies"])
+            for component in components:
+                self.assertIn(component, manifest["components"], name)
+        # One line per key, sorted: each group's pull request adds its own lines (merges stay line-local).
+        lines = [line.split(" = ")[0] for line in (INSTALLER / "manifest.toml").read_text().partition(
+            "[retired.dependencies]\n")[2].partition("\n\n")[0].splitlines()]
+        self.assertEqual(lines, sorted(RETIRED), "[retired.dependencies]: one line per key, sorted")
         lists = package_lists()
         self.assertEqual(lists.problems(lists.load(ROOT), manifest), [])
 
@@ -145,13 +324,56 @@ class PackageListTableTests(unittest.TestCase):
         lock = read_toml("installer/mise.lock")
         # mise 2026.11.8 reads lockfile format 4 at most (docs/bootstrap.md, "mise rules"): never mise lock --upgrade.
         self.assertLessEqual(lock["lockfile_version"], 4)
-        for key, version in MISE.items():
+        self.assertEqual(set(MISE_URLS) | set(NPM_SIDECARS) | set(GO_KEYS), set(MISE))
+        for key, value in MISE.items():
+            self.assertIn(key, lock["tools"], "installer/mise.lock does not lock it")
+            version = value["version"] if isinstance(value, dict) else value
             locked = [entry for entry in lock["tools"][key] if entry["version"] == version]
             self.assertEqual(len(locked), 1, key)
+            if key in NPM_SIDECARS:
+                # The aube sidecar: the package's exact pin and its whole graph, committed beside mise.lock.
+                self.assertEqual(locked[0]["aube"]["path"], NPM_SIDECARS[key], key)
+                self.assertRegex(locked[0]["aube"]["digest"], r"^sha256:[0-9a-f]{64}$", key)
+                sidecar = INSTALLER / NPM_SIDECARS[key]
+                self.assertEqual(json.loads((sidecar / "package.json").read_text())["dependencies"],
+                                 {key[4:]: version}, key)
+                # The graph's root entry, as aube writes it (a scoped name quoted).
+                self.assertRegex((sidecar / "aube-lock.yaml").read_text(),
+                                 rf"(?m)^  '?{re.escape(key[4:])}@{re.escape(version)}'?:$", key)
+                continue
+            if key in GO_KEYS:
+                self.assertNotIn("platforms.linux-x64", locked[0], key)  # Go's checksum database, not a download
+                continue
             for platform in LOCK_PLATFORMS:
                 entry = locked[0].get(f"platforms.{platform}", {})
                 self.assertRegex(entry.get("checksum", ""), r"^sha256:[0-9a-f]{64}$", f"{key} {platform}")
                 self.assertTrue(entry.get("url", "").startswith(MISE_URLS[key]), f"{key} {platform}")
+                if key in FORMER_SHA256:
+                    former = FORMER_SHA256[key][platform]
+                    former = former["checksum"] if isinstance(former, dict) else f"sha256:{former}"
+                    self.assertEqual(entry["checksum"], former, f"{key} {platform}")
+        # Every committed sidecar belongs to a key.
+        self.assertEqual(sorted(str(path.relative_to(INSTALLER)) for path in (INSTALLER / ".mise/locks").glob("*/*")),
+                         sorted(NPM_SIDECARS.values()))
+
+    def test_a_retired_dependency_maps_only_to_components_and_is_no_current_name(self) -> None:
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        self.assertIn("dependencies", manifest.get("retired", {}), "installer/manifest.toml has no [retired.dependencies]")
+        for mutate, expected in (
+                (lambda retired: retired["dependencies"].__setitem__("git", []), "retired.dependencies.git is still"),
+                (lambda retired: retired["dependencies"].__setitem__("agent-checks", []),
+                 "retired.dependencies.agent-checks is still"),
+                (lambda retired: retired["dependencies"].__setitem__("kubectl", ["kubectl"]),
+                 "retired.dependencies.kubectl must list the component names"),
+                (lambda retired: retired["dependencies"].__setitem__("helm", "kubernetes-azure"),
+                 "retired.dependencies.helm must list the component names"),
+                (lambda retired: retired.__setitem__("components", {}), "retired must hold only a dependencies table")):
+            with self.subTest(expected):
+                broken = load_manifest(INSTALLER / "manifest.toml")
+                mutate(broken["retired"])
+                self.assertTrue(any(expected in issue for issue in validate_manifest(broken)),
+                                validate_manifest(broken))
+        self.assertEqual(validate_manifest(manifest), [])
 
     def test_inconsistent_lists_are_problems(self) -> None:
         lists = package_lists()
@@ -172,6 +394,20 @@ class PackageListTableTests(unittest.TestCase):
              'exclude-newer = "yesterday"\n\n'),
             ("no sha256 checksum for linux-x64", "installer/mise.lock", 'checksum = "sha256:0d9dbfc2',
              'checksum = "md5:0d9dbfc2'),
+            # An npm: key keeps its cutoff and its aube sidecar (F6); a go: key needs no download checksum.
+            ("npm:basedpyright must set minimum_release_age", "installer/mise.toml",
+             '"npm:basedpyright" = { version = "1.39.9", minimum_release_age = "2026-06-28T00:00:00Z" }',
+             '"npm:basedpyright" = "1.39.9"'),
+            ("npm:basedpyright 1.39.9 has no aube sidecar", "installer/mise.lock",
+             'aube = { path = ".mise/locks/npm-basedpyright/1.39.9", digest = "sha256:',
+             'aube = { path = ".mise/locks/npm-basedpyright/1.39.9", digest = "md5:'),
+            ("must be a .mise/locks directory", "installer/mise.lock", 'path = ".mise/locks/npm-basedpyright/',
+             'path = "../npm-basedpyright/'),
+            ("sidecar .mise/locks/npm-basedpyright/1.39.9 lacks aube-lock.yaml",
+             "installer/.mise/locks/npm-basedpyright/1.39.9/aube-lock.yaml", "lockfileVersion", None),
+            ("go:golang.org/x/tools/gopls 0.25.0 must be locked exactly once", "installer/mise.lock",
+             '[[tools."go:golang.org/x/tools/gopls"]]\nversion = "0.25.0"',
+             '[[tools."go:golang.org/x/tools/gopls"]]\nversion = "0.24.0"'),
         ]
         for expected, relative, old, new in cases:
             with self.subTest(expected, new=new), tempfile.TemporaryDirectory() as raw:
@@ -180,9 +416,14 @@ class PackageListTableTests(unittest.TestCase):
                              "uv-tools.toml"):
                     (root / "installer").mkdir(exist_ok=True)
                     shutil.copy(INSTALLER / name, root / "installer" / name)
+                shutil.copytree(INSTALLER / ".mise", root / "installer/.mise")
+                self.assertEqual(lists.problems(lists.load(root), manifest), [])  # the copy itself is consistent
                 text = (root / relative).read_text()
                 self.assertIn(old, text)
-                (root / relative).write_text(text.replace(old, new, 1))
+                if new is None:
+                    (root / relative).unlink()
+                else:
+                    (root / relative).write_text(text.replace(old, new, 1))
                 found = lists.problems(lists.load(root), manifest)
                 self.assertTrue(any(expected in issue for issue in found), found)
 
@@ -288,6 +529,28 @@ class PackageStepTests(unittest.TestCase):
         self.assertFalse((self.home / ".local/bin/LICENSE").exists())
         self.assertTrue((self.home / ".local/state/loomatic/lazydocker.installed").is_file())
         self.assertTrue((self.home / ".config/posting/config.yaml").is_file())
+
+    def test_kubernetes_azure_installs_its_toolchain_from_mise_and_uv_tools(self) -> None:
+        keys = PACKAGES["kubernetes-azure"]["mise"]
+        for run in ("first", "repeat"):
+            with self.subTest(run):
+                self.log.write_text("")
+                code, output = self.install(self.linux(), "kubernetes-azure")
+                self.assertEqual(code, 0, output[-3000:])
+                self.assertEqual(self.calls("pacman") + self.calls("sudo") + self.calls("brew"), [])
+                self.assertEqual(self.calls("mise "), [f"mise install --locked {' '.join(keys)}",
+                                                       *(f"mise bin-paths {key}" for key in keys)])
+                self.assertEqual([call for call in self.calls("uv ") if " tool install " in call], [
+                    "uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-09T00:00:00Z --with pip==26.3 "
+                    "azure-cli==2.94.1"])
+                for key in keys:
+                    name = EXECUTABLES[key]
+                    self.assertEqual(os.readlink(self.home / ".local/bin" / name),
+                                     str(self.installs / name / MISE[key] / name), key)
+                self.assertFalse((self.home / ".local/bin/LICENSE").exists())
+                self.assertTrue((self.home / ".local/state/loomatic/kubernetes-azure.installed").is_file())
+                self.assertIn("kubernetes-azure", self.record()["components"])
+                self.assertNotIn("Backing up", output)  # the repeat run replaces nothing
 
     def test_a_former_archive_link_moves_to_the_backup(self) -> None:
         former = self.home / ".local/share/lazydocker/0.25.2/lazydocker"
@@ -529,8 +792,11 @@ class PackageStepTests(unittest.TestCase):
         (repo / "installer").mkdir(parents=True)
         for name in ("linux-packages.txt", "mise.toml", "mise.lock", "uv-tools.toml"):
             shutil.copy(INSTALLER / name, repo / "installer" / name)
-        (repo / "installer/Brewfile").write_text('brew "mise"\nbrew "fixture-core"\n')
-        (repo / "installer/Brewfile.optional").write_text('# optional\ncask "fixture-optional"\n')
+        shutil.copytree(INSTALLER / ".mise", repo / "installer/.mise")
+        # The real lists plus one fixture entry each (the other entries stay claimed by their components).
+        (repo / "installer/Brewfile").write_text((INSTALLER / "Brewfile").read_text() + 'brew "fixture-core"\n')
+        (repo / "installer/Brewfile.optional").write_text((INSTALLER / "Brewfile.optional").read_text()
+                                                          + 'cask "fixture-optional"\n')
         manifest = load_manifest(INSTALLER / "manifest.toml")
         for name in ("fixture-core", "fixture-optional"):
             manifest["components"][name] = {**manifest["components"]["lazydocker"], "packages": {"brew": [name]}}
@@ -548,15 +814,140 @@ class PackageStepTests(unittest.TestCase):
                 self.assertRegex(log[0], r"^brew bundle install --no-upgrade --file=\S+/Brewfile$")
                 self.assertEqual(log[1:], [line])  # the bundle's whole Brewfile, then no other call
 
+    def test_the_language_servers_come_from_the_lists_for_nvim_and_lsp_extra_only(self) -> None:
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        for platform, distro_check in ((self.linux(), ["pacman -T lazygit lua-language-server marksman"]),
+                                       (self.macos(), [])):
+            with self.subTest(platform.key):
+                self.log.write_text("")
+                with mock.patch.dict(os.environ, self.env(), clear=True), \
+                        mock.patch("bootstrap_app.selection.detect_platform", return_value=platform), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    app = BootstrapApp(repo_root=ROOT, home=self.home, manifest=manifest, dry_run=False)
+                    app.install_package_lists(["git", "lsp-extra", "nvim"])
+                self.assertEqual(self.calls("pacman"), distro_check)
+                bundle = self.calls("brew bundle")
+                self.assertEqual(len(bundle), int(platform.key == "darwin"), self.calls())
+                if bundle:
+                    log = self.log.read_text().splitlines()
+                    start = log.index(bundle[0]) + 1
+                    self.assertEqual(log[start:start + 4], ['brew "mise"', 'brew "lazygit"', 'brew "lua-language-server"',
+                                                            'brew "marksman"'])
+                # One locked install of both components' keys (lsp-extra's first: components in name order).
+                self.assertEqual(self.calls("mise install"), ["mise install --locked " + " ".join(LSP_EXTRA_MISE + NVIM_MISE)])
+                self.assertEqual(self.calls("sudo"), [])
+                for name in ("gopls", "terraform-ls", "postgres-language-server", "language-server", "taplo", "StyLua",
+                             "basedpyright", "compose-language-service"):
+                    self.assertTrue((self.home / ".local/bin" / name).is_symlink(), name)
+        # lsp-rust is a manual step: nothing installs rust-analyzer.
+        self.assertFalse((self.home / ".local/bin/rust-analyzer").exists())
+        self.assertNotIn("rust", self.log.read_text())
+
+    def test_the_toolkit_installs_from_the_distro_check_and_mise(self) -> None:
+        self.missing = "btop procps-ng"
+        code, output = self.install(self.linux(), "toolkit")
+        self.assertEqual(code, PENDING_EXIT, output[-3000:])
+        # mise on PATH satisfies its entry: pacman checks the rest, and the installer never runs sudo.
+        self.assertEqual(self.calls("pacman"), ["pacman -T bat btop procps-ng direnv tree pv lazygit"])
+        self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
+        self.assertIn("sudo pacman -S --needed btop procps-ng;", output.strip().splitlines()[-1])
+        # Its mise key does not wait on the distro packages: gitleaks installs from the lock.
+        self.assertIn("mise install --locked aqua:gitleaks/gitleaks", self.calls("mise "))
+        self.assertFalse((self.home / ".local/state/loomatic/toolkit.installed").exists())
+
+    def test_macos_bundles_the_toolkit_from_both_brewfiles(self) -> None:
+        code, output = self.install(self.macos(), "toolkit")
+        self.assertEqual(code, 0, output[-3000:])
+        bundle = self.calls("brew bundle")
+        self.assertEqual(len(bundle), 1, self.calls())
+        log = self.log.read_text().splitlines()
+        start = log.index(bundle[0]) + 1
+        self.assertEqual(log[start:start + 8], ['brew "mise"', 'brew "bat"', 'brew "btop"', 'brew "watch"',
+                                                'brew "direnv"', 'brew "tree"', 'brew "pv"', 'brew "lazygit"'])
+        self.assertIn("mise install --locked aqua:gitleaks/gitleaks", self.calls("mise "))
+        self.assertTrue((self.home / ".local/state/loomatic/toolkit.installed").is_file())
+
+    def test_a_retired_dependency_name_on_the_command_line_selects_its_component(self) -> None:
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            code, output = self.main(self.linux(), ["install", "--yes", "--home", str(self.home), "--components", "git",
+                                                    "--dependencies", "dive,ty"])
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertIn("mise install --locked aqua:wagoodman/dive", self.calls("mise "))
+        self.assertEqual([call for call in self.calls("uv ") if " tool install " in call],
+                         ["uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-11T00:00:00Z ty==1.4.0"])
+        for name in ("dive", "ty"):
+            self.assertIn(f"[bootstrap] Deprecated: --dependencies: {name!r} is no longer a dependency: the package "
+                          f"lists install it with the component {name}", errors.getvalue())
+            self.assertIn(name, self.record()["components"])
+        # A name no dependency, alias or retired entry has still fails closed.
+        code, output = self.main(self.linux(), ["install", "--yes", "--home", str(self.home), "--dependencies",
+                                                "no-such-tool"])
+        self.assertEqual((code, output.strip()), (1, "bootstrap error: Unknown selection item: no-such-tool"))
+
+    def test_a_kept_alias_on_the_command_line_keeps_its_members_and_says_so(self) -> None:
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            code, output = self.main(self.linux(), ["install", "--yes", "--dry-run", "--home", str(self.home),
+                                                    "--components", "git", "--dependencies", "base"])
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(errors.getvalue().splitlines(), [
+            "[bootstrap] Deprecated: --dependencies: 'base' is still a dependency alias, but part of it is no longer a "
+            "dependency: the package lists install that part with the component toolkit (docs/bootstrap.md, "
+            "\"Package sources\"), selected alongside the alias's remaining members; name toolkit in --components too "
+            "and keep 'base' for its remaining members"])
+        self.assertIn("Retired dependency names: also installing toolkit", output)
+
+    def test_modes_that_add_no_component_name_the_install_command_for_retired_names(self) -> None:
+        # deps install, install --deps-only, doctor and deps doctor select no component for a retired dependency name
+        # ([retired.dependencies]): the deprecation line says so and names the install command, never "selected
+        # instead" or "also installing".
+        home = str(self.home)
+        modes = {
+            "deps install installs no component": ["deps", "install", "--dry-run", "--home", home],
+            "install --deps-only installs no component": ["install", "--yes", "--deps-only", "--dry-run", "--home",
+                                                          home],
+            "doctor checks no component for a --dependencies name": ["doctor", "--home", home, "--components", "git"],
+            "deps doctor checks no component": ["deps", "doctor", "--home", home],
+        }
+        for phrase, argv in modes.items():
+            for name, carrier, alias in (("kubectl", "kubernetes-azure", False), ("base", "toolkit", True)):
+                with self.subTest(mode=phrase, name=name):
+                    self.log.write_text("")
+                    errors = io.StringIO()
+                    with contextlib.redirect_stderr(errors):
+                        code, output = self.main(self.linux(), [*argv, "--dependencies", name])
+                    self.assertEqual(code, 0, errors.getvalue() + output[-3000:])
+                    moved = ("is still a dependency alias, but part of it is no longer a dependency: the package "
+                             "lists install that part" if alias else
+                             "is no longer a dependency: the package lists install it")
+                    selected = ("so only the alias's remaining members are selected; install that part with" if alias
+                                else "so nothing is selected for it; install it with")
+                    self.assertEqual(errors.getvalue().splitlines(), [
+                        f"[bootstrap] Deprecated: --dependencies: {name!r} {moved} with the component {carrier} "
+                        f"(docs/bootstrap.md, \"Package sources\"); {phrase}, {selected} installer/sync.py install "
+                        f"--yes --components {carrier}"])
+                    self.assertNotIn("also installing", output)
+                    self.assertNotIn(carrier, output + " ".join(self.calls()))
+                    self.assertFalse((self.home / f".local/state/loomatic/{carrier}.installed").exists())
+
     def test_the_configuration_only_sync_runs_no_package_step(self) -> None:
-        code, output = self.install(self.linux(), "lazydocker,posting,harlequin", extra=("--skip-dependency-install",))
+        code, output = self.install(self.linux(), "lazydocker,posting,harlequin,kubernetes-azure,nvim,lsp-extra",
+                                    extra=("--skip-dependency-install",))
         self.assertEqual(code, 0, output[-3000:])
         self.assertEqual(self.log.read_text(), "")
         skipped = [line for line in output.splitlines() if "package lists skipped" in line]
         self.assertEqual(skipped, ["[bootstrap] Configuration only: package lists skipped (brew bundle, the "
                                    "distro-package check, mise install --locked, uv tool install: mise, "
-                                   "aqua:jesseduffield/lazydocker, harlequin, posting); an explicit install runs them: "
-                                   "installer/sync.py install --yes"])
+                                   "lazygit, lua-language-server, marksman, aqua:kubernetes/kubernetes/kubectl, aqua:helm/helm, "
+                                   "aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, "
+                                   "aqua:jesseduffield/lazydocker, "
+                                   f"{', '.join(LSP_EXTRA_MISE + NVIM_MISE)}, harlequin, azure-cli, posting); an explicit "
+                                   "install runs them: installer/sync.py install --yes"])
+        # A dependencies-kind component the home does not have yet is neither marked nor recorded.
+        self.assertFalse((self.home / ".local/state/loomatic/kubernetes-azure.installed").exists())
+        self.assertNotIn("kubernetes-azure", self.record()["components"])
+        self.assertTrue((self.home / ".config/nvim/init.lua").is_file())  # nvim's configuration still syncs
 
     def test_a_selection_without_package_lists_runs_no_package_step(self) -> None:
         code, output = self.install(self.linux(), "git")
@@ -574,6 +965,85 @@ class PackageStepTests(unittest.TestCase):
         self.assertIn("Would check the distro packages mise (pacman -T)", output)
 
 
+class RetiredDependencyNameTests(unittest.TestCase):
+    """[retired.dependencies]: a former dependency name or alias in an overlay's [selection] dependencies selects the
+    components that carry its packages now, with one deprecation line each; an unknown name still fails closed."""
+
+    FORMER = ["full", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch", "1password-cli", "dive"]
+
+    def overlay(self, root: Path, dependencies: list[str]) -> Path:
+        overlay = root / "overlay"
+        overlay.mkdir(exist_ok=True)
+        (overlay / OVERLAY_MANIFEST).write_text(f"format = 1\n[selection]\ndependencies = {json.dumps(dependencies)}\n")
+        return overlay
+
+    def test_an_overlay_naming_former_dependencies_loads_and_selects_their_components(self) -> None:
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            home = root / "home"
+            home.mkdir()
+            overlay = self.overlay(root, self.FORMER)
+            plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(manifest))
+            # full keeps its members (dependencies) and selects the toolkit; each opt-in tool its own component.
+            self.assertEqual(plan.selection.components, ("toolkit", *self.FORMER[1:]))
+            self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
+            app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=True)
+            errors = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+                app.set_overlay(overlay, None)
+                components, _ = app.add_overlay_selection(["git"], [], components_given=False, dependencies_given=False)
+            self.assertEqual(components, ["git", "toolkit", *self.FORMER[1:]])
+            # One deprecation line per former name, on stderr, naming the new spelling.
+            notices = errors.getvalue().splitlines()
+            self.assertEqual([line.split("'")[1] for line in notices], self.FORMER, notices)
+            # full is still an alias: the line says part of it moved, selected alongside its remaining members, and
+            # never to drop it (that would drop those members).
+            self.assertEqual(notices[0], "[bootstrap] Deprecated: overlay: [selection] dependencies: 'full' is still a "
+                             "dependency alias, but part of it is no longer a dependency: the package lists install "
+                             "that part with the component toolkit (docs/bootstrap.md, \"Package sources\"), selected "
+                             "alongside the alias's remaining members; name toolkit in [selection] components too and "
+                             "keep 'full' for its remaining members")
+            self.assertIn("name pandoc in [selection] components and drop 'pandoc'", notices[1])
+
+    def test_an_unknown_or_removed_name_still_fails_closed(self) -> None:
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        for name, expected in (("no-such-tool", "unknown 'no-such-tool'"), ("chafa", "'chafa' was removed from Loomatic")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw).resolve()
+                overlay = self.overlay(root, ["dive", name])
+                with self.assertRaises(BootstrapError) as raised:
+                    load_overlay(overlay, root, env={}, catalog=SelectionCatalog.of(manifest))
+                self.assertIn(expected, str(raised.exception))
+
+    def test_a_home_that_installed_the_former_dependencies_has_their_component(self) -> None:
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        toolkit = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
+        for dependencies, expected in ((toolkit + ["dive", "git"], ["toolkit", "dive"]),
+                                       # lazygit alone (nvim's) is not the toolkit.
+                                       (["lazygit", "git"], [])):
+            with self.subTest(dependencies), tempfile.TemporaryDirectory() as raw:
+                home = Path(raw).resolve()
+                record = home / ".local/state/loomatic/installed.json"
+                record.parent.mkdir(parents=True)
+                record.write_text(json.dumps({"format": 1, "components": ["git"], "dependencies": dependencies}))
+                app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=True)
+                self.assertEqual(app.installed_opt_in_components(), expected)
+
+    def test_the_manifest_refuses_an_inconsistent_retired_entry(self) -> None:
+        for entries, problem in (({"git": ["toolkit"]}, "retired.dependencies.git"),  # still a dependency
+                                 ({"nvim": []}, "retired.dependencies.nvim"),  # an alias needs its carriers
+                                 ({"gone": ["no-such-component"]}, "retired.dependencies.gone")):
+            with self.subTest(entries):
+                manifest = load_manifest(INSTALLER / "manifest.toml")
+                manifest.setdefault("retired", {}).setdefault("dependencies", {}).update(entries)
+                self.assertTrue(any(issue.startswith(problem) for issue in validate_manifest(manifest)),
+                                validate_manifest(manifest))
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        manifest.get("retired", {}).get("dependencies", {}).pop("dive", None)  # dive adopts a name nothing maps to it
+        self.assertTrue(any(issue.startswith("components.dive.adopts_dependencies") for issue in validate_manifest(manifest)))
+
+
 class PackageSelectionTests(unittest.TestCase):
     def test_entries_follow_the_platform(self) -> None:
         manifest = load_manifest(INSTALLER / "manifest.toml")
@@ -587,6 +1057,11 @@ class PackageSelectionTests(unittest.TestCase):
                                 "uv": ["harlequin", "posting"]})):
                 app.platform.key = platform
                 self.assertEqual(app.package_selection(["posting", "lazydocker", "harlequin", "git"]), expected)
+            # Each list's entries once, by component name: kubernetes-azure's mise keys and mise itself.
+            app.platform.key = "darwin"
+            self.assertEqual(app.package_selection(["lazydocker", "kubernetes-azure"]),
+                             {"brew": ["mise"], "distro": [], "uv": ["azure-cli"],
+                              "mise": [*PACKAGES["kubernetes-azure"]["mise"], "aqua:jesseduffield/lazydocker"]})
             self.assertEqual(app.package_selection(["git", "zsh"]), {"brew": [], "distro": [], "mise": [], "uv": []})
 
 
