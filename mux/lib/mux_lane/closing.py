@@ -85,7 +85,7 @@ def close_pane(name: str, recorded: str, check: Callable[[], None], *, follow_mo
         raise LaneError(f"still working; stop it, or close it with {ctx.TOOL} close {name} --wait "
                         "(Claude Code: run_in_background), or with --force to stop it now")
     if unsettled(status) and not force:
-        raise LaneError(f"its state is {status} (its harness reports none, so it may still work): inspect it "
+        raise LaneError(f"its state is {status} (not idle, done or blocked: it may still work): inspect it "
                         f"({ctx.TOOL} read {name}), then close it with {ctx.TOOL} close {name} --wait (until a "
                         "known idle, done or blocked state) or --force (stops it now)")
     if before is not None:
