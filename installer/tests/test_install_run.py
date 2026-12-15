@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from bootstrap import BootstrapApp, BootstrapError
+from bootstrap import BACKUP_ROOT, BootstrapApp, BootstrapError
 from bootstrap_app.install import INSTALL_LOCK, LOCK_TIMEOUT_ENV, install_lock
 from bootstrap_sync import apply_directory_sync_plan, plan_directory_sync
 
@@ -194,6 +194,23 @@ class InstallRunTests(unittest.TestCase):
             ensure((home / ".managed").read_text(encoding="utf-8") == "managed", "the waiting install did not run")
             ensure(not (home / INSTALL_LOCK).exists(), "the lock file outlived the install")
 
+    def test_a_failure_before_any_configuration_write_logs_no_recovery_line(self) -> None:
+        # The recovery line is for a run that left part of the configuration synced: a preflight refusal wrote
+        # nothing, so it has nothing to recover.
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            repo, home = root / "repo", root / "home"
+            repo.mkdir()
+            home.mkdir()
+            (repo / "source").write_text("managed", encoding="utf-8")
+            app = BootstrapApp(repo_root=repo, home=home, manifest=SINGLE, dry_run=False)
+            output = io.StringIO()
+            with patch.object(app, "doctor", return_value={"issues": ["injected refusal"]}), \
+                    contextlib.redirect_stdout(output), self.assertRaisesRegex(BootstrapError, "injected refusal"):
+                app.apply_install(components=["single"], dependencies=[], skip_dependency_install=True, deps_only=False)
+            ensure("not rolled back" not in output.getvalue(), f"a recovery line for a run that wrote nothing: {output.getvalue()!r}")
+            ensure(not (home / ".managed").exists(), "the refused run wrote the configuration")
+
     def test_terminating_signal_stops_the_install_and_cleans_up(self) -> None:
         # SIGTERM or SIGHUP mid-sync: exit 128 + the signal once every cleanup ran (the directory sync's staging is
         # removed, the live directory is as it was, the install lock is released). Nothing is rolled back (#171, 8b):
@@ -211,7 +228,7 @@ class InstallRunTests(unittest.TestCase):
                 (home / ".second/local").write_text("local", encoding="utf-8")
                 before = home_state(home / ".second")
                 child = subprocess.Popen([sys.executable, "-c", CHILD, str(SCRIPTS), str(repo), str(home), str(marker)],
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 try:
                     deadline = time.monotonic() + 30
                     while not marker.exists():
@@ -223,7 +240,7 @@ class InstallRunTests(unittest.TestCase):
                     ensure(bool(list(home.glob("..second.bootstrap-*"))), "no staging directory mid-sync")
                     ensure((home / INSTALL_LOCK).exists(), "the install did not hold the lock")
                     child.send_signal(signum)
-                    _, errors = child.communicate(timeout=30)
+                    output, errors = child.communicate(timeout=30)
                 finally:
                     if child.poll() is None:
                         child.kill()
@@ -234,6 +251,14 @@ class InstallRunTests(unittest.TestCase):
                 ensure(not list(home.glob("..second.bootstrap-*")), f"{name}: the staging directory was left behind")
                 ensure(not (home / INSTALL_LOCK).exists(), f"{name}: the install lock was left behind")
                 ensure((home / ".first").read_text(encoding="utf-8") == "new", f"{name}: the synced component changed")
+                # The stop says what to do: the synced files stay, the backups are in this run's directory (it moved
+                # .second/local there before the pause), and a rerun finishes the sync.
+                backups = list((home / BACKUP_ROOT).iterdir())
+                ensure(len(backups) == 1, f"{name}: backup directories {backups}")
+                recovery = ("[bootstrap] The install did not finish: the files it already synced were not rolled back; "
+                            f"the replaced files are backed up in {backups[0]}; fix the error and rerun "
+                            "installer/sync.py install\n")
+                ensure(f"[bootstrap] Install stopped by {name}\n{recovery}" in output, f"{name}: no recovery line in {output!r}")
 
 
 if __name__ == "__main__":

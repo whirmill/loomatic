@@ -327,18 +327,34 @@ class InstallMixin:
         deps_only: bool,
     ) -> None:
         """Run one install. A real run holds the home's install lock throughout, and SIGTERM/SIGHUP stop it
-        with 128 + the signal once its cleanups have run; a dry run takes no lock."""
+        with 128 + the signal once its cleanups have run; a dry run takes no lock. A real run that fails or stops
+        once it began writing the configuration says how to recover (recovery_note): nothing is rolled back."""
         if self.runner.dry_run:
             self._locked_apply_install(components=components, dependencies=dependencies,
                                        skip_dependency_install=skip_dependency_install, deps_only=deps_only)
             return
+        self._configuration_started = False
         try:
             with signals_raise_termination(), install_lock(self.home, log=self.runner.log):
                 self._locked_apply_install(components=components, dependencies=dependencies,
                                            skip_dependency_install=skip_dependency_install, deps_only=deps_only)
         except InstallTerminated as stop:
             self.runner.log(f"Install stopped by {signal.Signals(stop.signum).name}")
+            self.recovery_note()
             raise
+        except Exception:
+            self.recovery_note()
+            raise
+
+    def recovery_note(self) -> None:
+        """The one line a real install that failed or stopped after it began writing the configuration logs: what
+        it synced stays (no rollback, #171), the pre-run copies are in this run's backup directory when it made one,
+        and a rerun finishes the sync."""
+        if not getattr(self, "_configuration_started", False):
+            return
+        backups = f"; the replaced files are backed up in {self.backup_dir}" if self.backup_dir.is_dir() else ""
+        self.runner.log(f"The install did not finish: the files it already synced were not rolled back{backups}; "
+                        "fix the error and rerun installer/sync.py install")
 
     def _locked_apply_install(
         self,
@@ -437,6 +453,7 @@ class InstallMixin:
         # configuration half-written. Any failure there only warns. A configuration-only run installs nothing: it
         # uses a verified one already there, else keeps the link.
         self._hooks_python = self.hooks_python_target()
+        self._configuration_started = True  # from here a failure leaves part of the configuration synced
         # Before any component writes a hook, shim or launcher that runs on this link, so no window, failure or kill
         # leaves new commands pointing at a missing link. Atomic: a staged link renamed over it.
         try:

@@ -147,7 +147,8 @@ install removes its staging directories, releases the lock and exits with 128 +
 the signal (143, 129). A failed or stopped install is not rolled back (the
 configuration journal retired in stage 8b, #171): every file is written in one
 rename, the components synced before it stay synced, what it replaced is in the
-run's backup directory, and the next install syncs the rest. A
+run's backup directory, and the next install syncs the rest; one line at the
+end says so, naming that directory. A
 `~/.bootstrap-config-journal-*` directory a killed install of an earlier
 Loomatic left is no longer read: restore what you need from it by hand (its
 `index.json` names each path and its copy), then remove it.

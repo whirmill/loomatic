@@ -439,7 +439,8 @@ class SyncedDirectoryRemovalBackupTests(unittest.TestCase):
                 real_sync_component(name)
 
             app.sync_component = fail_on_later  # type: ignore[method-assign]
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), self.assertRaisesRegex(
                 OSError, "injected later component failure"
             ):
                 app.apply_install(
@@ -450,6 +451,12 @@ class SyncedDirectoryRemovalBackupTests(unittest.TestCase):
                 )
 
             self.assertTrue(verified_backup_before_failure)
+            # One line says how to recover: nothing rolled back, where the backups are, rerun the install.
+            self.assertIn(
+                "[bootstrap] The install did not finish: the files it already synced were not rolled back; the "
+                f"replaced files are backed up in {app.backup_dir}; fix the error and rerun installer/sync.py install\n",
+                output.getvalue(),
+            )
             backed_up = app.backup_dir / ".config/editor"
             self.assertTrue((backed_up / "unmanaged.lua").is_file(), "the failed install removed its backup")
             self.assertEqual((backed_up / "unmanaged.lua").read_bytes(), b"-- user top-level config\n")
