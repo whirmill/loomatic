@@ -7,11 +7,11 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL,fileURLToPath} from 'node:url';
-import {resolvePiSdk} from '../tests/pi-testkit/pi_sdk.mjs';
+import {resolvePiSdk} from '../../tests/pi-testkit/pi_sdk.mjs';
 
 const sdk = resolvePiSdk();
 const root = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(),'.pi/agent');
-const repo = fileURLToPath(new URL('../',import.meta.url));
+const repo = fileURLToPath(new URL('../../',import.meta.url));
 
 process.env.PI_OFFLINE = '1';
 let network=0,inference=0,cacheWrites=0;

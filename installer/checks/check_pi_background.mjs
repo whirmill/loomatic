@@ -14,9 +14,9 @@ import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { resolvePiSdk } from "../tests/pi-testkit/pi_sdk.mjs";
+import { resolvePiSdk } from "../../tests/pi-testkit/pi_sdk.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const pkg = path.join(root, "pi-packages/pi-loomatic-core");
 const sdk = resolvePiSdk();
 const sdkParent = pathToFileURL(path.join(sdk, "package.json")).href;

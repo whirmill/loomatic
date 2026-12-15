@@ -9,15 +9,15 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL,fileURLToPath} from 'node:url';
-import {resolvePiSdk} from '../tests/pi-testkit/pi_sdk.mjs';
-import {dropLaneMarkers} from '../tests/pi-testkit/lane_markers.mjs';
+import {resolvePiSdk} from '../../tests/pi-testkit/pi_sdk.mjs';
+import {dropLaneMarkers} from '../../tests/pi-testkit/lane_markers.mjs';
 
 assert.equal(process.argv.length,2,'No flags supported; this check never accesses a registry');
 // The check behaves the same inside a delegated lane: its coordinator phase runs as a coordinator, and no lane
 // marker (LOOMATIC_LANE*, the former DOTFILES_LANE*, the shim PATH entries, the guard's Git hook pairs) reaches the fake environment, where
 // lane would refuse lane_wait's call before the fake herdr runs.
 dropLaneMarkers();
-const repo=fileURLToPath(new URL('../',import.meta.url));
+const repo=fileURLToPath(new URL('../../',import.meta.url));
 const sdk=resolvePiSdk();
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-package-check-')));
 const previous=process.env.PI_CODING_AGENT_DIR;
