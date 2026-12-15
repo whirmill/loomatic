@@ -193,6 +193,27 @@ class RemoteLaneRexTest(LaneRexTestCase):
                          (record["generation"], block, True))
         self.assertFalse((self.lanes / "lane-r.lane").exists())
 
+    def test_close_force_closes_a_working_lane_on_the_host(self) -> None:
+        # #159: --force reaches the host's guarded close (`force` in the close-mirror payload).
+        done = self.remote_start("lane-f")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        block = self.record("lane-f")["pane_id"]
+        sent = self.lane("send", "lane-f", f"work:30:{self.tmp / 'result.md'}:RESULT: done", "--no-wait")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        refused = self.lane("close", "lane-f")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("still working", refused.stdout)
+        self.assertIn("--force", refused.stdout)
+        self.assertIn(block, self.peer()["blocks"])
+        forced = self.lane("close", "lane-f", "--force")
+        self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+        self.assertIn("closed and released (--force)", forced.stdout)
+        self.assertNotIn(block, self.peer()["blocks"])
+        self.assertFalse((self.peer_lanes / "lane-f.mirror").exists())
+        self.assertFalse((self.lanes / "lane-f.lane").exists())
+        last = json.loads((self.lanes / "lane-f.events").read_text().splitlines()[-1])
+        self.assertEqual((last["ev"], last.get("forced")), ("close", True))
+
     def test_an_agy_lane_on_the_host_is_trusted_by_the_rule_and_close_keeps_its_saved_trust(self) -> None:
         # agy's trust on a peer: the origin is read there; what agy saved there stays at close (#159).
         subprocess.run(["git", "init", "-q", str(self.cwd)], check=True)

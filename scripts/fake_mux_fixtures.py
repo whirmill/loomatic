@@ -886,6 +886,12 @@ elif (group, verb) == ("agent", "wait"):
         fail("timeout")
     elif os.environ.get("FAKE_SETTLE") == "timeout" and pane["status"] == "working":
         fail("timeout")
+    elif pane["status"] == "unknown" and "unknown" not in args:
+        # A wait for a known settled state: FAKE_UNKNOWN_SETTLES names the state it reaches, else it stays unknown.
+        if not os.environ.get("FAKE_UNKNOWN_SETTLES"):
+            fail("timeout")
+        pane["status"] = os.environ["FAKE_UNKNOWN_SETTLES"]
+        out({"agent": {"agent_status": pane["status"]}})
     elif pane["status"] == "blocked" and "blocked" not in args:
         fail("timeout")
     else:

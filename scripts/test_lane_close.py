@@ -134,6 +134,53 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("lane-w: pane w1:p2 closed and released", closed.stdout)
         self.assertIn("herdr agent wait lane-w --until idle --until done --until blocked --until unknown --timeout 600000", self.calls.read_text())
 
+    def test_close_force_closes_a_working_lane_and_its_history_records_forced(self) -> None:
+        self.run_tool("start", "lane-w", "--kind", "claude", "--cwd", str(self.cwd), FAKE_STATUS="working")
+        refused = self.run_tool("close", "lane-w")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("--wait", refused.stdout)
+        self.assertIn("--force", refused.stdout)
+        self.assertIn("lane-w", [p["label"] for p in self.panes()])
+        forced = self.run_tool("close", "lane-w", "--force")
+        self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+        self.assertIn("lane-w: pane w1:p2 closed and released (--force)", forced.stdout)
+        self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
+        self.assertFalse((self.base / "xdg/lane/lane-w.lane").exists())
+        self.assertTrue((self.base / "xdg/lane/lane-w.released").exists())  # released as a normal close
+        last = lane_events(self.base / "xdg/lane", "lane-w")[-1]
+        self.assertEqual((last["ev"], last["released"], last.get("forced")), ("close", True, True))
+        self.assertIn("forced (--force)", self.run_tool("history", "lane-w").stdout)
+        # A normal close records no `forced`.
+        self.run_tool("start", "lane-i", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(self.run_tool("close", "lane-i").returncode, 0)
+        self.assertNotIn("forced", lane_events(self.base / "xdg/lane", "lane-i")[-1])
+
+    def test_an_unknown_lane_is_refused_without_force_and_wait_needs_a_known_state(self) -> None:
+        # #159: a live harness whose state is unknown (no report, nothing read off its screen) may still work.
+        self.run_tool("start", "lane-u", "--kind", "codex", "--cwd", str(self.cwd), FAKE_STATUS="unknown")
+        refused = self.run_tool("close", "lane-u")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("lane-u: its state is unknown", refused.stdout)
+        self.assertIn("lane close lane-u --wait", refused.stdout)
+        self.assertIn("--force", refused.stdout)
+        self.assertEqual(self.calls_of("pane close"), [])
+        late = self.run_tool("close", "lane-u", "--wait", "--timeout-min", "0.01")
+        self.assertEqual(late.returncode, 1, late.stdout + late.stderr)
+        self.assertIn("lane-u: its state is still unknown after 0.01 min", late.stdout)
+        # A known settled state only, within what is left of the bound.
+        self.assertRegex(self.calls.read_text(),
+                         r"herdr agent wait lane-u --until idle --until done --until blocked --timeout \d+\n")
+        self.assertEqual(self.calls_of("pane close"), [])
+        settled = self.run_tool("close", "lane-u", "--wait", FAKE_UNKNOWN_SETTLES="idle")
+        self.assertEqual(settled.returncode, 0, settled.stdout + settled.stderr)
+        self.assertIn("lane-u: pane w1:p2 closed and released", settled.stdout)
+        self.assertNotIn("forced", lane_events(self.base / "xdg/lane", "lane-u")[-1])
+        self.run_tool("start", "lane-v", "--kind", "codex", "--cwd", str(self.cwd), FAKE_STATUS="unknown")
+        forced = self.run_tool("close", "lane-v", "--force")
+        self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+        self.assertIn("closed and released (--force)", forced.stdout)
+        self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
+
     def test_close_wait_refuses_replacement_with_the_same_pane(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), FAKE_STATUS="working")
         result = self.run_tool("close", "lane-r", "--wait", FAKE_RECORD_HOOK="wait:replace")
@@ -214,6 +261,24 @@ class LifecycleCloseTests(LifecycleTestCase):
         closed = self.run_tool("wait", "lane-b", "--until-file", str(done), "--close-on-done")
         self.assertIn("The lane is idle.", closed.stdout)
         self.assertIn("--close-on-done: lane-b: pane w1:p2 closed and released", closed.stdout)
+        self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
+
+    def test_close_on_done_never_closes_an_unknown_lane_and_waits_for_a_known_state(self) -> None:
+        # #159: an unknown state is not idle; --close-on-done waits for idle, done or blocked, else reports it.
+        self.run_tool("start", "lane-u", "--kind", "codex", "--cwd", str(self.cwd), FAKE_STATUS="unknown")
+        done = self.result_file("findings\nRESULT: done\n")
+        kept = self.run_tool("wait", "lane-u", "--until-file", str(done), "--close-on-done")
+        self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
+        self.assertIn("--close-on-done: left open: its state stayed unknown", kept.stdout)
+        self.assertIn("lane close lane-u --wait, or --force", kept.stdout)
+        self.assertIn("lane-u", [p["label"] for p in self.panes()])
+        self.assertEqual(self.calls_of("pane close"), [])
+        self.assertEqual(self.run_tool("result", "lane-u").returncode, 0)  # reading acknowledges it
+        again = self.result_file("more findings\nRESULT: done\n")
+        closed = self.run_tool("wait", "lane-u", "--until-file", str(again), "--close-on-done",
+                               FAKE_UNKNOWN_SETTLES="idle")
+        self.assertIn("The lane is idle.", closed.stdout)
+        self.assertIn("--close-on-done: lane-u: pane w1:p2 closed and released", closed.stdout)
         self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
 
     def test_close_on_done_delivers_outcome_but_does_not_close_a_replacement_during_wait(self) -> None:
