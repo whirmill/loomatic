@@ -38,9 +38,13 @@ def version_at_least(current: str, minimum: str) -> bool:
 
 
 HERDR_PLUGINS = (".local/share/herdr/plugins/autoname", ".local/share/herdr/plugins/laneguard")
-# What the last install brought this home to: {format, commit, time, repo, components, dependencies}.
-# `--changed-since installed` diffs from its commit.
+# What the last install brought this home to: {format, commit, time, repo, components, dependencies}; its selection
+# is what a configuration-only sync covers.
 INSTALL_RECORD = loomatic_paths.INSTALL_RECORD
+# A configuration-only run (install --skip-dependency-install) runs no package effect (#171, 8.1): it names each one it
+# skips, in a line starting with CONFIGURATION_ONLY, with the explicit command (run from the checkout) that runs it.
+CONFIGURATION_ONLY = "Configuration only:"
+EXPLICIT_INSTALL = "installer/sync.py install --yes"
 
 
 @dataclass(frozen=True)

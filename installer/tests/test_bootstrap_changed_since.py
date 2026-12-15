@@ -575,6 +575,7 @@ class ChangedSinceTests(unittest.TestCase):
             mock.patch.object(BootstrapApp, "sync_component", autospec=True,
                               side_effect=lambda _self, name: synced.append(name)),
             mock.patch.object(BootstrapApp, "install_pi_extensions", return_value=None),
+            mock.patch.object(BootstrapApp, "report_skipped_local_pi_dependencies", return_value=None),
             mock.patch.object(BootstrapApp, "install_antigen", return_value=None),
             mock.patch.object(BootstrapApp, "clear_zsh_runtime_artifacts", return_value=None),
             mock.patch.object(BootstrapApp, "ensure_local_templates", return_value=None),
@@ -621,8 +622,10 @@ class ChangedSinceTests(unittest.TestCase):
         )
 
     def test_changed_since_newer_ref_does_not_advance_install_record(self) -> None:
-        # Regression (fable-b #6): `--changed-since <REF>` where REF is newer than the recorded commit
-        # syncs only REF..HEAD, so it must not advance installed.json["commit"] over unsynced commits.
+        # Regression (fable-b #6): `--changed-since <REF>` where REF is newer than the recorded commit must not
+        # advance installed.json["commit"] over unsynced commits. Since 8.1 (#171) the flag is a one-release alias of
+        # the configuration-only sync: REF is ignored, every component of the selection is synced (herdr's change
+        # included, no longer only REF..HEAD) and the record keeps its commit.
         self.write("installer/manifest.toml", (REPO / "installer/manifest.toml").read_text())
         self.write("skills/selection.toml", (REPO / "skills/selection.toml").read_text())
         # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
@@ -642,17 +645,18 @@ class ChangedSinceTests(unittest.TestCase):
 
         code, synced, output = self.run_cli_install_stubbed("--changed-since", c2)
         self.assertEqual(code, 0, output)
+        self.assertIn(f"--changed-since is retired: this run is the configuration-only sync of the recorded selection "
+                      f"(install --yes --skip-dependency-install; REF {c2} is ignored)", output)
         self.assertIn("git", synced)
-        self.assertNotIn("herdr", synced)
+        self.assertIn("herdr", synced)
         record = json.loads(record_path.read_text())
         self.assertEqual(
             record["commit"],
             c1,
             f"--changed-since {c2[:12]} (newer than recorded {c1[:12]}) advanced commit to {record['commit'][:12]} "
-            f"(HEAD {c3[:12]}), dropping herdr's unsynced change",
+            f"(HEAD {c3[:12]})",
         )
         self.assertIn("herdr", self.picked("installed"))
-
 
 if __name__ == "__main__":
     unittest.main()

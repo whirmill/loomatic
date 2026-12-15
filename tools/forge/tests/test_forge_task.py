@@ -989,7 +989,7 @@ printf '%s\\n' 'private command output'; printf '%s\\n' 'private stderr' >&2'''
                     )
                     ran = json.loads(marker.read_text())
                     self.assertEqual(Path(ran["exe"]).resolve(), Path(sys.executable).resolve())
-                    self.assertEqual(ran["argv"], ["install", "--yes", "--changed-since", "installed"])
+                    self.assertEqual(ran["argv"], ["install", "--yes", "--skip-dependency-install"])
             # Fallback when no recorded interpreter exists: uses python3 on PATH.
             recorded.unlink()
             old_py.unlink()

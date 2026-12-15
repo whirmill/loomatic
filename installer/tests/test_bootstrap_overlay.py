@@ -360,7 +360,8 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual((self.home / ".config/mux/routing.toml").read_text(), ROUTING)
         self.contracts_agree()
 
-        # A later --changed-since installed run reapplies it: a new profile re-renders the installed contract
+        # A later --changed-since installed run (since 8.1, #171, the configuration-only sync of the recorded
+        # selection, which selects claude itself) reapplies it: a new profile re-renders the installed contract
         # although no component changed.
         record = self.record()
         record["commit"] = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True,
@@ -370,7 +371,7 @@ class OverlayTests(unittest.TestCase):
         again = self.run_bootstrap("--changed-since", "installed")
         self.assertEqual(again.returncode, 0, again.stderr + again.stdout[-2000:])
         self.assertIn("reapplying the remembered", again.stdout)
-        self.assertIn("also syncing claude", again.stdout)
+        self.assertIn("--changed-since is retired", again.stdout)
         self.assertIn("German", (self.home / ".claude/CLAUDE.md").read_text())
         self.contracts_agree()
 
@@ -548,7 +549,11 @@ class OverlayTests(unittest.TestCase):
                       "components selection", refused.stderr)
         self.assertEqual(list(self.home.iterdir()), [])
 
-    def test_cli_changed_since_names_the_selection_it_leaves_to_the_next_full_install(self) -> None:
+    def test_cli_configuration_only_sync_applies_the_remembered_selection_without_its_dependencies(self) -> None:
+        # Since 8.1 (#171) `--changed-since installed` is the configuration-only sync (--skip-dependency-install) of
+        # the recorded selection: the remembered overlay's selection is added (no longer left to the next full
+        # install), its dependencies are not installed, and a dependencies-kind component the home does not have
+        # yet installs nothing.
         self.real_selection()
         head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True,
                               check=True).stdout.strip()
@@ -556,11 +561,16 @@ class OverlayTests(unittest.TestCase):
         record.parent.mkdir(parents=True)
         record.write_text(json.dumps({"format": 1, "commit": head, "components": ["posting"], "dependencies": [],
                                       "overlay": {"path": str(self.overlay), "machine": "box2"}}))
-        synced = self.run_bootstrap("--dry-run", "--changed-since", "installed")
-        self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])
-        self.assertIn("Overlay selection not installed yet: components lazydocker; dependencies kubectl. "
-                      "--changed-since syncs only what is installed", synced.stdout)
-        self.assertNotIn("added to the defaults", synced.stdout)
+        for args in (("--changed-since", "installed"), ("--skip-dependency-install",)):
+            with self.subTest(args=args):
+                synced = self.run_bootstrap("--dry-run", *args)
+                self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])
+                self.assertNotIn("Overlay selection not installed yet", synced.stdout)
+                self.assertIn("components lazydocker added to the defaults", synced.stdout)
+                self.assertIn("dependencies kubectl added to the defaults", synced.stdout)
+                self.assertIn("Installed opt-in components: also syncing posting", synced.stdout)
+                self.assertIn("lazydocker syncs no files; its dependencies are skipped", synced.stdout)
+                self.assertNotIn("Would install", synced.stdout)
 
 
 if __name__ == "__main__":

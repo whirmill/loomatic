@@ -19,6 +19,8 @@ from pi_config import (
     merge_web_access as merge_pi_web_access, package_identity, retired_settings, source_roots as pi_source_roots,
 )
 
+from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
+
 
 # Written into a local package's node_modules after npm ci: the lockfile and cutoff it installed.
 LOCAL_LOCK_STAMP = LOCK_STAMP_NAME
@@ -188,5 +190,5 @@ class PiMixin:
     def report_skipped_local_pi_dependencies(self) -> None:
         names = [name for name, _ in self.local_pi_lockfiles()]
         if names:
-            self.runner.log(f"Skipped npm ci for local Pi packages ({', '.join(names)}) with dependency installation; "
-                            "pi-render draws plain text until a full install runs it")
+            self.runner.log(f"{CONFIGURATION_ONLY} skipped npm ci for local Pi packages ({', '.join(names)}); "
+                            f"pi-render draws plain text until it runs: {EXPLICIT_INSTALL} --components pi")
