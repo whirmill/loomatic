@@ -234,6 +234,16 @@ def test_a_moved_dotfiles_tree_calls_for_the_runtime_checks_that_cover_it() -> N
         assert check_all.selected({path}, "") == [], path
 
 
+def test_the_moved_pi_configuration_calls_for_the_pi_runtime_checks() -> None:
+    # The Pi configuration left pi/ for dotfiles/pi, its provenance and project resources for skills/ (#174); each
+    # still calls for the Pi checks its former path did.
+    for path in ("dotfiles/pi/.pi/agent/settings.json", "dotfiles/pi/.pi/agent/models.json",
+                 "dotfiles/pi/.config/rpiv-ask-user-question/config.json", "dotfiles/pi/retired-settings.toml"):
+        assert check_all.selected({path}, "") == ["pi"], path
+    for path in ("skills/PROVENANCE.md", "skills/project-resources/README.md"):
+        assert "pi" in check_all.selected({path}, ""), path
+
+
 def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"dotfiles/rex/init.lua", "dotfiles/worktrunk/x"}, ""))
     monkeypatch.setattr(check_all.shutil, "which", lambda name: "/bin/true" if name == "wt" else None)

@@ -182,6 +182,23 @@ class ChangedSinceTests(unittest.TestCase):
                 self.commit(source)
                 self.assertEqual(set(self.picked(base)), components)
 
+    def test_moved_pi_configuration_picks_pi(self) -> None:
+        # The Pi configuration left pi/ for dotfiles/pi, its provenance and project resources for skills/ (#174): a
+        # change to one still syncs Pi.
+        for source in ("dotfiles/pi/.pi/agent/settings.json", "dotfiles/pi/.pi/agent/AGENTS.md",
+                       "dotfiles/pi/.config/rpiv-ask-user-question/config.json", "dotfiles/pi/retired-settings.toml"):
+            with self.subTest(source=source):
+                base = self.git("rev-parse", "HEAD")
+                self.write(source, f"# {base}\n")
+                self.commit(source)
+                self.assertEqual(self.picked(base), ["pi"])
+        for source in ("skills/PROVENANCE.md", "skills/project-resources/README.md"):
+            with self.subTest(source=source):
+                base = self.git("rev-parse", "HEAD")
+                self.write(source, f"# {base}\n")
+                self.commit(source)
+                self.assertIn("pi", self.picked(base))
+
     def test_installer_modules_and_retired_paths_count(self) -> None:
         base = self.git("rev-parse", "HEAD")
         self.write("scripts/worktrunk_config.py", "# changed\n")
