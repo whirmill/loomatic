@@ -83,7 +83,7 @@ class PackageManifestTests(unittest.TestCase):
     def test_core_registers_both_former_packages_entry_points_in_load_order(self):
         # herdr-lane-wait's entry points, then pi-rex-status's index.ts (now rex-status.ts), as the two loaded.
         info = json.loads((PACKAGES / "loomatic-core/package.json").read_text())
-        self.assertEqual(info["pi"], {"extensions": ["./index.ts", "./blocked.ts", "./lane-authority.ts", "./root-notify.ts",
+        self.assertEqual(info["pi"], {"extensions": ["./index.ts", "./blocked.ts", "./root-notify.ts",
                                                      "./herdr-status.ts", "./background.ts", "./sanitize-context.ts",
                                                      "./rex-status.ts"]})
         sources = {path.name for path in (PACKAGES / "loomatic-core").iterdir()}

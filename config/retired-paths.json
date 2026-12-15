@@ -90,6 +90,12 @@
       "wake.ts": "ed2f64dc32a95f50cc0acea2b2a02ff501203440c53e9e54a0df7ef3579e833d"
     },
     "~/.pi/agent/packages/loomatic-core/foreground-advice.ts": "2b6bc4dce1ce4a9a09c1a334caad8b478856aeb98ad45a835c014c3c853f46b5",
+    "~/.pi/agent/packages/loomatic-core/lane-authority.ts": [
+      "0145ae4db8cfa460d10f9350a7cfd2766b71fc75eec491525a24797a1feac601",
+      "3a4941bcd6bd95806bf88665afa203e6b8d3e231af3908bf385632cbbc6fa3c3",
+      "597c0a5b001c060031dd7e103eff7c003fe546855ddfb815f8f46bc7ea3feec1",
+      "b651cda91fdf2d5a786f6009a158678d46bdb4b9f7f40defbfb232ff8133bd47"
+    ],
     "~/.pi/agent/packages/pi-rex-status": {
       "README.md": "2f6b1d2e340e9fa8cc0570b21986ec3464b4aec297ff0da01af538e85749edab",
       "index.ts": "bfd69ab3fcf16cc887a35111c123c12feab99913db9593f4372e9dc1a621a7fc",

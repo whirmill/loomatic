@@ -4,9 +4,10 @@
 // a Pi lane (LOOMATIC_LANE) sends nothing and spawns nothing, nothing is spawned while notify is off, and the
 // tool_call handler returns at once (it never blocks the question). The notifier runs on the recorded interpreter
 // (~/.local/lib/loomatic/python3), never a python3 on PATH: without it nothing is spawned, even with one on PATH.
+// It also holds the helpers moved from the retired lane-authority.ts (#167): defaultPython, usablePython, inLane.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mod = await import(`${root}/pi/.pi/agent/packages/loomatic-core/root-notify.ts`);
-const { default: register, notifyQuestion, shouldNotify, QUESTION_TOOL } = mod;
+const { default: register, defaultPython, inLane, notifyQuestion, shouldNotify, usablePython, QUESTION_TOOL } = mod;
 
 const requests = [];
 const server = createServer((req, res) => {
@@ -75,6 +76,36 @@ try {
 	}
 	await settle();
 	assert.equal(requests.length, 0, "a Pi lane must send nothing");
+
+	// The helpers moved from lane-authority.ts (#167). inLane: LOOMATIC_LANE, the shims of a lane started before the
+	// guard's retirement, and the pre-rename DOTFILES_LANE*; an empty value is no lane.
+	assert.equal(inLane({ LOOMATIC_LANE: "lane-pi" }), true);
+	assert.equal(inLane({ LOOMATIC_LANE: "" }), false);
+	assert.equal(inLane({}), false);
+	for (const lane of [{ LOOMATIC_LANE_SHIMS: "/tmp/fake-shims" }, { DOTFILES_LANE: "lane-old" },
+		{ DOTFILES_LANE_SHIMS: "/tmp/fake-shims" }]) {
+		assert.equal(inLane(lane), true, JSON.stringify(lane));
+	}
+	// defaultPython is the recorded link, whatever the former one (~/.local/lib/dotfiles/python3) is; usablePython
+	// takes an executable regular file only (a missing path, a directory, a dangling link or a file without x is not).
+	const recordedPython = path.join(home, ".local/lib/loomatic/python3");
+	const legacyPython = path.join(home, ".local/lib/dotfiles/python3");
+	mkdirSync(path.dirname(legacyPython), { recursive: true });
+	symlinkSync(realPython, legacyPython);
+	assert.equal(defaultPython({ HOME: home }), recordedPython, "the recorded link, whatever the former one is");
+	assert.equal(usablePython(recordedPython), true);
+	const probe = path.join(base, "python-probe");
+	assert.equal(usablePython(probe), false, "a missing interpreter");
+	mkdirSync(probe);
+	assert.equal(usablePython(probe), false, "a directory");
+	rmSync(probe, { recursive: true });
+	symlinkSync(path.join(base, "no-such-python"), probe);
+	assert.equal(usablePython(probe), false, "a dangling link");
+	unlinkSync(probe);
+	writeFileSync(probe, "#!/bin/sh\nexit 0\n", { mode: 0o644 });
+	assert.equal(usablePython(probe), false, "a file without x");
+	rmSync(probe);
+	unlinkSync(legacyPython);
 
 	// A root: delivered through the notifier, question and options only.
 	assert.equal(notifyQuestion(ask, base, { env: env() }), true);
