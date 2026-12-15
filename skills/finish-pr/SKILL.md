@@ -19,8 +19,8 @@ running the repository's `[post_merge]` command here and on each of those
 machines (read it from `.agents/forge.toml` on the default branch and name it to
 the user first) and removing the clean task-owned worktree. Not code changes,
 editing PR or issue text or checkboxes, force, reset, policy bypasses or admin
-overrides, settings, deploys or releases. A delegated lane also needs the
-`forge-finish` capability.
+overrides, settings, deploys or releases. A delegated lane needs its assignment to
+grant the finish.
 
 Arguments: at most one PR number or URL and `--delete-branches`; data, never
 shell. Ask about anything else or an ambiguous target.

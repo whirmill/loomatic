@@ -11,7 +11,7 @@ incident-triage = ["SKILL.md"]
 git-publish-workflow = ["SKILL.md"]
 forge-pr-workflow = ["SKILL.md", "scripts/forge_task.py",
                      "scripts/forge/__init__.py", "scripts/forge/core.py", "scripts/forge/finishing.py",
-                     "scripts/forge/issues.py", "scripts/forge/lanes.py", "scripts/forge/machine_list.py",
+                     "scripts/forge/issues.py", "scripts/forge/machine_list.py",
                      "scripts/forge/machines.py",
                      "scripts/forge/policy.py", "scripts/forge/project.py", "scripts/forge/pulls.py",
                      "scripts/forge/texts.py"]
