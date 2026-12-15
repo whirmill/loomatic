@@ -80,6 +80,18 @@ elif cmd == "issue list":
     if re.search(r'[()"]|(^|\s)-\w|\b(label|is):', query):
         found = []
     out(found[:int(opt("--limit") or 30)])
+elif cmd == "api --paginate" and "/actions/runs" in args[2]:
+    # The head's workflow runs and a run's jobs, two items per page as gh prints them (one JSON page after another).
+    if state.get("runs_error"):
+        print("HTTP 502: Bad Gateway", file=sys.stderr); sys.exit(1)
+    jobs_of = re.search(r"/actions/runs/(\d+)/jobs", args[2])
+    if jobs_of:
+        key, items = "jobs", next(r for r in state["runs"] if str(r["id"]) == jobs_of[1])["jobs"]
+    else:
+        key, items = "workflow_runs", [{k: v for k, v in r.items() if k != "jobs"} for r in state["runs"]]
+    total = state.get("runs_total", len(items)) if key == "workflow_runs" else len(items)
+    for start in range(0, max(len(items), 1), 2):
+        print(json.dumps({"total_count": total, key: items[start:start + 2]}))
 elif cmd == "api --paginate":
     print("\n".join(state.get("milestones", [])))
 elif cmd == "issue create":
@@ -1695,6 +1707,230 @@ time.sleep(10)
         self.assertFalse(self.called("pr", "merge"))
         self.assertTrue(dev.exists())
         self.assertEqual(self.git("rev-parse", "refs/heads/develop", cwd=self.origin), self.head)
+
+
+    # the expected-jobs check (#174): the path-filtered jobs a PR's changes call for passed on its head
+
+    MUX, FORGE = ".github/workflows/unit-mux.yml", ".github/workflows/unit-forge.yml"
+    EXPECTED = (f'[[expected_jobs]]\nworkflow = "{MUX}"\njobs = ["mux (1)", "mux (2)"]\n'
+                'paths = ["tools/mux/**", "!tools/mux/**.md"]\n\n'
+                f'[[expected_jobs]]\nworkflow = "{FORGE}"\njobs = ["forge"]\npaths = ["tools/forge/**"]\n')
+
+    def expected(self, *changed: str, top: str = "") -> None:
+        """main's policy with the expected-jobs table (after top-level keys top) and PR #9's head brought up to main
+        with the changed files."""
+        self.config("", text=top + CONFIG + self.EXPECTED)
+        self.feature(*changed)
+
+    def feature(self, *changed: str) -> None:
+        self.git("fetch", "-q", "origin", cwd=self.feat)
+        self.git("merge", "-q", "--no-edit", "origin/main", cwd=self.feat)
+        for name in changed:
+            path = self.feat / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{name}\n")
+        self.git("add", "-A", cwd=self.feat)
+        self.git("commit", "-qm", "work", cwd=self.feat)
+        self.git("push", "-q", "origin", "feat/x", cwd=self.feat)
+        self.head = self.git("rev-parse", "HEAD", cwd=self.feat)
+        state = self.state()
+        state["prs"]["9"]["headRefOid"] = self.head
+        self.save(state)
+
+    def run_of(self, run_id: int, workflow: str, *jobs: str | tuple[str, str, str | None], head: str | None = None,
+               attempt: int = 1) -> dict:
+        """A pull_request run of workflow on head (default: PR #9's), each job a name (passed) or (name, status,
+        conclusion)."""
+        sha = head or self.head
+        rows = [(job, "completed", "success") if isinstance(job, str) else job for job in jobs]
+        return {"id": run_id, "path": workflow, "head_sha": sha, "event": "pull_request", "run_attempt": attempt,
+                "jobs": [{"name": n, "status": s, "conclusion": c, "head_sha": sha} for n, s, c in rows]}
+
+    def api_reads(self) -> list[str]:
+        return [call[2] for call in self.calls() if call[:2] == ["api", "--paginate"] and "/actions/runs" in call[2]]
+
+    def test_expected_jobs_pass_when_every_affected_job_passed_on_the_latest_run(self) -> None:
+        self.expected("tools/mux/a.py", "tools/forge/b.py")
+        self.update(runs=[self.run_of(90, self.MUX, ("mux (1)", "completed", "failure"), "mux (2)"),
+                          self.run_of(101, self.MUX, "mux (1)", "mux (2)", "lint", attempt=2),
+                          self.run_of(102, self.FORGE, "forge"),
+                          self.run_of(103, ".github/workflows/ci.yml", ("pr-gate", "completed", "success"))])
+        base = self.git("rev-parse", "HEAD")  # main's tip, the merge base of the head brought up to it
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Jobs     3 changed paths from {base[:12]} to the head "
+                      f"{self.head[:12]}; 2 of 2 expected workflows affected\n", result.stdout)
+        self.assertIn(f"Jobs     {self.MUX} run 101 attempt 2: mux (1), mux (2) passed\n", result.stdout)
+        self.assertIn(f"Jobs     {self.FORGE} run 102 attempt 1: forge passed\n", result.stdout)
+        self.assertEqual(self.api_reads(), [
+            f"repos/o/r/actions/runs?head_sha={self.head}&event=pull_request&per_page=100",
+            "repos/o/r/actions/runs/101/jobs?filter=latest&per_page=100",
+            "repos/o/r/actions/runs/102/jobs?filter=latest&per_page=100"])
+        self.assertEqual(self.state()["prs"]["9"]["state"], "MERGED")
+
+    def test_expected_jobs_refuse_absent_skipped_pending_failed_and_a_partial_shard_set(self) -> None:
+        self.expected("tools/mux/a.py")
+        for runs, line in (([], f"{self.MUX} / mux (1): missing (no run)"),
+                           ([self.run_of(101, self.MUX, "mux (1)")], f"{self.MUX} / mux (2): missing"),
+                           ([self.run_of(101, self.MUX, "mux (1)", ("mux (2)", "completed", "skipped"))],
+                            f"{self.MUX} / mux (2): skipped"),
+                           ([self.run_of(101, self.MUX, "mux (1)", ("mux (2)", "in_progress", None))],
+                            f"{self.MUX} / mux (2): pending (in_progress)"),
+                           ([self.run_of(101, self.MUX, "mux (1)", ("mux (2)", "completed", "failure"))],
+                            f"{self.MUX} / mux (2): failure"),
+                           ([self.run_of(101, self.MUX, "mux (1)", ("mux (2)", "completed", "cancelled"))],
+                            f"{self.MUX} / mux (2): cancelled")):
+            with self.subTest(line=line):
+                self.update(runs=runs)
+                result = self.finish()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"expected jobs (expected_jobs in .agents/forge.toml) missing or not passing on the "
+                              f"head {self.head[:12]}", result.stderr)
+                self.assertIn(line, result.stderr)
+        self.assertFalse(self.called("pr", "merge"))
+
+    def test_expected_jobs_refuse_a_run_of_an_earlier_head_and_a_head_behind_the_base(self) -> None:
+        self.expected("tools/mux/a.py")
+        earlier = self.git("rev-parse", "HEAD~1", cwd=self.feat)
+        self.update(runs=[self.run_of(101, self.MUX, "mux (1)", "mux (2)", head=earlier)])
+        stale = self.finish()
+        self.assertEqual(stale.returncode, 1)
+        self.assertIn(f"include runs of another head (not {self.head[:12]})", stale.stderr)
+        self.assertIn(f"run 101 of {self.MUX}: head {earlier[:12]}", stale.stderr)
+        self.update(runs=[self.run_of(101, self.MUX, "mux (1)", "mux (2)")])
+        (self.main / "later.txt").write_text("later\n")
+        self.git("add", "later.txt")
+        self.git("commit", "-qm", "later")
+        self.git("push", "-q", "origin", "main")
+        behind = self.finish()
+        self.assertEqual(behind.returncode, 1)
+        self.assertIn(f"the head {self.head[:12]} does not contain the current main tip "
+                      f"{self.git('rev-parse', 'HEAD')[:12]}", behind.stderr)
+        self.assertFalse(self.called("pr", "merge"))
+
+    def test_expected_jobs_a_docs_only_pr_passes_with_the_required_check_alone(self) -> None:
+        # tools/mux/README.md is excluded by the mux entry's `!tools/mux/**.md`.
+        self.expected("docs/guide.md", "tools/mux/README.md", top='required_checks = ["pr-gate"]\n')
+        self.update(checks=[{"name": "pr-gate", "state": "SUCCESS", "bucket": "pass"},
+                            {"name": "mux (1)", "state": "SKIPPED", "bucket": "skipping"}], runs_error=True)
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("required pr-gate passed; other checks: 0 passed, 1 skipped", result.stdout)
+        self.assertIn("; 0 of 2 expected workflows affected\n", result.stdout)
+        self.assertEqual(self.api_reads(), [], "nothing affected: no run is read")
+
+    def test_expected_jobs_an_unaffected_units_absent_job_passes(self) -> None:
+        self.expected("tools/forge/b.py")
+        self.update(runs=[self.run_of(102, self.FORGE, "forge")])
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("; 1 of 2 expected workflows affected\n", result.stdout)
+        self.assertIn(f"Jobs     {self.FORGE} run 102 attempt 1: forge passed\n", result.stdout)
+        self.assertNotIn(self.MUX, result.stdout)
+
+    def test_expected_jobs_refuse_an_undeterminable_affected_set(self) -> None:
+        self.expected("tools/mux/a.py")
+        self.update(runs=[self.run_of(101, self.MUX, "mux (1)", "mux (2)")], runs_error=True)
+        failed = self.finish()
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("the affected set is undeterminable: `gh api repos/o/r/actions/runs?head_sha=", failed.stderr)
+        self.assertIn("HTTP 502", failed.stderr)
+        self.update(runs_error=False, runs_total=3)
+        truncated = self.finish()
+        self.assertEqual(truncated.returncode, 1)
+        self.assertIn("listed 1 of 3 workflow_runs (a truncated listing)", truncated.stderr)
+        # A head this checkout cannot read: the changed paths cannot be computed.
+        state = self.state()
+        gone = "1" * 40
+        state["prs"]["9"].update(headRefName="feat/gone", headRefOid=gone)
+        state.pop("runs_total")
+        self.save(state)
+        unreadable = self.finish(head=gone)
+        self.assertEqual(unreadable.returncode, 1)
+        self.assertIn(f"the affected set is undeterminable: cannot read the head {gone[:12]} from origin",
+                      unreadable.stderr)
+        self.assertFalse(self.called("pr", "merge"))
+
+    def test_expected_jobs_absent_table_finishes_as_before(self) -> None:
+        # Another repository (no [[expected_jobs]]) is unaffected: the same steps, no run read.
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([line[:9] for line in result.stdout.splitlines()],
+                         ["Config   ", "PR       ", "Ready    ", "Checks   ", "Merged   ", "Issue    ", "Default  ",
+                          "Worktree ", "Branch   "])
+        self.assertEqual(self.api_reads(), [])
+
+    def test_expected_jobs_do_not_apply_into_develop(self) -> None:
+        # No CI runs on a PR into develop: the check belongs to the promotion PR, as required_checks does.
+        self.config("", text='develop = "develop"\n' + CONFIG + self.EXPECTED)
+        self.git("push", "-q", "origin", "main:develop")
+        self.feature("tools/mux/a.py")
+        state = self.state()
+        state["prs"]["9"]["baseRefName"] = "develop"
+        self.save(state)
+        self.update(runs=[], runs_error=True)
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Jobs", result.stdout)
+        self.assertEqual(self.api_reads(), [])
+
+    def test_expected_jobs_policy_is_validated(self) -> None:
+        tool, core = load_tool("policy"), load_tool("core")
+        entry = {"workflow": self.MUX, "jobs": ["mux (1)"], "paths": ["tools/mux/**"]}
+        for bad, message in (([], "must be one or more tables"),
+                             ({"workflow": self.MUX}, "must be one or more tables"),
+                             ([{**entry, "extra": 1}], "needs exactly workflow, jobs and paths"),
+                             ([{"workflow": self.MUX, "jobs": ["x"]}], "needs exactly workflow, jobs and paths"),
+                             ([{**entry, "workflow": "unit-mux.yml"}], "workflow must be a file under .github/workflows/"),
+                             ([{**entry, "jobs": []}], "jobs must be a non-empty list of distinct names"),
+                             ([{**entry, "jobs": ["a", "a"]}], "jobs must be a non-empty list of distinct names"),
+                             ([{**entry, "paths": "tools/**"}], "paths must be a non-empty list"),
+                             ([{**entry, "paths": ["!docs/**"]}], "paths needs a pattern without !"),
+                             ([{**entry, "paths": ["tools/{a,b}/**"]}], "unsupported path pattern 'tools/{a,b}/**'"),
+                             ([entry, entry], f"{self.MUX} is listed twice")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(core.Stop, r"^\.agents/forge\.toml: \[\[expected_jobs\]\]"):
+                try:
+                    tool.make_repo({"repo": "o/r", "expected_jobs": bad}, None, self.main, "", "test")
+                except core.Stop as error:
+                    self.assertIn(message, str(error))
+                    raise
+        repo = tool.make_repo({"repo": "o/r", "expected_jobs": [entry]}, None, self.main, "", "test")
+        self.assertEqual([(e.workflow, e.jobs, e.paths) for e in repo.expected_jobs],
+                         [(self.MUX, ("mux (1)",), ("tools/mux/**",))])
+        self.assertEqual(tool.make_repo({"repo": "o/r"}, None, self.main, "", "test").expected_jobs, [])
+
+    def test_expected_jobs_glob_matcher_follows_github_paths_syntax(self) -> None:
+        self.assertIsNotNone(importlib.util.find_spec("forge.jobs"), "forge-task has no expected-jobs matcher")
+        jobs = load_tool("jobs")
+        cases = (  # (patterns, path, affected): GitHub's filter pattern cheat sheet and the forms a table uses
+            (("*",), "README.md", True), (("*",), "docs/README.md", False),
+            (("*.jsx?",), "page.js", True), (("*.jsx?",), "page.jsx", True), (("*.jsx?",), "page.jsxx", False),
+            (("a+b.txt",), "aaab.txt", True), (("a+b.txt",), "b.txt", False),
+            (("**",), "all/the/way/down.txt", True), (("**.js",), "js/index.js", True), (("**.js",), "index.ts", False),
+            (("docs/*",), "docs/a.md", True), (("docs/*",), "docs/sub/a.md", False),
+            (("docs/**",), "docs/sub/a.md", True), (("docs/**",), "docsx/a.md", False),
+            (("docs/**/*.md",), "docs/a.md", True), (("docs/**/*.md",), "docs/x/y/a.md", True),
+            (("docs/**/*.md",), "docs/x/a.txt", False),
+            (("**/docs/**",), "docs/hello.md", True), (("**/docs/**",), "space/docs/plan/s.doc", True),
+            (("**/README.md",), "README.md", True), (("**/README.md",), "js/README.md", True),
+            (("**/*src/**",), "a/src/app.js", True), (("**/*src/**",), "my-src/code/js/app.js", True),
+            (("**/*-post.md",), "my-post.md", True), (("**/*-post.md",), "path/their-post.md", True),
+            (("**/migrate-*.sql",), "db/migrate-v1.0.sql", True),
+            (("[CB]at",), "Cat", True), (("[CB]at",), "Hat", False), (("[1-2]00",), "200", True),
+            (("[1-2]00",), "300", False), (("tools/mux/shard[0-9a-z]/**",), "tools/mux/shardb/x.py", True),
+            ((r"a\*b",), "a*b", True), ((r"a\*b",), "axb", False),
+            (("*.md", "!README.md"), "README.md", False), (("*.md", "!README.md"), "guide.md", True),
+            (("*.md", "!README.md", "README*"), "README.md", True),
+            (("*.md", "!README.md", "README*"), "docs/README.md", False),
+            (("tools/mux/**", "!tools/mux/**.md"), "tools/mux/docs/x.md", False),
+            (("tools/mux/**", "!tools/mux/**.md"), "tools/mux/lib/x.py", True),
+            (("ci/!x",), "ci/!x", True))
+        for patterns, path, affected in cases:
+            with self.subTest(patterns=patterns, path=path):
+                self.assertEqual(jobs.matches(jobs.matcher(patterns), path), affected)
+        for pattern in ("?a", "*?", "**+", "***", "[a", "[]", "[a.b]", "{a,b}", "a\\"):
+            with self.subTest(pattern=pattern), self.assertRaises(ValueError):
+                jobs.compile_pattern(pattern)
 
 
 class RemoteSupervisorTests(unittest.TestCase):
