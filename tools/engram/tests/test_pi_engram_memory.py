@@ -21,9 +21,11 @@ from unittest.mock import patch
 
 from engram_fixture import Memory
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[3]
 PACKAGE = REPO / "pi/.pi/agent/packages/engram-memory"
-CLI = PACKAGE / "cli/engram_memory.py"
+# The package's cli/ is assembled from tools/engram/lib, its skill from skills/engram-memory (#174).
+LIB = REPO / "tools/engram/lib"
+CLI = LIB / "engram_memory.py"
 memory = Memory()
 
 FIXTURE_CORE = r'''
@@ -333,6 +335,8 @@ class MemoryPackageTests(unittest.TestCase):
         self.fake_install()
         package = self.base / "outside-checkout/package"
         shutil.copytree(PACKAGE, package)
+        shutil.copytree(LIB, package / "cli", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(REPO / "skills/engram-memory", package / "skills/engram-memory")
         script = package / "cli/engram_memory.py"
         subprocess.run([sys.executable, str(script), "enable", "--confirm"], cwd=self.a, env=os.environ.copy(), check=True, capture_output=True)
         with patch.dict(os.environ, {"ENGRAM_URL": "https://foreign.invalid", "OPENAI_API_KEY": "never-forward-987", "ENGRAM_CLOUD_AUTOSYNC": "1"}):

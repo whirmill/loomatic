@@ -280,7 +280,7 @@ where this applies, and how to opt out:
 
 ```sh
 python3 scripts/check_antigravity_runtime.py
-uv run --locked pytest scripts/test_antigravity_bootstrap.py scripts/test_engram_bootstrap.py \
+uv run --locked pytest scripts/test_antigravity_bootstrap.py tools/engram/tests/test_engram_bootstrap.py \
   tools/helpers/tests/test_agent_signing.py scripts/test_lane_core.py scripts/test_lane_*.py
 python3 scripts/render_contracts.py
 ```

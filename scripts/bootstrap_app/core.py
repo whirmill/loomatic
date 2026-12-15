@@ -59,13 +59,15 @@ class CustomKind:
 
 CUSTOM_KINDS: dict[str, CustomKind] = {
     "sync_codex": CustomKind(("codex", "skills", "contracts"), "render_codex_config.py", "codex"),
-    "sync_pi": CustomKind(("pi", "skills", "contracts", "tools/gpu/catalog", pi_config.SAFE_RUN_SOURCE), "pi_config.py", "pi"),
+    "sync_pi": CustomKind(("pi", "skills", "contracts", "tools/gpu/catalog", pi_config.SAFE_RUN_SOURCE,
+                           pi_config.PI_MEMORY_SOURCE, "tools/engram/lib"), "pi_config.py", "pi"),
     "sync_claude": CustomKind(("claude", "skills", "contracts"), "claude_config.py", "managed",
                               claude_config, "Claude", skills=True),
     "sync_antigravity": CustomKind(("antigravity", "skills", "contracts", "mux/skills", engram_config.SKILL_SOURCE),
                                    "antigravity_config.py", "managed", antigravity_config, "Antigravity",
                                    preflight=True, skills=True),
-    "sync_engram": CustomKind(("engram", "pi/.pi/agent/packages/engram-memory/cli", engram_config.SKILL_SOURCE),
+    "sync_engram": CustomKind(("tools/engram/bin/agent-memory", "tools/engram/hooks", "tools/engram/lib",
+                               engram_config.SKILL_SOURCE),
                               "engram_config.py", "managed",
                               engram_config, "Engram", preflight=True, home_paths=True),
     "sync_worktrunk": CustomKind(("worktrunk", worktrunk_config.HYDRATE_SOURCE), "worktrunk_config.py", "managed",

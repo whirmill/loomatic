@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Shared Engram memory for Pi, Codex and Claude Code: files and hook registration.
 
-The CLI source is the Pi package's; every harness uses the same archive.
+The CLI source is tools/engram/lib, which the Pi package installs too; every harness uses the same archive.
 Hook entries are merged idempotently and never replace unrelated hooks. They run the
 hook on the interpreter the bootstrap records (harness_config.HOOK_PYTHON); sync
 drops every earlier sync's form of them (harness_config.drop_hook_matching: the former bare python3, the
@@ -15,9 +15,10 @@ from typing import Any
 from harness_config import (Write, drop_hook_matching, hook_python_command, hook_python_missing, hook_python_notice,
                             json_write, managed_commands, merge_hooks, pending, read_json, read_settings, safe_target)
 
-CLI_SOURCE = "pi/.pi/agent/packages/engram-memory/cli/engram_memory.py"
-# The one engram-memory skill: Pi loads it from its package, the other harnesses get a copy.
-SKILL_SOURCE = "pi/.pi/agent/packages/engram-memory/skills/engram-memory/SKILL.md"
+# The memory CLI lives in tools/engram (#174); the Pi package's cli/ is assembled from it (pi_config.py).
+CLI_SOURCE = "tools/engram/lib/engram_memory.py"
+# The one engram-memory skill: Pi loads it from its package (assembled there), the other harnesses get a copy.
+SKILL_SOURCE = "skills/engram-memory/SKILL.md"
 # The CLI's modules, exact files only; the Pi package installs them too (pi_config.py).
 APP_MODULES = ("__init__.py", "archive.py", "base.py", "binary.py", "commands.py", "config.py", "doctor.py",
                "notes.py", "relevance.py", "rekey.py", "store.py", "sync.py", "sync_state.py", "text.py")
@@ -27,8 +28,8 @@ FILES = (
     *((f"{CLI_SOURCE.rpartition('/')[0]}/engram_app/{name}", f".local/share/agent-memory/engram_app/{name}", 0o644)
       for name in APP_MODULES),
     (CLI_SOURCE, ".local/share/agent-memory/engram_memory.py", 0o644),
-    ("engram/hooks/agent-memory-hook", HOOK_TARGET, 0o755),
-    ("engram/bin/agent-memory", ".local/bin/agent-memory", 0o755),
+    ("tools/engram/hooks/agent-memory-hook", HOOK_TARGET, 0o755),
+    ("tools/engram/bin/agent-memory", ".local/bin/agent-memory", 0o755),
     (SKILL_SOURCE, ".codex/skills/engram-memory/SKILL.md", 0o644),
     (SKILL_SOURCE, ".claude/skills/engram-memory/SKILL.md", 0o644),
 )
