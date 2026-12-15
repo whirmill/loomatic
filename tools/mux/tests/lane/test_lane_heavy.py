@@ -598,7 +598,8 @@ class HermeticGuardTests(unittest.TestCase):
         # catches a call that slips through without it (lane swallows a failing status). Only a path that
         # resolves the executable counts; a bare source path used as data (check_all's registry map) does not.
         runs_tool = re.compile(r'with_name\("lane-heavy"\)|/\s*"tools/mux/bin/lane-heavy"')
-        users = [path for path in sorted((ROOT / "scripts").glob("test_*.py")) if runs_tool.search(path.read_text())]
+        tests = [*(ROOT / "scripts").glob("test_*.py"), *(ROOT / "tools").glob("*/tests/**/test_*.py")]
+        users = [path for path in sorted(tests) if runs_tool.search(path.read_text())]
         self.assertIn(Path(__file__).resolve(), users)
         missing = [path.name for path in users if "LANE_HEAVY_DIR" not in path.read_text()]
         self.assertEqual(missing, [])

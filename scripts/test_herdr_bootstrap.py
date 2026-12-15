@@ -87,7 +87,7 @@ class HerdrBootstrapTests(unittest.TestCase):
             expected_shebang = b"#!" + os.fsencode(home / ".local/lib/loomatic/python3") + b"\n"
             for name in ("herdr-layout", "herdr-service", "herdr-job", "via-mac-egress"):
                 tool = home / ".local/bin" / name
-                source = (REPO / ("tools/helpers/bin" if name == "via-mac-egress" else "herdr/bin") / name).read_bytes()
+                source = (REPO / ("tools/helpers/bin" if name == "via-mac-egress" else "tools/mux/bin") / name).read_bytes()
                 self.assertTrue(source.startswith(b"#!/usr/bin/env python3\n"), name)
                 self.assertEqual(tool.read_bytes(), expected_shebang + source.removeprefix(b"#!/usr/bin/env python3\n"))
                 self.assertTrue(os.access(tool, os.X_OK))

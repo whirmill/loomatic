@@ -925,6 +925,7 @@ class PiBootstrapTests(unittest.TestCase):
                     app = self.app(home, repo=repo)
                     if failing:
                         shutil.copytree(REPO / "git", repo / "git")
+                        shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
                         sync = app.sync_component
                         def fail(name: str) -> None:
                             if name == "git":
@@ -956,6 +957,7 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")
             shutil.copytree(REPO / "git", repo / "git")
+            shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
             link = home / ".pi/agent/skills"
             link.parent.mkdir(parents=True)
             link.symlink_to(repo / "skills", target_is_directory=True)
@@ -1026,6 +1028,7 @@ class PiBootstrapTests(unittest.TestCase):
                 app = self.app(home, repo=repo)
                 if failing:
                     shutil.copytree(REPO / "git", repo / "git")
+                    shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
                     original = app.sync_component
                     def fail(name: str) -> None:
                         if name == "git":
