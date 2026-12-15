@@ -923,7 +923,7 @@ reference before a merge:
 ```sh
 python3 scripts/check_all.py                 # the hermetic suite (pytest -n auto), with one retry of failures
 uv run pytest -n auto                        # the same suite, without the retry
-uv run pytest scripts/test_forge_task.py     # the focused tests of an area (-k, ::Class::test as usual)
+uv run pytest tools/forge/tests/test_forge_task.py     # the focused tests of an area (-k, ::Class::test as usual)
 uv run ruff check                            # lint (pyproject.toml [tool.ruff])
 node scripts/check_pi_runtime.mjs            # when Pi is installed
 node scripts/check_pi_packages.mjs
@@ -983,7 +983,7 @@ line exempts a string that is never a PATH.
 interpreter when that has pytest and pytest-xdist, else through `uv run
 --locked` (the dev group). `--jobs N|auto` (default `auto`, one worker per CPU)
 is pytest-xdist's `-n`; `--jobs 1` runs without workers. Arguments after `--` go
-to pytest unchanged (`check_all.py -- scripts/test_forge_task.py -k finish`). A
+to pytest unchanged (`check_all.py -- tools/forge/tests/test_forge_task.py -k finish`). A
 failed run is retried once (`--no-retry`: never): only the failed tests, without
 workers, by the ids the test kit's plugin records (a unittest `subTest`'s failure
 included, which pytest's own `--last-failed` misses), each named on a `[check_all] RETRY <test>`

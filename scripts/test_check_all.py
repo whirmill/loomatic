@@ -174,6 +174,13 @@ def test_a_moved_helper_calls_for_the_runtime_check_of_its_component() -> None:
     assert check_all.selected({"tools/helpers/bin/agent-aware-ssh-sign"}, "") == []
 
 
+def test_the_moved_forge_scripts_call_for_the_runtime_check_of_each_harness_that_installs_them() -> None:
+    # forge-task left skills/forge-pr-workflow/scripts for tools/forge/lib (#174); it still calls for the checks of the
+    # harnesses with runtime checks that install the skill, as skills/ did.
+    for path in ("tools/forge/lib/forge_task.py", "tools/forge/lib/forge/finishing.py"):
+        assert check_all.selected({path}, "") == check_all.selected({"skills/forge-pr-workflow/SKILL.md"}, "") \
+            == ["pi", "claude", "antigravity"], path
+
 def test_a_moved_engram_source_calls_for_the_runtime_checks_that_cover_it() -> None:
     # The memory CLI, its launchers and hook left engram/ and the Pi package for tools/engram, its skill for
     # skills/engram-memory (#174); each still calls for the checks its former path did, the tests and bench for none.

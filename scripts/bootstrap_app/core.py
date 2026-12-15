@@ -16,6 +16,7 @@ import engram_config
 import loomatic_paths
 import orchestration_config
 import pi_config
+import skill_selection
 import vast_llm
 import worktrunk_config
 
@@ -58,12 +59,14 @@ class CustomKind:
 
 
 CUSTOM_KINDS: dict[str, CustomKind] = {
-    "sync_codex": CustomKind(("codex", "skills", "contracts"), "render_codex_config.py", "codex"),
-    "sync_pi": CustomKind(("pi", "skills", "contracts", "tools/gpu/catalog", pi_config.SAFE_RUN_SOURCE,
-                           pi_config.PI_MEMORY_SOURCE, "tools/engram/lib"), "pi_config.py", "pi"),
-    "sync_claude": CustomKind(("claude", "skills", "contracts"), "claude_config.py", "managed",
-                              claude_config, "Claude", skills=True),
-    "sync_antigravity": CustomKind(("antigravity", "skills", "contracts", "mux/skills", engram_config.SKILL_SOURCE),
+    "sync_codex": CustomKind(("codex", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"),
+                             "render_codex_config.py", "codex"),
+    "sync_pi": CustomKind(("pi", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts", "tools/gpu/catalog",
+                           pi_config.SAFE_RUN_SOURCE, pi_config.PI_MEMORY_SOURCE, "tools/engram/lib"), "pi_config.py", "pi"),
+    "sync_claude": CustomKind(("claude", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"), "claude_config.py",
+                              "managed", claude_config, "Claude", skills=True),
+    "sync_antigravity": CustomKind(("antigravity", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts",
+                                    "mux/skills", engram_config.SKILL_SOURCE),
                                    "antigravity_config.py", "managed", antigravity_config, "Antigravity",
                                    preflight=True, skills=True),
     "sync_engram": CustomKind(("tools/engram/bin/agent-memory", "tools/engram/hooks", "tools/engram/lib",

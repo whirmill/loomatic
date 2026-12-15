@@ -158,7 +158,7 @@ Otherwise change a default in the file named above in your checkout.
 
 ```sh
 python3 scripts/check_all.py               # the hermetic gate: the pytest suite (xdist), tests in temporary homes
-uv run pytest scripts/test_forge_task.py   # the focused tests of one area
+uv run pytest tools/forge/tests/test_forge_task.py   # the focused tests of one area
 uv run ruff check                          # lint
 python3 scripts/check_all.py --changed     # on a workstation: adds the installed-runtime checks the change needs
 python3 scripts/check_all.py --changed --runtime-only  # a promotion pull request's local part: only those runtime checks

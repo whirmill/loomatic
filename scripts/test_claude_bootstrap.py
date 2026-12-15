@@ -83,6 +83,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
             sources = {path.relative_to(root).as_posix() for path in root.rglob("*")
                        if path.is_file() and not {"__pycache__", "agents"} & set(path.relative_to(root).parts)
                        and path.name != ".DS_Store"}
+            sources |= set(selection.sources.get(name, {}))  # assembled from tools/ (test_skill_selection.py)
             with self.subTest(skill=name):
                 self.assertEqual(set(files), sources)
 
@@ -211,7 +212,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
             checks = root / "skills/implementation/scripts/focused_checks.py"
             self.assertEqual(checks.read_bytes(), (REPO / "skills/implementation/scripts/focused_checks.py").read_bytes())
             forge = root / "skills/forge-pr-workflow/scripts/forge_task.py"
-            self.assertEqual(forge.read_bytes(), (REPO / "skills/forge-pr-workflow/scripts/forge_task.py").read_bytes())
+            self.assertEqual(forge.read_bytes(), (REPO / "tools/forge/lib/forge_task.py").read_bytes())
             self.assertEqual(forge.stat().st_mode & 0o777, 0o755)
             self.assertFalse((home / ".pi").exists())
             # Under ~/.local the install writes only its record, beside its backups, and the link to

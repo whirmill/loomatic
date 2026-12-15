@@ -14,10 +14,8 @@ from pathlib import Path
 from unittest import mock
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 sys.dont_write_bytecode = True  # no __pycache__ in the skill or scripts
-sys.path.insert(0, str(ROOT / "skills/forge-pr-workflow/scripts"))
-sys.path.insert(0, str(ROOT / "scripts"))
 machine_list = importlib.import_module("forge.machine_list")
 
 # Each fake logs its argv, then answers from $FAKE_DIR/<name>.out (exit code in <name>.code, a delay in <name>.sleep).

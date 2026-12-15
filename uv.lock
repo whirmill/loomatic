@@ -13,6 +13,7 @@ members = [
     "loomatic",
     "loomatic-discord",
     "loomatic-engram",
+    "loomatic-forge",
     "loomatic-gpu",
     "loomatic-helpers",
     "loomatic-testkit",
@@ -87,6 +88,21 @@ dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
 name = "loomatic-engram"
 version = "0"
 source = { virtual = "tools/engram" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
+
+[[package]]
+name = "loomatic-forge"
+version = "0"
+source = { virtual = "tools/forge" }
 
 [package.dev-dependencies]
 dev = [

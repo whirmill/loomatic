@@ -20,8 +20,8 @@ from types import SimpleNamespace
 from unittest import mock
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "skills/forge-pr-workflow/scripts/forge_task.py"
+ROOT = Path(__file__).resolve().parents[3]
+TOOL = ROOT / "tools/forge/lib/forge_task.py"
 FAKE_GH = r'''#!/usr/bin/env python3
 import json, os, re, subprocess, sys
 args = sys.argv[1:]
@@ -217,11 +217,9 @@ PROJECT = {"id": "PVT_1", "title": "Work", "field": {"id": "F_1", "options": [
 def load_tool(module: str):
     """A module of forge-task's package, without writing bytecode into the sources."""
     written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    sys.path.insert(0, str(TOOL.parent))
     try:
         return importlib.import_module(f"forge.{module}")
     finally:
-        sys.path.remove(str(TOOL.parent))
         sys.dont_write_bytecode = written
 
 
