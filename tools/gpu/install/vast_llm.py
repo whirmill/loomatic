@@ -10,8 +10,8 @@ import sys
 from pathlib import Path
 
 # The same receipts, link checks, atomic writes and additive Pi merge as colab-llm.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "colab-llm/lib"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vast-llm/lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "providers/colab/lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "providers/vast/lib"))
 from colab_profiles import allow_models, enable_package, fingerprint, merge_models, read_object, safe_target  # noqa: E402
 from colab_llm import PACKAGE, Write, agent_dir, apply, package_files, package_targets, read_receipt, receipt_paths, receipt_writes  # noqa: E402,F401  (apply and PACKAGE are part of this module's interface)
 import vast_profiles  # noqa: E402
@@ -21,6 +21,11 @@ SOURCES = ("vast-llm", "lib/flow.sh", "lib/vast_profiles.py", "lib/vast_bench.py
            "remote/fetch.py", "remote/serve.sh", "remote/sv.sh", "remote/probe.sh", "remote/guard.py", "remote/arm-guard.sh")
 EXECUTABLE = {"vast-llm", "lib/vast_profiles.py", "lib/vast_bench.py", "remote/setup.sh", "remote/serve.sh",
               "remote/probe.sh", "remote/arm-guard.sh"}
+
+
+def source(repo: Path, name: str) -> Path:
+    """The repository file installed as code/<name>: the kit's own, but the flow shared with azure-llm."""
+    return repo / ("tools/gpu/lib/flow.sh" if name == "lib/flow.sh" else f"tools/gpu/providers/vast/{name}")
 
 
 def key_path(home: Path) -> Path:
@@ -46,12 +51,12 @@ def plan(repo: Path, home: Path) -> list[Write]:
         if path.resolve().is_relative_to(repo.resolve()):
             raise ValueError("vast-llm target must not be inside the repository")
     hashes = read_receipt(code, "vast-llm")
-    catalog = repo / "llm-catalog/catalog.json"
-    vast_profiles.load(repo / "vast-llm/profiles.json", catalog)  # never install profiles the launcher would reject
-    desired = {f"code/{name}": (code / name, (repo / "vast-llm" / name).read_bytes(), 0o755 if name in EXECUTABLE else 0o644)
+    catalog = repo / "tools/gpu/catalog/catalog.json"
+    vast_profiles.load(repo / "tools/gpu/providers/vast/profiles.json", catalog)  # never install profiles the launcher would reject
+    desired = {f"code/{name}": (code / name, source(repo, name).read_bytes(), 0o755 if name in EXECUTABLE else 0o644)
                for name in SOURCES}
     desired["code/lib/colab_profiles.py"] = (code / "lib/colab_profiles.py",
-                                             (repo / "colab-llm/lib/colab_profiles.py").read_bytes(), 0o644)
+                                             (repo / "tools/gpu/providers/colab/lib/colab_profiles.py").read_bytes(), 0o644)
     desired["code/catalog.json"] = (code / "catalog.json", catalog.read_bytes(), 0o644)
     launcher = f'#!/usr/bin/env bash\n# Managed vast-llm launcher by loomatic.\nexec {shlex.quote(str(code / "vast-llm"))} "$@"\n'
     desired["launcher"] = (home / ".local/bin/vast-llm", launcher.encode(), 0o755)
@@ -77,7 +82,7 @@ def plan(repo: Path, home: Path) -> list[Write]:
         writes.append(Write(settings, (json.dumps(merged_settings, indent=2) + "\n").encode()))
     models = agent / "models.json"
     current_models = read_object(models)
-    document = vast_profiles.load(repo / "vast-llm/profiles.json", catalog)
+    document = vast_profiles.load(repo / "tools/gpu/providers/vast/profiles.json", catalog)
     merged = merge_models(current_models, vast_profiles.provider(document, os.environ.get("VAST_LLM_PORT", "18081")), name="vast")
     if merged != current_models:
         writes.append(Write(models, (json.dumps(merged, indent=2) + "\n").encode()))

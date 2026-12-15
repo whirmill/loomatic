@@ -23,8 +23,8 @@ from typing import Any
 
 KIT = Path(__file__).resolve().parents[1]
 # The same additive merge, lock and atomic write as colab-llm's pi-sync: the bootstrap installs a copy
-# next to this file; in the checkout it is read from colab-llm/lib.
-sys.path[:0] = [str(KIT / "lib"), str(KIT.parent / "colab-llm/lib")]
+# next to this file; in the checkout it is read from tools/gpu/providers/colab/lib.
+sys.path[:0] = [str(KIT / "lib"), str(KIT.parent / "colab/lib")]
 from colab_profiles import configuration_lock, fingerprint, load_catalog, merge_models, read_object, write_private  # noqa: E402
 
 PROFILES = Path(os.environ.get("VAST_LLM_PROFILES") or KIT / "profiles.json")
@@ -49,10 +49,10 @@ RESERVED = {
 
 
 def load(path: Path = PROFILES, catalog: Path | None = None) -> dict[str, Any]:
-    """Profiles plus the shared model catalog (llm-catalog/catalog.json), validated together."""
+    """Profiles plus the shared model catalog (tools/gpu/catalog/catalog.json), validated together."""
     doc = read_object(path)
     if "models" in doc:
-        raise ValueError("vast-llm profiles: models live in the shared catalog (llm-catalog/catalog.json)")
+        raise ValueError("vast-llm profiles: models live in the shared catalog (tools/gpu/catalog/catalog.json)")
     doc["models"] = load_catalog(catalog)
     for key in ("runtimes", "models", "profiles"):
         if not isinstance(doc.get(key), dict) or not doc[key]:

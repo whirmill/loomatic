@@ -33,11 +33,13 @@ on_error() { local rc=$?; say "failed: line $1 (exit $rc); Azure resources may s
 trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
-# The shared vast-llm pieces: installed next to this file by the bootstrap, else read from the checkout.
-if [ -f "$DIR/lib/flow.sh" ]; then SHARED=$DIR; else SHARED=$(cd "$DIR/../vast-llm" && pwd); fi
+# The shared vast-llm pieces and flow: installed next to this file by the bootstrap, else read from the checkout
+# (tools/gpu/providers/vast and tools/gpu/lib).
+if [ -f "$DIR/lib/flow.sh" ]; then SHARED=$DIR FLOW=$DIR/lib
+else SHARED=$(cd "$DIR/../vast" && pwd) FLOW=$(cd "$DIR/../../lib" && pwd); fi
 KIT=azure-llm KIT_ENV=AZURE_LLM RETRY_HINT='run azure-llm up again (another VM may get a faster link)'
-# shellcheck source-path=SCRIPTDIR source=../vast-llm/lib/flow.sh
-. "$SHARED/lib/flow.sh"
+# shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
+. "$FLOW/flow.sh"
 STATE_DIR="$HOME/.local/state/azure-llm"
 STATE="$STATE_DIR/session"
 SSHDIR="$STATE_DIR/ssh"
