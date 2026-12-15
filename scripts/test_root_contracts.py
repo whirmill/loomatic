@@ -82,7 +82,7 @@ class RootContractTests(unittest.TestCase):
         for harness, target in TARGETS.items():
             with self.subTest(harness=harness):
                 self.assertEqual(target.read_text(), render(harness),
-                                 "edit contracts/ and run scripts/render_contracts.py --write")
+                                 "edit contracts/ and run python3 installer/sync.py render-contracts --write")
 
     def test_every_template_includes_every_shared_fragment(self) -> None:
         fragments = {f"{{{{common/{path.name}}}}}" for path in (SOURCE / "common").glob("*.md")}
@@ -138,7 +138,7 @@ class RootContractTests(unittest.TestCase):
         self.assertEqual(partial["runtime"], DEFAULTS["runtime"])
         self.assertIn("quoted copy for French readers", render("codex", profile=partial))
         # The documented example states exactly the defaults.
-        self.assertEqual(parse_profile((ROOT / "config/profile.example.toml").read_text()), DEFAULTS)
+        self.assertEqual(parse_profile((ROOT / "contracts/profile.example.toml").read_text()), DEFAULTS)
 
     def test_a_bad_profile_is_refused(self) -> None:
         for text, words in (("[colour]\nx = 'y'\n", "unknown table [colour]"),
@@ -159,7 +159,7 @@ class RootContractTests(unittest.TestCase):
                 render("x", source)
 
     def test_bootstrap_installs_the_render_with_the_home_profile(self) -> None:
-        manifest = load_manifest(ROOT / "config/bootstrap.toml")
+        manifest = load_manifest(ROOT / "installer/manifest.toml")
         for profile in (None, BILINGUAL):
             with self.subTest(profile=bool(profile)), tempfile.TemporaryDirectory() as raw:
                 home = Path(raw).resolve()
@@ -180,7 +180,7 @@ class RootContractTests(unittest.TestCase):
                     self.assertEqual(installed_drift(home), list(INSTALLED.values()))
 
     def test_a_bad_profile_stops_the_install_before_any_write(self) -> None:
-        manifest = load_manifest(ROOT / "config/bootstrap.toml")
+        manifest = load_manifest(ROOT / "installer/manifest.toml")
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             (home / PROFILE).parent.mkdir(parents=True)

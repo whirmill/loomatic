@@ -21,7 +21,7 @@ from pathlib import Path
 from bootstrap import BACKUP_ROOT, BootstrapApp
 
 REPO = Path(__file__).resolve().parents[2]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text(encoding="utf-8"))
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text(encoding="utf-8"))
 ANTIGEN_DIRECTIVE = re.compile(r"^\s*antigen\s+(use|bundle|theme)\s+([^\s#]+)")
 FAKE_ZWC = b"\x07\x06\x05\x04fake-antigen-zwc"
 

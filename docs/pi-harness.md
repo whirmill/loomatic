@@ -3,12 +3,12 @@
 Pi is a default macOS/Linux component. The shipped root default is the author's choice (the
 [README's default models](../README.md#default-models), set in `dotfiles/pi/.pi/agent/settings.json`), on the Google
 AI Ultra plan (`google-ai-ultra`, a Pi subscription provider: the user signs in with `/login google-ai-ultra`,
-again every 7 days; no key is synced, and `scripts/check_pi_runtime.mjs` names a missing login); change it there, and
+again every 7 days; no key is synced, and `installer/checks/check_pi_runtime.mjs` names a missing login); change it there, and
 explicit model/provider choices remain user-owned. The picker (`enabledModels`) offers
 Google AI Ultra Gemini 4 Neon, Hydrogen and Carbon, GPT-6 Luna through `openai-codex` (the ChatGPT plan's Codex
 service), Anthropic Claude Fable 5.1, Haiku 5.5, Opus 5.5 and Sonnet 5.5, OpenRouter DeepSeek V4.1 Flash, GPT-6.2 Sol, Claude Opus 5.5, Claude Haiku 5.5, Gemini 4 Neon and
 Gemini 3.8 Flash. Sync removes the entries the picker dropped
-(dotfiles/pi/retired-settings.toml): Sol 6.1, Astra, GPT-5.6 Terra, Claude Opus 5, Sonnet 5 and
+(installer/legacy/pi/retired-settings.toml): Sol 6.1, Astra, GPT-5.6 Terra, Claude Opus 5, Sonnet 5 and
 Fable 5, OpenRouter MiMo V2.6 Flash and Qwen3 Coder Next, the `openai` sign-in GPT-6 Luna and the
 Z.ai GLM 5.3 models. Pi now has **no native
 subagent system**. All useful delegation, same or different harness, uses separate
@@ -17,17 +17,17 @@ root CLI sessions through [Rex or Herdr orchestration](orchestration.md).
 ## Install, sync and verification
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages pi,mux,herdr,orchestration --dependencies pi-coding-agent,worktrunk,agent-search,agent-shell,agent-checks
-python3 scripts/bootstrap.py install --yes --packages pi,orchestration --skip-dependency-install
-uv run pytest scripts/test_pi_bootstrap.py scripts/test_pi_package_manifests.py scripts/test_orchestration.py \
+python3 installer/sync.py install --yes --packages pi,mux,herdr,orchestration --dependencies pi-coding-agent,worktrunk,agent-search,agent-shell,agent-checks
+python3 installer/sync.py install --yes --packages pi,orchestration --skip-dependency-install
+uv run pytest installer/tests/test_pi_bootstrap.py scripts/test_pi_package_manifests.py installer/tests/test_orchestration.py \
   tools/engram/tests/test_pi_engram_memory.py scripts/test_pi_browser_helper.py
-python3 scripts/check_agent_shell_tools.py
+python3 installer/checks/check_agent_shell_tools.py
 node pi-packages/pi-loomatic-core/test/test_pi_rex_status.mjs  # one of the pi-packages/*/test/*.mjs package tests
-node scripts/check_pi_runtime.mjs
-node scripts/check_pi_packages.mjs
-node scripts/check_pi_engram_extension.mjs
-node scripts/check_pi_render.mjs
-node scripts/check_pi_background.mjs
+node installer/checks/check_pi_runtime.mjs
+node installer/checks/check_pi_packages.mjs
+node installer/checks/check_pi_engram_extension.mjs
+node installer/checks/check_pi_render.mjs
+node installer/checks/check_pi_background.mjs
 ```
 
 Runtime checks are offline, no paid inference. Full install resolves exactly Pi 1.9.1
@@ -73,7 +73,7 @@ Formerly managed files are retired through the shared fingerprint manifest
 ([Retiring managed files](repository-map.md#retiring-managed-files)). Settings the
 baseline drops (a settings.json key, a model no longer selectable, a skill
 exclusion, a package entry, a web-search.json key, a models.json model) go in
-`dotfiles/pi/retired-settings.toml`: sync removes each only while the installed entry or
+`installer/legacy/pi/retired-settings.toml`: sync removes each only while the installed entry or
 value is exactly the formerly managed one, so anything you changed or added stays
 (a retired model's thinking level goes with it). List a package as the baseline
 last wrote it, and a models.json model (`[[models_json]]`) by provider, id and
@@ -134,7 +134,7 @@ clipboard as before.
   --omit=dev --omit=peer --ignore-scripts --before <components.pi.npm_before>` in
   ~/.pi/agent/packages/pi-render when the lockfile or cutoff changes; with
   `--skip-dependency-install` that step is skipped and reported, and rows draw plain text.
-  `scripts/check_pi_render.mjs` (installed runtime) checks real highlighting.
+  `installer/checks/check_pi_render.mjs` (installed runtime) checks real highlighting.
 - pi-web-access 0.48.0: `web_search`, `fetch_content` (Readability, PDFs, GitHub
   repos cloned per session) and `get_search_content`. Managed defaults merged into
   ~/.pi/agent/web-search.json: DuckDuckGo as the only allowed search provider, no
@@ -239,7 +239,7 @@ A provider of your own (another endpoint, or the same OpenRouter endpoint under 
 machine-local: add it to `~/.pi/agent/models.json` with `"apiKey": "$YOUR_VARIABLE"` (Pi reads that
 variable at request time; export it in secrets.zsh), and its `<provider>/<model>` entries to `enabledModels` and
 `modelThinkingLevels` in `~/.pi/agent/settings.json`. Sync keeps all three, never syncs that key and
-never removes a provider; only a model listed in dotfiles/pi/retired-settings.toml goes, and only while its
+never removes a provider; only a model listed in installer/legacy/pi/retired-settings.toml goes, and only while its
 entry still equals a table the baseline once shipped. Choose it explicitly, never as a fallback.
 A resumed session retains its native model/provider until explicitly changed.
 
@@ -297,7 +297,7 @@ lists running jobs (these and this pane's or lane's `mux-job` jobs) while there 
 `/jobs` shows a job's last lines, focuses a `mux-job` job's own pane (its Rex block or
 Herdr tab), or stops a job
 (`/jobs tail|focus|stop <name>`). `pi-packages/pi-loomatic-core/test/test_pi_background.mjs` tests it on a stub SDK;
-`scripts/check_pi_background.mjs` (a Pi runtime check) runs it on the pinned Pi's real `bash`.
+`installer/checks/check_pi_background.mjs` (a Pi runtime check) runs it on the pinned Pi's real `bash`.
 
 The lane authority guard's `lane-authority.ts` is retired (#167;
 [lane authority](orchestration.md#lane-authority)): the `pi` component retires the installed copy by fingerprint.

@@ -22,7 +22,7 @@ spec.loader.exec_module(module)
 
 
 def playwright_manifest():
-    manifest=load_manifest(ROOT/'config/bootstrap.toml')
+    manifest=load_manifest(ROOT/'installer/manifest.toml')
     return manifest, manifest['dependencies']['playwright-cli']
 
 

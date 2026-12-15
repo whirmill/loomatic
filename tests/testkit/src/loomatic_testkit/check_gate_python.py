@@ -26,7 +26,7 @@ from pathlib import Path
 # tests/testkit/src/loomatic_testkit/: the editable test kit runs from the repository.
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPTS = ROOT / "scripts"
-TEST_ROOTS = ("tests/testkit", "tests/pi-testkit", "tests/repo", "tests/dotfiles")
+TEST_ROOTS = ("tests/testkit", "tests/pi-testkit", "tests/repo", "tests/dotfiles", "installer/tests")
 MEMBER_TESTS = "tools/*/tests"  # each member's, as it moves in (#174)
 SHARED = ("tools/mux/tests/fakes/fake_rex_hygiene.py", "tools/mux/tests/fakes/fake_mux_fixtures.py",
           "tools/engram/tests/engram_fixture.py", "tests/testkit/src/history_fixtures.py")

@@ -1,15 +1,28 @@
 # Bootstrap reference
 
-How `scripts/bootstrap.py` selects, installs and validates components; the
+How `installer/sync.py` selects, installs and validates components; the
 [README](../README.md) has the overview and the quick start.
 
 ## Commands
 
 ```sh
-python3 scripts/bootstrap.py                      # interactive TUI in a terminal
-python3 scripts/bootstrap.py install --yes        # non-interactive, platform defaults
-python3 scripts/bootstrap.py install --yes --skip-dependency-install   # files only
+python3 installer/sync.py                      # interactive TUI in a terminal
+python3 installer/sync.py install --yes        # non-interactive, platform defaults
+python3 installer/sync.py install --yes --skip-dependency-install   # files only
+python3 installer/sync.py render-contracts [--write]                # check or regenerate the root contracts
 ```
+
+Prerequisite: a Python 3.11+ as `python3` (`tomllib`). On macOS the system `/usr/bin/python3` is 3.9: install
+Homebrew's (`brew install python`) and run the installer with `/opt/homebrew/bin/python3` until the first install
+records its own interpreter (below); on an older Python `sync.py` stops with one line naming that fix.
+
+`installer/sync.py` is the entry point (#174, stage 7e): standard library only, it puts its own
+`installer/lib/loomatic_installer` (the engine) on `sys.path`, so it needs no uv and no virtual environment. The
+manifest is `installer/manifest.toml`; `installer/legacy/` holds the retirement lists (`retired-paths.json` and each
+harness's `retired-settings.toml`) until stage 8c; `installer/checks/` holds the runtime probes. `sync.py verify` is
+reserved for stage 7f. For one release `scripts/bootstrap.py` and `scripts/render_contracts.py` forward to
+`sync.py` (and `sync.py render-contracts`) with the same arguments, so a post-merge sync that still runs the former
+command works on the new tree; stage 8a removes them once every machine synced.
 
 Select components and dependencies explicitly with `--packages`/`--components`
 and `--dependencies` (comma or space separated, `none` to skip), or with the
@@ -41,18 +54,18 @@ are, exits 0 even when pins are behind, and never edits the manifest or
 installs: moving a pin stays a manifest change (version, URLs, SHA-256, cutoff).
 
 ```sh
-LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 scripts/bootstrap.py install --yes   # headless host
-python3 scripts/bootstrap.py doctor --components claude --dependencies claude-code,worktrunk
+LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes   # headless host
+python3 installer/sync.py doctor --components claude --dependencies claude-code,worktrunk
 ```
 
 ### Preview a selection
 
 ```sh
-python3 scripts/bootstrap.py preview
-python3 scripts/bootstrap.py preview --components pi,claude --dependencies none --home /path/to/home --format json
+python3 installer/sync.py preview
+python3 installer/sync.py preview --components pi,claude --dependencies none --home /path/to/home --format json
 ```
 
-`preview` uses the checkout's `config/bootstrap.toml` and the current platform.
+`preview` uses the checkout's `installer/manifest.toml` and the current platform.
 It accepts the same component and dependency selectors and environment overrides
 as `install`. `--dependencies none` selects no dependencies directly; the
 report still includes component dependencies and prerequisites. `--home`
@@ -140,7 +153,7 @@ cannot use, or when its package manager fails. Otherwise the steps
 are skipped, with the dependencies that require them, and the rest of the install
 completes; its last line, `PENDING (needs sudo in an interactive run): ...`, names
 the package commands and the command to run in a terminal (`cd <checkout> &&
-python3 scripts/bootstrap.py install --yes`). The install then exits 75 (pending,
+python3 installer/sync.py install --yes`). The install then exits 75 (pending,
 which `forge-task finish` reports as a warning), the install record does not list
 the skipped dependencies and its commit does not advance, so the next
 `--changed-since installed` still sees them. An interactive
@@ -160,7 +173,7 @@ A machine that should not carry the defaults (a server without harnesses, a box
 that only needs zsh, git and the mux tools) pins its own selection:
 
 ```sh
-python3 scripts/bootstrap.py install --yes --components zsh,git,mux,nvim --pin-selection
+python3 installer/sync.py install --yes --components zsh,git,mux,nvim --pin-selection
 ```
 
 The run installs that list and records it as the machine's pinned selection
@@ -279,7 +292,7 @@ If the link is missing or dangling (an interrupted first install, a Homebrew Pyt
 removed after an upgrade), a root session is never blocked, and one command from the Loomatic checkout restores it:
 
 ```sh
-python3 scripts/bootstrap.py install --yes --skip-dependency-install   # macOS: /opt/homebrew/bin/python3 ...
+python3 installer/sync.py install --yes --skip-dependency-install   # macOS: /opt/homebrew/bin/python3 ...
 ```
 
 or, when an install cannot run, the link alone:
@@ -312,7 +325,7 @@ serves a checkout:
 - The Pi packages' former directories (under `~/.pi/agent/packages/`, or `$PI_CODING_AGENT_DIR/packages/`):
   `loomatic-core`, `engram-memory`, `pi-colab`, `pi-vast`, `pi-azure` and `pi-gpu-common`. Since the packages moved
   to `pi-packages/` (#174) they install as `pi-loomatic-core`, `pi-engram-memory` and `pi-gpu` (one package for the
-  three GPU kits); the first sync after it migrated their exact `settings.json` entries (`dotfiles/pi/retired-settings.toml`;
+  three GPU kits); the first sync after it migrated their exact `settings.json` entries (`installer/legacy/pi/retired-settings.toml`;
   a kit that was active stays active, alone, in `pi-gpu`'s `extensions` filter), and Pi loads only listed packages, so
   the old directories are inert unless a registration you wrote yourself still names one (e.g. `{"source":
   "./packages/pi-colab", "extensions": ["+index.ts"]}`, which the sync keeps as yours): remove or update such an entry
@@ -322,7 +335,7 @@ serves a checkout:
 
 The `ghostty` and `tmux` components (and the Linux `ghostty-font` dependency) are gone;
 Rex and Herdr are the terminals. A removed component never syncs again, so the default `zsh`
-component retires their files (`config/retired-paths.json`): an exact copy of the last
+component retires their files (`installer/legacy/retired-paths.json`): an exact copy of the last
 managed `~/.tmux.conf`, `~/Library/Application Support/com.mitchellh.ghostty/config`,
 `~/.config/ghostty/config` or `ghostty.installed` marker (under
 `~/.local/state/loomatic/`, or `~/.local/state/dotfiles/` where an earlier sync left
@@ -342,7 +355,7 @@ has.
 
 The opt-in `delta` component (git-delta as the git and lazygit pager) is gone; git
 falls back to its standard pager and lazygit to its own diff. As with Ghostty, the
-default `git` component retires what delta installed (`config/retired-paths.json`):
+default `git` component retires what delta installed (`installer/legacy/retired-paths.json`):
 an exact copy of the last managed `~/.config/delta/gitconfig` and
 `~/.config/delta/lazygit.yml`, the `delta.installed` marker (under
 `~/.local/state/loomatic/` or `~/.local/state/dotfiles/`), and the pinned release
@@ -417,7 +430,7 @@ sudo apt-get remove chafa yamllint python3-yaml                    # Linux (dnf,
 ### Retired: yazi
 
 The opt-in `yazi` component and its pinned `yazi` dependency (file manager) are gone. The `nvim`
-component retires what it installed (`config/retired-paths.json`), each only when exact: the last managed
+component retires what it installed (`installer/legacy/retired-paths.json`), each only when exact: the last managed
 `~/.config/yazi/yazi.toml`, the `yazi.installed` marker (under `~/.local/state/loomatic/` or
 `~/.local/state/dotfiles/`) and the pinned release directory `~/.local/share/yazi/26.9.1` when it is exactly the
 release archive's, together with the `~/.local/bin/yazi` link into it. An edited config, a changed release
@@ -430,7 +443,7 @@ naming `yazi` stops the install before anything is written, saying it was remove
 ### Retired: lane ownership, `mux handoff` and the foreground advice
 
 Lane ownership enforcement, `mux handoff` and the warn-only foreground advice are gone (#159). The `mux` component
-retires what they installed (`config/retired-paths.json`), each only when exact: `~/.local/lib/mux/mux_lane/ownership.py`,
+retires what they installed (`installer/legacy/retired-paths.json`), each only when exact: `~/.local/lib/mux/mux_lane/ownership.py`,
 `~/.local/lib/mux/mux_dispatch/handoff.py` and `~/.local/lib/mux/foreground_advice.py`; the `pi` component retires
 `~/.pi/agent/packages/loomatic-core/foreground-advice.ts`. An edited copy stays and is logged ("Preserving modified
 retired path ..."). The Claude Code and Codex syncs remove the foreground advice's hook group from
@@ -442,7 +455,7 @@ and is reported.
 The lane authority guard is gone (owner decision D1, #167): its text guard, exec-time shims, pre-push hook, hook
 groups, Pi bridge and lane capabilities (`lane start --allow`, `lane allow`), and the bytecode compile of the
 installed trees that served its hooks. The `mux` component retires its package `~/.local/lib/mux/lane_auth/` file by
-file (`config/retired-paths.json`, each only when exact; an edited file stays and is logged, and a leftover
+file (`installer/legacy/retired-paths.json`, each only when exact; an edited file stays and is logged, and a leftover
 `lane_auth/__pycache__` can be removed by hand), and the `mux_lane` sync drops the lane shims. For one release
 `~/.local/lib/mux/lane_authority.py` stays as an always-allow stub: harness sessions and lanes started before the
 sync still run the guard's hook (a framed hook refuses an answer without the guard's token) or its pre-push hook.
@@ -459,8 +472,8 @@ own, typically a private Git repository kept outside this checkout, and be
 installed by the bootstrap on every machine:
 
 ```sh
-python3 scripts/bootstrap.py install --yes --overlay ~/src/my-overlay --overlay-machine box2
-python3 scripts/bootstrap.py install --yes --overlay ~/src/my-overlay --dry-run   # the plan, nothing written
+python3 installer/sync.py install --yes --overlay ~/src/my-overlay --overlay-machine box2
+python3 installer/sync.py install --yes --overlay ~/src/my-overlay --dry-run   # the plan, nothing written
 ```
 
 The overlay holds `loomatic-overlay.toml`, mapping each target to a file in the
@@ -515,21 +528,21 @@ from a `--components` list typed by hand:
   install record and the installed markers hold: a newly selected component or
   dependency is named in its log ("Overlay selection not installed yet") and
   installed by the next install without `--changed-since`, `--components` and
-  `--dependencies` (`python3 scripts/bootstrap.py install --yes`; with
+  `--dependencies` (`python3 installer/sync.py install --yes`; with
   `--skip-dependency-install` the selected dependencies are not installed).
   Once installed it is in the install record, and later `--changed-since`
   runs keep it current. Removing a name from the selection uninstalls nothing.
 
 Allowed targets (any other is refused; `ALLOWED_TARGETS` in
-`scripts/bootstrap_app/overlay.py` is the list):
+`installer/lib/loomatic_installer/bootstrap_app/overlay.py` is the list):
 
 | Target | New file mode | Checked as |
 |---|---|---|
-| `~/.config/loomatic/profile.toml` | 0644 | the contract profile (`config/profile.example.toml`) |
+| `~/.config/loomatic/profile.toml` | 0644 | the contract profile (`contracts/profile.example.toml`) |
 | `~/.config/mux/routing.toml` | 0644 | TOML; installed under `$XDG_CONFIG_HOME/mux/` when that is set (it must be inside the home) |
 | `~/.config/mux/config.toml` | 0644 | TOML with `backend = "rex"` or `"herdr"`: the machine's multiplexer outside a Rex or Herdr session ([backend choice](mux.md#backend-choice)); under `$XDG_CONFIG_HOME/mux/` when set |
 | `~/.codex/config.local.toml` | 0600 | TOML |
-| `~/.config/loomatic/billing.local.toml` | 0644 | the billing overrides of Claude Code and Antigravity (`scripts/billing_config.py`): one table per harness, only their billing settings ([billing settings](orchestration-routing.md#billing-settings)) |
+| `~/.config/loomatic/billing.local.toml` | 0644 | the billing overrides of Claude Code and Antigravity (`installer/lib/loomatic_installer/billing_config.py`): one table per harness, only their billing settings ([billing settings](orchestration-routing.md#billing-settings)) |
 | `~/.ssh/config.local` | 0600 | text (a new `~/.ssh` is created 0700) |
 | `~/.gitconfig.local` | 0644 | text |
 | `~/.config/direnv/direnvrc` | 0644 | text; under `$XDG_CONFIG_HOME/direnv/` when set. Your direnv helper functions, for example one that exports a per-project tool config directory, called by a one-line `.envrc`: paths only, no secrets |
@@ -565,7 +578,7 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
   those whose contract is in the home) are synced in the same run even if not
   selected, a changed `config.local.toml` syncs codex and a changed `billing.local.toml` syncs claude and
   antigravity, so
-  `python3 scripts/render_contracts.py --installed` agrees afterwards.
+  `python3 installer/sync.py render-contracts --installed` agrees afterwards.
 - **Remembered.** A successful run stores the overlay's path (and the
   `--overlay-machine` label) in `~/.local/state/loomatic/installed.json`; every
   later install without `--overlay`, the `--changed-since installed` runs after
@@ -580,7 +593,7 @@ Platform runbooks: [macOS](macos-bootstrap-runbook.md),
 
 ## Components
 
-`config/bootstrap.toml` is the source of truth. Default on macOS and Linux (on Linux `rex` syncs no files: it
+`installer/manifest.toml` is the source of truth. Default on macOS and Linux (on Linux `rex` syncs no files: it
 installs the pinned `rex` server binary and runs `rex skill setup`):
 
 | Component | Source | Installs to |
@@ -751,8 +764,8 @@ tool (and `lemminx` and `prettierd`, which the bootstrap does not install). Inst
 stacks, `rustup` and Go first for the first two (or name `lsp-extra` in an overlay `[selection]`):
 
 ```sh
-python3 scripts/bootstrap.py deps install --dependencies lsp-extra --yes
-python3 scripts/bootstrap.py doctor --components none --dependencies lsp,lsp-extra
+python3 installer/sync.py deps install --dependencies lsp-extra --yes
+python3 installer/sync.py doctor --components none --dependencies lsp,lsp-extra
 ```
 
 `lsp-sql` is the Postgres language server (PostgreSQL is the database the skills and Harlequin target): `sqlls`
@@ -789,9 +802,9 @@ nothing signs in or reads a secret with it. The stack-specific language servers 
 component. Everything above at once, for example:
 
 ```sh
-python3 scripts/bootstrap.py deps install --yes --dependencies \
+python3 installer/sync.py deps install --yes --dependencies \
   lsp-extra,pandoc,act,psql,redis-cli,hadolint,ty,bash,tfswitch,1password-cli,dive
-python3 scripts/bootstrap.py install --yes --components kubernetes-azure --dependencies none
+python3 installer/sync.py install --yes --components kubernetes-azure --dependencies none
 ```
 
 (`bash` is macOS only: drop it on Linux; an overlay `[selection]` that names it leaves it out there by itself.)
@@ -835,8 +848,8 @@ Nothing logs in or touches a kubeconfig: `az login`, `~/.azure` and
 repository change followed by a bootstrap on every machine.
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages kubernetes-azure --dependencies none
-python3 scripts/bootstrap.py doctor --components kubernetes-azure --dependencies kubernetes-azure
+python3 installer/sync.py install --yes --packages kubernetes-azure --dependencies none
+python3 installer/sync.py doctor --components kubernetes-azure --dependencies kubernetes-azure
 ```
 
 ## AI harnesses
@@ -933,16 +946,16 @@ python3 scripts/check_all.py                 # the hermetic suite (pytest -n aut
 uv run pytest -n auto                        # the same suite, without the retry
 uv run pytest tools/forge/tests/test_forge_task.py     # the focused tests of an area (-k, ::Class::test as usual)
 uv run ruff check                            # lint (pyproject.toml [tool.ruff])
-node scripts/check_pi_runtime.mjs            # when Pi is installed
-node scripts/check_pi_packages.mjs
-node scripts/check_pi_engram_extension.mjs
-python3 scripts/check_worktrunk_runtime.py   # after a Worktrunk bump or hook change
-python3 scripts/check_antigravity_runtime.py # when agy is installed (offline, read-only)
-python3 scripts/check_rex_runtime.py         # when Rex is installed (offline, never starts a server)
-python3 scripts/check_herdr_runtime.py       # when Herdr is installed
-python3 scripts/check_claude_runtime.py      # when Claude Code is installed
-node scripts/check_pi_render.mjs             # Pi's tool rows, when Pi is installed
-node scripts/check_pi_background.mjs         # Pi's background jobs, when Pi is installed
+node installer/checks/check_pi_runtime.mjs            # when Pi is installed
+node installer/checks/check_pi_packages.mjs
+node installer/checks/check_pi_engram_extension.mjs
+python3 installer/checks/check_worktrunk_runtime.py   # after a Worktrunk bump or hook change
+python3 installer/checks/check_antigravity_runtime.py # when agy is installed (offline, read-only)
+python3 installer/checks/check_rex_runtime.py         # when Rex is installed (offline, never starts a server)
+python3 installer/checks/check_herdr_runtime.py       # when Herdr is installed
+python3 installer/checks/check_claude_runtime.py      # when Claude Code is installed
+node installer/checks/check_pi_render.mjs             # Pi's tool rows, when Pi is installed
+node installer/checks/check_pi_background.mjs         # Pi's background jobs, when Pi is installed
 ```
 
 The suite is pytest's, configured in the root `pyproject.toml` (the uv workspace
@@ -1040,8 +1053,8 @@ installed-runtime checks the paths changed since REF call for (Pi, Claude Code,
 Worktrunk, Antigravity, Herdr, Rex; `RUNTIME` in `scripts/check_all.py` maps
 each to its paths, and a change to the mux launchers, modules or orchestration skill
 (`tools/mux/bin/`, `tools/mux/lib/`, `skills/orchestration/`) calls for both the Herdr
-and the Rex check; `scripts/harness_config.py` calls for every harness's; a
-`config/bootstrap.toml` change counts when its diff names the tool as a whole
+and the Rex check; `installer/lib/loomatic_installer/harness_config.py` calls for every harness's; a
+`installer/manifest.toml` change counts when its diff names the tool as a whole
 word; a missing runtime is reported as skipped, never as passing). On the
 default branch right after a merge or a pull (HEAD at REF) the changes are
 those of HEAD's last commit, a merge's whole branch, not none. They need an installed workstation and do not run in CI; a
@@ -1167,6 +1180,6 @@ the full gate on the default branch after each promotion.
   `git-ff-default [--force] [PATH...]` also runs by hand; `lane start` and
   `forge-task finish` use it too.
 - `nvim` targets Neovim `0.12+` with `nvim-treesitter` `main`. Use
-  `python3 scripts/setup_nvim.py` (isolated by default, `--live` after it passes);
+  `python3 installer/lib/loomatic_installer/setup_nvim.py` (isolated by default, `--live` after it passes);
   read the [Treesitter notes](nvim-treesitter-bootstrap-notes.md) before
   changing pins.

@@ -18,7 +18,7 @@ from unittest.mock import patch
 from bootstrap import BootstrapApp, load_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = load_manifest(ROOT / "config/bootstrap.toml")
+MANIFEST = load_manifest(ROOT / "installer/manifest.toml")
 GROUP_OTHER_WRITE = stat.S_IWGRP | stat.S_IWOTH
 
 
@@ -319,7 +319,7 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
 
             base_cmd = [
                 sys.executable,
-                str(ROOT / "scripts/bootstrap.py"),
+                str(ROOT / "installer/sync.py"),
                 "install",
                 "--yes",
                 "--skip-dependency-install",

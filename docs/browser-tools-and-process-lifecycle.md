@@ -2,7 +2,7 @@
 
 The browser policy has three routes: usable desktop in-app browser first; standalone Playwright CLI with task-owned Chrome when running in CLI or when the in-app provider is unavailable; project Playwright configuration and persistent specifications when the task explicitly asks for E2E tests. An explicitly selected browser/tab takes precedence. Browsers and sessions the task does not own (the user's own browser included) are left alone.
 
-`browser-debug` owns provider selection and cleanup. Node REPL is an execution host: browser control still requires a browser package/provider. The CLI path needs neither Node REPL nor computer use nor a registered Chrome DevTools MCP. The opt-in `browser-debug` component (`python3 scripts/bootstrap.py install --yes --components browser-debug`) installs `@playwright/cli@0.1.25` and the `browser-debug` skill in every harness, and launches no browser; a home whose install record already lists `playwright-cli` has the component (`adopts_dependencies`). Without it no harness gets browser instructions. Browser engine dependencies are those resolved by that package (an unpinned Playwright release, which can change between installs). This pin is not a guarantee of an immutable transitive dependency tree.
+`browser-debug` owns provider selection and cleanup. Node REPL is an execution host: browser control still requires a browser package/provider. The CLI path needs neither Node REPL nor computer use nor a registered Chrome DevTools MCP. The opt-in `browser-debug` component (`python3 installer/sync.py install --yes --components browser-debug`) installs `@playwright/cli@0.1.25` and the `browser-debug` skill in every harness, and launches no browser; a home whose install record already lists `playwright-cli` has the component (`adopts_dependencies`). Without it no harness gets browser instructions. Browser engine dependencies are those resolved by that package (an unpinned Playwright release, which can change between installs). This pin is not a guarantee of an immutable transitive dependency tree.
 
 ## Owned resources
 
@@ -26,7 +26,7 @@ The baseline now has no global MCP server, and the formerly agent-scoped operati
 
 Bootstrap only the Codex component and browser dependency, then verify effective configuration. Existing chats can retain old capabilities until their runtime closes; no automatic restart or process cleanup is performed.
 
-Run `python3 scripts/check_browser_runtime.py` after installing or changing the CLI. It calls the installed resolver with hostile project/global/environment settings, without launching a browser, and verifies the owned adapter excludes them. This live dependency check is separate from the hermetic source gate.
+Run `python3 installer/checks/check_browser_runtime.py` after installing or changing the CLI. It calls the installed resolver with hostile project/global/environment settings, without launching a browser, and verifies the owned adapter excludes them. This live dependency check is separate from the hermetic source gate.
 
 The dependency probe requires exactly CLI 0.1.25, so focused bootstrap repairs a mismatching npm install. On fresh nvm-only hosts it also exposes a managed user-bin shim bound to the installed Node/CLI paths; unrelated existing shims are preserved and reported as conflicts. Package installation and this shim belong to the dependency phase, outside configuration rollback.
 

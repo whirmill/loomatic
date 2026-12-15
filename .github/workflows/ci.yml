@@ -50,7 +50,7 @@ jobs:
       - &setup-uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.9" # config/bootstrap.toml [dependencies.uv]
+          version: "0.13.9" # installer/manifest.toml [dependencies.uv]
           enable-cache: false
       - &install-python
         name: Install the pinned Python (.python-version) as python3
@@ -62,10 +62,10 @@ jobs:
       - &setup-node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.24.0" # config/bootstrap.toml [dependencies.pi-coding-agent] node_version
+          node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
 
       # basedpyright for tools/mux/tests/check_lane_types.py, which fails in CI without it: the lsp-python pin and npm
-      # cutoff of config/bootstrap.toml.
+      # cutoff of installer/manifest.toml.
       - &install-basedpyright
         name: Install basedpyright
         run: npm install --global basedpyright@1.39.9 --before 2026-06-28T00:00:00Z

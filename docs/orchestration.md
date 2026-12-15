@@ -48,8 +48,8 @@ the skill. A partial sync of pi/claude/codex needs `orchestration` added explici
 delegated root or incurs inference; tab and pane naming is the herdr component's ([naming](#naming-every-root-session)).
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages orchestration --skip-dependency-install
-python3 scripts/test_orchestration.py
+python3 installer/sync.py install --yes --packages orchestration --skip-dependency-install
+python3 installer/tests/test_orchestration.py
 ```
 
 Source tests verify the materialization and the root-only settings; installed Pi discovery is checked offline by
@@ -351,14 +351,14 @@ turn-start or turn-end hook for activity markers).
   still asks. Worktrunk keeps its own project-command approvals
   (`approvals.toml`); never pass `--yes`.
 - The hooks call the pinned `wt` binary directly; no Worktrunk marketplace plugin is installed (those track upstream
-  `main`). After every Worktrunk bump run `python3 scripts/check_worktrunk_runtime.py` (worktree creation at the
+  `main`). After every Worktrunk bump run `python3 installer/checks/check_worktrunk_runtime.py` (worktree creation at the
   template path, the narrow `EnterWorktree` approval, Claude and Codex markers, removal).
 - Codex asks once to trust the new hooks; the approval stays with the user.
 - `wt remove` deletes a branch only when it is integrated; unmerged branches stay.
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages worktrunk --dependencies worktrunk
-python3 scripts/test_worktrunk_bootstrap.py
+python3 installer/sync.py install --yes --packages worktrunk --dependencies worktrunk
+python3 installer/tests/test_worktrunk_bootstrap.py
 wt config show
 ```
 

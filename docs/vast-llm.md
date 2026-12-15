@@ -41,7 +41,7 @@ guard at the deadline) ends the charges. Paid commands: `up` and `extend`; all t
 Installation (an opt-in bootstrap component, files only: no Vast call, nothing rented):
 
 ```bash
-python3 scripts/bootstrap.py install --yes --packages vast-llm --dependencies none --skip-dependency-install
+python3 installer/sync.py install --yes --packages vast-llm --dependencies none --skip-dependency-install
 vast-llm init-key      # a dedicated SSH key in ~/.local/state/vast-llm/ssh, no network
 vast-llm profiles
 ```

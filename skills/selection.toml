@@ -1,4 +1,4 @@
-# The shared method skills of the harness-neutral skills/ tree, for every harness (scripts/skill_selection.py and
+# The shared method skills of the harness-neutral skills/ tree, for every harness (installer/lib/loomatic_installer/skill_selection.py and
 # docs/repository-map.md say where each one installs them). Exact source files only; runtime caches and arbitrary
 # additions are never synced. Codex copies each selected skill's whole directory, its agents/ metadata included.
 # A file given as { path = ..., source = "tools/..." } comes from a tool's sources (the skill assembly, #174): every

@@ -1,7 +1,8 @@
 # The gpu unit (stage 7 layout, #174): the Colab, Vast and Azure kits (providers/), their shared flow (lib/flow.sh),
 # model catalog (catalog/) and agentic eval (eval/), and the bootstrap planners that install them (install/). Not a
 # package: nothing is built from here; the kits run on the standard library only. Its tests import the kits' modules
-# through `pythonpath`; until the installer moves (7e) they also reach the bootstrap in scripts/.
+# through `pythonpath`, and the installer's engine (installer/lib/loomatic_installer, before ../../scripts, whose
+# forwarding stub bootstrap.py must not shadow it); ../../scripts for bytecode_snapshot until 7f.
 [project]
 name = "loomatic-gpu"
 version = "0"
@@ -10,18 +11,20 @@ requires-python = ">=3.11"
 dependencies = []
 
 [dependency-groups]
-dev = ["loomatic-testkit"]
+dev = ["loomatic-installer", "loomatic-testkit"]
 
 [tool.uv]
 package = false
 
 [tool.uv.sources]
 loomatic-testkit = { workspace = true }
+loomatic-installer = { workspace = true }
 
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]
-pythonpath = ["providers/colab/lib", "providers/vast/lib", "providers/azure/lib", "install", "eval", "../../scripts"]
+pythonpath = ["providers/colab/lib", "providers/vast/lib", "providers/azure/lib", "install", "eval",
+              "../../installer/lib/loomatic_installer", "../../scripts"]
 python_files = ["test_*.py"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "-p", "no:legacypath"]
 xfail_strict = true
