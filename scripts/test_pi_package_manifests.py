@@ -19,6 +19,22 @@ def package_sources(baseline: dict) -> list[str]:
     return [entry if isinstance(entry, str) else entry["source"] for entry in baseline["packages"]]
 
 
+def present(folder: str, item: str) -> bool:
+    """A package path exists in the package as installed. engram-memory's cli/ and skills/ are assembled at install
+    from tools/engram/lib and skills/engram-memory (#174, pi_config.source_roots): its paths are checked there (each
+    installed file's source exists); the other packages' inside the repository package."""
+    package = PACKAGES / folder
+    if folder != "engram-memory":
+        return (package / item).exists()
+    home = Path("/temporary/home")
+    target = home / ".pi/agent/packages" / folder
+    files = {installed.relative_to(target).as_posix(): source
+             for source, installed, _ in source_roots(ROOT, home, optional=()) if installed.is_relative_to(target)}
+    item = item.removeprefix("./").rstrip("/")
+    found = [source for name, source in files.items() if name == item or name.startswith(item + "/")]
+    return bool(found) and all(source.exists() for source in found)
+
+
 def npm_name(source: str) -> str:
     """The package name of an npm:<name>[@version] source, as bootstrap identifies it."""
     return package_identity(source).removeprefix("npm:")
@@ -38,12 +54,12 @@ class PackageManifestTests(unittest.TestCase):
             self.assertNotIn(".npmrc", info["files"])
             self.assertFalse((package / ".npmrc").exists())
             for file in info["files"]:
-                self.assertTrue((package / file).exists(), file)
+                self.assertTrue(present(folder, file), file)
             for dependency in info.get("dependencies", {}):
                 self.assertFalse(dependency.startswith("@earendil-works/pi-"))
             for paths in info["pi"].values():
                 for item in paths:
-                    self.assertTrue((package / item).exists())
+                    self.assertTrue(present(folder, item))
 
     def test_no_registry_release_receipts_or_former_scope(self):
         # Local packages are never published: no release receipts in the tree,
