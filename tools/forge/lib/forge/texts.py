@@ -56,7 +56,16 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              `required_checks`: each listed check must be present and passing
              (missing, skipped or any other state stops, --allow-no-checks
              does not apply); any other check pending, failed or canceled
-             stops; other skipped checks do not;
+             stops; other skipped checks do not. With `[[expected_jobs]]`
+             (see config): the changed paths between the merge base and the
+             head (git diff --no-renames, after a fetch of the base) select the
+             entries whose `paths` match; each of their jobs must have
+             succeeded in the newest pull_request run of their workflow on the
+             head (gh api actions/runs and its jobs, paginated, latest
+             attempt). A missing, skipped, pending or unsuccessful job, a run of
+             another head, a head without the current base tip and an
+             undeterminable affected set (a failed diff or API call, a
+             truncated listing) stop; one `Jobs` line names the runs read;
           4. merge with the configured or first allowed method (merge, squash,
              rebase) and --match-head-commit, then read back MERGED; with
              `merge_queue = true` it enqueues instead, and if the queue has not
@@ -94,8 +103,8 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
         An already merged PR with the same head resumes at step 5.
         A PR into the configured `develop` branch: step 1 as above (a clean
         develop worktree too, when one exists); step 3 needs no check and
-        ignores required_checks, but any check pending, failed or canceled
-        stops; step 4 merges directly (no merge queue); steps 5 to 7 are
+        ignores required_checks and expected_jobs, but any check pending,
+        failed or canceled stops; step 4 merges directly (no merge queue); steps 5 to 7 are
         replaced by a fast-forward of the local develop worktree (or a fetch
         of <remote>/develop): no issue is closed and no machine or post_merge
         runs, since the default branch has not changed. The change reaches it
@@ -130,6 +139,21 @@ finish --config-from-head.
                            # every check must pass. Not read from the rulesets:
                            # keep it equal to the default branch's required
                            # status checks.
+  [[expected_jobs]]        # opt-in, one table per path-filtered workflow
+  workflow = ".github/workflows/unit.yml"
+  jobs = ["test (1)", "test (2)"]
+  paths = ["src/**", "!src/**.md"]
+                           # GitHub's merge button does not wait for a
+                           # path-filtered check that failed or never ran, so
+                           # finish (into the default branch) verifies it: when
+                           # a changed path matches `paths`, every job (named as
+                           # the run's jobs listing names it, one per matrix
+                           # instance) must have passed on the head; an
+                           # unaffected entry's absent jobs do not block.
+                           # paths: GitHub `paths` syntax (*, **, ? and + after a
+                           # character, [a-z0-9] classes, \\ escapes, ordered !
+                           # negations), kept equal to the workflow's
+                           # on.pull_request.paths. Unset: finish reads no run.
   [status]                 # Project Status option names per step
   planned = "Backlog"      # track; unset: track adds the issue without a Status
   start = "In progress"    # default; `ready` unset means no change at ready

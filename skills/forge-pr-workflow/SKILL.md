@@ -46,7 +46,11 @@ the owning remote's default branch, from any worktree (its `Config` line).
 6. Then read checks and reviews on the head: pending, failed, skipped, canceled
    and not-run are not passing. Exception: when `.agents/forge.toml` lists
    `required_checks`, those must pass and other skipped checks (path-filtered
-   CI) do not block. Fix in-scope failures, refresh evidence.
+   CI) do not block. A repository whose path-filtered workflows must not be
+   skipped by GitHub's merge button lists them as `[[expected_jobs]]`
+   (`workflow`, `jobs`, `paths`): `finish` then computes the changed paths
+   and requires each affected entry's jobs to have passed on the head's own
+   runs (`config --help`). Fix in-scope failures, refresh evidence.
 
 Merge, mirror pushes, approvals, review requests or dismissal and thread
 resolution need separate authority; `finish-pr` grants it for one PR, using
