@@ -23,11 +23,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-REPO = Path(__file__).resolve().parents[1]
-KIT = REPO / "azure-llm"
+REPO = Path(__file__).resolve().parents[3]
+KIT = REPO / "tools/gpu/providers/azure"
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
 sys.dont_write_bytecode = True  # importing the shared source profiles below must not dirty their checkouts
-sys.path.insert(0, str(KIT / "lib"))
 import azure_profiles  # noqa: E402
 import azure_llm  # noqa: E402
 from bootstrap import BootstrapApp  # noqa: E402
@@ -931,7 +930,7 @@ class LauncherTests(KitTestCase):
 
 
 class RemoteTests(unittest.TestCase):
-    """azure-llm/remote: the guard against a local fake IMDS + ARM, and the arming script."""
+    """tools/gpu/providers/azure/remote: the guard against a local fake IMDS + ARM, and the arming script."""
 
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="azure-guard-")
@@ -988,7 +987,7 @@ class RemoteTests(unittest.TestCase):
         # On the VM, guard.py is pushed next to azure_guard.py.
         self.remote = self.root / "remote"
         self.remote.mkdir()
-        shutil.copy(REPO / "vast-llm/remote/guard.py", self.remote)
+        shutil.copy(REPO / "tools/gpu/providers/vast/remote/guard.py", self.remote)
         shutil.copy(KIT / "remote/azure_guard.py", self.remote)
 
     def guard(self, *args: str, group: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -1231,7 +1230,7 @@ class AzurePiExtensionTests(unittest.TestCase):
 
     def run_extension(self, command: str, *, rc: str = "0", **extra_env: str) -> dict:
         env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.fakes}:{os.environ['PATH']}",
-               "AZURE_LLM_PROFILES": str(KIT / "profiles.json"), "AZURE_LLM_VAST_PROFILES": str(REPO / "vast-llm/profiles.json"),
+               "AZURE_LLM_PROFILES": str(KIT / "profiles.json"), "AZURE_LLM_VAST_PROFILES": str(REPO / "tools/gpu/providers/vast/profiles.json"),
                "AZURE_LLM_FAKE_RC": rc, "AZURE_LLM_FAKE_LOG": str(self.calls),
                "FAKE_MUX_DIR": str(self.root / "mux"), **extra_env}
         result = subprocess.run(["node", str(self.driver), str(PI_AZURE_INDEX), command], env=env,

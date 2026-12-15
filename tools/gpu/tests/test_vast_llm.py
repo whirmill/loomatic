@@ -20,18 +20,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-REPO = Path(__file__).resolve().parents[1]
-KIT = REPO / "vast-llm"
+REPO = Path(__file__).resolve().parents[3]
+KIT = REPO / "tools/gpu/providers/vast"
 FP8 = "qwen4-heretic-fp8-1m-1xpro6000"  # the profile with orchestrator and lane Pi aliases
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
 sys.dont_write_bytecode = True  # importing source modules below must not dirty either checkout lib
-sys.path.insert(0, str(KIT / "lib"))
 import vast_profiles  # noqa: E402
 import vast_llm  # noqa: E402
 from bootstrap import BootstrapApp  # noqa: E402
 import bytecode_snapshot  # noqa: E402
 
-LIBS = (REPO / "colab-llm/lib", KIT / "lib")
+LIBS = (REPO / "tools/gpu/providers/colab/lib", KIT / "lib")
 
 FAKE_VASTAI = r"""#!/usr/bin/env bash
 # Logs every call; answers from $FAKE/responses/<subcommand>.json.
@@ -173,7 +172,7 @@ class VastLlmTests(KitTestCase):
 
     def test_invalid_profiles_fail_closed(self) -> None:
         good = json.loads((KIT / "profiles.json").read_text())
-        good_catalog = json.loads((REPO / "llm-catalog/catalog.json").read_text())
+        good_catalog = json.loads((REPO / "tools/gpu/catalog/catalog.json").read_text())
         profile = next(iter(good["profiles"]))
         model = good["profiles"][profile]["model"]
         catalog_cases = {
@@ -432,7 +431,7 @@ class VastLlmTests(KitTestCase):
     def test_every_downloaded_model_has_a_profile(self) -> None:
         doc = vast_profiles.load(KIT / "profiles.json")
         vast = {p["model"] for p in doc["profiles"].values()}
-        colab = {p["model"] for p in json.loads((REPO / "colab-llm/profiles.json").read_text())["profiles"].values()}
+        colab = {p["model"] for p in json.loads((REPO / "tools/gpu/providers/colab/profiles.json").read_text())["profiles"].values()}
         self.assertEqual(vast | colab, set(doc["models"]))  # the catalog holds no unused model
         self.assertEqual(len(vast), 16)  # 13 with a local copy on the external volume, plus the three Qwen4 models
         self.assertIn("swift-1.5-uncensored-nvfp4", vast & colab)  # defined once, used by both kits
@@ -1591,7 +1590,7 @@ class ComponentTests(unittest.TestCase):
         self.install()
         code = self.home / ".local/share/vast-llm"
         for name in vast_llm.SOURCES:
-            self.assertEqual((code / name).read_bytes(), (KIT / name).read_bytes(), name)
+            self.assertEqual((code / name).read_bytes(), vast_llm.source(REPO, name).read_bytes(), name)
             self.assertEqual(bool((code / name).stat().st_mode & 0o111), name in vast_llm.EXECUTABLE, name)
         self.assertTrue((code / "lib/colab_profiles.py").is_file())
         for name in vast_llm.PACKAGE:

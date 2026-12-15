@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hermetic checks for vast-llm/eval: determinism, checkers, Pi JSON stream parser, and fake-pi E2E."""
+"""Hermetic checks for tools/gpu/eval: determinism, checkers, Pi JSON stream parser, and fake-pi E2E."""
 from __future__ import annotations
 
 import csv
@@ -18,10 +18,9 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
-EVAL_DIR = REPO / "vast-llm/eval"
+REPO = Path(__file__).resolve().parents[3]
+EVAL_DIR = REPO / "tools/gpu/eval"
 RUNNER = EVAL_DIR / "run_eval.py"
-sys.path.insert(0, str(EVAL_DIR))
 
 import run_eval  # noqa: E402
 import tasks  # noqa: E402

@@ -26,18 +26,18 @@ from colab_profiles import configuration_lock, load_profiles, merge_models, prov
 from harness_config import HOOK_PYTHON, bootstrap_python
 import bytecode_snapshot
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[3]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
 
 
 class ColabTests(unittest.TestCase):
     def tearDown(self) -> None:
         # What this test wrote, not what an ordinary run (a bootstrap install) left before it.
-        self.assertEqual(bytecode_snapshot.written(self.bytecode, REPO / "colab-llm/lib"), [],
+        self.assertEqual(bytecode_snapshot.written(self.bytecode, REPO / "tools/gpu/providers/colab/lib"), [],
                          "Colab tests must not write bytecode into the checkout")
 
     def setUp(self) -> None:
-        self.bytecode = bytecode_snapshot.snapshot(REPO / "colab-llm/lib")
+        self.bytecode = bytecode_snapshot.snapshot(REPO / "tools/gpu/providers/colab/lib")
         temporary = tempfile.TemporaryDirectory(prefix="colab-tests-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
@@ -76,7 +76,7 @@ class ColabTests(unittest.TestCase):
         return subprocess.run([str(self.home / ".local/bin/colab-llm"), *args], text=True, capture_output=True, env=os.environ.copy(), timeout=10)
 
     def test_default_ssh_socket_fits_macos_temporary_listener(self) -> None:
-        config = (REPO / "colab-llm/ssh_config").read_text()
+        config = (REPO / "tools/gpu/providers/colab/ssh_config").read_text()
         line = next(line for line in config.splitlines() if line.strip().startswith("ControlPath "))
         template = shlex.split(line)[1]
         path = template.replace("%d", "/Users/example").replace("%n", "llm").replace("%C", "a" * 40)
@@ -300,11 +300,11 @@ class ColabTests(unittest.TestCase):
         prompt = config / "system-append.md"
         prompt.rename(prompt.with_suffix(".md.off"))
         repo = self.root / "updated-repo"
-        shutil.copytree(REPO / "colab-llm", repo / "colab-llm")
-        shutil.copytree(REPO / "llm-catalog", repo / "llm-catalog")
+        shutil.copytree(REPO / "tools/gpu/providers/colab", repo / "tools/gpu/providers/colab")
+        shutil.copytree(REPO / "tools/gpu/catalog", repo / "tools/gpu/catalog")
         for package in ("pi-colab", "pi-gpu-common"):
             shutil.copytree(REPO / "pi/.pi/agent/packages" / package, repo / "pi/.pi/agent/packages" / package)
-        launcher = repo / "colab-llm/colab-llm"
+        launcher = repo / "tools/gpu/providers/colab/colab-llm"
         launcher.write_text(launcher.read_text() + "\n# new managed revision\n")
         self.install(app=self.app(repo=repo))
         self.assertEqual((self.home / ".local/share/colab-llm/colab-llm").read_bytes(), launcher.read_bytes())
@@ -494,7 +494,7 @@ class ColabTests(unittest.TestCase):
             self.assertEqual(self.run_cli("pi-sync").returncode, 0)
             self.assertEqual(path.read_bytes(), before)
             self.assertFalse(self.agent.exists())
-        document = load_profiles(REPO / "colab-llm/profiles.json")
+        document = load_profiles(REPO / "tools/gpu/providers/colab/profiles.json")
         desired = provider(document, "18000")
         merged = merge_models({}, desired)
         self.assertEqual(merge_models(merged, desired), merged)
