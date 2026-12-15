@@ -221,6 +221,8 @@ if len(argv) != 3 or argv[:2] != ["zsh", "-lc"]:
 sys.exit(subprocess.run(["zsh", "-flc", argv[2]], env=env, stdin=subprocess.DEVNULL).returncode)
 '''
 CONFIG = 'repo = "o/r"\nmerge_method = "merge"\n'
+# A [post_merge.packages] command (finish prints it, never runs it).
+PACKAGES_COMMAND = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" setup.py install --yes'
 PROJECT = {"id": "PVT_1", "title": "Work", "field": {"id": "F_1", "options": [
     {"id": "opt_back", "name": "Backlog"}, {"id": "opt_prog", "name": "In progress"}, {"id": "opt_rev", "name": "Review"},
     {"id": "opt_rel", "name": "Da rilasciare"}, {"id": "opt_done", "name": "Done"}]}}
@@ -1100,6 +1102,125 @@ time.sleep(10)
                 tool.make_repo({"repo": "o/r", "post_merge": bad}, None, self.main, "", "test")
         repo = tool.make_repo({"repo": "o/r", "post_merge": {"command": "make sync"}}, None, self.main, "", "test")
         self.assertEqual(repo.post_merge, ("make sync", 900.0))
+
+    # [post_merge.packages]: the package-command notice after the post-merge loop
+
+    def package_policy(self, paths: list[str] | None) -> None:
+        """A policy on origin's default branch with a [post_merge] sync and, unless paths is None, a packages table."""
+        text = CONFIG + '[post_merge]\ncommand = "true"\ntimeout = 60\n'
+        if paths is not None:
+            text += f"[post_merge.packages]\npaths = {json.dumps(paths)}\ncommand = {json.dumps(PACKAGES_COMMAND)}\n"
+        self.config("", text=text)
+
+    def change_on_head(self, *files: str, update: bool = False) -> None:
+        """A pushed commit on the PR head changing files; with update, the head merges origin's default branch
+        instead (an up-to-date branch, whose merge commit's tree is the head's, as the fake gh merges)."""
+        for rel in files:
+            (self.feat / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.feat / rel).write_text(f"{rel} changed\n")
+        if update:
+            self.git("fetch", "-q", "origin", "main", cwd=self.feat)
+            self.git("merge", "-q", "--no-edit", "FETCH_HEAD", cwd=self.feat)
+        else:
+            self.git("add", "-A", cwd=self.feat)
+            self.git("commit", "-qm", "packages", cwd=self.feat)
+        self.git("push", "-q", "origin", "feat/x", cwd=self.feat)
+        self.head = self.git("rev-parse", "HEAD", cwd=self.feat)
+        state = self.state()
+        state["prs"]["9"]["headRefOid"] = self.head
+        self.save(state)
+
+    def test_finish_prints_the_package_command_for_each_synced_machine_only(self) -> None:
+        # m2 has no git-ff-default (the implicit skip of an access-only home today), m-down is unreachable and
+        # m-off disabled: the loop skips them, so they get no command, with the reason.
+        base = self.machines(("m1", "Sources/o/r", True), ("m2", "Sources/o/r", False), ("m-down", None, True),
+                             ("m-off", "Sources/o/r", True))
+        self.package_policy(["deps/Brewfile", "pkgs/*/package-lock.json"])
+        self.change_on_head("pkgs/a/package-lock.json", "src/app.txt")
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout
+        self.assertIn("Packages the merge changes pkgs/a/package-lock.json ([post_merge.packages] in "
+                      ".agents/forge.toml): the post-merge sync does not install packages; on each synced machine, "
+                      f"in its checkout, run `{PACKAGES_COMMAND}`\n", out)
+        self.assertIn(f"Packages here: `{PACKAGES_COMMAND}` in {self.main}\n", out)
+        self.assertIn(f"Packages m1: `{PACKAGES_COMMAND}` in {base / 'home-m1/Sources/o/r'}\n", out)
+        self.assertIn("Packages m2: none (skipped: git-ff-default not installed there)\n", out)
+        self.assertIn("Packages m-down: none (skipped: unreachable: ssh: connect to host user@m-down", out)
+        self.assertIn("Packages m-off: none (skipped: disabled in Herdr)\n", out)
+        self.assertEqual(out.count("\nPackages "), 6)
+        # After the post-merge loop, in the machines' order; the command is printed, never run.
+        self.assertLess(out.index("PostMerge here: "), out.index("Packages the merge"))
+        self.assertLess(out.index("Packages m1:"), out.index("Packages m2:"))
+        self.assertFalse(any("sync.py" in " ".join(call) for call in self.calls()))
+
+    def test_finish_prints_no_package_notice_when_no_listed_path_changed(self) -> None:
+        # The policy commit on main changed .agents/forge.toml after the branch point, and the up-to-date head
+        # contains it: the diff runs from the default tip before the merge, so only the PR's own change.txt counts.
+        self.machines(("m1", "Sources/o/r", True))
+        self.package_policy([".agents/forge.toml", "deps/**"])
+        self.change_on_head(update=True)
+        self.assertNotEqual(self.git("diff", "--name-only", self.initial, self.head, "--", ".agents"), "")
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PostMerge here: post-merge ok", result.stdout)
+        self.assertNotIn("Packages", result.stdout)
+
+    def test_finish_without_a_packages_table_prints_no_package_notice(self) -> None:
+        self.machines(("m1", "Sources/o/r", True))
+        self.package_policy(None)
+        self.change_on_head("deps/Brewfile", "pkgs/a/package-lock.json")
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PostMerge here: post-merge ok", result.stdout)
+        self.assertNotIn("Packages", result.stdout)
+
+    def test_loomatics_packages_table_and_the_manifests_coarse_trigger(self) -> None:
+        policy, jobs = load_tool("policy"), load_tool("jobs")
+        data = tomllib.loads((ROOT / ".agents/forge.toml").read_text())
+        self.assertIn("packages", data["post_merge"])
+        notice = policy.make_repo(data, None, self.main, "refs/remotes/origin/main", "test").packages
+        self.assertEqual(notice.command, 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; '
+                                         '"$py" installer/sync.py install --yes')
+        listed = ["installer/Brewfile", "installer/Brewfile.optional", "installer/mise.toml", "installer/uv-tools.toml",
+                  "installer/linux-packages.txt", "pi-packages/pi-render/package-lock.json",
+                  "pi-packages/pi-gpu/package-lock.json", "installer/manifest.toml"]
+        others = ["package-lock.json", "pi-packages/pi-render/package.json", "installer/sync.py",
+                  "installer/lib/loomatic_installer/install.py", "installer/Brewfile.lock.json", "tools/forge/x.py"]
+        compiled = jobs.matcher(notice.paths)
+        self.assertEqual([p for p in listed + others if jobs.matches(compiled, p)], listed)
+        # Any manifest change prints the notice (coarse, until stage 8d leaves only package lists).
+        self.machines(("m1", "Sources/o/r", True))
+        self.package_policy(list(notice.paths))
+        self.change_on_head("installer/manifest.toml")
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Packages the merge changes installer/manifest.toml ([post_merge.packages]", result.stdout)
+        self.assertIn(f"Packages m1: `{PACKAGES_COMMAND}` in ", result.stdout)
+
+    def test_a_packages_table_is_validated_and_an_unreadable_diff_still_notifies(self) -> None:
+        policy, core = load_tool("policy"), load_tool("core")
+        for bad in ([], {"paths": ["a"]}, {"paths": [], "command": "x"}, {"paths": ["!a"], "command": "x"},
+                    {"paths": ["a{b}"], "command": "x"}, {"paths": ["a", "a"], "command": "x"},
+                    {"paths": ["a"], "command": " "}, {"paths": ["a"], "command": "x", "when": "always"}):
+            with self.assertRaisesRegex(core.Stop, r"\[post_merge.packages\]"):
+                policy.make_repo({"repo": "o/r", "post_merge": {"command": "sync", "packages": bad}}, None,
+                                 self.main, "", "test")
+        repo = policy.make_repo({"repo": "o/r", "post_merge": {"command": "sync"}}, None, self.main, "", "test")
+        self.assertIsNone(repo.packages)
+        packages, machines = load_tool("packages"), load_tool("machines")
+        self.assertEqual(machines.skip_reason("~/r: main fast-forwarded 1 commit; post-merge skipped (no checkout "
+                                              "there is at the merge)"),
+                         "the post-merge command was skipped: no checkout there is at the merge")
+        # The fixture's first commit has no parent: the diff cannot be read, and the notice says so.
+        notice = core.PackageNotice(("deps/**",), "make install")
+        lines = packages.package_notice(notice, self.main, self.initial,
+                                        [packages.Synced("here", (str(self.main),)),
+                                         packages.Synced("m1", (), "unreachable")])
+        self.assertTrue(lines[0].startswith(f"Packages the merged diff {self.initial[:12]}^1..{self.initial[:12]} "
+                                            "cannot be read ("), lines)
+        self.assertEqual(lines[1:], [f"Packages here: `make install` in {self.main}",
+                                     "Packages m1: none (skipped: unreachable)"])
 
     def test_a_post_merge_that_ignores_sigterm_is_killed_and_finish_continues(self) -> None:
         self.env["FORGE_TASK_POST_MERGE_GRACE_S"] = "1"

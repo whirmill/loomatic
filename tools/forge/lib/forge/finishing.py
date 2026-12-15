@@ -8,7 +8,8 @@ from pathlib import Path
 from .core import Repo, Stop, gh_json, git, remote_sha, require_clean, run, worktrees
 from .issues import close_issues
 from .jobs import expected_jobs_verdict
-from .machines import fast_forward_machines, post_merge_here
+from .machines import post_merge_here, skip_reason, sync_machines
+from .packages import Synced, package_notice
 from .policy import announce, head_config
 from .pulls import checks_verdict, merge, view_pr
 
@@ -150,9 +151,16 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
     lines.append(f"Default  {default} == {repo.remote}/{default} == {local_default[:12]} in {default_path}")
     with ThreadPoolExecutor(max_workers=1) as pool:
         here = pool.submit(post_merge_here, repo, default_path, local_default) if repo.post_merge else None
-        lines += fast_forward_machines(repo, default_path, local_default)
+        machine_lines, synced = sync_machines(repo, default_path, local_default)
+        lines += machine_lines
         if here:
-            lines.append(here.result())
+            here_line = here.result()
+            lines.append(here_line)
+            ran = here_line.removeprefix("PostMerge here: ")
+            synced.insert(0, Synced("here", (), skip_reason(ran)) if ran.startswith("skipped (")
+                          else Synced("here", (str(default_path),)))
+    # Opt-in, after the post-merge loop: the explicit install command when the merge touched a package list.
+    lines += package_notice(repo.packages, default_path, merged.split()[0], synced)
     if promotion:
         # Reported as observed, not assumed: a promotion merged elsewhere (a resume) may have lost the remote branch
         # to GitHub's head-branch deletion.
