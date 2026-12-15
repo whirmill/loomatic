@@ -360,6 +360,10 @@ def main(argv: list[str] | None = None) -> int:
         if installed := [name for name in app.installed_opt_in_components() if name not in components]:
             app.runner.log(f"Installed opt-in components: also syncing {', '.join(installed)}")
             components = [*components, *installed]
+    # A retired dependency name in --dependencies selects the components that carry it now ([retired.dependencies]).
+    if carriers := [name for name in app.retired_dependency_components if name not in components]:
+        app.runner.log(f"Retired dependency names: also installing {', '.join(carriers)}")
+        components = [*components, *carriers]
     # The overlay's [selection] (and this machine's) adds to the platform defaults, unless a list is given.
     components, dependencies = app.add_overlay_selection(
         components, dependencies, components_given=bool(split_selector(packages_raw or "")),

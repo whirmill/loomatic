@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import sys
+from collections.abc import Mapping
 from typing import Any
 
 from loomatic_paths import STATE
@@ -75,6 +77,33 @@ def recorded_components(manifest: dict[str, Any], record: dict[str, Any]) -> set
     found.update(name for name, config in components.items()
                  if config.get("adopts_dependencies") and set(config["adopts_dependencies"]) <= dependencies)
     return found
+
+
+def retired_dependencies(manifest: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    """[retired.dependencies]: each former dependency name or alias -> the components that carry it now (an empty
+    tuple: it is a documented manual step). A --dependencies or overlay [selection] dependencies entry naming one is
+    accepted with a deprecation line (retired_dependency_notice); validate_manifest checks the table."""
+    retired = manifest.get("retired")
+    table = retired.get("dependencies") if isinstance(retired, dict) else None
+    if not isinstance(table, dict):
+        return {}
+    return {name: tuple(item for item in carriers if isinstance(item, str))
+            for name, carriers in table.items() if isinstance(carriers, list)}
+
+
+def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, instead: str) -> str:
+    """The deprecation line for retired dependency name used in where (--dependencies, an overlay selection)."""
+    if not carriers:
+        return (f"{where}: {name!r} is no longer a dependency: it is a documented manual step now (docs/bootstrap.md, "
+                f"\"Package sources\"), so nothing is selected for it; drop it")
+    return (f"{where}: {name!r} is no longer a dependency: the package lists install it with the component "
+            f"{', '.join(carriers)} (docs/bootstrap.md, \"Package sources\"), selected instead; name "
+            f"{', '.join(carriers)} in {instead} and drop {name!r}")
+
+
+def warn_deprecated(message: str) -> None:
+    """One deprecation line, on stderr: a JSON report on stdout stays parseable."""
+    print(f"[bootstrap] Deprecated: {message}", file=sys.stderr)
 
 
 def validate_manifest(manifest: dict[str, Any]) -> list[str]:
@@ -299,4 +328,18 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
 
     for name in dependencies:
         visit(name)
+    # [retired.dependencies]: a former name or alias only (never a current one), each mapped to components.
+    retired = manifest.get("retired", {})
+    table = retired.get("dependencies", {}) if isinstance(retired, dict) else None
+    if not isinstance(retired, dict) or set(retired) - {"dependencies"} or not isinstance(table, dict):
+        issues.append("retired must hold only a dependencies table (former name = [components carrying it])")
+        table = {}
+    aliases = manifest.get("aliases", {}).get("dependencies", {})
+    for name, carriers in table.items():
+        if name in dependencies or name in aliases:
+            issues.append(f"retired.dependencies.{name} is still a dependency or an alias")
+        if not isinstance(carriers, list) or any(not isinstance(item, str) or item not in manifest.get("components", {})
+                                                 for item in carriers):
+            issues.append(f"retired.dependencies.{name} must list the component names carrying it (empty: a "
+                          "documented manual step)")
     return issues
