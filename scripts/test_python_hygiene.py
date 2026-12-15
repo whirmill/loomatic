@@ -953,7 +953,8 @@ TAGGED = "#!/bin/sh\necho {tag} >> '{log}'\nexec '{real}' \"$@\"\n"
 
 class RecordedLinkTests(Base):
     """Every reader runs on HOOK_PYTHON, never on the link earlier syncs kept at FORMER_HOOK_PYTHON: the launchers,
-    the lane shims and the Herdr plugin commands (which alone fall back to python3 on PATH)."""
+    and the Herdr plugin commands (which alone fall back to python3 on PATH). (The lane shims, a reader too, retired
+    with the lane authority guard, #167.)"""
 
     def setUp(self) -> None:
         super().setUp()
@@ -991,13 +992,6 @@ class RecordedLinkTests(Base):
                                     env=self.old_env(), timeout=30)
             self.assertNotIn("no Python 3.11+ recorded", result.stderr)
             seen[launcher] = self.used()
-        shims = ROOT / "mux/lib/mux_lane/shims"
-        env = self.old_env(LOOMATIC_LANE="lane-x", LOOMATIC_LANE_SHIMS=str(shims))
-        env["PATH"] = f"{shims}{os.pathsep}{env['PATH']}"
-        shim = subprocess.run([str(shims / "gh"), "pr", "merge", "1"], capture_output=True, text=True, env=env,
-                              timeout=30, cwd=self.base)
-        self.assertNotIn("no Python 3.11+", shim.stderr)
-        seen["lane-shim"] = self.used()
         for name, command in self.plugin_events():
             ran = subprocess.run(command, capture_output=True, text=True, timeout=30,
                                  env={**self.old_env(), "HERDR_PLUGIN_ROOT": str(self.plugin_root)})
@@ -1018,7 +1012,7 @@ class RecordedLinkTests(Base):
 
     def expected(self, tag: str) -> dict[str, list[str]]:
         """Every reader, each plugin event included, ran exactly once on the wrapper tagged `tag`."""
-        readers = [*LAUNCHERS, "engram/bin/agent-memory", "pi/bin/pi-memory", "lane-shim"]
+        readers = [*LAUNCHERS, "engram/bin/agent-memory", "pi/bin/pi-memory"]
         return {name: [tag] for name in [*readers, *(name for name, _ in self.plugin_events())]}
 
     def test_the_recorded_link_serves_every_reader_whatever_the_former_one_is(self) -> None:
@@ -1037,12 +1031,6 @@ class RecordedLinkTests(Base):
             result = subprocess.run([str(ROOT / launcher), "status"], capture_output=True, text=True,
                                     env=self.old_env(), timeout=30)
             self.assertEqual(result.returncode, 2, result.stderr)
-        shims = ROOT / "mux/lib/mux_lane/shims"
-        env = self.old_env(LOOMATIC_LANE="lane-x", LOOMATIC_LANE_SHIMS=str(shims))
-        env["PATH"] = f"{shims}{os.pathsep}{env['PATH']}"
-        shim = subprocess.run([str(shims / "gh"), "pr", "merge", "1"], capture_output=True, text=True, env=env,
-                              timeout=30, cwd=self.base)
-        self.assertEqual(shim.returncode, 2, shim.stderr)
         for name, command in self.plugin_events():  # python3 on PATH (the fake 3.9), never the former link
             ran = subprocess.run(command, capture_output=True, text=True, timeout=30,
                                  env={**self.old_env(), "HERDR_PLUGIN_ROOT": str(self.plugin_root)})
