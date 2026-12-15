@@ -790,7 +790,6 @@ class UpgradeTests(Base):
         import contextlib
         import io
         import tomllib
-        import claude_config
         from bootstrap import BootstrapApp
         from harness_config import lane_guard_hooks, lane_session_hooks, legacy_hooks, notify_hooks
         from harness_config import foreground_advice_hooks
@@ -820,11 +819,6 @@ class UpgradeTests(Base):
         self.assertIn(str(home / FORMER_HOOK_PYTHON), codex.read_text())
 
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"],
-                         {"PreToolUse": "in an earlier sync's form"})
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -852,11 +846,10 @@ class UpgradeTests(Base):
         for path in (settings, codex):
             self.assertNotIn(str(home / FORMER_HOOK_PYTHON), path.read_text(), path)
             self.assertIn(str(home / HOOK_PYTHON), path.read_text(), path)
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {})
 
-    def test_drift_names_a_leftover_former_group_and_never_a_hand_mixed_one(self) -> None:
-        # Drift names only what sync drops (drop_hook: a group running the former command alone), here beside the
-        # current group; a group mixing it with a local hook is kept by sync, so drift never names it.
+    def test_sync_drops_a_leftover_former_group_and_keeps_a_hand_mixed_one(self) -> None:
+        # Sync drops a group running the former command alone (drop_hook), here beside the current group; a group
+        # mixing it with a local hook is kept.
         from unittest import mock
         import claude_config
         from harness_config import lane_guard_hooks
@@ -864,25 +857,20 @@ class UpgradeTests(Base):
         current = lane_guard_hooks(home, "claude")["PreToolUse"]
         legacy = pre_move_groups(home)["claude_guard"]
         mixed = {"matcher": "^Bash$", "hooks": [*legacy["hooks"], {"type": "command", "command": "local-hook"}]}
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
         settings = home / ".claude/settings.json"
         settings.parent.mkdir(parents=True)
 
-        def synced(groups: list[dict]) -> tuple[dict[str, str], list[dict]]:
-            """settings_drift's hooks for PreToolUse `groups`, and the PreToolUse groups sync would write."""
+        def synced(groups: list[dict]) -> list[dict]:
+            """The PreToolUse groups sync would write for PreToolUse `groups`."""
             settings.write_text(json.dumps({"hooks": {"PreToolUse": groups}}))
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}):
                 [write] = [write for write in claude_config.plan(ROOT, home) if write.path == settings]
-            return claude_config.settings_drift(home, spec)["hooks"], json.loads(write.content)["hooks"]["PreToolUse"]
+            return json.loads(write.content)["hooks"]["PreToolUse"]
 
-        drift, kept = synced([current, legacy])
-        self.assertEqual(drift, {"PreToolUse": "in an earlier sync's form"})
+        kept = synced([current, legacy])
         self.assertNotIn(legacy, kept, "sync drops it")
         self.assertEqual(kept[0], current)
-        drift, kept = synced([current, mixed])
-        self.assertEqual(drift, {}, "a hand-mixed group is not legacy drift")
+        kept = synced([current, mixed])
         self.assertIn(mixed, kept, "sync keeps it")
         self.assertEqual(kept[:2], [current, mixed])
 
@@ -891,12 +879,11 @@ class UpgradeTests(Base):
         """Review of PR #160 (codex 2, gemini S2; PR-A2 folded in): the guard, lane session and root notifier groups
         a sync before the rename wrote (lane marker DOTFILES_LANE alone, PRE_RENAME_*) are replaced by the current
         ones, never doubled, beside local groups; Engram's are untouched; a second sync changes
-        nothing, and drift names a leftover. Mutations caught: drop_legacy_hooks matching only the pre-move form
+        nothing. Mutations caught: drop_legacy_hooks matching only the pre-move form
         (earlier_forms without former_lane_command), and claude_config not dropping the notify groups."""
         import contextlib
         import io
         import tomllib
-        import claude_config
         from bootstrap import BootstrapApp
         from harness_config import lane_guard_hooks, lane_session_hooks, legacy_hooks, notify_hooks
         from harness_config import foreground_advice_hooks
@@ -931,10 +918,6 @@ class UpgradeTests(Base):
         codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local],
                                                "SessionStart": [old["codex_session"]]}}))
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {"PreToolUse": "in an earlier sync's form"})
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -959,16 +942,14 @@ class UpgradeTests(Base):
         for path in (settings, codex):
             self.assertNotIn('"${DOTFILES_LANE:-}"', path.read_text(), path)
             self.assertNotIn("${DOTFILES_LANE:+L}", path.read_text(), path)
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {})
 
     def test_a_home_synced_before_the_guard_failed_closed_ends_with_one_managed_group_per_event(self) -> None:
         """The guard and notifier groups a sync before the lane guard failed closed wrote (a missing guard exits 0,
         the notifier on a bare python3: pre_fail_closed) are the newest earlier form, replaced by sync, never
-        doubled, beside local groups; a second sync changes nothing and drift is clean after it."""
+        doubled, beside local groups; a second sync changes nothing."""
         import contextlib
         import io
         import tomllib
-        import claude_config
         from bootstrap import BootstrapApp
         from harness_config import lane_guard_hooks, legacy_hooks, notify_hooks
         from harness_config import foreground_advice_hooks
@@ -996,10 +977,6 @@ class UpgradeTests(Base):
         codex.parent.mkdir(parents=True)
         codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local]}}))
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {"PreToolUse": "in an earlier sync's form"})
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -1016,7 +993,6 @@ class UpgradeTests(Base):
         self.assertEqual([hook["command"] for group in codex_hooks["PreToolUse"] for hook in group["hooks"]],
                          ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"],
                           foreground_advice_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {})
 
 
     # SHA-256 of each hook command a sync during the lane's rename wrote (main d94198f, either lane name), for a home
@@ -1036,14 +1012,12 @@ class UpgradeTests(Base):
     def test_a_home_synced_during_the_lane_rename_ends_with_one_managed_group_per_event(self) -> None:
         """The guard, lane session and root notifier groups a sync during the rename wrote (either lane name: the
         form every machine has before this change) are the newest earlier form, replaced by the current ones
-        (LOOMATIC_LANE alone), never doubled, beside local groups; a second sync changes nothing and drift is clean
-        after it. Mutations caught: earlier_forms without dual_lane_command (each such group would stay beside the
+        (LOOMATIC_LANE alone), never doubled, beside local groups; a second sync changes nothing. Mutations caught: earlier_forms without dual_lane_command (each such group would stay beside the
         new one, every hook then running twice), and a dual form that is not byte for byte what that sync wrote."""
         import contextlib
         import hashlib
         import io
         import tomllib
-        import claude_config
         import harness_config
         from bootstrap import BootstrapApp
         from harness_config import foreground_advice_hooks
@@ -1074,10 +1048,6 @@ class UpgradeTests(Base):
         codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local],
                                                "SessionStart": [old["codex_session"]]}}))
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {"PreToolUse": "in an earlier sync's form"})
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -1098,7 +1068,6 @@ class UpgradeTests(Base):
                          [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"]])
         for path in (settings, codex):
             self.assertNotIn("DOTFILES_LANE", path.read_text(), path)
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {})
 
 # A recorded interpreter that logs its tag before running the real one: which link a reader took.
 TAGGED = "#!/bin/sh\necho {tag} >> '{log}'\nexec '{real}' \"$@\"\n"

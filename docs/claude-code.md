@@ -94,15 +94,6 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   plain string, so it goes even if you had also added it yourself. Antigravity and Pi keep the same kind of list
   (`antigravity/retired-settings.toml`, `pi/retired-settings.toml`; shared code in
   `scripts/harness_config.py`).
-  The machine report (`scripts/check_machines.py`) compares only this managed
-  part on every machine with what origin/main's baseline and retired list would
-  sync (`claude_config.managed_projection` and `settings_drift`): a changed
-  managed leaf or missing rule, a missing or changed lane guard group (exactly
-  the managed hooks, in their order) and a retired setting still present each
-  warn, with `bootstrap.py install --yes --skip-dependency-install --components
-  claude` as the remedy; local additions never warn, and a file a sync would
-  refuse (an `apiKeyHelper`, invalid JSON) is a note. The probe compares on the
-  machine and returns names and states only, never a value.
   Conflicting managed files are backed up; settings are private (0600).
 - `attribution: false`: no `Co-Authored-By` trailer in commits and no "Generated
   with Claude Code" line in PRs; commits show only your identity and signature.

@@ -41,7 +41,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import bytecode_snapshot  # noqa: E402
-import claude_config  # noqa: E402
 import harness_config  # noqa: E402
 from bootstrap import BootstrapApp  # noqa: E402
 from gate_python import system_path  # noqa: E402
@@ -326,9 +325,6 @@ class IsolatedHookCommandsTest(unittest.TestCase):
             self.assertEqual(harness_config.drop_legacy_hooks(stale, self.home, managed), {}, harness)
 
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
 
         for label, before_accept in (("post-accept-pre-isolated", False), ("pre-accept-pre-isolated", True)):
             with self.subTest(generation=label):
@@ -353,8 +349,6 @@ class IsolatedHookCommandsTest(unittest.TestCase):
                 codex.parent.mkdir(parents=True)
                 codex.write_text(json.dumps({"hooks": {"PreToolUse": [old_codex, local]}}))
 
-                self.assertEqual(claude_config.settings_drift(home, spec)["hooks"],
-                                 {"PreToolUse": "in an earlier sync's form"}, label)
                 app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
                 for _ in range(2):
                     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -382,7 +376,6 @@ class IsolatedHookCommandsTest(unittest.TestCase):
                     [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"]],
                     label,
                 )
-                self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {}, label)
 
 
 class FifoSafeImportTest(unittest.TestCase):

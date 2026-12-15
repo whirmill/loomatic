@@ -2013,11 +2013,6 @@ class GuardTests(unittest.TestCase):
                 {"type": "command", "command": "an-earlier-guard-command agy", "timeout": 15}]}]},
         }))
 
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
-        self.assertEqual(claude_config.settings_drift(self.home, spec)["hooks"], {"PreToolUse": "changed"})
-
         app = BootstrapApp(repo_root=ROOT, home=self.home, manifest=manifest, dry_run=False)
         for _ in range(2):
             with contextlib.redirect_stdout(io.StringIO()):
@@ -2029,7 +2024,6 @@ class GuardTests(unittest.TestCase):
             claude_config.notify_hooks(self.home)["PreToolUse"],  # the root notifier's own group
             claude_config.foreground_advice_hooks(self.home)["PreToolUse"],  # the foreground advice group (#66)
         ])
-        self.assertEqual(claude_config.settings_drift(self.home, spec)["hooks"], {})
         self.assertEqual(json.loads(codex_path.read_text())["hooks"]["PreToolUse"], [
             local_codex, codex_guard,
             claude_config.foreground_advice_hooks(self.home, "codex")["PreToolUse"],  # the foreground advice group (#75)
