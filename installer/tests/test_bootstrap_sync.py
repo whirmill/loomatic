@@ -192,7 +192,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 "PATH": str(protected / "bin"),
                 "PI_CODING_AGENT_DIR": str(outside), "CLAUDE_CONFIG_DIR": str(outside),
                 "OPENROUTER_API_KEY": private, "VAST_API_KEY": private,
-                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure",
+                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "agent-checks",
             }
 
             def run_preview(*args: str, home_in_env: bool = False) -> subprocess.CompletedProcess[str]:
@@ -242,9 +242,9 @@ exec(code, {'__name__': '__main__', '__file__': script})
                    "preview did not filter sync roots for the platform")
             ensure(components["nvim"]["destinations"][0]["delete"], "preview omitted the declared deletion policy")
             dependencies = report["dependencies"]
-            ensure(dependencies["kubectl"]["selected"] and dependencies["kubectl"]["pinned_version"],
+            ensure(dependencies["yamllint"]["selected"] and dependencies["yamllint"]["pinned_version"],
                    "preview did not expand the named dependency alias")
-            ensure(not dependencies["uv"]["selected"] and dependencies["azure-cli"]["requires"] == ["uv"],
+            ensure(not dependencies["uv"]["selected"] and dependencies["yamllint"]["requires"] == ["uv"],
                    "preview did not distinguish selected dependencies from prerequisites")
             ensure({"pi-coding-agent", "claude-code", "worktrunk", "nvm"} <= dependencies.keys(),
                    "preview omitted harness dependencies or their prerequisites")

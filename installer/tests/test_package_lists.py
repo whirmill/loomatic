@@ -40,24 +40,48 @@ PACKAGES = {
     "posting": {"uv": ["posting"]},  # row 6
     "lazydocker": {"mise": ["aqua:jesseduffield/lazydocker"], "brew": ["mise"], "distro": ["mise"]},  # row 7
     "harlequin": {"uv": ["harlequin"]},  # row 9
+    # rows 10-16; row 17 (az-log-analytics) is a manual step (docs/bootstrap.md, "az-log-analytics")
+    "kubernetes-azure": {"mise": ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin",
+                                  "aqua:derailed/k9s", "aqua:stern/stern", "aqua:argoproj/argo-cd"],
+                         "uv": ["azure-cli"], "brew": ["mise"], "distro": ["mise"]},
 }
 # The lists' entries, exactly.
 BREW = {"installer/Brewfile": ['brew "mise"'], "installer/Brewfile.optional": []}
 DISTRO = ["mise"]
-MISE = {"aqua:jesseduffield/lazydocker": "0.25.2"}
-# Each mise key's locked downloads are its upstream's own release assets.
-MISE_URLS = {"aqua:jesseduffield/lazydocker": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/"}
+# The key, its pin, and the executable the fake mise installs for it.
+MISE = {"aqua:jesseduffield/lazydocker": "0.25.2", "aqua:kubernetes/kubernetes/kubectl": "1.37.4",
+        "aqua:helm/helm": "4.3.3", "aqua:Azure/kubelogin": "0.2.22", "aqua:derailed/k9s": "0.60.0",
+        "aqua:stern/stern": "1.35.0", "aqua:argoproj/argo-cd": "3.6.6"}
+EXECUTABLES = {"aqua:jesseduffield/lazydocker": "lazydocker", "aqua:kubernetes/kubernetes/kubectl": "kubectl",
+               "aqua:helm/helm": "helm", "aqua:Azure/kubelogin": "kubelogin", "aqua:derailed/k9s": "k9s",
+               "aqua:stern/stern": "stern", "aqua:argoproj/argo-cd": "argocd"}
+# Each mise key's locked downloads are its upstream's own release assets: Azure/kubelogin's, never int128's (F11).
+MISE_URLS = {"aqua:jesseduffield/lazydocker": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/",
+             "aqua:kubernetes/kubernetes/kubectl": "https://dl.k8s.io/v1.37.4/bin/",
+             "aqua:helm/helm": "https://get.helm.sh/helm-v4.3.3-",
+             "aqua:Azure/kubelogin": "https://github.com/Azure/kubelogin/releases/download/v0.2.22/",
+             "aqua:derailed/k9s": "https://github.com/derailed/k9s/releases/download/v0.60.0/",
+             "aqua:stern/stern": "https://github.com/stern/stern/releases/download/v1.35.0/",
+             "aqua:argoproj/argo-cd": "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/"}
 # The manifest dependencies a component still takes for its package lists (uv runs uv-tools.toml until it moves).
-COMPONENT_DEPENDENCIES = {"posting": ["uv"], "harlequin": ["uv"], "lazydocker": None}
+COMPONENT_DEPENDENCIES = {"posting": ["uv"], "harlequin": ["uv"], "lazydocker": None, "kubernetes-azure": ["uv"]}
 UV = {
     "posting": {"package": "posting==2.11.1", "python": "3.13", "exclude-newer": CUTOFF},
     "harlequin": {"package": "harlequin==2.18.0", "python": "3.13", "exclude-newer": CUTOFF,
                   "with": ["harlequin-postgres==1.6.0"]},
+    # az extension add runs pip in az's environment (the manual az-log-analytics step).
+    "azure-cli": {"package": "azure-cli==2.94.1", "python": "3.13", "exclude-newer": "2026-12-09T00:00:00Z",
+                  "with": ["pip==26.3"]},
 }
 # Optional groups are opt-in components, never a platform default or an alias (G7).
-OPT_IN = ("posting", "lazydocker", "harlequin")
-# Former manifest dependencies whose install code left with their move.
-MOVED = ("posting", "lazydocker", "harlequin")
+OPT_IN = ("posting", "lazydocker", "harlequin", "kubernetes-azure")
+# Former manifest dependencies whose install code left with their move (az-log-analytics: to a manual step).
+MOVED = ("posting", "lazydocker", "harlequin", "kubectl", "helm", "kubelogin", "k9s", "stern", "argocd", "azure-cli",
+         "az-log-analytics")
+# The former names an overlay or --dependencies may still use -> the components carrying them now (empty: manual).
+RETIRED = {"argocd": ["kubernetes-azure"], "az-log-analytics": [], "azure-cli": ["kubernetes-azure"],
+           "helm": ["kubernetes-azure"], "k9s": ["kubernetes-azure"], "kubectl": ["kubernetes-azure"],
+           "kubelogin": ["kubernetes-azure"], "kubernetes-azure": ["kubernetes-azure"], "stern": ["kubernetes-azure"]}
 LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
 MISE_DIRS = ("MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR", "MISE_CONFIG_DIR")
 # The system tools the install and the fakes use, linked into a directory of their own: no system directory is on
@@ -75,10 +99,17 @@ printf '%s\\n' "$(basename "$0") $*" >> "$FAKE_LOG"
 """
 FAKE_MISE = FAKE + """printf 'mise-env %s %s %s %s\\n' "$MISE_GLOBAL_CONFIG_FILE" "$MISE_LOCKED" "$MISE_DATA_DIR" "$PWD" >> "$FAKE_LOG"
 installs="$MISE_DATA_DIR/installs"
+tool() {
+  case "$1" in
+""" + "".join(f"    {key}) echo {EXECUTABLES[key]} {version} ;;\n" for key, version in MISE.items()) + """  esac
+}
 case "$1" in
-  install) env > "$FAKE_LOG.env"; ls -A "$MISE_CONFIG_DIR" > "$FAKE_LOG.config-dir"
-    mkdir -p "$installs/lazydocker/0.25.2" && printf '#!/bin/sh\\necho lazydocker\\n' > "$installs/lazydocker/0.25.2/lazydocker" && chmod 755 "$installs/lazydocker/0.25.2/lazydocker" && printf 'license\\n' > "$installs/lazydocker/0.25.2/LICENSE" ;;
-  bin-paths) echo "$installs/lazydocker/0.25.2" ;;
+  install) env > "$FAKE_LOG.env"; ls -A "$MISE_CONFIG_DIR" > "$FAKE_LOG.config-dir"; shift 2
+    for key in "$@"; do
+      set -- $(tool "$key"); dir="$installs/$1/$2"
+      mkdir -p "$dir" && printf '#!/bin/sh\\necho %s\\n' "$1" > "$dir/$1" && chmod 755 "$dir/$1" && printf 'license\\n' > "$dir/LICENSE"
+    done ;;
+  bin-paths) set -- $(tool "$2"); echo "$installs/$1/$2" ;;
 esac
 """
 FAKE_UV = FAKE + """[ "$1" = "--version" ] && echo "uv 0.13.9"
@@ -138,6 +169,7 @@ class PackageListTableTests(unittest.TestCase):
         for name in OPT_IN:
             for platform, names in manifest["defaults"]["components"].items():
                 self.assertNotIn(name, names, f"{name} is a {platform} default")
+        self.assertEqual(manifest.get("retired", {}).get("dependencies"), RETIRED)
         lists = package_lists()
         self.assertEqual(lists.problems(lists.load(ROOT), manifest), [])
 
@@ -146,12 +178,32 @@ class PackageListTableTests(unittest.TestCase):
         # mise 2026.11.8 reads lockfile format 4 at most (docs/bootstrap.md, "mise rules"): never mise lock --upgrade.
         self.assertLessEqual(lock["lockfile_version"], 4)
         for key, version in MISE.items():
+            self.assertIn(key, lock["tools"], "installer/mise.lock does not lock it")
             locked = [entry for entry in lock["tools"][key] if entry["version"] == version]
             self.assertEqual(len(locked), 1, key)
             for platform in LOCK_PLATFORMS:
                 entry = locked[0].get(f"platforms.{platform}", {})
                 self.assertRegex(entry.get("checksum", ""), r"^sha256:[0-9a-f]{64}$", f"{key} {platform}")
                 self.assertTrue(entry.get("url", "").startswith(MISE_URLS[key]), f"{key} {platform}")
+
+    def test_a_retired_dependency_maps_only_to_components_and_is_no_current_name(self) -> None:
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        self.assertIn("dependencies", manifest.get("retired", {}), "installer/manifest.toml has no [retired.dependencies]")
+        for mutate, expected in (
+                (lambda retired: retired["dependencies"].__setitem__("git", []), "retired.dependencies.git is still"),
+                (lambda retired: retired["dependencies"].__setitem__("agent-checks", []),
+                 "retired.dependencies.agent-checks is still"),
+                (lambda retired: retired["dependencies"].__setitem__("kubectl", ["kubectl"]),
+                 "retired.dependencies.kubectl must list the component names"),
+                (lambda retired: retired["dependencies"].__setitem__("helm", "kubernetes-azure"),
+                 "retired.dependencies.helm must list the component names"),
+                (lambda retired: retired.__setitem__("components", {}), "retired must hold only a dependencies table")):
+            with self.subTest(expected):
+                broken = load_manifest(INSTALLER / "manifest.toml")
+                mutate(broken["retired"])
+                self.assertTrue(any(expected in issue for issue in validate_manifest(broken)),
+                                validate_manifest(broken))
+        self.assertEqual(validate_manifest(manifest), [])
 
     def test_inconsistent_lists_are_problems(self) -> None:
         lists = package_lists()
@@ -288,6 +340,28 @@ class PackageStepTests(unittest.TestCase):
         self.assertFalse((self.home / ".local/bin/LICENSE").exists())
         self.assertTrue((self.home / ".local/state/loomatic/lazydocker.installed").is_file())
         self.assertTrue((self.home / ".config/posting/config.yaml").is_file())
+
+    def test_kubernetes_azure_installs_its_toolchain_from_mise_and_uv_tools(self) -> None:
+        keys = PACKAGES["kubernetes-azure"]["mise"]
+        for run in ("first", "repeat"):
+            with self.subTest(run):
+                self.log.write_text("")
+                code, output = self.install(self.linux(), "kubernetes-azure")
+                self.assertEqual(code, 0, output[-3000:])
+                self.assertEqual(self.calls("pacman") + self.calls("sudo") + self.calls("brew"), [])
+                self.assertEqual(self.calls("mise "), [f"mise install --locked {' '.join(keys)}",
+                                                       *(f"mise bin-paths {key}" for key in keys)])
+                self.assertEqual([call for call in self.calls("uv ") if " tool install " in call], [
+                    "uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-09T00:00:00Z --with pip==26.3 "
+                    "azure-cli==2.94.1"])
+                for key in keys:
+                    name = EXECUTABLES[key]
+                    self.assertEqual(os.readlink(self.home / ".local/bin" / name),
+                                     str(self.installs / name / MISE[key] / name), key)
+                self.assertFalse((self.home / ".local/bin/LICENSE").exists())
+                self.assertTrue((self.home / ".local/state/loomatic/kubernetes-azure.installed").is_file())
+                self.assertIn("kubernetes-azure", self.record()["components"])
+                self.assertNotIn("Backing up", output)  # the repeat run replaces nothing
 
     def test_a_former_archive_link_moves_to_the_backup(self) -> None:
         former = self.home / ".local/share/lazydocker/0.25.2/lazydocker"
@@ -549,14 +623,20 @@ class PackageStepTests(unittest.TestCase):
                 self.assertEqual(log[1:], [line])  # the bundle's whole Brewfile, then no other call
 
     def test_the_configuration_only_sync_runs_no_package_step(self) -> None:
-        code, output = self.install(self.linux(), "lazydocker,posting,harlequin", extra=("--skip-dependency-install",))
+        code, output = self.install(self.linux(), "lazydocker,posting,harlequin,kubernetes-azure",
+                                    extra=("--skip-dependency-install",))
         self.assertEqual(code, 0, output[-3000:])
         self.assertEqual(self.log.read_text(), "")
         skipped = [line for line in output.splitlines() if "package lists skipped" in line]
         self.assertEqual(skipped, ["[bootstrap] Configuration only: package lists skipped (brew bundle, the "
                                    "distro-package check, mise install --locked, uv tool install: mise, "
-                                   "aqua:jesseduffield/lazydocker, harlequin, posting); an explicit install runs them: "
-                                   "installer/sync.py install --yes"])
+                                   "aqua:kubernetes/kubernetes/kubectl, aqua:helm/helm, aqua:Azure/kubelogin, "
+                                   "aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, "
+                                   "aqua:jesseduffield/lazydocker, harlequin, azure-cli, posting); an explicit install "
+                                   "runs them: installer/sync.py install --yes"])
+        # A dependencies-kind component the home does not have yet is neither marked nor recorded.
+        self.assertFalse((self.home / ".local/state/loomatic/kubernetes-azure.installed").exists())
+        self.assertNotIn("kubernetes-azure", self.record()["components"])
 
     def test_a_selection_without_package_lists_runs_no_package_step(self) -> None:
         code, output = self.install(self.linux(), "git")
@@ -587,6 +667,11 @@ class PackageSelectionTests(unittest.TestCase):
                                 "uv": ["harlequin", "posting"]})):
                 app.platform.key = platform
                 self.assertEqual(app.package_selection(["posting", "lazydocker", "harlequin", "git"]), expected)
+            # Each list's entries once, by component name: kubernetes-azure's mise keys and mise itself.
+            app.platform.key = "darwin"
+            self.assertEqual(app.package_selection(["lazydocker", "kubernetes-azure"]),
+                             {"brew": ["mise"], "distro": [], "uv": ["azure-cli"],
+                              "mise": [*PACKAGES["kubernetes-azure"]["mise"], "aqua:jesseduffield/lazydocker"]})
             self.assertEqual(app.package_selection(["git", "zsh"]), {"brew": [], "distro": [], "mise": [], "uv": []})
 
 

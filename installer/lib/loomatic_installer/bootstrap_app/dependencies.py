@@ -222,36 +222,10 @@ class DependenciesMixin:
         try:
             if pinned:
                 # A pin is for consistency across machines: older and newer are both wrong.
-                if not re.fullmatch(r"[0-9.]+", str(pinned)):
-                    return version == str(pinned)  # a pre-release pin (1.0.0b3) matches exactly
                 return parse_version(version) == parse_version(str(pinned))
             return version_at_least(version, str(minimum))
         except ValueError:
             return False
-
-    def install_az_extension(self, name: str, installer: dict[str, Any]) -> None:
-        """az extension add --source <verified wheel>; another installed version is removed first."""
-        az = self.resolved_dependency_command("az") or "az"
-        extension, url = str(installer["extension"]), str(installer["url"])
-        env = ["env", "AZURE_CORE_COLLECT_TELEMETRY=no", az]
-        if self.runner.dry_run:
-            self.runner.log(f"Would add az extension {extension} from {url} (SHA-256 verified)")
-            return
-        # az extension add runs pip inside az's own environment; uv tool environments ship without it.
-        python = Path(os.path.realpath(az)).with_name("python")
-        if python.exists() and self.runner.run([str(python), "-m", "pip", "--version"], capture_output=True,
-                                               check=False, probe=True).returncode != 0:
-            self.runner.log("az's environment has no pip (an older azure-cli install): reinstalling azure-cli with it")
-            self.run_dependency_installer("azure-cli", "default", self.dependencies["azure-cli"]["installers"]["default"])
-        with tempfile.TemporaryDirectory(prefix="bootstrap-az-extension-") as tempdir_str:
-            wheel = Path(tempdir_str) / url.rsplit("/", 1)[-1]  # az reads name and version from the wheel name
-            wheel.write_bytes(bootstrap_downloads.fetch(url, sha256=self.manifest_digest_for_url(url)))
-            shown = self.runner.run([*env, "extension", "show", "--name", extension], capture_output=True, check=False,
-                                    probe=True)
-            if not isinstance(shown, RunResult) and shown.returncode == 0:
-                self.runner.log(f"Replacing the installed az extension {extension} with the pinned {name}")
-                self.runner.run([*env, "extension", "remove", "--name", extension])
-            self.runner.run([*env, "extension", "add", "--source", str(wheel), "--yes"])
 
     def install_rust_analyzer(self) -> None:
         """rust-analyzer the same way on every platform: the rustup component of the active toolchain, so it matches
@@ -387,9 +361,6 @@ class DependenciesMixin:
                 *(arg for extra in installer_config.get("with", []) for arg in ("--with", str(extra))),
                 installer_config["package"],
             ])
-            return
-        if method == "az-extension":
-            self.install_az_extension(name, installer_config)
             return
         if method == "rust-analyzer":
             self.install_rust_analyzer()
@@ -558,8 +529,6 @@ class DependenciesMixin:
                 cutoff = f" --exclude-newer {exclude_newer}" if exclude_newer else ""
                 extras = "".join(f" --with {extra}" for extra in installer_config.get("with", []))
                 return f"uv tool install --python {installer_config['python']}{cutoff}{extras} {installer_config['package']} (isolated)"
-            if method == "az-extension":
-                return f"az extension add --source {installer_config['url']} (SHA-256 verified)"
             if method == "rust-analyzer":
                 return "rustup component add rust-analyzer (the active toolchain's; needs rustup)"
             if method == "go-install":

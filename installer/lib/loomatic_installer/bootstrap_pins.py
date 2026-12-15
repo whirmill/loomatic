@@ -2,7 +2,7 @@
 
 A maintenance report, never part of the gate: it reads the manifest, makes at most one
 unauthenticated request per upstream source (GitHub releases, the npm registry, PyPI, the
-Go module proxy, the Azure CLI extension index, Rex's release index), and changes nothing. Moving a pin stays a repository change,
+Go module proxy, Rex's release index), and changes nothing. Moving a pin stays a repository change,
 together with its URLs, digests and resolution cutoff (uv --exclude-newer, npm --before),
 which the report shows as they are.
 """
@@ -20,12 +20,9 @@ from typing import Any
 TIMEOUT = 15
 USER_AGENT = "loomatic-pin-freshness"
 GITHUB_RELEASE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/releases/download/")
-AZ_EXTENSION_INDEX = "https://azcliextensionsync.blob.core.windows.net/index1/index.json"
 # Pins whose upstream the default installer does not name (vendor download hosts).
 UPSTREAM_OVERRIDES: dict[str, tuple[str, str]] = {
     "claude-code": ("npm", "@anthropic-ai/claude-code"),
-    "kubectl": ("github", "kubernetes/kubernetes"),
-    "helm": ("github", "helm/helm"),
     "lsp-terraform": ("github", "hashicorp/terraform-ls"),  # releases.hashicorp.com; GitHub tags the same versions
     "antigravity-cli": ("none", "no public release index for its storage.googleapis.com archives"),
     "rex": ("superlogical", "rex/stable"),  # its artifacts are addressed by commit; the index names the version
@@ -38,7 +35,7 @@ Opener = Callable[[str], bytes]
 
 @dataclass(frozen=True)
 class Source:
-    kind: str  # github, npm, pypi, goproxy, az-extension, superlogical or none
+    kind: str  # github, npm, pypi, goproxy, superlogical or none
     ident: str
     url: str | None
 
@@ -77,8 +74,6 @@ def upstream_source(name: str, config: dict[str, Any]) -> Source:
             kind, ident = "npm", str(installer["package"]).rpartition("@")[0]
         elif method == "uv-tool":
             kind, ident = "pypi", re.split(r"[=<>!~\[ ]", str(installer["package"]), maxsplit=1)[0]
-        elif method == "az-extension":
-            kind, ident = "az-extension", str(installer["extension"])
         elif method == "go-install":
             kind, ident = "goproxy", str(installer["package"]).rpartition("@")[0]
         elif github:
@@ -91,7 +86,6 @@ def upstream_source(name: str, config: dict[str, Any]) -> Source:
         "pypi": f"https://pypi.org/pypi/{ident}/json",
         # The proxy's case encoding: an upper-case letter is ! and its lower case.
         "goproxy": f"https://proxy.golang.org/{re.sub('[A-Z]', lambda m: '!' + m.group(0).lower(), ident)}/@latest",
-        "az-extension": AZ_EXTENSION_INDEX,
         "superlogical": f"https://blob.superlogical.com/api/releases/{ident}",
     }.get(kind)
     return Source(kind=kind, ident=ident, url=url)
@@ -134,12 +128,6 @@ def latest_version(source: Source, payload: Any) -> str:
         return str(payload["version"])
     if source.kind == "goproxy":
         return normalize_tag(str(payload["Version"]))
-    if source.kind == "az-extension":
-        versions = [str(entry["metadata"]["version"]) for entry in payload["extensions"][source.ident]]
-        ranked = [version for version in versions if version_key(version)]
-        if not ranked:
-            raise ValueError(f"no parseable version among {versions}")
-        return max(ranked, key=lambda version: version_key(version) or ((), (0, 0)))
     raise ValueError(f"no upstream lookup for source kind {source.kind}")
 
 
