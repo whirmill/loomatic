@@ -13,25 +13,24 @@ a request file, with secrets only as variables.
 python3 installer/sync.py install --yes --components posting --dependencies none
 ```
 
-The component brings its dependency (and uv, if missing); `--dependencies none`
-keeps the run from installing the default toolchain too. Check it with
-`python3 installer/sync.py doctor --components posting --dependencies posting`.
+The component brings uv (if missing) and installs Posting from the package list
+`installer/uv-tools.toml` ([package sources](bootstrap.md#package-sources)) on an
+explicit install; `--dependencies none` keeps the run from installing the default
+toolchain too, and the configuration-only sync (`--skip-dependency-install`, the
+post-merge) installs nothing.
 
-- It is `uv tool install posting==<pin>` on Python 3.13 with
-  `--exclude-newer 2026-12-01T00:00:00Z`, so every machine resolves the same
-  transitive set (uv keeps the cutoff in the tool receipt). Environment:
-  `~/.local/share/uv/tools/posting`, linked from `~/.local/bin/posting`. Only this
-  managed copy satisfies the pin: a Homebrew or distro copy stays installed and
-  shadowed (doctor lists it), and a different `~/.local/bin` command moves to the
-  bootstrap backup.
-- Posting has no `--version`: bootstrap and doctor read its
-  version with the managed environment's Python
-  (`importlib.metadata.version("posting")`).
+- It is `uv tool install --python 3.13 --exclude-newer 2026-12-01T00:00:00Z
+  posting==2.11.1`, the pin, Python and cutoff of `installer/uv-tools.toml`, so every
+  machine resolves the same transitive set (uv keeps the cutoff in the tool
+  receipt). Environment: `~/.local/share/uv/tools/posting`, linked from
+  `~/.local/bin/posting`. uv reinstalls on a new pin and leaves a matching one
+  alone; a `~/.local/bin/posting` uv does not manage stops the install (uv names
+  it): move it away and rerun.
 - macOS (arm64) and Linux (x64, arm64) resolve to wheels only, so no compiler is
   needed. It runs over SSH on a Linux machine.
-- Moving a pin is a repository change: the version and, when the dependencies
-  should move too, the cutoff (`python3 installer/sync.py pins` reports when a pin
-  is behind PyPI).
+- Moving a pin is a repository change: the version in `installer/uv-tools.toml`
+  and, when the dependencies should move too, the cutoff (`uv tool list
+  --outdated` shows when a newer release exists).
 
 ### Managed config
 

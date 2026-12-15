@@ -933,9 +933,10 @@ Moving a pin is a repository change followed by a bootstrap on every machine.
 
 ## Package sources
 
-**Status: the stage 8 target (#171), not yet the installer's behavior.** Until each 8a pull request moves its
-group, `installer/manifest.toml` installs every dependency as the sections above describe. This section is the
-inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
+**Status: the stage 8 target (#171), partly the installer's behavior.** The package lists and the steps that read
+them exist; the first 8a pull request moved rows 6, 7 and 9 (posting, lazydocker, harlequin). Until each other 8a
+pull request moves its group, `installer/manifest.toml` installs the rest as the sections above describe. This section
+is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
 defaults; a fork changes them in the package lists.
@@ -964,6 +965,34 @@ Legend: `BF` = `installer/Brewfile`, `BFO` = `installer/Brewfile.optional`, `mis
 the version shown, `uv` = an `installer/uv-tools.toml` entry, `distro` = `installer/linux-packages.txt` (manual
 `sudo` install, checked), `manual` = a step in [bootstrap order](#bootstrap-order), `n/a` = not on that platform,
 `—` = outside that profile.
+
+### Package steps
+
+A component names the package-list entries it needs in `installer/manifest.toml`, per list: `packages = { brew =
+[...], distro = [...], mise = [...], uv = [...] }` (lazydocker: `mise = ["aqua:jesseduffield/lazydocker"]`, with `brew
+= ["mise"]` and `distro = ["mise"]` for mise itself). An explicit `installer/sync.py install`, after the manifest's
+dependencies and before any configuration is written, runs for the selected components only, in this order:
+
+1. macOS: `brew bundle install --no-upgrade` with a temporary Brewfile of the selected lines of `installer/Brewfile`
+   and `Brewfile.optional` (Homebrew missing stops the run, naming <https://brew.sh>).
+2. Linux: the distro-package check, `pacman -T` on the selected entries of `installer/linux-packages.txt` (a `mise`
+   on PATH satisfies the `mise` entry). The installer never runs `sudo`: what is missing ends the run with one
+   `PENDING` line naming `sudo pacman -S --needed <packages>` and exit 75 (forge-task's pending), everything else
+   synced. Without pacman the packages are named for your own package manager, with the same exit.
+3. `mise install --locked <keys>` with `installer/mise.toml` as mise's only configuration (`MISE_GLOBAL_CONFIG_FILE`,
+   `mise.lock` beside it), from an empty directory so no project configuration joins; each key's executables
+   (`mise bin-paths`) are then linked into `~/.local/bin`, another file there moving to the run's backup. With
+   `--home` other than your own, mise's data, cache, state and config directories go under that home.
+4. `uv tool install --python <python> --exclude-newer <cutoff> [--with <pin>...] <package>` for each selected entry of
+   `installer/uv-tools.toml`, into `~/.local/share/uv/tools`, linked from `~/.local/bin`; without `--force`, so a
+   `~/.local/bin` executable uv does not manage stops the run instead of being replaced.
+
+The configuration-only sync (`--skip-dependency-install`, the post-merge) runs none of them and says so in one
+`Configuration only: package lists skipped` line; a dry run logs the commands and checks nothing. The preflight
+refuses a selection whose lists disagree with the manifest or `mise.lock` (an entry missing, an entry no component
+names, a key without its backend or an exact version, a lock entry without a sha256 for one of its platforms, a lock
+format above 4, a uv tool without an exact pin, Python and cutoff); `installer/tests/test_package_lists.py` holds the
+moved rows to exactly this table.
 
 ### mise rules
 
