@@ -1603,6 +1603,24 @@ time.sleep(10)
             self.assertEqual(result.returncode, 1, value)
             self.assertIn("develop must be a branch name other than the default branch main", result.stderr)
 
+    def test_finish_into_develop_bypasses_the_merge_queue(self) -> None:
+        # merge_queue describes the default branch: a PR into develop merges directly with the configured method.
+        self.develop(extra="merge_queue = true\n")
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.called("pr", "merge", "9", "-R", "o/r", "--merge", "--match-head-commit", self.head))
+        self.assertFalse(any("mergeQueueEntry" in " ".join(call) for call in self.calls()))
+        self.assertNotIn("(merge queue)", result.stdout)
+
+    def test_finish_into_develop_stops_on_a_dirty_develop_worktree_before_merge(self) -> None:
+        dev = self.develop(worktree=True)
+        (dev / "stray.txt").write_text("stray\n")
+        result = self.finish()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"the develop worktree {dev} is not clean", result.stderr)
+        self.assertFalse(self.called("pr", "ready"))
+        self.assertFalse(self.called("pr", "merge"))
+
     def test_finish_config_from_head_on_a_develop_pr_that_adds_the_key_merges_and_resumes(self) -> None:
         # Bootstrap: main has no develop key and the PR into develop adds it. Once merged, its config is on
         # develop, not on main, so a resume reads the head again instead of falling back to main's policy.
