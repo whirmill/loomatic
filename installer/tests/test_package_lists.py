@@ -143,9 +143,9 @@ class PackageListTableTests(unittest.TestCase):
             locked = [entry for entry in lock["tools"][key] if entry["version"] == version]
             self.assertEqual(len(locked), 1, key)
             for platform in LOCK_PLATFORMS:
-                self.assertRegex(locked[0][f"platforms.{platform}"]["checksum"], r"^sha256:[0-9a-f]{64}$",
-                                 f"{key} {platform}")
-                self.assertTrue(locked[0][f"platforms.{platform}"]["url"].startswith(MISE_URLS[key]), platform)
+                entry = locked[0].get(f"platforms.{platform}", {})
+                self.assertRegex(entry.get("checksum", ""), r"^sha256:[0-9a-f]{64}$", f"{key} {platform}")
+                self.assertTrue(entry.get("url", "").startswith(MISE_URLS[key]), f"{key} {platform}")
 
     def test_inconsistent_lists_are_problems(self) -> None:
         lists = package_lists()
@@ -251,6 +251,7 @@ class PackageStepTests(unittest.TestCase):
         # uv's tool environments and their links are the home's.
         self.assertEqual(set(self.calls("uv-env ")), {f"uv-env {self.home}/.local/share/uv/tools {self.home}/.local/bin"})
         link = self.home / ".local/bin/lazydocker"
+        self.assertTrue(link.is_symlink(), "lazydocker is not linked into ~/.local/bin")
         self.assertEqual(os.readlink(link), str(self.installs / "lazydocker/0.25.2/lazydocker"))
         self.assertFalse((self.home / ".local/bin/LICENSE").exists())
         self.assertTrue((self.home / ".local/state/loomatic/lazydocker.installed").is_file())
