@@ -110,6 +110,7 @@ import base64
 import contextlib
 import fcntl
 import json
+import math
 import os
 import shlex
 import signal
@@ -203,6 +204,8 @@ def env_number(suffix: str, default: float, *, minimum: float, integer: bool = F
         value = int(raw) if integer else float(raw)
     except ValueError:
         raise HeavyError(f"{name}={raw!r} is not a {'whole ' if integer else ''}number") from None
+    if not math.isfinite(value):  # nan and inf compare false either way and would slip past every bound
+        raise HeavyError(f"{name}={raw!r} is not a finite number")
     if value < minimum:
         raise HeavyError(f"{name}={raw!r} must be at least {minimum:g}")
     return value

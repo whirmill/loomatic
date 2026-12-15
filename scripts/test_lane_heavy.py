@@ -674,6 +674,12 @@ class CpuSampleTests(unittest.TestCase):
         self.assertEqual((bad["cpu_busy_pct"], bad["cpu_max_pct"], bad["cpu_sample_s"]), (3.0, 90.0, 1.0))
         self.assertIn("LANE_HEAVY_MAX_CPU_PCT='lots' is not a number; using 90", bad["cpu_note"])
         self.assertIn("LANE_HEAVY_CPU_SAMPLE_S=99 is above 10; using 1", bad["cpu_note"])
+        for raw in ("nan", "inf", "-nan"):
+            with self.subTest(raw=raw):
+                odd = self.report(lambda window: (3.0, None), LANE_HEAVY_MAX_CPU_PCT=raw,
+                                  LANE_HEAVY_LOAD_RISE_PCT=raw, LANE_HEAVY_CPU_SAMPLE_S=raw)
+                self.assertEqual((odd["cpu_max_pct"], odd["load_rise_pct"], odd["cpu_sample_s"]), (90.0, 10.0, 1.0))
+                self.assertIn(f"LANE_HEAVY_MAX_CPU_PCT={raw!r} is not a finite number; using 90", odd["cpu_note"])
 
     def test_load_verdict_names_the_signal_that_refuses(self) -> None:
         verdict = self.module.load_verdict
