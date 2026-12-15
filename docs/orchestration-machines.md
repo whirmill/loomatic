@@ -41,7 +41,7 @@ differences (the lane's block lives on that host's Rex server, reached with
    the default). lane-heavy slots and the lane budget are per machine by design.
 
 A plain SSH command (`ssh host cmd`) gets `~/.local/bin` on its PATH from
-`zsh/.zshenv`, but loads neither `env.zsh` nor `secrets.zsh` (Homebrew, nvm,
+`dotfiles/zsh/.zshenv`, but loads neither `env.zsh` nor `secrets.zsh` (Homebrew, nvm,
 uv, `SOURCES_ROOT`, the heavy-command settings): the helpers run their remote
 side as `zsh -lc '…'`.
 

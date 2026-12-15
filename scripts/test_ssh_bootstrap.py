@@ -52,7 +52,7 @@ class SshBootstrapTests(unittest.TestCase):
         return app, output.getvalue()
 
     def test_templates_force_no_agent_and_no_personal_alias(self) -> None:
-        hosts = {"ssh/.ssh/config": {"*"}, "ssh/.ssh/config.local.example": {"example-ec2"}}
+        hosts = {"dotfiles/ssh/.ssh/config": {"*"}, "dotfiles/ssh/.ssh/config.local.example": {"example-ec2"}}
         for relative, expected in hosts.items():
             with self.subTest(relative):
                 lines = active_lines(REPO / relative)
@@ -69,7 +69,7 @@ class SshBootstrapTests(unittest.TestCase):
                 shutil.rmtree(self.home)
                 self.home.mkdir()
                 self.install(platform)
-                self.assertEqual((self.home / ".ssh/config").read_bytes(), (REPO / "ssh/.ssh/config").read_bytes())
+                self.assertEqual((self.home / ".ssh/config").read_bytes(), (REPO / "dotfiles/ssh/.ssh/config").read_bytes())
                 self.assertTrue((self.home / ".ssh/config.local").exists())
                 self.assertFalse((self.home / ".ssh/config.macos").exists())
 

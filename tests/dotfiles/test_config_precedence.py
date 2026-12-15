@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -24,7 +24,7 @@ class ConfigPrecedenceTests(unittest.TestCase):
             return
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw)
-            source = (ROOT / "git/.gitconfig").read_text(encoding="utf-8")
+            source = (ROOT / "dotfiles/git/.gitconfig").read_text(encoding="utf-8")
             source = source.replace("~/.gitconfig.local", str(home / ".gitconfig.local"))
             (home / ".gitconfig").write_text(source, encoding="utf-8")
             (home / ".gitconfig.local").write_text("[pull]\n  rebase = true\n[init]\n  defaultBranch = fixture\n", encoding="utf-8")
@@ -40,7 +40,7 @@ class ConfigPrecedenceTests(unittest.TestCase):
             home = Path(raw)
             ssh_dir = home / ".ssh"
             ssh_dir.mkdir(parents=True)
-            source = (ROOT / "ssh/.ssh/config").read_text(encoding="utf-8")
+            source = (ROOT / "dotfiles/ssh/.ssh/config").read_text(encoding="utf-8")
             source = source.replace("~/.ssh/", str(ssh_dir) + "/")
             (ssh_dir / "config").write_text(source, encoding="utf-8")
             (ssh_dir / "config.local").write_text("Host target\n  User local\n  ServerAliveInterval 11\nHost local-only\n  User local-only\n", encoding="utf-8")

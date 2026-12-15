@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CUTOFF = "2026-12-01T00:00:00Z"
 # name: (pin, commands uv links, config source, config target)
 TOOLS = {
-    "posting": ("2.11.1", ["posting"], "posting/.config/posting/config.yaml", "~/.config/posting/config.yaml"),
+    "posting": ("2.11.1", ["posting"], "dotfiles/posting/.config/posting/config.yaml", "~/.config/posting/config.yaml"),
 }
 
 

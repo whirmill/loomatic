@@ -89,7 +89,7 @@ The full list is upstream's
 
 | File | Synced to | What it sets |
 |---|---|---|
-| `harlequin/.config/harlequin/config.toml` | `~/.config/harlequin/config.toml` (Linux), `~/Library/Application Support/harlequin/config.toml` (macOS) | the default profile `local`: the `postgres` adapter on host `127.0.0.1`, Textual's `dracula` theme (as in Herdr and Rex) |
+| `dotfiles/harlequin/.config/harlequin/config.toml` | `~/.config/harlequin/config.toml` (Linux), `~/Library/Application Support/harlequin/config.toml` (macOS) | the default profile `local`: the `postgres` adapter on host `127.0.0.1`, Textual's `dracula` theme (as in Herdr and Rex) |
 
 It is synced as a real file; a conflicting local config is backed up first.
 On Linux Harlequin reads `$XDG_CONFIG_HOME/harlequin/config.toml` instead when

@@ -36,7 +36,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BASELINE = ROOT / "claude/.claude/settings.json"
+BASELINE = ROOT / "dotfiles/claude/.claude/settings.json"
 # The calling Claude session's own variables: a nested probe must start as a fresh session.
 SESSION = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT",
            "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CONFIG_DIR")
@@ -163,15 +163,15 @@ def main() -> int:
     if missing:
         print(f"[check_claude_runtime] WARNING claude.ai syncs these skills, which skillOverrides does not "
               f"hide from the model: {', '.join(missing)}. Add each, under its plain and its anthropic-skills: name, to "
-              "claude/.claude/settings.json as user-invocable-only, or decide to keep it (docs/claude-code.md).",
+              "dotfiles/claude/.claude/settings.json as user-invocable-only, or decide to keep it (docs/claude-code.md).",
               file=sys.stderr)
     if listed:
         print(f"Claude Code lists these skills to the model: {', '.join(listed)}. Add each to skillOverrides in "
-              "claude/.claude/settings.json as user-invocable-only, or decide to keep it (docs/claude-code.md).",
+              "dotfiles/claude/.claude/settings.json as user-invocable-only, or decide to keep it (docs/claude-code.md).",
               file=sys.stderr)
     if lost:
         print(f"Claude Code cannot run these as /name, so user-invocable-only makes them unreachable: "
-              f"{', '.join(lost)}. Set each to name-only in claude/.claude/settings.json (docs/claude-code.md).",
+              f"{', '.join(lost)}. Set each to name-only in dotfiles/claude/.claude/settings.json (docs/claude-code.md).",
               file=sys.stderr)
     if offered:
         print(f"Claude Code still offers these tools that the baseline denies: {', '.join(offered)}. Check the "

@@ -14,12 +14,12 @@ import unittest
 from pathlib import Path
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 ZSH_FILES = (
-    ROOT / "zsh/.zshenv",
-    ROOT / "zsh/.zprofile",
-    ROOT / "zsh/.zshrc",
-    ROOT / "zsh/.config/zsh/env.zsh",
+    ROOT / "dotfiles/zsh/.zshenv",
+    ROOT / "dotfiles/zsh/.zprofile",
+    ROOT / "dotfiles/zsh/.zshrc",
+    ROOT / "dotfiles/zsh/.config/zsh/env.zsh",
 )
 AGENT_MARKERS = (
     "CLAUDECODE",
@@ -79,12 +79,12 @@ FAKE_NVM = """nvm() {
 
 def fixture(home: Path) -> dict[str, str]:
     """Copy the real managed zsh files into an isolated HOME with all agent markers scrubbed."""
-    shutil.copy2(ROOT / "zsh/.zshenv", home / ".zshenv")
-    shutil.copy2(ROOT / "zsh/.zprofile", home / ".zprofile")
-    shutil.copy2(ROOT / "zsh/.zshrc", home / ".zshrc")
+    shutil.copy2(ROOT / "dotfiles/zsh/.zshenv", home / ".zshenv")
+    shutil.copy2(ROOT / "dotfiles/zsh/.zprofile", home / ".zprofile")
+    shutil.copy2(ROOT / "dotfiles/zsh/.zshrc", home / ".zshrc")
     config = home / ".config/zsh"
     config.mkdir(parents=True)
-    shutil.copy2(ROOT / "zsh/.config/zsh/env.zsh", config / "env.zsh")
+    shutil.copy2(ROOT / "dotfiles/zsh/.config/zsh/env.zsh", config / "env.zsh")
     completions = home / "completion-fixture"
     completions.mkdir()
     (completions / "compinit").write_text("return 0\n", encoding="utf-8")
@@ -478,7 +478,7 @@ class ZshAgentShellTests(unittest.TestCase):
             self.assert_bash_compat(after_leave, "marked after cd out of project")
 
     def test_env_zsh_functions_have_emulate_l_zsh_and_zprofile_drops_orbstack(self) -> None:
-        text = (ROOT / "zsh/.config/zsh/env.zsh").read_text(encoding="utf-8")
+        text = (ROOT / "dotfiles/zsh/.config/zsh/env.zsh").read_text(encoding="utf-8")
         lines = text.splitlines()
         found: dict[str, str] = {}
         pattern = re.compile(r"^([a-zA-Z0-9_]+)\(\)\s*\{$")
@@ -500,7 +500,7 @@ class ZshAgentShellTests(unittest.TestCase):
                 with self.subTest(zsh_function=name):
                     self.assertEqual(first_body, "emulate -L zsh", f"{name} must start with emulate -L zsh")
 
-        zprofile = (ROOT / "zsh/.zprofile").read_text(encoding="utf-8")
+        zprofile = (ROOT / "dotfiles/zsh/.zprofile").read_text(encoding="utf-8")
         self.assertNotIn("orbstack", zprofile.lower())
 
     def test_direnv_hook_only_in_tty_shells_outside_lanes(self) -> None:

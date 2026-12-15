@@ -24,7 +24,7 @@ sys.path.append(str(ROOT / "tests/testkit/src"))
 
 from lane_markers import without_lane_markers  # noqa: E402
 MANIFEST = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-CONFIG = ROOT / "worktrunk/.config/worktrunk/config.toml"
+CONFIG = ROOT / "dotfiles/worktrunk/.config/worktrunk/config.toml"
 BRANCH = "test/runtime-check"
 
 

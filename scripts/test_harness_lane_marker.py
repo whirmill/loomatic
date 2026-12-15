@@ -100,7 +100,7 @@ class HarnessLaneMarkerTests(unittest.TestCase):
 
     def test_the_root_notifier_runs_for_a_root_session_only(self) -> None:
         import tomllib
-        notify = tomllib.loads((ROOT / "codex/.codex/config.toml").read_text())["notify"]
+        notify = tomllib.loads((ROOT / "dotfiles/codex/.codex/config.toml").read_text())["notify"]
         commands = {"claude": ["sh", "-c", self.hc.notify_command(self.home, "claude")],
                     "agy": ["sh", "-c", self.hc.notify_command(self.home, "agy")],
                     "codex": [*notify, json.dumps({"type": "agent-turn-complete"})]}

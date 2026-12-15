@@ -227,22 +227,22 @@ RUNTIME = {
             "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "tests/pi-testkit/pi_sdk.mjs",
             "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run", "tools/forge/lib/", HARNESS_CONFIG),
            "pi-coding-agent"),
-    "claude": (("claude/", "skills/", "contracts/", "scripts/claude_config.py", "scripts/skill_selection.py",
+    "claude": (("dotfiles/claude/", "skills/", "contracts/", "scripts/claude_config.py", "scripts/skill_selection.py",
                 "tools/forge/lib/", "scripts/check_claude_runtime.py", HARNESS_CONFIG),
                "claude-code"),
-    "worktrunk": (("worktrunk/", "scripts/worktrunk_config.py", "scripts/check_worktrunk_runtime.py",
+    "worktrunk": (("dotfiles/worktrunk/", "scripts/worktrunk_config.py", "scripts/check_worktrunk_runtime.py",
                    "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate", HARNESS_CONFIG), "worktrunk"),
     # Both backends' checks cover all of MUX: their own packages, and the shared modules' installed copies; Herdr's
     # also covers its launchers and plugins (herdr/bin and herdr/plugins before #174).
-    "herdr": (("herdr/", *MUX, "tools/mux/bin/herdr-", "tools/mux/herdr-plugins/", "tools/helpers/bin/via-mac-egress",
+    "herdr": (("dotfiles/herdr/", *MUX, "tools/mux/bin/herdr-", "tools/mux/herdr-plugins/", "tools/helpers/bin/via-mac-egress",
                "scripts/check_herdr_runtime.py", HARNESS_CONFIG),
               "herdr"),
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
-    "antigravity": (("antigravity/", "skills/",
+    "antigravity": (("dotfiles/antigravity/", "skills/",
                      "scripts/antigravity_config.py", "scripts/skill_selection.py", "tools/forge/lib/",
                      "scripts/check_antigravity_runtime.py", HARNESS_CONFIG),
                     "antigravity"),
-    "rex": (("rex/", *MUX, "tools/helpers/bin/rex", "scripts/rex_", "scripts/check_rex_runtime.py", HARNESS_CONFIG),
+    "rex": (("dotfiles/rex/", *MUX, "tools/helpers/bin/rex", "scripts/rex_", "scripts/check_rex_runtime.py", HARNESS_CONFIG),
             "rex"),
 }
 # runtime check -> the command it needs on PATH, when not named after the check

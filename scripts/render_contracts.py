@@ -24,10 +24,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "contracts"
 TARGETS = {
-    "claude": ROOT / "claude/.claude/CLAUDE.md",
-    "codex": ROOT / "codex/.codex/AGENTS.md",
+    "claude": ROOT / "dotfiles/claude/.claude/CLAUDE.md",
+    "codex": ROOT / "dotfiles/codex/.codex/AGENTS.md",
     "pi": ROOT / "pi/.pi/agent/AGENTS.md",
-    "antigravity": ROOT / "antigravity/.gemini/GEMINI.md",
+    "antigravity": ROOT / "dotfiles/antigravity/.gemini/GEMINI.md",
 }
 # Where bootstrap installs each render, relative to the home it installs into.
 INSTALLED = {

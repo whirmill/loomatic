@@ -30,7 +30,7 @@ HARLEQUIN = "2.18.0"
 ADAPTER = "harlequin-postgres==1.6.0"
 PLATFORMS = {"darwin-arm64": ("darwin", "arm64"), "darwin-x64": ("darwin", "x86_64"),
              "linux-x64": ("linux", "x86_64"), "linux-arm64": ("linux", "aarch64")}
-CONFIG_SOURCE = "harlequin/.config/harlequin/config.toml"
+CONFIG_SOURCE = "dotfiles/harlequin/.config/harlequin/config.toml"
 CONFIG_TARGETS = {"darwin": "~/Library/Application Support/harlequin/config.toml",
                   "linux": "~/.config/harlequin/config.toml"}
 

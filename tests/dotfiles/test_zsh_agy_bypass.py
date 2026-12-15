@@ -15,7 +15,7 @@ from pathlib import Path
 
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SKIP_FLAG = "--dangerously-skip-permissions"
 
 FAKE_AGY = """#!/usr/bin/env python3
@@ -51,13 +51,13 @@ SCRUB_KEYS = (
 
 def agy_fixture(home: Path) -> tuple[dict[str, str], Path]:
     """Copy managed zsh startup files into an isolated HOME with a logging fake `agy` first on PATH."""
-    shutil.copy2(ROOT / "zsh/.zshenv", home / ".zshenv")
-    shutil.copy2(ROOT / "zsh/.zprofile", home / ".zprofile")
-    shutil.copy2(ROOT / "zsh/.zshrc", home / ".zshrc")
+    shutil.copy2(ROOT / "dotfiles/zsh/.zshenv", home / ".zshenv")
+    shutil.copy2(ROOT / "dotfiles/zsh/.zprofile", home / ".zprofile")
+    shutil.copy2(ROOT / "dotfiles/zsh/.zshrc", home / ".zshrc")
 
     config = home / ".config/zsh"
     config.mkdir(parents=True)
-    shutil.copy2(ROOT / "zsh/.config/zsh/env.zsh", config / "env.zsh")
+    shutil.copy2(ROOT / "dotfiles/zsh/.config/zsh/env.zsh", config / "env.zsh")
 
     # Stub compinit and antigen so interactive/PTY startups stay fast and never read host state.
     completions = home / "completion-fixture"

@@ -211,8 +211,8 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(set(synced), {"zsh", "git", "mux"})
         self.assertEqual(self.read_record()["commit"], self.base)
 
-        self.write_repo("git/.gitconfig", "[user]\n\tname = changed\n")
-        self.write_repo("claude/.claude/CLAUDE.md", "# changed\n")
+        self.write_repo("dotfiles/git/.gitconfig", "[user]\n\tname = changed\n")
+        self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# changed\n")
         c2 = self.commit("update git and claude")
 
         # Plain `install --yes` uses the pinned selection, never platform defaults, and advances commit.
@@ -223,7 +223,7 @@ class PinSelectionTests(unittest.TestCase):
         self.assertIsNotNone(_find_pinned_list(_pinned_extra_fields(self.read_record()), {"zsh", "git", "mux"}))
 
         # A partial `--components git` without `--pin-selection` keeps the pin and does not advance commit.
-        self.write_repo("git/.gitconfig", "[user]\n\tname = changed-again\n")
+        self.write_repo("dotfiles/git/.gitconfig", "[user]\n\tname = changed-again\n")
         c3 = self.commit("update git again")
         code, synced, _deps, out, err = self.run_cli_install("--components", "git")
         self.assertEqual(code, 0, err + out)
@@ -251,7 +251,7 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(self.read_record()["commit"], self.base)
 
         # Changes to unselected defaults sync nothing and still advance the recorded commit.
-        self.write_repo("claude/.claude/CLAUDE.md", "# updated\n")
+        self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# updated\n")
         self.write_repo("tools/mux/bin/herdr-service", "#!/bin/sh\necho updated\n")
         c2 = self.commit("unselected defaults only")
         code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
@@ -261,8 +261,8 @@ class PinSelectionTests(unittest.TestCase):
 
         # Mixed commit: only the changed pinned components sync.
         self.write_repo("tools/mux/bin/lane", "#!/bin/sh\necho mux\n")
-        self.write_repo("nvim/.config/nvim/init.lua", "-- updated\n")
-        self.write_repo("codex/.codex/AGENTS.md", "# updated\n")
+        self.write_repo("dotfiles/nvim/.config/nvim/init.lua", "-- updated\n")
+        self.write_repo("dotfiles/codex/.codex/AGENTS.md", "# updated\n")
         c3 = self.commit("mux, nvim, and codex")
         code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
         self.assertEqual(code, 0, err + out)
@@ -321,9 +321,9 @@ class PinSelectionTests(unittest.TestCase):
 
         # Remembered overlay + pinned selection: subsequent `--changed-since installed` picks both pinned
         # and overlay-installed components, while ignoring unselected defaults.
-        self.write_repo("posting/.config/posting/config.yaml", "theme: nord\n")
-        self.write_repo("git/.gitconfig", "[user]\n\tname = overlay\n")
-        self.write_repo("claude/.claude/CLAUDE.md", "# ignored\n")
+        self.write_repo("dotfiles/posting/.config/posting/config.yaml", "theme: nord\n")
+        self.write_repo("dotfiles/git/.gitconfig", "[user]\n\tname = overlay\n")
+        self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# ignored\n")
         c3 = self.commit("posting, git, claude")
         code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
         self.assertEqual(code, 0, err + out)
@@ -335,7 +335,7 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux"})
 
-        self.write_repo("claude/.claude/CLAUDE.md", "# updated\n")
+        self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# updated\n")
         c2 = self.commit("claude change")
 
         code, synced, _deps, out, err = self.run_cli_install("--unpin-selection")
@@ -350,7 +350,7 @@ class PinSelectionTests(unittest.TestCase):
         )
 
         # Subsequent `--changed-since installed` and plain `install --yes` use platform defaults again.
-        self.write_repo("claude/.claude/CLAUDE.md", "# updated again\n")
+        self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# updated again\n")
         c3 = self.commit("claude change 2")
         code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
         self.assertEqual(code, 0, err + out)

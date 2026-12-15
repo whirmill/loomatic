@@ -1,7 +1,7 @@
 # Codex harness
 
 Codex is a default component alongside Pi, Claude Code and Antigravity. The repository keeps a
-portable baseline in `codex/.codex/`; everything Codex writes at runtime stays
+portable baseline in `dotfiles/codex/.codex/`; everything Codex writes at runtime stays
 machine-local in `~/.codex/`. The tested CLI is **0.177.1**. The repo does not
 vendor the Codex runtime, install hook or transcript-renderer overlays, or register
 third-party Codex plugins: inspect runtime behavior through the installed CLI (or a
@@ -91,7 +91,7 @@ the run's directory under `~/.local/state/loomatic/backups/`.
 ## Configuration render
 
 `scripts/render_codex_config.py` renders `~/.codex/config.toml` from
-`codex/.codex/config.toml`, keeps the managed file's `[projects]` trust table and
+`dotfiles/codex/.codex/config.toml`, keeps the managed file's `[projects]` trust table and
 runtime-owned hook trust/TUI state, then applies `~/.codex/config.local.toml` last.
 A live `config.toml` without the managed marker is preserved untouched. To adopt
 the baseline, back up `config.toml` and `config.local.toml`, merge the keys that
@@ -102,7 +102,7 @@ since it applies last; never the baseline's feature and concurrency keys), then 
 Shadowed bundled plugin servers are removed from the render and the overlay;
 unrelated local settings survive.
 
-Baseline highlights (`codex/.codex/config.toml` is authoritative):
+Baseline highlights (`dotfiles/codex/.codex/config.toml` is authoritative):
 
 - The model, effort, Plan mode effort and `/review` model are the author's
   choice ([README's default models](../README.md#default-models)); which models

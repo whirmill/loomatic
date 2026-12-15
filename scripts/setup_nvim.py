@@ -112,7 +112,7 @@ def execute(args: argparse.Namespace) -> None:
     local_bin = home / ".local/bin"
     os.environ["PATH"] = os.pathsep.join((str(local_bin), os.environ.get("PATH", "")))
     nvim = validate_toolchain(repo_root, home)
-    config_source = repo_root / "nvim/.config/nvim"
+    config_source = repo_root / "dotfiles/nvim/.config/nvim"
     if not config_source.is_dir():
         raise BootstrapError(f"Neovim config source is missing: {config_source}")
 
@@ -121,7 +121,7 @@ def execute(args: argparse.Namespace) -> None:
             raise BootstrapError("--live and --xdg-root are mutually exclusive")
         health_report = Path(tempfile.gettempdir()) / "loomatic-nvim-health.txt"
         run_commands(
-            build_nvim_commands(nvim, health_report, repo_root / "scripts/nvim_runtime_smoke.lua"),
+            build_nvim_commands(nvim, health_report, repo_root / "tests/dotfiles/nvim_runtime_smoke.lua"),
             env=os.environ.copy(),
             dry_run=args.dry_run,
         )
@@ -136,7 +136,7 @@ def execute(args: argparse.Namespace) -> None:
         env = isolated_environment(root, config_source)
         health_report = root / "loomatic-health.txt"
         run_commands(
-            build_nvim_commands(nvim, health_report, repo_root / "scripts/nvim_runtime_smoke.lua"),
+            build_nvim_commands(nvim, health_report, repo_root / "tests/dotfiles/nvim_runtime_smoke.lua"),
             env=env,
             dry_run=args.dry_run,
         )

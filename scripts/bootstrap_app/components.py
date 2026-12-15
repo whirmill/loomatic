@@ -194,7 +194,7 @@ class ComponentsMixin:
         if config["kind"] == "sync":
             zshrc = self.home / ".zshrc"
             # Antigen does not rebuild its bundle cache when ~/.zshrc changes; refresh_antigen_cache moves it aside.
-            zshrc_changed = name == "zsh" and not self.files_match(self.repo_root / "zsh/.zshrc", zshrc)
+            zshrc_changed = name == "zsh" and not self.files_match(self.repo_root / "dotfiles/zsh/.zshrc", zshrc)
             for sync_root in self.sync_roots_for_platform(config):
                 source = self.repo_root / sync_root["source"]
                 target = Path(sync_root["target"].replace("~", str(self.home)))
@@ -264,10 +264,10 @@ class ComponentsMixin:
         if custom.style == "codex":
             required = [
                 self.repo_root / "skills",
-                self.repo_root / "codex/.codex/AGENTS.md",
+                self.repo_root / "dotfiles/codex/.codex/AGENTS.md",
                 self.repo_root / "skills/selection.toml",
-                self.repo_root / "codex/.codex/config.local.example.toml",
-                self.repo_root / "codex/.codex/rules/default.rules",
+                self.repo_root / "dotfiles/codex/.codex/config.local.example.toml",
+                self.repo_root / "dotfiles/codex/.codex/rules/default.rules",
             ]
             missing = [str(source) for source in required if not source.exists()]
             try:  # the profile its root contract is rendered with

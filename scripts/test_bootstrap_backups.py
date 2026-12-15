@@ -161,7 +161,7 @@ class InstallBackupTests(unittest.TestCase):
             with watch_replacement(home / POSTING) as (present, moved):
                 app, output = self.install(home)
             self.assertEqual((present, moved), ([True], []))
-            self.assertEqual((home / POSTING).read_bytes(), (REPO / "posting/.config/posting/config.yaml").read_bytes())
+            self.assertEqual((home / POSTING).read_bytes(), (REPO / "dotfiles/posting/.config/posting/config.yaml").read_bytes())
             self.assertEqual(app.backup_dir.parent, home / BACKUP_ROOT)
             self.assertEqual((app.backup_dir / POSTING).read_text(), "# local\n")
             self.assertEqual((app.backup_dir / POSTING).stat().st_mode & 0o777, 0o640)

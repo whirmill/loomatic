@@ -36,7 +36,7 @@ In practice, that meant the machine had crossed a support boundary:
 
 The current repo config does not try to preserve the old module system. It now
 uses the rewrite branch and the new API. The plugin spec
-(`nvim/.config/nvim/lua/loomatic/plugins/treesitter.lua`) pins the
+(`dotfiles/nvim/.config/nvim/lua/loomatic/plugins/treesitter.lua`) pins the
 `neovim-treesitter/nvim-treesitter` fork on its `main` branch, with
 `neovim-treesitter/treesitter-parser-registry` as its parser registry:
 

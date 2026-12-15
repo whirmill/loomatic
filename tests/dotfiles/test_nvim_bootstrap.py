@@ -190,24 +190,26 @@ end
                 ensure(log_path.read_text(encoding="utf-8").splitlines() == expected, f"steps continued after {failing_stage} failure")
 
     def test_namespace_is_loomatic(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        config_root = root / "nvim/.config/nvim"
+        root = Path(__file__).resolve().parents[2]
+        config_root = root / "dotfiles/nvim/.config/nvim"
         ensure(not (config_root / "lua/dotfiles").exists(), "the retired lua/dotfiles namespace is still tracked")
         ensure((config_root / "lua/loomatic/init.lua").is_file(), "the lua/loomatic namespace is missing")
 
         leftovers = []
-        sources = sorted(config_root.rglob("*")) + [root / "scripts/setup_nvim.py", root / "scripts/nvim_runtime_smoke.lua"]
+        sources = sorted(config_root.rglob("*")) + [root / "scripts/setup_nvim.py", root / "tests/dotfiles/nvim_runtime_smoke.lua"]
         for path in sources:
             if not path.is_file() or path.name == "lazy-lock.json":
                 continue
             label = path.relative_to(config_root).as_posix() if path.is_relative_to(config_root) else path.name
             for line in path.read_text(encoding="utf-8").splitlines():
-                if "dotfiles" in line:
+                # The repository paths of the config and the smoke (dotfiles/nvim, tests/dotfiles, #174) are not the
+                # retired namespace.
+                if "dotfiles" in re.sub(r"\b(?:tests/)?dotfiles/(?=nvim/|nvim_runtime_smoke\.lua)", "", line):
                     leftovers.append(f"{label}: {line.strip()}")
         ensure(not leftovers, "dotfiles identifiers remain in the Neovim namespace:\n" + "\n".join(leftovers))
 
     def test_sync_removes_an_installed_dotfiles_namespace(self) -> None:
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[2]
         manifest = load_manifest(root / "config/bootstrap.toml")
         [sync_root] = [item for item in manifest["components"]["nvim"]["sync_roots"] if item["target"] == "~/.config/nvim"]
         ensure(sync_root["type"] == "dir", "the nvim sync root is no longer a directory sync")
@@ -227,7 +229,7 @@ end
         nvim = shutil.which("nvim")
         if not nvim:
             self.skipTest("Neovim executable absent")
-        config_root = Path(__file__).resolve().parents[1] / "nvim/.config/nvim"
+        config_root = Path(__file__).resolve().parents[2] / "dotfiles/nvim/.config/nvim"
         fixture = """
 local function record(event)
   local file = assert(io.open(vim.env.LOOMATIC_TEST_LOG, 'a'))
@@ -284,7 +286,7 @@ vim.api.nvim_create_autocmd('VimEnter', {
         nvim = shutil.which("nvim")
         if not nvim:
             self.skipTest("Neovim executable absent")
-        config_root = Path(__file__).resolve().parents[1] / "nvim/.config/nvim"
+        config_root = Path(__file__).resolve().parents[2] / "dotfiles/nvim/.config/nvim"
         fixture = """
 local calls = {}
 package.preload['mason'] = function() return { setup = function() end } end
@@ -366,7 +368,7 @@ vim.cmd 'qall!'
                f"filetypes the servers attach to: {result['filetypes']}")
 
     def test_repository_manifest_neovim_contract(self) -> None:
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[2]
         manifest = load_manifest(root / "config/bootstrap.toml")
         dependencies = manifest["dependencies"]
         ensure(dependencies["neovim"]["minimum_version"] == "0.12.0", "Neovim minimum drifted")
@@ -377,8 +379,8 @@ vim.cmd 'qall!'
         ensure(all(len(value) == 64 for value in fallback["sha256"].values()), "Neovim fallback digest is invalid")
 
     def test_neovim_source_and_lock_contract(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        config_root = root / "nvim/.config/nvim"
+        root = Path(__file__).resolve().parents[2]
+        config_root = root / "dotfiles/nvim/.config/nvim"
         cheatsheet = config_root / "CHEATSHEET.md"
         ensure(cheatsheet.is_file(), "Neovim cheatsheet is missing")
         ensure("<leader>sc" in cheatsheet.read_text(encoding="utf-8"), "command picker is missing from the cheatsheet")
@@ -405,7 +407,7 @@ vim.cmd 'qall!'
             "Neovim plugin index imports a missing module",
         )
 
-        runtime_smoke = (root / "scripts/nvim_runtime_smoke.lua").read_text(encoding="utf-8")
+        runtime_smoke = (root / "tests/dotfiles/nvim_runtime_smoke.lua").read_text(encoding="utf-8")
         ensure('" oa"' not in runtime_smoke, "runtime smoke still expects retired OpenCode mapping")
 
         tracked_text = "\n".join(

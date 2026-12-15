@@ -236,7 +236,7 @@ class NotifyTest(unittest.TestCase):
         return self.sh(harness_config.notify_command(self.home, "agy"), json.dumps(payload), **extra)
 
     def codex_notify(self, payload: dict, **extra: str) -> subprocess.CompletedProcess[str]:
-        argv = tomllib.loads((ROOT / "codex/.codex/config.toml").read_text())["notify"]
+        argv = tomllib.loads((ROOT / "dotfiles/codex/.codex/config.toml").read_text())["notify"]
         return subprocess.run([*argv, json.dumps(payload)], env=self.env(**extra), text=True, capture_output=True,
                               timeout=30, check=False)
 
