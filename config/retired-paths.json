@@ -21,6 +21,11 @@
     ],
     "~/.local/lib/herdr/herdr_events.py": "11cb6e329e8e2c3f54a3b229fcd3d3abf8ad4cf07ea5235ff7e050f65674b5e8",
     "~/.local/lib/herdr/herdr_shared.py": "425df2ad8d5e7420a30d26aa92e3d394ae7a8ae8ea2bf0229f5396cd3a539538",
+    "~/.local/lib/mux/foreground_advice.py": [
+      "8aa24bbbf2874c7246bca4ab73c1e4eac6a15c088f45e68a8cddf239a4878a49",
+      "381b8f97920466213608bb11f5678fe868354a9ca6befe07a8711f8f722c661d",
+      "dc4de683ccb411976eef600cd4295e4a1e3d5a852d7f6d343245171e37ec12f7"
+    ],
     "~/.local/lib/mux/mux_dispatch/handoff.py": [
       "4cf534caf3879ff0ecfc9e7d88018a7d53d6b6ac89f102b60994c7039592d4bc",
       "a94a885277ce363bcd071e4bd00abbc9bfed172e46b12d36f2758c625f96abdf",
@@ -84,6 +89,7 @@
       "sanitize-context.ts": "6b5fcd1946d0bf3a8e527a2d3af6ebcc5d33daf154a238f330b1caf27280a4e9",
       "wake.ts": "ed2f64dc32a95f50cc0acea2b2a02ff501203440c53e9e54a0df7ef3579e833d"
     },
+    "~/.pi/agent/packages/loomatic-core/foreground-advice.ts": "2b6bc4dce1ce4a9a09c1a334caad8b478856aeb98ad45a835c014c3c853f46b5",
     "~/.pi/agent/packages/pi-rex-status": {
       "README.md": "2f6b1d2e340e9fa8cc0570b21986ec3464b4aec297ff0da01af538e85749edab",
       "index.ts": "bfd69ab3fcf16cc887a35111c123c12feab99913db9593f4372e9dc1a621a7fc",

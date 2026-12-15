@@ -50,31 +50,18 @@ AGY_PASS = '{"decision":"ask"}'
 # pre-push hook: named on its own (`*push*` already holds `http-push`; a pattern for it would never match).
 # `accept`: glab's `mr accept`, a merge the guard refuses (system review fable-b #13).
 LANE_PREFILTER_CASE = "*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*"
-# The keywords as every sync before `accept` wrote them, frozen: never edit (before_accept, the frozen
-# pre_fail_closed_guard_command).
-FORMER_LANE_PREFILTER_CASE = "*push*|*send-pack*|*merge*|*forge*task*|*kubectl*|*helm*"
 LANE_BG_PREFILTER_ERE = r"(^|[^&><|;])&([^&>]|$)"
 # The one lane marker every managed hook command tests (shell): non-empty inside a lane (LOOMATIC_LANE).
 LANE_SET = "${LOOMATIC_LANE:-}"
-# The guard's tier-1 scope: `L:` before the payload inside a lane, `:` outside (_lane_keywords).
-LANE_SCOPE = f'p=$(cat); lane={LANE_SET}; case "${{lane:+L}}:$p" in'
-# The lane marker as earlier syncs wrote it, frozen: never edit. Sync matches the hook commands it wrote then by
-# exact command (earlier_forms, legacy_hooks) to replace them, so an upgrade never leaves a second group. During the
-# rename to Loomatic: either name (DUAL_LANE_SET, DUAL_LANE_SCOPE); before it: the former name alone
-# (FORMER_LANE_SET, FORMER_LANE_SCOPE).
-DUAL_LANE_SET = "${LOOMATIC_LANE:-${DOTFILES_LANE:-}}"
-DUAL_LANE_SCOPE = 'p=$(cat); lane=${LOOMATIC_LANE:-${DOTFILES_LANE:-}}; case "${lane:+L}:$p" in'
-FORMER_LANE_SET = "${DOTFILES_LANE:-}"
-FORMER_LANE_SCOPE = 'p=$(cat); case "${DOTFILES_LANE:+L}:$p" in'
 
 # The Python every managed hook command and extension runs on: a link each install (never a dry run)
 # points at the interpreter running the bootstrap, which is at least MIN_PYTHON (tomllib), so no hook depends on
 # the python3 first on PATH (macOS's /usr/bin/python3 is 3.9). A hook whose link is missing or dangling fails
 # closed with hook_python_missing(home), one line naming the fix; never a bare python3 that may fail open.
 HOOK_PYTHON = ".local/lib/loomatic/python3"
-# The link's path before the project was renamed from dotfiles, frozen: never edit. Nothing reads it any more;
-# legacy_hook_command names the hook commands an earlier sync wrote on it, so sync replaces them instead of adding
-# a second group, and retire_former_hook_python removes the link an earlier sync kept there.
+# The link's path before the project was renamed from dotfiles, frozen: never edit. Nothing reads it any more; a hook
+# command an earlier sync wrote on it is still a managed invocation (drop_hook_matching), and
+# retire_former_hook_python removes the link an earlier sync kept there.
 FORMER_HOOK_PYTHON = ".local/lib/dotfiles/python3"
 MIN_PYTHON = (3, 11)
 # The CPython HOOK_PYTHON names (issue #96): the repository's one pin (PYTHON_PIN_FILE, one `3.<minor>` line, which CI's
@@ -125,95 +112,6 @@ def hook_python_missing(home: Path) -> str:
             f"python3 scripts/bootstrap.py install --yes --skip-dependency-install from the Loomatic checkout with "
             f"Python {version} to record it, or restore the link alone: mkdir -p {link.parent} && ln -sfn "
             f"<absolute path of a Python {version}> {link}")
-
-
-def legacy_hook_python_missing(home: Path) -> str:
-    """hook_python_missing as hook commands before HOOK_PYTHON moved embedded it, frozen: never edit."""
-    link = home / FORMER_HOOK_PYTHON
-    return (f"dotfiles: no Python 3.11+ recorded at {link} (the interpreter of the managed hooks): rerun "
-            f"python3 scripts/bootstrap.py install --yes --skip-dependency-install from the dotfiles checkout with "
-            f"Python 3.11+ to record it, or restore the link alone: mkdir -p {link.parent} && ln -sfn "
-            f"<absolute path of a Python 3.11+> {link}")
-
-
-def dual_lane_command(command: str) -> str:
-    """`command` (a managed hook command) as a sync during the lane's rename wrote it: its lane marker on either
-    name (DUAL_LANE_SET, which DUAL_LANE_SCOPE holds too), its keywords before `accept` (before_accept)."""
-    return before_accept(command).replace(LANE_SET, DUAL_LANE_SET)
-
-
-def former_lane_command(command: str) -> str:
-    """`command` (a managed hook command as dual_lane_command gives it) as a sync before the lane's rename wrote it:
-    its lane marker on DOTFILES_LANE alone (FORMER_LANE_SCOPE, FORMER_LANE_SET)."""
-    return command.replace(DUAL_LANE_SCOPE, FORMER_LANE_SCOPE).replace(DUAL_LANE_SET, FORMER_LANE_SET)
-
-
-def legacy_hook_command(home: Path, command: str) -> str:
-    """The exact command a sync before HOOK_PYTHON moved wrote where it then wrote `command` (a managed hook
-    command of this home as dual_lane_command gives it): the former link and the former missing-interpreter line in
-    place of the current ones, and the lane marker before the rename (former_lane_command). For the plain shell
-    commands of Claude and Codex hooks, matched by exact command; Antigravity's groups are keyed by name and
-    replaced in place, so they never go through it."""
-    return (former_lane_command(command).replace(hook_python_missing(home), legacy_hook_python_missing(home))
-            .replace(str(home / HOOK_PYTHON), str(home / FORMER_HOOK_PYTHON)))
-
-
-def before_isolated(command: str) -> str:
-    """`command` (a managed hook command) as a sync before the hook commands ran the lane guard isolated
-    (GUARD_ISOLATED, issue #118) wrote it: the guard's run on HOOK_PYTHON without the flag (no other managed command
-    runs a script there with it), every other command unchanged. Every earlier form lacks the flag."""
-    return command.replace(f"/{HOOK_PYTHON}' {GUARD_ISOLATED} '", f"/{HOOK_PYTHON}' '")
-
-
-def before_accept(command: str) -> str:
-    """`command` (a managed hook command) as a sync before the keyword prefilter knew `accept` (system review
-    fable-b #13) wrote it: its tier-1 keywords FORMER_LANE_PREFILTER_CASE's, and the guard run without GUARD_ISOLATED
-    (before_isolated). Every earlier form holds these."""
-    return before_isolated(command).replace(_lane_keywords(LANE_PREFILTER_CASE),
-                                            _lane_keywords(FORMER_LANE_PREFILTER_CASE))
-
-
-def earlier_forms(home: Path) -> tuple[Callable[[str], str], ...]:
-    """How each earlier sync wrote a managed hook command of this home: during the lane's rename
-    (dual_lane_command), then, from that form, before the lane guard failed closed (before_fail_closed), before the
-    lane's rename (former_lane_command: HOOK_PYTHON, DOTFILES_LANE alone), after the rename but before the prefilter
-    knew `accept` (before_accept), after it but before the guard ran isolated (before_isolated: the newest of them;
-    it and before_accept are listed here so the others keep their places) and before HOOK_PYTHON moved
-    (legacy_hook_command, the oldest, last). Sync drops every one, whatever the order."""
-    before = before_fail_closed(home)
-
-    def dual_before(command: str) -> str:
-        return dual_lane_command(before(command))
-    return (dual_lane_command, dual_before, lambda command: former_lane_command(dual_before(command)),
-            before_accept, before_isolated, lambda command: legacy_hook_command(home, dual_before(command)))
-
-
-def legacy_hooks(home: Path, managed: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    """`managed` (event -> matcher group) as each earlier sync wrote it (earlier_forms): event -> those groups,
-    in earlier_forms order, each once and never the current group; an event whose commands never changed
-    (Engram's, which test no lane marker, before the rename) has only the forms that differ. Sync drops the groups running one
-    (drop_legacy_hooks), so an upgrade from any of them leaves one managed group per event."""
-    legacy: dict[str, list[dict[str, Any]]] = {}
-    for event, group in managed.items():
-        forms: list[dict[str, Any]] = []
-        for generation in earlier_forms(home):
-            old = copy.deepcopy(group)
-            for hook in old["hooks"]:
-                hook["command"] = generation(hook["command"])
-            if old != group and old not in forms:
-                forms.append(old)
-        if forms:
-            legacy[event] = forms
-    return legacy
-
-
-def drop_legacy_hooks(current: Any, home: Path, managed: dict[str, dict[str, Any]]) -> Any:
-    """`current` without the groups that only run an earlier sync's form of a `managed` command (drop_hook)."""
-    for groups in legacy_hooks(home, managed).values():
-        for group in groups:
-            for hook in group["hooks"]:
-                current = drop_hook(current, hook["command"])
-    return current
 
 
 def bootstrap_python() -> str:
@@ -337,11 +235,6 @@ def hook_python_command(home: Path, script: Path, *args: str, on_missing: str | 
 # not say `enabled = true` (one grep, no python3); otherwise the notifier hands the question to a detached sender
 # and returns.
 NOTIFIER = ".local/lib/mux/mux_notify.py"
-# The warn-only foreground advice (mux component, mux/lib/foreground_advice.py; issue #66).
-FOREGROUND_ADVICE = ".local/lib/mux/foreground_advice.py"
-# Payload words that can make foreground_advice.py advise; anything else skips python3 entirely.
-FOREGROUND_ADVICE_CASE = ("*docker*|*podman*|*ssh*|*scp*|*rsync*|*mosh*|*rex*|*brew*|*npm*|*pnpm*|*yarn*|*uv*|*pip*|"
-                          "*bootstrap*|*pytest*|*py.test*|*check_all*|*curl*|*wget*|*clone*")
 NOTIFY_ON = r"^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true"
 NOTIFY_CONFIG = '"${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml"'
 
@@ -354,7 +247,7 @@ class Write:
 
 
 def _lane_keywords(prefilter: str) -> str:
-    """The tier-1 case patterns, each behind the lane marker `L:` (lane_guard_command matches LANE_SCOPE,
+    """The tier-1 case patterns, each behind the lane marker `L:` (lane_guard_command matches
     "${lane:+L}:$p" with lane the one marker LANE_SET, so a coordinator's payload, which starts with `:`, never
     matches them)."""
     return "|".join(f"L:{pattern}" for pattern in prefilter.split("|"))
@@ -386,7 +279,7 @@ GUARD_FRAMED = "--framed"
 GUARD_DECIDED = "loomatic-guard-decided"
 # The hook commands run the guard isolated (python -I, issue #118): no inherited PYTHONPATH, PYTHONPYCACHEPREFIX,
 # PYTHONHOME or user site can run a sitecustomize.py or redirect the guard's bytecode before it decides, as at exec
-# time (lane_auth.exec_env GUARD_FLAGS). A sync before it wrote the guard's run without it (before_isolated).
+# time (lane_auth.exec_env GUARD_FLAGS). A sync before it wrote the guard's run without it.
 GUARD_ISOLATED = "-I"
 # A framed deny is passed on only once the recorded interpreter has parsed it as exactly the decision lane_authority.py
 # prints (one JSON object, these keys, a non-empty reason) and printed it again (json.dumps: one line, valid JSON):
@@ -476,19 +369,6 @@ def lane_guard_command(home: Path, harness: str, guard: str = LANE_GUARD) -> str
             f"*\\&*) printf '%s\\n' \"$p\" | {grep}; {candidate.format(lane=lane, skip='exit 0')};; esac")
 
 
-def pre_fail_closed_guard_command(home: Path, harness: str) -> str:
-    """lane_guard_command for Claude Code and Codex as a sync before the lane guard failed closed wrote it (a
-    missing guard, or a crash for Claude Code, passed the command; its lane marker then dual_lane_command's),
-    frozen: never edit. Sync matches it by exact command (earlier_forms) to replace it."""
-    target = str(home / LANE_GUARD)
-    python = str(home / HOOK_PYTHON)
-    missing = f"[ -n \"{LANE_SET}\" ] || exit 0; {hook_python_refusal(home)}"
-    run = f"{hook_python_check(home, missing)}; printf '%s' \"$p\" | '{python}' '{target}' {harness}"
-    return (f"[ -f '{target}' ] || exit 0; "
-            f"{LANE_SCOPE} {_lane_keywords(FORMER_LANE_PREFILTER_CASE)}|L:*\\\\u0026*) {run};; "
-            f"*\\&*) printf '%s\\n' \"$p\" | grep -qE '{LANE_BG_PREFILTER_ERE}' || exit 0; {run};; esac")
-
-
 def lane_guard_hooks(home: Path, harness: str) -> dict[str, dict[str, Any]]:
     """PreToolUse on the shell tool (Claude Code and Codex both name it Bash).
 
@@ -544,71 +424,12 @@ def notify_command(home: Path, harness: str) -> str:
     return f"{notify_gate(target)} || exit 0; {run}; exit 0"
 
 
-def pre_fail_closed_notify_command(home: Path, harness: str) -> str:
-    """notify_command for Claude Code as a sync before the notifier ran on HOOK_PYTHON wrote it (a bare python3),
-    frozen: never edit. Sync matches it by exact command (before_fail_closed) to replace it."""
-    target = str(home / NOTIFIER)
-    return f"{notify_gate(target)} || exit 0; python3 '{target}' hook {harness} >/dev/null 2>&1; exit 0"
-
-
-def before_fail_closed(home: Path) -> Callable[[str], str]:
-    """A managed hook command of this home as a sync before the lane guard failed closed (and the notifier left the
-    bare python3) wrote it: the frozen pre_fail_closed_* form of the Claude Code and Codex guard and of Claude
-    Code's notifier, every other command unchanged."""
-    frozen = {lane_guard_command(home, harness): pre_fail_closed_guard_command(home, harness)
-              for harness in ("claude", "codex")}
-    frozen[notify_command(home, "claude")] = pre_fail_closed_notify_command(home, "claude")
-    return lambda command: frozen.get(command, command)
-
-
 def notify_hooks(home: Path) -> dict[str, dict[str, Any]]:
     """Claude Code's root notifier groups: the question tool (PreToolUse on AskUserQuestion) and permission prompts
     (Notification, permission_prompt). Each is a group of its own beside the lane guard's PreToolUse on Bash."""
     hook = {"type": "command", "command": notify_command(home, "claude"), "timeout": 10}
     return {"PreToolUse": {"matcher": "^AskUserQuestion$", "hooks": [dict(hook)]},
             "Notification": {"matcher": "permission_prompt", "hooks": [dict(hook)]}}
-
-
-def foreground_advice_command(home: Path, harness: str = "claude") -> str:
-    """The foreground advice hook command of Claude Code or Codex (`harness`, the script's adapter): warn-only, so it
-    always exits 0 and never refuses. A payload without one of FOREGROUND_ADVICE_CASE's words returns at once;
-    otherwise the advice runs on the recorded interpreter (HOOK_PYTHON), else the python3 on PATH (the script needs
-    only Python 3.9), and prints either nothing or one additionalContext line. Without the script nothing happens."""
-    if harness not in ("claude", "codex"):
-        raise ValueError(f"No foreground advice hook for {harness}")
-    target = str(home / FOREGROUND_ADVICE)
-    python = str(home / HOOK_PYTHON)
-    if "'" in target or "'" in python:
-        raise ValueError("Home path cannot be quoted safely for the foreground advice hook command")
-    return (f"[ -f '{target}' ] || exit 0; p=$(cat) || exit 0; "
-            f"case \"$p\" in {FOREGROUND_ADVICE_CASE}) ;; *) exit 0;; esac; "
-            f"if {hook_python_usable(home)}; then py='{python}'; else py=python3; fi; "
-            f"printf '%s' \"$p\" | \"$py\" -I '{target}' {harness} 2>/dev/null; exit 0")
-
-
-def foreground_advice_hooks(home: Path, harness: str = "claude") -> dict[str, dict[str, Any]]:
-    """The foreground advice group of Claude Code or Codex: PreToolUse on Bash beside the lane guard's (issues #66,
-    #75). No onFailure: advice fails open, as Codex's default does."""
-    hook = {"type": "command", "command": foreground_advice_command(home, harness), "timeout": 5}
-    return {"PreToolUse": {"matcher": "^Bash$", "hooks": [hook]}}
-
-
-def drop_hook(current: Any, command: str) -> Any:
-    """Remove matcher groups that only run `command`; keep everything else as is."""
-    if not isinstance(current, dict):
-        return current
-    result = copy.deepcopy(current)
-    for event, groups in list(result.items()):
-        if not isinstance(groups, list):
-            continue
-        kept = [group for group in groups
-                if not (isinstance(group, dict) and isinstance(group.get("hooks"), list) and group["hooks"]
-                        and all(isinstance(hook, dict) and hook.get("command") == command for hook in group["hooks"]))]
-        if kept:
-            result[event] = kept
-        else:
-            del result[event]
-    return result
 
 
 def safe_target(path: Path, home: Path, *, label: str = "Claude", allowed_link: Path | None = None) -> None:
@@ -656,6 +477,90 @@ def pending(desired: list[Write]) -> list[Write]:
     """The planned writes whose target is missing, holds other bytes or has another mode."""
     return [item for item in desired if not item.path.exists() or item.path.read_bytes() != item.content
             or item.path.stat().st_mode & 0o777 != item.mode]
+
+
+# Hook scripts no component installs any more (#159): sync removes their managed invocations (drop_hook_matching)
+# from Claude Code's settings.json and Codex's hooks.json; the scripts themselves retire by fingerprint
+# (config/retired-paths.json).
+RETIRED_HOOK_SCRIPTS = (".local/lib/mux/foreground_advice.py",)
+# A single-quoted absolute path in a hook command, as every sync quoted the paths it wrote.
+QUOTED_PATH = re.compile(r"'(/[^'\s]*)'")
+
+
+def script_mention(path: Path) -> str:
+    """How any command running `path` names it, however it spells the home: its last two parts."""
+    return "/".join(path.parts[-2:])
+
+
+def hook_invocation(command: str, script_paths: Iterable[Path]) -> str | None:
+    """Whether `command` runs one of `script_paths`: "managed" (the managed entries rule of drop_hook_matching),
+    "edited" (it names one otherwise), or None (it names none)."""
+    paths = [path for path in script_paths if script_mention(path) in command]
+    if not paths:
+        return None
+    interpreters = (f"/{HOOK_PYTHON}", f"/{FORMER_HOOK_PYTHON}")
+    quoted = QUOTED_PATH.findall(command)
+    named = {str(path) for path in paths}
+    if named & set(quoted) and all(found in named or found.endswith(interpreters) for found in quoted):
+        return "managed"
+    return "edited"
+
+
+def managed_commands(*managed: dict[str, dict[str, Any]]) -> set[str]:
+    """The commands of `managed` hook groups (event -> matcher group): drop_hook_matching's `keep`."""
+    return {hook["command"] for groups in managed for group in groups.values() for hook in group["hooks"]}
+
+
+def report_edited_hook(text: str) -> None:
+    """drop_hook_matching's default report: one line on stderr."""
+    print(f"warning: {text}", file=sys.stderr)
+
+
+def drop_hook_matching(settings: Any, *script_paths: Path, keep: Iterable[str] = (), label: str = "hooks",
+                       report: Callable[[str], None] = report_edited_hook) -> Any:
+    """`settings` (a hooks object: event -> matcher groups) without the managed invocations of `script_paths`
+    (absolute paths, in the home the commands name), every generation a sync wrote.
+
+    The managed entries rule of this merger (hook_invocation): a hook runs a managed invocation of a script when its
+    command names it as every sync wrote it, single-quoted ('<path>'), and names no other single-quoted absolute path
+    but the hooks' interpreter links (HOOK_PYTHON, FORMER_HOOK_PYTHON), whatever its lane marker, prefilter or
+    interpreter was. Such a hook goes unless its command is in `keep` (the current form, which merge_hooks then
+    updates in place); a group left without hooks goes, and an event left without groups; every other hook, matcher,
+    key and the order stay. A hook that names a script otherwise (unquoted, through ~ or $HOME, beside a path of its
+    own) is the user's edit: kept, and reported (`label`, the event and the script's name; never the command, which
+    may hold a secret). It replaces the enumeration of every earlier sync's exact commands."""
+    if not isinstance(settings, dict):
+        return settings
+    kept = set(keep)
+    result = copy.deepcopy(settings)
+    for event, groups in list(result.items()):
+        if not isinstance(groups, list):
+            continue
+        left = []
+        for group in groups:
+            hooks = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(hooks, list):
+                left.append(group)
+                continue
+            survivors = []
+            for hook in hooks:
+                command = hook.get("command") if isinstance(hook, dict) else None
+                verdict = hook_invocation(command, script_paths) if isinstance(command, str) else None
+                if verdict == "managed" and command not in kept:
+                    continue
+                if verdict == "edited" and command not in kept:
+                    names = ", ".join(path.name for path in script_paths if script_mention(path) in command)
+                    report(f"{label}.{event} runs {names} in a form no sync wrote; left as it is: review it")
+                survivors.append(hook)
+            if len(survivors) == len(hooks):
+                left.append(group)
+            elif survivors:
+                left.append({**group, "hooks": survivors})
+        if left:
+            result[event] = left
+        else:
+            del result[event]
+    return result
 
 
 def merge_hooks(current: Any, managed: dict[str, dict[str, Any]], label: str) -> dict[str, Any]:

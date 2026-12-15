@@ -45,14 +45,14 @@ import harness_config  # noqa: E402
 from bootstrap import BootstrapApp  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from harness_config import (  # noqa: E402
-    GUARD_DECIDED, HOOK_PYTHON, LANE_GUARD, foreground_advice_hooks, lane_guard_command, lane_guard_hooks,
-    lane_session_hooks, legacy_hooks, notify_hooks,
+    GUARD_DECIDED, HOOK_PYTHON, LANE_GUARD, lane_guard_command, lane_guard_hooks,
+    lane_session_hooks, notify_hooks,
 )
 from test_lane_authority import clean_env, install_guard  # noqa: E402
 from test_lane_exec_guard import REAL_GIT, Repos, Sandbox, lane_authority  # noqa: E402
 
 # Frozen literal of lane_guard_command(Path("/HOME"), "@HARNESS@") as synced at 49678ed (post-`accept`, before `-I`),
-# never derived from harness_config so a drift in earlier_forms cannot follow it unseen.
+# never derived from harness_config or hook_fixtures so a drift in either cannot follow it unseen.
 PRE_ISOLATED_GUARD = (
     "g() { "
     "[ -f '/HOME/.local/lib/mux/lane_authority.py' ] || { [ -n \"${LOOMATIC_LANE:-}\" ] || exit 0; "
@@ -301,8 +301,8 @@ class IsolatedHookCommandsTest(unittest.TestCase):
 
     def test_pre_isolated_guard_commands_join_frozen_generations_and_sync_replaces_them(self) -> None:
         """The pre-`-I` Claude and Codex guard commands (both post-`accept` and pre-`accept`) are frozen earlier
-        generations: legacy_hooks lists them, drop_legacy_hooks removes them, and BootstrapApp.apply_install
-        replaces them in place without doubling managed groups."""
+        generations: the managed entries rule (drop_hook_matching) removes them, and BootstrapApp.apply_install
+        replaces them without doubling managed groups."""
         # Pin the frozen templates themselves against the recorded SHA-256 digests at 49678ed.
         for harness in ("claude", "codex"):
             frozen = _pre_isolated_command(Path("/HOME"), harness)
@@ -316,13 +316,12 @@ class IsolatedHookCommandsTest(unittest.TestCase):
             old_cmd = _pre_isolated_command(self.home, harness)
             old_ba_cmd = _pre_isolated_command(self.home, harness, before_accept=True)
             self.assertNotEqual(current_cmd, old_cmd, f"{harness}: lane_guard_command did not change for -I")
-            managed = lane_guard_hooks(self.home, harness)
-            forms = [group["hooks"][0]["command"] for group in legacy_hooks(self.home, managed)["PreToolUse"]]
-            self.assertIn(old_cmd, forms, f"{harness}: pre-`-I` command missing from legacy_hooks")
-            self.assertIn(old_ba_cmd, forms, f"{harness}: pre-`accept` pre-`-I` command missing from legacy_hooks")
             stale = {"PreToolUse": [{"matcher": "^Bash$", "hooks": [{"type": "command", "command": cmd}]}
                                     for cmd in (old_cmd, old_ba_cmd)]}
-            self.assertEqual(harness_config.drop_legacy_hooks(stale, self.home, managed), {}, harness)
+            self.assertEqual(harness_config.drop_hook_matching(stale, self.home / LANE_GUARD), {}, harness)
+            current = {"PreToolUse": [lane_guard_hooks(self.home, harness)["PreToolUse"]]}
+            self.assertEqual(harness_config.drop_hook_matching(current, self.home / LANE_GUARD,
+                                                               keep=[current_cmd]), current, harness)
 
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
 
@@ -360,15 +359,13 @@ class IsolatedHookCommandsTest(unittest.TestCase):
                 self.assertEqual(
                     [hook["command"] for group in claude_hooks["PreToolUse"] for hook in group["hooks"]],
                     ["local-hook", lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"],
-                     notify["PreToolUse"]["hooks"][0]["command"],
-                     foreground_advice_hooks(home)["PreToolUse"]["hooks"][0]["command"]],
+                     notify["PreToolUse"]["hooks"][0]["command"]],
                     label,
                 )
                 codex_hooks = json.loads(codex.read_text())["hooks"]
                 self.assertEqual(
                     [hook["command"] for group in codex_hooks["PreToolUse"] for hook in group["hooks"]],
-                    ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"],
-                     foreground_advice_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
+                    ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
                     label,
                 )
                 self.assertEqual(

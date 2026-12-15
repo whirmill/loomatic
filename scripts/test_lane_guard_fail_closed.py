@@ -10,7 +10,7 @@ set up never starts its harness; outside a lane (a coordinator) each keeps its n
 - The guard's own hook adapters (mux/lib/lane_auth/cli.py): a payload that is not JSON or names no command, an
   error while checking, a check past its deadline.
 - Lane start: `lane-env` (Herdr's pane line, backend_herdr.lane_env_line) and Rex's lane runner.
-- Sync replaces the hook commands an earlier sync wrote before this (before_fail_closed).
+- Sync replaces the hook commands an earlier sync wrote before this (hook_fixtures.before_fail_closed).
 
 Pi's bridge has its own test (scripts/test_pi_lane_authority.mjs, section 5).
 """
@@ -35,6 +35,7 @@ from gate_python import system_path  # noqa: E402
 from test_lane_authority import GUARD, clean_env, install_guard  # noqa: E402
 
 import harness_config  # noqa: E402
+import hook_fixtures  # noqa: E402
 from harness_config import (  # noqa: E402
     GUARD_ABSENT, GUARD_DECIDED, GUARD_FAILED, HOOK_PYTHON, LANE_GUARD, PAYLOAD_UNREAD, lane_guard_command,
     lane_guard_problem,
@@ -241,27 +242,29 @@ class HookCommandsFailClosedTest(unittest.TestCase):
 
     def test_sync_replaces_the_hooks_an_earlier_sync_wrote(self) -> None:
         """The hook commands of the lane's rename (either lane name), and before them those before this change (a
-        missing guard exits 0; a bare python3 for the notifier), are earlier forms sync drops, and their pre-rename
-        and pre-move forms still are."""
+        missing guard exits 0; a bare python3 for the notifier), are earlier forms sync drops (the managed entries
+        rule, drop_hook_matching), and their pre-rename and pre-move forms still are."""
         home = self.home
-        dual = harness_config.dual_lane_command
+        dual = hook_fixtures.dual_lane_command
         for harness in ("claude", "codex"):
-            old = dual(harness_config.pre_fail_closed_guard_command(home, harness))
+            old = dual(hook_fixtures.pre_fail_closed_guard_command(home, harness))
             self.assertTrue(old.startswith(f"[ -f '{home / LANE_GUARD}' ] || exit 0; p=$(cat); "), old)
-            managed = harness_config.lane_guard_hooks(home, harness)
-            forms = [group["hooks"][0]["command"] for group in harness_config.legacy_hooks(home, managed)["PreToolUse"]]
-            self.assertEqual(forms[:2], [dual(harness_config.lane_guard_command(home, harness)), old])
-            self.assertIn(harness_config.former_lane_command(old), forms)
-            self.assertIn(harness_config.legacy_hook_command(home, old), forms)
-            current = {"PreToolUse": [{"matcher": "^Bash$", "hooks": [{"type": "command", "command": form}]}
-                                      for form in forms]}
-            self.assertEqual(harness_config.drop_legacy_hooks(current, home, managed), {})
-        notify = harness_config.notify_hooks(home)
-        old_notify = harness_config.pre_fail_closed_notify_command(home, "claude")
+            current = harness_config.lane_guard_command(home, harness)
+            forms = hook_fixtures.earlier_commands(home, current)
+            self.assertEqual(forms[:2], [dual(current), old])
+            self.assertIn(hook_fixtures.former_lane_command(old), forms)
+            self.assertIn(hook_fixtures.legacy_hook_command(home, old), forms)
+            stale = {"PreToolUse": [{"matcher": "^Bash$", "hooks": [{"type": "command", "command": form}]}
+                                    for form in forms]}
+            self.assertEqual(harness_config.drop_hook_matching(stale, home / LANE_GUARD, keep=[current]), {})
+        old_notify = hook_fixtures.pre_fail_closed_notify_command(home, "claude")
         self.assertIn(f"python3 '{home / harness_config.NOTIFIER}' hook claude", old_notify)
-        for event, groups in harness_config.legacy_hooks(home, notify).items():
-            self.assertEqual([group["hooks"][0]["command"] for group in groups[:2]],
-                             [dual(harness_config.notify_command(home, "claude")), dual(old_notify)], event)
+        current = harness_config.notify_command(home, "claude")
+        forms = hook_fixtures.earlier_commands(home, current)
+        self.assertEqual(forms[:2], [dual(current), dual(old_notify)])
+        stale = {"PreToolUse": [{"matcher": "^AskUserQuestion$", "hooks": [{"type": "command", "command": form}]}
+                                for form in forms]}
+        self.assertEqual(harness_config.drop_hook_matching(stale, home / harness_config.NOTIFIER, keep=[current]), {})
 
     def test_fable_b13_accept_keyword_prefilter_routes_glab_mr_accept(self) -> None:
         """fable-b #13: the hooks' keyword prefilter must know `accept` so `glab mr accept` reaches the guard."""

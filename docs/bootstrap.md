@@ -435,6 +435,16 @@ path ..."); a Homebrew or distribution `yazi`, yazi's own state and cache, and a
 install record without the `yazi` names. An overlay `[selection]` (or `--components`/`--dependencies`) still
 naming `yazi` stops the install before anything is written, saying it was removed: drop it from the selection.
 
+### Retired: lane ownership, `mux handoff` and the foreground advice
+
+Lane ownership enforcement, `mux handoff` and the warn-only foreground advice are gone (#159). The `mux` component
+retires what they installed (`config/retired-paths.json`), each only when exact: `~/.local/lib/mux/mux_lane/ownership.py`,
+`~/.local/lib/mux/mux_dispatch/handoff.py` and `~/.local/lib/mux/foreground_advice.py`; the `pi` component retires
+`~/.pi/agent/packages/loomatic-core/foreground-advice.ts`. An edited copy stays and is logged ("Preserving modified
+retired path ..."). The Claude Code and Codex syncs remove the foreground advice's hook group from
+`~/.claude/settings.json` and `~/.codex/hooks.json` (`harness_config.drop_hook_matching`); a form you edited stays
+and is reported.
+
 ### Overlay: your machine-local files from a repository of your own
 
 The machine-local files Loomatic reads but never writes (the contract profile,

@@ -20,7 +20,8 @@ import antigravity_config
 import check_antigravity_runtime
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
-from harness_config import FORMER_HOOK_PYTHON, HOOK_PYTHON, dual_lane_command, hook_python_missing, legacy_hook_command
+from harness_config import FORMER_HOOK_PYTHON, HOOK_PYTHON, hook_python_missing
+from hook_fixtures import dual_lane_command, legacy_hook_command
 from render_contracts import render
 from gate_python import system_path
 
@@ -105,7 +106,7 @@ class AntigravityBootstrapTests(unittest.TestCase):
         them as dotfiles-* (their commands testing DOTFILES_LANE alone, on either interpreter link). Sync drops the
         former names (RETIRED_GROUPS) and writes the new ones once, so no hook runs twice; drift names a leftover.
         Mutation caught: a former name missing from RETIRED_GROUPS."""
-        from harness_config import dual_lane_command, former_lane_command
+        from hook_fixtures import former_lane_command
         former = {"loomatic-engram": "dotfiles-engram", "loomatic-root-only": "dotfiles-root-only",
                   "loomatic-lane-authority": "dotfiles-lane-authority", "loomatic-root-notify": "dotfiles-root-notify",
                   "loomatic-lane-session": "dotfiles-lane-session"}
