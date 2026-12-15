@@ -765,7 +765,7 @@ def dropped(home: Path, group: dict, script: str) -> bool:
     """Whether sync's managed entries rule (harness_config.drop_hook_matching) removes `group`, a matcher group a sync
     wrote running `script` (home-relative), whole."""
     from harness_config import drop_hook_matching
-    return drop_hook_matching({"Event": [group]}, home / script) == {}
+    return drop_hook_matching({"Event": [group]}, home / script, home=home) == {}
 
 
 def in_form(group: dict, form) -> dict:

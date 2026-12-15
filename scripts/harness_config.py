@@ -492,16 +492,16 @@ def script_mention(path: Path) -> str:
     return "/".join(path.parts[-2:])
 
 
-def hook_invocation(command: str, script_paths: Iterable[Path]) -> str | None:
+def hook_invocation(command: str, script_paths: Iterable[Path], home: Path) -> str | None:
     """Whether `command` runs one of `script_paths`: "managed" (the managed entries rule of drop_hook_matching),
-    "edited" (it names one otherwise), or None (it names none)."""
+    "edited" (it names one otherwise), or None (it names none). The only interpreters a managed invocation names are
+    `home`'s own links (HOOK_PYTHON, FORMER_HOOK_PYTHON): any other absolute path, however it ends, is an edit."""
     paths = [path for path in script_paths if script_mention(path) in command]
     if not paths:
         return None
-    interpreters = (f"/{HOOK_PYTHON}", f"/{FORMER_HOOK_PYTHON}")
+    allowed = {str(path) for path in paths} | {str(home / HOOK_PYTHON), str(home / FORMER_HOOK_PYTHON)}
     quoted = QUOTED_PATH.findall(command)
-    named = {str(path) for path in paths}
-    if named & set(quoted) and all(found in named or found.endswith(interpreters) for found in quoted):
+    if {str(path) for path in paths} & set(quoted) and set(quoted) <= allowed:
         return "managed"
     return "edited"
 
@@ -516,14 +516,14 @@ def report_edited_hook(text: str) -> None:
     print(f"warning: {text}", file=sys.stderr)
 
 
-def drop_hook_matching(settings: Any, *script_paths: Path, keep: Iterable[str] = (), label: str = "hooks",
+def drop_hook_matching(settings: Any, *script_paths: Path, home: Path, keep: Iterable[str] = (), label: str = "hooks",
                        report: Callable[[str], None] = report_edited_hook) -> Any:
     """`settings` (a hooks object: event -> matcher groups) without the managed invocations of `script_paths`
-    (absolute paths, in the home the commands name), every generation a sync wrote.
+    (absolute paths in `home`, the home the commands name), every generation a sync wrote.
 
     The managed entries rule of this merger (hook_invocation): a hook runs a managed invocation of a script when its
     command names it as every sync wrote it, single-quoted ('<path>'), and names no other single-quoted absolute path
-    but the hooks' interpreter links (HOOK_PYTHON, FORMER_HOOK_PYTHON), whatever its lane marker, prefilter or
+    but `home`'s interpreter links (HOOK_PYTHON, FORMER_HOOK_PYTHON, exactly), whatever its lane marker, prefilter or
     interpreter was. Such a hook goes unless its command is in `keep` (the current form, which merge_hooks then
     updates in place); a group left without hooks goes, and an event left without groups; every other hook, matcher,
     key and the order stay. A hook that names a script otherwise (unquoted, through ~ or $HOME, beside a path of its
@@ -545,7 +545,7 @@ def drop_hook_matching(settings: Any, *script_paths: Path, keep: Iterable[str] =
             survivors = []
             for hook in hooks:
                 command = hook.get("command") if isinstance(hook, dict) else None
-                verdict = hook_invocation(command, script_paths) if isinstance(command, str) else None
+                verdict = hook_invocation(command, script_paths, home) if isinstance(command, str) else None
                 if verdict == "managed" and command not in kept:
                     continue
                 if verdict == "edited" and command not in kept:

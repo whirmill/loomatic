@@ -131,7 +131,7 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
     guard, notify = lane_guard_hooks(home, "claude"), notify_hooks(home)
     # Every earlier sync's form of both goes (replaced, never doubled), and every retired script's group.
     kept = drop_hook_matching(merged.get("hooks"), home / LANE_GUARD, home / NOTIFIER,
-                              *(home / script for script in RETIRED_HOOK_SCRIPTS),
+                              *(home / script for script in RETIRED_HOOK_SCRIPTS), home=home,
                               keep=managed_commands(guard, notify), label="~/.claude/settings.json hooks")
     merged["hooks"] = merge_hooks(merge_hooks(kept, guard, "Claude"), notify, "Claude")
     desired = []

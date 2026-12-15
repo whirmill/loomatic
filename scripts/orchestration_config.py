@@ -47,7 +47,7 @@ def plan(repo: Path, home: Path, *, preflight: bool = False) -> list[Write]:
     guard, session = lane_guard_hooks(home, "codex"), lane_session_hooks(home)
     # Every earlier sync's form of both goes (replaced, never doubled), and every retired script's group.
     kept = drop_hook_matching(codex.get("hooks"), home / LANE_GUARD, home / LANE_SESSION,
-                              *(home / script for script in RETIRED_HOOK_SCRIPTS),
+                              *(home / script for script in RETIRED_HOOK_SCRIPTS), home=home,
                               keep=managed_commands(guard, session), label=f"~/{CODEX_HOOKS}")
     merged_codex = {**codex, "hooks": merge_hooks(merge_hooks(kept, guard, "Codex"), session, "Codex")}
     desired.append(json_write(hooks_path, codex, merged_codex, 0o600))

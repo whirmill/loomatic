@@ -256,7 +256,7 @@ class HookCommandsFailClosedTest(unittest.TestCase):
             self.assertIn(hook_fixtures.legacy_hook_command(home, old), forms)
             stale = {"PreToolUse": [{"matcher": "^Bash$", "hooks": [{"type": "command", "command": form}]}
                                     for form in forms]}
-            self.assertEqual(harness_config.drop_hook_matching(stale, home / LANE_GUARD, keep=[current]), {})
+            self.assertEqual(harness_config.drop_hook_matching(stale, home / LANE_GUARD, home=home, keep=[current]), {})
         old_notify = hook_fixtures.pre_fail_closed_notify_command(home, "claude")
         self.assertIn(f"python3 '{home / harness_config.NOTIFIER}' hook claude", old_notify)
         current = harness_config.notify_command(home, "claude")
@@ -264,7 +264,7 @@ class HookCommandsFailClosedTest(unittest.TestCase):
         self.assertEqual(forms[:2], [dual(current), dual(old_notify)])
         stale = {"PreToolUse": [{"matcher": "^AskUserQuestion$", "hooks": [{"type": "command", "command": form}]}
                                 for form in forms]}
-        self.assertEqual(harness_config.drop_hook_matching(stale, home / harness_config.NOTIFIER, keep=[current]), {})
+        self.assertEqual(harness_config.drop_hook_matching(stale, home / harness_config.NOTIFIER, home=home, keep=[current]), {})
 
     def test_fable_b13_accept_keyword_prefilter_routes_glab_mr_accept(self) -> None:
         """fable-b #13: the hooks' keyword prefilter must know `accept` so `glab mr accept` reaches the guard."""

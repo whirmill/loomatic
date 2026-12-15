@@ -88,14 +88,14 @@ def plan(repo: Path, home: Path, *, preflight: bool = False) -> list[Write]:
 
     settings_path = home / CLAUDE_SETTINGS
     settings = read_settings(settings_path)
-    kept = drop_hook_matching(settings.get("hooks"), home / HOOK_TARGET, keep=managed_commands(managed_hooks(home, "claude")),
+    kept = drop_hook_matching(settings.get("hooks"), home / HOOK_TARGET, home=home, keep=managed_commands(managed_hooks(home, "claude")),
                               label=f"~/{CLAUDE_SETTINGS} hooks")
     merged = {**settings, "hooks": merge_hooks(kept, managed_hooks(home, "claude"), "Claude")}
     desired.append(json_write(settings_path, settings, merged, 0o600))
 
     hooks_path = home / CODEX_HOOKS
     codex = read_json(hooks_path, "Codex hooks.json")
-    kept_codex = drop_hook_matching(codex.get("hooks"), home / HOOK_TARGET,
+    kept_codex = drop_hook_matching(codex.get("hooks"), home / HOOK_TARGET, home=home,
                                     keep=managed_commands(managed_hooks(home, "codex")), label=f"~/{CODEX_HOOKS}")
     merged_codex = {**codex, "hooks": merge_hooks(kept_codex, managed_hooks(home, "codex"), "Codex")}
     desired.append(json_write(hooks_path, codex, merged_codex, 0o600))

@@ -318,9 +318,9 @@ class IsolatedHookCommandsTest(unittest.TestCase):
             self.assertNotEqual(current_cmd, old_cmd, f"{harness}: lane_guard_command did not change for -I")
             stale = {"PreToolUse": [{"matcher": "^Bash$", "hooks": [{"type": "command", "command": cmd}]}
                                     for cmd in (old_cmd, old_ba_cmd)]}
-            self.assertEqual(harness_config.drop_hook_matching(stale, self.home / LANE_GUARD), {}, harness)
+            self.assertEqual(harness_config.drop_hook_matching(stale, self.home / LANE_GUARD, home=self.home), {}, harness)
             current = {"PreToolUse": [lane_guard_hooks(self.home, harness)["PreToolUse"]]}
-            self.assertEqual(harness_config.drop_hook_matching(current, self.home / LANE_GUARD,
+            self.assertEqual(harness_config.drop_hook_matching(current, self.home / LANE_GUARD, home=self.home,
                                                                keep=[current_cmd]), current, harness)
 
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())

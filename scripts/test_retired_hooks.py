@@ -124,6 +124,28 @@ class RetiredHookTests(unittest.TestCase):
                     self.assertIn("PreToolUse runs foreground_advice.py in a form no sync wrote", line)
                     self.assertNotIn("tee", line)  # the event and the script, never the command
 
+    def test_another_absolute_interpreter_is_an_edited_invocation(self) -> None:
+        """Only the interpreter links of the hook's own home (HOOK_PYTHON, FORMER_HOOK_PYTHON under it) make a managed
+        invocation: a quoted interpreter elsewhere that merely ends like one is the user's edit, kept and reported,
+        for the retired script and for a kept managed one (the lane guard) alike."""
+        elsewhere = "/opt/.local/lib/loomatic/python3"
+        guard = (f"'{elsewhere}' -I '{self.home}/.local/lib/mux/lane_authority.py' check")
+        for harness in ("claude", "codex"):
+            with self.subTest(harness=harness):
+                retired = advice(self.home, harness)
+                retired = {**retired, "command": retired["command"].replace(f"{self.home}/.local/lib/loomatic/python3",
+                                                                            elsewhere)}
+                edited = [{"matcher": "^Bash$", "hooks": [retired]},
+                          {"matcher": "^Bash$", "hooks": [{"type": "command", "command": guard}]}]
+                hooks, err = self.synced(harness, {"PreToolUse": edited})
+                kept = [group for group in hooks["PreToolUse"] if group in edited]
+                self.assertEqual(kept, edited)
+                self.assertEqual(len([line for line in err.splitlines()
+                                      if "PreToolUse runs foreground_advice.py in a form no sync wrote" in line]), 1, err)
+                self.assertEqual(len([line for line in err.splitlines()
+                                      if "PreToolUse runs lane_authority.py in a form no sync wrote" in line]), 1, err)
+                self.assertNotIn("/opt/", err)  # the event and the script, never the command
+
 
 if __name__ == "__main__":
     unittest.main()
