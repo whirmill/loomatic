@@ -34,9 +34,7 @@ open    Open a draft PR for the current branch, which must already be pushed
     "ready": """\
 ready   Run only after the user asked for review: mark the draft PR ready,
         move every issue it closes or refers to (`Refs #N`) to the `ready`
-        status, and comment the PR link on them. With [tests] in the policy,
-        first the test-authoring check (see config), which stops before
-        anything changes.""",
+        status, and comment the PR link on them.""",
     "finish": """\
 finish  Run only after the user asked to finish this PR. In order, stopping at
         the first step that needs a human:
@@ -45,11 +43,9 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              with --config-from-head, allowed only when the PR itself changes
              .agents/forge.toml (bootstrap of a new or changed policy), the
              policy is read from --head instead of the default branch (same
-             repo and remote required; a head without [tests] keeps the
-             default branch's [tests]); deleteBranchOnMerge stops unless
+             repo and remote required); deleteBranchOnMerge stops unless
              --delete-branches; requested changes, a required review and
-             conflicts stop; with [tests] in the policy in force, the
-             test-authoring check (see config) stops too;
+             conflicts stop;
           2. mark the PR ready if it is a draft;
           3. checks on the head. Without `required_checks`: pending, failed,
              canceled or skipped stop; no checks at all stop unless
@@ -123,36 +119,5 @@ finish --config-from-head.
                            # further keys are steps for `status`; never `done`
   [post_merge]             # after finish's fast-forwards: run in the checkout
   command = "make sync"    # here and on each saved machine (zsh -lc
-  timeout = 900            # there), seconds per machine, at most 3600
-  [tests]                  # opt-in: independent test authoring (ready, finish)
-  policy = "required"      # the only value; remove [tests] to turn it off
-  test_paths = ["tests/**", "**/conftest.py"]
-                           # test files, fixtures, fakes (required)
-  doc_paths = ["docs/**", "README.md"]
-                           # documentation (default none)
-                           # Patterns match the whole repository-relative
-                           # path: `*` and `?` within a directory, `**`
-                           # across directories (`**/` also none).
-With [tests], ready and finish (before merging; an already merged PR resumes
-without it) refuse unless the PR body has one "## Test authoring" section:
-either `Mode: independent` or `Mode: post-impl` with `Author:` (the test-author
-lane and its harness/model), `Vendor: <implementer> -> <author>` (anthropic,
-google, openai; the same vendor twice also needs `Same-vendor-approval:`) and
-`Kill-check:` (the command: fails on the base by assertion, passes on the
-head; post-impl: the mutation it kills), and at least one changed file
-matches test_paths; or one `Exemption:` with its proof:
-docs-only (every changed file matches doc_paths), test-only (every changed
-file matches test_paths), pure-refactor (no changed file matches test_paths;
-`Tests:` the unchanged suite run), config-or-pin (`Reason:`), emergency
-(`Reason:`, `Follow-up: #N`) or lone-root (`Kill-check:`, `Review:` the
-cross-model or human review; a lone root is a root session that cannot start
-a lane, with no REX_BLOCK and no HERDR_ENV=1, never a coordinator that could
-delegate). Placeholders (pending, TBD, <...>, dashes, blank or backtick-wrapped
-blank values) do not count. In every case no commit of the PR may change both
-test_paths and other files; a merge commit counts with the files its own
-resolution changes (against git's automatic re-merge). The files come from
-`git diff` of the PR head against its merge
-base with the PR's base branch, fetched from the owning remote (never the
-API's capped list). Who wrote a commit is not checked: one git identity
-serves every lane, so that stays the coordinator's diff check.""",
+  timeout = 900            # there), seconds per machine, at most 3600""",
 }

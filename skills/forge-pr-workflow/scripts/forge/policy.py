@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 from .core import CONFIG, DEFAULT_STATUS, METHODS, Repo, Stop, git, run
-from .testing import parse_policy
 
 
 def parse_config(text: str, where: str) -> dict[str, Any]:
@@ -86,10 +85,11 @@ def make_repo(data: dict[str, Any], slug: str | None, top: Path, base_ref: str, 
     merge_author = data.get("merge_author")
     if merge_author not in (None, "git"):
         raise Stop(f"{CONFIG}: merge_author must be \"git\" (got {merge_author!r})")
-    tests = parse_policy(data.get("tests"))
+    # [tests] (independent test authoring) was retired: an old table is ignored, with a warning to remove it
+    retired = f"{CONFIG} on {source}: [tests] is retired and ignored; remove it" if "tests" in data else None
     return Repo(slug, remote, top, merge_method, project, status,
                 bool(data.get("merge_queue", False)), required, post_merge, base_ref, source,
-                merge_author=merge_author, tests=tests)
+                warning=retired, merge_author=merge_author)
 
 
 def load_repo(slug: str | None) -> Repo:
@@ -113,8 +113,9 @@ def load_repo(slug: str | None) -> Repo:
     except tomllib.TOMLDecodeError:
         changed = ["(unreadable)"]
     if changed:
-        repo.warning = (f"this worktree's {CONFIG} differs from {remote}/{branch} in {', '.join(changed)}; "
-                        f"using {remote}/{branch}")
+        differs = (f"this worktree's {CONFIG} differs from {remote}/{branch} in {', '.join(changed)}; "
+                   f"using {remote}/{branch}")
+        repo.warning = f"{repo.warning}; {differs}" if repo.warning else differs
     return repo
 
 
@@ -140,10 +141,6 @@ def head_config(repo: Repo, pr: dict[str, Any], head: str, slug: str | None) -> 
     if (new.slug, new.remote) != (repo.slug, repo.remote):
         raise Stop(f"--config-from-head: the PR head names {new.slug} via {new.remote}, not {repo.slug} via "
                    f"{repo.remote}; finish it with the default branch's policy")
-    if new.tests is None and repo.tests is not None:
-        # [tests] applies when either side declares it: a PR cannot finish itself out of the check
-        new.tests = repo.tests
-        new.source += f"; [tests] kept from {repo.base_ref} (the head has none)"
     return new
 
 

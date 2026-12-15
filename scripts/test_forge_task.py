@@ -1427,6 +1427,32 @@ time.sleep(10)
         self.assertEqual(self.git("ls-remote", "origin", "refs/heads/feat/x"), "")
         self.assertIn("Branch   local deleted; remote deleted or absent", result.stdout)
 
+    def test_finish_stops_on_requested_changes_before_ready_and_merge(self) -> None:
+        state = self.state()
+        state["prs"]["9"]["reviewDecision"] = "CHANGES_REQUESTED"
+        self.save(state)
+        result = self.finish()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("review decision is CHANGES_REQUESTED", result.stderr)
+        self.assertFalse(self.called("pr", "ready"))
+        self.assertFalse(self.called("pr", "merge"))
+
+    def test_a_retired_tests_table_is_ignored_with_a_warning(self) -> None:
+        # #155: a [tests] table left in some repository's policy no longer gates ready or finish; both warn once.
+        self.config('[tests]\npolicy = "required"\ntest_paths = ["tests/**"]\n')
+        state = self.state()
+        state["prs"]["9"]["body"] = "Work, with no test-authoring section.\n"
+        self.save(state)
+        warning = "[tests] is retired and ignored; remove it"
+        ready = self.run_tool("ready", "9")
+        self.assertEqual(ready.returncode, 0, ready.stderr)
+        self.assertEqual(ready.stderr.count(warning), 1, ready.stderr)
+        self.assertFalse(self.state()["prs"]["9"]["isDraft"])
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.count(warning), 1, result.stderr)
+        self.assertEqual(self.state()["prs"]["9"]["state"], "MERGED")
+
 
 class RemoteSupervisorTests(unittest.TestCase):
     """Execute the shipped supervisor with fake process observation and monotonic time."""
