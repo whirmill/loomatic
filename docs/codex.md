@@ -246,7 +246,7 @@ host-agnostic and useful on a fresh machine; keep one tied to a single project,
 port, path or incident local.
 
 ```sh
-python3 scripts/audit_codex_processes.py
+python3 tools/helpers/lib/audit_codex_processes.py
 ```
 
 It is read-only: it reports a sanitized process census and never terminates

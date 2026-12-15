@@ -21,7 +21,7 @@ private keys, `~/.gitconfig.local`, `~/.ssh/config.local` and
 ## Signing
 
 The `git` component installs `~/.local/bin/agent-aware-ssh-sign`
-(source `git/bin/agent-aware-ssh-sign`), selected as `gpg.ssh.program` in
+(source `tools/helpers/bin/agent-aware-ssh-sign`), selected as `gpg.ssh.program` in
 `~/.gitconfig.local` (see `git/.gitconfig.local.example`).
 
 - **Which key.** The signer walks parent processes to the nearest harness:
@@ -153,7 +153,7 @@ connecting machine can open a shell on the target without a prompt.
 ssh -T git@github.com                                  # Hi <user>! You've successfully authenticated…
 git log -1 --format='%G? %GF %cn <%ce>'                # G, expected fingerprint, your identity
 gh api repos/<owner>/<repo>/commits/<sha> --jq '.commit.verification | "\(.verified) \(.reason)"'
-uv run pytest scripts/test_agent_signing.py           # hermetic process-tree tests
+uv run pytest tools/helpers/tests/test_agent_signing.py  # hermetic process-tree tests
 ```
 
 Expected fingerprints: `ssh-keygen -lf ~/.ssh/id_ed25519_<harness>_github.pub`.

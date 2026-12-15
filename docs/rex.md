@@ -35,9 +35,9 @@ On macOS the component syncs:
 | Source | Target |
 |---|---|
 | `rex/.config/rex/init.lua` | `~/.config/rex/init.lua` (real file, backed up) |
-| `rex/bin/rex` | `~/.local/bin/rex` (CLI shim) |
+| `tools/helpers/bin/rex` | `~/.local/bin/rex` (CLI shim) |
 | `rex/.config/rex/app-settings.toml` | `~/.config/rex/app-settings.toml` (app-only settings, backed up) |
-| `rex/bin/rex-app-settings` | `~/.local/bin/rex-app-settings` (applies them, only when you run it) |
+| `tools/helpers/bin/rex-app-settings` | `~/.local/bin/rex-app-settings` (applies them, only when you run it) |
 
 After the sync it runs `rex skill setup` ([below](#agent-skill-and-hooks)).
 Bootstrap does not reload the server after a sync. Reload it yourself:
