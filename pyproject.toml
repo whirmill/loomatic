@@ -14,6 +14,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "loomatic-installer",
     "loomatic-testkit",
     "pytest==9.2.0",
     "pytest-xdist==3.8.0",
@@ -22,7 +23,7 @@ dev = [
 
 [tool.uv]
 package = false
-# The bootstrap's resolution cutoff (config/bootstrap.toml): every machine resolves the same wheels.
+# The bootstrap's resolution cutoff (installer/manifest.toml): every machine resolves the same wheels.
 exclude-newer = "2026-12-01T00:00:00Z"
 # ruff follows its own bootstrap cutoff ([dependencies.ruff]): the day after 0.17.7 reached PyPI.
 exclude-newer-package = { ruff = "2026-12-11T00:00:00Z" }
@@ -33,17 +34,21 @@ members = ["installer", "tools/*", "tests/testkit"]
 [tool.uv.sources]
 # `uv sync --locked` installs the test kit (and its pytest plugin) with the dev group: no --all-packages.
 loomatic-testkit = { workspace = true }
+loomatic-installer = { workspace = true }
 
 [tool.pytest.ini_options]
 minversion = "9.0"
 # scripts/ and, until 7f retires these additions (stage 7 rules), each moved test location.
 testpaths = ["scripts", "tests/testkit", "tests/pi-testkit", "tools/discord/tests", "tools/gpu/tests",
              "tools/helpers/tests", "tools/forge/tests", "tools/engram/tests", "tools/mux/tests", "tests/repo",
-             "tests/dotfiles", "pi-packages/pi-gpu/test"]
-# Each moved member's module directories (its own pytest `pythonpath`), until 7f retires these additions; scripts/ for
-# the moved tests that still import the bootstrap.
+             "tests/dotfiles", "pi-packages/pi-gpu/test", "installer/tests"]
+# Each moved member's module directories (its own pytest `pythonpath`), until 7f retires these additions. The installer's
+# engine comes before scripts/, whose one-release forwarding stubs (bootstrap.py, render_contracts.py) must never
+# shadow the engine's modules of those names; installer/checks: the runtime probes the suites import; scripts/ for
+# the gate's helpers still there (check_all, bytecode_snapshot, codex_source_inventory).
 # tools/mux/tests and its shards: the mux suites import check_lane_types, the fakes and each other's helpers.
-pythonpath = ["scripts", "tools/discord/lib", "tools/gpu/providers/colab/lib", "tools/gpu/providers/vast/lib",
+pythonpath = ["installer/lib/loomatic_installer", "installer/checks",
+              "scripts", "tools/discord/lib", "tools/gpu/providers/colab/lib", "tools/gpu/providers/vast/lib",
               "tools/gpu/providers/azure/lib", "tools/gpu/install", "tools/gpu/eval", "tools/helpers/lib",
               "tools/forge/lib", "tools/engram/lib", "tools/engram/bench", "tools/mux/lib", "tools/mux/tests",
               "tools/mux/tests/fakes", "tools/mux/tests/lane", "tools/mux/tests/tools"]
@@ -55,7 +60,7 @@ addopts = ["-ra", "--strict-markers", "--strict-config", "-p", "no:legacypath"]
 xfail_strict = true
 
 [tool.ruff]
-# `uv run ruff check` (the dev group pins the bootstrap's ruff, config/bootstrap.toml [dependencies.ruff]). Lint only:
+# `uv run ruff check` (the dev group pins the bootstrap's ruff, installer/manifest.toml [dependencies.ruff]). Lint only:
 # no formatter is enforced.
 target-version = "py311"  # the bootstrap's floor (docs/bootstrap.md)
 line-length = 120
@@ -68,4 +73,4 @@ ignore = ["B023", "B905"]
 
 [tool.ruff.lint.per-file-ignores]
 # Re-export modules: the names they import are their interface.
-"scripts/bootstrap.py" = ["F401"]
+"installer/lib/loomatic_installer/bootstrap.py" = ["F401"]

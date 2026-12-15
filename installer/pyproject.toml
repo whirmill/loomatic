@@ -1,0 +1,40 @@
+# loomatic-installer: Loomatic's installer (stage 7 layout, #174). sync.py is the entry point (install, preview, doctor,
+# list, pins, deps, render-contracts; verify at 7f); lib/loomatic_installer holds the engine, moved whole from scripts/
+# (no rewrite: stage 8 adapts it); manifest.toml is the manifest (former config/bootstrap.toml, same schema); legacy/
+# holds the retirement lists until stage 8c (retired-paths.json and each harness's retired-settings.toml); checks/
+# holds the runtime probes. sync.py stays standard-library only and finds lib/ from its own path, never through this
+# package. A built package (hatchling) only so the test suites of the workspace import the engine's modules by their
+# names (`from bootstrap import BootstrapApp`, as before the move): its wheel ships lib/loomatic_installer's modules
+# at the top level.
+[project]
+name = "loomatic-installer"
+version = "0"
+description = "Loomatic's installer: the sync.py entry point, its engine, manifest and runtime probes"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["loomatic-testkit"]
+
+[tool.uv.sources]
+loomatic-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["lib/loomatic_installer"]
+sources = ["lib/loomatic_installer"]
+
+[tool.pytest.ini_options]
+# The engine's modules first: ../scripts holds the one-release forwarding stubs bootstrap.py and render_contracts.py,
+# which must never shadow the engine's modules of those names. checks: the suites import the runtime probes
+# (check_claude_runtime, check_rex_runtime, ...); tests: the frozen hook fixtures (hook_fixtures); ../scripts: the
+# helpers still there until 7f (bytecode_snapshot, codex_source_inventory).
+pythonpath = ["lib/loomatic_installer", "checks", "tests", "../scripts"]
+testpaths = ["tests"]
+
+[tool.loomatic]
+# Runtime couplings to other Loomatic CLIs: none (it installs them; it runs none of them).
+uses = []
