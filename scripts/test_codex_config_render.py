@@ -62,7 +62,7 @@ class CodexConfigRenderTests(unittest.TestCase):
         ]) + "\n")
         render_codex_config(repo_root(), home)
         config = load_config(home)
-        baseline = tomllib.loads((repo_root() / "codex/.codex/config.toml").read_text())
+        baseline = tomllib.loads((repo_root() / "dotfiles/codex/.codex/config.toml").read_text())
         ensure(config["model"] == baseline["model"], "Managed drift survived render")
         ensure(config["tui"]["theme"] == baseline["tui"]["theme"], "Live value overrode a managed TUI setting")
         ensure(config["tui"]["screen_reader_detection_done"] is True, "Render dropped a runtime TUI flag")

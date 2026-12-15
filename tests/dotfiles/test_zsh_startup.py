@@ -16,12 +16,12 @@ from pathlib import Path
 from gate_python import system_path
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def fixture(home: Path) -> dict[str, str]:
-    shutil.copy2(ROOT / "zsh/.zprofile", home / ".zprofile")
-    shutil.copy2(ROOT / "zsh/.zshrc", home / ".zshrc")
+    shutil.copy2(ROOT / "dotfiles/zsh/.zprofile", home / ".zprofile")
+    shutil.copy2(ROOT / "dotfiles/zsh/.zshrc", home / ".zshrc")
     # This probes startup/secret loading, not host completion ownership. Like
     # the Antigen stub below, isolate completions from runner-specific prompts.
     completions = home / "completion-fixture"
@@ -30,7 +30,7 @@ def fixture(home: Path) -> dict[str, str]:
     (home / ".zshenv").write_text('fpath=("$HOME/completion-fixture")\n', encoding="utf-8")
     config = home / ".config/zsh"
     config.mkdir(parents=True)
-    shutil.copy2(ROOT / "zsh/.config/zsh/env.zsh", config / "env.zsh")
+    shutil.copy2(ROOT / "dotfiles/zsh/.config/zsh/env.zsh", config / "env.zsh")
     (home / ".local/bin").mkdir(parents=True)
     (home / "go/bin").mkdir(parents=True)
     (home / ".docker/completions").mkdir(parents=True)
@@ -511,7 +511,7 @@ def compinit_fixture(home: Path, antigen: str | Path) -> dict[str, str]:
     (completions / "_fixturecmd").write_text("#compdef fixturecmd\n_values word alpha-unique-word beta\n",
                                              encoding="utf-8")
     # The managed ~/.zshenv (skip_global_compinit: Ubuntu's /etc/zsh/zshrc would run a compinit of its own).
-    (home / ".zshenv").write_text((ROOT / "zsh/.zshenv").read_text(encoding="utf-8")
+    (home / ".zshenv").write_text((ROOT / "dotfiles/zsh/.zshenv").read_text(encoding="utf-8")
                                   + '\nfpath=("$HOME/completion-fixture" $fpath)\n', encoding="utf-8")
     for name, body in (("fixturecmd", 'printf "%s\\n" "$*" >> "$HOME/fixturecmd-args"\n'),
                        ("wt", '[ "$*" = "config shell init zsh" ] && echo "compdef _fixturecmd wt"\n')):
@@ -744,7 +744,7 @@ class ZshStartupTests(unittest.TestCase):
             assert calls == ["use oh-my-zsh", "bundle git", "bundle pip", "bundle command-not-found",
                              "bundle wd", "bundle zsh-users/zsh-syntax-highlighting", "bundle zsh-users/zsh-completions",
                              "theme romkatv/powerlevel10k", "bundle lukechilds/zsh-nvm", "apply"], calls
-        zshrc = (ROOT / "zsh/.zshrc").read_text(encoding="utf-8")
+        zshrc = (ROOT / "dotfiles/zsh/.zshrc").read_text(encoding="utf-8")
         assert not re.search(r"(?m)^\s*#.*(SPACESHIP_|antigen (bundle|theme))", zshrc), "dead commented prompt lines"
 
     def test_sdkman_loads_lazily(self) -> None:
@@ -792,7 +792,7 @@ class ZshStartupTests(unittest.TestCase):
     def test_env_zsh_drops_unused_tools(self) -> None:
         """No Java 8 java_home subshell, RVM path, Alacritty TERMINAL, orphaned codext note or tmux plugin config
         (the managed tmux profile is gone); ANDROID_HOME stays."""
-        env_zsh = (ROOT / "zsh/.config/zsh/env.zsh").read_text(encoding="utf-8")
+        env_zsh = (ROOT / "dotfiles/zsh/.config/zsh/env.zsh").read_text(encoding="utf-8")
         for gone in ("java_home", ".rvm/bin", "alacritty", "codext", "ZSH_TMUX_CONFIG", ".tmux.conf"):
             assert gone not in env_zsh, gone
         assert 'export ANDROID_HOME="$HOME/Library/Android/sdk"' in env_zsh
@@ -800,7 +800,7 @@ class ZshStartupTests(unittest.TestCase):
     def test_rustup_keg_precedes_cargo_bin(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zsh-rustup-") as raw:
             home = Path(raw)
-            shutil.copy2(ROOT / "zsh/.zshenv", home / ".zshenv")
+            shutil.copy2(ROOT / "dotfiles/zsh/.zshenv", home / ".zshenv")
             cargo_bin = home / ".cargo/bin"
             cargo_bin.mkdir(parents=True)
             (home / ".cargo/env").write_text('export PATH="$HOME/.cargo/bin:$PATH"\n', encoding="utf-8")
@@ -821,7 +821,7 @@ class ZshStartupTests(unittest.TestCase):
         # `ssh host cmd` runs `zsh -c` on sshd's system PATH and reads only ~/.zshenv.
         with tempfile.TemporaryDirectory(prefix="zsh-local-bin-") as raw:
             home = Path(raw)
-            shutil.copy2(ROOT / "zsh/.zshenv", home / ".zshenv")
+            shutil.copy2(ROOT / "dotfiles/zsh/.zshenv", home / ".zshenv")
             local_bin = home / ".local/bin"
             local_bin.mkdir(parents=True)
             env = {k: v for k, v in os.environ.items() if k not in (

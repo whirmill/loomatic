@@ -359,7 +359,7 @@ class AntigravityBootstrapTests(unittest.TestCase):
     def test_self_update_opt_out_is_exported_by_the_managed_shell_env(self) -> None:
         # antigravity.google/docs/cli/troubleshooting: set AGY_CLI_DISABLE_AUTO_UPDATE=true in the
         # shell profile; agy has no settings.json key for it.
-        env = (REPO / "zsh/.config/zsh/env.zsh").read_text()
+        env = (REPO / "dotfiles/zsh/.config/zsh/env.zsh").read_text()
         self.assertIn("\nexport AGY_CLI_DISABLE_AUTO_UPDATE=true\n", env)
         self.assertNotIn("autoUpdate", json.dumps(BASELINE))
 

@@ -931,7 +931,7 @@ class PiBootstrapTests(unittest.TestCase):
                     before = {str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}
                     app = self.app(home, repo=repo)
                     if failing:
-                        shutil.copytree(REPO / "git", repo / "git")
+                        shutil.copytree(REPO / "dotfiles/git", repo / "dotfiles/git")
                         shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
                         sync = app.sync_component
                         def fail(name: str) -> None:
@@ -965,7 +965,7 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")
-            shutil.copytree(REPO / "git", repo / "git")
+            shutil.copytree(REPO / "dotfiles/git", repo / "dotfiles/git")
             shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
             link = home / ".pi/agent/skills"
             link.parent.mkdir(parents=True)
@@ -1038,7 +1038,7 @@ class PiBootstrapTests(unittest.TestCase):
                     (old / "custom").write_text("unknown local work")
                 app = self.app(home, repo=repo)
                 if failing:
-                    shutil.copytree(REPO / "git", repo / "git")
+                    shutil.copytree(REPO / "dotfiles/git", repo / "dotfiles/git")
                     shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
                     original = app.sync_component
                     def fail(name: str) -> None:
@@ -1088,8 +1088,8 @@ class PiBootstrapTests(unittest.TestCase):
         for name in selection.every():
             self.assertTrue((REPO / "skills" / name / "SKILL.md").is_file(), name)
         # One shared selection: the former per-harness manifests are gone.
-        for former in ("pi/selection.toml", "claude/selection.toml", "antigravity/selection.toml",
-                       "codex/.codex/skill-selection.toml"):
+        for former in ("pi/selection.toml", "dotfiles/claude/selection.toml", "dotfiles/antigravity/selection.toml",
+                       "dotfiles/codex/.codex/skill-selection.toml"):
             self.assertFalse((REPO / former).exists(), former)
 
     def test_project_resources_are_not_synced_globally(self) -> None:

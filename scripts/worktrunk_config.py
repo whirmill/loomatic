@@ -15,7 +15,7 @@ from typing import Any
 from harness_config import (Write, installed_launcher, json_write, merge_hooks, pending, read_json, read_settings,
                             safe_target)
 
-CONFIG_SOURCE = "worktrunk/.config/worktrunk/config.toml"
+CONFIG_SOURCE = "dotfiles/worktrunk/.config/worktrunk/config.toml"
 CONFIG_TARGET = ".config/worktrunk/config.toml"
 HYDRATE_SOURCE = "tools/helpers/bin/wt-hydrate"
 HYDRATE_TARGET = ".local/bin/wt-hydrate"

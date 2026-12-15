@@ -63,7 +63,7 @@ class RexRuntimeCheckTests(unittest.TestCase):
             fake.write_text(FAKE)
             fake.chmod(0o755)
             (home / ".config/rex").mkdir(parents=True)
-            shutil.copy(ROOT / "rex/.config/rex/init.lua", home / ".config/rex/init.lua")
+            shutil.copy(ROOT / "dotfiles/rex/.config/rex/init.lua", home / ".config/rex/init.lua")
             (home / ".local/lib/mux").mkdir(parents=True)
             for entry in sorted((ROOT / "tools/mux/lib").iterdir()):  # as the mux component installs it
                 if entry.is_dir() and entry.name != "__pycache__":

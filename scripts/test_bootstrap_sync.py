@@ -584,8 +584,8 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # The inactive experimental profile and the MCP census are no longer installed: the codex component
         # retires an exact copy of their last managed revision and keeps (and reports) an edited one.
         repo = Path(__file__).resolve().parents[1]
-        ensure(not (repo / "codex/.codex/experimental.config.toml").exists()
-               and not (repo / "codex/.codex/mcp-selection.toml").exists(), "a retired Codex source is still shipped")
+        ensure(not (repo / "dotfiles/codex/.codex/experimental.config.toml").exists()
+               and not (repo / "dotfiles/codex/.codex/mcp-selection.toml").exists(), "a retired Codex source is still shipped")
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
             codex = home / ".codex"
@@ -855,7 +855,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # manifest (its pinned release directory per platform, with the ~/.local/bin/delta link, as above).
         repo = Path(__file__).resolve().parents[1]
         ensure(not (repo / "delta").exists(), "the delta sources are still shipped")
-        gitconfig = (repo / "git/.gitconfig").read_text()
+        gitconfig = (repo / "dotfiles/git/.gitconfig").read_text()
         ensure("delta" not in gitconfig, "the managed git config still includes delta's")
         entries = retired_paths.load(repo)["git"]
         releases = entries["~/.local/share/delta/0.23.0"]

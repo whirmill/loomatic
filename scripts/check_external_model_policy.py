@@ -34,7 +34,7 @@ def main() -> int:
     repo = root()
     reject_text(repo / "skills/selection.toml")
     reject_text(
-        repo / "zsh/.zshrc",
+        repo / "dotfiles/zsh/.zshrc",
         re.compile(r"codext|codex-tmux|CODEX_TMUX_AGENT|agent-team", re.IGNORECASE),
     )
 

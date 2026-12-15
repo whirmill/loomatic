@@ -4,7 +4,7 @@
 The root contract goes to ~/.gemini/GEMINI.md and the shared skills to
 ~/.gemini/config/skills, both as real files (orchestration comes from ~/.agents/skills,
 which agy also reads). settings.json gets only the
-baseline's top-level leaves and loses the keys antigravity/retired-settings.toml
+baseline's top-level leaves and loses the keys dotfiles/antigravity/retired-settings.toml
 lists, while they hold a formerly managed value; hooks.json gets four named groups this component
 owns, named loomatic-* (Engram recall at SessionStart, a PreToolUse hook denying native
 subagents, the root notifier as a PreToolUse hook on ask_question, which forwards a root
@@ -34,7 +34,7 @@ import skill_selection
 from harness_config import RetiredKeys, Write, drop_retired_keys, json_write, lane_session_command, load_retired, \
     notify_command, pending, read_json, safe_target
 
-CONTRACT = ("antigravity/.gemini/GEMINI.md", ".gemini/GEMINI.md")
+CONTRACT = ("dotfiles/antigravity/.gemini/GEMINI.md", ".gemini/GEMINI.md")
 SKILLS_TARGET = ".gemini/config/skills"
 # Skills whose canonical source lives with their own component. Not orchestration: agy reads ~/.agents/skills natively
 # (1.5.28), where the orchestration component installs it, so a copy here was a second skill of the same name
@@ -42,9 +42,9 @@ SKILLS_TARGET = ".gemini/config/skills"
 EXTRA_SKILLS = (
     (SKILL_SOURCE, "engram-memory"),
 )
-SETTINGS_SOURCE = "antigravity/.gemini/antigravity-cli/settings.json"
+SETTINGS_SOURCE = "dotfiles/antigravity/.gemini/antigravity-cli/settings.json"
 SETTINGS = ".gemini/antigravity-cli/settings.json"
-RETIRED_SETTINGS = "antigravity/retired-settings.toml"
+RETIRED_SETTINGS = "dotfiles/antigravity/retired-settings.toml"
 HOOKS = ".gemini/config/hooks.json"
 ENGRAM_GROUP = "loomatic-engram"
 ROOT_ONLY_GROUP = "loomatic-root-only"
@@ -88,7 +88,7 @@ def paths(repo: Path, home: Path) -> list[Path]:
 
 
 def retired_settings(path: Path) -> RetiredKeys:
-    """The keys of antigravity/retired-settings.toml, each with every value the baseline once gave it."""
+    """The keys of dotfiles/antigravity/retired-settings.toml, each with every value the baseline once gave it."""
     return load_retired(path, ("keys",), (), label="Antigravity")["keys"]
 
 

@@ -139,7 +139,7 @@ class CodexCliDependencyTests(unittest.TestCase):
 
     def test_update_checks_are_off(self) -> None:
         # codex-rs/config/src/config_toml.rs: check_for_update_on_startup gates the CLI update prompt.
-        baseline = tomllib.loads((REPO / "codex/.codex/config.toml").read_text())
+        baseline = tomllib.loads((REPO / "dotfiles/codex/.codex/config.toml").read_text())
         self.assertIs(baseline["check_for_update_on_startup"], False)
         # codex-rs/app-server-daemon/README.md: the daemon updater reads updater.autoUpdateEnabled.
         with tempfile.TemporaryDirectory() as raw:

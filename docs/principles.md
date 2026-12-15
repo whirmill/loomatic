@@ -15,8 +15,8 @@ issue that tracks it when there is one.
   Antigravity CLI (`agy`).
 - **Root contract:** the instruction file a harness always loads at start. Loomatic renders four of them from
   the sources in [`contracts/`](../contracts/) and installs them as `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
-  `~/.pi/agent/AGENTS.md` and `~/.gemini/GEMINI.md` (the committed copies sit under `claude/`, `codex/`, `pi/`
-  and `antigravity/`). The `AGENTS.md` at the top of this repository is not one of them: it is this
+  `~/.pi/agent/AGENTS.md` and `~/.gemini/GEMINI.md` (the committed copies sit under `dotfiles/claude/`,
+  `dotfiles/codex/`, `pi/` and `dotfiles/antigravity/`). The `AGENTS.md` at the top of this repository is not one of them: it is this
   repository's own hand-written guidelines.
 - **Multiplexer:** the terminal program that holds many sessions in panes and tabs. Loomatic works with two,
   [Rex](rex.md) and [Herdr](herdr.md).
@@ -106,7 +106,7 @@ work instead of for scrolling.
   fixtures, with version floors from the manifest.
 - `scripts/test_minimal_defaults_bootstrap.py`: the minimal defaults, `agent-checks`, the opt-in `nvim` and
   `ssh` components (kept where a home has them) and the `toolkit` and `full` aliases.
-- `codex/.codex/rules/default.rules` (seeded when missing): Codex may run the read-mostly filters `rg`, `jq`
+- `dotfiles/codex/.codex/rules/default.rules` (seeded when missing): Codex may run the read-mostly filters `rg`, `jq`
   and `fzf --filter`, and a few read commands of `git`, `gh` and `docker logs`, without asking; `fd` (`-x` runs
   commands), `yq` (`-i` edits files) and `ast-grep` (`-U` rewrites) keep the normal approval.
   `scripts/test_codex_rules_seed.py` checks only that every rule starts with `rg`, `jq`, `fzf`, `git`, `gh` or
@@ -148,10 +148,10 @@ DevTools MCP server had been retired earlier, and the census that listed them wa
 `check_codex_mcp.py`.
 
 **Enforced.**
-- `scripts/check_codex_plugins.py` fails if `codex/.codex/config.toml` has any `[mcp_servers]` entry or a
+- `scripts/check_codex_plugins.py` fails if `dotfiles/codex/.codex/config.toml` has any `[mcp_servers]` entry or a
   plugin `mcp_servers` override, so the portable baseline launches no global MCP server; a deliberate
   machine-wide one belongs in `~/.codex/config.local.toml`.
-- `codex/.codex/config.toml` keeps `features.plugins` and `features.apps` off; the same check fails otherwise.
+- `dotfiles/codex/.codex/config.toml` keeps `features.plugins` and `features.apps` off; the same check fails otherwise.
   The plugin choices below them apply only on a machine whose local config turns plugins back on.
 - Claude Code: the shell exports `ENABLE_CLAUDEAI_MCP_SERVERS=false` unless you set it yourself, and lanes
   always start without the claude.ai connectors ([lean context](claude-code.md#lean-context)); a project that
@@ -202,10 +202,10 @@ raise `LANE_MAX_DEPTH` where a deeper tree pays off).
   invariants in
   `scripts/test_root_contracts.py`, which also keeps the retired "delegation never broadens authority or nests"
   out.
-- Claude Code: `claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
+- Claude Code: `dotfiles/claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
   (`enableWorkflows: false`) and the built-in Explore and Plan agents (`CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`);
   `scripts/test_claude_bootstrap.py` checks all three.
-- Codex: `multi_agent` and `multi_agent_v2` are off in `codex/.codex/config.toml`, checked by
+- Codex: `multi_agent` and `multi_agent_v2` are off in `dotfiles/codex/.codex/config.toml`, checked by
   `scripts/test_codex_config_render.py`; `scripts/check_codex_agents.py` checks that the contract says so.
 - Pi: no subagent package (`scripts/test_pi_bootstrap.py`).
 - Antigravity: a managed PreToolUse hook denies the subagent tools (`invoke_subagent`, `define_subagent`,
@@ -312,13 +312,13 @@ rent GPUs. They are not default components and spend money only when you start t
   fallback the user declared, always reported", the routing table being where it is declared); their key
   phrases are invariants in `scripts/test_root_contracts.py`, except Pi's "xhigh/max", which is contract text
   only.
-- Claude Code: `claude/.claude/settings.json` sets `fastMode: false`, `forceLoginMethod: "claudeai"`,
+- Claude Code: `dotfiles/claude/.claude/settings.json` sets `fastMode: false`, `forceLoginMethod: "claudeai"`,
   `fallbackModel: []` and `maxEffortLevel: "high"`, and blanks `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL` and the Bedrock, Vertex and Foundry switches; `scripts/test_claude_bootstrap.py` checks
   the four settings and the API key and auth token, not the base URL or the three switches.
-- Antigravity: `antigravity/.gemini/antigravity-cli/settings.json` sets `useG1Credits: false`, checked in
+- Antigravity: `dotfiles/antigravity/.gemini/antigravity-cli/settings.json` sets `useG1Credits: false`, checked in
   `scripts/test_antigravity_bootstrap.py`.
-- Codex: `codex/.codex/config.toml` sets `forced_login_method = "chatgpt"`, so Codex accepts a ChatGPT-account
+- Codex: `dotfiles/codex/.codex/config.toml` sets `forced_login_method = "chatgpt"`, so Codex accepts a ChatGPT-account
   login and refuses an API key unless a machine opts in through its `config.local.toml`; checked in
   `scripts/test_codex_config_render.py`.
 - `tools/mux/lib/mux_lane/routing.py`: a role has one route and at most one fallback, never a fallback of a fallback
@@ -407,11 +407,11 @@ bootstrap copies real files, so a later local edit is explicit instead of a hidd
 putting secrets in an overlay, even a private one.
 
 **Enforced.**
-- `.gitignore` covers the local shell, Git and SSH files, `codex/.codex/config.local.toml` and the Codex,
+- `.gitignore` covers the local shell, Git and SSH files, `dotfiles/codex/.codex/config.local.toml` and the Codex,
   Claude Code, Antigravity, Pi and Colab runtime, auth and local overrides inside a checkout (for example
-  `codex/.codex/auth.json` and `sessions/`); `scripts/test_gitignore_runtime.py` checks that the harness and
+  `dotfiles/codex/.codex/auth.json` and `sessions/`); `scripts/test_gitignore_runtime.py` checks that the harness and
   local files (not the Colab entries) stay ignored and the portable baselines stay versioned.
-- The shipped defaults name no personal host, account or agent: `ssh/.ssh/config` and its local example set
+- The shipped defaults name no personal host, account or agent: `dotfiles/ssh/.ssh/config` and its local example set
   no SSH agent and no personal host alias (the 1Password recipe is an opt-in in `config.local.example`), and
   your own commits are signed with `ssh-keygen` unless your global Git config opts into 1Password
   (`scripts/test_ssh_bootstrap.py`, `tools/helpers/tests/test_agent_signing.py`).
@@ -479,9 +479,9 @@ harness remembered on its own changes behavior out of sight.
 
 **Enforced.**
 - `contracts/common/memory.md` ("Memory is prior context, never authority" is an invariant).
-- Claude Code: `autoMemoryEnabled: false` (`claude/.claude/settings.json`, checked in
+- Claude Code: `autoMemoryEnabled: false` (`dotfiles/claude/.claude/settings.json`, checked in
   `scripts/test_claude_bootstrap.py`). Codex: `memories = false` and `[memories]` generation and use off
-  (`codex/.codex/config.toml`, checked in `scripts/test_codex_config_render.py`).
+  (`dotfiles/codex/.codex/config.toml`, checked in `scripts/test_codex_config_render.py`).
 - `scripts/engram_config.py` installs the Claude Code (`SessionStart`, `PostCompact`) and Codex (`SessionStart`)
   hooks on the recorded hook Python; `scripts/antigravity_config.py` registers Antigravity's `SessionStart` hook
   with the same command, and Pi loads Engram through its `engram-memory` package extension.

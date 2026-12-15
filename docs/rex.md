@@ -34,9 +34,9 @@ On macOS the component syncs:
 
 | Source | Target |
 |---|---|
-| `rex/.config/rex/init.lua` | `~/.config/rex/init.lua` (real file, backed up) |
+| `dotfiles/rex/.config/rex/init.lua` | `~/.config/rex/init.lua` (real file, backed up) |
 | `tools/helpers/bin/rex` | `~/.local/bin/rex` (CLI shim) |
-| `rex/.config/rex/app-settings.toml` | `~/.config/rex/app-settings.toml` (app-only settings, backed up) |
+| `dotfiles/rex/.config/rex/app-settings.toml` | `~/.config/rex/app-settings.toml` (app-only settings, backed up) |
 | `tools/helpers/bin/rex-app-settings` | `~/.local/bin/rex-app-settings` (applies them, only when you run it) |
 
 After the sync it runs `rex skill setup` ([below](#agent-skill-and-hooks)).
@@ -107,7 +107,7 @@ changes in the source.
 
 Rex keeps theme, font and notification settings in the app (Settings), not in `init.lua`. Each one
 is also a client action, `client.setting.<key>` (`rex -C CLIENT actions` lists them). The managed
-`rex/.config/rex/app-settings.toml` (synced to `~/.config/rex/app-settings.toml`) holds the ones
+`dotfiles/rex/.config/rex/app-settings.toml` (synced to `~/.config/rex/app-settings.toml`) holds the ones
 this repository sets. Its `[mac]` table applies to macOS apps, `[ios]` to iOS apps:
 
 - `terminal.typography.font` = CaskaydiaCove Nerd Font Mono and `terminal.typography.size` = 15
@@ -202,7 +202,7 @@ example `--env` and `--keep-open` on `new` and `window new`); the managed
 modules are a warning when missing or different; and `rex skill status` reports
 Rex's skill and hook for Claude Code, Codex and Pi (a warning only: approving
 Codex's hook is the user's). A drifted `init.lua`, or on macOS a drifted shim,
-is a warning. `check_all.py --changed` runs it for changes under `rex/`, `tools/mux/`'s launchers and modules,
+is a warning. `check_all.py --changed` runs it for changes under `dotfiles/rex/`, `tools/mux/`'s launchers and modules,
 `scripts/rex_*` and the check itself, and reports it as skipped without `rex`
 on PATH. Tests: `scripts/test_check_rex_runtime.py` (a
 fake rex).

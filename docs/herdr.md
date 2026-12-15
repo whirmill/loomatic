@@ -7,7 +7,7 @@ not a tmux profile.
 
 ## Managed preferences
 
-`herdr/.config/herdr/config.toml` syncs to `~/.config/herdr/config.toml` as a real
+`dotfiles/herdr/.config/herdr/config.toml` syncs to `~/.config/herdr/config.toml` as a real
 file. Conflicting files are backed up. The **whole config file** is managed;
 future local edits are overwritten on sync, so put durable preferences in the
 source after review. Remote machine profiles, sessions, logs and integration
@@ -15,7 +15,7 @@ hooks remain local. `HERDR_CONFIG_PATH` is an upstream runtime override; this
 component intentionally manages the conventional path only.
 
 The baseline is this repository's default set of Herdr preferences (change them in
-`herdr/`):
+`dotfiles/herdr/`):
 
 - Dracula theme, with automatic theme switching off.
 - Distinct static state **symbols**, not just colored dots and not animation.

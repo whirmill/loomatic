@@ -61,13 +61,13 @@ class CustomKind:
 # The GPU kits' Pi package (#174), which each kit installs whole.
 GPU_PACKAGE = f"{pi_config.PACKAGES_SOURCE}/pi-gpu"
 CUSTOM_KINDS: dict[str, CustomKind] = {
-    "sync_codex": CustomKind(("codex", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"),
+    "sync_codex": CustomKind(("dotfiles/codex", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"),
                              "render_codex_config.py", "codex"),
     "sync_pi": CustomKind(("pi", pi_config.PACKAGES_SOURCE, "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts", "tools/gpu/catalog",
                            pi_config.SAFE_RUN_SOURCE, pi_config.PI_MEMORY_SOURCE, "tools/engram/lib"), "pi_config.py", "pi"),
-    "sync_claude": CustomKind(("claude", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"), "claude_config.py",
+    "sync_claude": CustomKind(("dotfiles/claude", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"), "claude_config.py",
                               "managed", claude_config, "Claude", skills=True),
-    "sync_antigravity": CustomKind(("antigravity", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts",
+    "sync_antigravity": CustomKind(("dotfiles/antigravity", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts",
                                     orchestration_config.SKILL, engram_config.SKILL_SOURCE),
                                    "antigravity_config.py", "managed", antigravity_config, "Antigravity",
                                    preflight=True, skills=True),
@@ -75,7 +75,7 @@ CUSTOM_KINDS: dict[str, CustomKind] = {
                                engram_config.SKILL_SOURCE),
                               "engram_config.py", "managed",
                               engram_config, "Engram", preflight=True, home_paths=True),
-    "sync_worktrunk": CustomKind(("worktrunk", worktrunk_config.HYDRATE_SOURCE), "worktrunk_config.py", "managed",
+    "sync_worktrunk": CustomKind(("dotfiles/worktrunk", worktrunk_config.HYDRATE_SOURCE), "worktrunk_config.py", "managed",
                                  worktrunk_config, "Worktrunk", preflight=True, home_paths=True),
     "sync_orchestration": CustomKind((orchestration_config.SKILL,), "orchestration_config.py", "managed",
                                      orchestration_config, "Orchestration", preflight=True, home_paths=True),

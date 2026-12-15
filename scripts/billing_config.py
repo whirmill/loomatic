@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Harness billing settings: the installer's prudent defaults and their machine-local overrides (issue #160).
 
-The baselines set them (claude/.claude/settings.json: the effort cap, fast mode off, the subscription login, the
+The baselines set them (dotfiles/claude/.claude/settings.json: the effort cap, fast mode off, the subscription login, the
 native fallback off and the blanked API credential variables; Antigravity's settings: AI credits off; Codex's
 config.toml: the ChatGPT login). A machine that decides otherwise overrides them here, never in the baselines:
 
@@ -28,7 +28,7 @@ BILLING_LOCAL = ".config/loomatic/billing.local.toml"
 SHOWN = "~/" + BILLING_LOCAL
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CLAUDE_LOGINS = ("claudeai", "console")
-# The variables claude/.claude/settings.json blanks, so a shell's API key or provider switch never bills a session.
+# The variables dotfiles/claude/.claude/settings.json blanks, so a shell's API key or provider switch never bills a session.
 CLAUDE_CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
                          "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
 
@@ -62,7 +62,7 @@ CLAUDE_LEAVES = {
 }
 ANTIGRAVITY_LEAVES = {"useG1Credits": _boolean}  # AI credits
 HARNESSES = {"claude": CLAUDE_LEAVES, "antigravity": ANTIGRAVITY_LEAVES}
-# Codex's billing leaves in codex/.codex/config.toml (and the provider and service tier it leaves to Codex's default):
+# Codex's billing leaves in dotfiles/codex/.codex/config.toml (and the provider and service tier it leaves to Codex's default):
 # a config.local.toml that sets one is reported as an overridden billing default.
 CODEX_LEAVES = ("forced_login_method", "model_provider", "service_tier", "model_reasoning_effort",
                 "plan_mode_reasoning_effort")

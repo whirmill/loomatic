@@ -32,7 +32,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-INIT_SOURCE = ROOT / "rex/.config/rex/init.lua"
+INIT_SOURCE = ROOT / "dotfiles/rex/.config/rex/init.lua"
 SHIM_SOURCE = ROOT / "tools/helpers/bin/rex"
 MUX_LIB_SOURCE = ROOT / "tools/mux/lib"
 INIT = ".config/rex/init.lua"

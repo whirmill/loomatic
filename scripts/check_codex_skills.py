@@ -29,7 +29,7 @@ WORKFLOW_SKILLS = {
 }
 
 
-# Codex's bundled .system skills the baseline turns off by name ([[skills.config]] in codex/.codex/config.toml).
+# Codex's bundled .system skills the baseline turns off by name ([[skills.config]] in dotfiles/codex/.codex/config.toml).
 DISABLED_SYSTEM_SKILLS = ("imagegen", "openai-docs", "skill-creator", "skill-installer")
 
 
@@ -139,9 +139,9 @@ def main() -> int:
     )
     args = parser.parse_args()
     root = repo_root()
-    generated_root = root / "codex/.codex/generated"
-    retired_vendor_skills = root / "codex/.codex/skills"
-    retired_fetched_manifest = root / "codex/.codex/fetched-skills.toml"
+    generated_root = root / "dotfiles/codex/.codex/generated"
+    retired_vendor_skills = root / "dotfiles/codex/.codex/skills"
+    retired_fetched_manifest = root / "dotfiles/codex/.codex/fetched-skills.toml"
     codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
     target_skills_base = codex_home / "skills"
 
@@ -163,7 +163,7 @@ def main() -> int:
         if source_dir.name in WORKFLOW_SKILLS:
             validate_orchestrating_skill_source(source_dir)
 
-    with (root / "codex/.codex/config.toml").open("rb") as handle:
+    with (root / "dotfiles/codex/.codex/config.toml").open("rb") as handle:
         baseline_disabled = disabled_skill_names(tomllib.load(handle))
     if missing := sorted(set(DISABLED_SYSTEM_SKILLS) - baseline_disabled):
         fail("Baseline [[skills.config]] does not turn off these .system skills by name: " + ", ".join(missing))

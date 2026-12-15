@@ -149,7 +149,7 @@ def test_runtime_only_lines() -> None:
 
 
 def test_runtime_selection() -> None:
-    assert check_all.selected({"rex/init.lua", "docs/x.md"}, "") == ["rex"]
+    assert check_all.selected({"dotfiles/rex/init.lua", "docs/x.md"}, "") == ["rex"]
     assert check_all.selected({"skills/a/SKILL.md"}, "") == ["pi", "claude", "antigravity"]
     assert check_all.selected(set(), "+version = 'worktrunk 1'\n--- a/config\n") == ["worktrunk"]
     assert check_all.selected({"scripts/test_x.py"}, "") == []
@@ -220,8 +220,22 @@ def test_a_moved_mux_source_calls_for_the_runtime_checks_that_cover_it() -> None
         assert check_all.selected({path}, "") == [], path
 
 
+def test_a_moved_dotfiles_tree_calls_for_the_runtime_checks_that_cover_it() -> None:
+    # The configuration trees left claude/, worktrunk/, herdr/, antigravity/ and rex/ for dotfiles/<tool> (#174); each
+    # still calls for the check its former path did, the trees no check covers and the moved tests for none.
+    for path, checks in (("dotfiles/claude/.claude/settings.json", ["claude"]),
+                         ("dotfiles/worktrunk/.config/worktrunk/config.toml", ["worktrunk"]),
+                         ("dotfiles/herdr/.config/herdr/config.toml", ["herdr"]),
+                         ("dotfiles/antigravity/.gemini/antigravity-cli/settings.json", ["antigravity"]),
+                         ("dotfiles/rex/.config/rex/init.lua", ["rex"])):
+        assert check_all.selected({path}, "") == checks, path
+    for path in ("dotfiles/zsh/.zshrc", "dotfiles/codex/.codex/config.toml", "dotfiles/nvim/.config/nvim/init.lua",
+                 "tests/dotfiles/test_zsh_startup.py"):
+        assert check_all.selected({path}, "") == [], path
+
+
 def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"rex/init.lua", "worktrunk/x"}, ""))
+    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"dotfiles/rex/init.lua", "dotfiles/worktrunk/x"}, ""))
     monkeypatch.setattr(check_all.shutil, "which", lambda name: "/bin/true" if name == "wt" else None)
     ran: list[list[str]] = []
     monkeypatch.setattr(check_all, "run", lambda command, **_: ran.append(command))
@@ -233,7 +247,7 @@ def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, cap
 def test_rex_as_the_shim_without_rex_app_is_skipped(monkeypatch: pytest.MonkeyPatch,
                                                     capsys: pytest.CaptureFixture[str]) -> None:
     # A Mac with the rex component's shim but no Rex.app (Herdr may be its backend): skipped, never failed.
-    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"rex/init.lua"}, ""))
+    monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"dotfiles/rex/init.lua"}, ""))
     monkeypatch.setattr(check_all.shutil, "which", lambda name: "/home/x/.local/bin/rex" if name == "rex" else None)
     monkeypatch.setattr(check_all, "missing_rex_cli", lambda: "the rex on PATH finds no Rex CLI")
     ran: list[list[str]] = []
@@ -345,16 +359,16 @@ def test_changed_paths_on_main_after_a_merge_selects_merge_changes(tmp_path: Pat
     _git(repo, "push", "-q", "origin", "main")
 
     _git(repo, "checkout", "-qb", "feat/rex")
-    (repo / "rex").mkdir()
-    (repo / "rex/init.lua").write_text("-- rex\n")
-    _git(repo, "add", "rex/init.lua")
+    (repo / "dotfiles/rex").mkdir(parents=True)
+    (repo / "dotfiles/rex/init.lua").write_text("-- rex\n")
+    _git(repo, "add", "dotfiles/rex/init.lua")
     _git(repo, "commit", "-qm", "touch rex")
     _git(repo, "checkout", "-q", "main")
     _git(repo, "merge", "-q", "--no-ff", "feat/rex", "-m", "merge feat/rex")
     _git(repo, "push", "-q", "origin", "main")
 
     paths, manifest_diff = check_all.changed_paths(repo, "origin/main")
-    assert "rex/init.lua" in paths, paths
+    assert "dotfiles/rex/init.lua" in paths, paths
     assert "rex" in check_all.selected(paths, manifest_diff)
 
 

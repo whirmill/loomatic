@@ -60,7 +60,7 @@ def exposed_skill_name(skill_file: Path) -> str:
 def configured_plugins(root: Path) -> set[str]:
     """The plugin choices a machine gets once its overlay turns features.plugins back on; the portable baseline
     keeps plugins and apps off (their prompt sections cost every session)."""
-    config = load_toml(root / "codex/.codex/config.toml")
+    config = load_toml(root / "dotfiles/codex/.codex/config.toml")
     features = config.get("features", {})
     for feature in ("plugins", "apps"):
         if not isinstance(features, dict) or features.get(feature) is not False:
