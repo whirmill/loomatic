@@ -318,6 +318,7 @@ class LauncherTests(Base):
         # installer/sync.py (#174) checks first, in syntax Python 3.9 reads, and stops with one line, as
         # scripts/bootstrap.py did before it became a forwarding stub.
         sync = ROOT / "installer/sync.py"
+        self.assertTrue(sync.is_file(), sync)
         ast.parse(sync.read_text(), feature_version=(3, 9))
         result = subprocess.run(["python3", str(sync), "--help"], capture_output=True, text=True,
                                 env=self.old_env(), timeout=60)
