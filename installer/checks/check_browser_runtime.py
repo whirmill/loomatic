@@ -9,7 +9,8 @@ if not cli: raise SystemExit('Install the browser-debug component first: python3
 assert subprocess.check_output([cli,'--version'],text=True).strip()=='0.1.25', 'Verify adapter compatibility before upgrading the CLI'
 node_executable = shutil.which("node")
 entry = pathlib.Path(cli).resolve()
-from loomatic_paths import is_managed_shim  # this script's directory
+sys.path.insert(0, str(R / 'installer/lib/loomatic_installer'))  # the installer's engine (#174)
+from loomatic_paths import is_managed_shim
 if is_managed_shim(entry.read_text(), 'browser'):
  import shlex
  tokens = shlex.split(entry.read_text().splitlines()[-1])

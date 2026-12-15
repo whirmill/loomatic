@@ -28,7 +28,10 @@ import sys
 import tomllib
 from pathlib import Path
 
-import antigravity_config
+# The installer's engine (installer/lib/loomatic_installer, #174), whose antigravity_config renders what this checks.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib/loomatic_installer"))
+
+import antigravity_config  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SYNC = "python3 installer/sync.py install --yes --packages antigravity --skip-dependency-install"
