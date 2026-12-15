@@ -78,9 +78,8 @@ nvim --version | head -n 1
 2. Confirm the versioned toolchain and repo-managed config:
 
 ```sh
-python3 ./installer/sync.py deps install --dependencies nvim --yes
 python3 ./installer/sync.py install --yes --components nvim --dependencies none
-python3 ./installer/sync.py doctor --components nvim --dependencies nvim
+python3 ./installer/sync.py doctor --components nvim
 ```
 
 3. Refresh plugins, missing Mason tools, parsers, health, and smoke in an
