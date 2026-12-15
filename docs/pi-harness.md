@@ -20,7 +20,7 @@ root CLI sessions through [Rex or Herdr orchestration](orchestration.md).
 python3 scripts/bootstrap.py install --yes --packages pi,mux,herdr,orchestration --dependencies pi-coding-agent,worktrunk,agent-search,agent-shell,agent-checks
 python3 scripts/bootstrap.py install --yes --packages pi,orchestration --skip-dependency-install
 uv run pytest scripts/test_pi_bootstrap.py scripts/test_pi_package_manifests.py scripts/test_orchestration.py \
-  scripts/test_pi_engram_memory.py scripts/test_pi_browser_helper.py
+  tools/engram/tests/test_pi_engram_memory.py scripts/test_pi_browser_helper.py
 python3 scripts/check_agent_shell_tools.py
 node scripts/test_pi_rex_status.mjs        # one of the scripts/test_pi_*.mjs package tests
 node scripts/check_pi_runtime.mjs
