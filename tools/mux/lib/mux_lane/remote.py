@@ -108,6 +108,6 @@ def remote(op: str, *args: str, timeout: float = REMOTE_CALL_S, data: str | None
         theirs = answer.get("protocol")
         where = ("this machine" if isinstance(theirs, int) and theirs > REMOTE_PROTOCOL else label)
         raise LaneError(f"{engine()} on {label} speaks protocol {theirs}, this one {REMOTE_PROTOCOL}: sync the "
-                        f"mux component on {where} (bootstrap.py install --yes --skip-dependency-install there); "
+                        f"mux component on {where} (installer/sync.py install --yes --skip-dependency-install there); "
                         "nothing was done there")
     return answer
