@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
+"""The install run (installer/lib/loomatic_installer/bootstrap_app/install.py, bootstrap_sync.py): one install per home
+(the install lock), a stop by SIGTERM or SIGHUP after its cleanups, an absent home created only by a real sync, and the
+directory sync's staging. Moved from test_bootstrap_atomicity.py when the configuration journal retired (#171, 8b)."""
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
-import json
 import os
 import signal
 import subprocess
@@ -37,8 +38,8 @@ def single_install(home: Path, repo: Path, *, dry_run: bool = False) -> str:
     return output.getvalue()
 
 
-# The child pauses inside the second component's directory sync, with the journal and the
-# staging directory both in the home, until the parent's signal arrives.
+# The child pauses inside the second component's directory sync, with the
+# staging directory in the home, until the parent's signal arrives.
 CHILD = r"""
 import sys, time
 from pathlib import Path
@@ -64,7 +65,7 @@ def home_state(home: Path) -> dict[str, bytes | None]:
     return {str(path.relative_to(home)): None if path.is_dir() else path.read_bytes() for path in home.rglob("*")}
 
 
-class BootstrapAtomicityTests(unittest.TestCase):
+class InstallRunTests(unittest.TestCase):
     def test_managed_staging_never_follows_external_symlinks(self) -> None:
         import shutil
         for failure in (False, True):
@@ -89,26 +90,6 @@ class BootstrapAtomicityTests(unittest.TestCase):
                 ensure((target/'local').is_symlink(),'excluded link lost')
                 if failure:ensure((target/'a').is_symlink() and (target/'nested').is_symlink(),'failed copy changed live links')
                 else:ensure((target/'a').read_text()=='new' and (target/'nested/file').read_text()=='new' and not (target/'z').is_symlink(),'managed links not materialized')
-
-    def test_retired_path_rolls_back(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root=Path(raw); repo=root/'repo';home=root/'home';(repo/'installer/legacy').mkdir(parents=True);home.mkdir()
-            (repo/'first').write_text('new');(home/'.retired').write_text('old')
-            (repo/'installer/legacy/retired-paths.json').write_text(json.dumps({'first':{'~/.retired':hashlib.sha256(b'old').hexdigest()}}))
-            manifest={'components':{'first':{'kind':'sync','sync_roots':[{'source':'first','target':'~/.first','type':'file'}]},
-                                    'second':{'kind':'sync','sync_roots':[]}}}
-            app=BootstrapApp(repo_root=repo,home=home,manifest=manifest,dry_run=False)
-            app.doctor=lambda **kwargs: {'issues':[]}
-            real_sync_component=app.sync_component
-            def fail_second(name):
-                if name=='second':
-                    ensure(not (home/'.retired').exists(),'exact retired path was not moved');raise OSError('injected')
-                real_sync_component(name)
-            app.sync_component=fail_second
-            try:app.apply_install(components=['first','second'],dependencies=[],skip_dependency_install=True,deps_only=False)
-            except OSError:pass
-            else:raise AssertionError('expected error')
-            ensure((home/'.retired').read_text()=='old','retired path escaped rollback')
 
     def test_failed_copy_rolls_back_live_directory(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -139,58 +120,6 @@ class BootstrapAtomicityTests(unittest.TestCase):
             ensure((target / "local").read_text(encoding="utf-8") == "local", "live tree cleanup ran before commit")
             ensure(not list(root.glob(".target.bootstrap-*")), "rollback/staging evidence leaked after rollback")
 
-    def test_later_component_failure_restores_earlier_component(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            repo, home = root / "repo", root / "home"
-            repo.mkdir()
-            home.mkdir()
-            (repo / "first").write_text("new", encoding="utf-8")
-            (repo / "second").write_text("new", encoding="utf-8")
-            (home / ".first").write_text("old", encoding="utf-8")
-            manifest = {
-                "components": {
-                    "first": {"kind": "sync", "sync_roots": [{"source": "first", "target": "~/.first", "type": "file"}]},
-                    "second": {"kind": "sync", "sync_roots": [{"source": "second", "target": "~/.second", "type": "file"}]},
-                }
-            }
-            app = BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=False)
-            real_sync_component = app.sync_component
-
-            def fail_after_first(name: str) -> None:
-                if name == "second":
-                    raise OSError("injected later component failure")
-                real_sync_component(name)
-
-            app.sync_component = fail_after_first  # type: ignore[method-assign]
-            try:
-                app.apply_install(components=["first", "second"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            except OSError as error:
-                ensure("injected" in str(error), "unexpected component failure")
-                pass
-            else:
-                raise AssertionError("later component failure was not raised")
-            ensure((home / ".first").read_text(encoding="utf-8") == "old", "earlier component was not rolled back")
-            ensure(not (home / ".second").exists(), "failed component left a target behind")
-            ensure(not list(home.glob(".bootstrap-config-journal-*")), "configuration journal leaked after rollback")
-
-    def test_codex_local_overlay_is_journaled_for_renderer_cleanup(self) -> None:
-        app = BootstrapApp(
-            repo_root=Path("/repo"),
-            home=Path("/home"),
-            manifest={"components": {"codex": {"kind": "sync_codex"}}},
-            dry_run=False,
-        )
-        rollback_paths = app.configuration_rollback_paths(["codex"])
-        ensure(
-            Path("/home/.codex/config.local.toml") in rollback_paths,
-            "Codex local overlay is not journaled before renderer cleanup",
-        )
-        ensure(
-            Path("/home/.codex/skill-catalog") in rollback_paths,
-            "the retired Codex skill catalog is not journaled before its removal",
-        )
-
     def test_install_with_absent_home_creates_it_only_for_real_sync(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -209,28 +138,6 @@ class BootstrapAtomicityTests(unittest.TestCase):
             install = BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=False)
             install.apply_install(components=["single"], dependencies=[], skip_dependency_install=True, deps_only=False)
             ensure((home / ".managed").read_text(encoding="utf-8") == "managed", "install into absent home failed")
-            ensure(not list(home.glob(".bootstrap-config-journal-*")), "journal leaked after successful install")
-
-    def test_failure_with_absent_home_rolls_back_new_home(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            repo, home = root / "repo", root / "new-home"
-            repo.mkdir()
-            (repo / "source").write_text("managed", encoding="utf-8")
-            manifest = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed", "type": "file"}]}}}
-            app = BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=False)
-
-            def fail_sync(name: str) -> None:
-                raise OSError("injected sync failure")
-
-            app.sync_component = fail_sync
-            try:
-                app.apply_install(components=["single"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            except OSError as error:
-                ensure("injected" in str(error), "unexpected sync failure")
-            else:
-                raise AssertionError("injected sync failure was not raised")
-            ensure(not home.exists(), "failed install left a new home behind")
 
     def test_second_install_waits_for_the_lock_then_fails(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -287,7 +194,10 @@ class BootstrapAtomicityTests(unittest.TestCase):
             ensure((home / ".managed").read_text(encoding="utf-8") == "managed", "the waiting install did not run")
             ensure(not (home / INSTALL_LOCK).exists(), "the lock file outlived the install")
 
-    def test_terminating_signal_rolls_back_and_cleans_up(self) -> None:
+    def test_terminating_signal_stops_the_install_and_cleans_up(self) -> None:
+        # SIGTERM or SIGHUP mid-sync: exit 128 + the signal once every cleanup ran (the directory sync's staging is
+        # removed, the live directory is as it was, the install lock is released). Nothing is rolled back (#171, 8b):
+        # the component synced before it stays synced.
         for signum in (signal.SIGTERM, signal.SIGHUP):
             with tempfile.TemporaryDirectory() as raw:
                 root = Path(raw)
@@ -299,7 +209,7 @@ class BootstrapAtomicityTests(unittest.TestCase):
                 (home / ".first").write_text("old", encoding="utf-8")
                 (home / ".second/a").write_text("old", encoding="utf-8")
                 (home / ".second/local").write_text("local", encoding="utf-8")
-                before = home_state(home)
+                before = home_state(home / ".second")
                 child = subprocess.Popen([sys.executable, "-c", CHILD, str(SCRIPTS), str(repo), str(home), str(marker)],
                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
                 try:
@@ -310,7 +220,6 @@ class BootstrapAtomicityTests(unittest.TestCase):
                         ensure(time.monotonic() < deadline, "child never reached the directory sync")
                         time.sleep(0.05)
                     ensure((home / ".first").read_text(encoding="utf-8") == "new", "the first component was not synced yet")
-                    ensure(bool(list(home.glob(".bootstrap-config-journal-*"))), "no journal mid-configuration")
                     ensure(bool(list(home.glob("..second.bootstrap-*"))), "no staging directory mid-sync")
                     ensure((home / INSTALL_LOCK).exists(), "the install did not hold the lock")
                     child.send_signal(signum)
@@ -321,70 +230,10 @@ class BootstrapAtomicityTests(unittest.TestCase):
                         child.wait()
                 name = signal.Signals(signum).name
                 ensure(child.returncode == 128 + signum, f"{name}: exit {child.returncode}, stderr {errors!r}")
-                ensure(home_state(home) == before, f"{name}: the home was not restored")
-
-    def test_orphaned_journal_from_killed_install_is_detected_by_later_run(self) -> None:
-        # Regression (fable-b #11): a SIGKILLed install leaves a half-synced home and an orphaned
-        # .bootstrap-config-journal-* directory. A later install must not silently ignore it: it must
-        # either refuse with BootstrapError naming the journal or finish restoring it and remove it.
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            repo, home, marker = root / "repo", root / "home", root / "paused"
-            (repo / "second").mkdir(parents=True)
-            (repo / "first").write_text("new", encoding="utf-8")
-            (repo / "second/a").write_text("new", encoding="utf-8")
-            (repo / "third").write_text("third-new", encoding="utf-8")
-            (home / ".second").mkdir(parents=True)
-            (home / ".first").write_text("old", encoding="utf-8")
-            (home / ".second/a").write_text("old", encoding="utf-8")
-            (home / ".second/local").write_text("local", encoding="utf-8")
-            child = subprocess.Popen(
-                [sys.executable, "-c", CHILD, str(SCRIPTS), str(repo), str(home), str(marker)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-            )
-            try:
-                deadline = time.monotonic() + 30
-                while not marker.exists():
-                    if child.poll() is not None:
-                        raise AssertionError(f"child exited before the pause: {child.communicate()[1]}")
-                    ensure(time.monotonic() < deadline, "child never reached the directory sync")
-                    time.sleep(0.05)
-                ensure((home / ".first").read_text(encoding="utf-8") == "new", "the first component was not synced yet")
-                orphans = list(home.glob(".bootstrap-config-journal-*"))
-                ensure(len(orphans) == 1, f"expected one active journal mid-sync, got {orphans!r}")
-                child.kill()
-                child.wait(timeout=10)
-            finally:
-                if child.poll() is None:
-                    child.kill()
-                    child.wait()
-
-            orphan = orphans[0]
-            ensure(orphan.is_dir(), "SIGKILLed install did not leave an orphaned journal")
-            manifest = {"components": {
-                "third": {"kind": "sync", "sync_roots": [{"source": "third", "target": "~/.third", "type": "file"}]},
-            }}
-            output = io.StringIO()
-            refused: BootstrapError | None = None
-            try:
-                with contextlib.redirect_stdout(output):
-                    BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=False).apply_install(
-                        components=["third"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            except BootstrapError as error:
-                refused = error
-
-            if refused is not None:
-                ensure("journal" in str(refused).lower(), f"refusal did not mention the orphaned journal: {refused}")
-                ensure(not (home / ".third").exists(), "refused install still wrote target files")
-            else:
-                ensure(
-                    not orphan.exists() and not list(home.glob(".bootstrap-config-journal-*")),
-                    f"later install silently succeeded and left orphaned journal behind: {list(home.glob('.bootstrap-config-journal-*'))!r}",
-                )
-                ensure(
-                    (home / ".first").read_text(encoding="utf-8") == "old",
-                    "later install removed the orphaned journal without restoring the half-synced home",
-                )
+                ensure(home_state(home / ".second") == before, f"{name}: the interrupted directory changed")
+                ensure(not list(home.glob("..second.bootstrap-*")), f"{name}: the staging directory was left behind")
+                ensure(not (home / INSTALL_LOCK).exists(), f"{name}: the install lock was left behind")
+                ensure((home / ".first").read_text(encoding="utf-8") == "new", f"{name}: the synced component changed")
 
 
 if __name__ == "__main__":

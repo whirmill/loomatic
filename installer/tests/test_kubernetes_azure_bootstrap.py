@@ -313,7 +313,7 @@ class KubernetesAzureBootstrapTests(unittest.TestCase):
             app.apply_install(components=["kubernetes-azure"], dependencies=[], skip_dependency_install=True, deps_only=False)
             ensure(installs == [], f"--skip-dependency-install still installed {installs}")
             ensure(app.resolve_dependencies("kubernetes-azure") == COMPONENT, "alias does not select the toolchain")
-        # It syncs no files: an install with dependencies writes its installed marker, so --changed-since sees it.
+        # It syncs no files: an install with dependencies writes its installed marker, so later installs keep it.
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=ROOT, home=Path(raw), manifest=data, dry_run=False)
             marker = Path(raw) / data["components"]["kubernetes-azure"]["installed_marker"][2:]

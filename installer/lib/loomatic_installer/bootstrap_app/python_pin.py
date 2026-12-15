@@ -12,7 +12,7 @@ or not a directory, and a candidate counts only while it resolves inside the dir
 does). The interpreter is verified before anything records it: run with -I -B, it prints exactly one expected line
 (a fresh nonce, `cpython`, its version): it is CPython, exactly the pinned minor, at least MIN_PYTHON, and imports the
 standard-library modules the lane authority guard, Engram and the notifier use. Only then does the install point
-~/HOOK_PYTHON at it, inside the configuration journal (install.py), before the bytecode step compiles with it.
+~/HOOK_PYTHON at it (install.py), before the bytecode step compiles with it.
 
 No uv, a failed or timed-out uv, an unreadable or linked directory, or no candidate that passes verification is one
 WARNING, never a failed install: the link keeps its current target while that passes the same verification (any

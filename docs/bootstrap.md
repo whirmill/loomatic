@@ -36,14 +36,14 @@ used, else the `~/.local/lib/loomatic/python3` link keeps its target while it ru
 installer's own interpreter; never `uv python install`), no antigen download, no `npm ci` of the local Pi packages.
 Each skipped effect is one `Configuration only:` line naming the explicit command (run from the checkout) that runs
 it: `installer/sync.py install --yes`, `installer/sync.py deps install --yes --dependencies antigen`,
-`installer/sync.py install --yes --components pi`. The install record keeps the machine's selection and its commit;
-a configuration-only run never advances the commit (stage 8b retires it). A dependencies-kind component the home
-does not have yet is neither marked, recorded nor enabled by it.
+`installer/sync.py install --yes --components pi`. A dependencies-kind component the home does not have yet is
+neither marked, recorded nor enabled by it.
 
-`--changed-since REF` is retired: for one release it is accepted as this same configuration-only sync (REF is
-ignored, one line says so), so a finish that still runs the former post-merge command (`... install --yes
---changed-since installed`, the policy as it was before the merge) never fails and never runs a package effect.
-Package updates (a new pin, a new dependency) need an explicit install.
+The install record (`~/.local/state/loomatic/installed.json`) is the machine's selection record: its installed
+components and opt-ins, dependencies, pinned selection and remembered overlay. A record an earlier Loomatic wrote is
+migrated in place by the first run: those fields are read as before and the commit it held is dropped. Every install
+syncs its whole selection: the partial sync of `--changed-since` and its commit retired in stage 8b (#171), so the
+flag is no longer accepted. Package updates (a new pin, a new dependency) need an explicit install.
 
 Select components and dependencies explicitly with `--packages`/`--components`
 and `--dependencies` (comma or space separated, `none` to skip), or with the
@@ -63,7 +63,7 @@ and explicit: without it nothing is written, `--yes`, CI and configuration-only
 runs never ask, and the interactive selector offers it (`m`) only while the
 mux component is selected and no backend is set. Both multiplexers stay
 installed. On Linux, Herdr is the local terminal UI and Rex a server you drive
-from the Rex app or CLI. The write is journaled and backed up like an overlay
+from the Rex app or CLI. The write is backed up like an overlay
 file; `--deps-only` and an overlay that installs the same file refuse it.
 
 `pins [--dependencies <names>] [--json]` is a maintenance report, outside the
@@ -120,8 +120,8 @@ never missing; a retired path, or one whose type changes, is moved. A synced
 directory with `delete = true` copies each unmanaged path it removes (a removed
 directory with its contents, a symlink as a link) into the backup at the same
 home-relative path, then removes it in the root swap; the log says it moved to the
-backup, a failed run's rollback restores the directory as it was and removes the
-run's backup (and a backup root it created), and a dry run only logs. Excluded
+backup, a failed run keeps its backup directory (nothing is rolled back: what the
+run replaced, removed or retired is there), and a dry run only logs. Excluded
 paths are neither removed nor backed up. A
 run that backs nothing up creates none, and after a successful run only the 10
 most recent run directories are kept (the run names what it removed). Older
@@ -143,14 +143,14 @@ One install runs per home at a time: a real run holds
 `~/.local/state/loomatic/install.lock` (removed when it ends), and a second one
 says it is waiting, waits up to 300 s (`LOOMATIC_INSTALL_LOCK_TIMEOUT`), then
 fails; `--dry-run`, `doctor` and `list` take no lock. SIGTERM or SIGHUP during an
-install rolls its configuration back, removes its journal and staging
-directories, and exits with 128 + the signal (143, 129). A run killed past that
-point (SIGKILL, a power loss) leaves its journal (`~/.bootstrap-config-journal-*`,
-whose `index.json` names each path and its copy): the next install, holding the
-lock, restores the home from it before it changes anything, removes it and says
-so (a journal without an index was cut short before anything changed and is only
-removed; a kit's Pi file outside the home is left as it is and named; a journal
-it cannot read or restore stops the run, kept, with its path).
+install removes its staging directories, releases the lock and exits with 128 +
+the signal (143, 129). A failed or stopped install is not rolled back (the
+configuration journal retired in stage 8b, #171): every file is written in one
+rename, the components synced before it stay synced, what it replaced is in the
+run's backup directory, and the next install syncs the rest. A
+`~/.bootstrap-config-journal-*` directory a killed install of an earlier
+Loomatic left is no longer read: restore what you need from it by hand (its
+`index.json` names each path and its copy), then remove it.
 Presence and version probes read `/dev/null` and stop after 60 s
 (`LOOMATIC_PROBE_TIMEOUT`); a probe that times out is logged by command and
 counts as not present. The npm probes (`node --version`, `npm prefix -g`,
@@ -175,15 +175,10 @@ are skipped, with the dependencies that require them, and the rest of the instal
 completes; its last line, `PENDING (needs sudo in an interactive run): ...`, names
 the package commands and the command to run in a terminal (`cd <checkout> &&
 python3 installer/sync.py install --yes`). The install then exits 75 (pending,
-which `forge-task finish` reports as a warning), the install record does not list
-the skipped dependencies and its commit does not advance. An interactive
+which `forge-task finish` reports as a warning) and the install record does not
+list the skipped dependencies. An interactive
 install prompts for sudo as before; Homebrew needs no sudo (and runs with
 `HOMEBREW_NO_ASK=1`).
-
-The install record's commit moves to the run's HEAD only when an explicit install brought every
-installed component and its dependencies there: an install without `--components` covers the defaults,
-and keeps the commit when the home has opt-in components it did not sync (it logs
-them); a configuration-only run keeps it. Since stage 8.1 nothing reads it (stage 8b retires it).
 
 ### Pinned selection
 
@@ -197,9 +192,8 @@ python3 installer/sync.py install --yes --components zsh,git,mux,nvim --pin-sele
 The run installs that list and records it as the machine's pinned selection
 (`pinned_components` in `~/.local/state/loomatic/installed.json`). A pin starts
 the record afresh: its components and dependencies become what this run
-installed, and the commit advances as after a full install of that selection
-(unless dependencies are skipped or left pending, as for any install). Later
-runs follow the pin instead of the platform defaults:
+installed (less the dependencies skipped or left pending, as for any install).
+Later runs follow the pin instead of the platform defaults:
 
 - `install --yes` (no `--components`) installs the pinned selection; a former
   default the home has (`nvim`, `ssh`) is not added, the pin says what it has.
@@ -579,11 +573,10 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
   remembered) that matches none of the manifest's `[machines.<label>.files]`
   tables, rather than installing only `[files]` there; with no machine table at
   all, a label installs the common `[files]`.
-- **Copied, journaled, backed up.** The files are copied (never linked) inside
-  the install's configuration journal, after the hooks' Python link and before
-  the components sync, so the contracts render with the overlay's profile and
-  the Codex config merges its `config.local.toml` in the same run, and a failed
-  install restores them. A target whose content changes is backed up into the
+- **Copied, backed up.** The files are copied (never linked) after the hooks'
+  Python link and before the components sync, so the contracts render with the
+  overlay's profile and the Codex config merges its `config.local.toml` in the
+  same run. A target whose content changes is backed up into the
   run's backup directory first; an identical one is left untouched; a symlink at
   a target is replaced by a file, never followed; a replaced file keeps a
   stricter mode it had. The `*.local` templates are seeded only where the

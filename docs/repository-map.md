@@ -12,7 +12,7 @@ rendered or left machine-local.
 | `installer/manifest.toml` | components, dependencies, aliases and platform defaults |
 | `contracts/profile.example.toml` | the documented user profile (reply and lane language, each contract's account/model phrase); the real one is machine-local in `~/.config/loomatic/profile.toml` |
 | `installer/legacy/retired-paths.json` | fingerprints of formerly managed files, per component (see [Retiring managed files](#retiring-managed-files)) |
-| `installer/` | the installer (workspace member `loomatic-installer`, #174): `sync.py`, the entry point (install, preview, doctor, list, pins, deps, `render-contracts`, `verify` (the runtime probes of `checks/`, `lib/loomatic_installer/verify.py`); standard library only, it finds its own `lib/`); `lib/loomatic_installer/`, the engine (`bootstrap.py`, the command line over `bootstrap_app/`: `core.py` with the `CUSTOM_KINDS` registry of custom component kinds, `selection.py`, `components.py`, `dependencies.py`, `install.py`, `local.py`, `overlay.py`, `probes.py` and the per-harness `codex.py`, `pi.py`, `npm.py`; `bootstrap_manifest.py`, `bootstrap_pins.py`, `bootstrap_downloads.py` and `bootstrap_preview.py` for the manifest, pins, verified downloads and preview, `runner.py` the error type and command runner, `bootstrap_journal.py` the rollback journal, `bootstrap_backups.py` per-run backup directory and retention, `loomatic_paths.py` the state paths, receipt and stamp names, managed shim header and `LOOMATIC_*` operator knobs, `bootstrap_tui.py` selector, `bootstrap_platforms/`, `bootstrap_sync.py`), per-harness config helpers (`pi_config.py`, `harness_config.py` shared by the harness installers, `billing_config.py` the harness billing overrides, `claude_config.py`, `antigravity_config.py`, `engram_config.py`, `worktrunk_config.py`, `orchestration_config.py`, `render_codex_config.py`), the agent-integration steps of the multiplexers (`rex_agents.py`, `herdr_agents.py`), `retired_paths.py`, `codex_source_inventory.py`, `render_contracts.py`, `setup_nvim.py`); `manifest.toml`; `legacy/` (the retirement lists until stage 8c: `retired-paths.json`, `<harness>/retired-settings.toml`); `checks/` (the runtime probes `check_*_runtime.py`, `check_agent_shell_tools.py` and the Pi SDK probes `check_*.mjs`); `tests/` (the installer suites) |
+| `installer/` | the installer (workspace member `loomatic-installer`, #174): `sync.py`, the entry point (install, preview, doctor, list, pins, deps, `render-contracts`, `verify` (the runtime probes of `checks/`, `lib/loomatic_installer/verify.py`); standard library only, it finds its own `lib/`); `lib/loomatic_installer/`, the engine (`bootstrap.py`, the command line over `bootstrap_app/`: `core.py` with the `CUSTOM_KINDS` registry of custom component kinds, `selection.py`, `components.py`, `dependencies.py`, `install.py`, `local.py`, `overlay.py`, `probes.py` and the per-harness `codex.py`, `pi.py`, `npm.py`; `bootstrap_manifest.py`, `bootstrap_pins.py`, `bootstrap_downloads.py` and `bootstrap_preview.py` for the manifest, pins, verified downloads and preview, `runner.py` the error type and command runner, `bootstrap_backups.py` per-run backup directory and retention, `loomatic_paths.py` the state paths, receipt and stamp names, managed shim header and `LOOMATIC_*` operator knobs, `bootstrap_tui.py` selector, `bootstrap_platforms/`, `bootstrap_sync.py`), per-harness config helpers (`pi_config.py`, `harness_config.py` shared by the harness installers, `billing_config.py` the harness billing overrides, `claude_config.py`, `antigravity_config.py`, `engram_config.py`, `worktrunk_config.py`, `orchestration_config.py`, `render_codex_config.py`), the agent-integration steps of the multiplexers (`rex_agents.py`, `herdr_agents.py`), `retired_paths.py`, `codex_source_inventory.py`, `render_contracts.py`, `setup_nvim.py`); `manifest.toml`; `legacy/` (the retirement lists until stage 8c: `retired-paths.json`, `<harness>/retired-settings.toml`); `checks/` (the runtime probes `check_*_runtime.py`, `check_agent_shell_tools.py` and the Pi SDK probes `check_*.mjs`); `tests/` (the installer suites) |
 | `scripts/` | for one release (stage 8a removes them) only the forwarding stubs `bootstrap.py` and `render_contracts.py` (to `installer/sync.py`) |
 | `dotfiles/zsh/`, `dotfiles/nvim/` | shell and editor sources |
 | `dotfiles/git/` | base `.gitconfig`, `.gitconfig.local.example` (the component also installs `git-ff-default` from `tools/mux/bin/` and `agent-aware-ssh-sign` from `tools/helpers/bin/`) |
@@ -69,11 +69,11 @@ and `kubernetes-azure` only install pinned dependencies; each is defined in
    `sync_engram`, `sync_worktrunk`, `sync_orchestration`, `sync_colab_llm`,
    `sync_vast_llm` and `sync_azure_llm` (`CUSTOM_KINDS` in
    `installer/lib/loomatic_installer/bootstrap_app/core.py`).
-5. Configuration failures roll back the managed surface; package installs are
-   external effects outside that rollback. SIGTERM and SIGHUP roll back too
-   (exit 128 + signal), and a per-home lock
-   (`~/.local/state/loomatic/install.lock`) keeps a second install waiting, then
-   failing, so two runs never interleave journals.
+5. Every managed file is written in one rename and what it replaces goes to the
+   run's backup directory; a failed install is not rolled back (stage 8b, #171).
+   SIGTERM and SIGHUP stop it after its cleanups (exit 128 + signal), and a
+   per-home lock (`~/.local/state/loomatic/install.lock`) keeps a second install
+   waiting, then failing, so two runs never interleave their writes.
 
 ## Retiring managed files
 
@@ -85,7 +85,7 @@ set: a pinned release directory under `~/.local/share` lists one per platform ar
 `~/.local/bin` links into it). Before syncing
 the component, bootstrap moves only an exact match into
 the run's backup directory (`~/.local/state/loomatic/backups/<timestamp>/`) and reports anything modified, symlinked or behind a
-symlinked parent; retired targets are part of the rollback journal. Remove
+symlinked parent. Remove
 entries once every machine is synced (the manifest is `{}` when nothing is being retired); no per-item
 migration code.
 

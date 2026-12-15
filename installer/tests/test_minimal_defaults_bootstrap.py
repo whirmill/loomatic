@@ -3,7 +3,7 @@
 
 Covers default components and dependencies, the harness agent-checks toolbelt,
 opt-in nvim/ssh markers and dependencies, the toolkit and full aliases,
-existing-install preservation (install --yes and --changed-since installed),
+existing-install preservation (install --yes, configuration only),
 fresh-home dry-run selection, and overlay [selection] installation.
 """
 from __future__ import annotations
@@ -126,19 +126,6 @@ def repo_head() -> str:
         text=True,
         check=True,
     ).stdout.strip()
-
-
-def bump_stylua_pin(manifest_text: str) -> str:
-    header = "[dependencies.stylua]"
-    start = manifest_text.index(header)
-    next_table = manifest_text.find("\n[", start + len(header))
-    end = len(manifest_text) if next_table == -1 else next_table
-    section = manifest_text[start:end]
-    for line in section.splitlines():
-        if line.strip().startswith("pinned_version"):
-            updated_section = section.replace(line, 'pinned_version = "9.9.9"', 1)
-            return manifest_text[:start] + updated_section + manifest_text[end:]
-    raise AssertionError("stylua table has no pinned_version to bump in synthetic repo fixture")
 
 
 class MinimalDefaultsBootstrapTests(unittest.TestCase):
@@ -474,86 +461,6 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             self.assertIn("nvim", record["components"])
             self.assertIn("ssh", record["components"])
             self.assertNotIn("overlay", record)
-
-    # Criterion 8 (install --yes --changed-since installed)
-    def test_existing_install_keeps_recorded_nvim_and_ssh_on_changed_since_installed(self) -> None:
-        data = manifest()
-        manifest_text = MANIFEST_PATH.read_text(encoding="utf-8")
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw).resolve()
-            repo = root / "repo"
-            repo.mkdir()
-            git_env = {**os.environ, "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
-
-            def git(*args: str) -> str:
-                return subprocess.run(
-                    ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                    cwd=repo,
-                    env=git_env,
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                ).stdout.strip()
-
-            def write_repo(relative: str, text: str) -> None:
-                target = repo / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(text, encoding="utf-8")
-
-            git("init", "-q", "-b", "main")
-            write_repo("installer/manifest.toml", manifest_text)
-            write_repo("installer/legacy/retired-paths.json", "{}\n")
-            write_repo("dotfiles/nvim/.config/nvim/init.lua", "-- base\n")
-            write_repo("dotfiles/ssh/.ssh/config", "Host *\n  AddKeysToAgent no\n")
-            write_repo("dotfiles/ssh/.ssh/config.local.example", "# example\n")
-            write_repo("ssh/bin/ssh-fix-perms", "#!/bin/sh\n")
-            git("add", "-A")
-            git("commit", "-q", "-m", "base")
-            base = git("rev-parse", "HEAD")
-
-            write_repo("dotfiles/nvim/.config/nvim/init.lua", "-- updated\n")
-            write_repo("dotfiles/ssh/.ssh/config", "Host *\n  AddKeysToAgent no\n  ServerAliveInterval 60\n")
-            write_repo("installer/manifest.toml", bump_stylua_pin(manifest_text))
-            git("add", "-A")
-            git("commit", "-q", "-m", "update nvim, ssh and stylua")
-
-            cases = (
-                ("nvim-only", ["zsh", "nvim"], ["nvim"], True),
-                ("ssh-only", ["zsh", "ssh"], ["ssh"], False),
-                ("both", ["zsh", "nvim", "ssh"], ["nvim", "ssh"], True),
-                ("neither", ["zsh"], [], False),
-            )
-            for label, recorded, expected_components, expects_stylua in cases:
-                home = root / f"home-{label}"
-                home.mkdir()
-                write_install_record(home, commit=base, components=recorded, dependencies=["git"])
-
-                app = BootstrapApp(repo_root=repo, home=home, manifest=data, dry_run=False)
-                with contextlib.redirect_stdout(io.StringIO()):
-                    picked = app.components_changed_since("installed")
-                    picked_deps = app.dependencies_changed_since("installed")
-                self.assertEqual(set(picked), set(expected_components), f"{label}: picked {picked}")
-                self.assertEqual("stylua" in picked_deps, expects_stylua, f"{label}: deps {picked_deps}")
-
-                with contextlib.redirect_stdout(io.StringIO()):
-                    app.apply_install(
-                        components=picked,
-                        dependencies=[],
-                        skip_dependency_install=True,
-                        deps_only=False,
-                    )
-                self.assertEqual((home / ".config/nvim/init.lua").is_file(), "nvim" in expected_components, label)
-                self.assertEqual(
-                    (home / ".local/state/loomatic/nvim.installed").is_file(),
-                    "nvim" in expected_components,
-                    label,
-                )
-                self.assertEqual((home / ".ssh/config").is_file(), "ssh" in expected_components, label)
-                self.assertEqual(
-                    (home / ".local/state/loomatic/ssh.installed").is_file(),
-                    "ssh" in expected_components,
-                    label,
-                )
 
     # Criterion 9
     def test_fresh_home_install_dry_run_selects_minimal_defaults_and_toolbelts(self) -> None:

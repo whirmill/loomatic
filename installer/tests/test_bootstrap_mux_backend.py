@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """`install --mux-backend rex|herdr` and the TUI's choice: this machine's backend outside a Rex or Herdr session,
-written only when asked (journaled, backed up, other keys kept), never breaking --yes or --changed-since
+written only when asked (backed up, other keys kept), never breaking --yes or the configuration-only sync
 (temporary homes)."""
 from __future__ import annotations
 
@@ -89,27 +89,9 @@ class MuxBackendInstallTests(unittest.TestCase):
             self.app().print_next_steps({"mux"})
         self.assertNotIn("mux backend set", output.getvalue())
 
-    def test_a_dry_run_or_a_failed_install_leaves_the_file_as_it_was(self) -> None:
+    def test_a_dry_run_leaves_the_file_as_it_was(self) -> None:
         self.install(self.app(dry_run=True), "rex")
         self.assertFalse(self.config.parent.exists())
-        app = self.app()
-        with quiet():
-            app.set_mux_backend("rex")
-        with patch.object(app, "sync_component", side_effect=OSError("injected failure")):
-            with self.assertRaisesRegex(OSError, "injected"), quiet():
-                app.apply_install(components=["single"], dependencies=[], skip_dependency_install=True,
-                                  deps_only=False)
-        self.assertFalse((self.home / ".config").exists())
-        self.config.parent.mkdir(parents=True)
-        self.config.write_text('backend = "herdr"\n')
-        app = self.app()
-        with quiet():
-            app.set_mux_backend("rex")
-        with patch.object(app, "sync_component", side_effect=OSError("injected failure")):
-            with self.assertRaisesRegex(OSError, "injected"), quiet():
-                app.apply_install(components=["single"], dependencies=[], skip_dependency_install=True,
-                                  deps_only=False)
-        self.assertEqual(self.config.read_text(), 'backend = "herdr"\n')
 
     def test_refusals_happen_before_anything_is_written(self) -> None:
         app = self.app()

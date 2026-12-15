@@ -98,7 +98,7 @@ def bin_links(home: Path, directory: Path) -> list[Path]:
 
 
 def paths(repo: Path, home: Path, component: str) -> list[Path]:
-    """Targets sync may move into the backup; a rollback must restore them."""
+    """Targets sync may move into the backup."""
     listed = [path for path in (target(home, relative) for relative in load(repo).get(component, {}))
               if not linked(home, path)]
     return listed + [link for path in listed if path.is_dir() and not path.is_symlink()

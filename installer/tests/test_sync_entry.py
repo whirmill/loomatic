@@ -2,9 +2,9 @@
 one-release forwarding stubs it replaces (scripts/bootstrap.py and scripts/render_contracts.py, removed in stage 8a).
 
 sync.py runs on the standard library alone (no uv, no workspace environment: it finds its lib/ from its own path), with
-the engine's commands (install, preview, ...) and render-contracts. The cutover: forge-task finish runs the post-merge
-command of the policy as it was before the merge, on the merged tree, so both the former command (scripts/bootstrap.py)
-and the new one (installer/sync.py) must sync this tree from a noninteractive `zsh -f -c` whose PATH python3 is 3.9.
+the engine's commands (install, preview, ...) and render-contracts. forge-task finish runs the post-merge command of the
+policy (the configuration-only sync, 8.1, #171) on the merged tree, from a noninteractive `zsh -f -c` whose PATH
+python3 is 3.9. The former post-merge strings (`--changed-since installed`) retired with that flag (8b, #171).
 Hermetic: temporary homes; the commands run from this checkout.
 """
 from __future__ import annotations
@@ -24,12 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SYNC = ROOT / "installer/sync.py"
 STUB = ROOT / "scripts/bootstrap.py"
 RENDER_STUB = ROOT / "scripts/render_contracts.py"
-# The post-merge commands of the forge policy: forge-task finish runs the one of the policy as it was before the merge,
-# on the merged tree, so every former one still syncs this tree. Before the move (7e) and before the configuration-only
-# sync (8.1, #171): `--changed-since installed` is a one-release alias of the configuration-only sync.
-FORMER_POST_MERGE = ('py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; '
-                     '"$py" scripts/bootstrap.py install --yes --changed-since installed')
-CHANGED_SINCE_POST_MERGE = FORMER_POST_MERGE.replace("scripts/bootstrap.py", "installer/sync.py")
+# The post-merge command of the forge policy (.agents/forge.toml).
 POST_MERGE = ('py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; '
               '"$py" installer/sync.py install --yes --skip-dependency-install')
 RECORDED = ".local/lib/loomatic/python3"
@@ -120,7 +115,7 @@ class SyncEntryTests(unittest.TestCase):
         self.base = Path(self.tmp.name).resolve()
         self.home = self.base / "home"
         self.home.mkdir()
-        # git for the install record's commit; no uv, so nothing outside the standard library can be reached.
+        # git, as on any machine; no uv, so nothing outside the standard library can be reached.
         self.path = tool_path(self.base / "bin", "git", "sh", "env")
         self.assertIsNone(shutil.which("uv", path=self.path))
 
@@ -237,9 +232,7 @@ class SyncEntryTests(unittest.TestCase):
         probe.write_text("import sys\nprint(tuple(sys.version_info[:2]))\n")
         self.assertEqual(run(["python3", str(probe)], self.home, path).stdout.strip(), "(3, 9)")
         pin = (ROOT / ".python-version").read_text().strip()
-        for name, shell_command, program in (("before 7e", FORMER_POST_MERGE, "bootstrap"),
-                                             ("before 8.1", CHANGED_SINCE_POST_MERGE, "sync"),
-                                             ("policy", POST_MERGE, "sync")):
+        for name, shell_command, program in (("policy", POST_MERGE, "sync"),):
             with self.subTest(command=name):
                 home = self.base / f"home-{name.replace(' ', '-')}"
                 home.mkdir()
@@ -268,7 +261,7 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertEqual(os.readlink(home / RECORDED), sys.executable)
                 # The record keeps the machine's selection.
                 kept = json.loads((home / INSTALL_RECORD).read_text())
-                for key in ("components", "dependencies", "pinned_components", "overlay", "commit"):
+                for key in ("components", "dependencies", "pinned_components", "overlay"):
                     self.assertEqual(kept.get(key), record.get(key), key)
                 # One line per skipped effect, naming the explicit command.
                 skipped = [line for line in done.stdout.splitlines() if line.startswith("[bootstrap] Configuration only: ")]
@@ -277,8 +270,6 @@ class SyncEntryTests(unittest.TestCase):
                     self.assertEqual(len(named), 1, f"{effect}: {skipped}")
                     self.assertIn("installer/sync.py ", named[0])
                 self.assertEqual(len(skipped), 4, skipped)
-                retired = [line for line in done.stdout.splitlines() if "--changed-since is retired" in line]
-                self.assertEqual(len(retired), 0 if name == "policy" else 1, done.stdout[-4000:])
                 # Without a recorded Python the PATH python3 (3.9) runs it: one line naming the fix, nothing else.
                 (home / RECORDED).unlink()
                 refused = run(["zsh", "-f", "-c", shell_command], home, path, extra=NO_NETWORK)

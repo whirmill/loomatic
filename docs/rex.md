@@ -177,7 +177,7 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
   check runs the real Rex CLI.
 - `bootstrap.py install --dry-run` runs `rex skill setup --dry-run`, which writes nothing.
   `bootstrap.py preview` names the step in the component description.
-- These are Rex's own writes. The rollback journal of a failed install does not restore them.
+- These are Rex's own writes; the install's backups do not hold them.
   `rex skill status --json` reports their state, and `rex skill remove` removes them.
 - Session naming stays off (`--session-naming=false`).
 - The other hook merges (`claude`, `engram-memory`, `worktrunk`, `orchestration`) keep

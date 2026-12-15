@@ -13,7 +13,7 @@ from bootstrap_platforms import detect_platform
 class _ManifestSelection(SelectionMixin):
     def __init__(self, manifest: dict[str, Any]) -> None:
         # Only the inputs to the pure selection methods. Do not initialize an
-        # install run (no home, repo inventory, runner, probes or journal).
+        # install run (no home, repo inventory, runner or probes).
         self.manifest = manifest
         self.platform = detect_platform()
 

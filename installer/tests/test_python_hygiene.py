@@ -469,20 +469,6 @@ class RecordTests(Base):
         (self.home / HOOK_PYTHON).parent.symlink_to(self.base)  # a symlinked directory on the way
         self.assertIn("must be a real directory", hook_python_problem(self.home, sys.executable) or "")
 
-    def test_the_rollback_journals_the_link_and_the_former_links_directory(self) -> None:
-        import tomllib
-        from bootstrap import BootstrapApp
-        manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
-        app = BootstrapApp(repo_root=ROOT, home=self.home, manifest=manifest, dry_run=False)
-        paths = app.configuration_rollback_paths(["git"])
-        self.assertIn(self.home / ".local", paths)  # the link's topmost missing ancestor, once
-        self.assertEqual(paths.count(self.home / ".local"), 1)
-        (self.home / FORMER_HOOK_PYTHON).parent.mkdir(parents=True)
-        (self.home / FORMER_HOOK_PYTHON).symlink_to(sys.executable)
-        paths = app.configuration_rollback_paths(["git"])
-        self.assertIn((self.home / FORMER_HOOK_PYTHON).parent, paths)
-        self.assertIn((self.home / HOOK_PYTHON).parent, paths)
-
     def test_record_refuses_a_symlinked_directory_on_the_way(self) -> None:
         elsewhere = self.base / "elsewhere"
         elsewhere.mkdir()
@@ -554,7 +540,7 @@ class RecordTests(Base):
         self.assertEqual(seen, [], "no component was synced")
         self.assertFalse((home / ".gitconfig").exists())
 
-        # A failure after it rolls the link back with the files that run on it: the home is as it was.
+        # A component that fails still ran on the link, recorded first.
         home = self.base / "failing-home"
         home.mkdir()
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
@@ -568,11 +554,9 @@ class RecordTests(Base):
             with self.assertRaises(OSError):
                 app.apply_install(components=["git"], dependencies=[], skip_dependency_install=True, deps_only=False)
         self.assertEqual(seen, [("git", True)])
-        self.assertFalse(os.path.lexists(home / ".local"), "nor the directories recording it created")
 
         # A home an earlier sync left with the former link to the same interpreter: the install removes it (and
-        # its directory) before the components run, and a failure restores both as they were, and removes the
-        # recorded link with the directory recording it created.
+        # its directory) before the components run.
         from harness_config import bootstrap_python
         home = self.base / "former-home"
         (home / FORMER_HOOK_PYTHON).parent.mkdir(parents=True)
@@ -592,8 +576,6 @@ class RecordTests(Base):
                 app.apply_install(components=["git"], dependencies=[], skip_dependency_install=True, deps_only=False)
         self.assertEqual(seen, [("git", True)], "the link was recorded before the component")
         self.assertEqual(former, [False], "the former link and its directory went first")
-        self.assertEqual(os.readlink(home / FORMER_HOOK_PYTHON), bootstrap_python())
-        self.assertFalse(os.path.lexists((home / HOOK_PYTHON).parent))
 
     def test_an_install_records_it_and_a_dry_run_does_not(self) -> None:
         env = clean_env(HOME=str(self.home), LOOMATIC_REX_AGENT_SETUP="0")

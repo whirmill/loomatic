@@ -178,18 +178,13 @@ class UnattendedSudoTests(unittest.TestCase):
     def test_record_stays_truthful_until_an_interactive_run(self) -> None:
         record = self.home / ".local/state/loomatic/installed.json"
         record.parent.mkdir(parents=True)
-        record.write_text(json.dumps({"format": 1, "commit": "old", "components": [], "dependencies": ["fake-pv"]}))
-        app = self.app()
-        app.pinned_head = lambda: "new"  # type: ignore[method-assign]
-        output = self.install(app, ["fake-btop", "fake-jq"], deps_only=False, advance_record=True)
-        self.assertIn("kept at old", output)
-        self.assertEqual((self.record()["commit"], self.record()["dependencies"]), ("old", ["fake-jq", "fake-pv"]))
-        # Run again with sudo usable: the commit advances and fake-btop counts as installed.
+        record.write_text(json.dumps({"format": 1, "components": [], "dependencies": ["fake-pv"]}))
+        self.install(self.app(), ["fake-btop", "fake-jq"], deps_only=False)
+        self.assertEqual(self.record()["dependencies"], ["fake-jq", "fake-pv"])
+        # Run again with sudo usable: fake-btop counts as installed.
         self.passwordless = True
-        app = self.app()
-        app.pinned_head = lambda: "new"  # type: ignore[method-assign]
-        self.install(app, ["fake-btop", "fake-jq"], deps_only=False, advance_record=True)
-        self.assertEqual((self.record()["commit"], self.record()["dependencies"]), ("new", ["fake-btop", "fake-jq", "fake-pv"]))
+        self.install(self.app(), ["fake-btop", "fake-jq"], deps_only=False)
+        self.assertEqual(self.record()["dependencies"], ["fake-btop", "fake-jq", "fake-pv"])
 
     def test_main_exits_pending(self) -> None:
         def run(passwordless: bool) -> int:

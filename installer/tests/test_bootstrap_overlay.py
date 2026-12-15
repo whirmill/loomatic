@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """`install --overlay PATH`: the overlay manifest, its allow-list and secret refusals, backups, symlink safety,
-rollback, the remembered overlay, the contracts rendered with its profile and its [selection] of optional
+the remembered overlay, the contracts rendered with its profile and its [selection] of optional
 components and dependencies (temporary homes, fixture overlays)."""
 from __future__ import annotations
 
@@ -295,19 +295,6 @@ class OverlayTests(unittest.TestCase):
         self.assertIn(f"Installing overlay file {self.home / '.config/mux/routing.toml'}", output)
         self.assertEqual(sorted(path.name for path in self.home.iterdir()), [])
 
-    def test_a_failed_install_restores_the_overlay_targets(self) -> None:
-        self.standard()
-        (self.home / ".gitconfig.local").write_text("mine\n")
-        app = self.app(repo=self.single_repo())
-        with quiet():
-            app.set_overlay(self.overlay, None)
-        with patch.object(app, "sync_component", side_effect=OSError("injected failure")):
-            with self.assertRaisesRegex(OSError, "injected"):
-                self.install(app, ["single"])
-        self.assertEqual((self.home / ".gitconfig.local").read_text(), "mine\n")
-        self.assertFalse((self.home / ".config/loomatic").exists())
-        self.assertFalse((self.home / ".ssh").exists())
-
     def test_a_changed_profile_or_codex_overlay_syncs_the_installed_components_rendering_from_it(self) -> None:
         self.standard()
         app = self.app(MANIFEST)
@@ -360,18 +347,12 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual((self.home / ".config/mux/routing.toml").read_text(), ROUTING)
         self.contracts_agree()
 
-        # A later --changed-since installed run (since 8.1, #171, the configuration-only sync of the recorded
-        # selection, which selects claude itself) reapplies it: a new profile re-renders the installed contract
-        # although no component changed.
-        record = self.record()
-        record["commit"] = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True,
-                                          text=True, check=True).stdout.strip()
-        (self.home / ".local/state/loomatic/installed.json").write_text(json.dumps(record))
+        # A later configuration-only sync of the recorded selection (which selects claude itself) reapplies it: a
+        # new profile re-renders the installed contract although no component changed.
         self.write("profile.toml", '[language]\nuser = "German"\n')
-        again = self.run_bootstrap("--changed-since", "installed")
+        again = self.run_bootstrap()
         self.assertEqual(again.returncode, 0, again.stderr + again.stdout[-2000:])
         self.assertIn("reapplying the remembered", again.stdout)
-        self.assertIn("--changed-since is retired", again.stdout)
         self.assertIn("German", (self.home / ".claude/CLAUDE.md").read_text())
         self.contracts_agree()
 
@@ -487,15 +468,9 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(given, (["base"], ["git"]))
         self.assertIn("components not added, --components", output.getvalue())
         self.assertIn("dependencies not added, --dependencies", output.getvalue())
-        # A --changed-since run names what this home does not have yet: here kit (by its former name) is recorded.
-        record = self.home / ".local/state/loomatic/installed.json"
-        record.parent.mkdir(parents=True)
-        record.write_text(json.dumps({"format": 1, "components": ["kit"], "dependencies": ["tool"]}))
-        self.assertEqual(app.pending_overlay_selection(), (["extra", "other"], [here]))
         app.overlay = None
         self.assertEqual(app.add_overlay_selection(["base"], ["git"], components_given=False,
                                                    dependencies_given=False), (["base"], ["git"]))
-        self.assertEqual(app.pending_overlay_selection(), ([], []))
 
     # The command line, with the real manifest
 
@@ -550,10 +525,10 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(list(self.home.iterdir()), [])
 
     def test_cli_configuration_only_sync_applies_the_remembered_selection_without_its_dependencies(self) -> None:
-        # Since 8.1 (#171) `--changed-since installed` is the configuration-only sync (--skip-dependency-install) of
-        # the recorded selection: the remembered overlay's selection is added (no longer left to the next full
-        # install), its dependencies are not installed, and a dependencies-kind component the home does not have
-        # yet installs nothing.
+        # The configuration-only sync (--skip-dependency-install) of the recorded selection (8.1, #171): the
+        # remembered overlay's selection is added, its dependencies are not installed, and a dependencies-kind
+        # component the home does not have yet installs nothing. The record is one an earlier Loomatic wrote (with
+        # the retired commit): its fields are read as before.
         self.real_selection()
         head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True,
                               check=True).stdout.strip()
@@ -561,7 +536,7 @@ class OverlayTests(unittest.TestCase):
         record.parent.mkdir(parents=True)
         record.write_text(json.dumps({"format": 1, "commit": head, "components": ["posting"], "dependencies": [],
                                       "overlay": {"path": str(self.overlay), "machine": "box2"}}))
-        for args in (("--changed-since", "installed"), ("--skip-dependency-install",)):
+        for args in (("--skip-dependency-install",),):
             with self.subTest(args=args):
                 synced = self.run_bootstrap("--dry-run", *args)
                 self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])

@@ -220,7 +220,7 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
     default_lists = manifest.get("defaults", {}).get("components", {}).values()
     defaults = {item for names in default_lists for item in names}
     for name, component in manifest.get("components", {}).items():
-        # install --changed-since picks an opt-in component only where its marker shows it installed.
+        # The configuration-only sync keeps an opt-in component only where its marker shows it installed.
         marker = component.get("installed_marker")
         if (default_lists and name not in defaults and component.get("kind") != "dependencies"
                 and marker is None):

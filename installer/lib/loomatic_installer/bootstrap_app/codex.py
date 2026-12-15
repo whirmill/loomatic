@@ -240,8 +240,6 @@ class CodexMixin:
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)  # Codex keeps it private
         content = (json.dumps(value, indent=2) + "\n").encode()
         atomic_write_bytes(target, content, mode=0o600)
-        if self._configuration_journal is not None:
-            self._configuration_journal.note_write(target, content, 0o600)
 
     def codex_daemon_state(self) -> dict[str, Any] | None:
         """The app-server daemon's selected package, or None when no daemon was ever set up.

@@ -120,34 +120,6 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertIn(enabled, packages)
             self.assertNotIn({"source": "./packages/pi-gpu", "extensions": []}, packages)
 
-    def test_combined_sync_rollback_restores_pi_owned_colab_paths(self) -> None:
-        for colab_first in (False, True):
-            with self.subTest(colab_first=colab_first), tempfile.TemporaryDirectory() as raw:
-                home = Path(raw).resolve()
-                root = home / ".pi/agent"
-                root.mkdir(parents=True)
-                settings = root / "settings.json"
-                settings.write_text('{"theme":"local","packages":["npm:local@1"]}')
-                # Include an existing package file to verify restoration, plus absent
-                # files to verify cleanup of partially installed package resources.
-                package = root / "packages/pi-gpu"
-                (package / "colab").mkdir(parents=True)
-                (package / "colab/README.md").write_bytes((REPO / "pi-packages/pi-gpu/colab/README.md").read_bytes())
-                before = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}
-                app = self.app(home)
-                components = ["colab-llm", "pi"] if colab_first else ["pi", "colab-llm"]
-                if colab_first:
-                    app.ensure_local_templates = lambda _: (_ for _ in ()).throw(OSError("after both components"))
-                    failure = contextlib.nullcontext()
-                else:
-                    failure = patch("colab_llm.apply", side_effect=OSError("after Pi sync"))
-                with failure, contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                    app.apply_install(components=components, dependencies=[], skip_dependency_install=True, deps_only=False)
-                after = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}
-                self.assertEqual(after, before)
-                self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
-                self.assertFalse(app.backup_dir.exists())
-
     def test_npm_pin_selects_managed_theme_and_keeps_resource_preferences(self) -> None:
         current = {
             "theme": "dracula",
@@ -215,7 +187,6 @@ class PiBootstrapTests(unittest.TestCase):
                                  (REPO / "tools/engram/lib/engram_memory.py").read_bytes())
             self.assertFalse((home / ".local/share/pi-engram-memory").exists())
             self.assertEqual((root / "settings.json").stat().st_mode & 0o777, 0o600)
-            self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
 
     def test_dry_run_and_invalid_settings_do_not_write(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -300,28 +271,6 @@ class PiBootstrapTests(unittest.TestCase):
             self.install(app)
             self.assertFalse(skill.parent.exists())
             self.assertTrue((app.backup_dir / ".pi/agent/skills/discord/SKILL.md").is_file())
-
-    def test_later_failure_restores_pi_and_wrappers(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw) / "home"; home.mkdir()
-            root = home / ".pi/agent"; root.mkdir(parents=True)
-            (root / "settings.json").write_text('{"theme":"old"}')
-            (root / "AGENTS.md").write_text("old instructions")
-            (home / ".local/bin").mkdir(parents=True); (home / ".local/bin/safe-run").write_text("old wrapper")
-            app = self.app(home); original = app.sync_component
-            def failing(name: str) -> None:
-                if name == "git":
-                    raise OSError("injected later failure")
-                original(name)
-            app.sync_component = failing
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                app.apply_install(components=["pi", "git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            self.assertEqual((root / "settings.json").read_text(), '{"theme":"old"}')
-            self.assertEqual((root / "AGENTS.md").read_text(), "old instructions")
-            self.assertEqual((home / ".local/bin/safe-run").read_text(), "old wrapper")
-            self.assertFalse((root / "skills/implementation").exists())
-            self.assertFalse((root / "prompts/review.md").exists())
-            self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
 
     def test_web_access_defaults_merge_over_local_keys(self) -> None:
         baseline = load_settings(REPO / "dotfiles/pi/.pi/agent/web-search.json")
@@ -768,7 +717,6 @@ class PiBootstrapTests(unittest.TestCase):
                     self.install(self.app(home))
                 self.assertEqual(auth.read_bytes(), before)
             self.assertFalse(list(home.glob(".local/state/loomatic/backups/*/.pi/agent/auth.json*")))
-            self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
 
     @unittest.skipUnless(shutil.which("zsh"), "zsh required for secrets file loading")
     def test_api_keys_reload_guarded_target_secrets_without_leaking_output(self) -> None:
@@ -801,31 +749,6 @@ class PiBootstrapTests(unittest.TestCase):
                 self.install(self.app(home))
             self.assertEqual(outside.read_text(), '{}')
             self.assertTrue(auth.is_symlink())
-
-    def test_api_auth_failure_rolls_back_new_and_existing_credentials(self) -> None:
-        for existing in (False, True):
-            with self.subTest(existing=existing), tempfile.TemporaryDirectory() as raw, patch.dict("os.environ", {"ANTHROPIC_API_KEY": "fixture-new"}):
-                home = Path(raw) / "home"
-                auth = home / ".pi/agent/auth.json"
-                if existing:
-                    auth.parent.mkdir(parents=True)
-                    auth.write_text('{"anthropic":{"type":"api_key","key":"fixture-old"}}'); auth.chmod(0o600)
-                    before = auth.read_bytes()
-                app = self.app(home)
-                sync = app.sync_component
-                def fail(name: str) -> None:
-                    if name == "git":
-                        raise OSError("injected after auth sync")
-                    sync(name)
-                app.sync_component = fail
-                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                    app.apply_install(components=["pi", "git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-                if existing:
-                    self.assertEqual(auth.read_bytes(), before)
-                    self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
-                else:
-                    self.assertFalse(auth.exists())
-                self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
 
     def test_skill_exclusions_merge_with_local_entries(self) -> None:
         managed = ["-~/.agents/skills/use-railway", "-~/.pi/agent/skills/use-railway"]
@@ -904,57 +827,43 @@ class PiBootstrapTests(unittest.TestCase):
                 if path.is_file():
                     self.assertEqual(path.read_bytes(), b"opaque-user-state")
 
-    def test_repo_backed_package_symlinks_obey_allowlist_and_rollback(self) -> None:
+    def test_repo_backed_package_symlinks_obey_allowlist(self) -> None:
         for relative in (".pi", ".pi/agent", ".pi/agent/packages", ".pi/agent/packages/pi-engram-memory",
                          ".pi/agent/packages/pi-engram-memory/cli"):
-            for failing in (False, True):
-                with self.subTest(relative=relative, failing=failing), tempfile.TemporaryDirectory() as raw:
-                    repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
-                    shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
-                    shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
-                    shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
-                    shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
-                    shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
-                    shutil.copytree(REPO / "skills", repo / "skills")
-                    shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
-                    packages = repo / "dotfiles/pi/.pi/agent/packages"
-                    for name in ("pi-engram-memory",):
-                        for extra in ("node_modules/fixture/index.js", "cli/__pycache__/fixture.pyc", ".npmrc"):
-                            path = packages / name / extra
-                            path.parent.mkdir(parents=True, exist_ok=True)
-                            path.write_bytes(b"unlisted checkout content")
-                    unrelated = packages / "unrelated/local-note"
-                    unrelated.parent.mkdir(parents=True)
-                    unrelated.write_text("unrelated package")
-                    link = home / relative
-                    link.parent.mkdir(parents=True)
-                    link.symlink_to(repo / "dotfiles/pi" / relative, target_is_directory=True)
-                    before = {str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}
-                    app = self.app(home, repo=repo)
-                    if failing:
-                        shutil.copytree(REPO / "dotfiles/git", repo / "dotfiles/git")
-                        shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
-                        sync = app.sync_component
-                        def fail(name: str) -> None:
-                            if name == "git":
-                                raise OSError("injected after package link materialization")
-                            sync(name)
-                        app.sync_component = fail
-                        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                            app.apply_install(components=["pi", "git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-                        self.assertTrue(link.is_symlink())
-                    else:
-                        self.install(app)
-                        self.assertFalse(link.is_symlink())
-                        for name in ("pi-engram-memory",):
-                            target = home / ".pi/agent/packages" / name
-                            self.assertTrue((target / "package.json").is_file())
-                            self.assertFalse((target / "node_modules").exists())
-                            self.assertFalse((target / "cli/__pycache__").exists())
-                            self.assertFalse((target / ".npmrc").exists())
-                        if relative in (".pi", ".pi/agent", ".pi/agent/packages"):
-                            self.assertEqual((home / ".pi/agent/packages/unrelated/local-note").read_text(), "unrelated package")
-                    self.assertEqual({str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}, before)
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as raw:
+                repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
+                shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
+                shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
+                shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+                shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
+                shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
+                shutil.copytree(REPO / "skills", repo / "skills")
+                shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
+                packages = repo / "dotfiles/pi/.pi/agent/packages"
+                for name in ("pi-engram-memory",):
+                    for extra in ("node_modules/fixture/index.js", "cli/__pycache__/fixture.pyc", ".npmrc"):
+                        path = packages / name / extra
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(b"unlisted checkout content")
+                unrelated = packages / "unrelated/local-note"
+                unrelated.parent.mkdir(parents=True)
+                unrelated.write_text("unrelated package")
+                link = home / relative
+                link.parent.mkdir(parents=True)
+                link.symlink_to(repo / "dotfiles/pi" / relative, target_is_directory=True)
+                before = {str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}
+                app = self.app(home, repo=repo)
+                self.install(app)
+                self.assertFalse(link.is_symlink())
+                for name in ("pi-engram-memory",):
+                    target = home / ".pi/agent/packages" / name
+                    self.assertTrue((target / "package.json").is_file())
+                    self.assertFalse((target / "node_modules").exists())
+                    self.assertFalse((target / "cli/__pycache__").exists())
+                    self.assertFalse((target / ".npmrc").exists())
+                if relative in (".pi", ".pi/agent", ".pi/agent/packages"):
+                    self.assertEqual((home / ".pi/agent/packages/unrelated/local-note").read_text(), "unrelated package")
+                self.assertEqual({str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}, before)
 
     def test_repo_backed_skills_symlink_rollback_preserves_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -998,30 +907,9 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertEqual(outside.read_text(), "private local source")
             self.assertFalse((home / ".pi/agent/settings.json").exists())
 
-    def test_local_package_sources_are_rolled_back_on_later_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw) / "home"
-            package = home / ".pi/agent/packages/pi-subagent-policy"
-            package.mkdir(parents=True)
-            (package / "index.ts").write_text("local modified source")
-            (package / "local-note").write_text("preserve this")
-            app = self.app(home)
-            sync = app.sync_component
-            def fail(name: str) -> None:
-                if name == "git":
-                    raise OSError("injected after local package sync")
-                sync(name)
-            app.sync_component = fail
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                app.apply_install(components=["pi", "git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            self.assertEqual((package / "index.ts").read_text(), "local modified source")
-            self.assertEqual((package / "local-note").read_text(), "preserve this")
-            self.assertFalse((package / "policy.ts").exists())
-            self.assertFalse((home / ".pi/agent/packages/pi-engram-memory/cli/engram_memory.py").exists())
-
-    def test_retirement_fingerprint_preservation_and_rollback(self) -> None:
-        for modified, failing in ((False, False), (True, False), (False, True)):
-            with self.subTest(modified=modified, failing=failing), tempfile.TemporaryDirectory() as raw:
+    def test_retirement_fingerprint_preservation(self) -> None:
+        for modified in (False, True):
+            with self.subTest(modified=modified), tempfile.TemporaryDirectory() as raw:
                 repo, home = Path(raw) / "repo", Path(raw) / "home"
                 shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
                 shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
@@ -1038,28 +926,14 @@ class PiBootstrapTests(unittest.TestCase):
                 if modified:
                     (old / "custom").write_text("unknown local work")
                 app = self.app(home, repo=repo)
-                if failing:
-                    shutil.copytree(REPO / "dotfiles/git", repo / "dotfiles/git")
-                    shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
-                    original = app.sync_component
-                    def fail(name: str) -> None:
-                        if name == "git":
-                            raise OSError("injected after retirement")
-                        original(name)
-                    app.sync_component = fail
-                    with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                        app.apply_install(components=["pi", "git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-                    self.assertEqual((old / "index.ts").read_bytes(), b"owned fixture")
-                    self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
+                self.install(app)
+                self.assertEqual(old.exists(), modified)
+                if modified:
+                    self.assertEqual((old / "custom").read_text(), "unknown local work")
                 else:
-                    self.install(app)
-                    self.assertEqual(old.exists(), modified)
-                    if modified:
-                        self.assertEqual((old / "custom").read_text(), "unknown local work")
-                    else:
-                        backups = list(app.backup_dir.glob(".pi/agent/packages/former-package*"))
-                        self.assertEqual(len(backups), 1)
-                        self.assertEqual((backups[0] / "index.ts").read_bytes(), b"owned fixture")
+                    backups = list(app.backup_dir.glob(".pi/agent/packages/former-package*"))
+                    self.assertEqual(len(backups), 1)
+                    self.assertEqual((backups[0] / "index.ts").read_bytes(), b"owned fixture")
 
     def test_pi_sources_are_independent_of_codex(self) -> None:
         forbidden = ("codex/.codex", "~/.codex", "$HOME/.codex", "CODEX_HOME", "references/shared", "shared_references")

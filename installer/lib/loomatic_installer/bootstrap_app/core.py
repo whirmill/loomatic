@@ -15,8 +15,6 @@ import colab_llm
 import engram_config
 import loomatic_paths
 import orchestration_config
-import pi_config
-import skill_selection
 import vast_llm
 import worktrunk_config
 
@@ -38,8 +36,8 @@ def version_at_least(current: str, minimum: str) -> bool:
 
 
 HERDR_PLUGINS = (".local/share/herdr/plugins/autoname", ".local/share/herdr/plugins/laneguard")
-# What the last install brought this home to: {format, commit, time, repo, components, dependencies}; its selection
-# is what a configuration-only sync covers.
+# The machine's selection record: {format, time, repo, components, dependencies} with the remembered overlay and the
+# pinned selection when set; its selection is what a configuration-only sync covers.
 INSTALL_RECORD = loomatic_paths.INSTALL_RECORD
 # A configuration-only run (install --skip-dependency-install) runs no package effect (#171, 8.1): it names each one it
 # skips, in a line starting with CONFIGURATION_ONLY, with the explicit command (run from the checkout) that runs it.
@@ -49,66 +47,31 @@ EXPLICIT_INSTALL = "installer/sync.py install --yes"
 
 @dataclass(frozen=True)
 class CustomKind:
-    """A component kind that syncs more than its sync_roots: the one place that says what it reads,
-    which installer module renders it, and how sync, doctor and the rollback journal handle it."""
+    """A component kind that syncs more than its sync_roots: the one place that says which installer module
+    renders it, and how sync and doctor handle it."""
 
-    sources: tuple[str, ...]  # repository paths whose change needs a sync (--changed-since)
-    installer: str  # module that renders its files (an installer/lib/loomatic_installer name, or a repository path outside it); its imports count too
+    installer: str  # module that renders its files (an installer/lib/loomatic_installer name, or a repository path outside it)
     style: str  # codex, pi: BootstrapApp methods; managed: module.plan writes with backups; kit: module.plan + apply
     module: ModuleType | None = None
     label: str = ""
     preflight: bool = False  # doctor calls module.plan(..., preflight=True)
-    home_paths: bool = False  # module.paths(home) instead of module.paths(repo_root, home)
     skills: bool = False  # module.plan(..., optional=<this run's enabled optional skills>) (skills/selection.toml)
 
 
-# The GPU kits' Pi package (#174), which each kit installs whole.
-GPU_PACKAGE = f"{pi_config.PACKAGES_SOURCE}/pi-gpu"
-# Each harness's retirement list (installer/legacy/<harness>/retired-settings.toml, #174) is one of its sources, as it was
-# beside its configuration tree.
 CUSTOM_KINDS: dict[str, CustomKind] = {
-    "sync_codex": CustomKind(("dotfiles/codex", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"),
-                             "render_codex_config.py", "codex"),
-    "sync_pi": CustomKind(("dotfiles/pi", "installer/legacy/pi", pi_config.PACKAGES_SOURCE, "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts", "tools/gpu/catalog",
-                           pi_config.SAFE_RUN_SOURCE, pi_config.PI_MEMORY_SOURCE, "tools/engram/lib"), "pi_config.py", "pi"),
-    "sync_claude": CustomKind(("dotfiles/claude", "installer/legacy/claude", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"), "claude_config.py",
-                              "managed", claude_config, "Claude", skills=True),
-    "sync_antigravity": CustomKind(("dotfiles/antigravity", "installer/legacy/antigravity", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts",
-                                    orchestration_config.SKILL, engram_config.SKILL_SOURCE),
-                                   "antigravity_config.py", "managed", antigravity_config, "Antigravity",
+    "sync_codex": CustomKind("render_codex_config.py", "codex"),
+    "sync_pi": CustomKind("pi_config.py", "pi"),
+    "sync_claude": CustomKind("claude_config.py", "managed", claude_config, "Claude", skills=True),
+    "sync_antigravity": CustomKind("antigravity_config.py", "managed", antigravity_config, "Antigravity",
                                    preflight=True, skills=True),
-    "sync_engram": CustomKind(("tools/engram/bin/agent-memory", "tools/engram/hooks", "tools/engram/lib",
-                               engram_config.SKILL_SOURCE),
-                              "engram_config.py", "managed",
-                              engram_config, "Engram", preflight=True, home_paths=True),
-    "sync_worktrunk": CustomKind(("dotfiles/worktrunk", worktrunk_config.HYDRATE_SOURCE), "worktrunk_config.py", "managed",
-                                 worktrunk_config, "Worktrunk", preflight=True, home_paths=True),
-    "sync_orchestration": CustomKind((orchestration_config.SKILL,), "orchestration_config.py", "managed",
-                                     orchestration_config, "Orchestration", preflight=True, home_paths=True),
-    "sync_colab_llm": CustomKind(("tools/gpu/providers/colab", "tools/gpu/catalog", GPU_PACKAGE), "tools/gpu/install/colab_llm.py",
-                                 "kit", colab_llm, "Colab"),
-    # vast-llm ships colab_profiles.py and the shared flow too.
-    "sync_vast_llm": CustomKind(("tools/gpu/providers/vast", "tools/gpu/lib/flow.sh", "tools/gpu/catalog",
-                                 "tools/gpu/providers/colab/lib/colab_profiles.py", GPU_PACKAGE), "tools/gpu/install/vast_llm.py",
-                                "kit", vast_llm, "vast-llm"),
-    # azure-llm ships vast-llm's instance scripts, profiles, flow and bench, and colab_profiles.py.
-    "sync_azure_llm": CustomKind(("tools/gpu/providers/azure", "tools/gpu/providers/vast", "tools/gpu/lib/flow.sh",
-                                  "tools/gpu/catalog", "tools/gpu/providers/colab/lib/colab_profiles.py", GPU_PACKAGE),
-                                 "tools/gpu/install/azure_llm.py", "kit", azure_llm, "azure-llm"),
+    "sync_engram": CustomKind("engram_config.py", "managed", engram_config, "Engram", preflight=True),
+    "sync_worktrunk": CustomKind("worktrunk_config.py", "managed", worktrunk_config, "Worktrunk", preflight=True),
+    "sync_orchestration": CustomKind("orchestration_config.py", "managed", orchestration_config, "Orchestration",
+                                     preflight=True),
+    "sync_colab_llm": CustomKind("tools/gpu/install/colab_llm.py", "kit", colab_llm, "Colab"),
+    "sync_vast_llm": CustomKind("tools/gpu/install/vast_llm.py", "kit", vast_llm, "vast-llm"),
+    "sync_azure_llm": CustomKind("tools/gpu/install/azure_llm.py", "kit", azure_llm, "azure-llm"),
 }
-# The installer itself, split across modules, with the shared modules every component's sync, download and
-# retirement goes through: a change to any of them makes --changed-since sync every default and installed
-# opt-in component and install the used dependencies that are missing.
-# The engine's modules (installer/lib/loomatic_installer, #174), by repository path, and its entry point.
-ENGINE = "installer/lib/loomatic_installer"
-ENTRY_POINT = "installer/sync.py"
-INSTALLER_CORE = (ENTRY_POINT, f"{ENGINE}/bootstrap.py", f"{ENGINE}/bootstrap_journal.py", f"{ENGINE}/bootstrap_tui.py",
-                  f"{ENGINE}/bootstrap_backups.py", f"{ENGINE}/bootstrap_sync.py", f"{ENGINE}/bootstrap_downloads.py",
-                  f"{ENGINE}/bootstrap_manifest.py", f"{ENGINE}/retired_paths.py", f"{ENGINE}/skill_selection.py",
-                  f"{ENGINE}/loomatic_paths.py", f"{ENGINE}/runner.py",
-                  *(f"{ENGINE}/bootstrap_app/{path.name}" for path in sorted(Path(__file__).parent.glob("*.py"))),
-                  *(f"{ENGINE}/bootstrap_platforms/{path.name}"
-                    for path in sorted((Path(__file__).parents[1] / "bootstrap_platforms").glob("*.py"))))
 
 def split_selector(raw: str) -> list[str]:
     tokens: list[str] = []

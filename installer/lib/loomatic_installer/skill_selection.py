@@ -32,8 +32,6 @@ MANIFEST = "installer/manifest.toml"
 TARGETS = {"pi": ".pi/agent/skills", "claude": ".claude/skills", "antigravity": ".gemini/config/skills"}
 # The one repository root an external source may name (a tool's own sources).
 EXTERNAL_ROOT = "tools"
-# The tool sources the selection assembles skills from: a change there syncs every harness (bootstrap_app/core.py).
-ASSEMBLED_SOURCES = ("tools/forge/lib",)
 
 
 @dataclass(frozen=True)
@@ -182,11 +180,6 @@ def whitelist(repo: Path, home: Path, optional: Iterable[str] | None = None) -> 
     selection = load(repo)
     return [(name, Path(item), selection.source(repo, name, item))
             for name, files in selected(repo, home, optional) for item in files]
-
-
-def optional_targets(repo: Path, home: Path, harness: str) -> list[Path]:
-    """The harness's directory of every optional skill: the paths a sync may write or retire."""
-    return [home / TARGETS[harness] / name for name in load(repo).optional]
 
 
 def unselected_copies(repo: Path, home: Path, harness: str,

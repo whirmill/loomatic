@@ -20,9 +20,9 @@ An overlay is a directory (often a private Git repository, never this one) holdi
 
 A target must be one of ALLOWED_TARGETS, the machine-local files Loomatic reads and leaves to the user; secret
 paths (DENIED_TARGETS, SECRET_PATTERNS) are refused by name before any file is read, and a source holding a
-private key is refused without printing it. The files are copied (never linked) inside the install's
-configuration journal, before the components sync: the contracts render with the overlay's profile and the
-Codex config merges its config.local.toml in the same run, and a failed install restores them. A target whose
+private key is refused without printing it. The files are copied (never linked) before the components sync:
+the contracts render with the overlay's profile and the Codex config merges its config.local.toml in the same
+run. A target whose
 content changes is backed up first, like every other managed target; an identical one is left alone.
 
 The selection (OverlaySelection) only names manifest items, never paths: an install without --components
@@ -474,20 +474,8 @@ class OverlayMixin:
                                     f"{self.platform.key} (limited to other platforms)")
         return components, dependencies
 
-    def pending_overlay_selection(self) -> tuple[list[str], list[str]]:
-        """The selected components and dependencies this home does not have yet (neither a default nor installed
-        per its markers and install record): a --changed-since run leaves them to the next full install."""
-        selection = self.overlay_selection()
-        if not selection:
-            return [], []
-        installed = {*self.base_components(), *self.installed_opt_in_components()}
-        used = self.used_dependencies()
-        return ([name for name in selection.components if name not in installed],
-                [name for name in selection.dependencies if name not in used and self.selectable_here(name)])
-
     def set_mux_backend(self, backend: str) -> None:
-        """Plan `backend = "<backend>"` in this home's mux config: written by apply_overlay (journaled, backed up,
-        atomic), other keys kept; nothing when it already says so. Every refusal happens here, before any write."""
+        """Plan `backend = "<backend>"` in this home's mux config: written by apply_overlay (backed up, atomic), other keys kept; nothing when it already says so. Every refusal happens here, before any write."""
         if backend not in MUX_BACKENDS:
             raise BootstrapError(f"--mux-backend {backend!r}: expected one of {', '.join(MUX_BACKENDS)}")
         if self.overlay is not None and any(item.target_name == MUX_CONFIG for item in self.overlay.files):
@@ -518,9 +506,6 @@ class OverlayMixin:
         """The overlay's files, then the mux config --mux-backend writes (never both: set_mux_backend refuses)."""
         files = list(self.overlay.files) if self.overlay else []
         return files + ([self.mux_backend_file] if self.mux_backend_file else [])
-
-    def overlay_target_paths(self) -> list[Path]:
-        return [item.target for item in self.overlay_files()]
 
     def overlay_dependents(self, components: Iterable[str]) -> list[str]:
         """Installed components rendering from an overlay file this run changes that are not selected yet: the
@@ -566,5 +551,3 @@ class OverlayMixin:
             if self.runner.dry_run:
                 continue
             atomic_write_bytes(target, item.content, mode=mode)
-            if self._configuration_journal is not None:
-                self._configuration_journal.note_write(target, item.content, mode)

@@ -192,7 +192,7 @@ def plan(repo: Path, home: Path) -> list[Write]:
     return [replace(item, previous=before[item.path]) for item in writes]
 
 
-def apply(writes: list[Write], *, on_write: Callable[[Write], None] | None = None) -> None:
+def apply(writes: list[Write]) -> None:
     # Validate the complete plan before the first write, then check again at replacement.
     for item in writes:
         if fingerprint(item.path) != item.previous:
@@ -205,5 +205,3 @@ def apply(writes: list[Write], *, on_write: Callable[[Write], None] | None = Non
             item.path.unlink(missing_ok=True)
         else:
             write_private(item.path, item.content, item.mode, expected=item.previous)
-        if on_write is not None:
-            on_write(item)

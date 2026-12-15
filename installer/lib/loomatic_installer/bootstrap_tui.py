@@ -316,7 +316,7 @@ class BootstrapTUI:
 def should_launch_tui(args: argparse.Namespace) -> bool:
     if args.yes:
         return False
-    if args.packages is not None or args.dependencies is not None or getattr(args, "changed_since", None):
+    if args.packages is not None or args.dependencies is not None:
         return False
     if knob_value("PACKAGES") or knob_value("DEPENDENCIES"):
         return False

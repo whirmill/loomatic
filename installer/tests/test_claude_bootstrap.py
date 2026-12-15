@@ -361,7 +361,8 @@ class ClaudeBootstrapTests(unittest.TestCase):
             self.assertEqual(backup.read_text(), '{"theme":"local"}')
             self.assertEqual(backup.stat().st_mode & 0o777, 0o640)
 
-    def test_failed_later_phase_restores_config_and_keeps_runtime(self) -> None:
+    def test_failed_later_phase_keeps_runtime_and_the_backups(self) -> None:
+        # No rollback (#171, 8b): what the run replaced or retired stays in its backup, the runtime state untouched.
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             root = home / ".claude"
@@ -369,20 +370,19 @@ class ClaudeBootstrapTests(unittest.TestCase):
             (root / "CLAUDE.md").write_text("local instructions")
             (root / "settings.json").write_text('{"theme":"local"}')
             (root / "runtime-state").write_text("opaque runtime fixture")
-            # An exact retired skill is moved to the backup, so rollback must bring it back.
+            # An exact retired skill is moved to the backup.
             (root / "skills/github-pr-workflow").mkdir(parents=True)
             (root / "skills/github-pr-workflow/SKILL.md").write_bytes(b"old")
             retired = {"claude": {"~/.claude/skills/github-pr-workflow": {"SKILL.md": hashlib.sha256(b"old").hexdigest()}}}
-            before = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}
             app = self.app(home)
             with patch.object(retired_paths, "load", return_value=retired), \
                     patch.object(app, "ensure_local_templates", side_effect=OSError("injected failure")):
                 with self.assertRaises(OSError):
                     self.install(app)
-            after = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}
-            self.assertEqual(after, before)
-            self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
-            self.assertFalse(app.backup_dir.exists())
+            self.assertEqual((root / "runtime-state").read_text(), "opaque runtime fixture")
+            self.assertTrue(app.backup_dir.is_dir(), "the failed install removed its backup directory")
+            self.assertEqual((app.backup_dir / ".claude/skills/github-pr-workflow/SKILL.md").read_bytes(), b"old")
+            self.assertEqual((app.backup_dir / ".claude/CLAUDE.md").read_text(), "local instructions")
 
     def test_component_selects_cli_worktrunk_and_toolbelt_only_without_skip(self) -> None:
         for skip in (True, False):

@@ -43,9 +43,8 @@ def ssh(target: str, script: str, timeout: float) -> subprocess.CompletedProcess
 
 POST_MERGE_LOG = "~/.cache/forge-task/post-merge-{sha}.log"
 # After the [post_merge] timeout: SIGTERM to its process group, then SIGKILL after this grace.
-# Generous on purpose: this repository's command is the bootstrap install, which rolls its
-# configuration journal back on SIGTERM (restoring whole directory trees, which can take well over
-# 10 s), and a SIGKILL in the middle of that rollback leaves the home worse than no rollback at all.
+# Generous on purpose: a command that cleans up on SIGTERM (this repository's install removes its
+# staging and releases its lock) must not be killed in the middle of that cleanup.
 POST_MERGE_GRACE_S = float(os.environ.get("FORGE_TASK_POST_MERGE_GRACE_S") or 60)
 
 
@@ -113,7 +112,7 @@ POST_MERGE_TRANSPORT_S = 30  # includes the bounded checkout probes on the targe
 
 # Ship the watchdog itself: the target's installed forge-task may still be the old version.
 # The channel-side launcher just waits for one status. The watchdog has no channel fds and runs
-# in a separate session, so a disconnect can't interrupt the deadline or bootstrap's rollback.
+# in a separate session, so a disconnect can't interrupt the deadline or the command's cleanup.
 # The interpreter a Loomatic bootstrap records for its hooks (harness_config.HOOK_PYTHON), as a shell word.
 RECORDED_PYTHON = '"$HOME/.local/lib/loomatic/python3"'
 
