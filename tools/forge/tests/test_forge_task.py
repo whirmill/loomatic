@@ -222,7 +222,9 @@ sys.exit(subprocess.run(["zsh", "-flc", argv[2]], env=env, stdin=subprocess.DEVN
 '''
 CONFIG = 'repo = "o/r"\nmerge_method = "merge"\n'
 # A [post_merge.packages] command (finish prints it, never runs it).
-PACKAGES_COMMAND = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" setup.py install --yes'
+# The command writes a sentinel if anything ever runs it: the notice only prints it.
+PACKAGES_COMMAND = ('touch "$HOME/packages-command-ran"; py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || '
+                    'py=python3; "$py" setup.py install --yes')
 PROJECT = {"id": "PVT_1", "title": "Work", "field": {"id": "F_1", "options": [
     {"id": "opt_back", "name": "Backlog"}, {"id": "opt_prog", "name": "In progress"}, {"id": "opt_rev", "name": "Review"},
     {"id": "opt_rel", "name": "Da rilasciare"}, {"id": "opt_done", "name": "Done"}]}}
@@ -1152,7 +1154,15 @@ time.sleep(10)
         # After the post-merge loop, in the machines' order; the command is printed, never run.
         self.assertLess(out.index("PostMerge here: "), out.index("Packages the merge"))
         self.assertLess(out.index("Packages m1:"), out.index("Packages m2:"))
-        self.assertFalse(any("sync.py" in " ".join(call) for call in self.calls()))
+        self.assertFalse(any("setup.py" in " ".join(call) for call in self.calls()), "never sent to a machine")
+        self.assertEqual(list(Path(self.tmp.name).rglob("packages-command-ran")), [], "never run anywhere")
+
+    def test_an_unreadable_merged_diff_warns_instead_of_failing_the_finish(self) -> None:
+        packages, core = load_tool("packages"), load_tool("core")
+        notice = core.PackageNotice(("pkgs/**",), PACKAGES_COMMAND)
+        # git cannot even start here (a missing working directory): the notice warns, it never raises.
+        lines = packages.package_notice(notice, Path(self.tmp.name) / "no-such-checkout", "0" * 40, [])
+        self.assertTrue(lines and "cannot be read" in lines[0], lines)
 
     def test_finish_prints_no_package_notice_when_no_listed_path_changed(self) -> None:
         # The policy commit on main changed .agents/forge.toml after the branch point, and the up-to-date head

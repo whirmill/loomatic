@@ -52,7 +52,10 @@ def parse_packages(post_merge: dict[str, Any]) -> PackageNotice | None:
 def changed_packages(notice: PackageNotice, path: Path, merged: str) -> tuple[list[str], str | None]:
     """(listed paths the merge changed, None), from the default tip before the merge (the merge commit's first parent)
     to the merge commit, without rename detection; ([], why) when that diff cannot be read."""
-    diff = run("git", "diff", "--name-only", "--no-renames", "-z", f"{merged}^1", merged, cwd=path, check=False)
+    try:
+        diff = run("git", "diff", "--name-only", "--no-renames", "-z", f"{merged}^1", merged, cwd=path, check=False)
+    except (Stop, UnicodeError) as error:  # git missing or a path that is not UTF-8: a notice never fails a finish
+        return [], " ".join(str(error).split())[:200] or type(error).__name__
     if diff.returncode != 0:
         return [], " ".join(diff.stderr.split())[:200] or f"git diff exit {diff.returncode}"
     compiled = matcher(notice.paths)
