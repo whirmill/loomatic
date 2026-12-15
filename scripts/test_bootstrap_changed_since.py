@@ -115,6 +115,20 @@ class ChangedSinceTests(unittest.TestCase):
                 self.commit(source)
                 self.assertEqual(set(self.picked(base)), components)
 
+    def test_moved_pi_packages_pick_the_components_that_install_them(self) -> None:
+        # The Pi packages live in pi-packages/ (#174): the pi component installs each, and every GPU kit installs pi-gpu.
+        for kit in ("colab-llm", "vast-llm", "azure-llm"):
+            self.mark(kit)
+        for source, components in (("pi-packages/pi-render/index.ts", {"pi"}),
+                                   ("pi-packages/pi-loomatic-core/index.ts", {"pi"}),
+                                   ("pi-packages/pi-engram-memory/extensions/engram.ts", {"pi"}),
+                                   ("pi-packages/pi-gpu/vast/index.ts", {"pi", "colab-llm", "vast-llm", "azure-llm"})):
+            with self.subTest(source=source):
+                base = self.git("rev-parse", "HEAD")
+                self.write(source, f"// {base}\n")
+                self.commit(source)
+                self.assertEqual(set(self.picked(base)), components)
+
     def test_moved_mux_sources_pick_the_components_that_install_them(self) -> None:
         # The mux launchers, modules and Herdr plugins live in tools/mux, git-ff-default in tools/mux/bin and the
         # orchestration skill in skills/orchestration (#174): a change to one still syncs each component that installs

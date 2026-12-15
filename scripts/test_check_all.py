@@ -192,6 +192,13 @@ def test_a_moved_engram_source_calls_for_the_runtime_checks_that_cover_it() -> N
         assert check_all.selected({path}, "") == [], path
 
 
+def test_a_moved_pi_package_calls_for_the_pi_runtime_checks() -> None:
+    # The Pi packages left pi/.pi/agent/packages for pi-packages/ (#174): a change to one still calls for the Pi checks.
+    for path in ("pi-packages/pi-render/index.ts", "pi-packages/pi-gpu/gpu-job.ts", "pi-packages/pi-gpu/vast/index.ts",
+                 "pi-packages/pi-loomatic-core/rex-status.ts", "pi-packages/pi-engram-memory/extensions/engram.ts"):
+        assert check_all.selected({path}, "") == ["pi"], path
+
+
 def test_a_moved_mux_source_calls_for_the_runtime_checks_that_cover_it() -> None:
     # The mux launchers, modules and Herdr plugins left mux/ and herdr/ for tools/mux, the orchestration skill for
     # skills/orchestration (#174); each still calls for the checks its former path did, git-ff-default, the example
