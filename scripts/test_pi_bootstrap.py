@@ -249,6 +249,7 @@ class PiBootstrapTests(unittest.TestCase):
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
             shutil.copytree(REPO / "pi", repo / "pi")
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+            shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
             self.assertFalse((repo / "codex").exists())
@@ -850,6 +851,7 @@ class PiBootstrapTests(unittest.TestCase):
             repo, home = Path(raw).resolve() / "repo", Path(raw).resolve() / "home"
             shutil.copytree(REPO / "pi", repo / "pi")
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+            shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
             package = repo / "pi/.pi/agent/packages/engram-memory"
@@ -903,6 +905,7 @@ class PiBootstrapTests(unittest.TestCase):
                     repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
                     shutil.copytree(REPO / "pi", repo / "pi")
                     shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+                    shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
                     shutil.copytree(REPO / "skills", repo / "skills")
                     shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
                     packages = repo / "pi/.pi/agent/packages"
@@ -948,6 +951,7 @@ class PiBootstrapTests(unittest.TestCase):
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
             shutil.copytree(REPO / "pi", repo / "pi")
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+            shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")
             shutil.copytree(REPO / "git", repo / "git")
@@ -1008,6 +1012,7 @@ class PiBootstrapTests(unittest.TestCase):
                 repo, home = Path(raw) / "repo", Path(raw) / "home"
                 shutil.copytree(REPO / "pi", repo / "pi")
                 shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+                shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
                 shutil.copytree(REPO / "skills", repo / "skills")
                 shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
                 old = home / ".pi/agent/packages/former-package"
@@ -1052,7 +1057,7 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertFalse(path.is_symlink() and not path.resolve().is_relative_to((REPO / "pi").resolve()), path)
         with tempfile.TemporaryDirectory() as raw:
             for source, _, _ in source_roots(REPO, Path(raw)):
-                self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("pi", "skills", "tools/helpers/bin/safe-run")), source)
+                self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("pi", "skills", "tools/helpers/bin/safe-run", "tools/forge/lib")), source)
 
     def test_root_only_skill_selection(self) -> None:
         selection = skill_selection.load(REPO)

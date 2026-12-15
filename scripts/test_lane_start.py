@@ -468,8 +468,8 @@ class LifecycleStartTests(LifecycleTestCase):
         lane = sys.modules["mux_shared"]
         self.assertIs(sys.modules["mux_lane.trust"].normalize_remote, lane.normalize_remote)
         engram = Memory()
-        sys.path.insert(0, str(ROOT / "skills/forge-pr-workflow/scripts"))
-        self.addCleanup(sys.path.remove, str(ROOT / "skills/forge-pr-workflow/scripts"))
+        sys.path.insert(0, str(ROOT / "tools/forge/lib"))
+        self.addCleanup(sys.path.remove, str(ROOT / "tools/forge/lib"))
         written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
         self.addCleanup(setattr, sys, "dont_write_bytecode", written)
         forge = importlib.import_module("forge.core")
