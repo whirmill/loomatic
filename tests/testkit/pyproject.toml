@@ -1,8 +1,8 @@
 # loomatic-testkit: what every Python test suite of the repository shares, installed editable into the workspace's
-# .venv by `uv sync --locked` (the root dev group): the pytest plugin (the hermetic environment, a temporary HOME,
-# the record of failed tests check_all.py retries), loaded once through its pytest11 entry point; the gate's
+# .venv by `uv sync --locked` (the root dev group): the pytest plugin (the hermetic environment, a temporary HOME),
+# loaded once through its pytest11 entry point; the gate's
 # environment helpers; and the top-level modules the suites import by name (gate_python, lane_markers,
-# history_fixtures). A built package (hatchling) only so the entry point and the modules install; it has no runtime
+# history_fixtures, bytecode_snapshot). A built package (hatchling) only so the entry point and the modules install; it has no runtime
 # dependency and stays standard-library only.
 [project]
 name = "loomatic-testkit"
@@ -19,7 +19,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 # Everything under src/ at the top level: the loomatic_testkit package and the top-level modules (gate_python,
-# lane_markers, history_fixtures), so their users' imports (`from history_fixtures import former_blob`) stay unchanged.
+# lane_markers, history_fixtures), so their users' imports (`from history_fixtures import former_blob`, `import bytecode_snapshot`) stay unchanged.
 [tool.hatch.build.targets.wheel]
 only-include = ["src"]
 sources = ["src"]
