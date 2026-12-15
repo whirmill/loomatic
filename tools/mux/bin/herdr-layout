@@ -59,8 +59,8 @@ HOLDING_LABEL = "herdr-layout"
 PICK_KEYS = "123456789abcdefghijklmnopqrstuvwxyz"
 PRESETS = ("review", "ops")  # mux_layout_presets.PRESETS, which defines them
 HERE = Path(__file__).resolve().parent
-# The planner and the presets are the mux component's: ~/.local/lib/mux (installed) or mux/lib (repository).
-MUX_LIB = next((lib for lib in (HERE.parent / "lib" / "mux", HERE.parent.parent / "mux" / "lib")
+# The planner and the presets are the mux component's: ~/.local/lib/mux (installed) or tools/mux/lib (repository).
+MUX_LIB = next((lib for lib in (HERE.parent / "lib" / "mux", HERE.parent / "lib")
                 if (lib / "mux_layout_plan.py").is_file()), None)
 if MUX_LIB is None:
     sys.exit("herdr-layout: its mux_layout_plan module is missing: sync the mux component (Loomatic bootstrap)")

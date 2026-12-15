@@ -2,8 +2,8 @@
 """Run the deterministic, source-only repository validation gate: pytest over its testpaths, around it.
 
 The suite is pytest's (pyproject.toml's testpaths: scripts/ and the moved stage 7 test locations; the testkit's pytest
-plugin and scripts/conftest.py): the unittest and pytest tests, and through one shim (scripts/test_script_checks.py)
-the Node tests (scripts/test_*.mjs, tests/pi-testkit/test_*.mjs), the source-only gate scripts (check_*.py) and the
+plugin and tools/mux/tests/conftest.py): the unittest and pytest tests, and through one shim
+(scripts/test_script_checks.py) the Node tests (scripts/test_*.mjs, tests/pi-testkit/test_*.mjs), the source-only gate scripts (check_*.py) and the
 bootstrap dry run. Every test gets the hermetic environment
 of the test kit (loomatic_testkit.environment; a temporary HOME of its own; no installed runtime, login, network or machine state), and the run fails if
 a fake-rex process of it is left (check_fake_rex_orphans.py). pytest comes from this interpreter when it has
@@ -55,7 +55,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.append(str(ROOT / "mux/lib"))
+sys.path.append(str(ROOT / "tools/mux/lib"))
 # The test kit's environment helpers (tests/testkit), importable whether or not this interpreter is the workspace's.
 sys.path.append(str(ROOT / "tests/testkit/src"))
 
@@ -206,21 +206,24 @@ def pytest_suite(jobs: str, extra: list[str], env: dict[str, str], retries: Retr
 
 # The lane engine `lane` runs, its helpers, the heavy-slot module its heavy_report() imports, the Rex client its Rex
 # backend imports and the Herdr library its Herdr backend imports
-LANE_ENGINE = ("mux/lib/mux_lane/", "mux/lib/mux_shared.py",
-               "mux/lib/lane_session.py", "mux/lib/mux_heavy.py", "mux/lib/mux_rex/client.py",
-               "mux/lib/herdr_shared.py", "mux/lib/herdr_events.py")
+LANE_ENGINE = ("tools/mux/lib/mux_lane/", "tools/mux/lib/mux_shared.py",
+               "tools/mux/lib/lane_session.py", "tools/mux/lib/mux_heavy.py", "tools/mux/lib/mux_rex/client.py",
+               "tools/mux/lib/herdr_shared.py", "tools/mux/lib/herdr_events.py")
 # mux-job, which Pi's job_wait runs (check_pi_packages.mjs): its launchers, dispatcher, core and both backends (the
 # Rex one with service's helpers, the service core they import and the Rex client)
-MUX_JOB = ("mux/bin/mux-job", "mux/lib/mux_dispatch/", "mux/lib/mux_job/", "mux/lib/mux_rex/job.py",
-           "mux/lib/mux_rex/service.py", "mux/lib/mux_rex/client.py", "mux/lib/mux_service/", "mux/lib/mux_herdr/",
-           "herdr/bin/herdr-job")
+MUX_JOB = ("tools/mux/bin/mux-job", "tools/mux/lib/mux_dispatch/", "tools/mux/lib/mux_job/",
+           "tools/mux/lib/mux_rex/job.py", "tools/mux/lib/mux_rex/service.py", "tools/mux/lib/mux_rex/client.py",
+           "tools/mux/lib/mux_service/", "tools/mux/lib/mux_herdr/", "tools/mux/bin/herdr-job")
+# The mux component's sources (tools/mux, #174) that both backends' checks cover, as mux/ did: the lane, lane-heavy and
+# mux* launchers, the modules and the orchestration skill; not git-ff-default, the example routing table or the tests.
+MUX = ("tools/mux/bin/lane", "tools/mux/bin/mux", "tools/mux/lib/", "skills/orchestration/")
 # runtime check -> path prefixes that call for it (a bootstrap.toml change counts
 # when its diff names the tool as a whole word). scripts/harness_config.py is imported by every harness's
 # installer, so it calls for each of their checks.
 HARNESS_CONFIG = "scripts/harness_config.py"
 RUNTIME = {
     "pi": (("pi/", "skills/", "contracts/", "tools/engram/bin/", "tools/engram/hooks/", "tools/engram/lib/",
-            "mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
+            "tools/mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
             "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "tests/pi-testkit/pi_sdk.mjs",
             "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run", HARNESS_CONFIG),
            "pi-coding-agent"),
@@ -229,15 +232,17 @@ RUNTIME = {
                "claude-code"),
     "worktrunk": (("worktrunk/", "scripts/worktrunk_config.py", "scripts/check_worktrunk_runtime.py",
                    "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate", HARNESS_CONFIG), "worktrunk"),
-    # Both backends' checks cover all of mux/: their own packages, and the shared modules' installed copies.
-    "herdr": (("herdr/", "mux/", "tools/helpers/bin/via-mac-egress", "scripts/check_herdr_runtime.py", HARNESS_CONFIG),
+    # Both backends' checks cover all of MUX: their own packages, and the shared modules' installed copies; Herdr's
+    # also covers its launchers and plugins (herdr/bin and herdr/plugins before #174).
+    "herdr": (("herdr/", *MUX, "tools/mux/bin/herdr-", "tools/mux/herdr-plugins/", "tools/helpers/bin/via-mac-egress",
+               "scripts/check_herdr_runtime.py", HARNESS_CONFIG),
               "herdr"),
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
     "antigravity": (("antigravity/", "skills/",
                      "scripts/antigravity_config.py", "scripts/skill_selection.py",
                      "scripts/check_antigravity_runtime.py", HARNESS_CONFIG),
                     "antigravity"),
-    "rex": (("rex/", "mux/", "tools/helpers/bin/rex", "scripts/rex_", "scripts/check_rex_runtime.py", HARNESS_CONFIG),
+    "rex": (("rex/", *MUX, "tools/helpers/bin/rex", "scripts/rex_", "scripts/check_rex_runtime.py", HARNESS_CONFIG),
             "rex"),
 }
 # runtime check -> the command it needs on PATH, when not named after the check

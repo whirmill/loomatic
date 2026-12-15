@@ -395,12 +395,12 @@ def load_overlay(root: Path, home: Path, *, machine: str | None = None,
 
 
 def mux_dispatch_core(repo_root: Path) -> Any:
-    """mux/lib/mux_dispatch/core.py of this checkout, loaded on its own (no sys.path change): `mux backend set`'s
+    """tools/mux/lib/mux_dispatch/core.py of this checkout, loaded on its own (no sys.path change): `mux backend set`'s
     editor, so the bootstrap and the command write the same file the same way."""
     name = "loomatic_bootstrap_mux_dispatch_core"
     if name in sys.modules:
         return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, repo_root / "mux/lib/mux_dispatch/core.py")
+    spec = importlib.util.spec_from_file_location(name, repo_root / "tools/mux/lib/mux_dispatch/core.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module

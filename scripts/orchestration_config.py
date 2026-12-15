@@ -2,7 +2,7 @@
 """Root-session orchestration (Rex or Herdr): the shared skill and the Codex lane hooks.
 
 The skill is copied to the native skill roots. Codex gets the lane session hook as a SessionStart hook in
-~/.codex/hooks.json (mux/lib/lane_session.py: inside a lane only, it records the lane's own Codex session, for
+~/.codex/hooks.json (tools/mux/lib/lane_session.py: inside a lane only, it records the lane's own Codex session, for
 `lane start --resume` by hand). Codex's other hooks are kept; a retired hook script's managed group goes
 (harness_config.RETIRED_HOOK_SCRIPTS: the foreground advice, #159, and the lane authority guard, #167).
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 from harness_config import (LANE_SESSION, RETIRED_HOOK_SCRIPTS, Write, drop_hook_matching, json_write,
                             lane_session_hooks, managed_commands, merge_hooks, pending, read_json, safe_target)
 
-SKILL = "mux/skills/orchestration/SKILL.md"
+SKILL = "skills/orchestration/SKILL.md"
 FILES = (
     (SKILL, ".agents/skills/orchestration/SKILL.md", 0o644),
     (SKILL, ".claude/skills/orchestration/SKILL.md", 0o644),

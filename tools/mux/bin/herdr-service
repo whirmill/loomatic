@@ -127,9 +127,9 @@ VIA = f" --machine {MACHINE}" if MACHINE else ""
 
 
 # The Herdr library (herdr_shared, herdr_events) and the service core are the mux component's: ~/.local/lib/mux
-# (installed) or mux/lib (repository).
+# (installed) or tools/mux/lib (repository).
 HERE = Path(__file__).resolve().parent
-for lib in (HERE.parent / "lib" / "mux", HERE.parent.parent / "mux" / "lib"):
+for lib in (HERE.parent / "lib" / "mux", HERE.parent / "lib"):
     if (lib / "herdr_shared.py").is_file():
         sys.dont_write_bytecode = True  # no __pycache__ in the repository or the installed copy
         sys.path.insert(0, str(lib))

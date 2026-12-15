@@ -24,9 +24,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True  # no __pycache__ in the repository or the installed copy
-# The backend is the mux component's: ~/.local/lib/mux (installed) or mux/lib (repository), with the Herdr
+# The backend is the mux component's: ~/.local/lib/mux (installed) or tools/mux/lib (repository), with the Herdr
 # library it imports (herdr_events) beside it.
-LIB = next((lib for lib in (HERE.parent / "lib" / "mux", HERE.parent.parent / "mux" / "lib")
+LIB = next((lib for lib in (HERE.parent / "lib" / "mux", HERE.parent / "lib")
             if (lib / "mux_herdr").is_dir() and (lib / "mux_job").is_dir()), None)
 if LIB is None:
     sys.exit("herdr-job: its mux_herdr and mux_job packages are missing: sync the mux component (Loomatic bootstrap)")

@@ -8,7 +8,7 @@ It checks, in this home ($HOME):
 - `rex <command> --help` still lists every flag the mux helpers pass (CLI below), offline;
 - the managed ~/.config/rex/init.lua passes `rex config check` (this rex binary loads the file; no server);
 - ~/.local/lib/mux/mux_rex (the mux component's Rex backends) and mux_job (mux-job's core, which the Rex backend
-  imports) are installed and match mux/lib; the other shared mux/lib modules the Rex backends run with
+  imports) are installed and match tools/mux/lib; the other shared tools/mux/lib modules the Rex backends run with
   (mux_service, mux_lane, mux_dispatch, ...) are a warning when missing or different (check_herdr_runtime.py
   judges mux_herdr);
 - `rex skill status --json` reports Rex's skill and hook as current for Claude Code, Codex and Pi when
@@ -16,7 +16,7 @@ It checks, in this home ($HOME):
 
 Every rex call passes --autostart=false and a timeout, and none changes anything. A drifted shim or
 init.lua (installed copy differs from the repository) is a warning: `bootstrap.py install` syncs them.
-`check_all.py --changed` runs it for changes under rex/, mux/ and scripts/rex_*, and reports it as
+`check_all.py --changed` runs it for changes under rex/, tools/mux/ and scripts/rex_*, and reports it as
 skipped when rex is not on PATH, or when it is only the managed shim finding no Rex CLI (a Mac without Rex.app:
 missing_rex_cli). Run by hand there, it still fails with that remedy.
 """
@@ -34,12 +34,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 INIT_SOURCE = ROOT / "rex/.config/rex/init.lua"
 SHIM_SOURCE = ROOT / "tools/helpers/bin/rex"
-MUX_LIB_SOURCE = ROOT / "mux/lib"
+MUX_LIB_SOURCE = ROOT / "tools/mux/lib"
 INIT = ".config/rex/init.lua"
 SHIM = ".local/bin/rex"
 MUX_LIB = ".local/lib/mux"
-# The mux/lib packages this check fails on when stale (the Rex backends and the mux-job core they import); every
-# other mux/lib entry but the other backend's is shared, and a stale one is a warning.
+# The tools/mux/lib packages this check fails on when stale (the Rex backends and the mux-job core they import); every
+# other tools/mux/lib entry but the other backend's is shared, and a stale one is a warning.
 OWN = ("mux_rex", "mux_job")
 OTHER_BACKEND = ("mux_herdr",)
 PIN = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())["dependencies"]["rex"]["pinned_version"]
@@ -171,14 +171,14 @@ def check_config(binary: str, home: Path, warnings: list[str]) -> str:
 
 
 def installed_files(path: Path) -> dict[str, bytes] | None:
-    """A mux/lib entry's files (a package's by relative path, a module's under ""); None when it is missing."""
+    """A tools/mux/lib entry's files (a package's by relative path, a module's under ""); None when it is missing."""
     if path.is_dir():
         return python_files(path)
     return {"": path.read_bytes()} if path.is_file() else None
 
 
 def check_shared(home: Path, warnings: list[str]) -> int:
-    """The shared mux/lib entries, a warning each when missing or different; how many match."""
+    """The shared tools/mux/lib entries, a warning each when missing or different; how many match."""
     matched = 0
     for source in sorted(MUX_LIB_SOURCE.iterdir()):
         if source.name in (*OWN, *OTHER_BACKEND, "__pycache__") or not (source.is_dir() or source.suffix == ".py"):
@@ -190,7 +190,7 @@ def check_shared(home: Path, warnings: list[str]) -> int:
         elif installed != expected:
             stale = sorted(name or source.name for name in installed.keys() | (expected or {}).keys()
                            if installed.get(name) != (expected or {}).get(name))
-            warnings.append(f"{home / MUX_LIB / source.name} differs from mux/lib/{source.name} in "
+            warnings.append(f"{home / MUX_LIB / source.name} differs from tools/mux/lib/{source.name} in "
                             f"{', '.join(stale)}; sync it ({SYNC})")
         else:
             matched += 1
@@ -206,9 +206,10 @@ def check_mux_rex(home: Path, warnings: list[str]) -> str:
         source, target = python_files(MUX_LIB_SOURCE / package), python_files(installed)
         stale = sorted(name for name in source.keys() | target.keys() if source.get(name) != target.get(name))
         if stale:
-            raise CheckError(f"{installed} differs from mux/lib/{package} in {', '.join(stale)}; sync it ({SYNC})")
+            raise CheckError(f"{installed} differs from tools/mux/lib/{package} in {', '.join(stale)}; "
+                             f"sync it ({SYNC})")
         count += len(source)
-    return f"{count} files match; {check_shared(home, warnings)} shared mux/lib entries match"
+    return f"{count} files match; {check_shared(home, warnings)} shared tools/mux/lib entries match"
 
 
 def check_skill(binary: str, warnings: list[str]) -> dict[str, str]:
