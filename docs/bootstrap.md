@@ -259,7 +259,7 @@ on the `python3` first on `PATH`, and fail closed with one line naming the fix w
 is missing or not an executable file (Antigravity's Engram hook answers with that line
 as an injected message instead: memory never blocks a session). The Python launchers
 the install copies into `~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`,
-`via-mac-egress`, `wt-hydrate`, `git-ff-default`, `discord`, `rex-app-settings`) start on
+`via-mac-egress`, `wt-hydrate`, `git-ff-default`, `discord-bot`, `rex-app-settings`) start on
 it directly: their installed copy's first line is `#!<home>/.local/lib/loomatic/python3`
 (the link, not its target, so a new pin needs no new launcher) where the repository copy
 has `#!/usr/bin/env python3`, which keeps running from the checkout; a home whose link

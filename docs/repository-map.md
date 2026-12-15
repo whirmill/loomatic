@@ -31,7 +31,7 @@ rendered or left machine-local.
 | `colab-llm/` | optional Colab kit |
 | `vast-llm/` | optional Vast.ai kit: launcher, profiles and instance scripts (`/vast` lives in `pi/.pi/agent/packages/pi-vast`); `lib/flow.sh`, the profiles, instance scripts and bench are shared with azure-llm |
 | `azure-llm/` | optional Azure GPU kit: launcher, Azure profiles (a vast-llm profile + VM sizes), the managed-identity guard (`/azure` lives in `pi/.pi/agent/packages/pi-azure`) |
-| `tools/discord/` | optional `discord` CLI (`bin/discord` over `lib/discord_cli`, tests in `tests/`; a uv workspace member) driving a configured Discord bot; the shared `discord` skill lives in `skills/` |
+| `tools/discord/` | optional `discord-bot` CLI (`bin/discord-bot` over `lib/discord_cli`, tests in `tests/`; a uv workspace member) driving a configured Discord bot; the shared `discord` skill lives in `skills/` |
 | `posting/` | optional `posting` API client's managed config (`posting/.config/posting/config.yaml`), see [posting](posting.md) |
 | `harlequin/` | optional `harlequin` SQL TUI's managed config (`harlequin/.config/harlequin/config.toml`, synced to Harlequin's user config path per platform; the `lazydocker` component syncs no files), see [lazydocker-harlequin](lazydocker-harlequin.md) |
 | `llm-catalog/` | model catalog shared by colab-llm, vast-llm and azure-llm: pinned checkpoints and Pi metadata, defined once |
