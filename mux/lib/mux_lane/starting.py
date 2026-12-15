@@ -24,17 +24,17 @@ from .api import (
 from .backend import current, record_backend, using
 from .backend_herdr import guard_refusal
 from .checkouts import cwd_taken, lane_fresh_main, make_worktree
-from .config import ACCESS, CANDIDATE_ROLES, LANE_ARGS, LANE_ENV, MAX_DEPTH, ORCHESTRATING_DEPTH
+from .config import ACCESS, LANE_ARGS, LANE_ENV, MAX_DEPTH, ORCHESTRATING_DEPTH
 from .errors import LaneError, LoginFailed
 from .guard_route import ROUTE_KEY, guard_route
 from .guards import guard_mode
 from .remote import close_capabilities, machine, remote
 from .results import lane_result
-from .routing import Route, RoutePlan, take, vendor
+from .routing import take
 from .sessions import resume_argv
 from .state import (
-    identity_fields, lane_claim, lane_records, log, prune_state, recorded_result_file, records_locked,
-    same_identity, sent_marker, start_record, state_dir, state_path, update_record, write_json,
+    identity_fields, lane_claim, log, prune_state, recorded_result_file, records_locked,
+    same_identity, sent_marker, start_record, state_path, update_record, write_json,
 )
 from .texts import DIALOG_RULE, engine
 from .trust import SAVED_TRUST, accept_trust, agy_session_settings, codex_session_override, session_trust, untrusted
@@ -155,9 +155,8 @@ def login_check(args: argparse.Namespace) -> dict:
 def routed_check(args: argparse.Namespace) -> dict:
     """With --role (args.route_plan, routing.plan): take the primary, or its declared fallback when --fallback
     forces it, an unexpired quota marker names the primary or the primary's login check fails; print the route
-    taken once, every switch as a FALLBACK: line, and keep the switch in args.fallback_from for the records; for a
-    candidate role also its VENDORS: line, kept in args.vendor_pair. Then the login check of the route taken
-    (login_check)."""
+    taken once, every switch as a FALLBACK: line, and keep the switch in args.fallback_from for the records. Then the
+    login check of the route taken (login_check)."""
     plan = getattr(args, "route_plan", None)
     if plan is None:
         return login_check(args)
@@ -182,7 +181,6 @@ def routed_check(args: argparse.Namespace) -> dict:
             reason = f"login check failed: {' '.join(str(error).split())}"
         else:
             print(plan.line(primary), flush=True)
-            routed_vendors(args, plan, primary)
             return answer
     assert fallback is not None  # routing.plan: forced or auto only with a declared fallback
     take(args, fallback)
@@ -194,64 +192,8 @@ def routed_check(args: argparse.Namespace) -> dict:
     # Announced once the fallback's own login check passed: a failed one is the error above, with both reasons.
     print(f"FALLBACK: role {plan.role}: {primary.shown()} -> {fallback.shown()}: {reason}", flush=True)
     print(plan.line(fallback), flush=True)
-    routed_vendors(args, plan, fallback)
     args.fallback_from = {"primary": primary.fields(), "reason": " ".join(reason.split())[:300]}
     return answer
-
-
-def branch_test_author(branch: str) -> tuple[str, str] | None:
-    """(vendor, lane) of the latest test-author lane started here on `branch` (--wt-branch): its start record, else
-    its start events (a closed lane's, until pruned); None when there is none."""
-    found: tuple[float, str, str] | None = None
-
-    def consider(lane: str, row: dict, when: object) -> None:
-        nonlocal found
-        vendors = row.get("vendors")
-        if (row.get("role") in CANDIDATE_ROLES and row.get("branch") == branch and isinstance(vendors, dict)
-                and isinstance(vendors.get("author"), str)):
-            stamp = when if isinstance(when, (int, float)) else 0.0
-            if found is None or stamp >= found[0]:
-                found = (float(stamp), vendors["author"], lane)
-    for lane, record in lane_records():
-        consider(lane, record, record.get("started"))
-    for path in sorted(state_dir().glob("*.events")):
-        lane = path.name.removesuffix(".events")
-        for row in ledger.events(lane):
-            if row.get("ev") == "start":
-                consider(lane, row, row.get("started", row.get("t")))
-    return (found[1], found[2]) if found else None
-
-
-def same_vendor_branch(args: argparse.Namespace) -> None:
-    """An implementer lane on --wt-branch never shares the vendor of that branch's test author (its tests were
-    written first, by another vendor), unless --same-vendor-approved records the owner's approval. Checked on the
-    route taken (a fallback included), before anything is created; a route of no known vendor is refused too."""
-    branch = getattr(args, "wt_branch", None)
-    if not branch or getattr(args, "role", None) in CANDIDATE_ROLES or getattr(args, "same_vendor_approved", False):
-        return
-    recorded = branch_test_author(branch)
-    if recorded is None:
-        return
-    author, lane = recorded
-    own = vendor(args.kind, args.model)
-    route = " / ".join(value for value in (args.kind, args.model) if value)
-    if own is None:
-        raise LaneError(f"{args.name}: branch {branch} has test author {lane} of vendor {author}, and the vendor of "
-                        f"this lane's route {route} cannot be told: start it on a route of a known vendor, or pass "
-                        "--same-vendor-approved once the owner approved it (record it in the PR)")
-    if own == author:
-        raise LaneError(f"{args.name}: branch {branch} has test author {lane} of vendor {author}, the vendor of this "
-                        f"lane's route {route}: an implementer is of another vendor than its test author; pick "
-                        "another route, or pass --same-vendor-approved once the owner approved it (record it in "
-                        "the PR)")
-
-
-def routed_vendors(args: argparse.Namespace, plan: RoutePlan, route: Route) -> None:
-    """A candidate role's vendor pair (routing.Vendors), printed once and kept in args.vendor_pair."""
-    if plan.vendors is None:
-        return
-    print(plan.vendors.line(plan.role, route), flush=True)
-    args.vendor_pair = plan.vendors.record(route)
 
 
 def model_line(name: str, model: str | None, settle_s: float = 0) -> str:
@@ -443,7 +385,6 @@ def start(args: argparse.Namespace) -> int:
             if not isinstance(target, str) or not target:
                 raise LaneError("missing or invalid Herdr SSH target")
         answer = routed_check(args)  # the route taken: its own preflight there, so its harness's peer paths
-        same_vendor_branch(args)
         login, cwd = answer["login"], answer["cwd"]
         # A peer's preflight carries its version fields, lane-heavy's report and its herdr path.
         version = answer if "protocol" in answer else None
@@ -479,7 +420,6 @@ def start(args: argparse.Namespace) -> int:
             coordinator, coordinator_workspace = own["pane_id"], own["workspace_id"]
     else:
         answer = routed_check(args)
-        same_vendor_branch(args)
         login, cwd = answer["login"], answer["cwd"]
         if not args.workspace:
             own = own or own_pane()  # its error explains the recovery (--workspace)
@@ -644,9 +584,6 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 **lane_depth(role),
                 # The role's primary it switched from and why (routed_check): shown by status, history, result.
                 **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),
-                # A candidate role's vendor pair (routing.Vendors.record): `--implementer <this lane>` reads `kind`
-                # and `model` above, a test-author lane's recovery its implementer vendor.
-                **({"vendors": vendors} if (vendors := getattr(args, "vendor_pair", None)) else {}),
                 **({"resume": resume} if resume else {}),
                 **({f"{args.kind}_untrusted": unsaved} if unsaved else {}),
                 **({"session": ctx.MACHINE["session"]} if ctx.MACHINE and mux.name == "herdr" else {}),
@@ -678,12 +615,8 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 raise LaneError(f"{args.name}: start record changed; stopped without updating it")
             state_path(args.name, ".sent").unlink(missing_ok=True)
             ledger.append(args.name, "start", pane=pane, coordinator=coordinator, kind=args.kind, cwd=cwd,
-                          # the model: `--implementer <lane>` tells a closed lane's vendor from this event
                           model=args.model, machine=ctx.MACHINE["label"] if ctx.MACHINE else None, by=coordinator,
                           role=getattr(args, "role", None), fallback=getattr(args, "fallback_from", None),
-                          vendors=getattr(args, "vendor_pair", None),
-                          # the branch: a later implementer on it is checked against this test author's vendor
-                          branch=args.wt_branch,
                           **({"resumed": True} if resume else {}), **identity_fields(data))
             if event := getattr(args, "admission_event", None):  # a lane_admission warning, or --force over budget
                 ledger.append(args.name, "admission", by=coordinator, **event)

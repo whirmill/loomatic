@@ -91,8 +91,7 @@ roots = [
              "scripts/test_focused_checks.py", "scripts/test_browser_tooling.py", "scripts/test_pi_*.py",
              "scripts/test_orchestration.py"]
 "skills/forge-pr-workflow/" = ["scripts/test_forge_task*.py", "scripts/test_machine_list.py",
-                               "scripts/test_machine_report.py", "scripts/test_check_all.py",
-                               "scripts/test_lane_test_author.py"]
+                               "scripts/test_machine_report.py", "scripts/test_check_all.py"]
 "ssh/" = ["scripts/test_ssh_bootstrap.py", "scripts/test_config_precedence.py", "scripts/test_agent_signing.py"]
 "vast-llm/" = ["scripts/test_vast_*.py", "scripts/test_azure_llm.py", "scripts/test_colab_llm.py",
                "scripts/test_pi_gpu_common.py", "scripts/test_pi_core_migration.py"]

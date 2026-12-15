@@ -369,6 +369,10 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertIn("2. lane start rev-n --role review --fallback --cwd /w/tree; 3. lane send rev-n "
                       "<its prompt again> (it had no brief from lane brief).", text)
         self.assertNotIn("existing brief", text)
+        # A lane started on --wt-branch: the restart keeps its branch (moved from test_lane_test_author.py, #155).
+        self.record("rev-b", role="review", cwd="/w/wt-feat-x", branch="feat/x")
+        text, _ = quota.on_failure("rev-b", ALLOWANCE, "wait")
+        self.assertIn("2. lane start rev-b --role review --fallback --cwd /w/wt-feat-x --wt-branch feat/x;", text)
         # Already on its role's fallback: no second one, so no --fallback restart.
         self.record("rev-f", role="review", cwd="/w/tree", model="openai-codex/gpt-6.1-sol",
                     fallback={"primary": {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon"}, "reason": "x"})

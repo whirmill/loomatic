@@ -549,8 +549,7 @@ def test_impacted_selects_direct_test_and_imported_script_modules(
     cases = [
         ({"scripts/test_discord_cli.py"}, {"scripts/test_discord_cli.py"}, "scripts/test_vast_llm.py"),
         ({"scripts/skill_selection.py"}, {"scripts/test_skill_selection.py"}, "scripts/test_vast_llm.py"),
-        ({"skills/forge-pr-workflow/scripts/forge/testing.py"},
-         {"scripts/test_forge_task.py", "scripts/test_forge_task_tests.py"}, "scripts/test_vast_llm.py"),
+        ({"skills/forge-pr-workflow/scripts/forge/policy.py"}, {"scripts/test_forge_task.py"}, "scripts/test_vast_llm.py"),
     ]
     for changed, expected, excluded in cases:
         (fake_pytest / "calls.log").unlink(missing_ok=True)
