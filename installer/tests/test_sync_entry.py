@@ -122,6 +122,19 @@ class SyncEntryTests(unittest.TestCase):
         self.assertEqual(shown.stdout.splitlines(), [str(engine / "bootstrap.py"), str(engine / "render_contracts.py"),
                                                      "True True True"])
 
+    def test_the_runtime_probes_reach_the_engine_on_a_bare_interpreter(self) -> None:
+        # The probes left scripts/ for installer/checks (#174); run by hand on any python3 (-I -S: no workspace
+        # environment, no PYTHONPATH; their own directory first, as for a script) they still import the engine's
+        # modules they use. Loaded under another name, their checks do not run.
+        guarded = [path for path in sorted((ROOT / "installer/checks").glob("check_*.py"))
+                   if 'if __name__ == "__main__":' in path.read_text()]
+        self.assertGreaterEqual(len(guarded), 6, guarded)
+        code = "import os, runpy, sys; sys.path.insert(0, os.path.dirname(sys.argv[1])); runpy.run_path(sys.argv[1], run_name='probe')"
+        for probe in guarded:
+            with self.subTest(probe=probe.name):
+                loaded = run([sys.executable, "-I", "-S", "-B", "-c", code, str(probe)], self.home, self.path)
+                self.assertEqual(loaded.returncode, 0, loaded.stderr[-2000:])
+
     def test_both_post_merge_commands_sync_this_tree_from_zsh_with_an_old_python3(self) -> None:
         command = tomllib.loads((ROOT / ".agents/forge.toml").read_text())["post_merge"]["command"]
         # Only the entry point's path changed: the recorded-Python prefix and the installed-scope sync stay.
