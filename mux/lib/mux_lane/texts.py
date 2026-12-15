@@ -277,12 +277,20 @@ file it names; a `wait` ignores what a closed lane left behind.
 
 See also: `lane help wakers`, `lane help async`.""",
     "close": """`close` closes only panes that `start` created and recorded, refuses a lane that
-is still working, and verifies the pane is gone. Any pane may close a lane: the
+is still working or whose state is unknown (its harness reports none and its
+screen tells nothing: it may still work), and verifies the pane is gone.
+--force closes a working or unknown lane too (idle, done and blocked ones close
+without it): closing its pane stops its harness, the release is a normal
+close's and its history records `forced`; with --cascade it applies to the
+lanes closed first; a lane on another machine needs its peer synced.
+--close-on-done never closes an unknown lane: it waits for idle, done or
+blocked, else leaves it open and says so. Any pane may close a lane: the
 coordinator pane that started it (`status --all` shows it) never blocks a close. A coordinator lane
 with lanes of its own is refused until --cascade closes them first, nested coordinator lanes with
 theirs before them (one that does not close leaves it open), or you close them.
 A normal close removes the lane's checkpoints. With --wait it first waits for
-a working lane to stop (default 10 min, then it refuses); in Claude Code run it
+a working lane to stop and an unknown one to reach idle, done or blocked
+(default 10 min, then it refuses, or with --force closes it); in Claude Code run it
 as a background command. It never closes a tab: a lane tab closes with its last
 pane, and the user may have moved panes into it. Close a local lane from its
 original Herdr session. If a remote reply is lost, retry close: a read-only

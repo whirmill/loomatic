@@ -11,7 +11,7 @@ from . import autoprune, ctx, lane_jobs, ledger
 from .backend import current_name
 from .api import close_pane_id, herdr_session, lane_agent, pinned_herdr, wait_state
 from .api import panes as pane_rows
-from .config import CALL_S, SETTLED_UNTIL
+from .config import CALL_S, KNOWN_SETTLED, SETTLED_UNTIL
 from .errors import LaneError
 from .remote import close_capabilities, machine, remote
 from .scope import children
@@ -44,24 +44,50 @@ def close_target(name: str, recorded: str, *, follow_moves: bool) -> tuple[str |
     return found, status
 
 
-def wait_to_close(name: str, recorded: str, timeout_ms: int, *, follow_moves: bool = True) -> None:
+def unsettled(status: str | None) -> bool:
+    """A live harness a close without --force refuses: working, `unknown` (it reports nothing and its screen
+    told nothing: it may still work) or any state it does not know. None: no agent (its harness is gone)."""
+    return status is not None and status not in KNOWN_SETTLED
+
+
+def wait_to_close(name: str, recorded: str, timeout_ms: int, *, follow_moves: bool = True,
+                  force: bool = False) -> None:
+    """--wait: until a working lane settles and an `unknown` one reaches a known settled state; on the timeout
+    a refusal, or with --force nothing (the close goes on and stops it)."""
     if not timeout_ms:
         return
+    deadline = time.monotonic() + timeout_ms / 1000
     found, status = close_target(name, recorded, follow_moves=follow_moves)
+    target = name if found else recorded
     if status == "working":
-        _, error = wait_state(name if found else recorded, SETTLED_UNTIL, timeout_ms)
+        status, error = wait_state(target, SETTLED_UNTIL, timeout_ms)
         if error == "timeout":
-            raise LaneError(f"still working after {timeout_ms / 60_000:g} min; stop it before closing")
+            if force:
+                return
+            raise LaneError(f"still working after {timeout_ms / 60_000:g} min; stop it before closing, "
+                            f"or close it with {ctx.TOOL} close {name} --force")
+    if status == "unknown":
+        left = round((deadline - time.monotonic()) * 1000)
+        _, error = wait_state(target, KNOWN_SETTLED, left) if left > 0 else (None, "timeout")
+        if error == "timeout" and not force:
+            raise LaneError(f"its state is still unknown after {timeout_ms / 60_000:g} min (its harness reports "
+                            f"none): inspect it ({ctx.TOOL} read {name}), then close it with "
+                            f"{ctx.TOOL} close {name} --force")
 
 
 def close_pane(name: str, recorded: str, check: Callable[[], None], *, follow_moves: bool = True,
-               before: Callable[[], None] | None = None) -> str:
+               before: Callable[[], None] | None = None, force: bool = False) -> str:
     """Close a settled pane under its caller's name claim, checking identity before acting. `before` runs once
-    the lane is known settled, before anything is closed (the lane's mux-jobs: lane_jobs.close_gate)."""
+    the lane is known settled, before anything is closed (the lane's mux-jobs: lane_jobs.close_gate).
+    `force`: a working or `unknown` lane closes too: closing its pane stops its harness."""
     found, status = close_target(name, recorded, follow_moves=follow_moves)
-    if status == "working":
+    if status == "working" and not force:
         raise LaneError(f"still working; stop it, or close it with {ctx.TOOL} close {name} --wait "
-                        "(Claude Code: run_in_background)")
+                        "(Claude Code: run_in_background), or with --force to stop it now")
+    if unsettled(status) and not force:
+        raise LaneError(f"its state is {status} (its harness reports none, so it may still work): inspect it "
+                        f"({ctx.TOOL} read {name}), then close it with {ctx.TOOL} close {name} --wait (until a "
+                        "known idle, done or blocked state) or --force (stops it now)")
     if before is not None:
         before()
     pane = found or recorded
@@ -97,9 +123,11 @@ def close_pane(name: str, recorded: str, check: Callable[[], None], *, follow_mo
     return pane
 
 
-def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *, jobs: str = "close") -> tuple[bool, str]:
+def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *, jobs: str = "close",
+               force: bool = False) -> tuple[bool, str]:
     """Route and close using one snapshot. Any caller may close a lane: its coordinator (the pane that started it,
-    in the record) is shown by `status`, never a refusal.
+    in the record) is shown by `status`, never a refusal. `force` (--force): a working or `unknown` lane closes
+    too, its history event saying `forced`.
 
     `jobs`, the lane's mux-jobs on its machine (lane_jobs): "close" refuses while one runs, "stop"
     (--stop-jobs) stops them first; either then deletes its done jobs and moves the others into its directory
@@ -125,7 +153,7 @@ def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *, jobs: s
 
     try:
         if not ctx.MACHINE:
-            wait_to_close(name, recorded, timeout_ms)
+            wait_to_close(name, recorded, timeout_ms, force=force)
         with contextlib.ExitStack() as claim:
             with records_locked():
                 if changed := record_changed(name, snapshot):
@@ -133,13 +161,15 @@ def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *, jobs: s
                 if not claim.enter_context(lane_claim(name)):
                     return False, f"{name}: another start or close owns this lane; left untouched"
             if ctx.MACHINE:
-                return close_remote(name, snapshot, timeout_ms, check, jobs=jobs)
+                return close_remote(name, snapshot, timeout_ms, check, jobs=jobs, force=force)
             stopped: list[str] = []
-            pane = close_pane(name, recorded, check, before=lambda: stopped.append(lane_jobs.close_gate(name, jobs)))
+            pane = close_pane(name, recorded, check, before=lambda: stopped.append(lane_jobs.close_gate(name, jobs)),
+                              force=force)
             # Its jobs' evidence into its directory while its record still names it (before the release).
             archived = lane_jobs.archive(name)
             return finish_close(name, snapshot, pane, closed=True, released=True,
-                                verified=bool(snapshot.get("generation")), note=jobs_note(*stopped, archived))
+                                verified=bool(snapshot.get("generation")), note=jobs_note(*stopped, archived),
+                                forced=force)
     except LaneError:
         with records_locked():
             if changed := record_changed(name, snapshot):
@@ -165,11 +195,13 @@ def remote_close_session(snapshot: dict) -> str:
 
 
 def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[], None], *,
-                 jobs: str = "close") -> tuple[bool, str]:
+                 jobs: str = "close", force: bool = False) -> tuple[bool, str]:
     """Keep the local name through the RPC; only the guarded peer can give generation proof.
 
     The lane's mux-jobs are on its machine: the peer's close-mirror handles them (`jobs` in its payload) when
-    its version says it can (lane_jobs); an older peer closes as before and its jobs stay as they are."""
+    its version says it can (lane_jobs); an older peer closes as before and its jobs stay as they are.
+    --force goes in the payload (`force`) only to a peer whose version says it honors it (close_force); an
+    older one is refused here before anything is touched."""
     pane = snapshot["pane_id"]
     closed = released = verified = absent = False
     failure = note = left = ""
@@ -186,6 +218,11 @@ def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[],
         payload = {**identity_fields(snapshot), **route, **({} if snapshot.get("starting") else {"confirmed": True})}
         version = remote("version", timeout=60)
         _, routed = close_capabilities(version)
+        if force:
+            if not routed or version.get("close_force") is not True:
+                return False, (f"{name}: its {engine(its=True)} on {ctx.MACHINE['label']} predates close --force "
+                               "(sync the mux component there); left open")
+            payload["force"] = True
         if routed and version.get("lane_jobs") is True:
             payload["jobs"] = jobs
         else:
@@ -243,11 +280,11 @@ def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[],
         action = "mirror release" if closed else "pane close and mirror release"
         failure = f"{action} not confirmed on {ctx.MACHINE['label']}: {error}"
     return finish_close(name, snapshot, pane, closed=closed, released=released, verified=verified,
-                        absent=absent, failure=failure, note=note + (left if closed else ""))
+                        absent=absent, failure=failure, note=note + (left if closed else ""), forced=force)
 
 
 def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released: bool, verified: bool,
-                 absent: bool = False, failure: str = "", note: str = "") -> tuple[bool, str]:
+                 absent: bool = False, failure: str = "", note: str = "", forced: bool = False) -> tuple[bool, str]:
     machine = ctx.MACHINE["label"] if ctx.MACHINE else None
     where = f" on {machine}" if machine else ""
     with records_locked():
@@ -269,7 +306,8 @@ def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released
                 note += f" (release evidence could not be written: {error})"
         # Append while fenced against a later start. In an auto-close, result delivery is still staged.
         ledger.append(name, "close", pane=pane, recorded_pane=snapshot["pane_id"], machine=machine,
-                      released=released, failure=failure or None, by=ledger.coordinator_pane(), **identity_fields(snapshot))
+                      released=released, failure=failure or None, by=ledger.coordinator_pane(),
+                      forced=True if forced else None, **identity_fields(snapshot))
         if closed:
             log(state_path(name, ".log"), f"closed pane {pane}{where}" + (f"; {failure}" if failure else ""))
         elif absent:
@@ -279,7 +317,7 @@ def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released
     if failure:
         prefix = f"pane {pane}{where} closed; " if closed else "removed only its matching start record; " if absent else ""
         return False, f"{name}: {prefix}{failure}"
-    return True, f"{name}: pane {pane}{where} closed and released{note}"
+    return True, f"{name}: pane {pane}{where} closed and released{' (--force)' if forced else ''}{note}"
 
 
 def cascade(name: str, snapshot: dict | None, args: argparse.Namespace,
@@ -304,7 +342,7 @@ def cascade(name: str, snapshot: dict | None, args: argparse.Namespace,
         try:
             closed, message = cascade(lane, record, args, above | {name}) or close_lane(
                 lane, record, args.timeout_min if args.wait else 0,
-                jobs="stop" if getattr(args, "stop_jobs", False) else "close")
+                jobs="stop" if getattr(args, "stop_jobs", False) else "close", force=getattr(args, "force", False))
         except (LaneError, OSError) as error:
             closed, message = False, f"{lane}: {error}"
         print(message, flush=True)
@@ -322,7 +360,7 @@ def close(args: argparse.Namespace) -> int:
             snapshot = start_record(name)
             closed, message = cascade(name, snapshot, args) or close_lane(
                 name, snapshot, args.timeout_min if args.wait else 0,
-                jobs="stop" if getattr(args, "stop_jobs", False) else "close")
+                jobs="stop" if getattr(args, "stop_jobs", False) else "close", force=getattr(args, "force", False))
         except (LaneError, OSError) as error:
             closed, message = False, f"{name}: {error}"
         print(message, flush=True)

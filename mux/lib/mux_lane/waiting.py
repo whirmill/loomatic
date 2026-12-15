@@ -14,7 +14,9 @@ from .api import mux_label, server_status_command, wait_state
 from .backend import current
 from .checkpoints import checkpoint_message, checkpoint_news, checkpoint_spec, checkpoint_text
 from .closing import cascade, close_lane
-from .config import DONE_LINE, FILE_POLL_MS, IDLE_GRACE_S, REMOTE_WATCH_SLACK_S, RESUME_MS, SETTLE_MS, SETTLED_UNTIL
+from .config import (
+    DONE_LINE, FILE_POLL_MS, IDLE_GRACE_S, KNOWN_SETTLED, REMOTE_WATCH_SLACK_S, RESUME_MS, SETTLE_MS, SETTLED_UNTIL,
+)
 from .engine import ONCE, Tracker, Verdict, reported_of, save_reported
 from .errors import LaneError
 from .events import EventsUnavailable
@@ -170,6 +172,10 @@ def finished(lane: str, path: Path, marker: dict, note: str, close_on_done: bool
     line = seen["line"] or "RESULT:"
     ctx.SEEN.append((lane, path, dict(ctx.MACHINE) if ctx.MACHINE else None))
     state, error = wait_state(lane, SETTLED_UNTIL, SETTLE_MS)
+    if close_on_done and state == "unknown":
+        # No report and nothing on its screen: it may still work. A close needs a known settled state (#159).
+        known, _ = wait_state(lane, KNOWN_SETTLED, SETTLE_MS)
+        state = known or state
     if state:
         after = f" The lane is {state}."
     elif error == "timeout":
@@ -201,7 +207,11 @@ def finished(lane: str, path: Path, marker: dict, note: str, close_on_done: bool
          checkpoints=counts, reported=reported,
          delivered={"line": line, "sha256": sha, "state": delivered_state, "file": str(path)})
     if close_on_done:
-        if DONE_LINE.match(line) and state in ("idle", "done"):
+        if state == "unknown":
+            message += (f" --close-on-done: left open: its state stayed unknown for {SETTLE_MS // 60_000} min (its "
+                        f"harness reports none, so it may still work); inspect it ({ctx.TOOL} read {lane}), then "
+                        f"close it with {ctx.TOOL} close {lane} --wait, or --force once you accept it.")
+        elif DONE_LINE.match(line) and state in ("idle", "done"):
             try:
                 # A coordinator lane with live lanes of its own is left open, as `close` without --cascade leaves it.
                 _, close_message = cascade(lane, snapshot, argparse.Namespace(cascade=False)) or close_lane(

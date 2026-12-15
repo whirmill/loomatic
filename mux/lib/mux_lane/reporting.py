@@ -496,6 +496,8 @@ def event_line(row: dict) -> str:
     elif ev == "close":
         parts.append(f"pane {row.get('pane')}" + (f" on {row['machine']}" if row.get("machine") else "")
                      + ("" if row.get("released") else f": {row.get('failure') or 'not released there'}"))
+        if row.get("forced"):
+            parts.append("forced (--force)")
     if row.get("state") and ev in ("checkpoint", "blocked", "settled", "result", "job"):
         parts.append(f"(lane {row['state']})")
     if row.get("machine") and ev not in ("start", "close"):

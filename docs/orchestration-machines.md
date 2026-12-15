@@ -157,6 +157,12 @@ SSH failure (255) stays "not reachable over SSH".
   peer that predates it the close goes on as before and says the jobs there
   were left as they are. An additive capability, like `rex_mirror`: no
   protocol bump.
+- `lane close --force` (a working or `unknown` lane) reaches the peer as
+  `force` in the `close-mirror` payload, only when its `remote version` says
+  `close_force` (additive, no protocol bump); with an older peer `--force` is
+  refused before anything is touched. A current peer refuses an `unknown`
+  lane without `--force`, as a local close does; an older one closes it as
+  before.
 - A successful current close can write `<lane>.released` on the coordinator
   for a completed, generation-stamped start (remote: requires a matching
   guarded reply for that generation and pinned session). An older peer's
