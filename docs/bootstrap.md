@@ -504,8 +504,8 @@ format = 1
 "~/.gitconfig.local" = "box2/gitconfig.local"   # wins over [files] for this target
 
 [selection]                                # every machine: opt-in items to install with the defaults
-components = ["posting", "discord", "kubernetes-azure"]
-dependencies = ["toolkit"]                 # dependency names or aliases (here the people tools)
+components = ["posting", "discord", "kubernetes-azure", "toolkit"]   # toolkit: the people tools
+dependencies = ["agent-checks"]            # dependency names or aliases
 
 [machines.box2.selection]                  # only with --overlay-machine box2; added to [selection]
 components = ["lazydocker", "harlequin"]
@@ -644,8 +644,8 @@ packages run each launcher job with `mux-job`, from the default `mux` component:
 `browser-debug` ([Playwright CLI](browser-tools-and-process-lifecycle.md)), `semgrep` (Semgrep with local rules),
 `posting` ([API client](posting.md)),
 `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)),
-`toolkit` (the people tools, [above](#install-behavior) and in the [package lists](#package-sources)), and the
-stack-specific tools `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli` and
+`toolkit` (the people tools, [above](#install-behavior) and in the [package lists](#package-sources)), `lsp-extra`
+(the opt-in language servers, [Language servers](#language-servers)), and the stack-specific tools `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli` and
 `dive` ([Opt-in tools](#opt-in-tools)).
 The configuration-only sync keeps an opt-in component current only where
 it is installed: the install record names it, or its installed marker exists.

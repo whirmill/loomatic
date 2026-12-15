@@ -3,8 +3,8 @@ darwin = ["zsh", "rex", "mux", "codex", "pi", "claude", "antigravity", "engram-m
 linux = ["zsh", "rex", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git"]
 default = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git"]
 
-# Minimal: the harnesses bring their own CLIs and toolbelt; people tools are opt-in (the toolkit and full aliases,
-# the nvim component). herdr and rex (Linux) are also default components; listed here as principle 8 states.
+# Minimal: the harnesses bring their own CLIs and toolbelt; people tools are opt-in (the toolkit and nvim components,
+# the full alias). herdr and rex (Linux) are also default components; listed here as principle 8 states.
 [defaults.dependencies]
 darwin = ["git", "zsh", "herdr"]
 linux = ["git", "zsh", "herdr", "rex"]

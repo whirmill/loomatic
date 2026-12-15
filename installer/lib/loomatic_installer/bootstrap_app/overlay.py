@@ -12,8 +12,8 @@ An overlay is a directory (often a private Git repository, never this one) holdi
     "~/.config/mux/routing.toml" = "box2/routing.toml"
 
     [selection]                          # optional components and dependencies to install with the defaults
-    components = ["posting"]
-    dependencies = ["toolkit"]           # a dependency or a dependency alias
+    components = ["posting", "toolkit"]
+    dependencies = ["agent-checks"]      # a dependency or a dependency alias
 
     [machines.box2.selection]            # added to [selection] with --overlay-machine box2
     components = ["lazydocker"]
