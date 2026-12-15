@@ -829,15 +829,15 @@ dependencies = ["lsp-extra"]
 When a group's packages move to the package lists (#171, stage 8a), its former dependency names and aliases become
 opt-in components. `installer/manifest.toml`'s `[retired.dependencies]` maps each former name to the components that
 carry it now (an empty list: a documented manual step). `--dependencies` and an overlay's `[selection]` `dependencies`
-still accept a retired name: it selects those components, and the install prints one deprecation line naming the new
-spelling, for example:
+still accept a retired name: it selects those components, and the install prints one deprecation line on stderr
+naming the new spelling, for example:
 
 ```text
-[bootstrap] Overlay selection [selection] dependencies: 'dive' is a retired dependency name: it selects the component dive now; name it under components instead (docs/bootstrap.md, "Retired dependency names")
+[bootstrap] Deprecated: overlay: [selection] dependencies: 'dive' is no longer a dependency: the package lists install it with the component dive (docs/bootstrap.md, "Package sources"), selected instead; name dive in [selection] components and drop 'dive'
 ```
 
-A name that is still an alias keeps its other members (`full` and `base` select their remaining dependencies and the
-`toolkit` component). Move the names from `dependencies` to `components` in your overlay when convenient; a name
+A name that is still an alias keeps its key only with carriers, and keeps its other members (`full` and `base` select
+their remaining dependencies and the `toolkit` component). Move the names from `dependencies` to `components` in your overlay when convenient; a name
 that is neither a dependency, an alias nor a retired name still fails closed. `deps install` installs no component:
 it names the `install --components` command instead. A home whose install record lists every former dependency a
 component adopts (`adopts_dependencies`) counts as having that component, so its selection carries over.
