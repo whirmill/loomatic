@@ -687,7 +687,7 @@ def terminal_notice(text: str) -> bool:
 # docs/mux.md, Parity between Rex and Herdr. Three things, for every mux tool (lane, mux-job, mux-service,
 # mux-layout, the dispatcher and the handoff):
 #
-# - BACKEND_NAMES: the backends, in no preferred order (alphabetical; neither is a default, issue #142).
+# - BACKEND_NAMES: the backends, in no preferred order (alphabetical; neither is a default).
 # - Capabilities: the backend-native extras of docs/mux.md's "Capability differences" table, one Capability per
 #   row (its `row` is the start of the row's first cell, its `flag` the table's Flag column), and which backend has
 #   each (CAPABILITIES; the table's Rex and Herdr cells begin with "yes" or "no" to match). Code that needs one asks

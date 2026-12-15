@@ -77,7 +77,7 @@ WATCH_LINES: dict[str, str] = {}
 BACKEND: str | None = None
 # The multiplexer the launcher stands for, for new lanes and calls that name no recorded lane: the backend the
 # `lane` launcher chose (mux_dispatch), or `lane remote --backend` on a lane's machine. None: no backend chosen
-# (there is no built-in one, issue #142): only commands keyed by a lane record run, on that record's backend;
+# (there is no built-in one): only commands keyed by a lane record run, on that record's backend;
 # anything else exits 2 naming `mux backend set` (backend.no_choice).
 LAUNCHER_BACKEND: str | None = None
 TOOL = "lane"  # the command name in hints

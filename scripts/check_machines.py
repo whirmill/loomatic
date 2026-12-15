@@ -44,7 +44,7 @@ ref, as last fetched), never against the running worktree:
   by both alike: the Rex checks and an unreachable Herdr are both warnings, and the machine is still probed;
 - the machine's own backend choice (`backend` in ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml) where the mux
   commands are installed: a note when it has none, since there is no built-in backend: outside a session,
-  lane start, mux-job run, mux-service start and mux-layout stop there until one is chosen (issue #142);
+  lane start, mux-job run, mux-service start and mux-layout stop there until one is chosen;
 - the root notifier (mux notify, docs/notify.md): on or off and the server's host only, never the topic or token;
 - lane-heavy slots and lane budget, this repository's and the personal store's last Engram sync, and each reverse SOCKS forward a
   local herdr-service or Rex mux-service opens to it (a forward without `-o PermitRemoteOpen=...`, or with

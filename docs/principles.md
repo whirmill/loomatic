@@ -377,7 +377,7 @@ is a default dependency).
 
 **Status.** The rule and the table of capability differences are in
 [`docs/mux.md`](mux.md#parity-between-rex-and-herdr). Until the tracking issues close:
-- there is no built-in default backend (issue #142): when nothing selects one (no session, no `MUX_BACKEND`,
+- there is no built-in default backend: when nothing selects one (no session, no `MUX_BACKEND`,
   no machine choice from `mux backend set`, `bootstrap.py install --mux-backend` or the overlay), the commands
   that create something (`lane start`, `mux-job run`, `mux-service start`, `mux-layout`) exit 2 naming
   `mux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
@@ -545,5 +545,5 @@ test can still fail where the change itself does not show it.
 These principles can change; they change on purpose. A change that weakens one (a new MCP server, a
 default backend, an automatic fallback, a committed machine-local value) says so explicitly in its issue and
 pull request, and the owner decides. Update this page, the contract source and the enforcing test (where one
-exists) in the same change. When an issue named here as a goal (#141, #142) closes, or a goal's advisory
+exists) in the same change. When an issue named here as a goal (#141) closes, or a goal's advisory
 part becomes enforced, update the matching **Goal** or **Status** text in the same change.

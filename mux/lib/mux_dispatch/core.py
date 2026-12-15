@@ -6,7 +6,7 @@ backend they exec the Herdr tool unchanged, with the environment unchanged (both
 MUX_JOB_* and MUX_CALL_S names); on the Rex backend they call `main(argv)` of the tool's `mux_rex` module; while that module is missing, they exit 69 and
 say so. `mux backend` reports the choice and its source; `mux backend set rex|herdr` records this machine's choice.
 
-There is no built-in backend (issue #142). Without a choice (no MUX_BACKEND, no Rex or Herdr session, no
+There is no built-in backend. Without a choice (no MUX_BACKEND, no Rex or Herdr session, no
 `backend` in this machine's config.toml), a command that creates something (`lane start`, `mux-job run`,
 `mux-service start`, `mux-layout`) exits 2 with the `mux backend set` hint, while a command keyed by an existing
 record runs on that record's backend: a lane's start record names it (`lane` runs the lane engine with no
