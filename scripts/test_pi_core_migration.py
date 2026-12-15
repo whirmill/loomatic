@@ -133,7 +133,8 @@ class FixtureMigrationTests(unittest.TestCase):
         for edited in (False, True):
             with self.subTest(edited=edited), tempfile.TemporaryDirectory() as raw:
                 repo, home = Path(raw) / "repo", Path(raw) / "home"
-                for tree in ("pi", "skills", "contracts", "tools/helpers/bin"):  # tools/helpers/bin: safe-run (#174)
+                # tools/helpers/bin: safe-run; tools/forge/lib: forge-pr-workflow's scripts (#174)
+                for tree in ("pi", "skills", "contracts", "tools/helpers/bin", "tools/forge/lib"):
                     shutil.copytree(REPO / tree, repo / tree)
                 manifest = retired_paths.load(REPO)
                 packages = home / ".pi/agent/packages"
