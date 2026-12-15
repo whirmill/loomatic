@@ -32,6 +32,13 @@ class ExpectedJobs:
     paths: tuple[str, ...]   # GitHub `paths` filter patterns, in order; a leading ! negates
 
 
+@dataclass(frozen=True)
+class PackageNotice:
+    """[post_merge.packages]: when the merged diff touches paths, finish prints command for each synced machine."""
+    paths: tuple[str, ...]   # GitHub `paths` filter patterns, in order; a leading ! negates
+    command: str             # the explicit install command to run in each synced machine's checkout
+
+
 @dataclass
 class Repo:
     slug: str
@@ -49,6 +56,7 @@ class Repo:
     merge_author: str | None = None  # "git": the merge commit's author email is this checkout's user.email
     develop: str | None = None    # the long-lived branch feature PRs target (opt-in); main gets it by promotion
     expected_jobs: list[ExpectedJobs] = field(default_factory=list)  # opt-in: path-filtered jobs finish verifies
+    packages: PackageNotice | None = None  # opt-in: the package-command notice after the post-merge loop
 
 
 def strip_gh_hint(text: str) -> str:

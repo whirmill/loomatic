@@ -227,3 +227,20 @@ merged = "Done"
 [post_merge]
 command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes --changed-since installed'
 timeout = 900
+
+# After the post-merge loop (stage 8.2, #171; tools/forge/lib/forge/packages.py): the [post_merge] sync installs no
+# packages, so when the merged diff touches a package list, finish prints this explicit install command for each machine
+# it synced, to run there in its checkout (a machine the loop skipped gets none, with the reason). The installed Pi
+# packages' standalone locks are listed because the configuration-only sync skips their `npm ci`;
+# installer/manifest.toml is a coarse trigger while it still holds dependency tables (stage 8d drops it from the list).
+[post_merge.packages]
+paths = [
+    "installer/Brewfile",
+    "installer/Brewfile.optional",
+    "installer/mise.toml",
+    "installer/uv-tools.toml",
+    "installer/linux-packages.txt",
+    "pi-packages/*/package-lock.json",
+    "installer/manifest.toml",
+]
+command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes'
