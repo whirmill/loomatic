@@ -1,7 +1,8 @@
 """The checks pytest runs as subprocesses (scripts/test_script_checks.py) instead of collecting them itself.
 
-- GATE_SCRIPTS: the source-only gates (check_*.py), plain scripts by design.
-- Node tests: every scripts/test_*.mjs, run with the PATH node (TypeScript type stripping, Node >= 23.6).
+- GATE_SCRIPTS: the source-only gates (check_*.py), plain scripts by design; each by its repository path.
+- Node tests: every test_*.mjs of NODE_TEST_DIRS, by repository path, run with the PATH node (TypeScript type
+  stripping, Node >= 23.6). Stage 7 adds each moved .mjs test location here until its package workflow runs it.
 """
 from __future__ import annotations
 
@@ -12,15 +13,19 @@ SCRIPTS = ROOT / "scripts"
 
 # Each gate with its arguments (the codex ones check the repository source only, not an installed Codex).
 GATE_SCRIPTS = (
-    ("check_codex_agents.py",),
-    ("check_codex_plugins.py", "--source-only"),
-    ("check_codex_skills.py", "--source-only"),
-    ("check_third_party.py",),
-    ("check_external_model_policy.py",),
-    ("check_lane_types.py",),
-    ("check_gate_python.py",),
+    ("scripts/check_codex_agents.py",),
+    ("scripts/check_codex_plugins.py", "--source-only"),
+    ("scripts/check_codex_skills.py", "--source-only"),
+    ("scripts/check_third_party.py",),
+    ("scripts/check_external_model_policy.py",),
+    ("scripts/check_lane_types.py",),
+    ("tests/testkit/src/loomatic_testkit/check_gate_python.py",),
 )
+
+# The directories whose test_*.mjs the legacy Node runner discovers.
+NODE_TEST_DIRS = ("scripts", "tests/pi-testkit")
 
 
 def node_tests() -> list[str]:
-    return sorted(path.name for path in SCRIPTS.glob("test_*.mjs"))
+    return sorted(path.relative_to(ROOT).as_posix() for directory in NODE_TEST_DIRS
+                  for path in (ROOT / directory).glob("test_*.mjs"))

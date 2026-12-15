@@ -1,5 +1,8 @@
-# The repository's Python tooling: the test runner (pytest + pytest-xdist) and the lint rules (ruff). Not a package:
-# nothing is built or installed from here; the bootstrap and every script stay standard-library only.
+# The repository's Python tooling: the test runner (pytest + pytest-xdist), the lint rules (ruff) and the uv workspace
+# root. Not a package itself: nothing is built or installed from here; the bootstrap and every script stay
+# standard-library only. The workspace members (stage 7 layout, #174): installer, tools/* and tests/testkit; the
+# literal and the glob may match nothing yet. Only the test kit is a built package (its pytest plugin's entry point);
+# the other members are `package = false` and their tests use `pythonpath = ["lib"]`.
 [project]
 name = "loomatic"
 version = "0"
@@ -11,6 +14,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "loomatic-testkit",
     "pytest==9.2.0",
     "pytest-xdist==3.8.0",
     "ruff==0.17.7",
@@ -23,11 +27,20 @@ exclude-newer = "2026-12-01T00:00:00Z"
 # ruff follows its own bootstrap cutoff ([dependencies.ruff]): the day after 0.17.7 reached PyPI.
 exclude-newer-package = { ruff = "2026-12-11T00:00:00Z" }
 
+[tool.uv.workspace]
+members = ["installer", "tools/*", "tests/testkit"]
+
+[tool.uv.sources]
+# `uv sync --locked` installs the test kit (and its pytest plugin) with the dev group: no --all-packages.
+loomatic-testkit = { workspace = true }
+
 [tool.pytest.ini_options]
 minversion = "9.0"
-testpaths = ["scripts"]
+# scripts/ and, until 7f retires these additions (stage 7 rules), each moved test location.
+testpaths = ["scripts", "tests/testkit", "tests/pi-testkit"]
 # The unittest suites, the pytest-style tests and the subprocess shim (scripts/test_script_checks.py) that runs
-# the Node tests and the gate scripts; check_*.py gates stay plain scripts.
+# the Node tests and the gate scripts; check_*.py gates stay plain scripts. The hermetic environment comes from the
+# test kit's plugin (tests/testkit, loaded by its pytest11 entry point).
 python_files = ["test_*.py"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "-p", "no:legacypath"]
 xfail_strict = true

@@ -12,8 +12,8 @@ import pytest
 
 import check_all
 
-# Stands for `python -m pytest`: logs its argv; the first run fails tests/b and tests/a[sub] (recorded as conftest.py
-# records them), the retry (test ids as arguments) exits with the code in $FAKE_DIR/retry.code.
+# Stands for `python -m pytest`: logs its argv; the first run fails tests/b and tests/a[sub] (recorded as the testkit's
+# plugin records them), the retry (test ids as arguments) exits with the code in $FAKE_DIR/retry.code.
 FAKE_PYTEST = """
 import json, os, sys
 from pathlib import Path
@@ -215,7 +215,7 @@ def test_the_hermetic_environment() -> None:
 
 def test_the_conftest_records_failed_tests_and_subtests_under_xdist(tmp_path: Path) -> None:
     """The real record check_all retries from: a plain failure and a unittest subTest failure, replayed from xdist
-    workers; a passing test is not in it."""
+    workers; a passing test is not in it. The testkit's plugin writes it, loaded by its entry point alone (no -p)."""
     (tmp_path / "test_sample.py").write_text(
         "import unittest\n"
         "class T(unittest.TestCase):\n"
@@ -225,11 +225,9 @@ def test_the_conftest_records_failed_tests_and_subtests_under_xdist(tmp_path: Pa
         "        for i in range(2):\n"
         "            with self.subTest(i=i):\n                self.assertEqual(i, 0)\n")
     cache = tmp_path / "cache"
-    scripts = Path(check_all.__file__).resolve().parent
-    result = subprocess.run([sys.executable, "-m", "pytest", "-p", "conftest", "-c", os.devnull, "--rootdir",
+    result = subprocess.run([sys.executable, "-m", "pytest", "-c", os.devnull, "--rootdir",
                              str(tmp_path), "-o", f"cache_dir={cache}", "-n", "1", "-q", str(tmp_path)],
-                            cwd=tmp_path, env=os.environ | {"PYTHONPATH": str(scripts)}, capture_output=True,
-                            text=True, check=False)
+                            cwd=tmp_path, env=dict(os.environ), capture_output=True, text=True, check=False)
     assert result.returncode == 1, result.stdout + result.stderr
     assert check_all.failed_tests(cache) == ["test_sample.py::T::test_plain", "test_sample.py::T::test_sub"]
 
@@ -328,7 +326,8 @@ def test_hermetic_env_strips_multiplexer_and_harness_variables() -> None:
 
 
 def test_conftest_isolates_home_and_strips_caller_mux_and_harness_vars(tmp_path: Path) -> None:
-    # fable-b #10: the local pytest gate must not inherit the caller's real HOME or mux/harness variables.
+    # fable-b #10: the local pytest gate must not inherit the caller's real HOME or mux/harness variables. Any pytest
+    # run of the workspace gets that from the testkit's plugin, loaded by its entry point alone (no -p, no PYTHONPATH).
     caller_home = tmp_path / "real-home"
     caller_home.mkdir()
     uv_cache = tmp_path / "uv-cache"
@@ -352,10 +351,8 @@ def test_conftest_isolates_home_and_strips_caller_mux_and_harness_vars(tmp_path:
         f"    Path({str(out_file)!r}).write_text(json.dumps(data))\n"
     )
     cache = tmp_path / "cache"
-    scripts = Path(check_all.__file__).resolve().parent
     caller_env = {
         **os.environ,
-        "PYTHONPATH": str(scripts),
         "HOME": str(caller_home),
         "UV_CACHE_DIR": str(uv_cache),
         "HERDR_ENV": "1",
@@ -373,16 +370,16 @@ def test_conftest_isolates_home_and_strips_caller_mux_and_harness_vars(tmp_path:
         "PI_ENGRAM_HOME": str(caller_home / ".engram"),
     }
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "conftest", "-c", os.devnull, "--rootdir", str(tmp_path),
+        [sys.executable, "-m", "pytest", "-c", os.devnull, "--rootdir", str(tmp_path),
          "-o", f"cache_dir={cache}", "-q", str(tmp_path / "test_probe.py")],
         cwd=tmp_path, env=caller_env, capture_output=True, text=True, check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     observed = json.loads(out_file.read_text())
     assert observed["home"] and observed["home"] != str(caller_home), (
-        f"conftest inherited caller HOME {caller_home!s}"
+        f"the plugin inherited caller HOME {caller_home!s}"
     )
-    assert observed["leaked"] == {}, f"conftest leaked caller mux/harness vars: {observed['leaked']}"
+    assert observed["leaked"] == {}, f"the plugin leaked caller mux/harness vars: {observed['leaked']}"
     assert observed["uv_cache_dir"] == str(uv_cache)
 
 

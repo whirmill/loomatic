@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Run the deterministic, source-only repository validation gate: pytest over scripts/, around it.
+"""Run the deterministic, source-only repository validation gate: pytest over its testpaths, around it.
 
-The suite is pytest's (pyproject.toml, scripts/conftest.py): the unittest and pytest tests under scripts/, and
-through one shim (scripts/test_script_checks.py) the Node tests (scripts/test_*.mjs),
-the source-only gate scripts (check_*.py) and the bootstrap dry run. Every test gets the hermetic environment
-below (a temporary HOME of its own; no installed runtime, login, network or machine state), and the run fails if
+The suite is pytest's (pyproject.toml's testpaths: scripts/, tests/testkit, tests/pi-testkit; the testkit's pytest
+plugin and scripts/conftest.py): the unittest and pytest tests, and through one shim (scripts/test_script_checks.py)
+the Node tests (scripts/test_*.mjs, tests/pi-testkit/test_*.mjs), the source-only gate scripts (check_*.py) and the
+bootstrap dry run. Every test gets the hermetic environment
+of the test kit (loomatic_testkit.environment; a temporary HOME of its own; no installed runtime, login, network or machine state), and the run fails if
 a fake-rex process of it is left (check_fake_rex_orphans.py). pytest comes from this interpreter when it has
 pytest and pytest-xdist, else from `uv run --locked` (the pyproject's dev group). `uv run pytest -n auto` runs the
 same suite without the retry and the flags below.
@@ -13,7 +14,7 @@ same suite without the retry and the flags below.
 as they are: `check_all.py -- scripts/test_forge_task.py -k finish` runs a selection (a lane runs the tests of its
 area this way, or with `uv run pytest` directly).
 
-A failed run is retried once (--no-retry: never): only the failed tests (their ids as scripts/conftest.py records
+A failed run is retried once (--no-retry: never): only the failed tests (their ids as the testkit plugin records
 them, a unittest subTest's included), without workers, with the same environment. Passing then makes them flaky: the gate passes and ends with a `[check_all] FLAKY
 <test>` line for each; failing again fails it. Pytest arguments that stop the run early (-x, --exitfirst,
 --maxfail, --stepwise) turn the retry off: tests a stopped run never reached would otherwise pass unseen. Every
@@ -46,7 +47,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -55,57 +55,18 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
-# The lane markers the source checks drop (lane_markers.py).
 sys.path.append(str(ROOT / "mux/lib"))
+# The test kit's environment helpers (tests/testkit), importable whether or not this interpreter is the workspace's.
+sys.path.append(str(ROOT / "tests/testkit/src"))
 
 from check_claude_runtime import pinned_claude  # noqa: E402
 from check_rex_runtime import missing_rex_cli  # noqa: E402
-from lane_markers import without_lane_markers  # noqa: E402
+# The source checks' environment: the pytest plugin (loomatic_testkit.plugin) gives every test the same one.
+from loomatic_testkit.environment import CALLER_VARIABLES, hermetic_env, source_environment  # noqa: E402,F401
 
 
 def repo_root() -> Path:
     return ROOT
-
-
-def source_environment(environ: Mapping[str, str]) -> dict[str, str]:
-    """The environment of the source checks."""
-    env = dict(environ)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    # Hermetic checks must not read the user's global Git config (~/.gitconfig and its local include).
-    env["GIT_CONFIG_GLOBAL"] = "/dev/null"
-    # Never the real Rex CLI: an install into a temporary home skips rex skill setup (rex_agents.py).
-    env["LOOMATIC_REX_AGENT_SETUP"] = "0"
-    # Nor the real Herdr CLI: it skips herdr integration install too (herdr_agents.py).
-    env["LOOMATIC_HERDR_AGENT_SETUP"] = "0"
-    # No Rex notice on the terminal the gate runs in (mux_shared.terminal_notice): a test opts in with its own pty.
-    env["MUX_NOTICE_TTY"] = "none"
-    return env
-
-
-# The caller's multiplexer session and harness homes, never inherited by the source checks.
-CALLER_VARIABLES = ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER",
-                    "REX_BIN_DIR", "REX_APP", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR",
-                    "PI_ENGRAM_HOME")
-
-
-def hermetic_env(env: dict[str, str]) -> dict[str, str]:
-    """The source checks' environment, without the caller's lane exec-time guard."""
-    # A lane keeps its guard active in its own commands, but source checks must behave the same way inside and
-    # outside that lane (lane_markers.py: its variables, shim PATH entries and Git hook pairs).
-    env = without_lane_markers(env)
-
-    # The tests give each fixture its own HOME; an XDG base directory set by the caller (CI runners set
-    # XDG_CONFIG_HOME) would point readers back at the real home.
-    for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
-        env.pop(key, None)
-
-    # No test touches the real heavy slots: a caller's LANE_HEAVY_DIR goes and LANE_HEAVY_DIR_REQUIRED=1 refuses the
-    # shared default; LANE_HEAVY_CPU_SAMPLE_S=0: no test samples the machine's real CPU (lane start's admission
-    # then applies the load-average rule; the CPU tests inject their sample). The caller's multiplexer pane and the
-    # harness homes go too: a test must not reach the caller's Rex or Herdr session or real config.
-    dropped = ("LANE_HEAVY_DIR", "LANE_HEAVY_DIR_REQUIRED", "LANE_HEAVY_CPU_SAMPLE_S", *CALLER_VARIABLES)
-    return {key: value for key, value in env.items() if key not in dropped} | {"LANE_HEAVY_DIR_REQUIRED": "1",
-                                                                               "LANE_HEAVY_CPU_SAMPLE_S": "0"}
 
 
 FAILED = "[check_all] FAILED "
@@ -182,7 +143,7 @@ def pytest_command() -> list[str]:
 
 
 def failed_tests(cache: Path) -> list[str]:
-    """The ids of the tests that failed in the last run, as scripts/conftest.py records them (FAILED_KEY; a subTest's
+    """The ids of the tests that failed in the last run, as the testkit's plugin records them (FAILED_KEY; a subTest's
     failure included, which pytest's own --last-failed record leaves out)."""
     try:
         names = json.loads((cache / "v/check_all/failed").read_text())
@@ -259,14 +220,14 @@ MUX_JOB = ("mux/bin/mux-job", "mux/lib/mux_dispatch/", "mux/lib/mux_job/", "mux/
 HARNESS_CONFIG = "scripts/harness_config.py"
 RUNTIME = {
     "pi": (("pi/", "skills/", "contracts/", "engram/", "mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
-            "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "scripts/pi_sdk.mjs",
-            "scripts/lane_markers.mjs", HARNESS_CONFIG),
+            "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "tests/pi-testkit/pi_sdk.mjs",
+            "tests/pi-testkit/lane_markers.mjs", HARNESS_CONFIG),
            "pi-coding-agent"),
     "claude": (("claude/", "skills/", "contracts/", "scripts/claude_config.py", "scripts/skill_selection.py",
                 "scripts/check_claude_runtime.py", HARNESS_CONFIG),
                "claude-code"),
     "worktrunk": (("worktrunk/", "scripts/worktrunk_config.py", "scripts/check_worktrunk_runtime.py",
-                   "scripts/lane_markers.py", HARNESS_CONFIG), "worktrunk"),
+                   "tests/testkit/src/lane_markers.py", HARNESS_CONFIG), "worktrunk"),
     # Both backends' checks cover all of mux/: their own packages, and the shared modules' installed copies.
     "herdr": (("herdr/", "mux/", "scripts/check_herdr_runtime.py", HARNESS_CONFIG), "herdr"),
     # It copies the shared skills/ tree and the Pi package's engram-memory skill too.

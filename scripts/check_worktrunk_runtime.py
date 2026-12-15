@@ -14,12 +14,15 @@ import re
 import shutil
 import subprocess
 import tempfile
+import sys
 import tomllib
 from pathlib import Path
 
-from lane_markers import without_lane_markers
-
 ROOT = Path(__file__).resolve().parents[1]
+# The test kit's lane_markers.py, whether or not this interpreter is the workspace's.
+sys.path.append(str(ROOT / "tests/testkit/src"))
+
+from lane_markers import without_lane_markers  # noqa: E402
 MANIFEST = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
 CONFIG = ROOT / "worktrunk/.config/worktrunk/config.toml"
 BRANCH = "test/runtime-check"

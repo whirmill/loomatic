@@ -1,0 +1,9 @@
+{
+  "name": "loomatic",
+  "private": true,
+  "description": "The npm workspace root: the Pi packages (pi-packages/*) and the Node test kit (tests/pi-testkit)",
+  "workspaces": [
+    "pi-packages/*",
+    "tests/pi-testkit"
+  ]
+}

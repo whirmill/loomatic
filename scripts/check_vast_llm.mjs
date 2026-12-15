@@ -7,7 +7,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {resolvePiSdk} from './pi_sdk.mjs';
+import {resolvePiSdk} from '../tests/pi-testkit/pi_sdk.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sdkPath = resolvePiSdk();

@@ -71,9 +71,11 @@ pi/.pi/agent/packages/**/node_modules/
 # Worker transcripts/ownership stay local; only portable config is versioned.
 pi/.pi/agent/pi-subagent/*/
 
-# The uv project environment and pytest cache (pyproject.toml).
+# The uv workspace environment and pytest cache (pyproject.toml), and the npm workspace's installs (package.json):
+# recreated by `uv sync --locked` and `npm ci` (wt-hydrate in a new worktree), never copied or committed.
 .venv/
 .pytest_cache/
+node_modules/
 
 # Claude Code and Antigravity runtime, auth and machine-local overrides; only the portable baselines
 # (CLAUDE.md, settings.json, GEMINI.md, antigravity-cli/settings.json) are versioned.

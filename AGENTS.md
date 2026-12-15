@@ -60,10 +60,11 @@ Flags are in each command's `--help`; components, overlays and validation in `do
 
 Typed, standard-library-first Python: `from __future__ import annotations`, `Path`, dataclasses where useful,
 explicit `main()`, `tomllib`/`json` over ad hoc parsing, snake_case, executable command scripts. Tests run under
-pytest (root `pyproject.toml`, `scripts/conftest.py`): `scripts/test_*.py` (regressions, unittest or pytest style),
-and through `scripts/test_script_checks.py` the `scripts/check_*.py` gates, `scripts/test_*.mjs` (Pi packages, run
-with `node`) and the suites that need a process of their own. Keep them hermetic: temporary homes, never real user
-state; a PATH with system directories comes from `gate_python.system_path()`.
+pytest (root `pyproject.toml`, a uv workspace whose `uv sync --locked` installs the test kit `tests/testkit` and its
+plugin; `scripts/conftest.py`): `scripts/test_*.py` and the stage 7 test locations (regressions, unittest or pytest
+style), and through `scripts/test_script_checks.py` the `check_*.py` gates, `test_*.mjs` (Pi packages and
+`tests/pi-testkit`, run with `node`) and the suites that need a process of their own. Keep them hermetic: temporary
+homes, never real user state; a PATH with system directories comes from `gate_python.system_path()` (the test kit).
 
 The gate is split (`docs/orchestration.md`, the develop flow): a lane runs only the focused tests of its area. Feature
 pull requests target `develop` and run no CI: before their merge, the lane's focused tests, `python3

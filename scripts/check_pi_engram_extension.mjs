@@ -8,8 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL,fileURLToPath} from 'node:url';
-import {resolvePiSdk} from './pi_sdk.mjs';
-import {dropLaneMarkers} from './lane_markers.mjs';
+import {resolvePiSdk} from '../tests/pi-testkit/pi_sdk.mjs';
+import {dropLaneMarkers} from '../tests/pi-testkit/lane_markers.mjs';
 
 // The disposable Git repos and memory home behave the same inside a delegated lane: no lane marker reaches them.
 dropLaneMarkers();

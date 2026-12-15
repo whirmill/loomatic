@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
 PACKAGE = "@earendil-works/pi-coding-agent"
 SHIM_HEAD = "#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexport PI_SKIP_VERSION_CHECK=1\n"
@@ -33,7 +33,7 @@ def executable(path: Path, text: str) -> Path:
 @unittest.skipUnless(NODE, "node is not installed")
 class PiSdkResolve(unittest.TestCase):
     def node(self, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([NODE, "--input-type=module", "-e", RESOLVE, (ROOT / "scripts/pi_sdk.mjs").as_uri(), *args],
+        return subprocess.run([NODE, "--input-type=module", "-e", RESOLVE, (ROOT / "tests/pi-testkit/pi_sdk.mjs").as_uri(), *args],
                               env=env, text=True, capture_output=True, timeout=30, check=False)
 
     def sdk(self, root: Path, version: str = "1.9.1") -> tuple[Path, Path]:
