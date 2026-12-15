@@ -20,6 +20,36 @@ from engram_config import APP_MODULES, CLI_SOURCE, SKILL_SOURCE
 import skill_selection
 from harness_config import RetiredKeys, drop_retired_entries, drop_retired_keys, load_retired, read_json, same_json
 
+# The Pi packages' sources (#174); each installs into <agent>/packages/<its directory name>.
+PACKAGES_SOURCE = "pi-packages"
+GPU_KITS = ("colab", "vast", "azure")
+# Package directory -> its installed files, from the package root: exact files, not whole package trees (never copy
+# caches, node_modules or machine-local additions from a development checkout). ENGRAM_ASSEMBLY gives the sources of
+# pi-engram-memory's assembled ones.
+PACKAGE_FILES = {
+    # The three GPU kits' extensions and gpu-job.ts, the mux-job runner they import by relative path (not an extension).
+    "pi-gpu": ("package.json", "README.md", "gpu-job.ts", *(f"{kit}/{name}" for kit in GPU_KITS
+                                                             for name in ("index.ts", "README.md"))),
+    "pi-loomatic-core": ("package.json", "README.md", "index.ts", "blocked.ts", "root-notify.ts", "activity.ts",
+                         "herdr-status.ts", "wake.ts", "background.ts", "sanitize-context.ts", "rex-status.ts"),
+    # Its node_modules come from the lockfile (bootstrap runs npm ci there), never from this checkout.
+    "pi-render": ("package.json", "package-lock.json", "README.md", "NOTICE", "index.ts",
+                  *(f"src/{name}.ts" for name in ("chrome", "diff", "highlight", "renderers", "view"))),
+    "pi-engram-memory": ("package.json", "README.md", *(f"cli/engram_app/{name}" for name in APP_MODULES),
+                         "cli/engram_memory.py", "extensions/engram.ts", "skills/engram-memory/SKILL.md"),
+}
+# The GPU kits' one package. The baseline lists it inactive ({"source": GPU_PACKAGE, "extensions": []}); a kit's
+# component enables its extension alone by adding the path below to that entry's `extensions` filter (Pi matches
+# filter paths relative to the package root, without "./"), and a Pi sync keeps the entry as it finds it.
+GPU_PACKAGE = "./packages/pi-gpu"
+GPU_EXTENSIONS = {kit: f"{kit}/index.ts" for kit in GPU_KITS}
+# Until #174 each kit was its own package (its plain source when enabled, {"source": ..., "extensions": []} inactive),
+# and pi-loomatic-core and pi-engram-memory were loomatic-core and engram-memory: sync migrates their exact former
+# entries (migrate_packages; pi/retired-settings.toml lists them).
+FORMER_GPU_PACKAGES = {kit: f"./packages/pi-{kit}" for kit in GPU_KITS}
+RENAMED_PACKAGES = {"./packages/loomatic-core": "./packages/pi-loomatic-core",
+                    "./packages/engram-memory": "./packages/pi-engram-memory"}
+
 RETIRED_SETTINGS = Path(__file__).resolve().parents[1] / "pi/retired-settings.toml"
 # safe-run lives with the other helper commands (tools/helpers, #174); the Pi component installs it.
 SAFE_RUN_SOURCE = "tools/helpers/bin/safe-run"
@@ -90,31 +120,81 @@ def source_roots(repo: Path, home: Path, optional: Iterable[str] | None = None) 
     target = home / ".pi/agent"
     roots = [(source / name, target / name, False)
              for name in ("AGENTS.md", "prompts/review.md", "prompts/plan.md", "prompts/handoff.md", "themes/claude-dark-teal.json")]
-    # Exact files, not whole package trees: never copy caches, node_modules or
-    # machine-local additions from a development checkout.
-    package_files = {
-        "pi-colab": ("package.json", "README.md", "index.ts"),
-        "pi-vast": ("package.json", "README.md", "index.ts"),
-        "pi-azure": ("package.json", "README.md", "index.ts"),
-        # Not a Pi package: the mux-job runner the three GPU kits import by relative path.
-        "pi-gpu-common": ("gpu-job.ts",),
-        "loomatic-core": ("package.json", "README.md", "index.ts", "blocked.ts", "root-notify.ts",
-                          "activity.ts", "herdr-status.ts", "wake.ts", "background.ts", "sanitize-context.ts",
-                          "rex-status.ts"),
-        # Its node_modules come from the lockfile (bootstrap runs npm ci there), never from this checkout.
-        "pi-render": ("package.json", "package-lock.json", "README.md", "NOTICE", "index.ts",
-                      *(f"src/{name}.ts" for name in ("chrome", "diff", "highlight", "renderers", "view"))),
-        "engram-memory": ("package.json", "README.md", *(f"cli/engram_app/{name}" for name in APP_MODULES), "cli/engram_memory.py",
-                          "extensions/engram.ts", "skills/engram-memory/SKILL.md"),
-    }
-    roots.extend((repo / ENGRAM_ASSEMBLY[name] if package == "engram-memory" and name in ENGRAM_ASSEMBLY
-                  else source / "packages" / package / name, target / "packages" / package / name, False)
-                 for package, files in package_files.items() for name in files)
+    roots.extend((repo / ENGRAM_ASSEMBLY[name] if package == "pi-engram-memory" and name in ENGRAM_ASSEMBLY
+                  else repo / PACKAGES_SOURCE / package / name, target / "packages" / package / name, False)
+                 for package, files in PACKAGE_FILES.items() for name in files)
     roots.extend((origin, target / "skills" / name / relative, False)
                  for name, relative, origin in skill_selection.whitelist(repo, home, optional))
     roots.extend((repo / source, home / ".local/bin" / Path(source).name, False)
                  for source in (SAFE_RUN_SOURCE, PI_MEMORY_SOURCE))
     return roots
+
+
+def source_of(item: Any) -> str | None:
+    """A settings package entry's source: the string itself, or an object's string "source"; None otherwise."""
+    source = item if isinstance(item, str) else item.get("source") if isinstance(item, dict) else None
+    return source if isinstance(source, str) else None
+
+
+def with_gpu_extensions(item: Any, extensions: Iterable[str]) -> Any:
+    """The pi-gpu entry ITEM also loading EXTENSIONS: added to its `extensions` filter, in order, other options kept. An
+    entry without a filter (the plain source, or an object without `extensions`) already loads every kit."""
+    if not isinstance(item, dict) or not isinstance(item.get("extensions"), list):
+        return item
+    return {**item, "extensions": list(dict.fromkeys([*item["extensions"], *extensions]))}
+
+
+def enable_gpu_kit(settings: dict[str, Any], kit: str) -> dict[str, Any]:
+    """Settings with KIT's pi-gpu extension enabled, as the kit's component installs it.
+
+    The pi-gpu entry keeps its place and other options and gains the kit's extension in its filter (later duplicates
+    of the entry are dropped); an absent entry is appended loading that extension alone, so a home with one kit loads
+    only its command. The kit's own former package entry, in its exact active or inactive form, goes."""
+    packages = settings.get("packages", [])
+    if not isinstance(packages, list):
+        raise ValueError("Pi packages must be an array")
+    former = FORMER_GPU_PACKAGES[kit]
+    result, seen = [], False
+    for item in packages:
+        if same_json(item, former) or same_json(item, {"source": former, "extensions": []}):
+            continue
+        if source_of(item) == GPU_PACKAGE:
+            if seen:
+                continue
+            item, seen = with_gpu_extensions(item, [GPU_EXTENSIONS[kit]]), True
+        result.append(item)
+    if not seen:
+        result.append({"source": GPU_PACKAGE, "extensions": [GPU_EXTENSIONS[kit]]})
+    return {**settings, "packages": result}
+
+
+def migrate_packages(packages: list[Any]) -> list[Any]:
+    """PACKAGES with the exact former entries of the packages #174 renamed in their new form, where they stood.
+
+    "./packages/loomatic-core" and "./packages/engram-memory" take their new sources. A GPU kit's former entry maps to
+    the pi-gpu entry's filter: the active form (the plain source) adds its kit's extension, the inactive one (the
+    baseline's `"extensions": []`) adds none; the first of them becomes the pi-gpu entry when there is none yet, and
+    an existing pi-gpu entry keeps its place and other options. Any other form of a former package is the user's and
+    stays (pi/retired-settings.toml retires only the exact entries)."""
+    def former_kit(item: Any) -> str | None:
+        return next((kit for kit, source in FORMER_GPU_PACKAGES.items()
+                     if same_json(item, source) or same_json(item, {"source": source, "extensions": []})), None)
+    kits = [former_kit(item) for item in packages]
+    active = [GPU_EXTENSIONS[kit] for kit, item in zip(kits, packages) if kit and isinstance(item, str)]
+    gpu = any(source_of(item) == GPU_PACKAGE for item in packages)
+    result: list[Any] = []
+    for item, kit in zip(packages, kits):
+        if kit:
+            if gpu:
+                continue
+            item, gpu = {"source": GPU_PACKAGE, "extensions": []}, True
+        elif isinstance(item, str) and item in RENAMED_PACKAGES:
+            item = RENAMED_PACKAGES[item]
+        result.append(item)
+    first = next((index for index, item in enumerate(result) if source_of(item) == GPU_PACKAGE), None)
+    if active and first is not None:
+        result[first] = with_gpu_extensions(result[first], active)
+    return result
 
 
 def package_identity(source: str) -> str:
@@ -194,7 +274,7 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
     packages = result.get("packages", [])
     if not isinstance(packages, list):
         raise ValueError("Pi packages must be an array")
-    source_of = lambda item: item if isinstance(item, str) else item["source"]
+    packages = migrate_packages(packages)
     replacements = {package_identity(source_of(item)): item for item in baseline["packages"]}
     updated: list[Any] = []
     seen: set[str] = set()
@@ -207,7 +287,9 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
             identity = package_identity(source_of(replacement))
             if identity in seen:
                 continue
-            if isinstance(replacement, dict):
+            if source == GPU_PACKAGE:
+                pass  # the GPU kits' activation: the entry stays as the kits' components and the user left it
+            elif isinstance(replacement, dict):
                 # Preserve package options except the explicitly managed resource filters.
                 item = {**(item if isinstance(item, dict) else {}), **replacement}
             else:

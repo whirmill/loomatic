@@ -58,10 +58,12 @@ class CustomKind:
     skills: bool = False  # module.plan(..., optional=<this run's enabled optional skills>) (skills/selection.toml)
 
 
+# The GPU kits' Pi package (#174), which each kit installs whole.
+GPU_PACKAGE = f"{pi_config.PACKAGES_SOURCE}/pi-gpu"
 CUSTOM_KINDS: dict[str, CustomKind] = {
     "sync_codex": CustomKind(("codex", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"),
                              "render_codex_config.py", "codex"),
-    "sync_pi": CustomKind(("pi", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts", "tools/gpu/catalog",
+    "sync_pi": CustomKind(("pi", pi_config.PACKAGES_SOURCE, "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts", "tools/gpu/catalog",
                            pi_config.SAFE_RUN_SOURCE, pi_config.PI_MEMORY_SOURCE, "tools/engram/lib"), "pi_config.py", "pi"),
     "sync_claude": CustomKind(("claude", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"), "claude_config.py",
                               "managed", claude_config, "Claude", skills=True),
@@ -77,15 +79,15 @@ CUSTOM_KINDS: dict[str, CustomKind] = {
                                  worktrunk_config, "Worktrunk", preflight=True, home_paths=True),
     "sync_orchestration": CustomKind((orchestration_config.SKILL,), "orchestration_config.py", "managed",
                                      orchestration_config, "Orchestration", preflight=True, home_paths=True),
-    "sync_colab_llm": CustomKind(("tools/gpu/providers/colab", "tools/gpu/catalog"), "tools/gpu/install/colab_llm.py",
+    "sync_colab_llm": CustomKind(("tools/gpu/providers/colab", "tools/gpu/catalog", GPU_PACKAGE), "tools/gpu/install/colab_llm.py",
                                  "kit", colab_llm, "Colab"),
     # vast-llm ships colab_profiles.py and the shared flow too.
     "sync_vast_llm": CustomKind(("tools/gpu/providers/vast", "tools/gpu/lib/flow.sh", "tools/gpu/catalog",
-                                 "tools/gpu/providers/colab/lib/colab_profiles.py"), "tools/gpu/install/vast_llm.py",
+                                 "tools/gpu/providers/colab/lib/colab_profiles.py", GPU_PACKAGE), "tools/gpu/install/vast_llm.py",
                                 "kit", vast_llm, "vast-llm"),
     # azure-llm ships vast-llm's instance scripts, profiles, flow and bench, and colab_profiles.py.
     "sync_azure_llm": CustomKind(("tools/gpu/providers/azure", "tools/gpu/providers/vast", "tools/gpu/lib/flow.sh",
-                                  "tools/gpu/catalog", "tools/gpu/providers/colab/lib/colab_profiles.py"),
+                                  "tools/gpu/catalog", "tools/gpu/providers/colab/lib/colab_profiles.py", GPU_PACKAGE),
                                  "tools/gpu/install/azure_llm.py", "kit", azure_llm, "azure-llm"),
 }
 # The installer itself, split across modules, with the shared modules every component's sync, download and

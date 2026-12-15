@@ -14,9 +14,10 @@ from pathlib import Path
 
 # Share exactly the same provider merge with the installed pi-sync command.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "providers/colab/lib"))
-from colab_profiles import allow_models, enable_package, fingerprint, load_profiles, merge_models, provider, read_object, safe_target, write_private
+from colab_profiles import allow_models, fingerprint, load_profiles, merge_models, provider, read_object, safe_target, write_private
 from colab_profiles import configuration_lock as configuration_lock  # re-exported: bootstrap_app/install.py uses it
 from loomatic_paths import RECEIPT_NAME
+from pi_config import PACKAGE_FILES, PACKAGES_SOURCE, enable_gpu_kit
 
 SOURCES = ("colab-llm", "ssh_config", "lib/colab_profiles.py", "lib/hfsize.py", "lib/proxy.sh",
            "remote/setup.sh", "remote/serve.sh", "remote/probe.sh", "remote/cache.sh")
@@ -104,26 +105,22 @@ def agent_dir(home: Path) -> Path:
     return agent
 
 
-PACKAGE = ("package.json", "README.md", "index.ts")
-# The mux-job runner every GPU kit's index.ts imports by relative path: not a Pi package, installed with each kit
-# (pi-colab, pi-vast, pi-azure), so a home that enables only one of them still loads it.
-GPU_COMMON = ("gpu-job.ts",)
+# The GPU kits' one Pi package (pi-packages/pi-gpu, #174): its three extensions and gpu-job.ts, the mux-job runner they
+# import by relative path. Every kit installs all of it and enables only its own extension (pi_config.enable_gpu_kit),
+# so a home with one kit loads only that kit's command.
+PACKAGE = PACKAGE_FILES["pi-gpu"]
 
 
-def package_targets(agent: Path, package: str) -> list[Path]:
-    """The installed files of a GPU kit's Pi package and of the shared runner it imports."""
-    return [*(agent / "packages" / package / name for name in PACKAGE),
-            *(agent / "packages/pi-gpu-common" / name for name in GPU_COMMON)]
+def package_targets(agent: Path) -> list[Path]:
+    """The installed files of the GPU kits' Pi package."""
+    return [agent / "packages/pi-gpu" / name for name in PACKAGE]
 
 
-def package_files(repo: Path, agent: Path, package: str) -> dict[str, tuple[Path, bytes, int]]:
-    """Receipt name -> (target, content, mode) for a GPU kit's Pi package and the shared runner."""
-    source = repo / "pi/.pi/agent/packages"
-    files = {f"package/{name}": (agent / "packages" / package / name, (source / package / name).read_bytes(), 0o644)
-             for name in PACKAGE}
-    files.update({f"common/{name}": (agent / "packages/pi-gpu-common" / name,
-                                     (source / "pi-gpu-common" / name).read_bytes(), 0o644) for name in GPU_COMMON})
-    return files
+def package_files(repo: Path, agent: Path) -> dict[str, tuple[Path, bytes, int]]:
+    """Receipt name -> (target, content, mode) for the GPU kits' Pi package."""
+    source = repo / PACKAGES_SOURCE / "pi-gpu"
+    return {f"package/{name}": (agent / "packages/pi-gpu" / name, (source / name).read_bytes(), 0o644)
+            for name in PACKAGE}
 
 
 def paths(repo: Path, home: Path) -> list[Path]:
@@ -134,7 +131,7 @@ def paths(repo: Path, home: Path) -> list[Path]:
             code / "system-append.example.md", *receipt_paths(code),
             config / "profiles.json", config / "system-append.md",
             home / ".local/bin/colab-llm", agent / "models.json", agent / "settings.json",
-            *package_targets(agent, "pi-colab")]
+            *package_targets(agent)]
 
 
 def plan(repo: Path, home: Path) -> list[Write]:
@@ -159,7 +156,7 @@ def plan(repo: Path, home: Path) -> list[Write]:
         desired[f"code/{name}"] = (code / name, (repo / "tools/gpu/providers/colab" / source).read_bytes(), 0o644)
     launcher = f'#!/usr/bin/env bash\n# Managed Colab launcher by loomatic.\nexec {shlex.quote(str(code / "colab-llm"))} "$@"\n'
     desired["launcher"] = (home / ".local/bin/colab-llm", launcher.encode(), 0o755)
-    desired.update(package_files(repo, agent, "pi-colab"))
+    desired.update(package_files(repo, agent))
     writes: list[Write] = []
     new_hashes = {}
     for name, (target, content, mode) in desired.items():
@@ -179,7 +176,7 @@ def plan(repo: Path, home: Path) -> list[Write]:
     settings = agent / "settings.json"
     current_settings = read_object(settings)
     # A scoped model picker (enabledModels) must also find the colab models, or `/model colab/...` matches nothing.
-    merged_settings = allow_models(enable_package(current_settings, "./packages/pi-colab"), "colab/*")
+    merged_settings = allow_models(enable_gpu_kit(current_settings, "colab"), "colab/*")
     if merged_settings != current_settings:
         writes.append(Write(settings, (json.dumps(merged_settings, indent=2) + "\n").encode()))
     profile_path = config / "profiles.json" if (config / "profiles.json").exists() else repo / "tools/gpu/providers/colab/profiles.json"

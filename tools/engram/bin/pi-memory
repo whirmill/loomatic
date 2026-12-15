@@ -6,4 +6,4 @@ if [ ! -f "$py" ] || [ ! -x "$py" ]; then
   printf '%s\n' "pi-memory: no Python 3.11+ recorded at $py: rerun the Loomatic bootstrap with Python 3.11+" >&2
   exit 2
 fi
-exec "$py" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/packages/engram-memory/cli/engram_memory.py" "$@"
+exec "$py" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/packages/pi-engram-memory/cli/engram_memory.py" "$@"

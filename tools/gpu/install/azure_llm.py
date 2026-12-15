@@ -13,9 +13,10 @@ from pathlib import Path
 GPU = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(GPU / "providers/colab/lib"))
 sys.path.insert(0, str(GPU / "providers/azure/lib"))
-from colab_profiles import allow_models, enable_package, fingerprint, merge_models, read_object, safe_target  # noqa: E402
+from colab_profiles import allow_models, fingerprint, merge_models, read_object, safe_target  # noqa: E402
 from colab_llm import PACKAGE, Write, agent_dir, apply, package_files, package_targets, read_receipt, receipt_paths, receipt_writes  # noqa: E402,F401  (apply and PACKAGE are part of this module's interface)
 import azure_profiles  # noqa: E402
+from pi_config import enable_gpu_kit  # noqa: E402
 
 # Installed path -> repository source. The kit reuses vast-llm's instance scripts, profile validation, shared bash
 # flow and bench: they are installed next to it, so azure-llm works without the vast-llm component.
@@ -56,7 +57,7 @@ def paths(repo: Path, home: Path) -> list[Path]:
     agent = agent_dir(home)
     return [*(code / name for name in SOURCES), *receipt_paths(code), home / ".local/bin/azure-llm",
             config_path(home), agent / "models.json", agent / "settings.json",
-            *package_targets(agent, "pi-azure")]
+            *package_targets(agent)]
 
 
 def plan(repo: Path, home: Path) -> list[Write]:
@@ -77,7 +78,7 @@ def plan(repo: Path, home: Path) -> list[Write]:
                for name, source in SOURCES.items()}
     launcher = f'#!/usr/bin/env bash\n# Managed azure-llm launcher by loomatic.\nexec {shlex.quote(str(code / "azure-llm"))} "$@"\n'
     desired["launcher"] = (home / ".local/bin/azure-llm", launcher.encode(), 0o755)
-    desired.update(package_files(repo, agent, "pi-azure"))
+    desired.update(package_files(repo, agent))
     writes: list[Write] = []
     new_hashes = {}
     for name, (target, content, mode) in desired.items():
@@ -92,10 +93,10 @@ def plan(repo: Path, home: Path) -> list[Write]:
         writes.append(Write(target, content, mode))
     if not config_path(home).exists():
         writes.append(Write(config_path(home), CONFIG_TEMPLATE.encode(), 0o600))
-    # Installing the component is the explicit opt-in: enable the package (the Pi baseline lists it inactive).
+    # Installing the component is the explicit opt-in: enable its extension of pi-gpu (the Pi baseline lists it inactive).
     settings = agent / "settings.json"
     current_settings = read_object(settings)
-    merged_settings = allow_models(enable_package(current_settings, "./packages/pi-azure"), "azure/*")
+    merged_settings = allow_models(enable_gpu_kit(current_settings, "azure"), "azure/*")
     if merged_settings != current_settings:
         writes.append(Write(settings, (json.dumps(merged_settings, indent=2) + "\n").encode()))
     models = agent / "models.json"

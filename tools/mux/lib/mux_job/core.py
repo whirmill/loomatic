@@ -380,7 +380,7 @@ PROGRAM_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,31}")
 SUBCOMMAND = re.compile(r"[a-z][a-z0-9-]{0,23}")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # Programs whose first positional word is a subcommand, not data, a URL or a credential
-# (pi/.pi/agent/packages/loomatic-core/activity.ts keeps the same list; scripts/test_pi_herdr_status.mjs checks it).
+# (pi-packages/pi-loomatic-core/activity.ts keeps the same list; its test/test_pi_herdr_status.mjs checks it).
 SUBCOMMAND_PROGRAMS = frozenset("""
 agent-memory apk apt apt-get asdf aws az bazel brew bun cargo cmake colima conda deno direnv dnf docker doctl
 dotnet dpkg engram flatpak fly flyctl forge-task gcloud gh git glab go gradle gsutil hatch hcloud helm herdr

@@ -12,7 +12,8 @@ from bootstrap_sync import atomic_write_bytes
 from loomatic_paths import LOCK_STAMP_NAME
 from render_contracts import INSTALLED, installed_contract
 from pi_config import (
-    ASK_USER_CONFIG, ASK_USER_SOURCE, load_api_keys as load_pi_api_keys, load_settings as load_pi_settings,
+    ASK_USER_CONFIG, ASK_USER_SOURCE, PACKAGES_SOURCE, load_api_keys as load_pi_api_keys,
+    load_settings as load_pi_settings,
     merge_api_keys as merge_pi_api_keys, merge_ask_user_question as merge_pi_ask_user,
     merge_models as merge_pi_models, merge_settings as merge_pi_settings,
     merge_web_access as merge_pi_web_access, package_identity, retired_settings, source_roots as pi_source_roots,
@@ -65,16 +66,9 @@ class PiMixin:
             target = self.home / relative
             self.materialize_repo_backed_target_path(target)
             current = load_pi_settings(target)
+            # pi-gpu ships inactive; merge_pi_settings keeps an existing entry's activation (the GPU kits' extensions
+            # filter) and maps the kits' former packages onto it.
             value = merge(current, load_pi_settings(self.repo_root / baseline))
-            if merge is merge_pi_settings:
-                # Colab, Vast and Azure ship inactive; an existing local entry keeps its activation choice.
-                for source in ("./packages/pi-colab", "./packages/pi-vast", "./packages/pi-azure"):
-                    previous = next((item for item in current.get("packages", []) if
-                        (item if isinstance(item, str) else item.get("source")) == source), None)
-                    if previous is not None:
-                        value["packages"] = [previous if
-                            (item if isinstance(item, str) else item.get("source")) == source else item
-                            for item in value["packages"]]
             if target.exists() and current == value:
                 continue
             self.runner.log(f"Merging managed Pi defaults into {target}")
@@ -153,7 +147,7 @@ class PiMixin:
             name = source.removeprefix("./packages/")
             if name == source or not name or "/" in name or name in {".", ".."}:
                 continue
-            lockfile = self.repo_root / "pi/.pi/agent/packages" / name / "package-lock.json"
+            lockfile = self.repo_root / PACKAGES_SOURCE / name / "package-lock.json"
             if lockfile.is_file():
                 found.append((name, lockfile))
         return found

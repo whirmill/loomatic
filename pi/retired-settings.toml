@@ -30,6 +30,13 @@ models = ["openai/gpt-6.1-sol", "openai/gpt-6-astra",
           "openai/gpt-6-luna", "zai/glm-5.3", "zai/glm-5.3-flash", "zai/glm-5.3-highspeed"]
 skills = []
 # 2026-12-11: herdr-lane-wait and pi-rex-status merged into ./packages/loomatic-core (#130).
-packages = ["./packages/herdr-lane-wait", "./packages/pi-rex-status"]
+# 2026-12-15: the packages moved to pi-packages/ (#174): loomatic-core and engram-memory renamed pi-loomatic-core and
+# pi-engram-memory, and the GPU kits' pi-colab, pi-vast and pi-azure (active and inactive) merged into pi-gpu. Sync
+# migrates these exact entries first (pi_config.migrate_packages: a kit active before stays active in pi-gpu's filter).
+packages = ["./packages/herdr-lane-wait", "./packages/pi-rex-status",
+            "./packages/loomatic-core", "./packages/engram-memory",
+            "./packages/pi-colab", { source = "./packages/pi-colab", extensions = [] },
+            "./packages/pi-vast", { source = "./packages/pi-vast", extensions = [] },
+            "./packages/pi-azure", { source = "./packages/pi-azure", extensions = [] }]
 web_search_keys = []
 models_json = []
