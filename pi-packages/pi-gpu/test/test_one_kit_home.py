@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The GPU kits' shared mux-job runner (pi/.pi/agent/packages/pi-gpu-common) reaches a home that enables one kit.
+"""The GPU kits' shared mux-job runner (pi-packages/pi-gpu) reaches a home that enables one kit.
 
 Each opt-in component (azure-llm, vast-llm, colab-llm) installs into a temporary home on its own; the installed
 kit is then loaded with node from that home. It reattaches a recorded, finished job through the shared runner, and
@@ -26,17 +26,17 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True  # importing the kits' source modules must not dirty the checkout
 from bootstrap import BootstrapApp  # noqa: E402
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[3]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
-COMMON = REPO / "pi/.pi/agent/packages/pi-gpu-common"
-# component, Pi package, command, state directory, recorded job (file stem, run, mux-job name), exit marker,
-# finished-job notice, launcher, a start command that needs no profile, the kit's own allowed variable
+COMMON = REPO / "pi-packages/pi-gpu"
+# component, its pi-gpu extension's directory, command, state directory, recorded job (file stem, run, mux-job name),
+# exit marker, finished-job notice, launcher, a start command that needs no profile, the kit's own allowed variable
 KITS = (
-    ("azure-llm", "pi-azure", "azure", "azure-llm", ("job", "azure-llm-1-2", "azure-llm"), "azure-llm",
+    ("azure-llm", "azure", "azure", "azure-llm", ("job", "azure-llm-1-2", "azure-llm"), "azure-llm",
      "azure prepare: ready", "azure-llm", "prepare", "AZURE_LLM_POLL"),
-    ("vast-llm", "pi-vast", "vast", "vast-llm", ("job", "vast-llm-1-2", "vast-llm"), "vast-llm", "vast prepare: ready",
+    ("vast-llm", "vast", "vast", "vast-llm", ("job", "vast-llm-1-2", "vast-llm"), "vast-llm", "vast prepare: ready",
      "vast-llm", "prepare", "VAST_LLM_POLL"),
-    ("colab-llm", "pi-colab", "colab", "colab-llm", ("job-llm", "colab-llm-llm-1-2", "colab-llm"), "colab-llm",
+    ("colab-llm", "colab", "colab", "colab-llm", ("job-llm", "colab-llm-llm-1-2", "colab-llm"), "colab-llm",
      "colab prepare: done", "colab-llm", "start T4", "COLAB_LLM_WAIT_MIN"),
 )
 SECRET = "unrelated-secret-value-4711"
@@ -135,7 +135,7 @@ class OneKitHomeTests(unittest.TestCase):
                 if key not in {"MUX_BACKEND", "REX_BLOCK", "HERDR_ENV", "HERDR_PANE_ID", "PI_CODING_AGENT_DIR"}}
         full = {**base, "HOME": str(home), "PATH": f"{self.fakes}:{os.environ['PATH']}", "COLAB_LLM_SESSION": "llm",
                 "FAKE_MUX_DIR": str(self.root / "mux" / package), **env}
-        result = subprocess.run(["node", str(self.driver), str(home / ".pi/agent/packages" / package / "index.ts"), command,
+        result = subprocess.run(["node", str(self.driver), str(home / ".pi/agent/packages/pi-gpu" / package / "index.ts"), command,
                                  *words], env=full, text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         return json.loads(result.stdout)
@@ -216,7 +216,7 @@ class OneKitHomeTests(unittest.TestCase):
         launcher.unlink()
         launcher.write_text(FAKE_LAUNCHER)
         launcher.chmod(0o755)
-        self.drive(home, "pi-colab", "colab", "start", "start", "T4", HF_TOKEN=SECRET, COLAB_LLM_USE_HF_TOKEN="1")
+        self.drive(home, "colab", "colab", "start", "start", "T4", HF_TOKEN=SECRET, COLAB_LLM_USE_HF_TOKEN="1")
         self.assertIn(f"HF_TOKEN={SECRET}", dump.read_text().splitlines())
 
     def test_no_backend_refuses_and_starts_nothing(self) -> None:

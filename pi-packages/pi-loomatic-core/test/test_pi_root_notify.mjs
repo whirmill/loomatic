@@ -13,8 +13,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const mod = await import(`${root}/pi/.pi/agent/packages/loomatic-core/root-notify.ts`);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const mod = await import(`${root}/pi-packages/pi-loomatic-core/root-notify.ts`);
 const { default: register, defaultPython, inLane, notifyQuestion, shouldNotify, usablePython, QUESTION_TOOL } = mod;
 
 const requests = [];

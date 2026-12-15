@@ -31,7 +31,8 @@ REPO = Path(__file__).resolve().parents[1]
 # The last main commit with the two packages: the pre-change layout the end-to-end test installs first.
 PRE_CHANGE = "35dabe08d3bab8ce84afce3f3fe5715ddc3e4728"
 OLD = {"herdr-lane-wait": "./packages/herdr-lane-wait", "pi-rex-status": "./packages/pi-rex-status"}
-CORE = "./packages/loomatic-core"
+# Renamed pi-loomatic-core when the packages moved to pi-packages/ (#174).
+CORE = "./packages/pi-loomatic-core"
 
 
 def environment(home: Path) -> dict[str, str]:
@@ -75,7 +76,7 @@ class RetirementManifestTests(unittest.TestCase):
         self.assertRegex(digests["pi"], r"^[0-9a-f]{64}$")
         with tempfile.TemporaryDirectory() as raw:
             targets = {target for _, target, _ in pi_config.source_roots(REPO, Path(raw))}
-            self.assertIn(Path(raw) / ".pi/agent/packages/pi-gpu-common/gpu-job.ts", targets)
+            self.assertIn(Path(raw) / ".pi/agent/packages/pi-gpu/gpu-job.ts", targets)  # pi-gpu since #174
             self.assertNotIn(Path(raw) / ".pi/agent/packages/pi-gpu-common/tmux-job.ts", targets)
         # The last committed copy (before the commit that removed it) is an exact match; an edited one is kept.
         source = "pi/.pi/agent/packages/pi-gpu-common/tmux-job.ts"
@@ -103,9 +104,9 @@ class RetirementManifestTests(unittest.TestCase):
                    if relative.startswith("~/.pi/agent/packages/") and isinstance(value, dict)}
         self.assertEqual(set(entries), {f"~/.pi/agent/packages/{name}" for name in OLD})
         with tempfile.TemporaryDirectory() as raw:
-            core = {target.relative_to(Path(raw) / ".pi/agent/packages/loomatic-core").as_posix()
+            core = {target.relative_to(Path(raw) / ".pi/agent/packages/pi-loomatic-core").as_posix()
                     for _, target, _ in pi_config.source_roots(REPO, Path(raw))
-                    if target.is_relative_to(Path(raw) / ".pi/agent/packages/loomatic-core")}
+                    if target.is_relative_to(Path(raw) / ".pi/agent/packages/pi-loomatic-core")}
         # loomatic-core is herdr-lane-wait plus pi-rex-status's index.ts as rex-status.ts, less lane-authority.ts
         # (retired with the lane authority guard, #167).
         self.assertEqual(set(entries["~/.pi/agent/packages/herdr-lane-wait"]),
@@ -117,7 +118,7 @@ class RetirementManifestTests(unittest.TestCase):
 
     def test_retired_settings_drop_both_entries_and_the_baseline_has_the_core(self) -> None:
         retired = tomllib.loads((REPO / "pi/retired-settings.toml").read_text())
-        self.assertLessEqual(set(OLD.values()), set(retired["packages"]))
+        self.assertLessEqual(set(OLD.values()), {item for item in retired["packages"] if isinstance(item, str)})
         baseline = sources(REPO / "pi/.pi/agent/settings.json")
         self.assertIn(CORE, baseline)
         self.assertFalse(set(OLD.values()) & set(baseline))
@@ -134,7 +135,8 @@ class FixtureMigrationTests(unittest.TestCase):
             with self.subTest(edited=edited), tempfile.TemporaryDirectory() as raw:
                 repo, home = Path(raw) / "repo", Path(raw) / "home"
                 # tools/helpers/bin: safe-run; tools/forge/lib: forge-pr-workflow's scripts; tools/engram: the memory CLI (#174)
-                for tree in ("pi", "skills", "contracts", "tools/helpers/bin", "tools/forge/lib", "tools/engram"):
+                for tree in ("pi", "pi-packages", "skills", "contracts", "tools/helpers/bin", "tools/forge/lib",
+                             "tools/engram"):
                     shutil.copytree(REPO / tree, repo / tree)
                 manifest = retired_paths.load(REPO)
                 packages = home / ".pi/agent/packages"
@@ -163,7 +165,7 @@ class FixtureMigrationTests(unittest.TestCase):
                 self.assertEqual(listed.count(CORE), 1)
                 self.assertFalse(set(OLD.values()) & set(listed), listed)
                 self.assertIn("./packages/my-local", listed)
-                self.assertTrue((packages / "loomatic-core/rex-status.ts").is_file())
+                self.assertTrue((packages / "pi-loomatic-core/rex-status.ts").is_file())
                 self.assertFalse((packages / "pi-rex-status").exists())
                 self.assertEqual(len(list(app.backup_dir.glob(".pi/agent/packages/pi-rex-status"))), 1)
                 kept = list(app.backup_dir.glob(".pi/agent/packages/herdr-lane-wait"))
@@ -215,9 +217,9 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(listed.count(CORE), 1)
         self.assertFalse(set(OLD.values()) & set(listed), listed)
         self.assertIn("./packages/my-local", listed)
-        manifest = json.loads((self.packages / "loomatic-core/package.json").read_text())
+        manifest = json.loads((self.packages / "pi-loomatic-core/package.json").read_text())
         for entry in manifest["pi"]["extensions"]:
-            self.assertTrue((self.packages / "loomatic-core" / entry).is_file(), entry)
+            self.assertTrue((self.packages / "pi-loomatic-core" / entry).is_file(), entry)
 
     def test_exact_old_packages_move_into_the_backup(self) -> None:
         self.pre_change_install()
@@ -228,8 +230,10 @@ class MigrationTests(unittest.TestCase):
                          for path in (self.packages / name).rglob("*") if path.is_file()}
             self.assertEqual(installed, manifest[f"~/.pi/agent/packages/{name}"], name)
         log = install(REPO, self.home)
+        # The pre-change install's other package directories stay, inert, for manual cleanup (#174, docs/bootstrap.md).
         self.assertEqual(sorted(path.name for path in self.packages.iterdir()),
-                         ["engram-memory", "loomatic-core", "pi-azure", "pi-colab", "pi-gpu-common", "pi-render", "pi-vast"])
+                         ["engram-memory", "pi-azure", "pi-colab", "pi-engram-memory", "pi-gpu", "pi-loomatic-core",
+                          "pi-render", "pi-vast"])
         self.assert_core_installed()
         for name in OLD:
             self.assertIn(f"Retiring fingerprint-matched path {self.packages / name}", log)

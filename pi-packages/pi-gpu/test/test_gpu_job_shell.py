@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The GPU kits' shared mux-job runner (pi/.pi/agent/packages/pi-gpu-common): the job's shell.
+"""The GPU kits' shared mux-job runner (pi-packages/pi-gpu/gpu-job.ts): the job's shell.
 
 Split from test_pi_gpu_common.py (#174; its one-kit-home half is test_one_kit_home.py). The job's shell itself runs
 under each bash here with a fake launcher: the window shows its output live, the kit log keeps it with the exit
@@ -22,8 +22,8 @@ from pathlib import Path
 
 from gate_python import system_path
 
-REPO = Path(__file__).resolve().parents[1]
-COMMON = REPO / "pi/.pi/agent/packages/pi-gpu-common"
+REPO = Path(__file__).resolve().parents[3]
+COMMON = REPO / "pi-packages/pi-gpu"
 MUX_LIB = REPO / "tools/mux/lib"
 SECRET = "unrelated-secret-value-4711"
 

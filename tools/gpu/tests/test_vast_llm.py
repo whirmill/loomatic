@@ -1594,11 +1594,11 @@ class ComponentTests(unittest.TestCase):
             self.assertEqual(bool((code / name).stat().st_mode & 0o111), name in vast_llm.EXECUTABLE, name)
         self.assertTrue((code / "lib/colab_profiles.py").is_file())
         for name in vast_llm.PACKAGE:
-            self.assertEqual((agent / "packages/pi-vast" / name).read_bytes(),
-                             (REPO / "pi/.pi/agent/packages/pi-vast" / name).read_bytes())
-        # The shared runner its index.ts imports comes with the kit (scripts/test_pi_gpu_common.py loads it).
-        self.assertEqual((agent / "packages/pi-gpu-common/gpu-job.ts").read_bytes(),
-                         (REPO / "pi/.pi/agent/packages/pi-gpu-common/gpu-job.ts").read_bytes())
+            self.assertEqual((agent / "packages/pi-gpu" / name).read_bytes(),
+                             (REPO / "pi-packages/pi-gpu" / name).read_bytes())
+        # The shared runner its index.ts imports comes with the kit (pi-packages/pi-gpu/test/test_one_kit_home.py loads it).
+        self.assertEqual((agent / "packages/pi-gpu/gpu-job.ts").read_bytes(),
+                         (REPO / "pi-packages/pi-gpu/gpu-job.ts").read_bytes())
         self.assertIn("./packages/pi-vast", json.loads((agent / "settings.json").read_text())["packages"])
         models = json.loads((agent / "models.json").read_text())["providers"]
         self.assertEqual(models["zai"], {"apiKey": "keep-me"})
@@ -1729,8 +1729,8 @@ class ComponentTests(unittest.TestCase):
         custom = self.home / "custom agent"
         os.environ["PI_CODING_AGENT_DIR"] = str(custom)
         self.install()
-        self.assertTrue((custom / "packages/pi-vast/index.ts").is_file())
-        self.assertTrue((custom / "packages/pi-gpu-common/gpu-job.ts").is_file())
+        self.assertTrue((custom / "packages/pi-gpu/vast/index.ts").is_file())
+        self.assertTrue((custom / "packages/pi-gpu/gpu-job.ts").is_file())
         self.assertIn("vast", json.loads((custom / "models.json").read_text())["providers"])
         self.assertFalse((self.home / ".pi/agent/packages").exists())
 
@@ -1864,7 +1864,7 @@ class GuardTests(unittest.TestCase):
         self.assertIn('"reads_this_instance": false', result.stdout)
 
 
-PI_VAST_INDEX = REPO / "pi/.pi/agent/packages/pi-vast/index.ts"
+PI_VAST_INDEX = REPO / "pi-packages/pi-gpu/vast/index.ts"
 # mux backend --json answers rex; mux-job's `run` runs the job in the foreground (as the real one, from its own
 # environment: the job sees only what the runner's allowlist passes), `status` answers from the recorded state.
 FAKE_MUX = r"""#!/usr/bin/env bash

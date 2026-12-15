@@ -22,7 +22,7 @@ from unittest.mock import patch
 from engram_fixture import Memory
 
 REPO = Path(__file__).resolve().parents[3]
-PACKAGE = REPO / "pi/.pi/agent/packages/engram-memory"
+PACKAGE = REPO / "pi-packages/pi-engram-memory"
 # The package's cli/ is assembled from tools/engram/lib, its skill from skills/engram-memory (#174).
 LIB = REPO / "tools/engram/lib"
 CLI = LIB / "engram_memory.py"

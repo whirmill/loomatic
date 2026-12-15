@@ -9,8 +9,8 @@ import { registerHooks } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pkg = path.join(root, "pi/.pi/agent/packages/pi-render");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const pkg = path.join(root, "pi-packages/pi-render");
 
 // index.ts imports @earendil-works/pi-tui, which Pi provides at run time; here it is a stub module.
 const tuiStub = `export const visibleWidth = (s) => [...s.replace(/\\x1b\\[[0-9;]*m/g, "")].length;
@@ -858,7 +858,7 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
   const files = [];
   const walk = (dir) => {
     for (const name of readdirSync(dir)) {
-      if (name === "node_modules") continue;
+      if (name === "node_modules" || (dir === pkg && name === "test")) continue; // test/: this file, not the package
       const file = path.join(dir, name);
       if (statSync(file).isDirectory()) walk(file);
       else if (/\.(ts|mts|js|mjs|json)$/.test(name)) files.push(file);

@@ -302,10 +302,10 @@ class ChangedSinceTests(unittest.TestCase):
         # The pi component's install step runs npm ci for local lockfiles: a new lockfile or cutoff re-runs it.
         text = (REPO / "config/bootstrap.toml").read_text()
         self.write("config/bootstrap.toml", text)
-        self.write("pi/.pi/agent/packages/pi-render/package-lock.json", "{}\n")
+        self.write("pi-packages/pi-render/package-lock.json", "{}\n")
         base = self.commit("manifest and lockfile")
         self.assertEqual(self.picked(base), [])
-        self.write("pi/.pi/agent/packages/pi-render/package-lock.json", '{"lockfileVersion": 3}\n')
+        self.write("pi-packages/pi-render/package-lock.json", '{"lockfileVersion": 3}\n')
         lockfile = self.commit("lockfile")
         self.assertEqual(self.picked(base), ["pi"])
         cutoff = MANIFEST["components"]["pi"]["npm_before"]
@@ -441,7 +441,7 @@ class ChangedSinceTests(unittest.TestCase):
 
     def test_nothing_brings_tmux_any_more(self) -> None:
         # The managed tmux profile and Ghostty are gone, and the GPU kits, tmux's last users, run their Pi jobs with
-        # mux-job (pi-gpu-common/gpu-job.ts): no component, default, alias or kit names tmux.
+        # mux-job (pi-gpu/gpu-job.ts): no component, default, alias or kit names tmux.
         retired = {"tmux", "ghostty", "ghostty-font"}
         self.assertFalse(retired & set(MANIFEST["components"]))
         self.assertFalse(retired & set(MANIFEST["dependencies"]))

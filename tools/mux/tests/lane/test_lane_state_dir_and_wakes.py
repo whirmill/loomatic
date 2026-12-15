@@ -46,7 +46,7 @@ LANE_SESSION = REPO / "tools/mux/lib/lane_session.py"
 GIT_FF_DEFAULT = REPO / "tools/mux/bin/git-ff-default"
 LANEGUARD = REPO / "tools/mux/herdr-plugins/laneguard/laneguard.py"
 SAFE_RUN = REPO / "tools/helpers/bin/safe-run"
-PI_LOOMATIC_CORE = REPO / "pi/.pi/agent/packages/loomatic-core/index.ts"
+PI_LOOMATIC_CORE = REPO / "pi-packages/pi-loomatic-core/index.ts"
 
 # Retired Pi package name from #130 (design §1.6: frozen historical name) is excluded via (?!-wait),
 # the Herdr laneguard plugin test name (`test_herdr_laneguard.py`, Class A kept) via (?!guard),

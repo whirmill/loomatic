@@ -80,7 +80,7 @@ class EngramBootstrapTests(unittest.TestCase):
                          {engram_config.SKILL_SOURCE})
         self.assertIn((engram_config.SKILL_SOURCE, "engram-memory"), antigravity_config.EXTRA_SKILLS)
         home = Path("/temporary/home")
-        pi_target = home / ".pi/agent/packages/engram-memory/skills/engram-memory/SKILL.md"
+        pi_target = home / ".pi/agent/packages/pi-engram-memory/skills/engram-memory/SKILL.md"
         self.assertIn((source, pi_target, False), pi_config.source_roots(REPO, home))
 
     def test_install_merges_hooks_preserving_others_and_repeats_cleanly(self) -> None:
