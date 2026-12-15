@@ -157,21 +157,21 @@ Otherwise change a default in the file named above in your checkout.
 ## Validation
 
 ```sh
-python3 scripts/check_all.py               # the hermetic gate: the pytest suite (xdist), tests in temporary homes
+uv run pytest tools/forge -n auto          # one unit's tests (xdist), in temporary homes
 uv run pytest tools/forge/tests/test_forge_task.py   # the focused tests of one area
+uv run pytest tests/repo -n auto           # the repository-level tests and source checks
 uv run ruff check                          # lint
-python3 scripts/check_all.py --changed     # on a workstation: adds the installed-runtime checks the change needs
-python3 scripts/check_all.py --changed --runtime-only  # a promotion pull request's local part: only those runtime checks
+python3 installer/sync.py verify --changed # on a workstation: the installed-runtime probes the change needs
 ```
 
-The gate never installs dependencies, logs in or runs model inference. CI
-(`.github/workflows/ci.yml`) runs it on GitHub-hosted runners: `pr-gate` (Linux, ready pull requests into
-`main`; drafts run no CI) runs ruff and the full suite, `full-gate` the full suite on macOS and Linux nightly.
-Feature pull requests target `develop` and run no CI (focused tests, `--changed` on the workstation and the review
-gate them); each stage's `develop -> main` promotion pull request needs `pr-gate` green on its head commit plus
-`--changed --runtime-only` on the workstation (the runtime checks, which CI
-cannot run); the full `--changed` gate
-runs on the default branch after each promotion. Details:
+The tests never install dependencies, log in or run model inference. CI
+(`.github/workflows/`) runs on GitHub-hosted runners: `pr-gate` (Linux, every ready pull request into `main`; drafts
+run no CI) runs ruff, the lock checks and the repository tests; one `unit-<name>` workflow per unit runs its tests when
+a change reaches it; `nightly` runs every unit on macOS and Linux.
+Feature pull requests target `develop` and run no CI (focused tests, each reached unit's tests on the workstation and
+the review gate them); each stage's `develop -> main` promotion pull request needs CI green on its head commit plus
+`installer/sync.py verify --changed` on the workstation (the runtime probes, which CI cannot run), which runs again on
+the default branch after each promotion. Details:
 [validation](docs/bootstrap.md#validation) and [CONTRIBUTING](CONTRIBUTING.md).
 
 ## Documentation

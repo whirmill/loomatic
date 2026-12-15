@@ -222,7 +222,7 @@ repository:
   not override under both its names: a newly synced skill reaches
   every live session until it is added here. `built-in-browser`,
   `chrome-browser`, `computer-use` and `deep-research` were added that way.
-  `check_all.py --changed` runs it when `dotfiles/claude/`, `skills/`, `contracts/`,
+  `installer/sync.py verify --changed` runs it when `dotfiles/claude/`, `skills/`, `contracts/`,
   `installer/lib/loomatic_installer/claude_config.py`, `installer/lib/loomatic_installer/skill_selection.py`, the check itself or
   the Claude Code pin changed, and reports it as
   skipped when claude is missing, not the pinned version or not signed in.
@@ -353,7 +353,7 @@ applies, and how to opt out: [agent tool shell](bootstrap.md#shell-editor-and-te
 ```sh
 uv run pytest installer/tests/test_claude_bootstrap.py installer/tests/test_herdr_bootstrap.py
 python3 installer/checks/check_claude_runtime.py   # the installed pinned claude, no model call
-python3 scripts/check_all.py
+uv run pytest tests/repo -n auto
 claude --version
 claude doctor
 herdr config check
@@ -362,7 +362,7 @@ herdr integration status
 
 Source tests use temporary homes and mocks, without API calls, login or remote
 package installs. The skill drift probe above is an installed-runtime check
-(`check_claude_runtime.py`, run by `check_all.py --changed`), not part of them. `claude doctor` is a local installation/settings diagnostic,
+(`check_claude_runtime.py`, run by `installer/sync.py verify`), not part of them. `claude doctor` is a local installation/settings diagnostic,
 not proof of successful subscription inference. Interactive skill use,
 root-session coordination, account/model eligibility and real notification delivery require user validation.
 

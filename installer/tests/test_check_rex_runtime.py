@@ -159,7 +159,7 @@ class RexRuntimeCheckTests(unittest.TestCase):
                       result.stderr)
 
     def test_the_shim_without_rex_app_is_a_missing_rex_cli(self) -> None:
-        # check_all.py skips the check there (missing_rex_cli); run by hand, it still fails with the remedy.
+        # installer/sync.py verify skips the check there (missing_rex_cli); run by hand, it still fails with the remedy.
         import check_rex_runtime
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw).resolve()

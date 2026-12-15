@@ -7,7 +7,7 @@ Dotfiles managed by a Python bootstrap engine; configuration trees sit in `dotfi
 harness by `skills/selection.toml`). Root contracts: edit `contracts/`, then
 `python3 installer/sync.py render-contracts --write`; never edit the rendered `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
 copies. Installer: `installer/` (entry point `installer/sync.py`, engine `installer/lib/loomatic_installer`,
-manifest `installer/manifest.toml`, runtime probes `installer/checks`); gate scripts: `scripts/`; runbooks: `docs/`.
+manifest `installer/manifest.toml`, runtime probes `installer/checks`); repository tests and gate scripts: `tests/repo/`; runbooks: `docs/`.
 The Codex runtime is not vendored.
 
 ## Principles
@@ -51,9 +51,12 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 - `python3 installer/sync.py install --yes [--skip-dependency-install]`: install or refresh into `$HOME`.
 - `python3 installer/sync.py install --yes --changed-since installed`: sync only what changed since the last
   full install.
-- `python3 scripts/check_all.py`: the local gate, pytest around (`--changed`, `--runtime-only`, `--jobs`,
-  `-- PYTEST-ARGS`); `uv run pytest installer/tests/test_<area>.py` (or the unit's tests) for focused tests;
-  `uv run ruff check` to lint.
+- `uv run pytest tools/<unit>` (`installer`, `tests/dotfiles`; `-n auto` for the whole unit): a unit's tests, with
+  its own configuration; `uv run pytest tests/repo` (or bare `uv run pytest`: `tests/repo` and `tests/testkit`) for
+  the repository-level tests; `node --test pi-packages/<name>/test/test_*.mjs` for a Pi package's; `uv run ruff check`
+  to lint.
+- `python3 installer/sync.py verify [--changed [REF]]`: the installed-runtime probes of `installer/checks` (with
+  `--changed`, only those the changes since REF call for).
 - `python3 installer/sync.py render-contracts [--write]`: check or regenerate the root contracts.
 
 Flags are in each command's `--help`; components, overlays and validation in `docs/bootstrap.md`.
@@ -63,17 +66,20 @@ Flags are in each command's `--help`; components, overlays and validation in `do
 Typed, standard-library-first Python: `from __future__ import annotations`, `Path`, dataclasses where useful,
 explicit `main()`, `tomllib`/`json` over ad hoc parsing, snake_case, executable command scripts. Tests run under
 pytest (root `pyproject.toml`, a uv workspace whose `uv sync --locked` installs the test kit `tests/testkit` and its
-plugin; the mux suites' `tools/mux/tests/conftest.py`): `scripts/test_*.py` and the stage 7 test locations
-(regressions, unittest or pytest style), and through `scripts/test_script_checks.py` the `check_*.py` gates, `test_*.mjs` (Pi packages and
-`tests/pi-testkit`, run with `node`) and the suites that need a process of their own. Keep them hermetic: temporary
+plugin; the mux suites' `tools/mux/tests/conftest.py`), each unit with its own `[tool.pytest.ini_options]`: every test
+file sits in its unit (`tools/<unit>/tests`, `installer/tests`, `pi-packages/<name>/test`) or under `tests/`
+(`tests/repo`, the repository-level tests and, as `tests/repo/test_gate_scripts.py` cases, the `check_*.py` gates;
+`tests/dotfiles`; the kits), unittest or pytest style; `test_*.mjs` (Pi packages and `tests/pi-testkit`) run with `node
+--test`, in a clean environment (CI's: a pane's multiplexer variables leak into them). Keep them hermetic: temporary
 homes, never real user state; a PATH with system directories comes from `gate_python.system_path()` (the test kit).
 
 The gate is split (`docs/orchestration.md`, the develop flow): a lane runs only the focused tests of its area. Feature
-pull requests target `develop` and run no CI: before their merge, the lane's focused tests, `python3
-scripts/check_all.py --changed` on the workstation and the review. Each plan stage reaches main with one `develop ->
-main` promotion pull request, which needs `check_all.py --changed --runtime-only` on the workstation plus CI's
-`pr-gate` (Ubuntu: ruff and the full suite) green on its head commit; `full-gate` runs the full suite on macOS and
-Linux nightly; `check_all.py --changed` runs on main after a promotion.
+pull requests target `develop` and run no CI: before their merge, the lane's focused tests, the tests of every unit the
+change reaches (its `unit-<name>.yml` paths) and `uv run pytest tests/repo` on the workstation, and the review. Each
+plan stage reaches main with one `develop -> main` promotion pull request, which needs `installer/sync.py verify
+--changed` on the workstation plus CI green on its head commit: `pr-gate` (always: ruff, the lock checks, `tests/repo`
+and the test kits) and every unit workflow the change reaches (Ubuntu; `.agents/forge.toml`'s `[[expected_jobs]]`);
+`nightly` runs every unit on macOS and Linux; `installer/sync.py verify --changed` runs on main after a promotion.
 Pending, skipped or failed CI is never passing; report a failed Linux job too. Fix Linux issues when observed.
 
 ## Commits and pull requests

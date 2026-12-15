@@ -262,13 +262,13 @@ applies, and how to opt out: [agent tool shell](bootstrap.md#shell-editor-and-te
 ## Verification
 
 ```sh
-python3 scripts/check_codex_agents.py
-python3 scripts/check_codex_skills.py
-python3 scripts/check_codex_plugins.py
+python3 tests/repo/check_codex_agents.py
+python3 tests/repo/check_codex_skills.py
+python3 tests/repo/check_codex_plugins.py
 uv run pytest installer/tests/test_codex_config_render.py installer/tests/test_codex_integrity_regressions.py
 ```
 
-All of them also run in `python3 scripts/check_all.py`, where `check_codex_skills`
+All of them also run as `tests/repo/test_gate_scripts.py` cases (pr-gate), where `check_codex_skills`
 and `check_codex_plugins` use `--source-only`. Run directly, those two also inspect
 the installed runtime (`--strict-prompt-discovery` makes missing plugin skills
 fail; with `features.plugins` off, `check_codex_plugins` requires that no plugin

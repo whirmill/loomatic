@@ -131,7 +131,7 @@ def main() -> int:
         if in_ci():
             # CI is where every pull request is checked: a silent skip there would check none.
             print(f"[check_lane_types] FAILED: {missing}; CI installs basedpyright@{pin} "
-                  "(npm, .github/workflows/ci.yml)", file=sys.stderr)
+                  "(npm, .github/workflows/_python-unit.yml)", file=sys.stderr)
             return 1
         # A workstation (or a stripped PATH) without it skips with one note, never failing the local gate.
         print(f"[check_lane_types] SKIP: {missing}; it comes with the opt-in lsp-python dependency "

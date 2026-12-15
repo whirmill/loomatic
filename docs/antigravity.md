@@ -286,7 +286,7 @@ python3 installer/sync.py render-contracts
 ```
 
 `check_antigravity_runtime.py` is the installed-runtime check that
-`check_all.py --changed` adds for `dotfiles/antigravity/`, `skills/`, the Pi package's
+`installer/sync.py verify --changed` runs for `dotfiles/antigravity/`, `skills/`, the Pi package's
 `engram-memory` skill, `installer/lib/loomatic_installer/antigravity_config.py`,
 `installer/lib/loomatic_installer/skill_selection.py` and itself (or a manifest diff naming antigravity). It is offline and read-only: no
 model call, login or write. It fails unless `agy` on `PATH` is the managed copy

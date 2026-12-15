@@ -45,7 +45,7 @@ committed copy that differs from the render. Imports (`@file` lines) that pull i
 by the tests, because they add always-on context.
 
 **Enforced.**
-- `scripts/test_root_contracts.py`: the committed copies are exactly the render; every template includes every
+- `tests/repo/test_root_contracts.py`: the committed copies are exactly the render; every template includes every
   shared fragment; each render stays under the byte budget, has no `@` import and contains a list of
   invariant sentences (`INVARIANTS`, plus per-harness ones in `HARNESS`), so dropping a rule from a fragment
   fails the suite.
@@ -92,11 +92,11 @@ work instead of for scrolling.
   on it. delta was an optional component for people until it was retired (docs/bootstrap.md).
 
 **Enforced.**
-- `contracts/common/tools.md` (the text). `INVARIANTS` in `scripts/test_root_contracts.py` pins the
+- `contracts/common/tools.md` (the text). `INVARIANTS` in `tests/repo/test_root_contracts.py` pins the
   bounded-output sentence, `fzf --filter` (never interactive), `ast-grep`, `shfmt -d` and the local-rules-only
   analyzer rule; the other tool names are contract text only.
 - `installer/lib/loomatic_installer/skill_selection.py`: an `[optional.<skill>]` skill installs only where its component is installed
-  (`installer/tests/test_skill_selection.py`); `scripts/test_skill_sizes.py` keeps every harness under its description
+  (`installer/tests/test_skill_selection.py`); `tests/repo/test_skill_sizes.py` keeps every harness under its description
   budget with every optional skill installed.
 - `installer/lib/loomatic_installer/bootstrap_app/selection.py` (`component_dependencies`): the claude, codex, pi and antigravity
   components pull the toolbelt groups; `installer/tests/test_claude_bootstrap.py`,
@@ -128,7 +128,7 @@ decision, not a convenience.
 retired under [principle 4](#4-plain-clis-over-mcp-servers-and-plugins).
 
 **Enforced.** `contracts/common/tools.md` ("explicit authorization" is an invariant in
-`scripts/test_root_contracts.py`). The rule itself is a contract rule: no script detects a newly added tool.
+`tests/repo/test_root_contracts.py`). The rule itself is a contract rule: no script detects a newly added tool.
 The concrete baselines below (principle 4) are checked.
 
 ## 4. Plain CLIs over MCP servers and plugins
@@ -148,7 +148,7 @@ DevTools MCP server had been retired earlier, and the census that listed them wa
 `check_codex_mcp.py`.
 
 **Enforced.**
-- `scripts/check_codex_plugins.py` fails if `dotfiles/codex/.codex/config.toml` has any `[mcp_servers]` entry or a
+- `tests/repo/check_codex_plugins.py` fails if `dotfiles/codex/.codex/config.toml` has any `[mcp_servers]` entry or a
   plugin `mcp_servers` override, so the portable baseline launches no global MCP server; a deliberate
   machine-wide one belongs in `~/.codex/config.local.toml`.
 - `dotfiles/codex/.codex/config.toml` keeps `features.plugins` and `features.apps` off; the same check fails otherwise.
@@ -200,13 +200,13 @@ raise `LANE_MAX_DEPTH` where a deeper tree pays off).
 - `contracts/common/orchestration.md`; its sentences "No native subagents", "custom schedulers", "never
   broadens authority" and "nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1)" are
   invariants in
-  `scripts/test_root_contracts.py`, which also keeps the retired "delegation never broadens authority or nests"
+  `tests/repo/test_root_contracts.py`, which also keeps the retired "delegation never broadens authority or nests"
   out.
 - Claude Code: `dotfiles/claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
   (`enableWorkflows: false`) and the built-in Explore and Plan agents (`CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`);
   `installer/tests/test_claude_bootstrap.py` checks all three.
 - Codex: `multi_agent` and `multi_agent_v2` are off in `dotfiles/codex/.codex/config.toml`, checked by
-  `installer/tests/test_codex_config_render.py`; `scripts/check_codex_agents.py` checks that the contract says so.
+  `installer/tests/test_codex_config_render.py`; `tests/repo/check_codex_agents.py` checks that the contract says so.
 - Pi: no subagent package (`installer/tests/test_pi_bootstrap.py`).
 - Antigravity: a managed PreToolUse hook denies the subagent tools (`invoke_subagent`, `define_subagent`,
   `manage_subagents`, `send_message`), the native swarm's (`swarm`, `post_message`, `read_board`, `swarm_wait`) and
@@ -266,9 +266,9 @@ with its full-access flags), so the contracts, server rules and the owner's revi
 session in scope; the real guarantee is a credential a session does not have.
 
 **Enforced.** `contracts/common/work.md`, `contracts/common/forge.md` and each harness template (billing), with
-their sentences in `scripts/test_root_contracts.py` (`INVARIANTS`, principle 6);
+their sentences in `tests/repo/test_root_contracts.py` (`INVARIANTS`, principle 6);
 `tools/mux/tests/lane/test_lane_start.py` (`test_role_refusals_create_nothing`); `installer/tests/test_bootstrap_overlay.py`;
-`installer/sync.py render-contracts` with `scripts/test_root_contracts.py`
+`installer/sync.py render-contracts` with `tests/repo/test_root_contracts.py`
 (`test_a_bad_profile_stops_the_install_before_any_write`); `installer/lib/loomatic_installer/harness_config.py` (`HOOK_PYTHON`) with
 `installer/tests/test_python_hygiene.py`.
 
@@ -310,7 +310,7 @@ rent GPUs. They are not default components and spend money only when you start t
   `contracts/antigravity.md` (first paragraph of each), and `contracts/common/orchestration.md` ("falls back
   or adds a paid run automatically", with the one exception "except `lane start --role` to a subscription
   fallback the user declared, always reported", the routing table being where it is declared); their key
-  phrases are invariants in `scripts/test_root_contracts.py`, except Pi's "xhigh/max", which is contract text
+  phrases are invariants in `tests/repo/test_root_contracts.py`, except Pi's "xhigh/max", which is contract text
   only.
 - Claude Code: `dotfiles/claude/.claude/settings.json` sets `fastMode: false`, `forceLoginMethod: "claudeai"`,
   `fallbackModel: []` and `maxEffortLevel: "high"`, and blanks `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
@@ -409,7 +409,7 @@ putting secrets in an overlay, even a private one.
 **Enforced.**
 - `.gitignore` covers the local shell, Git and SSH files, `dotfiles/codex/.codex/config.local.toml` and the Codex,
   Claude Code, Antigravity, Pi and Colab runtime, auth and local overrides inside a checkout (for example
-  `dotfiles/codex/.codex/auth.json` and `sessions/`); `scripts/test_gitignore_runtime.py` checks that the harness and
+  `dotfiles/codex/.codex/auth.json` and `sessions/`); `tests/repo/test_gitignore_runtime.py` checks that the harness and
   local files (not the Colab entries) stay ignored and the portable baselines stay versioned.
 - The shipped defaults name no personal host, account or agent: `dotfiles/ssh/.ssh/config` and its local example set
   no SSH agent and no personal host alias (the 1Password recipe is an opt-in in `config.local.example`), and
@@ -419,7 +419,7 @@ putting secrets in an overlay, even a private one.
   (`secrets.zsh`, SSH keys, auth stores) and name patterns (`*secret*`, `*token*`, `*.pem`, ...), and a
   private-key check on file contents. `installer/tests/test_bootstrap_overlay.py` covers each refusal and checks that
   a refusal never prints the secret.
-- `scripts/test_root_contracts.py` (`test_the_default_render_names_no_personal_value`): the committed
+- `tests/repo/test_root_contracts.py` (`test_the_default_render_names_no_personal_value`): the committed
   contracts contain none of a profile's personal values. Nothing checks the harness settings for personal
   values.
 - `contracts/common/work.md`: agents never print credentials, read only the fields they need from data that
@@ -443,7 +443,7 @@ routed through `wt` instead.
 **Enforced.**
 - `contracts/common/worktrees.md`; "never raw git branch/switch/worktree", "One writer per worktree and per
   external system or app, across machines", "preserve unrelated edits and others' work" and "no `wt merge`
-  cleanup" are invariants in `scripts/test_root_contracts.py`.
+  cleanup" are invariants in `tests/repo/test_root_contracts.py`.
 - `lane start --wt-branch` refuses a second writer in the worktree of an active lane
   (`tools/mux/lib/mux_lane/starting.py`).
 
@@ -462,7 +462,7 @@ session. A job or a service has a pane, a log, a result and a stop command, and 
 **Enforced.**
 - `contracts/common/tools.md` and `contracts/common/processes.md`; "Never background with `&`", "Persistent
   services use `mux-service`", "Never kill shared sessions or processes by name" and "close a terminal you do
-  not own, the user's included" are invariants in `scripts/test_root_contracts.py`.
+  not own, the user's included" are invariants in `tests/repo/test_root_contracts.py`.
 - No code refuses `&` any more: the lane authority guard that did is retired (#167), so the contract is the
   control.
 
@@ -519,7 +519,7 @@ test can still fail where the change itself does not show it.
 
 **Enforced.**
 - `contracts/common/work.md` ("a test that fails without them", "cross-vendor read-only review" and "Never
-  weaken, skip or delete tests to pass" are invariants in `scripts/test_root_contracts.py`).
+  weaken, skip or delete tests to pass" are invariants in `tests/repo/test_root_contracts.py`).
 - The implementation, review, forge-pr-workflow and orchestration skills: the `Test:` line, the mutation
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
