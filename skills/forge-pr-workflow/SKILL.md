@@ -34,16 +34,11 @@ the owning remote's default branch, from any worktree (its `Config` line).
    --body-file F`; `--closes` only when the merge completes the issue (a
    stacked PR's issue closes by hand after checking the integration).
 4. Keep the PR text current (keep others' text); comment decisions, scope
-   changes, blockers and verification on the PR and issue. A behavioral change
-   keeps a `## Test authoring` section: `Mode: independent` (test author first)
-   or `post-impl` (net-new interfaces) with `Author:` (lane, harness/model),
-   `Vendor: <implementer> -> <author>` and `Kill-check:`; or one declared
-   `Exemption:` (docs-only, test-only, config-or-pin, pure-refactor,
-   emergency with a follow-up issue, lone-root with an independent review;
-   a lone root is a root session that cannot start a lane, with no
-   `REX_BLOCK` and no `HERDR_ENV=1`, never a coordinator that could delegate).
-   Where `.agents/forge.toml` has `[tests]`, `ready` and `finish` check it
-   against the PR's commits (`python3 $FT finish --help`, config).
+   changes, blockers and verification on the PR and issue. The PR body has
+   one `Test:` line naming the test that fails without the change, or
+   `Test: none (<reason>)` for docs-only, config or a pure deletion; replaced
+   or merged tests of a kept behavior add one recorded mutation per behavior
+   (the mutation, the command, the failing assertion).
 5. When complete and locally green, report readiness and stop. Only on
    explicit user request run `python3 $FT ready <pr>`: it marks the PR ready
    and moves its issues to the review status (costly CI may start).

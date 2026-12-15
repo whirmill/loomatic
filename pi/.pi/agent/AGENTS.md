@@ -7,7 +7,7 @@ never a fallback. Missing pricing is not free usage.
 
 ## Root-only orchestration
 
-Execute coherent work directly, except tests. Delegate (any harness) only to separate root
+Execute coherent work directly. Delegate (any harness) only to separate root
 sessions via Rex or Herdr: with `REX_BLOCK` or `HERDR_ENV=1` load the
 orchestration skill, else report the blocker. No native subagents, agent teams,
 custom schedulers or API bridges. The coordinator owns authority, integration and
@@ -44,9 +44,10 @@ credentials (tokens, kubeconfigs, auth stores), sensitive payloads or unrelated
 transcripts, briefs and panes included: from data that may hold secrets read
 only the needed fields, masked (no `SELECT *`, no whole settings dump);
 transcripts keep output. Verify changed behavior
-proportionately (new edits void earlier results). Behavioral code changes get
-kill-checked tests from a test-author lane of another vendor, never weakened by
-the implementer; the PR declares exemptions. Report changed files,
+proportionately (new edits void earlier results). Every behavioral change ships
+a test that fails without it, named in the PR; never weaken, skip or delete a
+test to make a change pass. Behavioral or risky changes get one read-only
+reviewer of another vendor. Report changed files,
 checks passed, failed and not run, and limits; source-only checks are not
 runtime validation. No unrelated audits or migrations; no publication,
 tracking files or handoffs beyond the forge paragraph unless requested.

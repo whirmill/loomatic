@@ -38,11 +38,11 @@ name roles and never models.
 
 | Role | What the lane does |
 |---|---|
-| `writer` | implementation: code and docs in its own worktree, within the brief's write scope; a behavioral change's tests come from a `test-author` lane (only declared mechanical re-pins or spec-change edits, in test-only commits) |
+| `writer` | implementation: code, docs and the tests of its change in its own worktree, within the brief's write scope ([tests and review](orchestration.md#tests-and-review)) |
 | `review` | a read-only review in its own pinned worktree (`--read-only`, `--wt-branch review/<slug> --base <sha>`; a branch someone else wrote: at the default branch, read with `git diff`/`show`) |
 | `ops` | operations and observation: gates, suite reruns, read-only checks, benchmarks, cleanup surveys, failure triage; it reports evidence and never decides |
 | `harness-verify` | runs that must exercise the Pi harness itself |
-| `test-author` | the tests of a behavioral change, kill-checked, in its implementer's worktree, one writer at a time; on another vendor than the implementer's ([test-author routing](#test-author-routing-relative-to-the-implementers-vendor)) |
+| `test-author` | retired from the process ([principle 13](principles.md#13-tested-changes-and-cross-vendor-review)); the role stays in the routing code until its removal (#155) ([test-author routing](#test-author-routing-relative-to-the-implementers-vendor)) |
 
 The coordinator is the root the user starts directly, not a lane: its harness and model are the user's
 session, and the root contract's first paragraph names them (rendered from the machine's
@@ -68,12 +68,6 @@ lane send <slug> --brief --timeout-min 30
 
 # Pi harness verification (the plan may name another model: an explicit --model wins)
 lane start <slug> --role harness-verify --cwd <repo> --wt-branch <type>/<slug>
-
-# Test author, before the implementer (or after it, post-impl), in the same worktree, one writer at a time
-lane start tests-<slug> --role test-author --implementer-role writer --cwd <repo> --wt-branch <type>/<slug>
-lane start tests-<slug> --role test-author --implementer <slug> --cwd <repo> --wt-branch <type>/<slug>  # post-impl
-lane start tests-<slug> --role test-author --implementer-vendor anthropic --cwd <repo> --wt-branch <type>/<slug>
-lane brief tests-<slug> --task <tests-task.md> --writes "test files only" --skill implementation --check "<cmd>"
 ```
 
 Harness notes (`lane start --help`):
@@ -97,7 +91,7 @@ never changes shared state.
   in the result file (the coordinator files them).
 - **Bounded development only on request:** test infrastructure (fixtures, fakes, a flaky test's repair) and
   docs with acceptance criteria and a check command in the brief; never the tests of a behavioral change,
-  which are a `test-author` lane's.
+  which are its implementer's.
 - **No:** active operations (`$HOME` syncs, `bootstrap.py install`, service start/stop, removing worktrees or
   jobs, Docker, kube); watching lanes (the coordinator's `lane watch` does it); contracts, skills, hooks, the
   authority guard, trust/auth code, product logic, supply-chain pins; merge, ready, finish, force, any
@@ -117,10 +111,10 @@ never changes shared state.
 
 ## Test-author routing: relative to the implementer's vendor
 
-The tests of a behavioral code change come from a `test-author` lane of another model vendor than the
-implementer's ([principle 13](principles.md#13-independent-test-authoring), [procedure](orchestration.md#independent-test-authoring)).
-Which vendor that is depends on who implemented, so the role is an ordered list of candidates instead of one
-route:
+The process no longer uses a `test-author` lane ([principle 13](principles.md#13-tested-changes-and-cross-vendor-review)):
+a behavioral change's tests are its implementer's. This section documents the role's routing, which stays in the
+code until its removal (#155). The role picks a route of another vendor than the implementer's, so it is an
+ordered list of candidates instead of one route:
 
 ```toml
 [[roles.test-author]]          # first candidate

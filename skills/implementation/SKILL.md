@@ -12,16 +12,14 @@ Write code that lands in the repository as is, following existing patterns.
 1. Explore before writing: entry points, existing tests, conventions of the module.
 2. Prefer the smallest complete change that satisfies the requirements; reuse what
    exists.
-3. A behavioral change's tests come from a separate test-author lane of another
-   vendor (orchestration's "Test authoring"): as its implementer write none,
-   except declared mechanical re-pins or spec-change edits in test-only commits,
-   and never weaken, skip or delete its tests (disputes go to the coordinator).
-   As the test author, or a lone root that says so in the PR (a root session
-   that cannot start a lane: no `REX_BLOCK`, no `HERDR_ENV=1`; never a
-   coordinator that could delegate), write hermetic
-   tests from the spec and kill-check them: each fails by assertion (not an
-   import or collection error) on the base or a named mutation and passes on
-   the head. Exemptions are closed and declared in the PR (forge-pr-workflow).
+3. A behavioral change ships a test that fails without it: run it on the base
+   (it fails by assertion, not an import or collection error) and the head (it
+   passes), and name it in the PR's `Test:` line (forge-pr-workflow). Removing
+   a retired feature needs a check that no kept behavior lost its test, not a
+   test of its absence. Replacing or merging tests of a kept behavior: apply
+   one mutation per behavior and record the mutation, the command and the
+   failing assertion in the PR. Never weaken, skip or delete a test to make a
+   change pass; disputes go to the coordinator.
 4. Validate with the repository's real commands (build, lint, tests, including new
    ones) and review the diff for scope and unsafe defaults. A plausible patch or
    two smoke runs are not enough.
