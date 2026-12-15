@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import os
+import tomllib
 import shutil
 import subprocess
 import sys
@@ -29,12 +30,12 @@ def run(command: list[str], env: dict[str, str] | None = None) -> None:
 def test_node(script: str) -> None:
     if not shutil.which("node"):
         pytest.fail("node is not on PATH: the Node tests need Node >= 23.6", pytrace=False)
-    run(["node", str(SCRIPTS / script)])
+    run(["node", str(ROOT / script)])
 
 
-@pytest.mark.parametrize("command", GATE_SCRIPTS, ids=lambda command: command[0])
+@pytest.mark.parametrize("command", GATE_SCRIPTS, ids=lambda command: Path(command[0]).name)
 def test_gate_script(command: tuple[str, ...]) -> None:
-    run([sys.executable, str(SCRIPTS / command[0]), *command[1:]])
+    run([sys.executable, str(ROOT / command[0]), *command[1:]])
 
 
 def test_bootstrap_dry_run() -> None:
@@ -58,9 +59,12 @@ def has_tests(path: Path) -> bool:
 
 
 def test_every_test_file_runs() -> None:
-    """pytest finds tests in every scripts/test_*.py (a file without one would pass silently)."""
-    files = sorted(SCRIPTS.glob("test_*.py"))
-    assert [path.name for path in files if not has_tests(path)] == [], "pytest finds no test in these files"
+    """pytest finds tests in every test_*.py of its testpaths (a file without one would pass silently)."""
+    testpaths = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]["testpaths"]
+    files = sorted(path for directory in testpaths for path in (ROOT / directory).rglob("test_*.py"))
+    assert SCRIPTS / "test_script_checks.py" in files
+    assert [str(path.relative_to(ROOT)) for path in files if not has_tests(path)] == [], \
+        "pytest finds no test in these files"
 
 
 def test_no_tracked_bytecode() -> None:

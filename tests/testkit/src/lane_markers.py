@@ -6,7 +6,7 @@ A delegated lane exports LOOMATIC_LANE and its siblings. A lane started before t
 closed, the guard's stub removed), then this is trimmed to the LOOMATIC_LANE* variables. The former
 DOTFILES_LANE* variables and `hook.dotfiles-lane-guard.*` pairs of a lane started before the rename to Loomatic mark
 a lane too (an unnamed one: mux_shared.FORMER_LANE_VAR). A check that builds its own fake environment must behave the
-same inside and outside a lane, so it drops all of them. check_all.hermetic_env (the source checks)
+same inside and outside a lane, so it drops all of them. The test kit's hermetic_env (the source checks)
 and the runtime checks that build a fake environment share this; lane_markers.mjs is the Node twin
 (test_lane_markers.mjs keeps them equal).
 """

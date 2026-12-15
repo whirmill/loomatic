@@ -11,7 +11,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {pathToFileURL,fileURLToPath} from 'node:url';
-import {resolvePiSdk} from './pi_sdk.mjs';
+import {resolvePiSdk} from '../tests/pi-testkit/pi_sdk.mjs';
 
 const repo=fileURLToPath(new URL('../',import.meta.url));
 const root=process.env.PI_CODING_AGENT_DIR??path.join(os.homedir(),'.pi/agent');

@@ -30,7 +30,7 @@ import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { dropLaneMarkers } from "./lane_markers.mjs";
+import { dropLaneMarkers } from "../tests/pi-testkit/lane_markers.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const indexTsPath = path.join(root, "pi/.pi/agent/packages/loomatic-core/index.ts");

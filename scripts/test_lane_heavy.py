@@ -590,8 +590,8 @@ class HermeticGuardTests(unittest.TestCase):
         self.assertEqual(env, {"PATH": "/bin", "LANE_HEAVY_DIR_REQUIRED": "1", "LANE_HEAVY_CPU_SAMPLE_S": "0"})
         source = (ROOT / "scripts/check_all.py").read_text()
         self.assertIn("pytest_suite(args.jobs, args.pytest_args, hermetic_env(env)", source)
-        # A bare `pytest` run gets the same environment from the suite's conftest.
-        self.assertIn("check_all.hermetic_env(", (ROOT / "scripts/conftest.py").read_text())
+        # A bare `pytest` run gets the same environment from the test kit's plugin.
+        self.assertIn("hermetic_env(", (ROOT / "tests/testkit/src/loomatic_testkit/plugin.py").read_text())
 
     def test_every_test_that_runs_the_real_tool_sets_a_directory(self) -> None:
         # A test that runs the repository's lane-heavy must also set LANE_HEAVY_DIR; the gate's guard then

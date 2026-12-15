@@ -37,7 +37,9 @@ rendered or left machine-local.
 | `llm-catalog/` | model catalog shared by colab-llm, vast-llm and azure-llm: pinned checkpoints and Pi metadata, defined once |
 | `docs/` | runbooks and focused notes (index in the README; `bootstrap.md` is the bootstrap reference) |
 | `.agents/forge.toml` | this repository's forge settings for `forge-task` (owning remote, required checks, the `[post_merge]` command) |
-| `pyproject.toml`, `uv.lock` | the Python test and lint environment (`uv run --locked pytest`, `uv run ruff check`) |
+| `pyproject.toml`, `uv.lock` | the uv workspace root (members `installer`, `tools/*`, `tests/testkit`; stage 7 layout) and the Python test and lint environment (`uv sync --locked`, `uv run --locked pytest`, `uv run ruff check`) |
+| `package.json`, `package-lock.json` | the npm workspace root (private; workspaces `pi-packages/*` and `tests/pi-testkit`), installed by `npm ci` |
+| `tests/` | the test kits: `tests/testkit` (`loomatic-testkit`: the pytest plugin, the gate's hermetic environment, `gate_python`, `lane_markers`, `history_fixtures`, `check_gate_python.py`) and `tests/pi-testkit` (`pi_sdk.mjs`, `lane_markers.mjs` and their tests) |
 | `.github/workflows/ci.yml` | CI: the hermetic gate on GitHub-hosted runners, in two tiers (`pr-gate` on the `develop -> main` promotion pull request, `full-gate` nightly; see [validation](bootstrap.md#validation)) |
 | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` | overview and docs index, contribution and vulnerability-reporting policy, MIT licence, third-party licences |
 | `AGENTS.md` | the repository guidelines agents read in this checkout |
@@ -107,8 +109,8 @@ List the shared skills Codex gets (skills/selection.toml) with `python3 scripts/
 
 `python3 scripts/check_all.py` is the gate, run locally and in CI
 (`.github/workflows/ci.yml`; a promotion pull request into main runs the full
-suite): pytest over `scripts/`
-(`pyproject.toml`, `scripts/conftest.py`; pytest-xdist, `--jobs N|auto`) with
+suite): pytest over `scripts/` and the test kits under `tests/`
+(`pyproject.toml`, the test kit's plugin in `tests/testkit`, `scripts/conftest.py`; pytest-xdist, `--jobs N|auto`) with
 the source validators, hermetic tests with temporary homes and a bootstrap
 dry-run; `uv run ruff check` lints. Focused
 checks per area are listed in the harness runbooks. A real sync:

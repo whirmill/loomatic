@@ -9,8 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL,fileURLToPath} from 'node:url';
-import {resolvePiSdk} from './pi_sdk.mjs';
-import {dropLaneMarkers} from './lane_markers.mjs';
+import {resolvePiSdk} from '../tests/pi-testkit/pi_sdk.mjs';
+import {dropLaneMarkers} from '../tests/pi-testkit/lane_markers.mjs';
 
 assert.equal(process.argv.length,2,'No flags supported; this check never accesses a registry');
 // The check behaves the same inside a delegated lane: its coordinator phase runs as a coordinator, and no lane

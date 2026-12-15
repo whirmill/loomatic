@@ -1,0 +1,5 @@
+{
+  "name": "@whirmill/pi-testkit",
+  "private": true,
+  "description": "Loomatic's Node test kit: the Pi SDK resolver and the lane-marker helper the runtime checks and Node tests share"
+}

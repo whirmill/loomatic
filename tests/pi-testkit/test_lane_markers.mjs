@@ -11,7 +11,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { dropLaneMarkers, withoutLaneMarkers } from "./lane_markers.mjs";
 
-const scripts = path.dirname(fileURLToPath(import.meta.url));
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "../..");
+const scripts = path.join(root, "scripts");
+const testkit = path.join(root, "tests/testkit/src");
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "lane-markers-")));
 try {
 	const shims = path.join(base, "lane-shims");
@@ -61,7 +64,7 @@ try {
 	// The Python twin agrees key for key on every fixture.
 	const python = (env) => JSON.parse(execFileSync("python3", ["-I", "-c",
 		"import json, sys; sys.path.insert(0, sys.argv[1]); from lane_markers import without_lane_markers; "
-		+ "print(json.dumps(without_lane_markers(json.load(sys.stdin))))", scripts],
+		+ "print(json.dumps(without_lane_markers(json.load(sys.stdin))))", testkit],
 	{ input: JSON.stringify(env), encoding: "utf8" }));
 	for (const env of [caller, onlyGuard, odd, { PATH: shims }, {}])
 		assert.deepEqual(sorted(python(env)), sorted(withoutLaneMarkers(env)), JSON.stringify(env));
@@ -72,11 +75,12 @@ try {
 	assert.deepEqual(sorted(live), sorted(expected));
 
 	// The runtime checks that build a fake environment drop the markers before building it.
-	const source = (name) => readFileSync(path.join(scripts, name), "utf8");
+	const source = (name, directory = scripts) => readFileSync(path.join(directory, name), "utf8");
 	for (const name of ["check_pi_packages.mjs", "check_pi_engram_extension.mjs"])
 		assert.match(source(name), /^dropLaneMarkers\(\);$/m, `${name} drops the lane markers`);
 	assert.match(source("check_worktrunk_runtime.py"), /env = without_lane_markers\(os\.environ\) \|/);
-	assert.match(source("check_all.py"), /env = without_lane_markers\(env\)/, "hermetic_env reuses the helper");
+	assert.match(source("environment.py", path.join(testkit, "loomatic_testkit")), /env = without_lane_markers\(env\)/,
+		"hermetic_env reuses the helper");
 } finally {
 	rmSync(base, { recursive: true, force: true });
 }

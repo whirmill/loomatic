@@ -937,33 +937,45 @@ node scripts/check_pi_render.mjs             # Pi's tool rows, when Pi is instal
 node scripts/check_pi_background.mjs         # Pi's background jobs, when Pi is installed
 ```
 
-The suite is pytest's, configured in the root `pyproject.toml` (a non-packaged
-uv project: its `dev` group pins pytest, pytest-xdist and ruff exactly, locked
-in `uv.lock`) and `scripts/conftest.py`. It collects every `scripts/test_*.py`:
+The suite is pytest's, configured in the root `pyproject.toml` (the uv workspace
+root, not a package itself: its `dev` group pins pytest, pytest-xdist and ruff
+exactly and installs the test kit, `tests/testkit`, from the workspace, locked in
+`uv.lock`; `uv sync --locked` is enough) and `scripts/conftest.py`. It collects
+every `test_*.py` of its `testpaths` (`scripts/` and, during the stage 7
+restructuring, each moved test location: `tests/testkit`, `tests/pi-testkit`):
 unittest `TestCase` classes and pytest functions alike. One shim,
 `scripts/test_script_checks.py`, runs as one subprocess test each what pytest
 does not collect itself (`scripts/script_checks.py` lists them): every
-`scripts/test_*.mjs` with the PATH Node, the source-only gate scripts
+`test_*.mjs` of `scripts/` and `tests/pi-testkit/` with the PATH Node, the source-only gate scripts
 (`check_*.py`, plain scripts by design) and the bootstrap dry run in a temporary
 home; it also fails on a test file pytest finds
 no test in and on tracked bytecode. The suite never installs dependencies, logs
 in, starts MCP servers or runs model inference. Run the focused tests of the area
 you changed; the runbooks list them.
 
-`scripts/conftest.py` gives every test, and every process a test starts, the
-hermetic environment (`check_all.hermetic_env`): no bytecode written, no global
-Git config, no Rex agent setup or terminal notice, no lane markers, no XDG base
-directories, `LANE_HEAVY_DIR_REQUIRED=1`. It sets one `FAKE_REX_RUN` id per run
-and, when the session ends, `check_fake_rex_orphans.py` fails the run if a
-fake-rex process of that id is left.
+The test kit (`loomatic-testkit`, `tests/testkit`) ships the pytest plugin,
+registered through its `pytest11` entry point so pytest loads it once in any run
+of the workspace's environment: it gives every test, and every process a test
+starts, the hermetic environment (`loomatic_testkit.environment.hermetic_env`,
+which `check_all.py` uses too) and a temporary `HOME`: no bytecode written, no
+global Git config, no Rex agent setup or terminal notice, no lane markers, no XDG
+base directories, `LANE_HEAVY_DIR_REQUIRED=1`; and it records the failed tests
+for the gate's retry. The kit also ships, as top-level modules, `gate_python`,
+`lane_markers` and `history_fixtures` (their users import them by name), and
+`loomatic_testkit/check_gate_python.py`. `scripts/conftest.py` keeps only what is
+still the scripts' own: one `FAKE_REX_RUN` id per run and, when the session ends,
+`check_fake_rex_orphans.py` failing the run if a fake-rex process of that id is
+left. The Node twin is `tests/pi-testkit` (an npm workspace of the root
+`package.json`, locked in `package-lock.json`): `pi_sdk.mjs`, which the Pi
+runtime probes use to find the installed Pi SDK, and `lane_markers.mjs`.
 
 A test that gives a process a PATH with the system directories builds it with
-`system_path()` from `scripts/gate_python.py`: a directory holding `python3` and
+`system_path()` from the test kit's `gate_python.py`: a directory holding `python3` and
 `python`, links to the gate's interpreter, comes before `/usr/bin`, so the
 `#!/usr/bin/env python3` fakes, launchers and hooks the test starts run on the
 gate's Python. On macOS `/usr/bin/python3` is the Command Line Tools' Python
 3.9, which can crash at start on a busy gate machine and show a "Python quit
-unexpectedly" dialog. `scripts/check_gate_python.py` (in the gate) fails on a
+unexpectedly" dialog. `check_gate_python.py` (the test kit's, in the gate) fails on a
 test that spells `/usr/bin` itself; `# gate-python: <reason>` on the literal's
 line exempts a string that is never a PATH.
 
@@ -973,11 +985,19 @@ interpreter when that has pytest and pytest-xdist, else through `uv run
 is pytest-xdist's `-n`; `--jobs 1` runs without workers. Arguments after `--` go
 to pytest unchanged (`check_all.py -- scripts/test_forge_task.py -k finish`). A
 failed run is retried once (`--no-retry`: never): only the failed tests, without
-workers, by the ids `scripts/conftest.py` records (a unittest `subTest`'s failure
+workers, by the ids the test kit's plugin records (a unittest `subTest`'s failure
 included, which pytest's own `--last-failed` misses), each named on a `[check_all] RETRY <test>`
 line. Passing then, they are flaky: the gate passes and ends with one
 `[check_all] FLAKY <test>` line each; failing again, it ends with `[check_all]
 FAILED <tests>`.
+
+A restructuring pull request (stage 7: sources move, installed homes must not
+change) proves it with `python3 scripts/compare_staged_homes.py --base <base> [--head HEAD]`:
+it exports each revision in turn with `git archive` and installs it from and
+into the same temporary paths (`install --yes --skip-dependency-install`, the
+test kit's hermetic environment), then compares the homes file by file (kind,
+executable bit, content, link target; the install record and backups left out). Exit 0 equal, 1 different (each path
+listed), 2 an install failed.
 
 CI (`.github/workflows/ci.yml`) runs `uv sync --locked`, `uv run --locked ruff
 check` and the gate in two tiers on GitHub-hosted runners:
