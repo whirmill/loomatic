@@ -902,7 +902,7 @@ The engine's closed sets of states are enums in `tools/mux/lib/mux_lane/kinds.py
 acknowledged). The string ones are `StrEnum`, so the records, events and rows that carry them stay plain
 strings. A function that branches on one is an exhaustive `match` ending in `assert_never` (`waiting.outcome`,
 `waiting.submission_confirmed`, `ledger.unacked`), and `tools/mux/tests/check_lane_types.py` (in the gate) runs
-basedpyright (the lsp-python dependency, opt-in with the nvim component; CI installs the same pin) over the modules
+basedpyright (`npm:basedpyright` of `installer/mise.toml`, opt-in with the nvim component; CI installs the same pin) over the modules
 holding them, failing on any diagnostic, and proves its reach with a probe that leaves one member of each enum out;
 without basedpyright on `PATH` it prints one `SKIP` line and passes on a workstation, and fails in CI (`CI` or
 `GITHUB_ACTIONS` set), where a skip would leave every pull request unchecked. The watch's message and summary (`watching.py`)

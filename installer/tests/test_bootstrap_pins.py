@@ -26,11 +26,6 @@ EXPECTED_SOURCES = {
     "worktrunk": ("github", "max-sixty/worktrunk"),
     "rex": ("superlogical", "rex/stable"),
     "ruff": ("pypi", "ruff"),
-    "lsp-toml": ("github", "tamasfe/taplo"),
-    "stylua": ("github", "JohnnyMorganz/StyLua"),
-    "lsp-go": ("goproxy", "golang.org/x/tools/gopls"),
-    "lsp-terraform": ("github", "hashicorp/terraform-ls"),
-    "lsp-sql": ("github", "supabase-community/postgres-language-server"),
     "gitleaks": ("github", "gitleaks/gitleaks"),
     "yamllint": ("pypi", "yamllint"),
     "act": ("github", "nektos/act"),
@@ -40,7 +35,7 @@ EXPECTED_SOURCES = {
     "ty": ("pypi", "ty"),
 }
 # Pins the fixtures answer with their own version (current); the others have a scenario of their own.
-CURRENT = ("lsp-toml", "stylua", "lsp-terraform", "lsp-sql", "act", "dive", "hadolint")
+CURRENT = ("act", "dive", "hadolint")
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -87,7 +82,6 @@ def fixtures(manifest: dict[str, object]) -> dict[str, object]:
         url["worktrunk"]: {"name": "no tag"},
         url["rex"]: {"product": "rex", "channel": "stable", "version": pin["rex"]},
         url["ruff"]: {"info": {"version": pin["ruff"]}},
-        url["lsp-go"]: {"Version": "v0.99.0", "Time": "2026-12-04T19:54:01Z"},
         url["yamllint"]: {"info": {"version": pin["yamllint"]}},
         url["ty"]: {"info": {"version": "999.0.0"}},
         **{url[name]: {"tag_name": pin[name]} for name in CURRENT},
@@ -138,12 +132,11 @@ class BootstrapPinsTests(unittest.TestCase):
         expected = {"codex-cli": "behind", "claude-code": "current", "antigravity-cli": "unknown",
                     "tfswitch": "ahead", "gitleaks": "unknown",
                     "pi-coding-agent": "current", "herdr": "unknown", "worktrunk": "unknown", "rex": "current",
-                    "ruff": "current", "lsp-go": "behind", "yamllint": "current", "ty": "behind",
+                    "ruff": "current", "yamllint": "current", "ty": "behind",
                     **{name: "current" for name in CURRENT}}
         ensure({name: report.status for name, report in reports.items()} == expected,
                f"statuses: {({name: report.status for name, report in reports.items()})}")
         ensure(reports["codex-cli"].latest == "999.0.0" and reports["ty"].latest == "999.0.0", "latest")
-        ensure(reports["lsp-go"].latest == "0.99.0" and reports["lsp-go"].cutoff is None, f"goproxy: {reports['lsp-go']}")
         ensure(reports["gitleaks"].error == "HTTP 403 (rate limited)", f"rate limit: {reports['gitleaks'].error}")
         ensure("JSONDecodeError" in str(reports["herdr"].error), f"bad json: {reports['herdr'].error}")
         ensure("tag_name" in str(reports["worktrunk"].error), f"missing field: {reports['worktrunk'].error}")
@@ -158,7 +151,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(reports["herdr"].cutoff is None, "no cutoff for archives")
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
-        ensure(f"uv --exclude-newer {ty}" in text and "3 of 20 pins behind upstream" in text, text)
+        ensure(f"uv --exclude-newer {ty}" in text and "2 of 15 pins behind upstream" in text, text)
         ensure("gitleaks: HTTP 403 (rate limited)" in text, text)
 
     def test_dependency_filter_and_unknown_names(self) -> None:
@@ -186,7 +179,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source", "cutoff"], output)
         ensure([line.split()[0] for line in lines[1:3]] == ["dive", "tfswitch"], output)
         code, output = run_cli(["pins"], FakeHTTP({}))
-        ensure(code == 0 and "0 of 20 pins behind upstream" in output and "network error" in output, output)
+        ensure(code == 0 and "0 of 15 pins behind upstream" in output and "network error" in output, output)
 
 
 if __name__ == "__main__":

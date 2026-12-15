@@ -93,25 +93,29 @@ def fake_package_tools(directory: Path, calls: Path) -> str:
 
 def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, object]:
     """A home an earlier Loomatic installed, its package artifacts missing (no pinned CPython, no antigen, no Pi
-    node_modules): a pinned selection (zsh, git, pi), a remembered overlay, installed opt-ins (ssh; semgrep of the
-    dependencies kind; posting, lazydocker and kubernetes-azure, whose packages come from the package lists, the
-    last two of the dependencies kind; the AKS toolchain's former dependency names still in the record and in the
-    overlay's [selection], as an earlier Loomatic took them) and the hooks' Python recorded on this interpreter.
-    Returns the install record."""
+    node_modules): a pinned selection (zsh, git, pi), a remembered overlay whose selection names former dependencies
+    (retired: their packages moved to the package lists), installed opt-ins (ssh; semgrep of the dependencies kind;
+    posting, lazydocker, kubernetes-azure, nvim and lsp-extra, whose packages come from the package lists,
+    lazydocker, kubernetes-azure and lsp-extra of the dependencies kind; the AKS toolchain's and the language
+    servers' former dependency names still in the record, as an earlier Loomatic took them) and the hooks' Python
+    recorded on this interpreter. Returns the install record."""
     overlay.mkdir()
     (overlay / "loomatic-overlay.toml").write_text('format = 1\n[files]\n"~/.gitconfig.local" = "gitconfig.local"\n'
-                                                   '[selection]\ndependencies = ["kubernetes-azure", "kubectl"]\n')
+                                                   '[selection]\ndependencies = ["kubernetes-azure", "kubectl", "lsp", '
+                                                   '"lsp-go", "lsp-rust"]\n')
     (overlay / "gitconfig.local").write_text("[user]\n\tname = Overlay Fixture\n")
     record: dict[str, object] = {
         "format": 1, "repo": str(ROOT),
-        "components": ["git", "kubernetes-azure", "lazydocker", "pi", "posting", "semgrep", "ssh", "zsh"],
+        "components": ["git", "kubernetes-azure", "lazydocker", "lsp-extra", "nvim", "pi", "posting", "semgrep",
+                       "ssh", "zsh"],
         "dependencies": ["argocd", "az-log-analytics", "azure-cli", "git", "helm", "k9s", "kubectl", "kubelogin",
-                         "semgrep", "stern", "zsh"], "pinned_components": ["zsh", "git", "pi"],
+                         "lsp-go", "lsp-rust", "lsp-web", "semgrep", "stern", "stylua", "zsh"],
+        "pinned_components": ["zsh", "git", "pi"],
         "overlay": {"path": str(overlay)}, **({"commit": head} if head else {}),
     }
     (home / INSTALL_RECORD).parent.mkdir(parents=True, exist_ok=True)
     (home / INSTALL_RECORD).write_text(json.dumps(record))
-    for name in ("ssh", "semgrep", "posting", "lazydocker", "kubernetes-azure"):
+    for name in ("ssh", "semgrep", "posting", "lazydocker", "kubernetes-azure", "nvim", "lsp-extra"):
         (home / f".local/state/loomatic/{name}.installed").write_text(f"{name} installed by loomatic bootstrap\n")
     (home / RECORDED).parent.mkdir(parents=True, exist_ok=True)
     (home / RECORDED).symlink_to(sys.executable)
@@ -273,7 +277,8 @@ class SyncEntryTests(unittest.TestCase):
                 kept = json.loads((home / INSTALL_RECORD).read_text())
                 for key in ("components", "pinned_components", "overlay"):
                     self.assertEqual(kept.get(key), record.get(key), key)
-                # but not the AKS toolchain's former dependency names: the manifest no longer has them.
+                # but not the AKS toolchain's or the language servers' former dependency names: the manifest no
+                # longer has them.
                 self.assertEqual(kept["dependencies"], ["git", "semgrep", "zsh"])
                 self.assertTrue((home / ".config/posting/config.yaml").is_file())
                 # The overlay's former AKS dependency names select the kubernetes-azure component instead, each with
@@ -285,6 +290,13 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertIn("[bootstrap] kubernetes-azure syncs no files", done.stdout)
                 self.assertIn("aqua:Azure/kubelogin", "".join(line for line in done.stdout.splitlines()
                                                              if "package lists skipped" in line))
+                self.assertTrue((home / ".config/nvim/init.lua").is_file())
+                # The overlay's former dependency names still load: one deprecation line each, the components they
+                # moved to (nvim, lsp-extra) synced, lsp-rust (now a manual step) selecting nothing.
+                for former in ("lsp", "lsp-go", "lsp-rust"):
+                    self.assertEqual(done.stderr.count(f"[bootstrap] Deprecated: overlay: [selection] dependencies: "
+                                                       f"{former!r} is no longer a dependency"), 1, done.stderr)
+                self.assertIn("'lsp-rust' is no longer a dependency: it is a documented manual step", done.stderr)
                 # One line per skipped effect, naming the explicit command; the package lists' steps (brew bundle,
                 # the distro-package check, mise install, uv tool install) are one effect.
                 skipped = [line for line in done.stdout.splitlines() if line.startswith("[bootstrap] Configuration only: ")]
@@ -293,6 +305,10 @@ class SyncEntryTests(unittest.TestCase):
                     self.assertEqual(len(named), 1, f"{effect}: {skipped}")
                     self.assertIn("installer/sync.py ", named[0])
                 self.assertEqual(len(skipped), 5, skipped)
+                # The language servers' package-list entries are among the skipped ones.
+                lists = next(line for line in skipped if "package lists" in line)
+                for entry in ("npm:basedpyright", "github:tamasfe/taplo", "go:golang.org/x/tools/gopls", "marksman"):
+                    self.assertIn(entry, lists)
                 # Without a recorded Python the PATH python3 (3.9) runs it: one line naming the fix, nothing else.
                 (home / RECORDED).unlink()
                 refused = run(["zsh", "-f", "-c", shell_command], home, path, extra=NO_NETWORK)

@@ -227,33 +227,6 @@ class DependenciesMixin:
         except ValueError:
             return False
 
-    def install_rust_analyzer(self) -> None:
-        """rust-analyzer the same way on every platform: the rustup component of the active toolchain, so it matches
-        the rustc and std it analyzes. Without rustup nothing is installed: Rust projects need it anyway."""
-        rustup = shutil.which("rustup")
-        if not rustup:
-            if self.runner.dry_run:
-                self.runner.log("Would run rustup component add rust-analyzer (rustup is missing)")
-                return
-            raise BootstrapError("lsp-rust installs rust-analyzer with rustup component add rust-analyzer, and rustup is "
-                                 "not on PATH: install rustup first (https://rustup.rs, or brew install rustup on macOS)")
-        self.runner.run([rustup, "component", "add", "rust-analyzer"])
-
-    def install_go_tool(self, name: str, installer_config: dict[str, Any]) -> None:
-        """go install <module>@v<version> into ~/.local/bin. Go verifies the module against its checksum database
-        (sum.golang.org), so the exact module version is the pin; Go itself is the user's, never installed here."""
-        package = str(installer_config["package"])
-        go = shutil.which("go")
-        if not go:
-            if self.runner.dry_run:
-                self.runner.log(f"Would run go install {package} (Go is missing)")
-                return
-            raise BootstrapError(f"{name} is built with go install {package}, and go is not on PATH: install Go first "
-                                 "(brew install go on macOS, the distribution's golang package on Linux)")
-        bin_dir = self.home / ".local/bin"
-        self.ensure_directory(bin_dir)
-        self.runner.run(["env", f"GOBIN={bin_dir}", go, "install", package])
-
     def fallback_dependency_installer(self, config: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
         fallback = config.get("fallback_installer")
         if isinstance(fallback, dict):
@@ -361,12 +334,6 @@ class DependenciesMixin:
                 *(arg for extra in installer_config.get("with", []) for arg in ("--with", str(extra))),
                 installer_config["package"],
             ])
-            return
-        if method == "rust-analyzer":
-            self.install_rust_analyzer()
-            return
-        if method == "go-install":
-            self.install_go_tool(name, installer_config)
             return
         raise BootstrapError(f"Unsupported installer method for {name}: {method}")
 
@@ -529,10 +496,6 @@ class DependenciesMixin:
                 cutoff = f" --exclude-newer {exclude_newer}" if exclude_newer else ""
                 extras = "".join(f" --with {extra}" for extra in installer_config.get("with", []))
                 return f"uv tool install --python {installer_config['python']}{cutoff}{extras} {installer_config['package']} (isolated)"
-            if method == "rust-analyzer":
-                return "rustup component add rust-analyzer (the active toolchain's; needs rustup)"
-            if method == "go-install":
-                return f"go install {installer_config['package']} into ~/.local/bin (needs Go)"
             return method or "custom installer"
         if name == "gh":
             return "download latest gh release to ~/.local/bin/gh"

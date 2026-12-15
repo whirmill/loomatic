@@ -35,7 +35,7 @@ Opener = Callable[[str], bytes]
 
 @dataclass(frozen=True)
 class Source:
-    kind: str  # github, npm, pypi, goproxy, superlogical or none
+    kind: str  # github, npm, pypi, superlogical or none
     ident: str
     url: str | None
 
@@ -74,8 +74,6 @@ def upstream_source(name: str, config: dict[str, Any]) -> Source:
             kind, ident = "npm", str(installer["package"]).rpartition("@")[0]
         elif method == "uv-tool":
             kind, ident = "pypi", re.split(r"[=<>!~\[ ]", str(installer["package"]), maxsplit=1)[0]
-        elif method == "go-install":
-            kind, ident = "goproxy", str(installer["package"]).rpartition("@")[0]
         elif github:
             kind, ident = "github", github
         else:
@@ -84,8 +82,6 @@ def upstream_source(name: str, config: dict[str, Any]) -> Source:
         "github": f"https://api.github.com/repos/{ident}/releases/latest",
         "npm": f"https://registry.npmjs.org/-/package/{urllib.parse.quote(ident, safe='@')}/dist-tags",
         "pypi": f"https://pypi.org/pypi/{ident}/json",
-        # The proxy's case encoding: an upper-case letter is ! and its lower case.
-        "goproxy": f"https://proxy.golang.org/{re.sub('[A-Z]', lambda m: '!' + m.group(0).lower(), ident)}/@latest",
         "superlogical": f"https://blob.superlogical.com/api/releases/{ident}",
     }.get(kind)
     return Source(kind=kind, ident=ident, url=url)
@@ -126,8 +122,6 @@ def latest_version(source: Source, payload: Any) -> str:
         return str(payload["info"]["version"])
     if source.kind == "superlogical":
         return str(payload["version"])
-    if source.kind == "goproxy":
-        return normalize_tag(str(payload["Version"]))
     raise ValueError(f"no upstream lookup for source kind {source.kind}")
 
 

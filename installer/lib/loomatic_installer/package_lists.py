@@ -29,6 +29,12 @@ MISE_OS_NAMES = ("linux", "macos", "windows")
 LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
 # mise 2026.11.8, the oldest in use, reads lockfile format 4 at most (docs/bootstrap.md, "mise rules").
 MAX_LOCKFILE_VERSION = 4
+# Backends whose lock entry carries no per-platform download sha256: npm: (aube) locks the whole dependency graph in a
+# sidecar directory beside mise.lock, recorded with its digest; go: builds from source with the host's Go, which checks
+# every module against the Go checksum database.
+SIDECAR_BACKENDS = ("npm:",)
+SOURCE_BACKENDS = ("go:",)
+SIDECAR_FILES = ("package.json", "aube-lock.yaml")
 UTC_TIMESTAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 EXACT_PIN = r"[A-Za-z0-9_.-]+==[0-9]+(?:\.[0-9]+)+"
 BREW_LINE = re.compile(r'(brew|cask)\s+"([^"]+)"\s*(?:#.*)?')
@@ -39,6 +45,7 @@ DISTRO_NAME = re.compile(r"[a-z0-9@._+-]+")
 class PackageLists:
     """The lists as read, and the problems met while reading them."""
 
+    root: Path | None = None  # the repository the lists were read from (the npm sidecars sit beside mise.lock)
     brew: dict[str, str] = field(default_factory=dict)  # formula or cask name -> its Brewfile line
     distro: list[str] = field(default_factory=list)
     mise: dict[str, dict[str, Any]] = field(default_factory=dict)  # backend key -> {"version", "os"?}
@@ -60,7 +67,7 @@ def _read_toml(path: Path, problems: list[str]) -> dict[str, Any]:
 
 
 def load(repo_root: Path) -> PackageLists:
-    lists = PackageLists()
+    lists = PackageLists(root=repo_root)
     for relative in BREWFILES:
         try:
             text = (repo_root / relative).read_text()
@@ -174,6 +181,11 @@ def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:
         if len(entries) != 1:
             issues.append(f"{MISE_LOCK}: {key} {pinned} must be locked exactly once (mise lock, never --upgrade)")
             continue
+        if key.startswith(SIDECAR_BACKENDS):
+            issues.extend(sidecar_problems(lists, key, pinned, options, entries[0]))
+            continue
+        if key.startswith(SOURCE_BACKENDS):
+            continue
         for platform in LOCK_PLATFORMS:
             if platform.split("-")[0] not in (MISE_OS[name] for name in mise_platforms(options)):
                 continue
@@ -194,4 +206,28 @@ def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:
         unknown = set(options) - {"package", "python", "exclude-newer", "with"}
         if unknown:
             issues.append(f"{UV_TOOLS}: tools.{name} has unknown keys {', '.join(sorted(unknown))}")
+    return issues
+
+
+def sidecar_problems(lists: PackageLists, key: str, pinned: str, options: dict[str, Any],
+                     entry: dict[str, Any]) -> list[str]:
+    """An npm: key's lock: its minimum_release_age cutoff in mise.toml, and the aube sidecar mise.lock records (a
+    directory beside it with the graph's package.json and aube-lock.yaml, and its digest)."""
+    issues = []
+    if not re.fullmatch(UTC_TIMESTAMP, str(options.get("minimum_release_age", ""))):
+        issues.append(f"{MISE_CONFIG}: {key} must set minimum_release_age to a UTC timestamp like "
+                      "2026-12-01T00:00:00Z (the former npm --before cutoff)")
+    aube = entry.get("aube") if isinstance(entry.get("aube"), dict) else {}
+    path = str(aube.get("path", ""))
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", str(aube.get("digest", ""))) or not path:
+        issues.append(f"{MISE_LOCK}: {key} {pinned} has no aube sidecar with a sha256 digest")
+        return issues
+    sidecar = Path(path)
+    if sidecar.is_absolute() or ".." in sidecar.parts or sidecar.parts[:2] != (".mise", "locks"):
+        issues.append(f"{MISE_LOCK}: {key} {pinned} sidecar {path} must be a .mise/locks directory beside it")
+    elif lists.root is not None:
+        directory = lists.root / Path(MISE_LOCK).parent / sidecar
+        missing = [name for name in SIDECAR_FILES if not (directory / name).is_file()]
+        if missing:
+            issues.append(f"{MISE_LOCK}: {key} {pinned} sidecar {path} lacks {', '.join(missing)}")
     return issues
