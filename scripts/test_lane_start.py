@@ -629,6 +629,49 @@ class LifecycleStartTests(LifecycleTestCase):
         fine = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertIn("load on this machine: 0.5 on 8 cores, 1 live lane(s) of this machine there (budget 5)", fine.stdout)
 
+    def start_lane(self, name: str, *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), *extra, **env)
+
+    def test_start_refuses_a_measured_cpu_at_or_above_the_threshold_whatever_the_load(self) -> None:
+        for busy_pct in ("95", "90"):
+            busy = self.start_lane(f"lane-c{busy_pct}", FAKE_CPU=busy_pct, FAKE_LOAD="0.5")
+            self.assertEqual(busy.returncode, 1, busy.stdout)
+            self.assertIn(f"this machine is busy: measured CPU {busy_pct}% busy is at or above 90%", busy.stderr)
+            self.assertIn(f"load on this machine: CPU {busy_pct}% busy (1 s sample), load 0.5 on 8 cores", busy.stderr)
+        self.assertEqual(self.calls_of("tab create"), [])
+        forced = self.start_lane("lane-cf", "--force", FAKE_CPU="95", FAKE_LOAD="0.5")
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        self.assertIn("over budget (measured CPU 95% busy is at or above 90%), started with --force", forced.stdout)
+
+    def test_start_refuses_a_load_above_the_cores_that_rises_over_the_five_minute_load(self) -> None:
+        rising = self.start_lane("lane-r", FAKE_CPU="40", FAKE_LOAD="12", FAKE_LOAD5="8")
+        self.assertEqual(rising.returncode, 1, rising.stdout)
+        self.assertIn("this machine is busy: load 12.0 is above 8 cores and rising (5-min 8.0, rising)", rising.stderr)
+        self.assertNotIn("measured CPU", rising.stderr)
+        # The margin is the machine's setting (load_rise_pct): a 50% rise under a 60% margin is not rising.
+        margin = self.start_lane("lane-s", FAKE_CPU="40", FAKE_LOAD="12", FAKE_LOAD5="8", FAKE_RISE="60")
+        self.assertEqual(margin.returncode, 0, margin.stderr)
+        self.assertIn("load 12.0 on 8 cores (5-min 8.0, not rising)", margin.stdout)
+
+    def test_start_admits_a_high_flat_or_falling_load_with_the_measured_cpu_under_the_threshold(self) -> None:
+        for name, five in (("lane-f", "14"), ("lane-g", "12"), ("lane-h", "11.5")):  # falling, flat, within 10%
+            fine = self.start_lane(name, FAKE_CPU="40", FAKE_LOAD="12", FAKE_LOAD5=five)
+            self.assertEqual(fine.returncode, 0, fine.stderr)
+            self.assertIn(f"load on this machine: CPU 40% busy (1 s sample), load 12.0 on 8 cores "
+                          f"(5-min {float(five):.1f}, not rising), 0 live lane(s) of this machine there", fine.stdout)
+            self.assertNotIn("over budget", fine.stdout)
+            self.run_tool("close", name)
+
+    def test_start_falls_back_to_the_load_average_rule_when_the_cpu_was_not_sampled(self) -> None:
+        busy = self.start_lane("lane-u", FAKE_CPU_NOTE="sampling failed: boom", FAKE_LOAD="9.5", FAKE_LOAD5="20")
+        self.assertEqual(busy.returncode, 1, busy.stdout)
+        self.assertIn("this machine is busy: load 9.5 is above 8 cores (", busy.stderr)  # falling, refused anyway
+        self.assertIn("; CPU not sampled (sampling failed: boom): the load-average rule", busy.stderr)
+        fine = self.start_lane("lane-v", FAKE_CPU_NOTE="sampling failed: boom", FAKE_LOAD="0.5")
+        self.assertEqual(fine.returncode, 0, fine.stderr)
+        self.assertIn("load on this machine: 0.5 on 8 cores, 0 live lane(s)", fine.stdout)
+        self.assertIn("; CPU not sampled (sampling failed: boom): the load-average rule", fine.stdout)
+
     def test_fresh_main_is_skipped_while_a_lane_works_in_the_primary_checkout(self) -> None:
         primary = git_repo(self.base / "primary", None)
         subprocess.run(["git", "-C", str(primary), "commit", "-q", "--allow-empty", "-m", "init"], check=True,

@@ -213,7 +213,7 @@ def test_the_hermetic_environment() -> None:
         "PATH": "/bin", "XDG_CONFIG_HOME": "/home/x/.config", "LANE_HEAVY_DIR": "/shared", "LOOMATIC_LANE": "l"}))
     assert env == {"PATH": "/bin", "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
                    "LOOMATIC_REX_AGENT_SETUP": "0", "LOOMATIC_HERDR_AGENT_SETUP": "0", "MUX_NOTICE_TTY": "none",
-                   "LANE_HEAVY_DIR_REQUIRED": "1"}
+                   "LANE_HEAVY_DIR_REQUIRED": "1", "LANE_HEAVY_CPU_SAMPLE_S": "0"}
 
 
 def test_the_remote_suite_script() -> None:
