@@ -53,10 +53,13 @@ PACKAGES = {
     "kubernetes-azure": {"mise": ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin",
                                   "aqua:derailed/k9s", "aqua:stern/stern", "aqua:argoproj/argo-cd"],
                          "uv": ["azure-cli"], "brew": ["mise"], "distro": ["mise"]},
-    # Rows 43 (lazygit, the toolkit's too), 47 and 50 (marksman, lua-language-server) from Brewfile.optional and the
-    # distro, the rest from mise.
-    "nvim": {"brew": ["lazygit", "lua-language-server", "marksman", "mise"],
-             "distro": ["lazygit", "lua-language-server", "marksman", "mise"], "mise": NVIM_MISE},
+    # The editor toolchain, rows 22-28 (row 25, the C compiler: base-devel on Linux, a manual step on macOS; Homebrew's
+    # tree-sitter is the library, the CLI tree-sitter-cli), rows 43 (lazygit, the toolkit's too), 47 and 50 (marksman,
+    # lua-language-server) from Brewfile.optional and the distro, the language servers from mise, row 71 (ruff) from uv.
+    "nvim": {"brew": ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server",
+                      "marksman", "mise"],
+             "distro": ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit",
+                        "lua-language-server", "marksman", "mise"], "mise": NVIM_MISE, "uv": ["ruff"]},
     "lsp-extra": {"brew": ["mise"], "distro": ["mise"], "mise": LSP_EXTRA_MISE},
     # The optional toolkit: rows 31, 35, 36, 43 (lazygit, nvim's too), 44, 45, 46 and 72 (gitleaks), then the opt-in
     # tools: rows 8 (dive), 62 (tfswitch) and 75-82 (82: 1password-cli, a manual step on Linux).
@@ -76,12 +79,14 @@ PACKAGES = {
 }
 # The lists' entries, exactly.
 BREW = {"installer/Brewfile": ['brew "mise"'],
-        "installer/Brewfile.optional": ['brew "bash"', 'brew "bat"', 'brew "btop"', 'brew "direnv"', 'brew "lazygit"',
-                                        'brew "libpq"', 'brew "lua-language-server"', 'brew "marksman"', 'brew "pandoc"',
-                                        'brew "pv"', 'brew "redis"', 'brew "tree"', 'brew "watch"',
-                                        'cask "1password-cli"']}
-DISTRO = ["mise", "bat", "btop", "direnv", "lazygit", "lua-language-server", "marksman", "pandoc-cli", "postgresql-libs",
-          "procps-ng", "pv", "tree", "valkey"]
+        "installer/Brewfile.optional": ['brew "bash"', 'brew "bat"', 'brew "btop"', 'brew "curl"', 'brew "direnv"',
+                                        'brew "gnu-tar"', 'brew "lazygit"', 'brew "libpq"', 'brew "lua-language-server"',
+                                        'brew "make"', 'brew "marksman"', 'brew "neovim"', 'brew "pandoc"', 'brew "pv"',
+                                        'brew "redis"', 'brew "tree"', 'brew "tree-sitter-cli"', 'brew "unzip"',
+                                        'brew "watch"', 'cask "1password-cli"']}
+DISTRO = ["mise", "base-devel", "bat", "btop", "curl", "direnv", "lazygit", "lua-language-server", "make", "marksman",
+          "neovim", "pandoc-cli", "postgresql-libs", "procps-ng", "pv", "tar", "tree", "tree-sitter-cli", "unzip",
+          "valkey"]
 
 
 def npm(version: str, cutoff: str) -> dict[str, str]:
@@ -174,18 +179,20 @@ NPM_SIDECARS = {key: f".mise/locks/npm-{key[4:].lstrip('@').replace('/', '-')}/{
                 for key, value in MISE.items() if key.startswith("npm:") and isinstance(value, dict)}
 GO_KEYS = ("go:golang.org/x/tools/gopls",)
 # The manifest dependencies a component still takes for its package lists (uv runs uv-tools.toml until it moves; the
-# npm language servers run on nvm's Node until Node moves to mise).
+# npm language servers run on nvm's Node until Node moves to mise; ripgrep and fd are agent-search's, still dependencies).
 COMPONENT_DEPENDENCIES = {"posting": ["uv"], "harlequin": ["uv"], "lazydocker": None, "kubernetes-azure": ["uv"],
                           "lsp-extra": ["nvm"],
-                          "nvim": ["neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "curl", "ripgrep",
-                                   "fd", "ruff", "nvm"],
+                          "nvim": ["ripgrep", "fd", "uv", "nvm"],
                           "toolkit": None, "dive": None, "tfswitch": None, "pandoc": None, "act": None, "psql": None,
                           "redis-cli": None, "hadolint": None, "ty": ["uv"], "bash": None, "1password-cli": None}
 # Former dependency names and aliases -> the components now carrying them ([retired.dependencies]; [] = a manual step,
 # docs/bootstrap.md "az-log-analytics" and "Bootstrap order"; "Retired dependency names").
 RETIRED = {
-    **{name: ["toolkit"] for name in ("toolkit", "base", "full", "bat", "btop", "watch", "direnv", "tree", "pv",
-                                      "gitleaks", "lazygit")},
+    **{name: ["toolkit"] for name in ("toolkit", "bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit")},
+    # The editor toolchain and ruff left the nvim alias, base and full for the nvim component (curl stays a dependency
+    # while nvm requires it).
+    **{name: ["nvim"] for name in ("nvim", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ruff")},
+    "base": ["nvim", "toolkit"], "full": ["nvim", "toolkit"],
     **{name: [name] for name in ("dive", "tfswitch", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash",
                                  "1password-cli")},
     "argocd": ["kubernetes-azure"], "az-log-analytics": [], "azure-cli": ["kubernetes-azure"], "helm": ["kubernetes-azure"],
@@ -199,7 +206,7 @@ RETIRED = {
 }
 # Former dependency aliases: what they named moved, the names themselves were no dependency. full and base stay
 # aliases of their remaining members (a retired alias key needs carriers).
-RETIRED_ALIASES = ("kubernetes-azure", "lsp", "lsp-extra", "toolkit", "base", "full")
+RETIRED_ALIASES = ("kubernetes-azure", "lsp", "lsp-extra", "toolkit", "nvim", "base", "full")
 KEPT_ALIASES = ("base", "full")
 UV = {
     "posting": {"package": "posting==2.11.1", "python": "3.13", "exclude-newer": CUTOFF},
@@ -209,6 +216,7 @@ UV = {
     "azure-cli": {"package": "azure-cli==2.94.1", "python": "3.13", "exclude-newer": "2026-12-09T00:00:00Z",
                   "with": ["pip==26.3"]},
     "ty": {"package": "ty==1.4.0", "python": "3.13", "exclude-newer": "2026-12-11T00:00:00Z"},
+    "ruff": {"package": "ruff==0.17.7", "python": "3.13", "exclude-newer": "2026-12-11T00:00:00Z"},  # row 71
 }
 # Optional groups are opt-in components, never a platform default or an alias (G7).
 OPT_IN = ("posting", "lazydocker", "harlequin", "kubernetes-azure", "nvim", "lsp-extra", "toolkit", "dive", "tfswitch",
@@ -816,7 +824,9 @@ class PackageStepTests(unittest.TestCase):
 
     def test_the_language_servers_come_from_the_lists_for_nvim_and_lsp_extra_only(self) -> None:
         manifest = load_manifest(INSTALLER / "manifest.toml")
-        for platform, distro_check in ((self.linux(), ["pacman -T lazygit lua-language-server marksman"]),
+        # The editor toolchain comes with nvim too (test_the_editor_toolchain_and_ruff_come_from_the_lists_with_nvim).
+        toolchain = "neovim tree-sitter-cli base-devel make unzip tar curl"
+        for platform, distro_check in ((self.linux(), [f"pacman -T {toolchain} lazygit lua-language-server marksman"]),
                                        (self.macos(), [])):
             with self.subTest(platform.key):
                 self.log.write_text("")
@@ -831,8 +841,10 @@ class PackageStepTests(unittest.TestCase):
                 if bundle:
                     log = self.log.read_text().splitlines()
                     start = log.index(bundle[0]) + 1
-                    self.assertEqual(log[start:start + 4], ['brew "mise"', 'brew "lazygit"', 'brew "lua-language-server"',
-                                                            'brew "marksman"'])
+                    self.assertEqual(log[start:start + 10], ['brew "mise"', 'brew "neovim"', 'brew "tree-sitter-cli"',
+                                                             'brew "make"', 'brew "unzip"', 'brew "gnu-tar"', 'brew "curl"',
+                                                             'brew "lazygit"', 'brew "lua-language-server"',
+                                                             'brew "marksman"'])
                 # One locked install of both components' keys (lsp-extra's first: components in name order).
                 self.assertEqual(self.calls("mise install"), ["mise install --locked " + " ".join(LSP_EXTRA_MISE + NVIM_MISE)])
                 self.assertEqual(self.calls("sudo"), [])
@@ -842,6 +854,49 @@ class PackageStepTests(unittest.TestCase):
         # lsp-rust is a manual step: nothing installs rust-analyzer.
         self.assertFalse((self.home / ".local/bin/rust-analyzer").exists())
         self.assertNotIn("rust", self.log.read_text())
+
+    def test_the_editor_toolchain_and_ruff_come_from_the_lists_with_nvim(self) -> None:
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        ruff = ["uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-11T00:00:00Z ruff==0.17.7"]
+
+        def package_step(platform: Any) -> tuple[BootstrapApp, str]:
+            self.log.write_text("")
+            output = io.StringIO()
+            with mock.patch.dict(os.environ, self.env(), clear=True), \
+                    mock.patch("bootstrap_app.selection.detect_platform", return_value=platform), \
+                    contextlib.redirect_stdout(output):
+                app = BootstrapApp(repo_root=ROOT, home=self.home, manifest=manifest, dry_run=False)
+                app.install_package_lists(["git", "nvim"])
+                app.report_pending_packages()
+            return app, output.getvalue()
+
+        # Linux (rows 22-28): the distro check names the toolchain's packages, base-devel for the C compiler and
+        # tree-sitter-cli for the CLI; a missing one is pending with its exact sudo command (exit 75 at the end of the
+        # run), never sudo, and no upstream archive replaces it (F9). ruff (row 71) installs from uv-tools.toml.
+        self.missing = "tree-sitter-cli"
+        app, output = package_step(self.linux())
+        self.assertEqual(self.calls("pacman"), ["pacman -T neovim tree-sitter-cli base-devel make unzip tar curl lazygit "
+                                                "lua-language-server marksman"])
+        self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
+        self.assertEqual((app.pending_packages, app.pending_components), (["tree-sitter-cli"], ["nvim"]))
+        self.assertIn("PENDING (distro packages the installer never installs, it runs no sudo): sudo pacman -S --needed "
+                      "tree-sitter-cli;", output)
+        self.assertEqual([call for call in self.calls("uv ") if " tool install " in call], ruff)
+        for leftover in (".local/bin/nvim", ".local/bin/tree-sitter", ".local/share/neovim", ".local/share/tree-sitter"):
+            self.assertFalse((self.home / leftover).exists(), leftover)
+        # macOS: one bundle from Brewfile.optional, the CLI as tree-sitter-cli (Homebrew's tree-sitter is the library);
+        # the C compiler is the Xcode Command Line Tools, a manual step, so no entry names one.
+        self.missing = ""
+        app, output = package_step(self.macos())
+        bundle = self.calls("brew bundle")
+        self.assertEqual(len(bundle), 1, self.calls())
+        log = self.log.read_text().splitlines()
+        lines = [line for line in log[log.index(bundle[0]) + 1:] if line.startswith(("brew ", "cask "))]
+        self.assertEqual(sorted(lines), sorted(f'brew "{name}"' for name in PACKAGES["nvim"]["brew"]))
+        self.assertNotIn('brew "tree-sitter"', lines)
+        self.assertEqual(self.calls("pacman") + self.calls("sudo"), [])
+        self.assertEqual(app.pending_components, [])
+        self.assertEqual([call for call in self.calls("uv ") if " tool install " in call], ruff)
 
     def test_the_toolkit_installs_from_the_distro_check_and_mise(self) -> None:
         self.missing = "btop procps-ng"
@@ -893,10 +948,10 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(code, 0, output[-3000:])
         self.assertEqual(errors.getvalue().splitlines(), [
             "[bootstrap] Deprecated: --dependencies: 'base' is still a dependency alias, but part of it is no longer a "
-            "dependency: the package lists install that part with the component toolkit (docs/bootstrap.md, "
-            "\"Package sources\"), selected alongside the alias's remaining members; name toolkit in --components too "
-            "and keep 'base' for its remaining members"])
-        self.assertIn("Retired dependency names: also installing toolkit", output)
+            "dependency: the package lists install that part with the components nvim, toolkit (docs/bootstrap.md, "
+            "\"Package sources\"), selected alongside the alias's remaining members; name nvim, toolkit in --components "
+            "too and keep 'base' for its remaining members"])
+        self.assertIn("Retired dependency names: also installing nvim, toolkit", output)
 
     def test_modes_that_add_no_component_name_the_install_command_for_retired_names(self) -> None:
         # deps install, install --deps-only, doctor and deps doctor select no component for a retired dependency name
@@ -911,7 +966,7 @@ class PackageStepTests(unittest.TestCase):
             "deps doctor checks no component": ["deps", "doctor", "--home", home],
         }
         for phrase, argv in modes.items():
-            for name, carrier, alias in (("kubectl", "kubernetes-azure", False), ("base", "toolkit", True)):
+            for name, carriers, alias in (("kubectl", ["kubernetes-azure"], False), ("base", ["nvim", "toolkit"], True)):
                 with self.subTest(mode=phrase, name=name):
                     self.log.write_text("")
                     errors = io.StringIO()
@@ -923,13 +978,15 @@ class PackageStepTests(unittest.TestCase):
                              "is no longer a dependency: the package lists install it")
                     selected = ("so only the alias's remaining members are selected; install that part with" if alias
                                 else "so nothing is selected for it; install it with")
+                    noun = "component" if len(carriers) == 1 else "components"
                     self.assertEqual(errors.getvalue().splitlines(), [
-                        f"[bootstrap] Deprecated: --dependencies: {name!r} {moved} with the component {carrier} "
+                        f"[bootstrap] Deprecated: --dependencies: {name!r} {moved} with the {noun} {', '.join(carriers)} "
                         f"(docs/bootstrap.md, \"Package sources\"); {phrase}, {selected} installer/sync.py install "
-                        f"--yes --components {carrier}"])
+                        f"--yes --components {','.join(carriers)}"])
                     self.assertNotIn("also installing", output)
-                    self.assertNotIn(carrier, output + " ".join(self.calls()))
-                    self.assertFalse((self.home / f".local/state/loomatic/{carrier}.installed").exists())
+                    for carrier in carriers:
+                        self.assertNotIn(carrier, output + " ".join(self.calls()))
+                        self.assertFalse((self.home / f".local/state/loomatic/{carrier}.installed").exists())
 
     def test_the_configuration_only_sync_runs_no_package_step(self) -> None:
         code, output = self.install(self.linux(), "lazydocker,posting,harlequin,kubernetes-azure,nvim,lsp-extra",
@@ -938,11 +995,12 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(self.log.read_text(), "")
         skipped = [line for line in output.splitlines() if "package lists skipped" in line]
         self.assertEqual(skipped, ["[bootstrap] Configuration only: package lists skipped (brew bundle, the "
-                                   "distro-package check, mise install --locked, uv tool install: mise, "
+                                   "distro-package check, mise install --locked, uv tool install: mise, neovim, "
+                                   "tree-sitter-cli, base-devel, make, unzip, tar, curl, "
                                    "lazygit, lua-language-server, marksman, aqua:kubernetes/kubernetes/kubectl, aqua:helm/helm, "
                                    "aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, "
                                    "aqua:jesseduffield/lazydocker, "
-                                   f"{', '.join(LSP_EXTRA_MISE + NVIM_MISE)}, harlequin, azure-cli, posting); an explicit "
+                                   f"{', '.join(LSP_EXTRA_MISE + NVIM_MISE)}, harlequin, azure-cli, ruff, posting); an explicit "
                                    "install runs them: installer/sync.py install --yes"])
         # A dependencies-kind component the home does not have yet is neither marked nor recorded.
         self.assertFalse((self.home / ".local/state/loomatic/kubernetes-azure.installed").exists())
@@ -985,15 +1043,15 @@ class RetiredDependencyNameTests(unittest.TestCase):
             home.mkdir()
             overlay = self.overlay(root, self.FORMER)
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(manifest))
-            # full keeps its members (dependencies) and selects the toolkit; each opt-in tool its own component.
-            self.assertEqual(plan.selection.components, ("toolkit", *self.FORMER[1:]))
+            # full keeps its members (dependencies) and selects nvim and the toolkit; each opt-in tool its own component.
+            self.assertEqual(plan.selection.components, ("nvim", "toolkit", *self.FORMER[1:]))
             self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
             app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=True)
             errors = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
                 app.set_overlay(overlay, None)
                 components, _ = app.add_overlay_selection(["git"], [], components_given=False, dependencies_given=False)
-            self.assertEqual(components, ["git", "toolkit", *self.FORMER[1:]])
+            self.assertEqual(components, ["git", "nvim", "toolkit", *self.FORMER[1:]])
             # One deprecation line per former name, on stderr, naming the new spelling.
             notices = errors.getvalue().splitlines()
             self.assertEqual([line.split("'")[1] for line in notices], self.FORMER, notices)
@@ -1001,8 +1059,9 @@ class RetiredDependencyNameTests(unittest.TestCase):
             # never to drop it (that would drop those members).
             self.assertEqual(notices[0], "[bootstrap] Deprecated: overlay: [selection] dependencies: 'full' is still a "
                              "dependency alias, but part of it is no longer a dependency: the package lists install "
-                             "that part with the component toolkit (docs/bootstrap.md, \"Package sources\"), selected "
-                             "alongside the alias's remaining members; name toolkit in [selection] components too and "
+                             "that part with the components nvim, toolkit (docs/bootstrap.md, \"Package sources\"), "
+                             "selected alongside the alias's remaining members; name nvim, toolkit in [selection] "
+                             "components too and "
                              "keep 'full' for its remaining members")
             self.assertIn("name pandoc in [selection] components and drop 'pandoc'", notices[1])
 
@@ -1032,7 +1091,7 @@ class RetiredDependencyNameTests(unittest.TestCase):
 
     def test_the_manifest_refuses_an_inconsistent_retired_entry(self) -> None:
         for entries, problem in (({"git": ["toolkit"]}, "retired.dependencies.git"),  # still a dependency
-                                 ({"nvim": []}, "retired.dependencies.nvim"),  # an alias needs its carriers
+                                 ({"agent-search": []}, "retired.dependencies.agent-search"),  # an alias needs its carriers
                                  ({"gone": ["no-such-component"]}, "retired.dependencies.gone")):
             with self.subTest(entries):
                 manifest = load_manifest(INSTALLER / "manifest.toml")

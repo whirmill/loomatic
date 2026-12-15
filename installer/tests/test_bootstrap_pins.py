@@ -25,7 +25,6 @@ EXPECTED_SOURCES = {
     "herdr": ("github", "herdrdev/herdr"),
     "worktrunk": ("github", "max-sixty/worktrunk"),
     "rex": ("superlogical", "rex/stable"),
-    "ruff": ("pypi", "ruff"),
     "yamllint": ("pypi", "yamllint"),
 }
 
@@ -71,7 +70,6 @@ def fixtures(manifest: dict[str, object]) -> dict[str, object]:
         url["herdr"]: b"not json",
         url["worktrunk"]: {"name": "no tag"},
         url["rex"]: {"product": "rex", "channel": "stable", "version": pin["rex"]},  # Rex's release index
-        url["ruff"]: {"info": {"version": pin["ruff"]}},
         url["yamllint"]: {"info": {"version": "999.0.0"}},
     }
 
@@ -122,7 +120,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(len(fake.calls) == len(set(fake.calls)) == len(EXPECTED_SOURCES) - 1, f"requests: {fake.calls}")
         expected = {"codex-cli": "behind", "claude-code": "current", "antigravity-cli": "unknown",
                     "pi-coding-agent": "ahead", "herdr": "unknown", "worktrunk": "unknown", "rex": "current",
-                    "ruff": "current", "yamllint": "behind"}
+                    "yamllint": "behind"}
         ensure({name: report.status for name, report in reports.items()} == expected,
                f"statuses: {({name: report.status for name, report in reports.items()})}")
         ensure(reports["codex-cli"].latest == "999.0.0" and reports["yamllint"].latest == "999.0.0", "latest")
@@ -136,12 +134,10 @@ class BootstrapPinsTests(unittest.TestCase):
         pi = manifest["dependencies"]["pi-coding-agent"]["installers"]["default"]["before"]
         ensure(reports["yamllint"].cutoff == {"flag": "uv --exclude-newer", "value": yamllint}, "uv cutoff")
         ensure(reports["pi-coding-agent"].cutoff == {"flag": "npm --before", "value": pi}, "npm cutoff")
-        ruff = manifest["dependencies"]["ruff"]["installers"]["default"]["exclude_newer"]
-        ensure(reports["ruff"].cutoff == {"flag": "uv --exclude-newer", "value": ruff}, "ruff uv cutoff")
         ensure(reports["herdr"].cutoff is None, "no cutoff for archives")
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
-        ensure(f"uv --exclude-newer {yamllint}" in text and "2 of 9 pins behind upstream" in text, text)
+        ensure(f"uv --exclude-newer {yamllint}" in text and "2 of 8 pins behind upstream" in text, text)
         # A rate-limited GitHub answer is reported, not raised.
         worktrunk = upstream_source("worktrunk", manifest["dependencies"]["worktrunk"]).url
         limited = build_report(manifest, names=["worktrunk"], opener=FakeHTTP(
@@ -170,12 +166,12 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(pins["claude-code"]["source"] == {"kind": "npm", "ident": "@anthropic-ai/claude-code",
                                                  "url": "https://registry.npmjs.org/-/package/@anthropic-ai%2Fclaude-code/dist-tags"},
                f"source: {pins['claude-code']['source']}")
-        code, output = run_cli(["pins", "--dependencies", "ruff,yamllint"], FakeHTTP(fixtures(manifest)))
+        code, output = run_cli(["pins", "--dependencies", "rex,yamllint"], FakeHTTP(fixtures(manifest)))
         lines = output.splitlines()
         ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source", "cutoff"], output)
-        ensure([line.split()[0] for line in lines[1:3]] == ["ruff", "yamllint"], output)
+        ensure([line.split()[0] for line in lines[1:3]] == ["rex", "yamllint"], output)
         code, output = run_cli(["pins"], FakeHTTP({}))
-        ensure(code == 0 and "0 of 9 pins behind upstream" in output and "network error" in output, output)
+        ensure(code == 0 and "0 of 8 pins behind upstream" in output and "network error" in output, output)
 
 
 if __name__ == "__main__":

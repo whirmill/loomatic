@@ -426,7 +426,7 @@ class DependenciesMixin:
         if (fallback and packages is not None and package_list(fallback[1]) is None
                 and self.sudo_blocks(installer_name, packages)):
             # The package step needs sudo this unattended run cannot use, and the dependency has a verified user-local
-            # fallback that needs none (neovim's upstream archive, gh's release): install that instead of leaving it.
+            # fallback that needs none (gh's release): install that instead of leaving it.
             self.runner.log(f"Not using {installer_name} for {name}: it needs sudo, which this unattended run cannot "
                             f"use; installing its verified user-local fallback {fallback[0]} instead")
         else:

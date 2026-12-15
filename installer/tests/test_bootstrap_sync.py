@@ -293,10 +293,12 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # the components carrying it, as install does, with one deprecation line on stderr (#171, 8a).
         manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[3] / "installer/manifest.toml")
         full = set(manifest["aliases"]["dependencies"]["full"])
-        cases = {"kubectl": ("kubernetes-azure", set()), "full": ("toolkit", full)}
+        # The carriers and their kinds: full's editor toolchain moved to the nvim component, a sync one.
+        cases = {"kubectl": ({"kubernetes-azure": "dependencies"}, set()),
+                 "full": ({"nvim": "sync", "toolkit": "dependencies"}, full)}
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
-            for name, (carrier, members) in cases.items():
+            for name, (carriers, members) in cases.items():
                 for output_format in ("json", "text"):
                     with self.subTest(name=name, format=output_format):
                         output, errors = io.StringIO(), io.StringIO()
@@ -311,12 +313,13 @@ exec(code, {'__name__': '__main__', '__file__': script})
                         self.assertIn(f"[bootstrap] Deprecated: --dependencies: {name!r} ", errors.getvalue())
                         if output_format == "json":
                             report = json.loads(output.getvalue())
-                            self.assertEqual(list(report["components"]), [carrier])
+                            self.assertEqual(list(report["components"]), list(carriers))
                             self.assertEqual({dep for dep, config in report["dependencies"].items()
                                               if config["selected"]}, members)
                         else:
                             text = output.getvalue()
-                            self.assertIn(f"\n  {carrier} [dependencies]: ", text)
+                            for carrier, kind in carriers.items():
+                                self.assertIn(f"\n  {carrier} [{kind}]: ", text)
                             for member in members:
                                 self.assertRegex(text, rf"\n  {re.escape(member)}( = [^ ]+| >= [^ ]+)? \(selected")
             self.assertFalse(home.exists(), "preview created a missing HOME")

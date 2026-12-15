@@ -18,11 +18,10 @@ agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
 # The focused checks every harness's implementation skill runs (timeout for bounded waits, yamllint for YAML);
 # kept out of agent-shell, whose members check_agent_shell_tools version-probes.
 agent-checks = ["timeout", "yamllint"]
-base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr"]
-nvim = ["curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd"]
+base = ["git", "zsh", "curl", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr"]
 # Everything that was a default before the minimal defaults, plus playwright-cli; the toolkit's tools left it for the
-# toolkit component ([retired.dependencies]).
-full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+# toolkit component, the editor toolchain and ruff for the nvim component ([retired.dependencies]).
+full = ["git", "zsh", "curl", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
 
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
 # manual step, docs/bootstrap.md "Package sources"). A --dependencies or overlay [selection] dependencies entry naming
@@ -33,13 +32,14 @@ act = ["act"]
 argocd = ["kubernetes-azure"]
 az-log-analytics = []
 azure-cli = ["kubernetes-azure"]
-base = ["toolkit"]
+base = ["nvim", "toolkit"]
 bash = ["bash"]
 bat = ["toolkit"]
 btop = ["toolkit"]
+c-compiler = ["nvim"]
 direnv = ["toolkit"]
 dive = ["dive"]
-full = ["toolkit"]
+full = ["nvim", "toolkit"]
 gitleaks = ["toolkit"]
 hadolint = ["hadolint"]
 helm = ["kubernetes-azure"]
@@ -65,16 +65,23 @@ lsp-terraform = ["lsp-extra"]
 lsp-toml = ["nvim"]
 lsp-web = ["nvim"]
 lsp-yaml = ["nvim"]
+make = ["nvim"]
+neovim = ["nvim"]
+nvim = ["nvim"]
 pandoc = ["pandoc"]
 psql = ["psql"]
 pv = ["toolkit"]
 redis-cli = ["redis-cli"]
+ruff = ["nvim"]
 stern = ["kubernetes-azure"]
 stylua = ["nvim"]
+tar = ["nvim"]
 tfswitch = ["tfswitch"]
 toolkit = ["toolkit"]
 tree = ["toolkit"]
+tree-sitter = ["nvim"]
 ty = ["ty"]
+unzip = ["nvim"]
 watch = ["toolkit"]
 
 [components.zsh]
@@ -173,13 +180,16 @@ group = "editor"
 # Opt-in since the minimal defaults; former_default keeps it synced where a home already has it.
 installed_marker = "~/.local/state/loomatic/nvim.installed"
 former_default = true
-dependencies = ["neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "curl", "ripgrep", "fd", "ruff", "nvm"]
-# lazygit, the default language servers and StyLua: lazygit, marksman and lua-language-server from Brewfile.optional
-# (macOS) or the distro (Linux), the rest from installer/mise.toml (npm: through aube, locked; they run on nvm's Node,
-# hence nvm).
-packages = { brew = ["lazygit", "lua-language-server", "marksman", "mise"], distro = ["lazygit", "lua-language-server", "marksman", "mise"], mise = ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs", "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo", "github:JohnnyMorganz/StyLua"] }
+# ripgrep and fd (agent-search's tools), uv (it runs installer/uv-tools.toml until it moves) and nvm (the npm language
+# servers run on nvm's Node) stay dependencies.
+dependencies = ["ripgrep", "fd", "uv", "nvm"]
+# The editor toolchain (Neovim, the tree-sitter CLI, make, unzip, tar, curl; the C compiler on Linux, the Xcode Command
+# Line Tools a manual step on macOS), lazygit, marksman and lua-language-server from Brewfile.optional (macOS) or the
+# distro (Linux); the other language servers and StyLua from installer/mise.toml (npm: through aube, locked); ruff from
+# installer/uv-tools.toml. Homebrew's tree-sitter is the parsing library: the CLI is tree-sitter-cli.
+packages = { brew = ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server", "marksman", "mise"], distro = ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit", "lua-language-server", "marksman", "mise"], mise = ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs", "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo", "github:JohnnyMorganz/StyLua"], uv = ["ruff"] }
 description = "Opt-in Neovim config snapshot, plugin spec, and editor defaults under ~/.config/nvim, with the editor's toolchain."
-consequences = ["Installs Neovim, its build toolchain, ripgrep, fd, ruff and nvm (the Node its npm language servers run on) unless dependency installation is skipped; on an explicit install, lazygit, the ten default language servers and StyLua from the package lists: lazygit, marksman and lua-language-server with brew bundle (macOS) or the distro-package check (Linux, a missing one reported with its sudo command, exit 75), the others with mise install --locked from installer/mise.toml, linked from ~/.local/bin. The configuration-only sync installs none of them.", "Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
+consequences = ["Installs ripgrep, fd, uv and nvm (the Node its npm language servers run on) unless dependency installation is skipped; on an explicit install, the editor toolchain, lazygit, the ten default language servers, StyLua and ruff from the package lists: Neovim, the tree-sitter CLI, make, unzip, tar, curl, lazygit, marksman and lua-language-server with brew bundle --no-upgrade (macOS; the C compiler is the Xcode Command Line Tools, a manual step) or the distro-package check (Linux, with base-devel for the C compiler; a missing one reported with its sudo command, exit 75), the other servers and StyLua with mise install --locked from installer/mise.toml, ruff 0.17.7 with uv tool install from installer/uv-tools.toml, linked from ~/.local/bin. The configuration-only sync installs none of them.", "Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
 targets = ["~/.config/nvim"]
 backup_targets = []
 
@@ -1077,186 +1087,6 @@ package = "curl"
 method = "package"
 package = "curl"
 
-[dependencies.neovim]
-group = "editor"
-description = "Neovim 0.12+ runtime for the versioned ~/.config/nvim tree."
-detect_commands = ["nvim"]
-version_command = ["nvim", "--version"]
-version_regex = 'NVIM v([0-9]+\.[0-9]+\.[0-9]+)'
-minimum_version = "0.12.0"
-fallback_installer = { linux = "linux-upstream" }
-skip_with_package_flag = true
-consequences = ["Uses the native package manager first and repeats the version probe after installation.", "Falls back on Linux to immutable Neovim 0.12.6 upstream archives when the distribution package is too old.", "Installs a fallback under ~/.local/share/neovim and links ~/.local/bin/nvim without deleting system packages or runtime state."]
-
-[dependencies.neovim.installers.brew]
-method = "package"
-package = "neovim"
-
-[dependencies.neovim.installers.apt-get]
-method = "package"
-package = "neovim"
-
-[dependencies.neovim.installers.dnf]
-method = "package"
-package = "neovim"
-
-[dependencies.neovim.installers.yay]
-method = "package"
-package = "neovim"
-
-[dependencies.neovim.installers.pacman]
-method = "package"
-package = "neovim"
-
-[dependencies.neovim.installers.linux-upstream]
-method = "archive-release"
-name = "neovim"
-version = "0.12.6"
-command = "nvim"
-ignore_detected_command = true
-
-[dependencies.neovim.installers.linux-upstream.urls]
-linux-x64 = "https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-x86_64.tar.gz"
-linux-arm64 = "https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-arm64.tar.gz"
-
-[dependencies.neovim.installers.linux-upstream.binary_paths]
-linux-x64 = "nvim-linux-x86_64/bin/nvim"
-linux-arm64 = "nvim-linux-arm64/bin/nvim"
-
-[dependencies.neovim.installers.linux-upstream.sha256]
-"https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-x86_64.tar.gz" = "474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87"
-"https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-arm64.tar.gz" = "8f1f64a0bdb97247034038c3823c6cbad5bdf9ecd5751b85494b71c3ee04c815"
-
-[dependencies.tree-sitter]
-group = "editor"
-description = "tree-sitter CLI required by the maintained nvim-treesitter main branch."
-detect_commands = ["tree-sitter"]
-version_command = ["tree-sitter", "--version"]
-version_regex = 'tree-sitter ([0-9]+\.[0-9]+\.[0-9]+)'
-minimum_version = "0.26.1"
-consequences = ["Requires tree-sitter CLI 0.26.1 or newer.", "Uses Homebrew on macOS and verified upstream 0.27.2 archives elsewhere."]
-
-[dependencies.tree-sitter.installers.brew]
-method = "package"
-package = "tree-sitter"
-
-[dependencies.tree-sitter.installers.default]
-method = "archive-release"
-name = "tree-sitter"
-version = "0.27.2"
-command = "tree-sitter"
-binary_path = "tree-sitter"
-ignore_detected_command = true
-
-[dependencies.tree-sitter.installers.default.urls]
-linux-x64 = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-linux-x64.zip"
-linux-arm64 = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-linux-arm64.zip"
-darwin-x64 = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-macos-x64.zip"
-darwin-arm64 = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-macos-arm64.zip"
-
-[dependencies.tree-sitter.installers.default.sha256]
-"https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-linux-x64.zip" = "b4233ecc4f0e648d6d8ccc4bac96c00c712ca1a5eb1e0ca7197d29b750bffa6d"
-"https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-linux-arm64.zip" = "4598875d129dfef384b3d78da329b766f151c2f827404fb5f3363a135935d0d3"
-"https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-macos-x64.zip" = "7a44003e536a9074fca2693d83af4d6e9a746b47049f9a6971e3bd91d55e2313"
-"https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-macos-arm64.zip" = "2f5645377a5f99ce0b019a316a9a2f17457a53d6f494eff437433db69b6fc363"
-
-[dependencies.c-compiler]
-group = "editor"
-description = "C compiler used to build Treesitter parsers."
-detect_commands = ["cc", "clang", "gcc"]
-consequences = ["Uses the native Linux build-tool package.", "On macOS, install Command Line Tools with xcode-select --install when no compiler is present."]
-
-[dependencies.c-compiler.installers.apt-get]
-method = "package"
-package = "build-essential"
-
-[dependencies.c-compiler.installers.dnf]
-method = "package"
-package = "gcc"
-
-[dependencies.c-compiler.installers.yay]
-method = "package"
-package = "base-devel"
-
-[dependencies.c-compiler.installers.pacman]
-method = "package"
-package = "base-devel"
-
-[dependencies.make]
-group = "editor"
-description = "make used by native Neovim plugin build steps."
-detect_commands = ["make"]
-
-[dependencies.make.installers.brew]
-method = "package"
-package = "make"
-
-[dependencies.make.installers.apt-get]
-method = "package"
-package = "make"
-
-[dependencies.make.installers.dnf]
-method = "package"
-package = "make"
-
-[dependencies.make.installers.yay]
-method = "package"
-package = "make"
-
-[dependencies.make.installers.pacman]
-method = "package"
-package = "make"
-
-[dependencies.unzip]
-group = "editor"
-description = "ZIP extractor used by plugin and tool installers."
-detect_commands = ["unzip"]
-
-[dependencies.unzip.installers.brew]
-method = "package"
-package = "unzip"
-
-[dependencies.unzip.installers.apt-get]
-method = "package"
-package = "unzip"
-
-[dependencies.unzip.installers.dnf]
-method = "package"
-package = "unzip"
-
-[dependencies.unzip.installers.yay]
-method = "package"
-package = "unzip"
-
-[dependencies.unzip.installers.pacman]
-method = "package"
-package = "unzip"
-
-[dependencies.tar]
-group = "editor"
-description = "Tar archive extractor used by plugin and tool installers."
-detect_commands = ["tar"]
-
-[dependencies.tar.installers.brew]
-method = "package"
-package = "gnu-tar"
-
-[dependencies.tar.installers.apt-get]
-method = "package"
-package = "tar"
-
-[dependencies.tar.installers.dnf]
-method = "package"
-package = "tar"
-
-[dependencies.tar.installers.yay]
-method = "package"
-package = "tar"
-
-[dependencies.tar.installers.pacman]
-method = "package"
-package = "tar"
-
 [dependencies.ripgrep]
 group = "editor"
 description = "ripgrep for fast text search in editor and shell workflows."
@@ -1804,25 +1634,6 @@ linux-x64 = "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x
 "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-apple-darwin.zip" = "af04ed50179e51316a0139b8bb39502a3841d6c8e9fd9a4bac40987a8c7c3acd"
 "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-unknown-linux-gnu.zip" = "5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08"
 "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-unknown-linux-gnu.zip" = "22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47"
-
-[dependencies.ruff]
-group = "shell"
-label = "Ruff"
-description = "Ruff Python linter and formatter CLI, pinned."
-detect_commands = ["ruff"]
-requires = ["uv"]
-version_command = ["ruff", "--version"]
-version_regex = '^ruff ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
-pinned_version = "0.17.7"
-managed_only = true
-consequences = ["Exactly ruff 0.17.7 as a uv tool on Python 3.13, resolved with --exclude-newer 2026-12-11T00:00:00Z, linked from ~/.local/bin/ruff; other installs stay shadowed, and a different ~/.local/bin/ruff moves to the bootstrap backup.", "Installs only the CLI: no [tool.ruff] configuration is written and nothing is linted or formatted by the bootstrap; moving the pin is a repository change."]
-
-[dependencies.ruff.installers.default]
-method = "uv-tool"
-package = "ruff==0.17.7"
-python = "3.13"
-# The day after 0.17.7 reached PyPI (2026-12-10T16:21Z); ruff has no runtime dependencies.
-exclude_newer = "2026-12-11T00:00:00Z"
 
 [dependencies.yamllint]
 group = "shell"

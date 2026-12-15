@@ -101,16 +101,17 @@ def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, 
         return (f"{where}: {name!r} is no longer a dependency: it is a documented manual step now (docs/bootstrap.md, "
                 f"\"Package sources\"), so nothing is selected for it; drop it")
     listed = ", ".join(carriers)
+    noun = "component" if len(carriers) == 1 else "components"  # full and base: nvim and toolkit
     command = f"installer/sync.py install --yes --components {','.join(carriers)}"
     if alias:
         moved = (f"{where}: {name!r} is still a dependency alias, but part of it is no longer a dependency: the package "
-                 f"lists install that part with the component {listed} (docs/bootstrap.md, \"Package sources\")")
+                 f"lists install that part with the {noun} {listed} (docs/bootstrap.md, \"Package sources\")")
         if no_components:
             return (f"{moved}; {no_components}, so only the alias's remaining members are selected; install that part "
                     f"with {command}")
         return (f"{moved}, selected alongside the alias's remaining members; name {listed} in {instead} too and keep "
                 f"{name!r} for its remaining members")
-    moved = (f"{where}: {name!r} is no longer a dependency: the package lists install it with the component {listed} "
+    moved = (f"{where}: {name!r} is no longer a dependency: the package lists install it with the {noun} {listed} "
              f"(docs/bootstrap.md, \"Package sources\")")
     if no_components:
         return f"{moved}; {no_components}, so nothing is selected for it; install it with {command}"
