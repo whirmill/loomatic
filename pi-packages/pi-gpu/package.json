@@ -1,19 +1,33 @@
 {
-  "name": "@whirmill/pi-colab",
+  "name": "@whirmill/pi-gpu",
   "version": "0.1.0",
   "private": true,
   "license": "UNLICENSED",
-  "description": "Local Pi colab integration",
+  "description": "Local Pi GPU kits: /colab (Colab), /vast (vast.ai) and /azure (Azure GPU VMs), each enabled alone through the package entry's extensions filter, and their shared mux-job runner",
   "keywords": [
     "pi-package"
   ],
   "files": [
-    "index.ts",
+    "gpu-job.ts",
+    "colab/index.ts",
+    "colab/README.md",
+    "vast/index.ts",
+    "vast/README.md",
+    "azure/index.ts",
+    "azure/README.md",
     "README.md"
   ],
   "pi": {
     "extensions": [
-      "./index.ts"
+      "./colab/index.ts",
+      "./vast/index.ts",
+      "./azure/index.ts"
+    ]
+  },
+  "loomatic": {
+    "uses": [
+      "installer",
+      "gpu"
     ]
   }
 }

@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { complete, gpuJob, HOME, runTail, summary, text } from "../pi-gpu-common/gpu-job.ts";
+import { complete, gpuJob, HOME, runTail, summary, text } from "../gpu-job.ts";
 
 const CLI = `${HOME}/.local/bin/azure-llm`;
 const KIT = `${HOME}/.local/share/azure-llm`;

@@ -68,7 +68,7 @@ The real terminal cursor (which blinks) comes from `"showHardwareCursor": true` 
 `index.ts` calls `pi.registerToolRenderer`, and `pi.on` for exactly four notification events
 (`session_start`, `agent_start`, `agent_settled`, `session_shutdown`) whose handlers return nothing: no
 tools, prompt snippets or guidelines, system-prompt, context or tool hooks. Tool results reach the model
-exactly as the tools return them. `scripts/test_pi_render.mjs` fails on any such API, or on any other event,
+exactly as the tools return them. `test/test_pi_render.mjs` fails on any such API, or on any other event,
 in the package source.
 
 ## Highlighting
@@ -102,6 +102,10 @@ grammars). Pi does not install a local package's dependencies, so the bootstrap'
 whenever the lockfile or cutoff changes. Without `node_modules` (for example after
 `--skip-dependency-install`) the rows still render, in plain text.
 
-To change a pin: edit `package.json`, then regenerate the lockfile in a temporary copy with
-`npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before <cutoff>` and move
-`components.pi.npm_before` in `config/bootstrap.toml` to the day after the newest pinned release.
+This package keeps its own `package-lock.json` for that installed `npm ci`; the repository's root
+`package-lock.json` (the npm workspace of `pi-packages/*`) locks the same versions, which
+`tests/repo/test_pi_render_lock.py` checks. To change a pin, in this order: edit `package.json`; regenerate
+this package's lockfile here, outside the workspace, with `npm install --workspaces=false --package-lock-only
+--ignore-scripts --no-audit --no-fund --before <cutoff>`; then the root lock, with the same command at the
+repository root without `--workspaces=false`; and move `components.pi.npm_before` in `config/bootstrap.toml` to the
+day after the newest pinned release.
