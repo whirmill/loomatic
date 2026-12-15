@@ -3,8 +3,7 @@
 
 Covers:
 - Removal & retirement: `herdr/bin/herdr-heavy` deleted, removed from `installer/manifest.toml`, never installed,
-  fingerprinted in `installer/legacy/retired-paths.json` (exact copy moves to backup; edited copy stays and is reported),
-  and `--changed-since` deleting `herdr/bin/herdr-heavy` selects `mux` and `herdr`.
+  fingerprinted in `installer/legacy/retired-paths.json` (exact copy moves to backup; edited copy stays and is reported).
 - `lane-heavy` without the `herdr` component: default slot dir `/tmp/lane-heavy-<uid>` (via `status --json`),
   and a command in a slot sees `LANE_HEAVY_SLOT` and NOT `HERDR_HEAVY_SLOT`.
 - Env policy: neutral `LANE_HEAVY_*` take effect and legacy `HERDR_HEAVY_*` alone have no effect (MAX,
@@ -79,7 +78,7 @@ def heavy_status_json(tool: Path, env: dict[str, str]) -> tuple[subprocess.Compl
 
 
 # ---------------------------------------------------------------------------
-# A. Bootstrap, retirement and --changed-since (PR 2)
+# A. Bootstrap and retirement (PR 2)
 # ---------------------------------------------------------------------------
 
 
@@ -138,51 +137,6 @@ def test_retirement_exact_and_edited_herdr_heavy_copies() -> None:
         assert f"Preserving modified retired path {target}" in output
 
 
-def test_changed_since_herdr_heavy_deletion_selects_mux_and_herdr() -> None:
-    """`--changed-since` with a diff deleting `herdr/bin/herdr-heavy` selects `mux` and `herdr`."""
-    base_manifest = former_blob(REPO, BASE_COMMIT, "config/bootstrap.toml")
-    base_retired = former_blob(REPO, BASE_COMMIT, "config/retired-paths.json")
-    base_tool = former_blob(REPO, BASE_COMMIT, "herdr/bin/herdr-heavy")
-
-    with tempfile.TemporaryDirectory() as raw:
-        root = Path(raw).resolve()
-        repo = root / "repo"
-        home = root / "home"
-        repo.mkdir()
-        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
-
-        def git(*args: str) -> str:
-            return subprocess.run(
-                ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                cwd=repo, env=git_env, check=True, capture_output=True, text=True,
-            ).stdout.strip()
-
-        def write_bytes(rel: str, data: bytes) -> None:
-            path = repo / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-
-        git("init", "-q", "-b", "main")
-        write_bytes("installer/manifest.toml", base_manifest)
-        write_bytes("installer/legacy/retired-paths.json", base_retired)
-        write_bytes("herdr/bin/herdr-heavy", base_tool)
-        git("add", "-A")
-        git("commit", "-q", "-m", "base")
-        base_ref = git("rev-parse", "HEAD")
-
-        git("rm", "-q", "herdr/bin/herdr-heavy")
-        write_bytes("installer/manifest.toml", (REPO / "installer/manifest.toml").read_bytes())
-        write_bytes("installer/legacy/retired-paths.json", (REPO / "installer/legacy/retired-paths.json").read_bytes())
-        git("add", "-A")
-        git("commit", "-q", "-m", "delete herdr-heavy")
-
-        app = make_app(home, repo=repo, dry_run=True)
-        with contextlib.redirect_stdout(io.StringIO()):
-            picked = app.components_changed_since(base_ref)
-        assert {"mux", "herdr"} <= set(picked), f"picked={picked!r}"
-
-
-# ---------------------------------------------------------------------------
 # B. `lane-heavy` without herdr, default slot dir and slot env (PR 2)
 # ---------------------------------------------------------------------------
 

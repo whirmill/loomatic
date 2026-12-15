@@ -7,7 +7,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from bootstrap_sync import (
     apply_directory_sync_plan,
     atomic_write_bytes,
@@ -46,8 +46,6 @@ class FilesMixin:
                 shutil.copy2(path, destination, follow_symlinks=False)
             return
         shutil.move(str(path), str(destination))
-        if self._configuration_journal is not None:
-            self._configuration_journal.note_delete(path)
 
     def backup_before_replace(self, path: Path) -> None:
         """Back up a file the caller then replaces with os.replace, so the path is never absent.
@@ -90,7 +88,7 @@ class FilesMixin:
 
         Only the topmost removed paths are copied (a removed directory carries its
         contents).  The live root is left untouched: the root swap removes them, so a
-        failure before it loses nothing, and the journal restores the root on rollback.
+        failure before it loses nothing.
         A transient Python cache (__pycache__, .pyc) is not the user's, so it is dropped
         unsaved.
         """
@@ -255,16 +253,13 @@ class FilesMixin:
                 shutil.copystat(source, temp_path)
             # One rename: the old file (or link) stays at target until the new one replaces it.
             os.replace(temp_path, target)
-            if self._configuration_journal is not None:
-                self._configuration_journal.note_write(target, source.read_bytes() if installed is None else installed,
-                                                       source.stat().st_mode & 0o777)
         finally:
             if temp_path.exists():
                 temp_path.unlink()
 
     def sync_rendered(self, content: bytes, target: Path, *, source: Path, backup: bool) -> None:
         """sync_file for a file rendered at install time (a root contract with this home's profile): `source` names
-        the template it comes from in the log; the write is one rename, journaled like a copy."""
+        the template it comes from in the log; the write is one rename, like a copy."""
         self.materialize_repo_backed_target_path(target)
         self.ensure_directory(target.parent)
         if target.is_symlink() and self.path_resolves_within_repo(target):
@@ -278,8 +273,6 @@ class FilesMixin:
         if self.runner.dry_run:
             return
         atomic_write_bytes(target, content, mode=0o644)
-        if self._configuration_journal is not None:
-            self._configuration_journal.note_write(target, content, 0o644)
 
     def sync_directory(self, source: Path, target: Path, *, delete: bool, exclude: list[str]) -> None:
         """Synchronize a directory from a precomputed plan in one root swap."""

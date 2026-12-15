@@ -33,7 +33,6 @@ from bootstrap_app.overlay import MUX_BACKENDS, configured_mux_backend
 from bootstrap_app.core import (  # re-exported: tests and tools import them from bootstrap
     CUSTOM_KINDS,
     INSTALL_RECORD,
-    INSTALLER_CORE,
     CustomKind,
     dedupe,
     load_manifest,
@@ -43,14 +42,7 @@ from bootstrap_app.core import (  # re-exported: tests and tools import them fro
 )
 from bootstrap_manifest import pinned_components
 from bootstrap_backups import BACKUP_ROOT, KEEP_RUNS, prune_backups, run_backup_dir  # re-exported
-from bootstrap_journal import (  # re-exported
-    BootstrapError,
-    ConfigurationJournal,
-    JournalEntry,
-    Runner,
-    RunResult,
-    shlex_quote,
-)
+from runner import BootstrapError, Runner, RunResult, shlex_quote  # re-exported
 from bootstrap_tui import BootstrapTUI, SelectionAborted, should_launch_tui  # re-exported
 from loomatic_paths import knob_value
 
@@ -65,9 +57,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     install = subparsers.add_parser("install", help="Install dependencies and sync selected components.")
     install.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
     install.add_argument("--packages", "--components", dest="packages", help="Space or comma separated component names.")
-    install.add_argument("--changed-since", metavar="REF",
-                         help="Retired: accepted for one release as --skip-dependency-install (REF is ignored), the "
-                              "configuration-only sync forge-task's post-merge ran with it.")
     install.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
     install.add_argument("--skip-dependency-install", action="store_true",
                          help="Configuration only: sync the files of the machine's selection (without --components, "
@@ -93,7 +82,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     pinning.add_argument("--pin-selection", action="store_true",
                          help="Record the --components list as this machine's pinned selection in the install record: "
                               "later installs without --components select it instead of "
-                              "the platform defaults (an overlay's selection still adds to it). The run advances the record like a full install.")
+                              "the platform defaults (an overlay's selection still adds to it).")
     pinning.add_argument("--unpin-selection", action="store_true",
                          help="Forget the pinned selection: this install and later ones select the platform defaults.")
     install.add_argument("--mux-backend", choices=MUX_BACKENDS,
@@ -347,14 +336,6 @@ def main(argv: list[str] | None = None) -> int:
         return PENDING_EXIT if app.pending_sudo else 0
 
     app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
-    if args.changed_since is not None:  # even an empty REF: never fall through to an install with package effects
-        # forge-task finish runs the post-merge command of the policy as it was before the merge: the former one
-        # (--changed-since installed) is the configuration-only sync for one release (#171, 8.1; 8b removes it).
-        app.runner.log(f"--changed-since is retired: this run is the configuration-only sync of the recorded "
-                       f"selection (install --yes --skip-dependency-install; REF {args.changed_since} is ignored)")
-        args.skip_dependency_install = True
-    # The commit the install record stores, resolved once now.
-    app.pinned_head()
     select_overlay(app, args)
     packages_raw = args.packages or knob_value("PACKAGES")
     dependencies_raw = args.dependencies or knob_value("DEPENDENCIES")
@@ -417,25 +398,11 @@ def main(argv: list[str] | None = None) -> int:
             app.runner.log(f"A selected component carries an optional skill: also syncing {', '.join(dependents)}")
             components = [*components, *dependents]
 
-    # The recorded commit moves only when every installed component and its dependencies are brought to HEAD: a
-    # selection covering the defaults and every opt-in component this home has, with dependencies (a
-    # configuration-only run keeps it; 8b retires the commit).
-    if args.pin_selection:
-        advance = True  # a pin starts the record afresh: this run installs the whole selection
-    elif args.skip_dependency_install:
-        advance = False
-    else:
-        advance = set(app.base_components()) <= set(components)
-        if advance and (skipped := [name for name in app.installed_opt_in_components() if name not in components]):
-            advance = False
-            app.runner.log(f"Installed opt-in components this run does not sync: {', '.join(skipped)}; the install "
-                           "record keeps its commit")
     app.apply_install(
         components=components,
         dependencies=dependencies,
         skip_dependency_install=args.skip_dependency_install,
         deps_only=args.deps_only,
-        advance_record=advance,
     )
     # Package-manager steps left for an interactive run: synced otherwise, but not complete (forge-task: pending).
     return PENDING_EXIT if app.pending_sudo else 0

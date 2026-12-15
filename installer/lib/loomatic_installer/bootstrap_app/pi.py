@@ -7,7 +7,7 @@ import os
 import shutil
 from pathlib import Path
 
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from loomatic_paths import LOCK_STAMP_NAME
 from render_contracts import INSTALLED, installed_contract
@@ -80,8 +80,6 @@ class PiMixin:
                 self.backup_before_replace(target)
             content = (json.dumps(value, indent=2) + "\n").encode()
             atomic_write_bytes(target, content, mode=0o600)
-            if self._configuration_journal is not None:
-                self._configuration_journal.note_write(target, content, 0o600)
 
         if self.pi_api_keys():
             target = self.pi_auth_target()
@@ -90,7 +88,7 @@ class PiMixin:
             if current != value or target.stat().st_mode & 0o777 != 0o600:
                 self.runner.log(f"Synchronizing local Pi API credentials into {target}")
                 if not self.runner.dry_run:
-                    # Transaction journal handles rollback; no permanent secret backup.
+                    # One atomic rename; no backup of a secret file.
                     atomic_write_bytes(target, (json.dumps(value, indent=2) + "\n").encode(), mode=0o600)
 
     def install_pi_extensions(self) -> None:

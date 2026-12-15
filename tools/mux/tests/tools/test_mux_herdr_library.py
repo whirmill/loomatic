@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
-import os
 import shutil
 import subprocess
 import sys
@@ -209,79 +208,3 @@ def test_retirement_edited_former_copy_is_preserved_and_reported(name: str) -> N
         assert target.exists() and target.read_bytes() == edited, f"edited {target} was not preserved"
         assert f"Preserving modified retired path {target}" in output
         assert (home / ".local/lib/mux" / name).is_file()
-
-
-def test_changed_since_move_selects_mux_and_herdr() -> None:
-    base_manifest = former_blob(REPO, BASE_COMMIT, "config/bootstrap.toml")
-    base_retired = former_blob(REPO, BASE_COMMIT, "config/retired-paths.json")
-    base_files = {name: former_blob(REPO, BASE_COMMIT, f"herdr/lib/{name}") for name in LIB_FILES}
-
-    with tempfile.TemporaryDirectory() as raw:
-        root = Path(raw).resolve()
-        repo = root / "repo"
-        home = root / "home"
-        repo.mkdir()
-        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
-
-        def git(*args: str) -> str:
-            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, env=git_env,
-                                  check=True, capture_output=True, text=True).stdout.strip()
-
-        def write_bytes(rel: str, data: bytes) -> None:
-            path = repo / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-
-        git("init", "-q", "-b", "main")
-        write_bytes("installer/manifest.toml", base_manifest)
-        write_bytes("installer/legacy/retired-paths.json", base_retired)
-        for name, data in base_files.items():
-            write_bytes(f"herdr/lib/{name}", data)
-        git("add", "-A")
-        git("commit", "-q", "-m", "base")
-        base_ref = git("rev-parse", "HEAD")
-
-        (repo / "tools/mux/lib").mkdir(parents=True, exist_ok=True)
-        for name in LIB_FILES:
-            git("mv", f"herdr/lib/{name}", f"tools/mux/lib/{name}")
-        write_bytes("installer/manifest.toml", (REPO / "installer/manifest.toml").read_bytes())
-        write_bytes("installer/legacy/retired-paths.json", (REPO / "installer/legacy/retired-paths.json").read_bytes())
-        git("add", "-A")
-        git("commit", "-q", "-m", "move herdr library to mux")
-
-        app = make_app(home, repo=repo, dry_run=True)
-        with contextlib.redirect_stdout(io.StringIO()):
-            picked = app.components_changed_since(base_ref)
-        assert {"mux", "herdr"} <= set(picked), f"picked={picked!r}"
-
-
-def test_changed_since_mux_library_edit_selects_mux() -> None:
-    with tempfile.TemporaryDirectory() as raw:
-        root = Path(raw).resolve()
-        repo = root / "repo"
-        home = root / "home"
-        repo.mkdir()
-        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
-
-        def git(*args: str) -> str:
-            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, env=git_env,
-                                  check=True, capture_output=True, text=True).stdout.strip()
-
-        git("init", "-q", "-b", "main")
-        (repo / "installer/legacy").mkdir(parents=True)
-        (repo / "installer/legacy/retired-paths.json").write_text("{}\n")
-        (repo / "README.md").write_text("x\n")
-        git("add", "-A")
-        git("commit", "-q", "-m", "base")
-        base_ref = git("rev-parse", "HEAD")
-
-        (repo / "tools/mux/lib").mkdir(parents=True)
-        for name in LIB_FILES:
-            (repo / "tools/mux/lib" / name).write_text("# changed\n")
-        git("add", "-A")
-        git("commit", "-q", "-m", "edit moved herdr library")
-
-        app = make_app(home, repo=repo, dry_run=True)
-        with contextlib.redirect_stdout(io.StringIO()):
-            picked = app.components_changed_since(base_ref)
-        assert picked == ["mux"]

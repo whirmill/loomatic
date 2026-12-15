@@ -295,9 +295,6 @@ class RexAgentSetupTests(unittest.TestCase):
         self.assertIn("rex skill setup", component["description"])
         self.assertTrue(any("rex skill setup --agent claude --agent codex --agent pi --session-naming=false"
                             in line for line in component["consequences"]))
-        # --changed-since: a change to the step's module re-syncs the rex component (and antigravity, which imports it).
-        self.assertIn("installer/lib/loomatic_installer/rex_agents.py", self.app().component_sources("rex"))
-        self.assertIn("installer/lib/loomatic_installer/rex_agents.py", self.app().installer_paths("antigravity_config.py"))
         self.assertNotIn("does not run rex skill setup", " ".join(component["consequences"]))
 
 

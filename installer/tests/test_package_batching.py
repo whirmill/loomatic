@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from bootstrap import BootstrapApp, BootstrapError
-from bootstrap_journal import Runner
+from runner import Runner
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
 
@@ -110,7 +110,7 @@ class BrewNoAskTests(unittest.TestCase):
     """Homebrew 7 asks before installing unless HOMEBREW_NO_ASK is set; the runner sets it for brew only."""
 
     def run_env(self, command: list[str], env: dict[str, str] | None) -> object:
-        with patch("bootstrap_journal.subprocess.run",
+        with patch("runner.subprocess.run",
                    return_value=subprocess.CompletedProcess(command, 0, "", "")) as run, redirect_stdout(io.StringIO()):
             Runner(dry_run=False).run(command, env=env)
         return run.call_args.kwargs["env"]

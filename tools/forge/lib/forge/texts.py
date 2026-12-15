@@ -90,7 +90,7 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              and on each machine (appended to its `Machine` line) in the
              first checkout at the merge. At timeout, the machine running the
              command sends SIGTERM to its process group, then SIGKILL if needed
-             after 60 s of rollback grace. The remote watchdog requires `ps`
+             after 60 s of cleanup grace. The remote watchdog requires `ps`
              and survives SSH disconnects, but not necessarily session-manager
              teardown. Explicitly detached descendants are outside its process
              group. Remote summaries show only status and the log path:

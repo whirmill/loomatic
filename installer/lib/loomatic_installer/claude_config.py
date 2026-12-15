@@ -140,7 +140,7 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
         raise ValueError("CLAUDE_CONFIG_DIR differs from --home/.claude; select the intended home or unset it before sync")
     pairs = source_files(repo, home, optional)
     settings = home / ".claude/settings.json"
-    # Validate every destination and all settings before the first write/journal.
+    # Validate every destination and all settings before the first write.
     for target in [*(target for _, target in pairs), settings]:
         safe_target(target, home)
     current = read_settings(settings)

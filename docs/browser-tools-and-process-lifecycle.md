@@ -28,6 +28,6 @@ Bootstrap only the Codex component and browser dependency, then verify effective
 
 Run `python3 installer/checks/check_browser_runtime.py` after installing or changing the CLI. It calls the installed resolver with hostile project/global/environment settings, without launching a browser, and verifies the owned adapter excludes them. This live dependency check is separate from the hermetic source gate.
 
-The dependency probe requires exactly CLI 0.1.25, so focused bootstrap repairs a mismatching npm install. On fresh nvm-only hosts it also exposes a managed user-bin shim bound to the installed Node/CLI paths; unrelated existing shims are preserved and reported as conflicts. Package installation and this shim belong to the dependency phase, outside configuration rollback.
+The dependency probe requires exactly CLI 0.1.25, so focused bootstrap repairs a mismatching npm install. On fresh nvm-only hosts it also exposes a managed user-bin shim bound to the installed Node/CLI paths; unrelated existing shims are preserved and reported as conflicts. Package installation and this shim belong to the dependency phase.
 
 The portable Codex baseline turns plugins off (`features.plugins = false`), so the policies below apply only on a machine whose `~/.codex/config.local.toml` turns them back on. Sites and Work Pets use stock native plugin behavior. The installed-plugin check accepts their native enabled state; Template Creator keeps its explicit disabled policy. This reset changes configuration policy, not plugin installation or native permissions.

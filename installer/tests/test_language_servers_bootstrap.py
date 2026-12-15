@@ -23,7 +23,7 @@ from unittest.mock import patch
 
 import bootstrap_pins
 from bootstrap import BootstrapApp, load_manifest
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 

@@ -145,8 +145,6 @@ class HerdrAgentSetupTests(unittest.TestCase):
             self.app().apply_install(components=["herdr"], dependencies=[], skip_dependency_install=True,
                                      deps_only=False)
         self.assertIn("[bootstrap] Herdr agent setup: installed codex, pi, antigravity-cli", output.getvalue())
-        # --changed-since: a change to the step's module re-syncs the herdr component.
-        self.assertIn("installer/lib/loomatic_installer/herdr_agents.py", self.app().component_sources("herdr"))
         self.assertTrue(any("herdr integration install" in line
                             for line in MANIFEST["components"]["herdr"]["consequences"]))
 

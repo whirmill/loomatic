@@ -89,7 +89,7 @@ description = "Rex (superlogical) terminal and multiplexer: on macOS Rex.app fro
 # Per platform: rex-app (the cask) on macOS, rex (the pinned server binary, ~/.local/bin/rex) on Linux, where the
 # sync roots below install nothing and the component only runs rex skill setup, as on a Mac.
 dependencies = ["rex-app", "rex"]
-consequences = ["Backs up and replaces only ~/.config/rex/init.lua (managed real file); sessions, hosts, pairing, Tailscale state and Rex.app settings stay local. Installs the ~/.local/bin/rex shim (the Rex terminal's binary, else Rex.app's server copy or bundled CLI; exit 127 without Rex.app) and ~/.local/bin/rex-app-settings with ~/.config/rex/app-settings.toml, applied only when run by hand.", "After the sync runs rex skill setup --agent claude --agent codex --agent pi --session-naming=false --json --autostart=false against the bootstrap home (--dry-run on a dry run): Rex writes its rex skill stub and a SessionStart hook for Claude Code and Codex, keeping other hooks; these are Rex's own writes, which the rollback journal does not restore. A missing CLI or a Rex error is a skip or a warning, never a failed install.", "Installs Rex.app with brew install --cask --adopt rex-app, only while Homebrew has neither rex-app nor rex-app@snapshot (the casks conflict); an existing /Applications/Rex.app is adopted, not reinstalled, and the cask links $HOMEBREW_PREFIX/bin/rex to the app's server binary. No version pin and no upgrade: Rex.app updates itself (Sparkle). Without Homebrew a warning says how to install Rex.app by hand, never a failed install; nothing with --skip-dependency-install.", "On Linux it syncs no file (the files above are macOS only): it installs the pinned rex server binary ([dependencies.rex]) and runs the same rex skill setup with that ~/.local/bin/rex.", "Never starts, stops or reloads Rex or its server (run rex config check and rex config reload explicitly); Herdr is unchanged."]
+consequences = ["Backs up and replaces only ~/.config/rex/init.lua (managed real file); sessions, hosts, pairing, Tailscale state and Rex.app settings stay local. Installs the ~/.local/bin/rex shim (the Rex terminal's binary, else Rex.app's server copy or bundled CLI; exit 127 without Rex.app) and ~/.local/bin/rex-app-settings with ~/.config/rex/app-settings.toml, applied only when run by hand.", "After the sync runs rex skill setup --agent claude --agent codex --agent pi --session-naming=false --json --autostart=false against the bootstrap home (--dry-run on a dry run): Rex writes its rex skill stub and a SessionStart hook for Claude Code and Codex, keeping other hooks; these are Rex's own writes, which the install's backups do not hold. A missing CLI or a Rex error is a skip or a warning, never a failed install.", "Installs Rex.app with brew install --cask --adopt rex-app, only while Homebrew has neither rex-app nor rex-app@snapshot (the casks conflict); an existing /Applications/Rex.app is adopted, not reinstalled, and the cask links $HOMEBREW_PREFIX/bin/rex to the app's server binary. No version pin and no upgrade: Rex.app updates itself (Sparkle). Without Homebrew a warning says how to install Rex.app by hand, never a failed install; nothing with --skip-dependency-install.", "On Linux it syncs no file (the files above are macOS only): it installs the pinned rex server binary ([dependencies.rex]) and runs the same rex skill setup with that ~/.local/bin/rex.", "Never starts, stops or reloads Rex or its server (run rex config check and rex config reload explicitly); Herdr is unchanged."]
 targets = ["/Applications/Rex.app", "~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings"]
 backup_targets = ["~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings"]
 
@@ -420,7 +420,7 @@ label = "Herdr app and herdr-core"
 description = "Opt-in Herdr desktop app on macOS (Homebrew cask herdr-app, which brings herdr-core) or herdr-core alone on Linux; herdr-core is a separate program from the herdr TUI and sees no Rex or Herdr TUI lanes. See docs/herdr.md#herdr-app-and-herdr-core."
 # macOS installs only the herdr-app dependency, Linux only herdr-core (each dependency's `platforms`).
 dependencies = ["herdr-app", "herdr-core"]
-# It syncs no files: a dependency install writes this marker, so --changed-since keeps it where installed.
+# It syncs no files: a dependency install writes this marker, so the configuration-only sync keeps it where installed.
 installed_marker = "~/.local/state/loomatic/herdr-app.installed"
 consequences = ["macOS: brew install --cask --adopt herdr-app, only while Homebrew has no herdr-app cask; an existing /Applications/Herdr.app is adopted, not reinstalled. The app installs herdr-core itself (~/.local/share/herdr-core, ~/.local/bin/herdr-core and hc) and updates itself and the core: the bootstrap neither touches herdr-core there nor upgrades either.", "Linux: herdr-core only, as releases.herdr.dev/core/install.sh installs it but never piped to sh: the build latest.json names for this architecture, SHA-256-verified against it, into ~/.local/bin/herdr-core, with hc linked beside it only when no hc exists; only while no working herdr-core is found, so hc update owns every update. No core server is started.", "Separate from the herdr component (the TUI, pinned, default): nothing here changes it, Rex or the lanes. Writes the component install marker under ~/.local/state/loomatic; nothing with --skip-dependency-install."]
 targets = ["/Applications/Herdr.app", "~/.local/bin/herdr-core", "~/.local/bin/hc", "~/.local/state/loomatic/herdr-app.installed"]
@@ -573,7 +573,7 @@ managed_sections = ["code", "package", "azure_provider"]
 kind = "sync"
 group = "ai"
 label = "Discord bot CLI"
-# Opt-in: its install writes this state file, so --changed-since keeps it current where installed.
+# Opt-in: its install writes this state file, so the configuration-only sync keeps it current where installed.
 installed_marker = "~/.local/state/loomatic/discord.installed"
 description = "Opt-in discord-bot CLI that agent sessions use to drive the user's Discord bot over the REST API v10 (standard library Python, no gateway or daemon); pairs with the shared discord skill."
 consequences = ["Installs ~/.local/bin/discord-bot as a managed real file (a conflicting copy is backed up; an unedited ~/.local/bin/discord of the former name is retired); it reads the token from DISCORD_BOT_TOKEN or a literal export line of secrets.zsh at run time and never stores, prints or logs it.", "Enables the shared discord skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy.", "Contacts Discord only when a command runs: destructive commands need --yes, --dry-run sends nothing, and attachments download only from Discord's CDN into a new or empty --out (docs/discord.md)."]
@@ -600,7 +600,7 @@ description = "Opt-in pinned Microsoft Playwright CLI for task-owned browser ses
 dependencies = ["playwright-cli"]
 # A home that installed playwright-cli as a plain dependency (a former default) has this component.
 adopts_dependencies = ["playwright-cli"]
-# It syncs no files: a dependency install writes this marker, so --changed-since re-applies its pin here.
+# It syncs no files: a dependency install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/browser-debug.installed"
 consequences = ["Installs the playwright-cli dependency (npm, exact pin) unless dependency installation is skipped; with it skipped nothing is installed, marked or enabled.", "Enables the shared browser-debug skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy and keeps an edited one.", "Starts no browser during bootstrap and never touches the user's own browsers or profiles."]
 targets = ["~/.local/state/loomatic/browser-debug.installed"]
@@ -614,7 +614,7 @@ description = "Opt-in isolated Semgrep CLI, with the shared semgrep skill: scans
 dependencies = ["semgrep"]
 # A home that installed semgrep as a plain dependency (--dependencies semgrep) has this component.
 adopts_dependencies = ["semgrep"]
-# It syncs no files: a dependency install writes this marker, so --changed-since re-applies its pin here.
+# It syncs no files: a dependency install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/semgrep.installed"
 consequences = ["Installs the semgrep dependency (uv tool, pinned) unless dependency installation is skipped; with it skipped nothing is installed, marked or enabled.", "Enables the shared semgrep skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy and keeps an edited one."]
 targets = ["~/.local/state/loomatic/semgrep.installed"]
@@ -663,7 +663,7 @@ group = "terminal"
 label = "lazydocker (container TUI)"
 description = "Opt-in lazydocker 0.25.2 (jesseduffield/lazydocker) terminal UI for the local Docker daemon's containers, images, volumes and logs, the Docker-only databases included; see docs/lazydocker-harlequin.md."
 dependencies = ["lazydocker"]
-# It syncs no files: a dependency install writes this marker, so --changed-since re-applies its pin here.
+# It syncs no files: a dependency install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/lazydocker.installed"
 consequences = ["Installs the exact SHA-256-verified upstream release archive for macOS arm64/x64 and Linux x64/arm64; nothing is installed when dependency installation is skipped.", "Writes only the component install marker under ~/.local/state/loomatic; it manages no lazydocker config (its colors follow the terminal's Dracula palette). lazydocker talks only to the Docker daemon DOCKER_HOST or the default socket names. See docs/lazydocker-harlequin.md."]
 targets = ["~/.local/state/loomatic/lazydocker.installed"]
@@ -787,7 +787,7 @@ group = "cloud"
 label = "Kubernetes on Azure (AKS)"
 description = "Opt-in AKS toolchain at exact pins, identical on macOS and Linux: kubectl 1.37.4, helm 4.3.3, kubelogin 0.2.22 (Azure/kubelogin), k9s 0.60.0, stern 1.35.0, argocd 3.6.6, azure-cli 2.94.1 and its log-analytics extension 1.0.0b3."
 dependencies = ["kubectl", "helm", "kubelogin", "k9s", "stern", "argocd", "azure-cli", "az-log-analytics"]
-# It syncs no files: a dependency install writes this marker, so --changed-since re-applies its pins here.
+# It syncs no files: a dependency install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/kubernetes-azure.installed"
 consequences = ["Installs only its eight pinned dependencies (nothing with --skip-dependency-install); syncs no files and never logs in, touches a kubeconfig or contacts a cluster or Azure.", "kubectl, helm, Azure/kubelogin (the AKS plugin, not int128's), k9s, stern and argocd are SHA-256-verified official releases under ~/.local/share/<tool>/<version>; azure-cli is a uv tool at 2.94.1; all are linked from ~/.local/bin, with no package manager or sudo.", "A pin is satisfied only by the managed copy: other PATH copies stay installed and shadowed (bootstrap doctor lists them); a different ~/.local/bin/<command> moves to the bootstrap backup."]
 targets = ["~/.local/bin/kubectl", "~/.local/bin/helm", "~/.local/bin/kubelogin", "~/.local/bin/k9s", "~/.local/bin/stern", "~/.local/bin/argocd", "~/.local/bin/az", "~/.local/share/kubectl", "~/.local/share/helm", "~/.local/share/kubelogin", "~/.local/share/k9s", "~/.local/share/stern", "~/.local/share/argocd", "~/.local/share/uv/tools/azure-cli"]

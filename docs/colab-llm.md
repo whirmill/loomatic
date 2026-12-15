@@ -109,8 +109,7 @@ identical binary environment over time is not guaranteed.
 `~/.ssh/config`, Pi's defaults, `auth.json`, trust and sessions are not modified; in
 `settings.json` only the two entries above change. The Colab installers and `pi-sync`
 serialize with private advisory locks in the system temporary directory. The plan is
-checked again before replacements; rollback does not restore a snapshot over
-detected external changes. Editors and other programs do not share these locks: keep
+checked again before replacements. Editors and other programs do not share these locks: keep
 a single writer anyway, because optimistic checks do not remove every possible race.
 The provider uses a placeholder `apiKey: "colab"` so that Pi shows the models; **it
 is not a Google token**. The endpoint has no authentication and is loopback only:
@@ -328,7 +327,7 @@ node installer/checks/check_colab_llm.mjs  # needs the pinned Pi SDK already ins
 
 The tests use temporary homes and simulated CLIs, including paths with spaces, an
 external `PI_CODING_AGENT_DIR`, collisions, invalid JSON, symlinks, preservation,
-rollback (with external changes too), stop, deletions and the refusal of SSH
+stop, deletions and the refusal of SSH
 auto-creation; a fake `mux-job` that really runs the job checks the environment it inherits (the
 allowlist, never an unrelated secret). The SDK check also
 covers a failed deletion and stale completions, and loads the provider and the

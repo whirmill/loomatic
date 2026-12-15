@@ -215,7 +215,7 @@ class ToolkitBootstrapTests(unittest.TestCase):
             ensure(notices(["pacman"])[:2] == ["sudo pacman -Rs chafa", "sudo pacman -Rs yamllint python-yaml"],
                    f"pacman: {notices(['pacman'])}")
             with contextlib.redirect_stdout(io.StringIO()):
-                app.write_install_record(components=["zsh"], dependencies=["git"], advance=False)
+                app.write_install_record(components=["zsh"], dependencies=["git"])
             ensure(notices(["brew"]) == [], "the notice repeats after the record dropped chafa and yaml-tools")
         ensure(subprocess.run(["git", "grep", "-l", "-E", r"^[[:space:]]*(import yaml|from yaml import)", "--", "*.py",
                                ":!scripts/test_*"], cwd=ROOT,

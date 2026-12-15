@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from bootstrap_journal import PROBE_TIMED_OUT, PROBE_TIMEOUT_ENV, Runner
+from runner import PROBE_TIMED_OUT, PROBE_TIMEOUT_ENV, Runner
 from bootstrap_manifest import validate_manifest
 from bootstrap import BootstrapApp, load_manifest
 from gate_python import system_path

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Forwarding stub, kept for one release (stage 8a removes it once every machine synced): the installer's entry point
 is installer/sync.py. `python3 scripts/bootstrap.py ARGS` runs `installer/sync.py ARGS` on this interpreter, so the
-post-merge command of an older forge policy (`... scripts/bootstrap.py install --yes --changed-since installed`) and
-every documented spelling keep working on this tree. Imported as `bootstrap` (scripts/ ahead of the engine on
+post-merge command of an older forge policy (`... scripts/bootstrap.py install --yes ...`) and every documented
+spelling keep working on this tree. Imported as `bootstrap` (scripts/ ahead of the engine on
 sys.path, as pytest's prepend import mode puts a test's directory), it is the engine's module of that name."""
 import sys
 

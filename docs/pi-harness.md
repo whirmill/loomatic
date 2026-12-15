@@ -67,8 +67,8 @@ model switches; Pi has no setting to drop it. No new network host or telemetry.
 Bootstrap copies an exact whitelist of instructions, prompts, skills, local
 package sources, the managed theme and ~/.local/bin helpers, merging settings/models while preserving
 auth, trust, sessions, other theme files, unrelated packages, skills and runtime state.
-Conflicts go to the run's directory under ~/.local/state/loomatic/backups/; configuration failures roll back the
-managed surface. Package installation/cache changes are external effects.
+Conflicts go to the run's directory under ~/.local/state/loomatic/backups/, which a failed install keeps (nothing
+is rolled back). Package installation/cache changes are external effects.
 Formerly managed files are retired through the shared fingerprint manifest
 ([Retiring managed files](repository-map.md#retiring-managed-files)). Settings the
 baseline drops (a settings.json key, a model no longer selectable, a skill

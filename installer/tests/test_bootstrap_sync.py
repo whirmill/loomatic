@@ -792,7 +792,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure(notices(["yay", "pacman"]) == ["yay -Rs elixir-ls elixir", mason], f"yay: {notices(['yay'])}")
             # Once the record no longer names Elixir, nothing more is printed.
             with contextlib.redirect_stdout(io.StringIO()):
-                app.write_install_record(components=["nvim"], dependencies=["git"], advance=False)
+                app.write_install_record(components=["nvim"], dependencies=["git"])
             ensure("elixir" not in record.read_text(), "the install record kept Elixir")
             ensure(notices(["brew"]) == [], "the notice repeats after the record dropped Elixir")
 
@@ -889,26 +889,6 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure((home / ".config/delta/gitconfig").read_bytes() == edited, "an edited delta gitconfig was retired")
             ensure(f"Preserving modified retired path {home / '.config/delta/gitconfig'}" in output.getvalue(),
                    "the kept delta gitconfig was not reported")
-
-    def test_conditional_rollback_restores_own_writes_and_keeps_concurrent_changes(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()  # macOS temp dirs sit behind the /var link, which fingerprints refuse
-            own, other, linked = home / "own.json", home / "other.json", home / "linked.json"
-            for path in (own, other):
-                path.write_text("before", encoding="utf-8")
-            linked.symlink_to(own)
-            journal = bootstrap.ConfigurationJournal(home, [own, other, linked], conditional_paths=[own, other, linked])
-            journal.begin()
-            for path in (own, other):
-                path.write_text("ours", encoding="utf-8")
-                journal.note_write(path, b"ours", path.stat().st_mode & 0o777)
-            journal.note_write(linked, b"ours", 0o644)
-            other.write_text("theirs", encoding="utf-8")  # a concurrent writer after ours
-            journal.rollback()
-            ensure(own.read_text(encoding="utf-8") == "before", "own write was not rolled back")
-            ensure(other.read_text(encoding="utf-8") == "theirs", "rollback overwrote a concurrent change")
-            ensure(linked.is_symlink(), "a linked path was restored over instead of preserved")
-            ensure(not list(home.glob(".bootstrap-config-journal-*")), "journal directory left behind")
 
 
 if __name__ == "__main__":

@@ -6,8 +6,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
-import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -96,7 +94,6 @@ class SkillSelectionTests(unittest.TestCase):
             self.assertEqual(skill_selection.enabled_optional(REPO, home), {"browser-debug", "semgrep"})
             app = self.app(home)
             self.assertTrue({"browser-debug", "semgrep"} <= set(app.installed_opt_in_components()))
-            self.assertEqual(app.pending_overlay_selection(), ([], []))
             record(home, dependencies=["nvm"])
             self.assertEqual(skill_selection.enabled_optional(REPO, home), set())
             self.assertFalse({"browser-debug", "semgrep"} & set(self.app(home).installed_opt_in_components()))
@@ -115,38 +112,16 @@ class SkillSelectionTests(unittest.TestCase):
             self.assertTrue(skill_selection.component_installed(home, "new-name", manifest))
             self.assertFalse(skill_selection.component_installed(home, "new-name"))  # without the manifest: own name only
 
-    def test_changed_since_installed_keeps_the_adopted_skill_without_a_full_install(self) -> None:
-        """An existing home (record: the former default playwright-cli, semgrep installed by hand) picks the
-        adopting components on the next --changed-since installed and gets their skills in every harness."""
+    def test_a_recorded_adopted_dependency_keeps_its_skill_on_the_next_install(self) -> None:
+        """An existing home (record: the former default playwright-cli, semgrep installed by hand) has the adopting
+        components (installed_opt_in_components) and gets their skills in every harness on its next install."""
         with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            env = {**os.environ, "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
-            repo = root / "repo"
-            (repo / "installer/legacy").mkdir(parents=True)
-            (repo / "installer/legacy/retired-paths.json").write_text("{}\n")
-
-            def git(*args: str) -> str:
-                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, env=env,
-                                      check=True, capture_output=True, text=True).stdout.strip()
-
-            git("init", "-q", "-b", "main")
-            git("add", "-A")
-            git("commit", "-q", "-m", "base")
-            base = git("rev-parse", "HEAD")
-            (repo / "installer/lib/loomatic_installer").mkdir(parents=True)
-            (repo / "installer/lib/loomatic_installer/skill_selection.py").write_text("# changed\n")  # the installer core, as in this change
-            git("add", "-A")
-            git("commit", "-q", "-m", "core")
-            home = root / "home"
+            home = Path(raw) / "home"
             record(home, components=list(HARNESSES), dependencies=["playwright-cli", "semgrep"])
-            app = self.app(home, repo)
-            with contextlib.redirect_stdout(io.StringIO()):
-                picked = app.components_changed_since(base)
-            self.assertTrue({"browser-debug", "semgrep", *HARNESSES} <= set(picked), picked)
-            # The run syncs them (dependencies of a picked component are reinstalled only when changed).
-            # Hermetic: no Pi binary here or on CI, so its pinned-extension step is stubbed like the dependencies.
+            self.assertTrue({"browser-debug", "semgrep"} <= set(self.app(home).installed_opt_in_components()))
+            # The run syncs them. Hermetic: no Pi binary here or on CI, so its pinned-extension step is stubbed like the dependencies.
             with patch.object(BootstrapApp, "install_dependency"), patch.object(BootstrapApp, "install_pi_extensions"):
-                app = self.install(home, [*HARNESSES, "browser-debug", "semgrep"], skip=False)
+                self.install(home, [*HARNESSES, "browser-debug", "semgrep"], skip=False)
             for harness, directory in SKILL_DIRS.items():
                 for name in ("browser-debug", "semgrep"):
                     self.assertEqual((home / directory / name / "SKILL.md").read_bytes(),
@@ -217,10 +192,6 @@ class SkillSelectionTests(unittest.TestCase):
         selection = skill_selection.load(REPO)
         self.assertEqual(selection.sources["forge-pr-workflow"],
                          {f"scripts/{item}": f"tools/forge/lib/{item}" for item in sorted(tool)})
-        for name, sources in selection.sources.items():  # each assembled source syncs every harness
-            for source in sources.values():
-                self.assertTrue(any(source.startswith(f"{root}/") for root in skill_selection.ASSEMBLED_SOURCES),
-                                (name, source))
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             for _ in range(2):
