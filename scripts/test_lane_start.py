@@ -70,7 +70,7 @@ class LifecycleStartTests(LifecycleTestCase):
             ("haiku", "claude", "claude-haiku-5-5", None, False),
             ("no-model", "claude", None, None, False),
             ("codex-opus", "codex", "opus", None, False),
-            ("pi-opus", "pi", "openrouter/anthropic/claude-opus-5.5", None, False),
+            ("pi-opus", "pi", "google-ai-ultra/claude-opus-5.5", None, False),  # a subscription provider: billing admits it
             ("agy-opus", "agy", "opus", None, False),
         )
         env = self.routing(self.ROUTES)

@@ -76,12 +76,14 @@ max_effort (default high), a pi --model without <provider>/<model>, and a metere
 provider billed per use) unless `metered` allows it ("deny" by default, "listed", "allow")
 are refused before anything is created; a metered route never starts with --machine.
 
-`--role coordinator`, from a root coordinator only, starts a coordinator lane (a
-sub-coordinator): its record holds orchestrate=true and depth 1, so it may start, brief, send
-to, wait on, watch, allow and close lanes of its own (depth 2, `parent` its name, its pane
-their coordinator), and only those, --take-over included. Delegation nests at most one
-coordinator level: its lanes never orchestrate, and it never starts another coordinator lane.
-It never grants its lanes a capability it does not hold itself (--allow, `allow`). Only its own
+`--role coordinator` starts a coordinator lane (a sub-coordinator): its record holds
+orchestrate=true and its depth (a root's lane 1), so it may start, brief, send to, wait on,
+watch, allow and close lanes of its own (one deeper, `parent` its name, its pane their
+coordinator). Delegation nests coordinators only as deep as LANE_MAX_DEPTH allows (default 1,
+one level below the root): a coordinator lane at depth d starts lanes when d <= LANE_MAX_DEPTH
+and a coordinator lane only when d + 1 <= LANE_MAX_DEPTH; a deeper start is refused before
+anything is created, and a lane started without the role never starts lanes. A coordinator lane
+never grants its lanes a capability it does not hold itself (--allow, `allow`). Only its own
 record (its pane, its LOOMATIC_LANE_GENERATION) grants it, never the environment; a real prune
 and quota clear stay a root's.
 
@@ -287,9 +289,9 @@ See also: `lane help wakers`, `lane help async`.""",
 is still working, and verifies the pane is gone; it refuses a lane whose
 coordinator pane (the one that started it) is another live pane unless
 --take-over (an orphan, whose coordinator pane is gone, closes freely). The coordinator of a
-coordinator lane closes that lane's own lanes as their ancestor. A coordinator lane with lanes
-of its own is refused until --cascade closes them first (one that does not close leaves it
-open), you close them, or you take them over (`send <lane> --take-over`).
+coordinator lane closes the lanes under it as their ancestor. A coordinator lane with lanes
+of its own is refused until --cascade closes them first, nested coordinator lanes with theirs
+before them (one that does not close leaves it open), you close them, or you take them over (`send <lane> --take-over`).
 A normal close removes the lane's checkpoints. With --wait it first waits for
 a working lane to stop (default 10 min, then it refuses); in Claude Code run it
 as a background command. It never closes a tab: a lane tab closes with its last
@@ -306,8 +308,8 @@ whose --keep-open window is open stays. A remote peer before this closes as
 before and the close says its jobs were left.""",
     "status": """`status` lists your lanes: those whose coordinator is your pane, plus the
 orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
-every record; inside a lane, that lane only; inside a coordinator lane, it and its own
-lanes), each coordinator lane's lanes listed under it (a "parent:" line, --json "depth" and
+every record; inside a lane, that lane only; inside a coordinator lane, it and the lanes
+under it), each coordinator lane's lanes listed under it, nested ones too (a "parent:" line, --json "depth" and
 "parent"): pane, kind, Herdr state, whether a
 wait is armed, the last line of the result file its last --until-file named
 ("result unread" when it is fresh, no wait is armed and no wait, watch or
@@ -640,13 +642,13 @@ pane ID is judged too: its coordinator is another machine's pane, taken as live 
 through for one call); --take-over there is refused (the start record is on the coordinator's
 machine). A Herdr pane's REX_BLOCK inherited from the Rex terminal around it (HERDR_ENV=1, MUX_BACKEND
 not rex) is not your Rex block. `close` keeps its own refusal and its --take-over, which releases the
-lane, whatever this guard's mode. A coordinator lane (`start --help`, --role coordinator) drives only the
-lanes it started, --take-over included, whatever this guard's mode.""",
+lane, whatever this guard's mode. A coordinator lane (`start --help`, --role coordinator) is judged like any
+caller.""",
 }
 DIALOG_RULE = ("answer it only within the assignment, else it goes to the user with your question tool, quoted with "
                "its options; never a blind Enter")
 # What a delegated root needs beyond its root contract, which already states English with the coordinator,
-# delegation nesting at most one coordinator level, never reverting others' work, one writer, secrets handling,
+# delegation nesting only as deep as LANE_MAX_DEPTH allows, never reverting others' work, one writer, secrets handling,
 # the report's content and the RESULT: line (a lane never loads the orchestration skill; a coordinator lane does,
 # COORDINATOR_RULE).
 STANDING_RULES = """\
@@ -667,8 +669,8 @@ STANDING_RULES = """\
   nothing after it. A result that is only in your last message is not delivered."""
 # A coordinator lane's (role coordinator, orchestrate) extra rule, after the standing rules.
 COORDINATOR_RULE = """- You are a coordinator lane: load the orchestration skill and run lanes of your
-  own with `lane` (start, brief, send, watch, close), one level only: they never
-  start lanes, and you never start another coordinator lane, drive a lane you did
-  not start or grant one a capability you do not hold. Answer their questions
-  within this assignment; send the rest up with `lane checkpoint --kind question`.
-  Close your lanes before your result."""
+  own with `lane` (start, brief, send, watch, close), as deep as LANE_MAX_DEPTH
+  allows (by default they never start lanes and you start no coordinator lane);
+  drive only the lanes you started and never grant one a capability you do not
+  hold. Answer their questions within this assignment; send the rest up with
+  `lane checkpoint --kind question`. Close your lanes before your result."""

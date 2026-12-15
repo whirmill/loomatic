@@ -161,6 +161,12 @@ the wait polls instead), `LANE_REX_NO_EVENTS_POLL_S` (1: that poll's interval), 
 `LANE_START_READY_S`), Herdr laneguard's `LANE_GUARD_SETTLE_S` and `LANE_ASYNC_OK`. `lane help` names them by
 these names on either backend.
 
+`LANE_MAX_DEPTH` (default 1) bounds how deep coordinator lanes nest, read by each `lane start`: a root's lanes
+are depth 1 and a coordinator lane's lanes one deeper; a coordinator lane at depth d starts lanes when
+d <= `LANE_MAX_DEPTH`, and a `--role coordinator` lane only when d + 1 <= `LANE_MAX_DEPTH` (a root is depth 0).
+The default is one level below the root: a root's coordinator lanes start plain lanes only. A deeper start, or a
+value that is not a whole number >= 0, is refused before anything is created.
+
 The bound of one multiplexer call (default 60 s for the lane engine, 30 s for `mux handoff`) is one
 setting under two names, the first one set winning: `LANE_CALL_S`, then `MUX_CALL_S`: with
 `LANE_CALL_S=5`, a wedged `rex` or `herdr` call fails at 5 s.

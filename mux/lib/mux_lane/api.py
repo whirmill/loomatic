@@ -25,7 +25,7 @@ from .backend import LocalPanes, chosen_name, current, current_name, pane_backen
 from .backend_herdr import (  # noqa: F401  (Herdr's transport, re-exported for its callers)
     call_bound, herdr, herdr_argv, herdr_json, herdr_session, mirror_route, pane_run, pinned_herdr,
 )
-from .config import LANE_NAME, MAX_DEPTH, ORCHESTRATING_DEPTH
+from .config import LANE_NAME
 from .errors import LaneError
 from .state import lane_records, state_path
 
@@ -178,12 +178,14 @@ def caller_lane(here: LocalPanes | None = None) -> str | None:
 class Sub:
     """A coordinator lane (a sub-coordinator) the caller runs in, as its own record grants it: its name, its pane
     (its lanes' `coordinator`), its capabilities (a ceiling for its lanes'), whether that record is a mirror
-    (a sub started from another machine) and its pane's workspace (its lanes' `coordinator_workspace`)."""
+    (a sub started from another machine), its pane's workspace (its lanes' `coordinator_workspace`) and its
+    depth (1 for a root's lane; its lanes are one deeper, starting.depth_refusal bounds them)."""
     name: str
     pane: str
     allow: tuple[str, ...]
     mirror: bool
     workspace: str | None = None
+    depth: int = 1
 
 
 def grant_record(lane: str) -> tuple[dict | None, bool, str | None]:
@@ -225,7 +227,8 @@ def coordinator_grant(lane: str, here: LocalPanes | None = None, *,
                       root_of: Callable[[dict, dict[str, str]], int | None] = pane_root,
                       ancestors: Callable[[], set[int]] = process_ancestors) -> tuple[Sub | None, str]:
     """Whether lane `lane` (the caller's) may orchestrate: (Sub, "") only when `lane` is a valid lane name, its own
-    record here names role coordinator, orchestrate true and depth 1, its generation is the caller's
+    record here names role coordinator, orchestrate true and a depth (a whole number >= 1; how deep it may
+    start lanes is the start's check, starting.depth_refusal), its generation is the caller's
     LOOMATIC_LANE_GENERATION, its pane is the caller's own and the caller runs inside that pane's process tree
     (bound_to_caller, through the record's own multiplexer route); else (None, the first condition that failed).
     Fail closed: records and the process tree, never the environment, grant it (the variables only pick the record
@@ -239,11 +242,9 @@ def coordinator_grant(lane: str, here: LocalPanes | None = None, *,
         return None, str(error)
     depth = record.get("depth")
     if record.get("role") != "coordinator" or record.get("orchestrate") is not True:
-        if type(depth) is int and depth >= MAX_DEPTH:
-            return None, f"it is a lane of coordinator lane {record.get('parent') or '?'} (depth {depth}, max {MAX_DEPTH})"
         return None, "it is not a coordinator lane"
-    if type(depth) is not int or depth != ORCHESTRATING_DEPTH:
-        return None, f"its record has depth {depth!r}, not {ORCHESTRATING_DEPTH}"
+    if type(depth) is not int or depth < 1:
+        return None, f"its record has depth {depth!r}, not a whole number >= 1"
     generation = mux_shared.lane_var("_GENERATION")
     if not generation or record.get("generation") != generation:
         return None, "its LOOMATIC_LANE_GENERATION does not match its record"
@@ -258,7 +259,7 @@ def coordinator_grant(lane: str, here: LocalPanes | None = None, *,
     allow = record.get("allow")
     caps = tuple(cap for cap in allow if isinstance(cap, str)) if isinstance(allow, list) else ()
     workspace = record.get("workspace_id")
-    return Sub(lane, pane, caps, mirror, workspace if isinstance(workspace, str) and workspace else None), ""
+    return Sub(lane, pane, caps, mirror, workspace if isinstance(workspace, str) and workspace else None, depth), ""
 
 
 def refuse_in_lane(command: str, *, env_only: bool = False, here: LocalPanes | None = None,

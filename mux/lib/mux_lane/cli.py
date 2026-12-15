@@ -255,16 +255,12 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             # The caller's panes, asked once for both checks: the ownership guard (ownership.judge) runs in each
             # driving command once its own arguments are valid.
             args.here = LocalPanes()
-            # A coordinator lane (its record's grant) orchestrates its own lanes.
-            sub = refuse_in_lane(args.command, here=args.here, coordinator_ok=True)
-            if sub is not None:
-                from .scope import check_scope, check_sub_start, check_sub_take_over
-                check_sub_take_over(sub, getattr(args, "take_over", False))
-                if args.command == "start":
-                    check_sub_start(sub, args)
-                else:
-                    check_scope(sub, args.command, args.names if args.command == "close" else args.lanes
-                                if args.command == "watch" else [args.lane])
+            # A coordinator lane (its record's grant) orchestrates too.
+            refuse_in_lane(args.command, here=args.here, coordinator_ok=True)
+            if args.command == "start":  # the one depth check (LANE_MAX_DEPTH), before anything is created
+                from .starting import depth_refusal
+                if reason := depth_refusal(args.name, getattr(args, "role", None)):
+                    raise LaneError(reason)
         if args.command == "start":
             from .processes import async_list
             from .routing import plan as route_plan

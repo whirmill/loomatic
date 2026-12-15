@@ -450,10 +450,12 @@ the lane's `mux-service` windows and `direnv exec` children); what it cannot rea
 
 A root coordinator may delegate a whole project to a *coordinator lane* (a
 sub-coordinator), which runs that project's lanes and reports up. Delegation
-nests at most one coordinator level and never broadens authority
+nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1, one level
+below the root) and never broadens authority
 ([principle 5](principles.md#5-root-only-orchestration-the-coordinator-owns-authority-and-acceptance)).
 
-- **Start.** Only from a root: `lane start <sub> --role coordinator --cwd ...
+- **Start.** From a root (or from a coordinator lane, when `LANE_MAX_DEPTH`
+  allows: below): `lane start <sub> --role coordinator --cwd ...
   [--allow CAPS] [--machine M]`, routed by `[roles.coordinator]` in the
   routing table like any role. Without that route (or without a table) it
   starts on explicit `--kind`, `--model` and `--effort`, all three (an empty or
@@ -462,8 +464,8 @@ nests at most one coordinator level and never broadens authority
   explicit `--kind` must still be the route's. A quota failure of such a lane
   never suggests `--fallback`: its recovery says to close it and start the work
   on another route, or wait for the reset. Its start record (and its mirror on `--machine`)
-  holds `role = "coordinator"`, `orchestrate = true` and `depth = 1`; every
-  other lane a root starts holds `depth = 1` and no `orchestrate`. When this
+  holds `role = "coordinator"`, `orchestrate = true` and its depth (`depth = 1`
+  from a root); every other lane holds its depth and no `orchestrate`. When this
   machine (or the peer, for a mirror) cannot find its multiplexer, the record
   holds a null route, its grant fails closed and the start warns that it cannot
   orchestrate, `--allow` or not. Brief it like
@@ -471,21 +473,24 @@ nests at most one coordinator level and never broadens authority
   answer for you) and how it reports (checkpoints, its result file).
 - **What it may do.** From its own pane it runs `start`, `brief`, `put`,
   `send`, `wait`, `watch`, `allow`, `close`, `quota mark` and
-  `prune --dry-run` like a coordinator, on its own lanes only. Each lane it
-  starts holds `depth = 2`, `parent = <sub>` and its pane as `coordinator`, and
-  never orchestrates, on whichever multiplexer or machine it runs (its
-  `coordinator` is the sub's own pane, never one the caller's variables name).
-  It never starts another coordinator lane (`MAX_DEPTH = 2`), never grants a
-  capability it does not hold itself (`start --allow`, `lane allow`), never
-  drives a lane it did not start, whatever the `lane_ownership` mode, and never
-  passes `--take-over` (refused, its own lanes included). A
+  `prune --dry-run` like a coordinator; the contract has it drive the lanes it
+  started (the `lane_ownership` guard judges it like any caller). Each lane it
+  starts holds its depth + 1, `parent = <sub>` and its pane as `coordinator`
+  (`orchestrate` only with `--role coordinator`), on whichever multiplexer or
+  machine it runs (its `coordinator` is the sub's own pane, never one the
+  caller's variables name). `lane start` checks the depth once, before anything
+  is created: a coordinator lane at depth d starts lanes while
+  d <= `LANE_MAX_DEPTH` and a coordinator lane while d + 1 <= `LANE_MAX_DEPTH`
+  (the default, 1: a root's sub starts plain lanes only, and they start none).
+  It never grants a capability it does not hold itself (`start --allow`,
+  `lane allow`). A
   real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
   write records or lane files (`watch` and `lanes` included: they record a result file and marker in a mirror and a
   `.remote-pid`), create a worktree or fast-forward a checkout (`worktree`, `fresh`) stay a root's.
 - **What grants it.** Its own record and the caller's process tree, never the environment: `refuse_in_lane()` lets it
   through only when `LOOMATIC_LANE` is a valid lane name, the record found by that name names the caller's own pane,
   its generation is the caller's `LOOMATIC_LANE_GENERATION`, it holds exactly `role = "coordinator"`,
-  `orchestrate = true` and `depth = 1`, and the multiplexer the record names (its `multiplexer` route: absolute
+  `orchestrate = true` and a depth (a whole number >= 1), and the multiplexer the record names (its `multiplexer` route: absolute
   program and server, never the caller's `PATH`, `LANE_REX`, `REX_*`/`HERDR_*` or `MUX_BACKEND`) reports the pane's
   root process as an ancestor of the caller, probed in `/` and in a fixed environment (never the caller's cwd or environment: no caller `HOME`, `XDG_*`, `DYLD_*`,
   `LD_*`, `PYTHON*`, `BASH_ENV`, `ENV` or `IFS`). Lane start records the Rex CLI itself, resolved past Loomatic's `~/.local/bin/rex` shim (`rex/bin/rex`, which picks its CLI from variables); none found records a null route, which grants nothing. Anything missing, unreadable,
@@ -497,12 +502,14 @@ nests at most one coordinator level and never broadens authority
   information for the root, never authority. The root arms one `lane watch` over
   its subs (`--coalesce-s` batches their summaries); each sub watches its own lanes.
 - **Status.** `lane status` from the root lists its subs with their lanes under
-  them (a `parent:` line, `--json` `depth` and `parent`); inside a sub it lists
-  the sub and its lanes; inside a sub's lane, that lane only.
+  them, nested subs' lanes under those (a `parent:` line, `--json` `depth` and
+  `parent`); inside a sub it lists the sub and the lanes under it; inside any
+  other lane, that lane only.
 - **Close.** `lane close <sub>` is refused while the sub still owns lanes, unless
-  `--cascade` (closes them first; one that does not close, a working one for
-  example, leaves the sub open), you close them yourself (the sub's coordinator
-  closes them as their ancestor, without `--take-over`) or you take them over.
+  `--cascade` (closes them first, a nested sub's lanes before that sub; one that
+  does not close, a working one for example, leaves the sub open), you close
+  them yourself (a coordinator above the sub closes them as their ancestor,
+  without `--take-over`) or you take them over.
   `send`/`wait --close-on-done` on a sub that still owns lanes leaves it open
   the same way and names them; close it with `lane close <sub> --cascade`.
 - **Out of quota or crash.** At either level `--take-over` adopts: a root takes
@@ -533,10 +540,10 @@ What stays refused, and why:
   restarted there; unsetting it in a shell changes nothing for the running
   harness. `whoami`, `status`, `checkpoint`, `read`, `result`, `history`,
   `quota list` and `prune --dry-run` stay available. The reason is
-  the contract's: delegation nests at most one coordinator level, and a lane's
-  authority is its brief, not the user's. The one exception is a coordinator
-  lane a root started ([sub-coordinators](#sub-coordinators-coordinator-lanes)),
-  on its own lanes only; it is started as such, never promoted.
+  the contract's: delegation nests coordinators only as deep as `LANE_MAX_DEPTH`
+  allows, and a lane's authority is its brief, not the user's. The one exception
+  is a coordinator lane ([sub-coordinators](#sub-coordinators-coordinator-lanes)),
+  within that depth; it is started as such, never promoted.
 - **Capabilities.** The lane authority guard ([above](#lane-authority)) keeps
   refusing merge, `forge-task ready|finish`, mirror pushes and production
   clusters in that pane, by the same environment.

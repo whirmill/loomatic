@@ -315,24 +315,36 @@ def close_refusal(name: str, snapshot: dict, caller: LocalPanes) -> str | None:
 
 
 def ancestor(snapshot: dict, coordinator: str, caller: LocalPanes) -> bool:
-    """Whether the caller is the coordinator of the coordinator lane that started this lane (its `parent`, whose
-    pane is the lane's coordinator): a root may close its sub-coordinator's lanes."""
-    parent = snapshot.get("parent")
-    record = start_record(parent) if isinstance(parent, str) and parent else None
-    if not record or record.get("machine") or record.get("pane_id") != coordinator:
-        return False
-    above = record.get("coordinator")
-    own = caller.own(pane_backend(above)) if isinstance(above, str) and above else None
-    return bool(own) and own.get("pane_id") == above
+    """Whether the caller is the coordinator of a coordinator lane above this lane (its `parent`, whose pane is
+    the lane's coordinator, then that lane's parent, up the tree): a root may close its sub-coordinators' lanes,
+    nested ones included."""
+    seen: set[str] = set()
+    while isinstance(parent := snapshot.get("parent"), str) and parent and parent not in seen:
+        seen.add(parent)
+        record = start_record(parent)
+        if not record or record.get("machine") or record.get("pane_id") != coordinator:
+            return False
+        above = record.get("coordinator")
+        if not isinstance(above, str) or not above:
+            return False
+        own = caller.own(pane_backend(above))
+        if own and own.get("pane_id") == above:
+            return True
+        snapshot, coordinator = record, above
+    return False
 
 
 def cascade(name: str, snapshot: dict | None, args: argparse.Namespace,
-            caller: LocalPanes | None) -> tuple[bool, str] | None:
+            caller: LocalPanes | None, above: frozenset[str] = frozenset()) -> tuple[bool, str] | None:
     """A coordinator lane's own lanes before it: None when it has none (or the caller may not close it, which
-    close_lane says); with --cascade each is closed first, a refusal otherwise. (False, why) stops its close."""
+    close_lane says); with --cascade each is closed first (a coordinator lane among them with its own lanes
+    first, down the tree), a refusal otherwise. (False, why) stops its close. `above`: the lanes being cascaded
+    above this one; records naming one of them again (a loop) are refused, never followed."""
     if not snapshot or snapshot.get("machine"):
         return None
     lanes = children(name, snapshot.get("pane_id"))
+    if any(lane in above or lane == name for lane, _ in lanes):
+        return False, f"{name}: its records' parent links loop back to {name} or above it; left open"
     if not lanes:
         return None
     if caller is not None and (refusal := close_refusal(name, snapshot, caller)):
@@ -345,8 +357,9 @@ def cascade(name: str, snapshot: dict | None, args: argparse.Namespace,
     failed = []
     for lane, record in lanes:
         try:
-            closed, message = close_lane(lane, record, args.timeout_min if args.wait else 0, caller=None,
-                                         jobs="stop" if getattr(args, "stop_jobs", False) else "close")
+            closed, message = cascade(lane, record, args, None, above | {name}) or close_lane(
+                lane, record, args.timeout_min if args.wait else 0, caller=None,
+                jobs="stop" if getattr(args, "stop_jobs", False) else "close")
         except (LaneError, OSError) as error:
             closed, message = False, f"{lane}: {error}"
         print(message, flush=True)
