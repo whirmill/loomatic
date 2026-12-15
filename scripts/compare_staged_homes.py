@@ -4,13 +4,13 @@
   compare_staged_homes.py [--base REF] [--head REF] [--components LIST] [--keep]
 
 Each restructuring pull request of stage 7 moves sources and must leave every installed home unchanged. This proves
-it: each revision (default origin/main and HEAD) is exported with `git archive` (committed files only) into a
-temporary directory and installed with `bootstrap.py install --yes --skip-dependency-install --home <temporary home>`
-in the test kit's hermetic environment (no Rex or Herdr agent setup, no global Git config, no lane markers), the home
-also its HOME. Then the two homes are compared file by file: the kind (file, link, directory), the executable bit and
-the content, a link's target, with each side's own source and home paths read as placeholders (so a file naming its
-installed path compares equal). The install record (installed.json, which names the run) and the per-run backups are
-left out. Network is used as a real install uses it (verified downloads, uv's CPython for the hooks).
+it: each revision (default origin/main and HEAD) in turn is exported with `git archive` (committed files only) into
+one temporary source directory and installed with `bootstrap.py install --yes --skip-dependency-install --home <one
+temporary home>` in the test kit's hermetic environment (no Rex or Herdr agent setup, no global Git config, no lane
+markers), the home also its HOME; then both are moved aside, so both revisions install from and into the same paths
+(an installed file that names or hashes its path compares equal). The two homes are compared file by file: the kind
+(file, link, directory), the executable bit and the content, a link's target, with the source and home paths read as
+placeholders. The install record (installed.json, which names the run) and the per-run backups are left out. Network is used as a real install uses it (verified downloads, uv's CPython for the hooks).
 
 Prints each difference (`only in base`, `only in head`, `differs`) and a summary line. Exit: 0 the homes are equal,
 1 they differ, 2 usage or an install failed (its log is printed).
@@ -38,7 +38,6 @@ from loomatic_testkit.environment import hermetic_env, source_environment  # noq
 # Run-specific, never compared: the install record names the run; backups are per run.
 IGNORED = (".local/state/loomatic/installed.json", ".local/state/loomatic/backups")
 SRC, HOME = b"<SRC>", b"<HOME>"
-# Both sides' directory names have the same length, so a path embedded in a binary (bytecode) keeps its size.
 SIDES = ("base", "head")
 
 
@@ -140,8 +139,9 @@ def main(argv: list[str] | None = None) -> int:
     work = Path(tempfile.mkdtemp(prefix="loomatic-staged-homes-"))
     try:
         snapshots = []
+        # The same source and home paths for both revisions: each side's are moved aside after its snapshot.
+        source, home = work / "src", work / "home"
         for side, ref in zip(SIDES, (args.base, args.head)):
-            source, home = work / side / "src", work / side / "home"
             export(ref, source)
             print(f"[compare_staged_homes] installing {side} ({ref}) into {home}", flush=True)
             code, output = install(source, home, args.components)
@@ -150,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[compare_staged_homes] FAILED: the {side} install ({ref}) exited {code}")
                 return 2
             snapshots.append(snapshot(home, source))
+            source.rename(work / f"{side}-src")
+            home.rename(work / f"{side}-home")
         lines = differences(*snapshots)
         for line in lines:
             print(line)

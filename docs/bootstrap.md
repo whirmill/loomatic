@@ -993,11 +993,10 @@ FAILED <tests>`.
 
 A restructuring pull request (stage 7: sources move, installed homes must not
 change) proves it with `python3 scripts/compare_staged_homes.py --base <base> [--head HEAD]`:
-it exports both revisions with `git archive`, installs each into a temporary
-home (`install --yes --skip-dependency-install`, the test kit's hermetic
-environment) and compares the homes file by file (kind, executable bit,
-content, link target; each side's source and home paths as placeholders; the
-install record and backups left out). Exit 0 equal, 1 different (each path
+it exports each revision in turn with `git archive` and installs it from and
+into the same temporary paths (`install --yes --skip-dependency-install`, the
+test kit's hermetic environment), then compares the homes file by file (kind,
+executable bit, content, link target; the install record and backups left out). Exit 0 equal, 1 different (each path
 listed), 2 an install failed.
 
 CI (`.github/workflows/ci.yml`) runs `uv sync --locked`, `uv run --locked ruff
