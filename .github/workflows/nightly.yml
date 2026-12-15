@@ -1,9 +1,9 @@
 # nightly: every unit on Ubuntu and macOS (stage 7f, #174; it replaces ci.yml's full-gate), at 04:23 UTC and on
 # demand: the repository tests and test kits, each Python unit's suites (the mux shards, the installer, the dotfiles)
 # and each Node unit, through the same reusable workflows the pull request workflows call, with macOS's Homebrew bash,
-# coreutils and `timeout` link for the kits' flows; and `installer/sync.py verify` on a fixture home. It catches drift
-# in runner images and upstream tools, and the macOS parity the pull request workflows (Ubuntu only) do not run. No
-# secret, login or model call.
+# coreutils and `timeout` link for the kits' flows; ruff; and `installer/sync.py verify` on a fixture home. It catches
+# drift in runner images and upstream tools, and the macOS parity the pull request workflows (Ubuntu only) do not run.
+# No secret, login or model call.
 name: nightly
 
 on:
@@ -200,6 +200,33 @@ jobs:
       package: "tests/pi-testkit"
       os: ${{ matrix.os }}
       node-tests: true
+      python: true
+
+  # The lint pr-gate runs on every pull request, here on both platforms as ci.yml's full-gate ran it.
+  ruff:
+    name: ruff (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9" # installer/manifest.toml [dependencies.uv]
+          enable-cache: false
+      - name: Install the pinned Python (.python-version) as python3
+        run: |
+          uv python install --default
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install the dev group
+        run: uv sync --locked
+      - name: Lint
+        run: uv run --locked ruff check --output-format github
 
   verify:
     name: verify (${{ matrix.os }})

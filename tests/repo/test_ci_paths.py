@@ -10,7 +10,7 @@ Each unit workflow's `on.pull_request.paths` (read by a narrow reader of the one
 use, failing on any other form; no YAML dependency), that closure and the unit's [[expected_jobs]] entry of
 .agents/forge.toml (forge-task finish's expected-jobs check) must be equal, and every unit workflow has an entry. The
 workflows also run every test of their unit, pr-gate always runs, a change to a doc no unit reads runs no unit, and
-no pull request workflow names macOS (nightly.yml runs every unit on Ubuntu and macOS).
+no pull request workflow names macOS (nightly.yml runs every unit on Ubuntu and macOS, each job on both).
 """
 from __future__ import annotations
 
@@ -334,8 +334,10 @@ def test_pr_gate_always_runs_on_ready_pull_requests_into_main() -> None:
 def test_nightly_runs_every_unit_on_ubuntu_and_macos() -> None:
     text = (WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")
     assert "pull_request" not in text
-    assert "os: [ubuntu-latest, macos-latest]" in text
     called = jobs(text, "nightly.yml")
+    for job in called:
+        assert job.matrix_os == "[ubuntu-latest, macos-latest]", f"{job.id}: nightly runs it on Ubuntu and macOS"
+        assert job.uses or job.runs_on == "${{ matrix.os }}", job.id
     python = {path for job in called for path in job.inputs.get("pytest-paths", "").split()}
     node = {job.inputs["package"] for job in called if "package" in job.inputs}
     for unit in UNITS.values():
@@ -347,8 +349,21 @@ def test_nightly_runs_every_unit_on_ubuntu_and_macos() -> None:
             assert unit.directory in node, unit.name
     assert {"tests/repo", "tests/testkit", "tests/pi-testkit"} <= python and "tests/pi-testkit" in node
     for job in called:
-        assert job.uses and job.inputs.get("os") == "${{ matrix.os }}" or job.id == "verify", job.id
+        assert job.uses and job.inputs.get("os") == "${{ matrix.os }}" or job.id in {"verify", "ruff"}, job.id
+        if job.inputs.get("package"):  # a Node test that runs python3 gets the pinned one, not macOS's 3.9
+            assert spawns_python(job.inputs["package"]) <= (job.inputs.get("python") == "true"), job.id
+    assert spawns_python("tests/pi-testkit")
     assert "installer/sync.py verify" in text
+    assert "uv run --locked ruff check" in text, "nightly lints as ci.yml's full-gate did"
+
+
+SPAWNS_PYTHON = re.compile(r"""\b(?:execFileSync|execFile|spawnSync|spawn)\(\s*["']python3["']""")
+
+
+def spawns_python(package: str) -> bool:
+    """Whether a Node package's tests run python3 themselves (test_lane_markers.mjs's parity check)."""
+    return any(SPAWNS_PYTHON.search(path.read_text(encoding="utf-8")) for path in (ROOT / package).rglob("test_*.mjs")
+               if "node_modules" not in path.parts)
 
 
 FORGE_CHECK = """

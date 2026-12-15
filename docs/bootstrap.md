@@ -1042,7 +1042,7 @@ so the tree a job tested is the head SHA its run reports) and nightly:
   until stage 8c; elsewhere they skip, and `-ra` lists each skip.
 - `nightly.yml` (`macos-latest` and `ubuntu-latest`, nightly and on
   `workflow_dispatch`): every unit and the repository suites through the same
-  reusable workflows, and `installer/sync.py verify` on a fixture home.
+  reusable workflows, ruff, and `installer/sync.py verify` on a fixture home.
 
 With workers, pytest-xdist distributes with `--dist=worksteal`. The workflows
 have read-only repository permissions, run no secrets and no
