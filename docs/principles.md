@@ -535,8 +535,8 @@ test can still fail where the change itself does not show it.
   read, and the coordinator checks it against the plan.
 
 **Enforced.**
-- `contracts/common/work.md` ("a test that fails without it", "never weaken, skip or delete a test" and "one
-  read-only reviewer of another vendor" are invariants in `scripts/test_root_contracts.py`).
+- `contracts/common/work.md` ("a test that fails without them", "cross-vendor read-only review" and "Never
+  weaken, skip or delete tests to pass" are invariants in `scripts/test_root_contracts.py`).
 - The implementation, review, forge-pr-workflow and orchestration skills: the `Test:` line, the mutation
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
 - `.agents/forge.toml` has no `[tests]` table, so forge-task checks no test record here. The old check
