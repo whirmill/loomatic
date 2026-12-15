@@ -1,6 +1,8 @@
 # The shared method skills of the harness-neutral skills/ tree, for every harness (scripts/skill_selection.py and
 # docs/repository-map.md say where each one installs them). Exact source files only; runtime caches and arbitrary
 # additions are never synced. Codex copies each selected skill's whole directory, its agents/ metadata included.
+# A file given as { path = ..., source = "tools/..." } comes from a tool's sources (the skill assembly, #174): every
+# harness installs it at path inside the skill, Codex in the skill's assembled directory.
 # No provider integration belongs here (scripts/check_external_model_policy.py).
 [skills]
 implementation = ["SKILL.md", "scripts/focused_checks.py"]
@@ -9,12 +11,18 @@ review = ["SKILL.md"]
 security-audit = ["SKILL.md"]
 incident-triage = ["SKILL.md"]
 git-publish-workflow = ["SKILL.md"]
-forge-pr-workflow = ["SKILL.md", "scripts/forge_task.py",
-                     "scripts/forge/__init__.py", "scripts/forge/core.py", "scripts/forge/finishing.py",
-                     "scripts/forge/issues.py", "scripts/forge/machine_list.py",
-                     "scripts/forge/machines.py",
-                     "scripts/forge/policy.py", "scripts/forge/project.py", "scripts/forge/pulls.py",
-                     "scripts/forge/texts.py"]
+forge-pr-workflow = ["SKILL.md",
+                     { path = "scripts/forge_task.py", source = "tools/forge/lib/forge_task.py" },
+                     { path = "scripts/forge/__init__.py", source = "tools/forge/lib/forge/__init__.py" },
+                     { path = "scripts/forge/core.py", source = "tools/forge/lib/forge/core.py" },
+                     { path = "scripts/forge/finishing.py", source = "tools/forge/lib/forge/finishing.py" },
+                     { path = "scripts/forge/issues.py", source = "tools/forge/lib/forge/issues.py" },
+                     { path = "scripts/forge/machine_list.py", source = "tools/forge/lib/forge/machine_list.py" },
+                     { path = "scripts/forge/machines.py", source = "tools/forge/lib/forge/machines.py" },
+                     { path = "scripts/forge/policy.py", source = "tools/forge/lib/forge/policy.py" },
+                     { path = "scripts/forge/project.py", source = "tools/forge/lib/forge/project.py" },
+                     { path = "scripts/forge/pulls.py", source = "tools/forge/lib/forge/pulls.py" },
+                     { path = "scripts/forge/texts.py", source = "tools/forge/lib/forge/texts.py" }]
 finish-pr = ["SKILL.md"]
 modern-python = ["SKILL.md", "references/uv-commands.md", "references/pyproject.md", "references/pep723-scripts.md",
                  "references/migration-checklist.md", "references/ruff-config.md", "references/testing.md", "NOTICE"]

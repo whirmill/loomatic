@@ -32,6 +32,8 @@ MANIFEST = "config/bootstrap.toml"
 TARGETS = {"pi": ".pi/agent/skills", "claude": ".claude/skills", "antigravity": ".gemini/config/skills"}
 # The one repository root an external source may name (a tool's own sources).
 EXTERNAL_ROOT = "tools"
+# The tool sources the selection assembles skills from: a change there syncs every harness (bootstrap_app/core.py).
+ASSEMBLED_SOURCES = ("tools/forge/lib",)
 
 
 @dataclass(frozen=True)
@@ -212,7 +214,8 @@ def assembled(repo: Path, name: str) -> dict[str, Path]:
     files = {item: root / item for item in tree_files(root)}
     for item, source in load(repo).sources.get(name, {}).items():
         if item in files:
-            raise ValueError(f"Invalid skill selection: {name}/{item} is both in skills/{name} and mapped from {source}")
+            raise ValueError(f"Invalid skill selection: {name}/{item} is both in skills/{name} and mapped from "
+                             f"{source}")
         files[item] = repo / source
     return dict(sorted(files.items()))
 

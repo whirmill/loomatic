@@ -221,10 +221,10 @@ HARNESS_CONFIG = "scripts/harness_config.py"
 RUNTIME = {
     "pi": (("pi/", "skills/", "contracts/", "engram/", "mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
             "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "tests/pi-testkit/pi_sdk.mjs",
-            "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run", HARNESS_CONFIG),
+            "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run", "tools/forge/lib/", HARNESS_CONFIG),
            "pi-coding-agent"),
     "claude": (("claude/", "skills/", "contracts/", "scripts/claude_config.py", "scripts/skill_selection.py",
-                "scripts/check_claude_runtime.py", HARNESS_CONFIG),
+                "tools/forge/lib/", "scripts/check_claude_runtime.py", HARNESS_CONFIG),
                "claude-code"),
     "worktrunk": (("worktrunk/", "scripts/worktrunk_config.py", "scripts/check_worktrunk_runtime.py",
                    "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate", HARNESS_CONFIG), "worktrunk"),
@@ -233,7 +233,7 @@ RUNTIME = {
               "herdr"),
     # It copies the shared skills/ tree and the Pi package's engram-memory skill too.
     "antigravity": (("antigravity/", "skills/", "pi/.pi/agent/packages/engram-memory/skills/",
-                     "scripts/antigravity_config.py", "scripts/skill_selection.py",
+                     "scripts/antigravity_config.py", "scripts/skill_selection.py", "tools/forge/lib/",
                      "scripts/check_antigravity_runtime.py", HARNESS_CONFIG),
                     "antigravity"),
     "rex": (("rex/", "mux/", "tools/helpers/bin/rex", "scripts/rex_", "scripts/check_rex_runtime.py", HARNESS_CONFIG),
