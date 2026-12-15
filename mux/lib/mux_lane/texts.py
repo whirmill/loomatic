@@ -58,7 +58,8 @@ Codex `--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trus
 Antigravity (`agy`) `--dangerously-skip-permissions` in its Default agent mode, `--settings
 '{"agentMode":""}'`, never `auto`; Pi as configured, its one-time
 Radius intro marked shown by the managed settings) and prints the model line from its screen to check. A start that stops
-on a dialog exits 3: read the dialog in full.
+on a dialog exits 3: read the dialog in full. A Claude lane on an Opus --model whose role is not coordinator also
+gets `--autocompact 600k` (its record keeps `autocompact`); a coordinator keeps the full window.
 
 `--role writer|review|ops|coordinator` takes the kind, model and effort from that
 role's route in the machine's routing table, ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml

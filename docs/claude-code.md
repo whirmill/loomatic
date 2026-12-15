@@ -279,6 +279,9 @@ Delegated lanes start lean whatever the shell says: `lane start` passes
 `--no-chrome` and exports `ENABLE_CLAUDEAI_MCP_SERVERS=false` in the lane's pane
 ([orchestration](orchestration.md)). Neither switch is
 `disableClaudeAiConnectors`, which no other scope or variable can turn back on.
+A lane on an Opus `--model` whose role is not `coordinator` also starts with
+`--autocompact 600k`, so it compacts at 600K tokens; a coordinator keeps the
+full 1M window (issue #142).
 
 ## Lean tools
 

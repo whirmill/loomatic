@@ -48,9 +48,10 @@ def read_command(name: str) -> str:
     return f"herdr{on} agent read {name} --source recent-unwrapped"
 
 
-def agent_args(kind: str, model: str | None, effort: str | None, trusted: list[str] | None = None) -> list[str]:
+def agent_args(kind: str, model: str | None, effort: str | None, trusted: list[str] | None = None,
+               window: str | None = None) -> list[str]:
     """The harness's arguments: full access, the kind's lane arguments, model and effort; agy's session settings
-    with `trusted`, Codex's session-only trust of `trusted`."""
+    with `trusted`, Codex's session-only trust of `trusted`; Claude's `--autocompact window` (autocompact())."""
     args = list(ACCESS[kind]) + LANE_ARGS.get(kind, [])
     if kind == "agy":
         args += ["--settings", agy_session_settings(trusted)]
@@ -58,10 +59,23 @@ def agent_args(kind: str, model: str | None, effort: str | None, trusted: list[s
         args += (["-c", codex_session_override(trusted)] if trusted else [])
         args += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
     elif kind in ("claude", "agy"):
+        args += (["--autocompact", window] if window and kind == "claude" else [])
         args += (["--model", model] if model else []) + (["--effort", effort] if effort else [])
     else:
         args += (["--model", model] if model else []) + (["--thinking", effort] if effort else [])
     return args
+
+
+# Issue #142: a Claude lane on an Opus model compacts its context at 600K tokens unless it is a coordinator, which
+# keeps the full 1M window to hold its lanes' state; other models and harnesses keep their own default.
+AUTOCOMPACT = "600k"
+
+
+def autocompact(kind: str, model: str | None, role: str | None) -> str | None:
+    """The lane's `--autocompact` window: AUTOCOMPACT for a non-coordinator Claude lane on Opus, else None."""
+    if kind == "claude" and model and "opus" in model.lower() and role != "coordinator":
+        return AUTOCOMPACT
+    return None
 
 
 # A Rex host whose preflight's `rex` record lacks guard_checked (remote_ops.rex_paths): its lane runner predates the
@@ -556,8 +570,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
         # `--resume`: the harness's own resume arguments first; every other flag from this start (never from a
         # reported command), so a resumed lane may do no more than a new one.
         resume = getattr(args, "resume", None)
+        window = autocompact(args.kind, args.model, getattr(args, "role", None))
         argv = [args.kind, *(resume_argv(args.kind, resume) if resume else []),
-                *agent_args(args.kind, args.model, args.effort, seeded)]
+                *agent_args(args.kind, args.model, args.effort, seeded, window)]
         created = mux.open_lane(args.name, workspace, cwd, created, moved_cwd=bool(args.wt_branch), env=env,
                                 argv=argv, generation=generation)
         pane, tab = created["root_pane"]["pane_id"], created["tab"]["tab_id"]
@@ -577,6 +592,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # The model and effort of the start, and the session it resumed (the only place that ID is kept:
                 # never in the log, the ledger or the output).
                 **({"model": args.model} if args.model else {}), **({"effort": args.effort} if args.effort else {}),
+                **({"autocompact": window} if window else {}),
                 **({"role": role} if (role := getattr(args, "role", None)) else {}),  # resolved already (routing.py)
                 # Delegation nests at most one coordinator level: a root's lane is depth 1 (a coordinator lane's
                 # grant to orchestrate, `orchestrate`, only with role coordinator), a coordinator lane's is depth 2,

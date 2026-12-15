@@ -28,7 +28,7 @@ class LifecycleStartTests(LifecycleTestCase):
 
     def test_start_places_names_and_starts_with_full_access(self) -> None:
         # A Claude lane starts lean: never the Chrome integration.
-        for kind, flags in (("claude", "--permission-mode bypassPermissions --no-chrome --model opus"),
+        for kind, flags in (("claude", "--permission-mode bypassPermissions --no-chrome --autocompact 600k --model opus"),
                             ("codex", "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust "
                                       "-m gpt-6.1-sol -c model_reasoning_effort=high")):
             with self.subTest(kind=kind):
