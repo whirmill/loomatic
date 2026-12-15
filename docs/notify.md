@@ -96,5 +96,5 @@ nothing else, stores no message, and `mux notify status` shows the server's host
 
 `tools/mux/tests/tools/test_mux_notify.py` (the command, each harness's hook as installed, lanes
 silent, the detached sender, errors once, text bound),
-and `scripts/test_pi_root_notify.mjs` (Pi's bridge), both against a fake ntfy
+and `pi-packages/pi-loomatic-core/test/test_pi_root_notify.mjs` (Pi's bridge), both against a fake ntfy
 server on 127.0.0.1 with a temporary home.

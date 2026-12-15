@@ -47,8 +47,8 @@ vast-llm profiles
 ```
 
 The component copies the launcher, profiles and instance scripts to `~/.local/share/vast-llm`, puts
-`vast-llm` in `~/.local/bin`, enables the Pi package `pi-vast` (installed with `pi-gpu-common/gpu-job.ts`, the mux-job
-runner shared with `pi-azure` and `pi-colab`) and adds the `vast` provider to
+`vast-llm` in `~/.local/bin`, enables pi-gpu's `/vast` extension alone (`vast/index.ts` in the `./packages/pi-gpu` entry's `extensions` filter; the package comes with `gpu-job.ts`, the mux-job
+runner shared with `/azure` and `/colab`) and adds the `vast` provider to
 `models.json` without touching the others; it also copies the model catalog (`catalog.json`) and, when
 `settings.json` has an `enabledModels` list, appends `vast/*` to it. From the checkout, `tools/gpu/providers/vast/vast-llm` works too (same
 commands, `pi-sync` for the provider). Installed files edited by hand are not overwritten.

@@ -50,7 +50,7 @@ before `agent-memory install`, in disabled repositories or on any failure.
   bare-`python3` hook groups and those on the former link, so Codex asks once
   more.
 
-Package, commands, storage and safety: [package README](../pi/.pi/agent/packages/engram-memory/README.md).
+Package, commands, storage and safety: [package README](../pi-packages/pi-engram-memory/README.md).
 Design: proactive use in every project, one memory shared across harnesses, native
 memories off. Hand-written Claude project memories were
 imported once with review; Codex's auto-generated `~/.codex/memories` archive is

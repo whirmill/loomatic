@@ -51,8 +51,8 @@ azure-llm profiles
 
 The component copies the launcher, profiles, instance scripts, and shared parts of vast-llm to
 `~/.local/share/azure-llm` (it also works without the `vast-llm` component), puts `azure-llm` in
-`~/.local/bin`, enables the Pi `pi-azure` package (installed with `pi-gpu-common/gpu-job.ts`, the mux-job runner
-shared with `pi-vast` and `pi-colab`), adds the `azure` provider to `models.json` without
+`~/.local/bin`, enables pi-gpu's `/azure` extension alone (`azure/index.ts` in the `./packages/pi-gpu` entry's `extensions` filter; the package comes with `gpu-job.ts`, the mux-job runner
+shared with `/vast` and `/colab`), adds the `azure` provider to `models.json` without
 touching the others, and creates the `~/.config/azure-llm/config.toml` configuration template **only if
 it is missing** (permissions 600, empty values). From the checkout, `tools/gpu/providers/azure/azure-llm` also works (same
 commands, `pi-sync` for the provider). Manually modified installed files are not overwritten.
@@ -285,5 +285,5 @@ vast-llm profiles it reads).
 ```bash
 uv run pytest tools/gpu/tests/test_azure_llm.py  # fake az, ssh, and scp, local fake Retail API, IMDS, and ARM; temporary HOME
 uv run pytest tools/gpu/tests/test_vast_llm.py   # the shared kit
-uv run pytest scripts/test_pi_gpu_common.py # the Pi job runner
+uv run pytest pi-packages/pi-gpu/test            # the Pi job runner and a one-kit home
 ```
