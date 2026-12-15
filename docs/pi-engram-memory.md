@@ -189,14 +189,15 @@ agent-memory status
 ## Verification
 
 ```sh
-uv run pytest scripts/test_engram_bootstrap.py scripts/test_pi_engram_memory.py scripts/test_engram_sync.py
+uv run pytest tools/engram/tests/test_engram_bootstrap.py tools/engram/tests/test_pi_engram_memory.py \
+  tools/engram/tests/test_engram_sync.py
 node scripts/check_pi_engram_extension.mjs
 node scripts/check_pi_packages.mjs
 ```
 
 These verify wiring and hook behavior, not recall quality or model behavior.
 
-`python3 scripts/measure_engram_recall.py --compare` measures recall latency,
+`python3 tools/engram/bench/measure_engram_recall.py --compare` measures recall latency,
 bytes read and root-lock hold time on synthetic stores (about 10, 100 and 5,000
 notes) with a copy of the installed pinned core in a temporary home, and fails
 unless recall's metadata read gives the same output as the scoped core export.

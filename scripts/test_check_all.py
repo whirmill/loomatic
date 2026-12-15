@@ -181,6 +181,16 @@ def test_the_moved_forge_scripts_call_for_the_runtime_check_of_each_harness_that
         assert check_all.selected({path}, "") == check_all.selected({"skills/forge-pr-workflow/SKILL.md"}, "") \
             == ["pi", "claude", "antigravity"], path
 
+def test_a_moved_engram_source_calls_for_the_runtime_checks_that_cover_it() -> None:
+    # The memory CLI, its launchers and hook left engram/ and the Pi package for tools/engram, its skill for
+    # skills/engram-memory (#174); each still calls for the checks its former path did, the tests and bench for none.
+    for path in ("tools/engram/bin/agent-memory", "tools/engram/bin/pi-memory", "tools/engram/hooks/agent-memory-hook",
+                 "tools/engram/lib/engram_memory.py", "tools/engram/lib/engram_app/store.py"):
+        assert check_all.selected({path}, "") == ["pi"], path
+    assert check_all.selected({"skills/engram-memory/SKILL.md"}, "") == ["pi", "claude", "antigravity"]
+    for path in ("tools/engram/tests/test_engram_list.py", "tools/engram/bench/measure_engram_recall.py"):
+        assert check_all.selected({path}, "") == [], path
+
 
 def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"rex/init.lua", "worktrunk/x"}, ""))

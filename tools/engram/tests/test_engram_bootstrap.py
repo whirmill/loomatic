@@ -17,9 +17,9 @@ import engram_config
 import harness_config
 from bootstrap import BootstrapApp, BootstrapError
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[3]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
-HOOK = REPO / "engram/hooks/agent-memory-hook"
+HOOK = REPO / "tools/engram/hooks/agent-memory-hook"
 HERDR = {"type": "command", "command": "bash '/fixture/herdr-agent-state.sh' session", "timeout": 10}
 
 # Records its arguments and stdin, then answers like the real CLI.
@@ -62,7 +62,7 @@ class EngramBootstrapTests(unittest.TestCase):
         self.assertEqual(set(engram_config.APP_MODULES), {path.name for path in modules.parent.glob("engram_app/*.py")})
         for source, _, _ in engram_config.FILES:
             self.assertTrue((REPO / source).is_file(), source)
-        self.assertTrue(os.access(HOOK, os.X_OK) and os.access(REPO / "engram/bin/agent-memory", os.X_OK))
+        self.assertTrue(os.access(HOOK, os.X_OK) and os.access(REPO / "tools/engram/bin/agent-memory", os.X_OK))
 
     def test_one_skill_source_for_every_harness(self) -> None:
         """Pi loads the engram-memory skill from its package; Codex, Claude Code and Antigravity get copies of that

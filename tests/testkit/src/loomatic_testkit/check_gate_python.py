@@ -25,8 +25,8 @@ from pathlib import Path
 # tests/testkit/src/loomatic_testkit/: the editable test kit runs from the repository.
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPTS = ROOT / "scripts"
-TEST_ROOTS = ("tests/testkit", "tests/pi-testkit")
-SHARED = ("scripts/fake_rex_hygiene.py", "scripts/fake_mux_fixtures.py", "scripts/engram_fixture.py",
+TEST_ROOTS = ("tests/testkit", "tests/pi-testkit", "tools/engram/tests")
+SHARED = ("scripts/fake_rex_hygiene.py", "scripts/fake_mux_fixtures.py", "tools/engram/tests/engram_fixture.py",
           "tests/testkit/src/history_fixtures.py")
 SYSTEM_DIR = re.compile(r"/usr/bin(?![\w./-])")
 EXEMPT = re.compile(r"#\s*gate-python:\s*\S")

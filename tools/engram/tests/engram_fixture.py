@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-CLI_DIR = Path(__file__).resolve().parents[1] / "pi/.pi/agent/packages/engram-memory/cli"
+# tools/engram/lib: the bench (tools/engram/bench) imports this fixture outside pytest, so it finds the CLI itself.
+CLI_DIR = Path(__file__).resolve().parents[1] / "lib"
 NAMES = ("engram_memory", *(f"engram_app.{path.stem}" for path in sorted((CLI_DIR / "engram_app").glob("*.py"))
                             if path.stem != "__init__"))
 

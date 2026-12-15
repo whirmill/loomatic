@@ -38,12 +38,13 @@ loomatic-testkit = { workspace = true }
 minversion = "9.0"
 # scripts/ and, until 7f retires these additions (stage 7 rules), each moved test location.
 testpaths = ["scripts", "tests/testkit", "tests/pi-testkit", "tools/discord/tests", "tools/gpu/tests",
-             "tools/helpers/tests", "tools/forge/tests"]
+             "tools/helpers/tests", "tools/forge/tests", "tools/engram/tests"]
 # Each moved member's module directories (its own pytest `pythonpath`), until 7f retires these additions; scripts/ for
 # the moved tests that still import the bootstrap.
+# tools/engram/tests: scripts/test_lane_start.py imports engram_fixture until the mux move.
 pythonpath = ["scripts", "tools/discord/lib", "tools/gpu/providers/colab/lib", "tools/gpu/providers/vast/lib",
               "tools/gpu/providers/azure/lib", "tools/gpu/install", "tools/gpu/eval", "tools/helpers/lib",
-              "tools/forge/lib"]
+              "tools/forge/lib", "tools/engram/lib", "tools/engram/bench", "tools/engram/tests"]
 # The unittest suites, the pytest-style tests and the subprocess shim (scripts/test_script_checks.py) that runs
 # the Node tests and the gate scripts; check_*.py gates stay plain scripts. The hermetic environment comes from the
 # test kit's plugin (tests/testkit, loaded by its pytest11 entry point).

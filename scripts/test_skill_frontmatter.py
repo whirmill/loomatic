@@ -191,7 +191,7 @@ class SkillFrontmatterTests(unittest.TestCase):
         expected_roots = {
             "skills/security-audit/SKILL.md",
             "mux/skills/orchestration/SKILL.md",
-            "pi/.pi/agent/packages/engram-memory/skills/engram-memory/SKILL.md",
+            "skills/engram-memory/SKILL.md",  # the Pi package installs it from here (#174)
             *(f"skills/{name}/SKILL.md" for name in skill_selection.load(ROOT).every()),
         }
         self.assertTrue(expected_roots <= rels, sorted(expected_roots - rels))

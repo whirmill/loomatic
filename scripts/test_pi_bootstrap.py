@@ -211,7 +211,7 @@ class PiBootstrapTests(unittest.TestCase):
             for package, filename in (("engram-memory", "cli/engram_memory.py"),):
                 self.assertIn(f"./packages/{package}", settings["packages"])
                 self.assertEqual((root / "packages" / package / filename).read_bytes(),
-                                 (REPO / "pi/.pi/agent/packages" / package / filename).read_bytes())
+                                 (REPO / "tools/engram/lib/engram_memory.py").read_bytes())
             self.assertFalse((home / ".local/share/pi-engram-memory").exists())
             self.assertEqual((root / "settings.json").stat().st_mode & 0o777, 0o600)
             self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
@@ -250,6 +250,7 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "pi", repo / "pi")
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
+            shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
             self.assertFalse((repo / "codex").exists())
@@ -852,11 +853,13 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "pi", repo / "pi")
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
+            shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
             package = repo / "pi/.pi/agent/packages/engram-memory"
             for name in ("node_modules/fake/index.js", "cli/__pycache__/fake.pyc", ".npmrc", "repositories.json"):
-                path = package / name
+                # cli/ is assembled from tools/engram/lib (#174): its unlisted checkout content lives there.
+                path = (repo / "tools/engram/lib" / name.removeprefix("cli/")) if name.startswith("cli/") else package / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("not a managed source")
             self.install(self.app(home, repo=repo))
@@ -888,7 +891,7 @@ class PiBootstrapTests(unittest.TestCase):
             cli.write_text("local runtime edit")
             app = self.app(home, repo=repo)
             self.install(app)
-            self.assertEqual(cli.read_bytes(), (package / "cli/engram_memory.py").read_bytes())
+            self.assertEqual(cli.read_bytes(), (repo / "tools/engram/lib/engram_memory.py").read_bytes())
             backups = list(app.backup_dir.glob(".pi/agent/packages/engram-memory/cli/engram_memory.py*"))
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(), "local runtime edit")
@@ -906,6 +909,7 @@ class PiBootstrapTests(unittest.TestCase):
                     shutil.copytree(REPO / "pi", repo / "pi")
                     shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
                     shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
+                    shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
                     shutil.copytree(REPO / "skills", repo / "skills")
                     shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
                     packages = repo / "pi/.pi/agent/packages"
@@ -952,6 +956,7 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "pi", repo / "pi")
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
+            shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")
             shutil.copytree(REPO / "git", repo / "git")
@@ -1013,6 +1018,7 @@ class PiBootstrapTests(unittest.TestCase):
                 shutil.copytree(REPO / "pi", repo / "pi")
                 shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
                 shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
+                shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
                 shutil.copytree(REPO / "skills", repo / "skills")
                 shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
                 old = home / ".pi/agent/packages/former-package"
@@ -1049,6 +1055,9 @@ class PiBootstrapTests(unittest.TestCase):
         forbidden = ("codex/.codex", "~/.codex", "$HOME/.codex", "CODEX_HOME", "references/shared", "shared_references")
         sources = [path for path in (REPO / "pi").rglob("*") if path.is_file() and path.name != "PROVENANCE.md"]
         sources.append(REPO / "tools/helpers/bin/safe-run")  # the Pi component's helper (#174)
+        # The engram-memory package's assembled cli/ and skill, and pi-memory (#174).
+        sources.extend(path for path in (REPO / "tools/engram/lib").rglob("*.py") if "__pycache__" not in path.parts)
+        sources.extend((REPO / "tools/engram/bin/pi-memory", REPO / "skills/engram-memory/SKILL.md"))
         self.assertTrue(sources)
         for path in sources:
             text = path.read_text(errors="ignore")
@@ -1057,7 +1066,8 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertFalse(path.is_symlink() and not path.resolve().is_relative_to((REPO / "pi").resolve()), path)
         with tempfile.TemporaryDirectory() as raw:
             for source, _, _ in source_roots(REPO, Path(raw)):
-                self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("pi", "skills", "tools/helpers/bin/safe-run", "tools/forge/lib")), source)
+                self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("pi", "skills", "tools/helpers/bin/safe-run",
+                                                                         "tools/forge/lib", "tools/engram/lib", "tools/engram/bin/pi-memory")), source)
 
     def test_root_only_skill_selection(self) -> None:
         selection = skill_selection.load(REPO)

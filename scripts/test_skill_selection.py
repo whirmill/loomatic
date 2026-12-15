@@ -289,7 +289,7 @@ class SkillSelectionTests(unittest.TestCase):
                 if link:
                     (repo / link[0]).symlink_to(repo / link[1])
                 with self.assertRaisesRegex(ValueError, "is not a file under tools/"):
-                    skill_selection.load(repo)
+                    skill_selection.whitelist(repo, Path(raw) / "home")
 
     def test_an_external_source_is_installed_at_its_path_inside_the_skill(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

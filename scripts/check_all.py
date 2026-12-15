@@ -219,7 +219,8 @@ MUX_JOB = ("mux/bin/mux-job", "mux/lib/mux_dispatch/", "mux/lib/mux_job/", "mux/
 # installer, so it calls for each of their checks.
 HARNESS_CONFIG = "scripts/harness_config.py"
 RUNTIME = {
-    "pi": (("pi/", "skills/", "contracts/", "engram/", "mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
+    "pi": (("pi/", "skills/", "contracts/", "tools/engram/bin/", "tools/engram/hooks/", "tools/engram/lib/",
+            "mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
             "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "tests/pi-testkit/pi_sdk.mjs",
             "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run", "tools/forge/lib/", HARNESS_CONFIG),
            "pi-coding-agent"),
@@ -231,8 +232,8 @@ RUNTIME = {
     # Both backends' checks cover all of mux/: their own packages, and the shared modules' installed copies.
     "herdr": (("herdr/", "mux/", "tools/helpers/bin/via-mac-egress", "scripts/check_herdr_runtime.py", HARNESS_CONFIG),
               "herdr"),
-    # It copies the shared skills/ tree and the Pi package's engram-memory skill too.
-    "antigravity": (("antigravity/", "skills/", "pi/.pi/agent/packages/engram-memory/skills/",
+    # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
+    "antigravity": (("antigravity/", "skills/",
                      "scripts/antigravity_config.py", "scripts/skill_selection.py", "tools/forge/lib/",
                      "scripts/check_antigravity_runtime.py", HARNESS_CONFIG),
                     "antigravity"),

@@ -48,7 +48,15 @@ class Selection:
     def source(self, repo: Path, name: str, relative: str) -> Path:
         """Where the skill's file comes from: its external source, else skills/<name>/<relative>."""
         external = self.sources.get(name, {}).get(relative)
-        return repo / external if external is not None else repo / "skills" / name / relative
+        if external is None:
+            return repo / "skills" / name / relative
+        # Resolved when used, not only checked as text: a symlink must not lead outside tools/, and the source must
+        # be a file, so every harness's sync refuses the same bad mapping the same way.
+        real = (repo / external).resolve()
+        if not real.is_relative_to((repo / EXTERNAL_ROOT).resolve()) or not real.is_file():
+            raise ValueError(f"Invalid skill selection source for {name}: {external!r} is not a file under "
+                             f"{EXTERNAL_ROOT}/")
+        return repo / external
 
     def every(self) -> list[str]:
         """Every skill a harness may install, always-installed first."""
@@ -122,14 +130,6 @@ def load(repo: Path) -> Selection:
         optional[_name(name)] = (entry["component"], files)
         if external:
             sources[name] = external
-    root = (repo / EXTERNAL_ROOT).resolve()
-    for name, mapping in sources.items():
-        for source in mapping.values():
-            # Resolved, not only lexical: a symlink must not lead outside tools/, and the source must be a file.
-            real = (repo / source).resolve()
-            if not real.is_relative_to(root) or not real.is_file():
-                raise ValueError(f"Invalid skill selection source for {name}: {source!r} is not a file under "
-                                 f"{EXTERNAL_ROOT}/")
     return Selection(skills, optional, sources)
 
 

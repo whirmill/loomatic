@@ -16,13 +16,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from engram_config import APP_MODULES
+from engram_config import APP_MODULES, CLI_SOURCE, SKILL_SOURCE
 import skill_selection
 from harness_config import RetiredKeys, drop_retired_entries, drop_retired_keys, load_retired, read_json, same_json
 
 RETIRED_SETTINGS = Path(__file__).resolve().parents[1] / "pi/retired-settings.toml"
 # safe-run lives with the other helper commands (tools/helpers, #174); the Pi component installs it.
 SAFE_RUN_SOURCE = "tools/helpers/bin/safe-run"
+# pi-memory lives with the memory CLI (tools/engram, #174); the Pi component installs it.
+PI_MEMORY_SOURCE = "tools/engram/bin/pi-memory"
+# The engram-memory package's cli/ and skill, assembled from tools/engram/lib and skills/engram-memory (#174): the
+# installed package's path -> its repository source.
+ENGRAM_ASSEMBLY = {**{f"cli/engram_app/{name}": f"{CLI_SOURCE.rpartition('/')[0]}/engram_app/{name}"
+                      for name in APP_MODULES},
+                   "cli/engram_memory.py": CLI_SOURCE, "skills/engram-memory/SKILL.md": SKILL_SOURCE}
 
 
 def load_secrets(home: Path, names: tuple[str, ...], label: str = "Pi API keys") -> dict[str, str]:
@@ -100,12 +107,13 @@ def source_roots(repo: Path, home: Path, optional: Iterable[str] | None = None) 
         "engram-memory": ("package.json", "README.md", *(f"cli/engram_app/{name}" for name in APP_MODULES), "cli/engram_memory.py",
                           "extensions/engram.ts", "skills/engram-memory/SKILL.md"),
     }
-    roots.extend((source / "packages" / package / name, target / "packages" / package / name, False)
+    roots.extend((repo / ENGRAM_ASSEMBLY[name] if package == "engram-memory" and name in ENGRAM_ASSEMBLY
+                  else source / "packages" / package / name, target / "packages" / package / name, False)
                  for package, files in package_files.items() for name in files)
     roots.extend((origin, target / "skills" / name / relative, False)
                  for name, relative, origin in skill_selection.whitelist(repo, home, optional))
     roots.extend((repo / source, home / ".local/bin" / Path(source).name, False)
-                 for source in (SAFE_RUN_SOURCE, "pi/bin/pi-memory"))
+                 for source in (SAFE_RUN_SOURCE, PI_MEMORY_SOURCE))
     return roots
 
 

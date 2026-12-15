@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hermetic smoke and contract tests for scripts/measure_engram_recall.py (#92).
+"""Hermetic smoke and contract tests for tools/engram/bench/measure_engram_recall.py (#92).
 
 Runs the benchmark against the repository's fixture Engram core in temporary
 directories (never real user state) and pins that recall passes `changed` to
@@ -23,8 +23,8 @@ import measure_engram_recall
 from gate_python import system_path
 from test_pi_engram_memory import FIXTURE_CORE
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts/measure_engram_recall.py"
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "tools/engram/bench/measure_engram_recall.py"
 ROW_KEYS = {
     "store",
     "notes",

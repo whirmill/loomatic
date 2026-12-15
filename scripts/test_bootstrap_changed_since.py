@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import bootstrap
+import skill_selection
 import bootstrap_app.install as bootstrap_install
 from bootstrap import CUSTOM_KINDS, INSTALLER_CORE, BootstrapApp, load_manifest
 
@@ -95,6 +96,24 @@ class ChangedSinceTests(unittest.TestCase):
                 self.write(source, f"# {base}\n")
                 self.commit(source)
                 self.assertEqual(set(self.picked(base)), {"pi", "claude", "codex", "antigravity"})
+
+    def test_moved_engram_sources_pick_the_components_that_install_them(self) -> None:
+        # The memory CLI, its launchers and hook live in tools/engram and its skill in skills/engram-memory (#174): a
+        # change to one still syncs each component that installs it; the tests and the bench install nothing.
+        for source, components in (("tools/engram/bin/agent-memory", {"engram-memory"}),
+                                   ("tools/engram/hooks/agent-memory-hook", {"engram-memory"}),
+                                   ("tools/engram/lib/engram_memory.py", {"engram-memory", "pi"}),
+                                   ("tools/engram/lib/engram_app/store.py", {"engram-memory", "pi"}),
+                                   ("tools/engram/bin/pi-memory", {"pi"}),
+                                   ("skills/engram-memory/SKILL.md",
+                                    {"engram-memory", "pi", "claude", "codex", "antigravity"}),
+                                   ("tools/engram/tests/test_engram_list.py", set()),
+                                   ("tools/engram/bench/measure_engram_recall.py", set())):
+            with self.subTest(source=source):
+                base = self.git("rev-parse", "HEAD")
+                self.write(source, f"# {base}\n")
+                self.commit(source)
+                self.assertEqual(set(self.picked(base)), components)
 
     def test_installer_modules_and_retired_paths_count(self) -> None:
         base = self.git("rev-parse", "HEAD")
@@ -468,6 +487,9 @@ class ChangedSinceTests(unittest.TestCase):
         self.assertFalse(MANIFEST["components"]["vast-llm"].get("former_default"))
         self.write("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_text())
         self.write("skills/selection.toml", (REPO / "skills/selection.toml").read_text())
+        # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
+        for source in sorted({s for mapping in skill_selection.load(REPO).sources.values() for s in mapping.values()}):
+            self.write(source, (REPO / source).read_text(encoding="utf-8"))
         base = self.commit("manifest")
         home = self.root / "home"
         record_path = home / ".local/state/loomatic/installed.json"
@@ -496,6 +518,9 @@ class ChangedSinceTests(unittest.TestCase):
         # syncs only REF..HEAD, so it must not advance installed.json["commit"] over unsynced commits.
         self.write("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_text())
         self.write("skills/selection.toml", (REPO / "skills/selection.toml").read_text())
+        # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
+        for source in sorted({s for mapping in skill_selection.load(REPO).sources.values() for s in mapping.values()}):
+            self.write(source, (REPO / source).read_text(encoding="utf-8"))
         c1 = self.commit("base manifest")
         home = self.root / "home"
         record_path = home / ".local/state/loomatic/installed.json"

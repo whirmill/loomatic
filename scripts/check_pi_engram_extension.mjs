@@ -14,12 +14,16 @@ import {dropLaneMarkers} from '../tests/pi-testkit/lane_markers.mjs';
 // The disposable Git repos and memory home behave the same inside a delegated lane: no lane marker reaches them.
 dropLaneMarkers();
 const repo=fileURLToPath(new URL('../',import.meta.url));
-const pkg=path.join(repo,'pi/.pi/agent/packages/engram-memory');
-const cli=path.join(pkg,'cli/engram_memory.py');
 const installed=path.join(os.homedir(),'.local/share/pi-engram-memory/runtime');
 assert(fs.existsSync(installed),'Install the pinned core once with `pi-memory install`');
 const sdk=resolvePiSdk();
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-engram-ext-')));
+// The package as the bootstrap assembles it (#174): its cli/ from tools/engram/lib, its skill from skills/.
+const pkg=path.join(base,'package');
+fs.cpSync(path.join(repo,'pi/.pi/agent/packages/engram-memory'),pkg,{recursive:true});
+fs.cpSync(path.join(repo,'tools/engram/lib'),path.join(pkg,'cli'),{recursive:true,filter:s=>!s.includes('__pycache__')});
+fs.cpSync(path.join(repo,'skills/engram-memory'),path.join(pkg,'skills/engram-memory'),{recursive:true});
+const cli=path.join(pkg,'cli/engram_memory.py');
 const home=path.join(base,'memory');
 const previous=process.env.PI_ENGRAM_HOME;
 process.env.PI_ENGRAM_HOME=home;
