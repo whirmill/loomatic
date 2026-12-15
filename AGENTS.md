@@ -21,8 +21,8 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 - Shell first with bounded output; no extra tool, skill, MCP server, plugin or hook without an identified gap
   and the owner's decision; plain CLIs with JSON or noninteractive flags over MCP servers and plugins.
 - Root-only orchestration: no native subagents, agent teams, custom schedulers or API bridges; delegation
-  never broadens authority and nests at most one coordinator level (a sub-coordinator lane); the coordinator
-  owns authority and acceptance.
+  never broadens authority and nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1, one
+  level below the root: a sub-coordinator lane); the coordinator owns authority and acceptance.
 - Fail closed where a mistake is costly: never loosen a refusal (lane authority guard, routing, overlay,
   profile, hook Python) to make something pass.
 - No paid usage, `xhigh`/`max` effort or automatic model/provider fallback without the user's decision; the

@@ -172,9 +172,11 @@ agent teams, custom schedulers and API bridges are off. The coordinator keeps th
 what a lane may do, answers its questions or asks the user, verifies the result and integrates it. A lane
 never starts lanes of its own, with one exception: a *coordinator lane* (a sub-coordinator), started as such by a
 root coordinator (`lane start --role coordinator`), may start, brief, drive, wait on and close lanes of its own.
-That is one level: delegation nests at most one coordinator level, so a coordinator lane never starts another
-coordinator lane and its lanes never start any. Authority only narrows at each level: a coordinator lane's lanes
-get no capability it does not hold itself, and it drives only the lanes it started. Example: a coordinator in
+Delegation nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1): by default that is one level
+below the root, so a coordinator lane never starts another coordinator lane and its lanes never start any; a
+raised setting lets a coordinator lane at depth d start lanes while d <= `LANE_MAX_DEPTH` and a coordinator lane
+while d + 1 <= `LANE_MAX_DEPTH`. Authority only narrows at each level: a coordinator lane's lanes get no
+capability it does not hold itself, and it drives only the lanes it started. Example: a coordinator in
 Claude Code can give a review to a Codex lane; the review runs in a pane you can watch, on Codex's own login, and
 its findings come back as a file the coordinator checks; a behavioral or risky change gets such a read-only
 reviewer of another vendor ([principle 13](#13-tested-changes-and-cross-vendor-review)).
@@ -193,12 +195,14 @@ harnesses (named in the contract). The written record keeps the rule and the rea
 comparison with each native feature. Promoting a running lane to coordinator in place is refused too: a new
 root takes over instead ([promoting a lane](orchestration.md#promoting-a-lane-to-coordinator)). For
 sub-coordinators: peer roots the owner opens and that relay the owner's decisions by message (unverifiable, and
-they run unguarded, outside every lane record), and more than two levels (each level adds latency and dilutes who
-answered what; one level covers a project per sub-coordinator).
+they run unguarded, outside every lane record), and a fixed depth in code (each level adds latency and dilutes
+who answered what, so the default stays one level, which covers a project per sub-coordinator; the owner may
+raise `LANE_MAX_DEPTH` where a deeper tree pays off).
 
 **Enforced.**
 - `contracts/common/orchestration.md`; its sentences "No native subagents", "custom schedulers", "never
-  broadens authority" and "nests at most one coordinator level" are invariants in
+  broadens authority" and "nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1)" are
+  invariants in
   `scripts/test_root_contracts.py`, which also keeps the retired "delegation never broadens authority or nests"
   out.
 - Claude Code: `claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
@@ -215,12 +219,15 @@ answered what; one level covers a project per sub-coordinator).
   principle 6, "Still open"), so this hook is friction too.
 - `refuse_in_lane()` in `mux/lib/mux_lane/api.py`: `lane start`, `send`, `wait`, `close` and the other
   coordinator commands refuse to run inside a lane, except a coordinator lane whose own record (found by its name
-  and its pane, its generation matching) holds `role = "coordinator"`, `orchestrate = true` and `depth = 1`
+  and its pane, its generation matching) holds `role = "coordinator"`, `orchestrate = true` and a depth >= 1
   (`coordinator_grant()`); anything missing, unreadable or different refuses (fail closed). A real `prune` and
-  `quota clear` stay a root's. `mux/lib/mux_lane/scope.py` limits a coordinator lane to the
-  lanes it started (`parent` and `coordinator` in their records, `--take-over` included), refuses its `start
-  --role coordinator` (`MAX_DEPTH = 2` in `mux/lib/mux_lane/config.py`) and any `--allow` or `lane allow`
-  beyond its own capabilities; `scripts/test_lane_sub_coordinator.py` checks each, on Rex and Herdr, local and
+  `quota clear` stay a root's. `lane start` checks the depth once, before anything is created
+  (`depth_refusal()` in `mux/lib/mux_lane/starting.py`, the setting `LANE_MAX_DEPTH` read by `max_depth()` in
+  `mux/lib/mux_lane/config.py`); `mux/lib/mux_lane/scope.py` refuses any `--allow` or `lane allow` beyond a
+  coordinator lane's own capabilities and finds its lanes (`parent` and `coordinator` in their records) for the
+  `lane status` tree and `close --cascade`. That it drives only the lanes it started is the contract's, not
+  code's. `scripts/test_lane_sub_coordinator.py` checks the depth, tree, cascade and escalation, and
+  `scripts/test_lane_coordinator_grant.py` the grant and the capability ceiling, on Rex and Herdr, local and
   `--machine`.
 - Limits: records are files of the same user, so a session that edits its own record by hand defeats the grant,
   as it does `allow` (principle 6, "Limits"); a remote coordinator lane's grant is its mirror there, trusted like

@@ -7,22 +7,22 @@ user decision.
 
 ## Root-only orchestration
 
-Execute coherent work directly. Delegate (any harness) only to separate root
-sessions via Rex or Herdr: with `REX_BLOCK` or `HERDR_ENV=1` load the
+Execute coherent work directly. Delegate (any harness) only to other root
+sessions on Rex or Herdr: with `REX_BLOCK` or `HERDR_ENV=1` load the
 orchestration skill, else report the blocker. No native subagents, agent teams,
-custom schedulers or API bridges. The coordinator owns authority, integration and
-acceptance; delegation never broadens authority, nests at most one coordinator
-level; nothing changes model/provider, falls back or adds a paid run
-automatically, except `lane start --role` to a subscription fallback the user
-declared, always reported. Questions go back
-to the coordinator, which answers within scope or asks the user via its
+custom schedulers or API bridges. The coordinator owns authority, integration,
+acceptance; delegation never broadens authority, nests coordinators only as deep
+as `LANE_MAX_DEPTH` allows (default 1); nothing changes model/provider, falls
+back or adds a paid run automatically, except `lane start --role` to a
+subscription fallback the user declared, always reported. Questions go back
+to the coordinator, which answers in scope or asks the user via its
 question tool; never expect the user to watch another pane. Declined or
-deferred is not approval. A delegated root ends the result file its assignment
-names with `RESULT: done` or `RESULT: BLOCKED <reason>`. Close a lane once its
+deferred is not approval. A delegated root ends its assignment's result file
+with `RESULT: done` or `RESULT: BLOCKED <reason>`. Close a lane once its
 result is accepted. A remote lane has only its machine's logins.
 Answer the user in English in any session they talk to directly.
 Coordinator-lane traffic is English only (briefs, prompts, addenda, questions,
-result files and summaries, a lane's pane).
+results, summaries, a lane's pane).
 No invoke_subagent, define_subagent, /swarm or custom agents (a managed hook
 denies them). Ask with ask_question.
 
