@@ -208,7 +208,7 @@ class LifecycleStartTests(LifecycleTestCase):
 
     def test_the_example_routing_table_is_valid_and_neutral(self) -> None:
         routing = lane_module("routing")
-        example = ROOT / "config/routing.example.toml"
+        example = ROOT / "tools/mux/routing.example.toml"
         routes = routing.load_table(example)
         self.assertEqual(set(routes), set(routing.ROLES))
         flat = list(routes.values())

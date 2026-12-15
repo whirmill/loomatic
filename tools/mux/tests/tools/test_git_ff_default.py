@@ -13,8 +13,8 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "git/bin/git-ff-default"
+ROOT = Path(__file__).resolve().parents[4]
+TOOL = ROOT / "tools/mux/bin/git-ff-default"
 FAKE_HERDR = """#!/bin/sh
 [ "$*" = "pane list" ] || exit 2
 if [ -n "$FAKE_HERDR_DOWN" ]; then
@@ -332,12 +332,12 @@ class GitFfDefaultTests(unittest.TestCase):
             return module
 
         written, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in the sources
-        sys.path.insert(0, str(ROOT / "mux/lib"))
+        sys.path.insert(0, str(ROOT / "tools/mux/lib"))
         try:
-            tool, service = load("git_ff_default", TOOL), load("herdr_service", ROOT / "herdr/bin/herdr-service")
+            tool, service = load("git_ff_default", TOOL), load("herdr_service", ROOT / "tools/mux/bin/herdr-service")
             state = importlib.import_module("mux_lane.state")
         finally:
-            sys.path.remove(str(ROOT / "mux/lib"))
+            sys.path.remove(str(ROOT / "tools/mux/lib"))
             sys.dont_write_bytecode = written
         top = str(self.clone)
         for name, data in (("a.lane", {"pane_id": "w1:p1", "cwd": top}), ("b.lane", {"cwd": top, "machine": "m"}),
@@ -361,11 +361,11 @@ class GitFfDefaultTests(unittest.TestCase):
         self.assertEqual(found, ["lane a", "lane f", "service web"])
         # Rex mux-service's records: the directory its store keeps them in.
         written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-        sys.path.insert(0, str(ROOT / "mux/lib"))
+        sys.path.insert(0, str(ROOT / "tools/mux/lib"))
         try:
             rex_service = importlib.import_module("mux_rex.service")
         finally:
-            sys.path.remove(str(ROOT / "mux/lib"))
+            sys.path.remove(str(ROOT / "tools/mux/lib"))
             sys.dont_write_bytecode = written
         self.assertEqual("/".join(rex_service.Rex.state_parts), "mux-service/rex")
         self.assertIn('"mux-service/rex"', TOOL.read_text())

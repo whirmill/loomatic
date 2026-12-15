@@ -3,7 +3,7 @@
 
 Checks derived from issue #1 and docs/mux.md:
 - Both lane backends satisfy the LaneBackend Protocol (and their streams EventStream), verified structurally
-  and via basedpyright (scripts/check_lane_types.py), including detecting a class missing a Protocol member.
+  and via basedpyright (tools/mux/tests/check_lane_types.py), including detecting a class missing a Protocol member.
 - mux_shared.Capability and mux_shared.CAPABILITIES match docs/mux.md's "Capability differences" table row by
   row (flag, row heading, Rex yes/no, Herdr yes/no), and every backend object exposes the matching capabilities.
 - mux_shared.require_capability exits 69 (EX_UNAVAILABLE) with the gap text when a backend lacks a capability
@@ -29,12 +29,7 @@ import pytest
 
 sys.dont_write_bytecode = True
 
-ROOT = Path(__file__).resolve().parents[1]
-MUX_LIB = ROOT / "mux/lib"
-SCRIPTS = ROOT / "scripts"
-for _entry in (MUX_LIB, SCRIPTS):
-    if str(_entry) not in sys.path:
-        sys.path.insert(0, str(_entry))
+ROOT = Path(__file__).resolve().parents[4]
 
 import check_lane_types  # noqa: E402
 import gate_python  # noqa: E402
@@ -183,7 +178,7 @@ def test_event_stream_satisfies_protocol(stream_cls: type[Any]) -> None:
 
 
 def test_layout_adapters_satisfy_layout_backend_protocol() -> None:
-    herdr_layout_mod = _load_script_module("_conformance_herdr_layout", ROOT / "herdr/bin/herdr-layout")
+    herdr_layout_mod = _load_script_module("_conformance_herdr_layout", ROOT / "tools/mux/bin/herdr-layout")
     attrs, methods = _protocol_members(mux_layout_plan.LayoutBackend)
     assert attrs and methods
     for name, cls in (("herdr", herdr_layout_mod.HerdrLayout), ("rex", rex_layout.RexLayout)):
@@ -330,7 +325,7 @@ def test_all_tool_backends_expose_matching_capabilities(backend: str) -> None:
     job_backend = herdr_job.Herdr() if backend == "herdr" else rex_job.Rex()
     assert job_backend.capabilities == expected
 
-    herdr_service_mod = _load_script_module("_conformance_herdr_service", ROOT / "herdr/bin/herdr-service")
+    herdr_service_mod = _load_script_module("_conformance_herdr_service", ROOT / "tools/mux/bin/herdr-service")
     service_backend = herdr_service_mod.Herdr() if backend == "herdr" else rex_service.Rex()
     assert service_backend.capabilities == expected
 

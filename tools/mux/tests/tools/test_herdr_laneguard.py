@@ -21,9 +21,9 @@ import unittest.mock
 from pathlib import Path
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
-PLUGIN = ROOT / "herdr/plugins/laneguard"
-LANE_TOOL = ROOT / "mux/bin/lane"
+ROOT = Path(__file__).resolve().parents[4]
+PLUGIN = ROOT / "tools/mux/herdr-plugins/laneguard"
+LANE_TOOL = ROOT / "tools/mux/bin/lane"
 FAKE_HERDR = """#!/bin/sh
 echo "herdr $*" >> "$FAKE_LOG"
 case "$1 $2" in
@@ -354,11 +354,11 @@ class LaneguardTests(unittest.TestCase):
         guard = importlib.util.module_from_spec(importlib.util.spec_from_loader("laneguard", loader))
         loader.exec_module(guard)
         written, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in the sources
-        sys.path.insert(0, str(ROOT / "mux/lib"))
+        sys.path.insert(0, str(ROOT / "tools/mux/lib"))
         try:
             config, state = (importlib.import_module(f"mux_lane.{name}") for name in ("config", "state"))
         finally:
-            sys.path.remove(str(ROOT / "mux/lib"))
+            sys.path.remove(str(ROOT / "tools/mux/lib"))
             sys.dont_write_bytecode = written
         self.assertEqual(guard.FALLBACK_LANE_NAME.pattern, config.LANE_NAME.pattern)
         (self.lanes / "bad.lane").write_text("{broken")
@@ -368,7 +368,7 @@ class LaneguardTests(unittest.TestCase):
             self.assertEqual(guard.fallback_state_dir(), state.state_dir())
             for suffix in (".lane", ".mirror"):
                 self.assertEqual(guard.fallback_lane_records(suffix), state.lane_records(suffix))
-            self.assertEqual(guard.herdr_lib_dir(), str(ROOT / "mux/lib"))  # with it, the package's own
+            self.assertEqual(guard.herdr_lib_dir(), str(ROOT / "tools/mux/lib"))  # with it, the package's own
             self.assertIs(guard.lane_name(), sys.modules["mux_lane.config"].LANE_NAME)
 
     def test_autoname_calls_herdr_like_laneguard(self) -> None:
@@ -377,7 +377,7 @@ class LaneguardTests(unittest.TestCase):
             [function] = [node for node in ast.parse(path.read_text()).body
                           if isinstance(node, ast.FunctionDef) and node.name == "herdr"]
             return ast.dump(ast.Module(body=function.body[1:], type_ignores=[]))  # without its docstring
-        self.assertEqual(body(PLUGIN / "laneguard.py"), body(ROOT / "herdr/plugins/autoname/autoname.py"))
+        self.assertEqual(body(PLUGIN / "laneguard.py"), body(ROOT / "tools/mux/herdr-plugins/autoname/autoname.py"))
 
     def test_manifest_runs_on_agent_state_changes_and_gone_panes(self) -> None:
         manifest = tomllib.loads((PLUGIN / "herdr-plugin.toml").read_text())

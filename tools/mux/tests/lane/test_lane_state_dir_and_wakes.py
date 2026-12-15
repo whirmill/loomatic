@@ -6,12 +6,12 @@ Covers:
   archived lane jobs all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
 - State dir readers (parametrized over every reader in the design): each sees a record only at `lane/` and
   does NOT see a record only at `herdr-lane/` (kills any read-both):
-  2. git-ff-default busy-checkout detection (`git/bin/git-ff-default`)
-  4. laneguard live/armed detection (`herdr/plugins/laneguard/laneguard.py`)
-  5. mux-job `lane_live` (`mux/lib/mux_job/core.py`)
-  6. mux_notify caller pane (`mux/lib/mux_notify.py`)
-  7. layout presets (`mux/lib/mux_layout_presets.py`)
-  8. Rex lane runner (`mux/lib/mux_rex/lane_runner.py`)
+  2. git-ff-default busy-checkout detection (`tools/mux/bin/git-ff-default`)
+  4. laneguard live/armed detection (`tools/mux/herdr-plugins/laneguard/laneguard.py`)
+  5. mux-job `lane_live` (`tools/mux/lib/mux_job/core.py`)
+  6. mux_notify caller pane (`tools/mux/lib/mux_notify.py`)
+  7. layout presets (`tools/mux/lib/mux_layout_presets.py`)
+  8. Rex lane runner (`tools/mux/lib/mux_rex/lane_runner.py`)
 - Wake paths:
   - Pi `lane_wait` runs `~/.local/bin/lane` (fallback `lane`, never `herdr-lane`) and wakes with
     customType `"lane"`.
@@ -40,11 +40,11 @@ import pytest
 from fake_mux_fixtures import FAKE_CODEX, FAKE_HERDR_SERVER, write_fakes
 from gate_python import system_path
 
-REPO = Path(__file__).resolve().parents[1]
-LANE = REPO / "mux/bin/lane"
-LANE_SESSION = REPO / "mux/lib/lane_session.py"
-GIT_FF_DEFAULT = REPO / "git/bin/git-ff-default"
-LANEGUARD = REPO / "herdr/plugins/laneguard/laneguard.py"
+REPO = Path(__file__).resolve().parents[4]
+LANE = REPO / "tools/mux/bin/lane"
+LANE_SESSION = REPO / "tools/mux/lib/lane_session.py"
+GIT_FF_DEFAULT = REPO / "tools/mux/bin/git-ff-default"
+LANEGUARD = REPO / "tools/mux/herdr-plugins/laneguard/laneguard.py"
 SAFE_RUN = REPO / "tools/helpers/bin/safe-run"
 PI_LOOMATIC_CORE = REPO / "pi/.pi/agent/packages/loomatic-core/index.ts"
 
@@ -59,10 +59,10 @@ LEGACY_LANE_RE = re.compile(
 REPO_GUARD_ALLOWLIST = frozenset({
     "config/retired-paths.json",
     "pi/retired-settings.toml",
-    "scripts/test_lane_only_engine.py",
-    "scripts/test_lane_state_dir_and_wakes.py",
-    "scripts/test_lane_heavy_only.py",
-    "scripts/test_mux_neutral_env.py",
+    "tools/mux/tests/lane/test_lane_only_engine.py",
+    "tools/mux/tests/lane/test_lane_state_dir_and_wakes.py",
+    "tools/mux/tests/lane/test_lane_heavy_only.py",
+    "tools/mux/tests/tools/test_mux_neutral_env.py",
 })
 
 FAKE_LANEGUARD_HERDR = """#!/bin/sh
@@ -286,7 +286,7 @@ def _check_reader_laneguard(root: Path, folder: str) -> bool:
     env = clean_env(
         home,
         XDG_STATE_HOME=str(state_home),
-        PYTHONPATH=str(REPO / "mux/lib"),
+        PYTHONPATH=str(REPO / "tools/mux/lib"),
         HERDR_BIN_PATH=str(herdr_bin),
         FAKE_LOG=str(log),
         FAKE_AGENTS=str(agents),
@@ -306,7 +306,7 @@ def _check_reader_mux_job_lane_live(root: Path, folder: str) -> bool:
     (lanes / "demo.lane").write_text(json.dumps({"pane_id": "block:9"}))
     env = clean_env(root / "home", XDG_STATE_HOME=str(state_home))
     code = (
-        f"import sys, json; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
+        f"import sys, json; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
         "from mux_job.core import lane_live; print(json.dumps(lane_live('demo')))"
     )
     proc = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=30)
@@ -321,7 +321,7 @@ def _check_reader_mux_notify(root: Path, folder: str) -> bool:
     (lanes / "demo.lane").write_text(json.dumps({"pane_id": "block:99"}))
     env = clean_env(root / "home", XDG_STATE_HOME=str(state_home), REX_BLOCK="block:99")
     code = (
-        f"import sys, json, os; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
+        f"import sys, json, os; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
         "import mux_notify; print(json.dumps(mux_notify.in_lane(dict(os.environ))))"
     )
     proc = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=30)
@@ -343,7 +343,7 @@ def _check_reader_layout_presets(root: Path, folder: str) -> bool:
                    env=clean_env(home, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"))
     env = clean_env(home, bin_dir, XDG_STATE_HOME=str(state_home))
     code = (
-        f"import sys, os; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
+        f"import sys, os; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
         f"import mux_layout_presets as p; preset = p.review({str(cwd)!r}, dict(os.environ), None); "
         "print(preset.column[0].line)"
     )
@@ -359,7 +359,7 @@ def _check_reader_rex_lane_runner(root: Path, folder: str) -> bool:
     (lanes / "demo.lane").write_text(json.dumps({"generation": "gen1", "pane_id": "block:9"}))
     env = clean_env(root / "home", XDG_STATE_HOME=str(state_home))
     code = (
-        f"import sys, json; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
+        f"import sys, json; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
         "from mux_rex.lane_runner import own_record; "
         "print(json.dumps(own_record('demo', 'gen1', 'block:9')))"
     )
@@ -504,7 +504,7 @@ def test_process_scan_and_laneguard_arm_lane_wait_watch_and_remote_lanes() -> No
     """`lane wait X`, `lane watch ... X`, and `lane remote lanes --lane ...X...` all count as armed for
     the process scan (`mux_lane.processes.waits_on`) and laneguard."""
     code = (
-        f"import sys, json; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
+        f"import sys, json; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
         "from mux_lane.processes import waits_on; "
         "cases = ["
         "  'python3 /Users/u/.local/bin/lane wait demo --foreground',"
@@ -542,7 +542,7 @@ def test_process_scan_and_laneguard_arm_lane_wait_watch_and_remote_lanes() -> No
             env = clean_env(
                 home,
                 XDG_STATE_HOME=str(state_home),
-                PYTHONPATH=str(REPO / "mux/lib"),
+                PYTHONPATH=str(REPO / "tools/mux/lib"),
                 HERDR_BIN_PATH=str(herdr_bin),
                 FAKE_LOG=str(log),
                 FAKE_AGENTS=str(agents),
@@ -603,7 +603,7 @@ def test_laneguard_hints_name_lane_watch_and_wait() -> None:
         base_env = clean_env(
             home,
             XDG_STATE_HOME=str(state_home),
-            PYTHONPATH=str(REPO / "mux/lib"),
+            PYTHONPATH=str(REPO / "tools/mux/lib"),
             HERDR_BIN_PATH=str(herdr_bin),
             FAKE_LOG=str(log),
             FAKE_AGENTS=str(agents),

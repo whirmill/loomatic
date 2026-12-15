@@ -41,9 +41,9 @@ from fake_mux_fixtures import FAKE_AGENT, FAKE_CODEX, FAKE_HERDR_SERVER, FAKE_RE
 from gate_python import system_path
 from history_fixtures import former_blob
 
-REPO = Path(__file__).resolve().parents[1]
-LANE = REPO / "mux/bin/lane"
-LANEGUARD = REPO / "herdr/plugins/laneguard/laneguard.py"
+REPO = Path(__file__).resolve().parents[4]
+LANE = REPO / "tools/mux/bin/lane"
+LANEGUARD = REPO / "tools/mux/herdr-plugins/laneguard/laneguard.py"
 MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
 # Permanent main commit right before PR 3 removed herdr/bin/herdr-lane.
 BASE_COMMIT = "5d3b1ff"
@@ -540,7 +540,7 @@ def test_lane_env_neutral_works_and_herdr_lane_aliases_ignored() -> None:
 
         # 2. LANE_CALL_S takes effect; HERDR_LANE_CALL_S alone is ignored.
         probe = (
-            f"import sys, json; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
+            f"import sys, json; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
             "import mux_shared; "
             "print(json.dumps({"
             "'call_s_neutral': mux_shared.call_s_env({'LANE_CALL_S': '12'}), "

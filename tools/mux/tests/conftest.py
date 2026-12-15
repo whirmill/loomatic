@@ -1,10 +1,10 @@
-"""What the scripts/ suites still need beyond the testkit's pytest plugin (loomatic_testkit.plugin, loaded by its
-entry point: the hermetic environment, the temporary HOME, the record of failed tests).
+"""What the mux suites need beyond the testkit's pytest plugin (loomatic_testkit.plugin, loaded by its entry point:
+the hermetic environment, the temporary HOME, the record of failed tests).
 
-One FAKE_REX_RUN id for the whole run, whose leftover fake-rex processes check_fake_rex_orphans.py looks for when the
-session ends (a leftover fails the run); a pytest run started inside a test gets its own. Loaded before the xdist
-workers start, so they and every process a test starts inherit the id. It moves with the mux suites
-(tools/mux/tests/conftest.py).
+One FAKE_REX_RUN id for the whole run, whose leftover fake-rex processes fakes/check_fake_rex_orphans.py looks for when
+the session ends (a leftover fails the run); a pytest run started inside a test gets its own. Loaded before the xdist
+workers start (tools/mux/tests is a testpath of the root and of this member), so they and every process a test starts
+inherit the id.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import pytest
 
 from loomatic_testkit import plugin
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 
 if plugin.STARTED_IN_A_TEST:
     # A pytest run that a test of this suite started: its own run id, so its orphan check counts its own fake-rex
@@ -31,7 +31,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """On the controller (or a run without xdist): no fake-rex process of this run may be left."""
     if hasattr(session.config, "workerinput") or session.config.option.collectonly:
         return
-    result = subprocess.run([sys.executable, str(ROOT / "scripts/check_fake_rex_orphans.py")], cwd=ROOT,
+    result = subprocess.run([sys.executable, str(ROOT / "tools/mux/tests/fakes/check_fake_rex_orphans.py")], cwd=ROOT,
                             capture_output=True, text=True, check=False)
     if result.returncode:
         reporter = session.config.pluginmanager.get_plugin("terminalreporter")

@@ -24,7 +24,6 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import (  # noqa: E402
@@ -728,7 +727,7 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
 
         counted = subprocess.run(
             [sys.executable, "-c",
-             f"import json, sys; sys.path.insert(0, {str(ROOT / 'mux/lib')!r}); "
+             f"import json, sys; sys.path.insert(0, {str(ROOT / 'tools/mux/lib')!r}); "
              "from mux_lane import admission; print(json.dumps(admission.count()[0].fields()))"],
             env=self.env, capture_output=True, text=True, timeout=30, check=True,
         )

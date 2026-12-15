@@ -22,8 +22,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "herdr/bin/herdr-service"
+ROOT = Path(__file__).resolve().parents[4]
+TOOL = ROOT / "tools/mux/bin/herdr-service"
 ZSH = shutil.which("zsh") or "zsh"
 FAKE_HERDR = """#!/usr/bin/env python3
 import fcntl, json, os, subprocess, sys, time
@@ -1204,7 +1204,7 @@ echo "remote ran: $last"
         herdr-service with the environment unchanged (#74: no name mapping)."""
         bin_dir = Path(self.tmp.name) / "bin"
         (bin_dir / "herdr-service").symlink_to(TOOL)
-        launcher = TOOL.resolve().parents[2] / "mux/bin/mux-service"
+        launcher = TOOL.resolve().parents[3] / "tools/mux/bin/mux-service"
         started = subprocess.run([sys.executable, str(launcher), "start", "web", "--cwd", "/tmp", "--", "sleep", "9"],
                                  env={**self.env, "MUX_BACKEND": "herdr", "MUX_SERVICE_STOP_S": "2"},
                                  capture_output=True, text=True, timeout=60)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mux-job on Rex (mux/lib/mux_rex/job.py over mux/lib/mux_job/core.py) against a fake rex CLI.
+"""mux-job on Rex (tools/mux/lib/mux_rex/job.py over tools/mux/lib/mux_job/core.py) against a fake rex CLI.
 
 The fake records every call (and asserts `--autostart=false` when FAKE_REX_REQUIRE_AUTOSTART=1) and
 keeps its sessions, windows and blocks in a JSON state file. Its `window new` really starts the
@@ -31,10 +31,10 @@ import unittest
 from collections.abc import Iterator
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "mux/lib"
+ROOT = Path(__file__).resolve().parents[4]
+LIB = ROOT / "tools/mux/lib"
 JOB = LIB / "mux_rex/job.py"
-LAUNCHER = ROOT / "mux/bin/mux-job"
+LAUNCHER = ROOT / "tools/mux/bin/mux-job"
 SESSION = "session:01-test"
 CALLER = "block:00-caller"
 NO_PID = 99999999  # above any pid_max: a signal to it is ESRCH
@@ -43,8 +43,6 @@ OSC = re.compile(r"\x1b\]7501;([^\x1b\x07]*)(?:\x1b\\|\x07)")
 OSC9 = re.compile(r"\x1b\]9;([^\x07]*)\x07")
 
 sys.dont_write_bytecode = True  # no __pycache__ in the repository
-sys.path.insert(0, str(LIB))
-sys.path.insert(0, str(ROOT / "scripts"))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from mux_job import core as job_core  # noqa: E402
 from mux_rex import job  # noqa: E402

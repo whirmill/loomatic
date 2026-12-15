@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mux-layout on Rex (mux/lib/mux_rex/layout.py) against a fake `rex` CLI that records its calls."""
+"""mux-layout on Rex (tools/mux/lib/mux_rex/layout.py) against a fake `rex` CLI that records its calls."""
 from __future__ import annotations
 
 import json
@@ -11,13 +11,12 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[4]
 sys.dont_write_bytecode = True  # no __pycache__ in the repository
-sys.path.insert(0, str(ROOT / "scripts"))
 import bytecode_snapshot  # noqa: E402
 from gate_python import system_path  # noqa: E402
 
-LAUNCHER = ROOT / "mux/bin/mux-layout"
+LAUNCHER = ROOT / "tools/mux/bin/mux-layout"
 SESSION = "session:s1"
 
 # A stateful stand-in for `rex --autostart=false api call -s TARGET METHOD ARGS`: it keeps one
@@ -607,7 +606,7 @@ class MuxRexLayoutTest(unittest.TestCase):
         self.assertEqual(self.ok("main-left", path=system_path()), "main-left: 4 pane(s)\n")
 
     def test_no_bytecode_in_repository(self) -> None:
-        lib = ROOT / "mux/lib/mux_rex"
+        lib = ROOT / "tools/mux/lib/mux_rex"
         before = bytecode_snapshot.snapshot(lib)  # what this run writes, not what another left
         self.messy()
         self.ok("main-left")

@@ -6,8 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts/check_lane_types.py"
+ROOT = Path(__file__).resolve().parents[4]
+SCRIPT = ROOT / "tools/mux/tests/check_lane_types.py"
 
 
 def _run_without_basedpyright(tmp_path: Path, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:

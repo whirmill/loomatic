@@ -18,8 +18,8 @@ from pathlib import Path
 
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "mux/bin/lane-heavy"
+ROOT = Path(__file__).resolve().parents[4]
+TOOL = ROOT / "tools/mux/bin/lane-heavy"
 DEFAULT_DIR = Path(f"/tmp/lane-heavy-{os.getuid()}")
 
 

@@ -3,14 +3,14 @@
 
 Runs the exact same layout scenarios through mux_layout_plan (apply, collect, gather, run) over
 HerdrLayout (herdr-layout) and RexLayout (mux_rex.layout), plus CLI round-trips through
-mux/bin/mux-layout with mux_shared.seam_env("mux-layout", backend, ...):
+tools/mux/bin/mux-layout with mux_shared.seam_env("mux-layout", backend, ...):
 - apply: main-left, main-top, grid (exact tree shape and split ratios, main stays first, others keep order)
 - apply: re-applying an already-matching shape resizes only without detaching or moving panes
 - apply: offload (main alone, each other pane in its own tab named after its label; second offload is a no-op)
 - collect: by tab label, unique ID suffix and full ID (panes brought main-left beside main; bad targets refused)
 - gather: moves source tab's panes main-left beside destination pane and focuses destination (same-tab refused)
 - run: uniform command dispatcher for templates, offload, collect and gather
-- CLI end-to-end: mux/bin/mux-layout main-left, offload and collect via Herdr Unix socket and fake rex CLI
+- CLI end-to-end: tools/mux/bin/mux-layout main-left, offload and collect via Herdr Unix socket and fake rex CLI
 """
 from __future__ import annotations
 
@@ -28,14 +28,9 @@ import pytest
 
 sys.dont_write_bytecode = True
 
-ROOT = Path(__file__).resolve().parents[1]
-MUX_LIB = ROOT / "mux/lib"
-SCRIPTS = ROOT / "scripts"
-HERDR_BIN = ROOT / "herdr/bin"
-LAYOUT_LAUNCHER = ROOT / "mux/bin/mux-layout"
-for _entry in (MUX_LIB, SCRIPTS):
-    if str(_entry) not in sys.path:
-        sys.path.insert(0, str(_entry))
+ROOT = Path(__file__).resolve().parents[4]
+HERDR_BIN = ROOT / "tools/mux/bin"
+LAYOUT_LAUNCHER = ROOT / "tools/mux/bin/mux-layout"
 
 import mux_layout_plan  # noqa: E402
 from gate_python import system_path  # noqa: E402
@@ -542,7 +537,7 @@ def test_layout_run_dispatches_all_commands(backend: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# End-to-end CLI conformance through mux/bin/mux-layout and seam_env
+# End-to-end CLI conformance through tools/mux/bin/mux-layout and seam_env
 # ---------------------------------------------------------------------------
 
 class _HerdrSocketServer:

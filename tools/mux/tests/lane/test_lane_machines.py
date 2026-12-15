@@ -25,8 +25,8 @@ from pathlib import Path
 
 from test_lane_core import lane_module  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "mux/bin/lane"
+ROOT = Path(__file__).resolve().parents[4]
+TOOL = ROOT / "tools/mux/bin/lane"
 # No background auto-prune unless a test asks for it (LANE_AUTO_PRUNE=1). Set for this module's
 # tests only (setUpModule/tearDownModule), never at import: a worker shares os.environ across modules.
 NO_AUTO_PRUNE = unittest.mock.patch.dict(os.environ, {"LANE_AUTO_PRUNE": "0"})
@@ -566,7 +566,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertFalse((self.state / "lane/fix-x.lane").exists())
         self.assertFalse(any(line.startswith("box2: herdr tab create") for line in self.lines()))
         # The remedy itself, for both platforms whichever runs the test.
-        lib = str(ROOT / "mux/lib")
+        lib = str(ROOT / "tools/mux/lib")
         sys.path.insert(0, lib)
         try:
             from mux_lane.starting import login_remedy
@@ -813,8 +813,8 @@ class MachineLaneTests(unittest.TestCase):
     def test_the_control_path_fits_a_socket_address_for_a_long_home(self) -> None:
         """With a long HOME the sockets move to /tmp/mux-ssh-<uid>; the ControlPath, with ssh's temporary
         `.<16 random>` suffix and %C's 40 hex digits, stays under macOS's 104-byte socket address."""
-        sys.path.insert(0, str(ROOT / "mux/lib"))
-        self.addCleanup(sys.path.remove, str(ROOT / "mux/lib"))
+        sys.path.insert(0, str(ROOT / "tools/mux/lib"))
+        self.addCleanup(sys.path.remove, str(ROOT / "tools/mux/lib"))
         import mux_shared
         short_root = Path(tempfile.mkdtemp(dir="/tmp"))
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(short_root)], check=True))
@@ -1628,7 +1628,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("box2: herdr agent wait fix-x --timeout 30000", self.lines())  # no event bus in the fake
 
     def test_a_herdr_mirror_is_never_released_as_a_rex_one(self) -> None:
-        # The peer also keeps Rex mirrors (scripts/test_lane_rex.py): its version says so, and a Rex route never
+        # The peer also keeps Rex mirrors (tools/mux/tests/lane/test_lane_rex.py): its version says so, and a Rex route never
         # matches a Herdr mirror of the same name and identity.
         self.assertIs(self.peer_op("version")["rex_mirror"], True)
         self.peer.mkdir(parents=True)
@@ -1796,7 +1796,7 @@ class MachineLaneTests(unittest.TestCase):
             "sys.argv = ['lane', 'wait', 'fix-x', '--foreground', '--until-file', sys.argv[2], '--timeout-min', '0.1']\n"
             "sys.exit(cli.main())\n"
         )
-        killed = subprocess.run([sys.executable, "-c", kill_script, str(ROOT / "mux/lib"), str(self.result)],
+        killed = subprocess.run([sys.executable, "-c", kill_script, str(ROOT / "tools/mux/lib"), str(self.result)],
                                 env=self.env, capture_output=True, text=True, timeout=30)
         self.assertEqual(killed.returncode, -signal.SIGKILL)
         self.assertEqual(killed.stdout, "")

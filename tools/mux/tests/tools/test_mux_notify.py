@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The root notifier (mux/lib/mux_notify.py, docs/notify.md) against a fake ntfy server on 127.0.0.1.
+"""The root notifier (tools/mux/lib/mux_notify.py, docs/notify.md) against a fake ntfy server on 127.0.0.1.
 
 `mux notify on|off|status|test` (off by default, the token never in the config or the output, refused in a lane);
 the hook commands the installers write for Claude Code and Antigravity and the `notify` program of Codex's
@@ -24,15 +24,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-sys.path.insert(0, str(ROOT / "mux/lib"))
+ROOT = Path(__file__).resolve().parents[4]
 import harness_config  # noqa: E402
 import mux_notify  # noqa: E402
 from gate_python import system_path  # noqa: E402
 
-MUX = ROOT / "mux/bin/mux"
-NOTIFIER = ROOT / "mux/lib/mux_notify.py"
+MUX = ROOT / "tools/mux/bin/mux"
+NOTIFIER = ROOT / "tools/mux/lib/mux_notify.py"
 TOKEN = "tk_test_secret_value"
 
 

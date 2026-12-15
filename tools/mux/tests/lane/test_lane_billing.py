@@ -166,7 +166,7 @@ class BillingStartTests(LifecycleTestCase):
                 self.refused(self.start("lane-z", "--role", "ops", text=extra + ROUTES), words)
 
     def test_the_example_table_ships_the_prudent_defaults(self) -> None:
-        data = tomllib.loads((ROOT / "config/routing.example.toml").read_text())
+        data = tomllib.loads((ROOT / "tools/mux/routing.example.toml").read_text())
         self.assertEqual(data.get("billing"), {"metered": "deny", "max_effort": "high"})
 
 

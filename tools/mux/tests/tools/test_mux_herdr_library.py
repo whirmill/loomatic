@@ -20,7 +20,7 @@ from bootstrap import BootstrapApp, load_manifest
 from gate_python import system_path
 from history_fixtures import former_blob
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[4]
 MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
 # Permanent main commit right before PR 1 moved herdr/lib/{herdr_shared,herdr_events}.py into mux/lib/.
 BASE_COMMIT = "e56f4e4"
@@ -55,7 +55,7 @@ def test_manifest_and_repo_move_herdr_library_to_mux(name: str) -> None:
     mux_roots = {(root["source"], root["target"]): root for root in mux.get("sync_roots", [])}
     herdr_roots = herdr.get("sync_roots", [])
 
-    new_source = f"mux/lib/{name}"
+    new_source = f"tools/mux/lib/{name}"
     new_target = f"~/.local/lib/mux/{name}"
     old_source = f"herdr/lib/{name}"
     old_target = f"~/.local/lib/herdr/{name}"
@@ -241,9 +241,9 @@ def test_changed_since_move_selects_mux_and_herdr() -> None:
         git("commit", "-q", "-m", "base")
         base_ref = git("rev-parse", "HEAD")
 
-        (repo / "mux/lib").mkdir(parents=True, exist_ok=True)
+        (repo / "tools/mux/lib").mkdir(parents=True, exist_ok=True)
         for name in LIB_FILES:
-            git("mv", f"herdr/lib/{name}", f"mux/lib/{name}")
+            git("mv", f"herdr/lib/{name}", f"tools/mux/lib/{name}")
         write_bytes("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_bytes())
         write_bytes("config/retired-paths.json", (REPO / "config/retired-paths.json").read_bytes())
         git("add", "-A")
@@ -275,9 +275,9 @@ def test_changed_since_mux_library_edit_selects_mux() -> None:
         git("commit", "-q", "-m", "base")
         base_ref = git("rev-parse", "HEAD")
 
-        (repo / "mux/lib").mkdir(parents=True)
+        (repo / "tools/mux/lib").mkdir(parents=True)
         for name in LIB_FILES:
-            (repo / "mux/lib" / name).write_text("# changed\n")
+            (repo / "tools/mux/lib" / name).write_text("# changed\n")
         git("add", "-A")
         git("commit", "-q", "-m", "edit moved herdr library")
 

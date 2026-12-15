@@ -29,10 +29,10 @@ from pathlib import Path
 
 from gate_python import system_path
 
-REPO = Path(__file__).resolve().parents[1]
-MUX_BIN = REPO / "mux/bin"
-MUX_LIB = REPO / "mux/lib"
-HERDR_BIN = REPO / "herdr/bin"
+REPO = Path(__file__).resolve().parents[4]
+MUX_BIN = REPO / "tools/mux/bin"
+MUX_LIB = REPO / "tools/mux/lib"
+HERDR_BIN = REPO / "tools/mux/bin"
 LANE = MUX_BIN / "lane"
 MUX_SERVICE = MUX_BIN / "mux-service"
 MUX_JOB = MUX_BIN / "mux-job"

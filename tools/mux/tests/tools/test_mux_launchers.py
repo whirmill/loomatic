@@ -13,9 +13,9 @@ import unittest
 from pathlib import Path
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT / "mux/bin"
-LIB = ROOT / "mux/lib"
+ROOT = Path(__file__).resolve().parents[4]
+BIN = ROOT / "tools/mux/bin"
+LIB = ROOT / "tools/mux/lib"
 NAMES = ("lane", "lane-heavy", "mux-layout", "mux-service", "mux-job", "mux")
 HERDR = {"mux-layout": "herdr-layout", "mux-service": "herdr-service",
          "mux-job": "herdr-job"}
@@ -393,7 +393,7 @@ class MuxLaunchersTest(unittest.TestCase):
             self.assertIn("cannot find your own Rex block", done.stderr)
             self.assertIn(why, done.stderr)
             self.assertNotIn("Herdr pane", done.stderr)
-        self.assertFalse(any((ROOT / "mux/lib/mux_lane").rglob("__pycache__")), "lane must not write bytecode")
+        self.assertFalse(any((ROOT / "tools/mux/lib/mux_lane").rglob("__pycache__")), "lane must not write bytecode")
 
     def test_rex_module_plugs_in(self) -> None:
         tree = self.tmp / "tree"

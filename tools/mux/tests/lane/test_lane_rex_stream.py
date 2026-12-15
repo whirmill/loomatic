@@ -17,7 +17,6 @@ from pathlib import Path
 from unittest import mock
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_rex import CALLER, ROOT, SESSION  # noqa: E402
 
@@ -73,7 +72,7 @@ class RexStreamRulesTest(unittest.TestCase):
     BLOCK = "block:01-lane"
 
     def setUp(self) -> None:
-        lib = str(ROOT / "mux/lib")
+        lib = str(ROOT / "tools/mux/lib")
         sys.path.insert(0, lib)
         sys.dont_write_bytecode = True
         try:
@@ -380,7 +379,7 @@ class FewerCallsWatchRexTest(unittest.TestCase):
     LANES = {"lane-a": "block:01-a", "lane-b": "block:02-b", "lane-c": "block:03-c"}
 
     def setUp(self) -> None:
-        for lib in (ROOT / "mux/lib",):
+        for lib in (ROOT / "tools/mux/lib",):
             if str(lib) not in sys.path:
                 sys.path.insert(0, str(lib))
         sys.dont_write_bytecode = True
@@ -852,7 +851,7 @@ class WakerRexStreamTest(unittest.TestCase):
     """events.Waker on a RexStream: a set waker ends a wait at once; queued lines still come first."""
 
     def setUp(self) -> None:
-        lib = str(ROOT / "mux/lib")
+        lib = str(ROOT / "tools/mux/lib")
         if lib not in sys.path:
             sys.path.insert(0, lib)
         from mux_lane import backend_rex, events

@@ -12,7 +12,6 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_close import detached_sleep, write_job  # noqa: E402
 from test_lane_rex import HERDR_LANE, LANE, LaneRexTestCase, ROOT, RUNNER, SESSION  # noqa: E402
@@ -551,7 +550,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
             "sys.argv = ['lane', 'wait', 'lane-r', '--foreground', '--until-file', sys.argv[2], '--timeout-min', '0.2']\n"
             "sys.exit(cli.main())\n"
         )
-        killed = subprocess.run([sys.executable, "-c", kill_script, str(ROOT / "mux/lib"), str(result)],
+        killed = subprocess.run([sys.executable, "-c", kill_script, str(ROOT / "tools/mux/lib"), str(result)],
                                 env=self.env(), capture_output=True, text=True, timeout=30)
         self.assertEqual(killed.returncode, -signal.SIGKILL)
         self.assertEqual(killed.stdout, "")

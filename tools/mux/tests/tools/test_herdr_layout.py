@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[1]
-loader = importlib.machinery.SourceFileLoader("herdr_layout", str(REPO / "herdr/bin/herdr-layout"))
+REPO = Path(__file__).resolve().parents[4]
+loader = importlib.machinery.SourceFileLoader("herdr_layout", str(REPO / "tools/mux/bin/herdr-layout"))
 spec = importlib.util.spec_from_loader("herdr_layout", loader)
 layout = importlib.util.module_from_spec(spec)
 # Registered first: dataclasses resolve their module through sys.modules (Python 3.14).
@@ -466,11 +466,11 @@ class CommandLineTests(unittest.TestCase):
         """Issue #141: mux-layout with MUX_BACKEND=herdr execs herdr-layout (its sibling or on PATH); --help answers."""
         import os
         import subprocess
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[4]
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "herdr-layout").symlink_to(root / "herdr/bin/herdr-layout")
+            (Path(tmp) / "herdr-layout").symlink_to(root / "tools/mux/bin/herdr-layout")
             env = {"PATH": f"{tmp}:{os.environ.get('PATH', '')}", "HOME": tmp, "MUX_BACKEND": "herdr"}
-            done = subprocess.run([sys.executable, str(root / "mux/bin/mux-layout"), "--help"], env=env,
+            done = subprocess.run([sys.executable, str(root / "tools/mux/bin/mux-layout"), "--help"], env=env,
                                   capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(done.stdout.startswith("usage: herdr-layout "), done.stdout)

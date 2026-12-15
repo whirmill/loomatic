@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The fake-rex hygiene (scripts/fake_rex_hygiene.py) and the post-suite orphan check (check_fake_rex_orphans.py):
+"""The fake-rex hygiene (tools/mux/tests/fakes/fake_rex_hygiene.py) and the post-suite orphan check (check_fake_rex_orphans.py):
 the guard of a long-lived fake (`rex events`), the strict session scoping flag in the three fakes, the janitor
 after a SIGKILLed suite, and an orphan check that sees only its run's prefix. Every process here is started by
 the test and ended by it."""
@@ -17,8 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.dont_write_bytecode = True
-SCRIPTS = Path(__file__).resolve().parent
-sys.path.insert(0, str(SCRIPTS))
+SCRIPTS = Path(__file__).resolve().parents[1] / "fakes"
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
 

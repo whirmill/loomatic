@@ -18,7 +18,6 @@ from pathlib import Path
 from unittest import mock
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_CODEX, temporary_directory  # noqa: E402
@@ -61,7 +60,7 @@ class FakeClockWatchWindowTests(unittest.TestCase):
     LANES = {"lane-a": "block:01-a", "lane-b": "block:02-b", "lane-c": "block:03-c"}
 
     def setUp(self) -> None:
-        lib = str(ROOT / "mux/lib")
+        lib = str(ROOT / "tools/mux/lib")
         if lib not in sys.path:
             sys.path.insert(0, lib)
         sys.dont_write_bytecode = True
@@ -1107,7 +1106,7 @@ class BatchWindowDocsTests(unittest.TestCase):
         self.assertRegex(block, r"\b0\b", f"0 disable override missing from docs/orchestration.md:\n{block}")
 
     def test_orchestration_skill_names_default_and_override(self) -> None:
-        skill = (ROOT / "mux/skills/orchestration/SKILL.md").read_text(encoding="utf-8")
+        skill = (ROOT / "skills/orchestration/SKILL.md").read_text(encoding="utf-8")
         self.assertRegex(skill, r"\b30\s*s\b", "orchestration skill must name the 30 s default batch window")
         self.assertRegex(
             skill,

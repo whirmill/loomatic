@@ -2,7 +2,7 @@
 a run prefix, the fakes' guard and strict session scoping, and a janitor.
 
 - The run prefix. Every temporary directory of a suite starts with `fakerex-<run>-<suite pid>-`, where <run> is
-  FAKE_REX_RUN (scripts/conftest.py sets one per pytest run) or this process's pid. A process whose command line carries the
+  FAKE_REX_RUN (tools/mux/tests/conftest.py sets one per pytest run) or this process's pid. A process whose command line carries the
   prefix belongs to this run; check_fake_rex_orphans.py counts them after the suites, and nothing else.
 - FAKE_GUARD, pasted into each fake rex (`# @fake-rex-hygiene@`): hygiene_guard() makes a long-lived fake
   (`rex events`) register its pid and end when its state file is gone, when its parent dies (it was reparented:

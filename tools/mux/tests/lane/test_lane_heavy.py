@@ -22,9 +22,9 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "mux/bin/lane-heavy"
-MODULE = ROOT / "mux/lib/mux_heavy.py"
+ROOT = Path(__file__).resolve().parents[4]
+TOOL = ROOT / "tools/mux/bin/lane-heavy"
+MODULE = ROOT / "tools/mux/lib/mux_heavy.py"
 DEFAULT_DIR = Path(f"/tmp/lane-heavy-{os.getuid()}")
 FAKE_MDUTIL = """#!/bin/sh
 echo "mdutil $*" >> "$FAKE_LOG"
@@ -40,7 +40,7 @@ echo "/dev/disk7s1 100 50 50 50% $FAKE_MOUNT"
 
 def load_tool() -> ModuleType:
     """mux_heavy as a module, for in-process checks that must not run it against any real directory."""
-    mux_lib = str(ROOT / "mux/lib")
+    mux_lib = str(ROOT / "tools/mux/lib")
     if mux_lib not in sys.path:
         sys.path.insert(0, mux_lib)
     loader = importlib.machinery.SourceFileLoader("mux_heavy_test", str(MODULE))
@@ -408,7 +408,7 @@ class HeavyTests(unittest.TestCase):
         shim = py_bin / "python3"
         shim.write_text(f"#!/bin/sh\necho \"$*\" >> {str(py_log)!r}\nexec {sys.executable!r} \"$@\"\n")
         shim.chmod(0o755)
-        env = {**self.env, "PATH": f"{py_bin}:{ROOT / 'mux/bin'}:{self.env['PATH']}"}
+        env = {**self.env, "PATH": f"{py_bin}:{ROOT / 'tools/mux/bin'}:{self.env['PATH']}"}
         for tool in (TOOL,):
             for args in (("true",), ("status", "--json")):
                 py_log.write_text("")
@@ -421,7 +421,7 @@ class HeavyTests(unittest.TestCase):
     def test_heavy_report_runs_in_process_unless_lane_heavy_bin_is_set(self) -> None:
         # 2.8: mux_lane.api.heavy_report() runs mux_heavy.status_report() in-process with 0 subprocesses,
         # and falls back to subprocess only when LANE_HEAVY_BIN is explicitly set.
-        for lib in (str(ROOT / "mux/lib"),):
+        for lib in (str(ROOT / "tools/mux/lib"),):
             if lib not in sys.path:
                 sys.path.insert(0, lib)
         from mux_lane import api as lane_api
@@ -453,7 +453,7 @@ class HeavyTests(unittest.TestCase):
     def test_a_slot_record_with_an_out_of_range_pid_is_not_busy(self) -> None:
         # os.kill raises OverflowError on a pid beyond the C int range: alive() says not alive, so status, the
         # in-process heavy_report() and both CLIs still report; any other in-process failure degrades to None.
-        for lib in (str(ROOT / "mux/lib"),):
+        for lib in (str(ROOT / "tools/mux/lib"),):
             if lib not in sys.path:
                 sys.path.insert(0, lib)
         import mux_heavy
@@ -597,7 +597,7 @@ class HermeticGuardTests(unittest.TestCase):
         # A test that runs the repository's lane-heavy must also set LANE_HEAVY_DIR; the gate's guard then
         # catches a call that slips through without it (lane swallows a failing status). Only a path that
         # resolves the executable counts; a bare source path used as data (check_all's registry map) does not.
-        runs_tool = re.compile(r'with_name\("lane-heavy"\)|/\s*"mux/bin/lane-heavy"')
+        runs_tool = re.compile(r'with_name\("lane-heavy"\)|/\s*"tools/mux/bin/lane-heavy"')
         users = [path for path in sorted((ROOT / "scripts").glob("test_*.py")) if runs_tool.search(path.read_text())]
         self.assertIn(Path(__file__).resolve(), users)
         missing = [path.name for path in users if "LANE_HEAVY_DIR" not in path.read_text()]

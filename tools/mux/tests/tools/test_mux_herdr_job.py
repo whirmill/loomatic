@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mux-job on Herdr (mux/lib/mux_herdr/job.py, herdr/bin/herdr-job) against a fake herdr CLI.
+"""mux-job on Herdr (tools/mux/lib/mux_herdr/job.py, tools/mux/bin/herdr-job) against a fake herdr CLI.
 
 The mirror of test_mux_rex_job.py. The fake records every call and keeps its tabs and panes in a JSON state
 file. `tab create` starts the pane's "shell": a process that reads the first line `pane run` types (through a
@@ -30,16 +30,15 @@ from unittest import mock
 from collections.abc import Iterator
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "mux/lib"
+ROOT = Path(__file__).resolve().parents[4]
+LIB = ROOT / "tools/mux/lib"
 JOB = LIB / "mux_herdr/job.py"
-TOOL = ROOT / "herdr/bin/herdr-job"
-LAUNCHER = ROOT / "mux/bin/mux-job"
+TOOL = ROOT / "tools/mux/bin/herdr-job"
+LAUNCHER = ROOT / "tools/mux/bin/mux-job"
 WORKSPACE = "w1"
 CALLER = "w1:p1"
 
 sys.dont_write_bytecode = True  # no __pycache__ in the repository
-sys.path.insert(0, str(LIB))
 from mux_herdr import job  # noqa: E402
 from gate_python import system_path  # noqa: E402
 

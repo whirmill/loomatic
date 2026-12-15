@@ -20,7 +20,6 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_HERDR_JSON, FAKE_REX, guarded, write_fakes  # noqa: E402
 from gate_python import system_path  # noqa: E402
@@ -29,7 +28,7 @@ from test_lane_machines import FAKE_CLAUDE, FAKE_SSH, FAKE_ZSH  # noqa: E402
 from test_lane_rex import CALLER, HERDR_COORDINATOR, HERDR_LANE, SESSION, LaneRexTestCase  # noqa: E402
 from test_lane_rex_remote import FAKE_SSH as FAKE_REX_SSH, FAKE_ZSH as FAKE_REX_ZSH  # noqa: E402
 
-HEAVY_TOOL = ROOT / "mux/bin/lane-heavy"
+HEAVY_TOOL = ROOT / "tools/mux/bin/lane-heavy"
 GUARD_KEY = "lane_admission"
 GUARD_ENV = "MUX_GUARD_LANE_ADMISSION"
 
@@ -292,11 +291,11 @@ def run_lane_with_lock_wait(env: dict[str, str], lock_wait_s: float, *args: str,
     """Run the real `lane` launcher with a shortened `mux_lane.admission.LOCK_WAIT_S` for lock-starvation tests."""
     code = (
         "import sys; from pathlib import Path; "
-        f"sys.path.insert(0, {str(ROOT / 'mux/lib')!r}); "
+        f"sys.path.insert(0, {str(ROOT / 'tools/mux/lib')!r}); "
         "import mux_lane.admission as _adm; "
         f"_adm.LOCK_WAIT_S = {lock_wait_s!r}; "
         "from mux_dispatch.core import main; "
-        f"sys.exit(main('lane', sys.argv[1:], Path({str(ROOT / 'mux/bin')!r})))"
+        f"sys.exit(main('lane', sys.argv[1:], Path({str(ROOT / 'tools/mux/bin')!r})))"
     )
     return subprocess.run([sys.executable, "-c", code, *args], env=env, capture_output=True, text=True, timeout=timeout)
 
@@ -845,7 +844,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
     def test_history_renders_admission_events_and_records_by(self) -> None:
         # `lane history` plain text must render `admission` events (not blank), `ledger.EVENTS` must include
         # `"admission"`, and the event must carry `by` (the coordinator).
-        sys.path.insert(0, str(ROOT / "mux/lib"))
+        sys.path.insert(0, str(ROOT / "tools/mux/lib"))
         from mux_lane import ledger
         self.assertIn("admission", ledger.EVENTS)
 

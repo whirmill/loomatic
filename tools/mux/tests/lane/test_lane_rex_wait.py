@@ -11,7 +11,6 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_core import lane_module  # noqa: E402
 from test_lane_rex import CALLER, LANE, LaneRexTestCase, ROOT  # noqa: E402
@@ -97,7 +96,7 @@ class LaneRexWaitTest(LaneRexTestCase):
                               ("--no-checkpoints",)):
                 with self.subTest(command=command, flag=flag_args[0]):
                     try:
-                        result = subprocess.run([sys.executable, "-c", parse_only, str(ROOT / "mux/lib"),
+                        result = subprocess.run([sys.executable, "-c", parse_only, str(ROOT / "tools/mux/lib"),
                                                  *base, *flag_args], capture_output=True, text=True, timeout=10)
                     except subprocess.TimeoutExpired:
                         self.fail("accepted the removed flag")
@@ -523,7 +522,7 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         pause_bin.write_text(
             f"#!{sys.executable}\n"
             f"import pathlib, sys, time\n"
-            f"sys.path.insert(0, {str(ROOT / 'mux/lib')!r}); sys.dont_write_bytecode = True\n"
+            f"sys.path.insert(0, {str(ROOT / 'tools/mux/lib')!r}); sys.dont_write_bytecode = True\n"
             f"from mux_lane import cli, ctx, watching\n"
             f"ctx.LAUNCHER_BACKEND, ctx.TOOL = 'rex', 'lane'\n"
             f"real_watch = watching.watch\n"

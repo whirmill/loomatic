@@ -196,7 +196,7 @@ class LazyImportTests(unittest.TestCase):
     """The command line imports each command's modules when it dispatches it; a wait or watch has
     every module it can reach loaded before its loop, and no wait or watch loop or signal handler imports."""
 
-    LIB = ROOT / "mux/lib/mux_lane"
+    LIB = ROOT / "tools/mux/lib/mux_lane"
     # Modules a wait or watch runs in: no import statement inside any of their functions.
     LOOP_MODULES = ("sending.py", "waiting.py", "watching.py", "following.py", "engine.py")
     # Wait loops and signal handlers (and what a handler calls) in other modules, by qualified name.
@@ -277,7 +277,7 @@ class LazyImportTests(unittest.TestCase):
             "                continue\n"
             "            missing += [f'{path.name} {function.name}: {name}' for name in names if name not in sys.modules]\n"
             "print(json.dumps(missing))\n")
-        done = subprocess.run([sys.executable, "-c", script, str(ROOT / "mux/lib")], capture_output=True, text=True,
+        done = subprocess.run([sys.executable, "-c", script, str(ROOT / "tools/mux/lib")], capture_output=True, text=True,
                               timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout), [])
@@ -297,7 +297,7 @@ class LazyImportTests(unittest.TestCase):
             "    except SystemExit as stop:\n"
             "        code = stop.code\n"
             "print(json.dumps([code, out.getvalue(), sorted(m for m in sys.modules if m.startswith('mux_lane'))]))\n")
-        done = subprocess.run([sys.executable, "-c", script, str(ROOT / "mux/lib"), tool, *argv], capture_output=True,
+        done = subprocess.run([sys.executable, "-c", script, str(ROOT / "tools/mux/lib"), tool, *argv], capture_output=True,
                               text=True, timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertEqual(done.returncode, 0, done.stderr)
         code, out, modules = json.loads(done.stdout)
@@ -339,7 +339,7 @@ class LazyImportTests(unittest.TestCase):
 
 class NeutralEnvNameTests(unittest.TestCase):
     """Every lane setting is LANE_<X>; the call bound is one setting under two names. The Herdr engine side
-    (scripts/test_lane_rex.py has Rex's)."""
+    (tools/mux/tests/lane/test_lane_rex.py has Rex's)."""
 
     CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S")
 
@@ -423,7 +423,7 @@ class NeutralEnvNameTests(unittest.TestCase):
                   "print(texts.tool_words(texts.TOPICS['state']))\n")
         shown = {}
         for tool in ("lane",):
-            done = subprocess.run([sys.executable, "-c", script, str(ROOT / "mux/lib"), tool], capture_output=True,
+            done = subprocess.run([sys.executable, "-c", script, str(ROOT / "tools/mux/lib"), tool], capture_output=True,
                                   text=True, timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
             self.assertEqual(done.returncode, 0, done.stderr)
             shown[tool] = done.stdout
@@ -444,7 +444,7 @@ class NeutralEnvNameTests(unittest.TestCase):
         )
         shown = {}
         for tool in ("lane",):
-            done = subprocess.run([sys.executable, "-c", script, str(ROOT / "mux/lib"), tool], capture_output=True,
+            done = subprocess.run([sys.executable, "-c", script, str(ROOT / "tools/mux/lib"), tool], capture_output=True,
                                   text=True, timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
             self.assertEqual(done.returncode, 0, done.stderr)
             shown[tool] = json.loads(done.stdout)

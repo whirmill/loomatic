@@ -11,14 +11,13 @@ from pathlib import Path
 from unittest import mock
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_rex import LaneRexTestCase, ROOT, SESSION  # noqa: E402
 
 
 class PasteRetryTest(unittest.TestCase):
     def setUp(self) -> None:
-        lib = str(ROOT / "mux/lib")
+        lib = str(ROOT / "tools/mux/lib")
         sys.path.insert(0, lib)
         sys.dont_write_bytecode = True
         try:
@@ -62,7 +61,7 @@ class SubmissionResumeRexTest(LaneRexTestCase):
             f"#!{sys.executable}\n"
             "import json, sys, time\n"
             "T0 = time.monotonic()\n"
-            f"sys.path.insert(0, {str(ROOT / 'mux/lib')!r}); sys.dont_write_bytecode = True\n"
+            f"sys.path.insert(0, {str(ROOT / 'tools/mux/lib')!r}); sys.dont_write_bytecode = True\n"
             "from mux_lane import cli, ctx, waiting\n"
             "ctx.LAUNCHER_BACKEND, ctx.TOOL = 'rex', 'lane'\n"
             "def note(**row):\n"

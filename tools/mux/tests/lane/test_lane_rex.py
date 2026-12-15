@@ -33,9 +33,9 @@ for the other multiplexer, for lanes driven across backends by their records.
 A lane on a Rex host (`lane start --machine box2`): the fake rex keeps a second state file for the host
 `box2` (`-S box2`, or any rex run there through the fake ssh), whose terminals run with the host's own
 XDG_STATE_HOME; `-S` anything else, or FAKE_REX_HOST_DOWN, is rex's exit 4. The fake ssh and zsh run
-`lane remote` here as the host (its state directory, FAKE_ON_PEER), as scripts/test_lane_machines.py
+`lane remote` here as the host (its state directory, FAKE_ON_PEER), as tools/mux/tests/lane/test_lane_machines.py
 does for a Herdr machine, and can be down (FAKE_SSH_DOWN, exit 255).
-The fakes are scripts/fake_mux_fixtures.py's. This file holds the base (LaneRexTestCase) and the start tests; the
+The fakes are tools/mux/tests/fakes/fake_mux_fixtures.py's. This file holds the base (LaneRexTestCase) and the start tests; the
 other test_lane_rex_*.py files hold the rest (dialogs, wait, status, close, remote, send, lock, notice,
 stream, runner). No live Rex, Herdr or agent is touched.
 """
@@ -54,16 +54,15 @@ from collections.abc import Iterator
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from fake_mux_fixtures import FAKE_AGENT, FAKE_HERDR_JSON, FAKE_REX, FAKE_SHELL, write_fakes  # noqa: E402
 
 
-ROOT = Path(__file__).resolve().parents[1]
-LANE = ROOT / "mux/bin/lane"
-HERDR_LANE = ROOT / "mux/bin/lane"
-RUNNER = ROOT / "mux/lib/mux_rex/lane_runner.py"
+ROOT = Path(__file__).resolve().parents[4]
+LANE = ROOT / "tools/mux/bin/lane"
+HERDR_LANE = ROOT / "tools/mux/bin/lane"
+RUNNER = ROOT / "tools/mux/lib/mux_rex/lane_runner.py"
 SESSION = "session:01-test"
 CALLER = "block:00-caller"
 HERDR_COORDINATOR = "w1:p1"

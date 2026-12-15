@@ -259,7 +259,7 @@ else:
         pause_bin.write_text(
             f"#!{sys.executable}\n"
             f"import pathlib, sys, time\n"
-            f"sys.path.insert(0, {str(ROOT / 'mux/lib')!r}); sys.dont_write_bytecode = True\n"
+            f"sys.path.insert(0, {str(ROOT / 'tools/mux/lib')!r}); sys.dont_write_bytecode = True\n"
             f"from mux_lane import cli, watching\n"
             f"real_watch = watching.watch\n"
             f"def paused_watch(lanes, mins):\n"

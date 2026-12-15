@@ -12,7 +12,6 @@ from pathlib import Path
 from unittest import mock
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from test_lane_rex import LANE, LaneRexTestCase, ROOT, RUNNER  # noqa: E402
@@ -122,7 +121,7 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
         return {**{key: value for key, value in self.env().items() if key not in names}, **extra}
 
     def probe(self, **env: str) -> dict:
-        done = subprocess.run([sys.executable, "-B", "-c", self.PROBE, str(ROOT / "mux/lib")],
+        done = subprocess.run([sys.executable, "-B", "-c", self.PROBE, str(ROOT / "tools/mux/lib")],
                               env=self.bare_env(**env), capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)

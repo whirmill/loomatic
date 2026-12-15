@@ -20,15 +20,14 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-LANE = ROOT / "mux/bin/lane"
-LANEGUARD = ROOT / "herdr/plugins/laneguard/laneguard.py"
-SERVICE = ROOT / "herdr/bin/herdr-service"
-spec = importlib.util.spec_from_file_location("herdr_events", ROOT / "mux/lib/herdr_events.py")
+ROOT = Path(__file__).resolve().parents[4]
+LANE = ROOT / "tools/mux/bin/lane"
+LANEGUARD = ROOT / "tools/mux/herdr-plugins/laneguard/laneguard.py"
+SERVICE = ROOT / "tools/mux/bin/herdr-service"
+spec = importlib.util.spec_from_file_location("herdr_events", ROOT / "tools/mux/lib/herdr_events.py")
 events = importlib.util.module_from_spec(spec)
 sys.modules["herdr_events"] = events  # dataclasses and typing resolve it there
 spec.loader.exec_module(events)
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 import test_herdr_service as service_fakes  # noqa: E402  (module import: its tests are not re-run here)
 from fake_mux_fixtures import FAKE_HERDR_EVENTS, owner_env, temporary_directory  # noqa: E402

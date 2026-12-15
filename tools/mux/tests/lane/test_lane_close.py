@@ -245,7 +245,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         interrupted = subprocess.run([sys.executable, "-B", "-c",
                                       "import os\nfrom mux_lane.state import lane_claim\n"
                                       "with lane_claim('lane-r') as claimed: os._exit(9 if claimed else 8)"],
-                                     env={**self.env, "PYTHONPATH": str(ROOT / "mux/lib")}, timeout=10)
+                                     env={**self.env, "PYTHONPATH": str(ROOT / "tools/mux/lib")}, timeout=10)
         self.assertEqual(interrupted.returncode, 9)
         self.assertEqual(self.run_tool("close", "lane-r").returncode, 0)
 

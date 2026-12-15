@@ -29,8 +29,8 @@ from fake_mux_fixtures import (  # noqa: E402
 )
 
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "mux/bin/lane"
+ROOT = Path(__file__).resolve().parents[4]
+TOOL = ROOT / "tools/mux/bin/lane"
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
 
@@ -70,7 +70,7 @@ def lane_module(name: str, **env: str):
     for loaded in [key for key in sys.modules if key.split(".")[0] == "mux_lane"]:
         del sys.modules[loaded]
     written, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in the sources
-    sys.path.insert(0, str(ROOT / "mux/lib"))
+    sys.path.insert(0, str(ROOT / "tools/mux/lib"))
     try:
         with unittest.mock.patch.dict(os.environ, env):
             module = importlib.import_module(f"mux_lane.{name}")
@@ -79,7 +79,7 @@ def lane_module(name: str, **env: str):
                     importlib.import_module(f"mux_lane.{command_module}")
             return module
     finally:
-        sys.path.remove(str(ROOT / "mux/lib"))
+        sys.path.remove(str(ROOT / "tools/mux/lib"))
         sys.dont_write_bytecode = written
 
 

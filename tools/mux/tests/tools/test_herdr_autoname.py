@@ -11,8 +11,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-PLUGIN = ROOT / "herdr/plugins/autoname"
+ROOT = Path(__file__).resolve().parents[4]
+PLUGIN = ROOT / "tools/mux/herdr-plugins/autoname"
 FAKE_HERDR = """#!/usr/bin/env python3
 import json, os, sys
 path = os.environ["FAKE_STATE"]

@@ -14,7 +14,6 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from test_lane_rex import LANE, LaneRexTestCase, ROOT  # noqa: E402
@@ -314,7 +313,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         driver = (
             "import contextlib, os, signal, subprocess, sys, time\n"
             "from pathlib import Path\n"
-            f"sys.path.insert(0, {str(ROOT / 'mux/lib')!r})\n"
+            f"sys.path.insert(0, {str(ROOT / 'tools/mux/lib')!r})\n"
             f"pid_file = Path({str(pid_file)!r})\n"
             "from mux_lane import backend_rex\n"
             "from mux_lane.ctx import CURRENT\n"

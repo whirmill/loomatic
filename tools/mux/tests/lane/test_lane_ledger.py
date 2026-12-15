@@ -43,7 +43,7 @@ class RecordWriteTests(unittest.TestCase):
             "from mux_lane.state import write_json\n"
             "path, pad = pathlib.Path(sys.argv[2]), 'x' * 400_000\n"
             "for n in range(1, 300): write_json(path, {'pane_id': 'w1:p1', 'allow': ['merge'], 'pad': pad, 'n': n})\n"),
-            str(ROOT / "mux/lib"), str(record)])
+            str(ROOT / "tools/mux/lib"), str(record)])
         reads = 0
         while writer.poll() is None or reads == 0:
             data = json.loads(record.read_text())  # never empty, never truncated
@@ -101,7 +101,7 @@ class LedgerTests(unittest.TestCase):
         script = ("import sys; sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True\n"
                   "from mux_lane.ledger import told\n"
                   "for n in range(50): told('lane-l', 'checkpoint', 0.0, via='watch', pid=n)\n")
-        writers = [subprocess.Popen([sys.executable, "-c", script, str(ROOT / "mux/lib")],
+        writers = [subprocess.Popen([sys.executable, "-c", script, str(ROOT / "tools/mux/lib")],
                                     env={**os.environ}) for _ in range(2)]
         self.assertEqual([writer.wait(timeout=60) for writer in writers], [0, 0])
         rows = self.ledger.events("lane-l")
@@ -155,7 +155,7 @@ class LedgerTests(unittest.TestCase):
                   "        append('lane-l', 'send')\n"
                   "    print('held', flush=True); time.sleep(1)\n"
                   "    append('lane-l', 'close')\n")
-        holder = subprocess.Popen([sys.executable, "-c", script, str(ROOT / "mux/lib")], stdout=subprocess.PIPE,
+        holder = subprocess.Popen([sys.executable, "-c", script, str(ROOT / "tools/mux/lib")], stdout=subprocess.PIPE,
                                   text=True, env={**os.environ})
         self.assertEqual(holder.stdout.readline().strip(), "held")
         self.ledger.append("lane-l", "start")  # waits for the holder's lock
@@ -175,7 +175,7 @@ class LedgerTests(unittest.TestCase):
                   "with records_locked():\n"
                   "    print('held', flush=True); sys.stdin.readline(); time.sleep(0.3)\n")
         env = {**os.environ, "LANE_LOCK_TRACE": str(trace)}
-        holder = subprocess.Popen([sys.executable, "-c", script, "send", "a secret prompt", str(ROOT / "mux/lib")],
+        holder = subprocess.Popen([sys.executable, "-c", script, "send", "a secret prompt", str(ROOT / "tools/mux/lib")],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline().strip(), "held")

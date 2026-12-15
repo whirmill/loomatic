@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Parameterised mux-job conformance suite over both Herdr and Rex fakes (issue #1).
 
-Runs the exact same scenarios through mux/bin/mux-job with mux_shared.seam_env("mux-job", backend, ...)
+Runs the exact same scenarios through tools/mux/bin/mux-job with mux_shared.seam_env("mux-job", backend, ...)
 against both backends' fakes:
 - run -> wait --foreground -> status --json -> log -> clean (happy path, RESULT: done)
 - failed job reports RESULT: BLOCKED exit N and status == failed
@@ -22,14 +22,9 @@ import pytest
 
 sys.dont_write_bytecode = True
 
-ROOT = Path(__file__).resolve().parents[1]
-MUX_LIB = ROOT / "mux/lib"
-SCRIPTS = ROOT / "scripts"
-HERDR_BIN = ROOT / "herdr/bin"
-JOB_LAUNCHER = ROOT / "mux/bin/mux-job"
-for _entry in (MUX_LIB, SCRIPTS):
-    if str(_entry) not in sys.path:
-        sys.path.insert(0, str(_entry))
+ROOT = Path(__file__).resolve().parents[4]
+HERDR_BIN = ROOT / "tools/mux/bin"
+JOB_LAUNCHER = ROOT / "tools/mux/bin/mux-job"
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_SHELL, write_fakes  # noqa: E402
@@ -50,7 +45,7 @@ def _install_hygiene() -> None:
 
 
 class JobHarness:
-    """Unified mux-job test driver over either backend's fake via mux/bin/mux-job and seam_env."""
+    """Unified mux-job test driver over either backend's fake via tools/mux/bin/mux-job and seam_env."""
 
     def __init__(self, backend: str, tmp: Path) -> None:
         self.backend = backend

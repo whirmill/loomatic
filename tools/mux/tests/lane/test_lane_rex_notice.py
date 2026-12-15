@@ -12,7 +12,6 @@ from pathlib import Path
 from unittest import mock
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from test_lane_rex import LaneRexTestCase, ROOT  # noqa: E402
@@ -379,7 +378,7 @@ class RexNoticeTest(LaneRexTestCase):
     def test_a_detaching_rex_wait_remembers_the_terminal_before_it_forks(self) -> None:
         # The wiring of processes.detach (lane wait/watch); mux-job's is in
         # test_mux_rex_job.py.
-        lib = str(ROOT / "mux/lib")
+        lib = str(ROOT / "tools/mux/lib")
         sys.path.insert(0, lib)
         try:
             from mux_lane import processes
@@ -423,7 +422,7 @@ class RexNoticeTest(LaneRexTestCase):
         self.probe_done = probe / "probe.done"
         # A new session: the probe has no terminal, so nothing above the test pty can be taken for the block's
         # (the gate's or a developer's terminal never gets a notice).
-        done = subprocess.run([sys.executable, "-B", "-c", PTY_PROBE, str(ROOT / "mux/lib"), text,
+        done = subprocess.run([sys.executable, "-B", "-c", PTY_PROBE, str(ROOT / "tools/mux/lib"), text,
                                "1" if remember else "0", str(self.probe_done), tool, str(answer)],
                               env=env, capture_output=True, text=True, timeout=60, check=False,
                               start_new_session=True)
@@ -463,7 +462,7 @@ class RexNoticeTest(LaneRexTestCase):
                 self.assertEqual(self.probe_done.read_text().strip(), "not sent")
 
     def shared(self):
-        lib = str(ROOT / "mux/lib")
+        lib = str(ROOT / "tools/mux/lib")
         sys.path.insert(0, lib)
         try:
             import mux_shared

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Parameterised lane lifecycle conformance suite over both Herdr and Rex fakes (issue #1).
 
-Runs the exact same scenarios through mux/bin/lane with mux_shared.seam_env("lane", backend, ...)
-against FAKE_HERDR_SERVER (Herdr) and FAKE_REX + FAKE_AGENT (Rex) from scripts/fake_mux_fixtures.py:
+Runs the exact same scenarios through tools/mux/bin/lane with mux_shared.seam_env("lane", backend, ...)
+against FAKE_HERDR_SERVER (Herdr) and FAKE_REX + FAKE_AGENT (Rex) from tools/mux/tests/fakes/fake_mux_fixtures.py:
 - start -> status -> send (--no-wait) -> wait (--foreground) -> close -> status (gone)
 - start -> send (--foreground, combined submit + settle wait) -> close
 - start -> send (--no-wait) -> result file completion (wait --until-file --foreground) -> close
@@ -22,14 +22,9 @@ import pytest
 
 sys.dont_write_bytecode = True
 
-ROOT = Path(__file__).resolve().parents[1]
-MUX_LIB = ROOT / "mux/lib"
-SCRIPTS = ROOT / "scripts"
-HERDR_BIN = ROOT / "herdr/bin"
-LANE_LAUNCHER = ROOT / "mux/bin/lane"
-for _entry in (MUX_LIB, SCRIPTS):
-    if str(_entry) not in sys.path:
-        sys.path.insert(0, str(_entry))
+ROOT = Path(__file__).resolve().parents[4]
+HERDR_BIN = ROOT / "tools/mux/bin"
+LANE_LAUNCHER = ROOT / "tools/mux/bin/lane"
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import (  # noqa: E402
@@ -54,7 +49,7 @@ def _install_hygiene() -> None:
 
 
 class LaneHarness:
-    """Unified test driver over either backend's fake via mux/bin/lane and seam_env."""
+    """Unified test driver over either backend's fake via tools/mux/bin/lane and seam_env."""
 
     def __init__(self, backend: str, tmp: Path) -> None:
         self.backend = backend

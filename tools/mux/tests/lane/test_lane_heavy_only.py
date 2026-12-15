@@ -35,9 +35,9 @@ from fake_mux_fixtures import write_fakes
 from gate_python import system_path
 from history_fixtures import former_blob
 
-REPO = Path(__file__).resolve().parents[1]
-LANE = REPO / "mux/bin/lane"
-LANE_HEAVY = REPO / "mux/bin/lane-heavy"
+REPO = Path(__file__).resolve().parents[4]
+LANE = REPO / "tools/mux/bin/lane"
+LANE_HEAVY = REPO / "tools/mux/bin/lane-heavy"
 WT_HYDRATE = REPO / "tools/helpers/bin/wt-hydrate"
 MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
 # Permanent main commit right before PR 2 removed herdr/bin/herdr-heavy.
@@ -396,7 +396,7 @@ def test_heavy_report_and_hermetic_guard_use_lane_heavy_env_only() -> None:
             "print(json.dumps({'max': 77, 'lane_budget': 33, 'load': [0.1], 'cores': 8, 'slots': []}))\n"
         )
         code = (
-            f"import json, sys; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
+            f"import json, sys; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
             "from mux_lane.api import heavy_report; print(json.dumps(heavy_report()))"
         )
 
@@ -631,7 +631,7 @@ def test_lane_texts_and_help_contain_no_legacy_heavy_names() -> None:
 
         # 6. `lane start` load_check texts (normal, unavailable, and ignoring legacy source label).
         load_probe = (
-            f"import json, sys; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
+            f"import json, sys; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
             "from mux_lane.starting import load_check; "
             "ok = load_check('demo', False, report={'load': [0.2], 'cores': 8, 'lane_budget': 5, "
             "'lane_budget_source': 'LANE_HEAVY_LANE_BUDGET', 'slots': [], 'max': 2}); "

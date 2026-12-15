@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Type-check the lane state machines and the lane backend interface with basedpyright.
 
-The lane engine's closed sets of states are enums (mux/lib/mux_lane/kinds.py: Outcome, Submitted,
+The lane engine's closed sets of states are enums (tools/mux/lib/mux_lane/kinds.py: Outcome, Submitted,
 Delivery), and the functions that branch on them are exhaustive `match` statements ending in
 `assert_never`. Both lane backends (backend_herdr.HerdrBackend, backend_rex.RexBackend) implement one
 Protocol, mux_lane/backend.py's LaneBackend (their event streams its EventStream): backend.named() stores each
@@ -30,8 +30,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "mux/lib"  # with herdr_shared, which the Herdr backend imports
+ROOT = Path(__file__).resolve().parents[3]
+LIB = ROOT / "tools/mux/lib"  # with herdr_shared, which the Herdr backend imports
 # The modules that define the enums or branch on them exhaustively; the lane backend Protocol, both backends that
 # implement it and the engine's calls through it (api.py).
 MODULES = ("mux_lane/kinds.py", "mux_lane/engine.py", "mux_lane/waiting.py", "mux_lane/ledger.py",

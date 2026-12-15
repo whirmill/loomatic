@@ -22,7 +22,6 @@ import unittest.mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 import test_lane_machines as machines  # noqa: E402
@@ -450,7 +449,7 @@ class QuotaRulesTests(unittest.TestCase):
         """status stays read-only: only waiting.py and watching.py name quota.on_failure or write_marker, as an
         attribute, a bare name or an import (a runtime check: QuotaWaitRexTests)."""
         callers = set()
-        for path in (ROOT / "mux/lib/mux_lane").glob("*.py"):
+        for path in (ROOT / "tools/mux/lib/mux_lane").glob("*.py"):
             if path.name == "quota.py":
                 continue
             for node in ast.walk(ast.parse(path.read_text())):

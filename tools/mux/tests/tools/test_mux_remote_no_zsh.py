@@ -9,17 +9,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[4]
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(ROOT / "scripts"))
-sys.path.insert(0, str(ROOT / "mux/lib"))
 import gate_python  # noqa: E402
 import mux_shared  # noqa: E402
 
-LANE = ROOT / "mux/bin/lane"
-HERDR_LANE = ROOT / "mux/bin/lane"
-MUX_SERVICE = ROOT / "mux/bin/mux-service"
-HERDR_SERVICE = ROOT / "herdr/bin/herdr-service"
+LANE = ROOT / "tools/mux/bin/lane"
+HERDR_LANE = ROOT / "tools/mux/bin/lane"
+MUX_SERVICE = ROOT / "tools/mux/bin/mux-service"
+HERDR_SERVICE = ROOT / "tools/mux/bin/herdr-service"
 
 NO_ZSH_FIX = "install zsh there; on umbrelOS after every OS update: sudo apt-get install -y zsh"
 

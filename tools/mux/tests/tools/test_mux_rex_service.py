@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mux-service on Rex (mux/lib/mux_rex/service.py) against a fake rex CLI.
+"""mux-service on Rex (tools/mux/lib/mux_rex/service.py) against a fake rex CLI.
 
 The fake records every call and keeps its sessions, windows and blocks in a JSON state file. Its
 `window new` really starts the window's command (the runner) in its own process group, with its output
@@ -27,17 +27,16 @@ from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "mux/lib"
+ROOT = Path(__file__).resolve().parents[4]
+LIB = ROOT / "tools/mux/lib"
 SERVICE = LIB / "mux_rex/service.py"
-LAUNCHER = ROOT / "mux/bin/mux-service"
+LAUNCHER = ROOT / "tools/mux/bin/mux-service"
 SESSION = "session:01-test"
 CALLER = "block:00-caller"
 OSC = re.compile(r"\x1b\]7501;([^\x1b\x07]*)(?:\x1b\\|\x07)")
 OSC9 = re.compile(r"\x1b\]9;([^\x07]*)\x07")
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(ROOT / "scripts"))
 import bytecode_snapshot  # noqa: E402
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
