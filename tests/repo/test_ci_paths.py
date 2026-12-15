@@ -69,9 +69,11 @@ def units() -> dict[str, Unit]:
         found[short] = Unit(short, "python", relative, (relative,),
                             [*workspace_dev_deps(project, names), *loomatic["uses"]], list(loomatic.get("reads", [])))
     root = toml(ROOT / "pyproject.toml")
-    dotfiles = root["tool"]["loomatic"]["dotfiles"]
-    found["dotfiles"] = Unit("dotfiles", "python", dotfiles["tests"], (dotfiles["tests"],),
-                             [*workspace_dev_deps(root, names), *dotfiles["uses"]], list(dotfiles["reads"]))
+    # Missing, the declaration fails test_the_twelve_units_and_sixteen_workflow_files rather than the collection.
+    dotfiles = root["tool"].get("loomatic", {}).get("dotfiles", {})
+    tests = dotfiles.get("tests", "tests/dotfiles")
+    found["dotfiles"] = Unit("dotfiles", "python", tests, (tests,),
+                             [*workspace_dev_deps(root, names), *dotfiles.get("uses", [])], list(dotfiles.get("reads", [])))
     for manifest in sorted(ROOT.glob("pi-packages/*/package.json")):
         loomatic = json.loads(manifest.read_text(encoding="utf-8")).get("loomatic", {})
         relative = manifest.parent.relative_to(ROOT).as_posix()
@@ -209,6 +211,7 @@ UNITS = units()
 
 
 def test_the_twelve_units_and_sixteen_workflow_files() -> None:
+    assert toml(ROOT / "pyproject.toml")["tool"].get("loomatic", {}).get("dotfiles", {}).get("tests") == "tests/dotfiles"
     assert sorted(UNITS) == ["discord", "dotfiles", "engram", "forge", "gpu", "helpers", "installer", "mux",
                              "pi-engram-memory", "pi-gpu", "pi-loomatic-core", "pi-render"]
     files = sorted(path.name for path in WORKFLOWS.iterdir())
