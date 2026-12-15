@@ -193,9 +193,8 @@ class RemoteLaneRexTest(LaneRexTestCase):
                          (record["generation"], block, True))
         self.assertFalse((self.lanes / "lane-r.lane").exists())
 
-    def test_an_agy_lane_on_the_host_is_trusted_by_the_rule_and_its_saved_trust_forgotten_there(self) -> None:
-        # agy's trust on a peer: the origin is read there, the mirror notes what agy there did not trust, and the
-        # guarded close there forgets what agy saved.
+    def test_an_agy_lane_on_the_host_is_trusted_by_the_rule_and_close_keeps_its_saved_trust(self) -> None:
+        # agy's trust on a peer: the origin is read there; what agy saved there stays at close (#159).
         subprocess.run(["git", "init", "-q", str(self.cwd)], check=True)
         subprocess.run(["git", "-C", str(self.cwd), "remote", "add", "origin", "git@github.com:o/r.git"], check=True)
         checkout = self.tmp / "trusted"
@@ -213,16 +212,15 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertIn("agy workspace trusted for this session only", done.stdout)
         self.assertIn("workspace trust accepted", done.stdout)
         real = os.path.realpath(self.cwd)
-        self.assertNotIn("agy_untrusted", self.record("lane-g"))
-        self.assertEqual(self.mirror("lane-g")["agy_untrusted"], [real])
         argv = self.agent_env_in(self.peer_dir, self.record("lane-g")["pane_id"])["argv"]
         self.assertEqual(json.loads(argv[argv.index("--settings") + 1]),
                          {"agentMode": "", "trustedWorkspaces": [real]})
         self.assertIn(real, json.loads(settings.read_text())["trustedWorkspaces"])
+        saved = settings.read_text()
         closed = self.lane("close", "lane-g")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertIn(f"agy no longer trusts {real}", closed.stdout)
-        self.assertEqual(json.loads(settings.read_text()), {"trustedWorkspaces": ["/elsewhere"], "other": 1})
+        self.assertNotIn("no longer trusts", closed.stdout)
+        self.assertEqual(settings.read_text(), saved)
 
     def test_a_role_start_on_the_host_takes_the_fallback_its_login_check_there_calls_for(self) -> None:
         """`start --role` on a Rex host: the primary's login check runs there and answers logged out, the
@@ -249,9 +247,9 @@ class RemoteLaneRexTest(LaneRexTestCase):
         runner = new[new.index("--") + 1:]
         self.assertEqual(runner[10], str(self.bin / "agy"))  # the harness the fallback's preflight found there
 
-    def test_a_codex_lane_on_the_host_is_trusted_by_the_rule_and_its_saved_trust_forgotten_there(self) -> None:
-        # Codex's trust on a peer, as for agy: the session override from the origin read there, the mirror notes
-        # what Codex there had no entry for, and the guarded close there forgets what Codex saved ("trust" note).
+    def test_a_codex_lane_on_the_host_is_trusted_by_the_rule_and_close_keeps_its_saved_trust(self) -> None:
+        # Codex's trust on a peer, as for agy: the session override from the origin read there; what Codex saved
+        # there stays at close (#159).
         subprocess.run(["git", "init", "-q", str(self.cwd)], check=True)
         subprocess.run(["git", "-C", str(self.cwd), "remote", "add", "origin", "git@github.com:o/r.git"], check=True)
         checkout = self.tmp / "trusted"
@@ -270,15 +268,14 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertIn("Codex folder trusted for this session only", done.stdout)
         self.assertIn("workspace trust accepted", done.stdout)
         real = os.path.realpath(self.cwd)
-        self.assertNotIn("codex_untrusted", self.record("lane-c"))
-        self.assertEqual(self.mirror("lane-c")["codex_untrusted"], [real])
         argv = self.agent_env_in(self.peer_dir, self.record("lane-c")["pane_id"])["argv"]
         self.assertIn(json.dumps(real) + '={trust_level="trusted"}', argv[argv.index("-c") + 1])
         self.assertIn(f'[projects."{real}"]', codex.read_text())
+        saved = codex.read_text()
         closed = self.lane("close", "lane-c")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertIn(f"Codex no longer trusts {real}", closed.stdout)
-        self.assertEqual(codex.read_text(), before)
+        self.assertNotIn("no longer trusts", closed.stdout)
+        self.assertEqual(codex.read_text(), saved)
 
     def agent_env_in(self, directory: Path, block: str) -> dict:
         path = directory / f"{block}.env"

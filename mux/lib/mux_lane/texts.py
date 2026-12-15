@@ -138,23 +138,14 @@ or no such checkout: exit 3 as above.
 An agy lane gets the same rule before it starts: when it holds, the lane's
 directory is trusted for that session only (agy's --settings trustedWorkspaces,
 never saved), so agy's own trust dialog does not come; if it comes anyway it is
-answered "Yes, I trust this folder" under the rule, else exit 3. After a start
-that stopped on that dialog only, `close` removes from agy's trustedWorkspaces
-(~/.gemini/antigravity-cli/settings.json, where the lane ran) the lane's paths
-agy did not trust at the start and saved since; every other entry and key stays.
-Best effort: a failure prints "agy trust cleanup skipped" and never undoes the
-close.
+answered "Yes, I trust this folder" under the rule, else exit 3.
 
 A Codex lane the same way (Codex 0.174 shows its folder-trust dialog even under
 the bypass flags): when the rule holds, `-c 'projects={"<cwd>"={trust_level=
 "trusted"}}'` trusts the lane's directory for that session only (never saved);
 if the dialog comes anyway it is answered "1. Trust and continue" under the
-rule, else exit 3. `close` removes from Codex's config ($CODEX_HOME/config.toml,
-else ~/.codex/config.toml, where the lane ran) the [projects."<path>"] tables
-Codex added since the start for the lane's directory or its repository root
-(a worktree's main checkout, which Codex trusts on the dialog's answer), only
-tables holding trust_level alone; every other line stays. Best effort: a failure
-prints "Codex trust cleanup skipped" and never undoes the close.
+rule, else exit 3. A trust either harness saves on that answer stays: `close`
+never edits its settings.
 
 With --wt-branch B, --cwd names the repository and the lane starts in B's
 Worktrunk worktree, made on the lane's machine after fresh main (`wt -C <cwd>

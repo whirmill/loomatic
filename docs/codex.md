@@ -191,9 +191,9 @@ folder-trust dialog, which 0.174.0 shows even under the lane's bypass flags.
 `lane start` trusts the lane's directory for that session only
 (`-c 'projects={"<cwd>"={trust_level="trusted"}}'`, never saved) when this
 machine's Claude trusts a checkout of the same repository,
-answers the dialog under that rule if it comes anyway, otherwise exits 3; and
-`close` removes the `[projects]` tables Codex saved for the lane meanwhile
-([details](orchestration.md#coordination-procedure-and-limits)). The managed
+answers the dialog under that rule if it comes anyway, otherwise exits 3; what
+Codex saves on that answer stays (`close` never edits its config;
+[details](orchestration.md#coordination-procedure-and-limits)). The managed
 `[projects]` table is otherwise left to Codex and the render above.
 
 Herdr's agent-state hook (`~/.codex/herdr-agent-state.sh`, native session

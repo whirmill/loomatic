@@ -131,20 +131,14 @@ lane "${args[@]}"
     Accepting writes the trust into the lane machine's Claude config, as answering by hand would.
   - **agy:** the lane's directory goes into the launch's session-only `--settings` as `trustedWorkspaces` when the rule
     holds (`agy workspace trusted for this session only: …`), so the dialog never comes and nothing is saved; if it
-    comes anyway it is answered under the same rule, else exit 3. `start` records the lane's paths agy did not trust
-    yet (on the machine the lane runs on) and whether the start stopped on a dialog; only then does `close`, after the
-    pane is gone, remove those from `trustedWorkspaces` if agy saved them (`agy no longer trusts …`), keeping every
-    other entry (atomic write, mode kept). A trust added meanwhile by hand stays. The cleanup is best effort: a failure
-    never undoes the close (`agy trust cleanup skipped (…)` names the path).
+    comes anyway it is answered under the same rule, else exit 3. What agy saves on that answer stays: `close` never
+    edits agy's settings (#159).
   - **Codex:** Codex shows its folder-trust dialog even under the bypass flags in a checkout its `~/.codex/config.toml`
     does not trust. When the rule holds, `start` adds `-c 'projects={"<cwd>"={trust_level="trusted"}}'` (the whole
     table: a dotted key splits on the path's dots and is ignored) and prints `Codex folder trusted for this session
     only: …`; if the dialog comes anyway it is answered under the rule (`1. Trust and continue`), else exit 3. When the
-    dialog was answered, Codex saves `[projects."<repository root>"] trust_level = "trusted"`; `start` records the
-    paths that had no `[projects]` entry yet and whether it stopped on a dialog, and only then does `close` remove those
-    tables if Codex added them (only a table holding solely `trust_level`, never an empty one nor another line of
-    `config.toml`; checked by parsing; atomic write,
-    mode kept; `Codex no longer trusts …`). Best effort as for agy (`Codex trust cleanup skipped (…)`).
+    dialog was answered, Codex saves `[projects."<repository root>"] trust_level = "trusted"`, which stays: `close`
+    never edits Codex's config (#159).
 
 ## Sending and waiting
 

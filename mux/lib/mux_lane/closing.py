@@ -19,7 +19,6 @@ from .state import (
     identity_fields, lane_claim, log, prune_state, records_locked, same_identity, set_machine, start_record, state_path,
     write_json,
 )
-from .trust import trust_release
 from .texts import engine
 
 
@@ -139,10 +138,8 @@ def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *, jobs: s
             pane = close_pane(name, recorded, check, before=lambda: stopped.append(lane_jobs.close_gate(name, jobs)))
             # Its jobs' evidence into its directory while its record still names it (before the release).
             archived = lane_jobs.archive(name)
-            # Its agy or Codex is gone: forget the trust it saved while the lane ran.
             return finish_close(name, snapshot, pane, closed=True, released=True,
-                                verified=bool(snapshot.get("generation")),
-                                note=trust_release(snapshot) + jobs_note(*stopped, archived))
+                                verified=bool(snapshot.get("generation")), note=jobs_note(*stopped, archived))
     except LaneError:
         with records_locked():
             if changed := record_changed(name, snapshot):
@@ -186,9 +183,7 @@ def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[],
         args = ("--lane", name, "--pane", pane)
         # The peer writes release evidence only for a start this record attests was confirmed (as here, in
         # finish_close); an older peer ignores the field.
-        payload = {**identity_fields(snapshot), **route, **({} if snapshot.get("starting") else {"confirmed": True}),
-                   # its start stopped on a dialog: the peer's trust cleanup may run (an older peer ignores it)
-                   **({"startup_dialog": True} if snapshot.get("startup_dialog") is True else {})}
+        payload = {**identity_fields(snapshot), **route, **({} if snapshot.get("starting") else {"confirmed": True})}
         version = remote("version", timeout=60)
         _, routed = close_capabilities(version)
         if routed and version.get("lane_jobs") is True:
@@ -227,12 +222,6 @@ def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[],
                 if answer.get("ok") is not True or answer.get("released") is not True:
                     raise LaneError(answer.get("error") or "peer did not confirm mirror removal")
                 released, verified = True, stamped
-                # The trust agy or Codex saved there, forgotten there: "trust", or "agy" from a
-                # peer that knows only agy's.
-                for key in ("trust", "agy"):
-                    if isinstance(answer.get(key), str):
-                        note = answer[key]
-                        break
                 if "jobs" in payload:
                     note += jobs_note(*(str(answer[key]) for key in ("jobs_stopped", "jobs")
                                         if isinstance(answer.get(key), str)))

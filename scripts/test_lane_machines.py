@@ -449,68 +449,29 @@ class MachineLaneTests(unittest.TestCase):
                                "--wt-branch", "feat/y", **env)
         return result, str(self.base / "tree-link"), str(self.base / "tree")
 
-    def test_an_agy_lane_there_is_trusted_in_both_path_forms_and_its_saved_trust_forgotten_there(self) -> None:
+    def test_an_agy_lane_there_is_trusted_in_both_path_forms_and_close_keeps_its_saved_trust(self) -> None:
         # agy's trust on a remote Herdr: --wt-branch there names the worktree by a linked path; the session's trust
         # lists it as given and as the peer resolves it. Its dialog comes anyway (FAKE_TRUST), answered under the
-        # rule: the coordinator's close tells the peer, whose close forgets what agy saved there.
+        # rule; what agy saved there stays at close (#159: close never edits a harness's settings).
         result, link, real = self.agy_lane_there(FAKE_TRUST="agy")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("workspace trust accepted", result.stdout)
         self.assertIn("box2: herdr agent send-keys fix-y enter", self.lines())
         self.assertNotIn("box2: herdr agent send-keys fix-y down", self.lines())
-        self.assertIs(self.record("fix-y")["startup_dialog"], True)
         self.assertIn(f"agy workspace trusted for this session only: this machine's Claude trusts {self.base / 'main'}",
                       result.stdout)
         start = next(line for line in self.lines() if line.startswith("box2: herdr agent start fix-y"))
         settings_arg = start.split(" --settings ", 1)[1].split(" ", 1)[0]
         self.assertEqual(json.loads(settings_arg), {"agentMode": "", "trustedWorkspaces": [link, real]})
-        self.assertNotIn("agy_untrusted", self.record("fix-y"))
-        self.assertEqual(json.loads((self.peer / "fix-y.mirror").read_text())["agy_untrusted"], [link, real])
         saved = self.base / "home/.gemini/antigravity-cli/settings.json"  # as agy saves a trust answer there
         saved.parent.mkdir(parents=True)
-        saved.write_text(json.dumps({"trustedWorkspaces": ["/elsewhere", real], "other": 1}))
-        closed = self.run_tool("close", "fix-y")
-        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertIn(f"fix-y: pane w1:p2 on box2 closed and released; agy no longer trusts {real}", closed.stdout)
-        self.assertEqual(json.loads(saved.read_text()), {"trustedWorkspaces": ["/elsewhere"], "other": 1})
-
-    def test_an_agy_lane_there_the_session_trust_took_through_forgets_no_trust_at_close(self) -> None:
-        # No dialog at the start: agy saved nothing for the lane, so a trust the user adds there by hand while the
-        # lane runs stays at the peer's close, though agy did not trust that path at the lane's start.
-        result, link, real = self.agy_lane_there()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("workspace trust accepted", result.stdout)
-        self.assertNotIn("startup_dialog", self.record("fix-y"))
-        self.assertEqual(json.loads((self.peer / "fix-y.mirror").read_text())["agy_untrusted"], [link, real])
-        saved = self.base / "home/.gemini/antigravity-cli/settings.json"
-        saved.parent.mkdir(parents=True)
-        by_hand = json.dumps({"trustedWorkspaces": ["/elsewhere", link, real], "other": 1})
-        saved.write_text(by_hand)
+        answer = json.dumps({"trustedWorkspaces": ["/elsewhere", real], "other": 1})
+        saved.write_text(answer)
         closed = self.run_tool("close", "fix-y")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertIn("fix-y: pane w1:p2 on box2 closed and released", closed.stdout)
-        self.assertNotIn("agy no longer trusts", closed.stdout)
-        self.assertNotIn("agy trust cleanup skipped", closed.stdout)
-        self.assertEqual(saved.read_text(), by_hand)
-
-    def test_the_peer_notes_what_its_agy_does_not_trust_ignoring_the_coordinators_list(self) -> None:
-        # A coordinator can never name entries for the peer's close to remove.
-        saved = self.base / "home/.gemini/antigravity-cli/settings.json"
-        saved.parent.mkdir(parents=True)
-        saved.write_text(json.dumps({"trustedWorkspaces": ["/elsewhere"]}))
-        record = {"pane_id": "w1:p2", "generation": "a1b2c3d4e5f60718", "kind": "agy", "cwd": str(self.worktree),
-                  "agy_untrusted": ["/elsewhere"]}
-        self.assertIs(self.peer_op("record", "--lane", "fix-z", "--data", json.dumps(record)).get("ok"), True)
-        self.assertEqual(json.loads((self.peer / "fix-z.mirror").read_text())["agy_untrusted"], [str(self.worktree)])
-        saved.write_text(json.dumps({"trustedWorkspaces": ["/elsewhere", str(self.worktree)]}))
-        self.assertIs(self.peer_op("record", "--lane", "fix-z", "--data", json.dumps(record)).get("ok"), True)
-        # The same lane recording again keeps what the peer noted at its first record.
-        self.assertEqual(json.loads((self.peer / "fix-z.mirror").read_text())["agy_untrusted"], [str(self.worktree)])
-        saved.write_text(json.dumps({"trustedWorkspaces": [str(self.worktree)]}))
-        other = {**record, "cwd": str(self.base), "generation": "0f1e2d3c4b5a6978", "pane_id": "w1:p3"}
-        self.assertIs(self.peer_op("record", "--lane", "fix-w", "--data", json.dumps(other)).get("ok"), True)
-        self.assertEqual(json.loads((self.peer / "fix-w.mirror").read_text())["agy_untrusted"], [str(self.base)])
-        self.assertEqual(json.loads(saved.read_text()), {"trustedWorkspaces": [str(self.worktree)]})
+        self.assertNotIn("no longer trusts", closed.stdout)
+        self.assertEqual(saved.read_text(), answer)
 
     def test_the_peer_records_its_own_multiplexer_route_never_the_wires(self) -> None:
         # The mirror names the multiplexer the exec-time guard asks there, as the peer reaches it: its

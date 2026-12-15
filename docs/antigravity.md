@@ -263,22 +263,10 @@ trusts a checkout whose normalized origin is the lane repository's, the lane's
 directory joins the same session-only `--settings` (`trustedWorkspaces`), so no
 dialog comes and nothing is saved; if the dialog comes anyway, it is answered
 "Yes, I trust this folder" under the same rule. Otherwise it stays: exit 3.
-`start` records which of the lane's paths (as given and resolved: agy stores
-`/tmp` as `/private/tmp`) agy did not trust before the start, on the machine
-where the lane runs, and whether the start stopped on a dialog. Only after
-such a start does `close`, once the pane is gone, remove just those from
-`trustedWorkspaces` if agy saved them meanwhile (that answer, or one given by
-hand after an exit 3); after a start the session's trust took through, agy
-saved nothing for the lane, so a trust the user adds meanwhile stays. Every
-other entry and key stays, written atomically with the file's mode. The
-cleanup is best effort and fails safe: closers on one machine serialise on a
-lock in the lane state directory
-(`.claims/.agy-settings.lock`), a change agy makes between the read and the
-replace is read again once, any failure leaves the close done and prints
-`agy trust cleanup skipped (…)` with the path to remove by hand, and a
-settings file `start` cannot read or parse records nothing, so `close` never
-removes a trust it could not see absent. On a peer the session's
-`trustedWorkspaces` lists the lane path as given and as the peer resolves it.
+What agy saves on that answer stays: `close` never edits agy's settings
+(#159). The session's `trustedWorkspaces` lists the lane path as given and as
+resolved (agy stores `/tmp` as `/private/tmp`), on a peer as the peer resolves
+it.
 
 **Startup sign-in on Rex.** agy 1.5.25 reports its state with the program
 status protocol (OSC 7501), and at every start, about 0.2 s in, it reports
