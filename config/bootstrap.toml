@@ -537,7 +537,7 @@ linux-arm64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli
 kind = "sync_colab_llm"
 installed_marker = "~/.local/state/loomatic/colab-llm.installed"
 # Named colab-qwen until 2026-12: an install record or marker under that name is this component; its sync first
-# moves ~/.local/{state,share}/colab-qwen and ~/.config/colab-qwen to the colab-llm names (scripts/colab_llm.py).
+# moves ~/.local/{state,share}/colab-qwen and ~/.config/colab-qwen to the colab-llm names (tools/gpu/install/colab_llm.py).
 renamed_from = ["colab-qwen"]
 # Its Pi package runs each launcher job with mux-job (pi-gpu-common/gpu-job.ts; the default mux component).
 group = "ai"

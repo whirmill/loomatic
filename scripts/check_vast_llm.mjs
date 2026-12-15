@@ -49,7 +49,7 @@ try {
   const models = registry.getAll().filter(model => model.provider === 'vast');
   // One Pi model per served name (long-context profiles serve <model>-1m), with the smallest per-slot
   // window its profiles serve; each Pi alias is one more served name <served>-<suffix> with its own window.
-  const doc = JSON.parse(fs.readFileSync(path.join(repo, 'vast-llm/profiles.json'), 'utf8'));
+  const doc = JSON.parse(fs.readFileSync(path.join(repo, 'tools/gpu/providers/vast/profiles.json'), 'utf8'));
   const windows = new Map();
   for (const p of Object.values(doc.profiles)) {
     const served = p.served ?? p.model;
