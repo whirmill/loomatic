@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 
 from bootstrap import BootstrapApp, BootstrapError, load_manifest
 from bootstrap_app.overlay import OVERLAY_MANIFEST, OverlaySelection, SelectionCatalog, load_overlay
+from bootstrap_manifest import validate_manifest
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
@@ -458,6 +459,35 @@ class OverlayTests(unittest.TestCase):
                 self.manifest(text)
                 with self.assertRaisesRegex(BootstrapError, pattern):
                     load_overlay(self.overlay, self.home, env={}, catalog=catalog)
+
+    def test_a_retired_alias_keeps_its_members_and_selects_its_carriers(self) -> None:
+        # An alias whose packages partly moved (full's toolkit tools) keeps its key with the components carrying them.
+        manifest = {**SELECTABLE, "retired": {"dependencies": {"pair": ["extra"]}}}
+        self.assertNotIn("retired.dependencies.pair is still a dependency or an alias", validate_manifest(manifest))
+        self.manifest('[selection]\ndependencies = ["pair"]\n')
+        selection = load_overlay(self.overlay, self.home, env={}, catalog=SelectionCatalog.of(manifest)).selection
+        self.assertEqual((selection.components, selection.dependencies), (("extra",), ("tool", "git")))
+        self.assertEqual(len(selection.deprecations), 1, selection.deprecations)
+        app = self.app(manifest, dry_run=True)
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(app.resolve_dependencies("pair"), ["tool", "git"])
+        self.assertEqual(app.retired_dependency_components, ["extra"])
+        self.assertIn("--dependencies: 'pair'", errors.getvalue())
+        # Without carriers an alias key would only hide the alias: refused.
+        self.assertIn("retired.dependencies.pair is still a dependency or an alias",
+                      validate_manifest({**SELECTABLE, "retired": {"dependencies": {"pair": []}}}))
+
+    def test_a_component_adopts_the_former_dependencies_mapped_to_it(self) -> None:
+        # A home whose record lists every former dependency a component adopts has the component.
+        components = {**SELECTABLE["components"], "extra": {"kind": "dependencies", "adopts_dependencies": ["old-tool"]}}
+        manifest = {**SELECTABLE, "components": components, "retired": {"dependencies": {"old-tool": ["extra"]}}}
+        self.assertEqual([issue for issue in validate_manifest(manifest) if "adopts_dependencies" in issue], [])
+        unmapped = {**manifest, "retired": {"dependencies": {"old-tool": ["kit"]}}}
+        self.assertTrue([issue for issue in validate_manifest(unmapped) if "extra.adopts_dependencies" in issue])
+        record = self.home / ".local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"format": 1, "components": ["base"], "dependencies": ["git", "old-tool"]}))
+        self.assertEqual(self.app(manifest, dry_run=True).installed_opt_in_components(), ["extra"])
 
     def test_the_selection_shape_is_checked(self) -> None:
         for text, pattern in (

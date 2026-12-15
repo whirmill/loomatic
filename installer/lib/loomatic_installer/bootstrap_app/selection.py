@@ -316,13 +316,13 @@ class SelectionMixin:
         deprecation line, and the components carrying it go to retired_dependency_components (install adds them)."""
         retired = retired_dependencies(self.manifest)
         tokens = split_selector(raw or "")
-        moved = [token for token in tokens
-                 if token in retired and token not in self.dependencies and token not in self.dependency_aliases()]
+        # A retired alias (full) also keeps selecting its remaining members.
+        moved = [token for token in tokens if token in retired and token not in self.dependencies]
         for token in moved:
             warn_deprecated(retired_dependency_notice(token, retired[token], "--dependencies", "--components"))
             self.retired_dependency_components = dedupe([*self.retired_dependency_components, *retired[token]])
         if moved:
-            kept = [token for token in tokens if token not in moved]
+            kept = [token for token in tokens if token not in moved or token in self.dependency_aliases()]
             # Only retired names: no dependency of the run's own (not the defaults, as an empty selector would be).
             raw = ",".join(kept) if kept else "none"
         return self._resolve_named_selection(
