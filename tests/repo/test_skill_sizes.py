@@ -17,7 +17,7 @@ import pi_config
 import skill_selection
 from codex_source_inventory import CodexSourceInventory
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 # A coarse tripwire with headroom, not a per-skill squeeze: tight caps forced
 # cuts of the wording that disambiguates. Content is protected by
 # each skill's marker tests; past the limit, move mechanics into a script's
@@ -164,7 +164,7 @@ class SkillSizeTests(unittest.TestCase):
 
 
 def report() -> None:
-    """Print the current sums per harness: `python3 scripts/test_skill_sizes.py --report`."""
+    """Print the current sums per harness: `python3 tests/repo/test_skill_sizes.py --report`."""
     optional = set(skill_selection.load(ROOT).optional)
     every = installed_skills(ROOT, Path("/nonexistent-home"), optional)
     for harness, skills in installed_skills(ROOT, Path("/nonexistent-home")).items():

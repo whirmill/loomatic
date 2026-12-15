@@ -13,7 +13,7 @@ from pathlib import Path
 
 from bootstrap import BootstrapApp, load_manifest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SHARED = ROOT / 'skills'  # browser-debug is a shared method skill
 spec = importlib.util.spec_from_file_location('session', SHARED / 'browser-debug/scripts/browser_session.py')
 module = importlib.util.module_from_spec(spec)

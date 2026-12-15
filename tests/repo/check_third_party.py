@@ -49,7 +49,7 @@ def change_notice_problem(path: Path) -> str | None:
 
 
 def repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
+    return Path(__file__).resolve().parents[2]
 
 
 def problems(root: Path) -> list[str]:

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pi_config import PACKAGE_FILES, package_identity, source_roots
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PACKAGES = ROOT / "pi-packages"
 SCOPE = "@whirmill/"
 

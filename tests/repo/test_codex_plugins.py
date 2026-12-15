@@ -4,20 +4,18 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_codex_plugins as plugins
 
 
 class PluginCheckerTests(unittest.TestCase):
     def test_baseline_launches_no_global_mcp_server(self) -> None:
         # The live invariant of the retired check_codex_mcp.py: an empty [mcp_servers] and no plugin overrides.
-        baseline = (Path(__file__).resolve().parents[1] / "dotfiles/codex/.codex/config.toml").read_text()
+        baseline = (Path(__file__).resolve().parents[2] / "dotfiles/codex/.codex/config.toml").read_text()
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             config = root / "dotfiles/codex/.codex/config.toml"
@@ -137,7 +135,7 @@ class PluginCheckerTests(unittest.TestCase):
                 plugins.feature_enabled("codex", "missing")
 
     def test_baseline_keeps_plugins_and_apps_off(self) -> None:
-        root = Path(plugins.__file__).resolve().parents[1]
+        root = Path(plugins.__file__).resolve().parents[2]
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(plugins.configured_plugins(root),
                              {"github@openai-curated-remote", "code-review@openai-bundled"})

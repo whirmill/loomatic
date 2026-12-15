@@ -29,7 +29,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 # The test kit's hermetic environment, whether or not this interpreter is the workspace's.
 sys.path.append(str(ROOT / "tests/testkit/src"))
 

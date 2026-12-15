@@ -13,7 +13,7 @@ import tomllib
 
 # The installer's engine (installer/lib/loomatic_installer, #174) holds skill_selection and codex_source_inventory:
 # reachable whether or not this interpreter is the workspace's.
-sys.path.append(str(Path(__file__).resolve().parents[1] / "installer/lib/loomatic_installer"))
+sys.path.append(str(Path(__file__).resolve().parents[2] / "installer/lib/loomatic_installer"))
 
 import skill_selection
 from codex_prompt_skills import available_skill_entry_lines, available_skill_names, implicit_invocation_allowed
@@ -59,7 +59,7 @@ MAX_EXPOSED_SKILLS = 40
 MAX_SKILL_METADATA_CHARS = 15_000
 
 def repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
+    return Path(__file__).resolve().parents[2]
 
 
 def fail(message: str) -> None:

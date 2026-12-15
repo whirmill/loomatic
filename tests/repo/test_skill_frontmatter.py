@@ -9,7 +9,7 @@ from pathlib import Path
 
 import skill_selection
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SKILL_GLOBS = (
     "skills/*/SKILL.md",
     "pi-packages/*/skills/*/SKILL.md",

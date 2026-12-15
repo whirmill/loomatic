@@ -13,7 +13,7 @@ import tomllib
 
 # The installer's engine (installer/lib/loomatic_installer, #174) holds skill_selection and codex_source_inventory:
 # reachable whether or not this interpreter is the workspace's.
-sys.path.append(str(Path(__file__).resolve().parents[1] / "installer/lib/loomatic_installer"))
+sys.path.append(str(Path(__file__).resolve().parents[2] / "installer/lib/loomatic_installer"))
 
 from codex_source_inventory import selected_skill_dirs
 from codex_prompt_skills import available_skill_names
@@ -31,7 +31,7 @@ PLUGIN_OWNED_SOURCE_NAMES = {
 
 
 def repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
+    return Path(__file__).resolve().parents[2]
 
 
 def fail(message: str) -> None:
