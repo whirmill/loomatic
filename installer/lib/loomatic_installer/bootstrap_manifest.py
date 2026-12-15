@@ -100,21 +100,22 @@ def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, 
     if not carriers:
         return (f"{where}: {name!r} is no longer a dependency: it is a documented manual step now (docs/bootstrap.md, "
                 f"\"Package sources\"), so nothing is selected for it; drop it")
-    listed = ", ".join(carriers)
+    listed = f"{'component' if len(carriers) == 1 else 'components'} {', '.join(carriers)}"
+    named = ", ".join(carriers)
     command = f"installer/sync.py install --yes --components {','.join(carriers)}"
     if alias:
         moved = (f"{where}: {name!r} is still a dependency alias, but part of it is no longer a dependency: the package "
-                 f"lists install that part with the component {listed} (docs/bootstrap.md, \"Package sources\")")
+                 f"lists install that part with the {listed} (docs/bootstrap.md, \"Package sources\")")
         if no_components:
             return (f"{moved}; {no_components}, so only the alias's remaining members are selected; install that part "
                     f"with {command}")
-        return (f"{moved}, selected alongside the alias's remaining members; name {listed} in {instead} too and keep "
+        return (f"{moved}, selected alongside the alias's remaining members; name {named} in {instead} too and keep "
                 f"{name!r} for its remaining members")
-    moved = (f"{where}: {name!r} is no longer a dependency: the package lists install it with the component {listed} "
+    moved = (f"{where}: {name!r} is no longer a dependency: the package lists install it with the {listed} "
              f"(docs/bootstrap.md, \"Package sources\")")
     if no_components:
         return f"{moved}; {no_components}, so nothing is selected for it; install it with {command}"
-    return f"{moved}, selected instead; name {listed} in {instead} and drop {name!r}"
+    return f"{moved}, selected instead; name {named} in {instead} and drop {name!r}"
 
 
 def warn_deprecated(message: str) -> None:
@@ -172,14 +173,8 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                 for version in versions:
                     if str(version) != str(config["pinned_version"]):
                         issues.append(f"dependencies.{name}.installers.{installer_name} installs {version}, not pinned {config['pinned_version']}")
-                # A vendor that addresses its release artifacts by commit (Rex) names that commit instead: the
-                # pin is the version, release_commit the build it is, and every URL must name one of them.
-                commit = installer.get("release_commit")
-                if commit is not None and not _is_commit(commit):
-                    issues.append(f"dependencies.{name}.installers.{installer_name}.release_commit must be a 40-hex commit")
                 for url in [installer.get("url"), *installer.get("urls", {}).values()]:
-                    if url and f"{config['pinned_version']}" not in str(url) and not (
-                            _is_commit(commit) and f"/{commit}/" in str(url)):
+                    if url and f"{config['pinned_version']}" not in str(url):
                         issues.append(f"dependencies.{name}.installers.{installer_name} URL is not version-exact: {url}")
 
         if config.get("managed_only"):
@@ -236,10 +231,6 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                 # The hint a Mac without Homebrew logs instead of failing: how to install the app by hand.
                 issues.append(f"dependencies.{name}.installers.{installer_name}.without_homebrew must be a non-empty "
                               "hint on a brew-cask installer")
-            if installer.get("method") == "herdr-core-release" and not str(
-                    installer.get("manifest_url", "")).startswith("https://"):
-                # The manifest gives each build's SHA-256: it is only as trustworthy as the https origin serving it.
-                issues.append(f"dependencies.{name}.installers.{installer_name}.manifest_url must be an https URL")
             if installer.get("method") not in NON_PACKAGE:
                 continue
             prefix = f"dependencies.{name}.installers.{installer_name}"

@@ -34,9 +34,10 @@ class RexAppManifestTests(unittest.TestCase):
     def test_rex_component_names_the_darwin_only_cask(self) -> None:
         data = manifest()
         self.assertEqual(validate_manifest(data), [])
-        # The cask on macOS, the pinned server binary on Linux (each limited by its `platforms`).
-        self.assertEqual(data["components"]["rex"]["dependencies"], ["rex-app", "rex"])
-        self.assertEqual(data["dependencies"]["rex"]["platforms"], ["linux"])
+        # The cask on macOS (limited by its `platforms`); the pinned server binary on Linux is the component's package
+        # step (installer/mise.toml's http:rex, os = ["linux"]; test_package_lists.py holds it).
+        self.assertEqual(data["components"]["rex"]["dependencies"], ["rex-app"])
+        self.assertEqual(data["components"]["rex"]["packages"], {"mise": ["http:rex"], "distro": ["mise"]})
         dep = data["dependencies"]["rex-app"]
         self.assertEqual(dep["platforms"], ["darwin"])
         self.assertEqual(dep["installers"], {"darwin": {
@@ -50,9 +51,8 @@ class RexAppManifestTests(unittest.TestCase):
         self.assertTrue(all("/Caskroom/" in path for path in dep["detect_paths"]))
         for platform, names in data["defaults"]["dependencies"].items():
             self.assertNotIn("rex-app", names, f"a {platform} default dependency outside the rex component")
-        # Linux keeps the pinned server binary, unchanged by the cask.
-        self.assertIn("rex", data["defaults"]["dependencies"]["linux"])
-        self.assertEqual(data["dependencies"]["rex"]["installers"]["default"]["method"], "archive-release")
+        # Linux keeps the rex component, a default there, unchanged by the cask.
+        self.assertIn("rex", data["defaults"]["components"]["linux"])
 
     def test_the_validator_rejects_a_bad_without_homebrew_hint(self) -> None:
         for installer in ({"method": "brew-cask", "package": "rex-app", "without_homebrew": ""},
@@ -67,7 +67,8 @@ class RexAppManifestTests(unittest.TestCase):
 
 class RexAppSelectionTests(unittest.TestCase):
     def test_darwin_selects_rex_app_and_linux_the_pinned_server(self) -> None:
-        for platform, expected in (("darwin", ["rex-app"]), ("linux", ["rex"])):
+        # The server binary on Linux is a package-list entry (the rex component's http:rex), not a dependency.
+        for platform, expected, keys in (("darwin", ["rex-app"], []), ("linux", [], ["http:rex"])):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as raw:
                 app = app_for(Path(raw), platform, dry_run=True)
                 self.assertEqual(app.component_dependencies(["rex"]), expected)
@@ -80,13 +81,17 @@ class RexAppSelectionTests(unittest.TestCase):
                 app.install_dependency = lambda name: installs.append(name)
                 app.sync_component = lambda name: synced.append(name)
                 app.print_next_steps = lambda selected: None
+                steps: list[list[str]] = []
+                app.install_package_lists = lambda components: steps.append(
+                    app.package_selection(components)["mise"])
                 app.apply_install(components=["rex"], dependencies=[], skip_dependency_install=False,
                                   deps_only=False)
-                self.assertEqual((installs, synced), (expected, ["rex"]))
+                self.assertEqual((installs, synced, steps), (expected, ["rex"], [keys]))
                 installs.clear()
+                steps.clear()
                 app.apply_install(components=["rex"], dependencies=[], skip_dependency_install=True,
                                   deps_only=False)
-                self.assertEqual(installs, [], "--skip-dependency-install installed something")
+                self.assertEqual((installs, steps), ([], []), "--skip-dependency-install installed something")
 
     def test_linux_refuses_the_cask(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -140,28 +145,33 @@ class RexAppCaskTests(unittest.TestCase):
         self.assertIn(f"rex-app is not installed: install Rex.app by hand from {DOWNLOAD}", warning[0])
 
     def test_a_cask_without_the_hint_still_fails_without_homebrew(self) -> None:
-        herdr = self.app.dependencies["herdr-app"]
-        self.app.dependencies["herdr-app"] = {**herdr, "detect_paths": [str(self.home / "Caskroom/herdr-app")]}
+        # rex-app without its without_homebrew hint: a cask that has none fails closed (herdr-app's was one).
+        rex = self.app.dependencies["rex-app"]
+        darwin = {key: value for key, value in rex["installers"]["darwin"].items() if key != "without_homebrew"}
+        self.app.dependencies["rex-app"] = {**rex, "installers": {"darwin": darwin}}
         with patch("shutil.which", return_value=None), \
-                self.assertRaisesRegex(BootstrapError, "Homebrew on macOS is required for the herdr-app cask"):
-            self.app.install_dependency("herdr-app")
+                self.assertRaisesRegex(BootstrapError, "Homebrew on macOS is required for the rex-app cask"):
+            self.app.install_dependency("rex-app")
 
 
 class RexAppRemedyTests(unittest.TestCase):
     def test_a_host_without_rex_installs_the_cask_on_macos_and_the_server_on_linux(self) -> None:
         """The remedy for a host without rex (docs/rex.md): `deps install --dependencies rex-app` on a Mac, which
-        names the download page when Homebrew is missing, and `--dependencies rex` on Linux; each refuses the
-        other's platform."""
-        for platform, dependency, other in (("darwin", "rex-app", "rex"), ("linux", "rex", "rex-app")):
-            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as raw:
-                app = app_for(Path(raw), platform, dry_run=True)
-                app.is_dependency_present = lambda name, config: True  # past the platform check, nothing installs
-                try:
-                    app.install_dependency(dependency)
-                except BootstrapError as error:
-                    self.fail(f"{dependency} is not installable on {platform}: {error}")
-                with self.assertRaisesRegex(BootstrapError, f"{other} is installed on .* only, not {platform}"):
-                    app.install_dependency(other)
+        names the download page when Homebrew is missing, refused on Linux; there `install --components rex`, whose
+        package step installs the server binary (installer/mise.toml's http:rex) on Linux only."""
+        with tempfile.TemporaryDirectory() as raw:
+            app = app_for(Path(raw), "darwin", dry_run=True)
+            app.is_dependency_present = lambda name, config: True  # past the platform check, nothing installs
+            try:
+                app.install_dependency("rex-app")
+            except BootstrapError as error:
+                self.fail(f"rex-app is not installable on darwin: {error}")
+            self.assertEqual(app.package_selection(["rex"])["mise"], [])
+            app.platform.key = "linux"
+            with self.assertRaisesRegex(BootstrapError, "rex-app is installed on darwin only, not linux"):
+                app.install_dependency("rex-app")
+            self.assertEqual(app.package_selection(["rex"]), {"brew": [], "distro": ["mise"], "mise": ["http:rex"],
+                                                              "uv": []})
         hint = manifest()["dependencies"]["rex-app"]["installers"]["darwin"]["without_homebrew"]
         self.assertIn(DOWNLOAD, hint)
 

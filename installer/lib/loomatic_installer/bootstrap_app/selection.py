@@ -252,7 +252,6 @@ class SelectionMixin:
         toolbelt = [*aliases.get("agent-search", []), *aliases.get("agent-shell", []), *aliases.get("agent-checks", [])]
         implied = {
             "pi": ["pi-coding-agent", "worktrunk", *toolbelt],
-            "herdr": ["herdr"],
             "worktrunk": ["worktrunk"],
             "claude": ["claude-code", "worktrunk", *toolbelt],
             "antigravity": ["antigravity-cli", "worktrunk", *toolbelt],
@@ -260,13 +259,13 @@ class SelectionMixin:
         }
         selected = set(components)
         required: list[str] = []
-        for component in ("pi", "herdr", "worktrunk", "claude", "antigravity", "codex"):
+        for component in ("pi", "worktrunk", "claude", "antigravity", "codex"):
             if component in selected:
                 required.extend(implied.get(component, []))
         dependencies = manifest.get("dependencies", {})
         for component in sorted(selected):
             # Components such as posting (uv) name the dependencies they install; one limited to some
-            # platforms (`platforms`, herdr-app's cask or herdr-core) only there.
+            # platforms (`platforms`, rex-app's cask) only there.
             required.extend(name for name in manifest.get("components", {}).get(component, {}).get("dependencies", [])
                             if self.platform.key in dependencies.get(name, {}).get("platforms", [self.platform.key]))
         return dedupe(required)

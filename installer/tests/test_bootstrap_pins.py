@@ -22,9 +22,7 @@ EXPECTED_SOURCES = {
     "claude-code": ("npm", "@anthropic-ai/claude-code"),
     "antigravity-cli": ("none", None),
     "pi-coding-agent": ("npm", "@earendil-works/pi-coding-agent"),
-    "herdr": ("github", "herdrdev/herdr"),
     "worktrunk": ("github", "max-sixty/worktrunk"),
-    "rex": ("superlogical", "rex/stable"),
     "ruff": ("pypi", "ruff"),
     "yamllint": ("pypi", "yamllint"),
 }
@@ -68,10 +66,8 @@ def fixtures(manifest: dict[str, object]) -> dict[str, object]:
         url["codex-cli"]: {"tag_name": "rust-v999.0.0"},
         url["claude-code"]: {"latest": pin["claude-code"], "stable": "0.0.1"},
         url["pi-coding-agent"]: {"latest": "0.0.1"},
-        url["herdr"]: b"not json",
         url["worktrunk"]: {"name": "no tag"},
-        url["rex"]: {"product": "rex", "channel": "stable", "version": pin["rex"]},  # Rex's release index
-        url["ruff"]: {"info": {"version": pin["ruff"]}},
+        url["ruff"]: b"not json",
         url["yamllint"]: {"info": {"version": "999.0.0"}},
     }
 
@@ -121,14 +117,11 @@ class BootstrapPinsTests(unittest.TestCase):
             reports = {report.name: report for report in build_report(manifest, opener=fake)}
         ensure(len(fake.calls) == len(set(fake.calls)) == len(EXPECTED_SOURCES) - 1, f"requests: {fake.calls}")
         expected = {"codex-cli": "behind", "claude-code": "current", "antigravity-cli": "unknown",
-                    "pi-coding-agent": "ahead", "herdr": "unknown", "worktrunk": "unknown", "rex": "current",
-                    "ruff": "current", "yamllint": "behind"}
+                    "pi-coding-agent": "ahead", "worktrunk": "unknown", "ruff": "unknown", "yamllint": "behind"}
         ensure({name: report.status for name, report in reports.items()} == expected,
                f"statuses: {({name: report.status for name, report in reports.items()})}")
         ensure(reports["codex-cli"].latest == "999.0.0" and reports["yamllint"].latest == "999.0.0", "latest")
-        rex = manifest["dependencies"]["rex"]["pinned_version"]
-        ensure(reports["rex"].latest == rex and reports["rex"].error is None, f"superlogical: {reports['rex']}")
-        ensure("JSONDecodeError" in str(reports["herdr"].error), f"bad json: {reports['herdr'].error}")
+        ensure("JSONDecodeError" in str(reports["ruff"].error), f"bad json: {reports['ruff'].error}")
         ensure("tag_name" in str(reports["worktrunk"].error), f"missing field: {reports['worktrunk'].error}")
         ensure("no public release index" in str(reports["antigravity-cli"].error), "antigravity reason")
         # Cutoffs are shown exactly as the manifest has them, never moved.
@@ -138,10 +131,10 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(reports["pi-coding-agent"].cutoff == {"flag": "npm --before", "value": pi}, "npm cutoff")
         ruff = manifest["dependencies"]["ruff"]["installers"]["default"]["exclude_newer"]
         ensure(reports["ruff"].cutoff == {"flag": "uv --exclude-newer", "value": ruff}, "ruff uv cutoff")
-        ensure(reports["herdr"].cutoff is None, "no cutoff for archives")
+        ensure(reports["codex-cli"].cutoff is None, "no cutoff for archives")
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
-        ensure(f"uv --exclude-newer {yamllint}" in text and "2 of 9 pins behind upstream" in text, text)
+        ensure(f"uv --exclude-newer {yamllint}" in text and "2 of 7 pins behind upstream" in text, text)
         # A rate-limited GitHub answer is reported, not raised.
         worktrunk = upstream_source("worktrunk", manifest["dependencies"]["worktrunk"]).url
         limited = build_report(manifest, names=["worktrunk"], opener=FakeHTTP(
@@ -175,7 +168,7 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source", "cutoff"], output)
         ensure([line.split()[0] for line in lines[1:3]] == ["ruff", "yamllint"], output)
         code, output = run_cli(["pins"], FakeHTTP({}))
-        ensure(code == 0 and "0 of 9 pins behind upstream" in output and "network error" in output, output)
+        ensure(code == 0 and "0 of 7 pins behind upstream" in output and "network error" in output, output)
 
 
 if __name__ == "__main__":

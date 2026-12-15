@@ -351,6 +351,35 @@ url = "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-m
 url_api = "https://api.github.com/repos/JohnnyMorganz/StyLua/releases/assets/628184646"
 provenance = "github-attestations"
 
+[[tools."github:herdrdev/herdr"]]
+version = "0.9.5"
+backend = "github:herdrdev/herdr"
+specifiers = ["0.9.5"]
+
+[tools."github:herdrdev/herdr"."platforms.linux-arm64"]
+checksum = "sha256:17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64"
+url_api = "https://api.github.com/repos/herdrdev/herdr/releases/assets/640898231"
+provenance = "github-attestations"
+
+[tools."github:herdrdev/herdr"."platforms.linux-x64"]
+checksum = "sha256:14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64"
+url_api = "https://api.github.com/repos/herdrdev/herdr/releases/assets/640898235"
+provenance = "github-attestations"
+
+[tools."github:herdrdev/herdr"."platforms.macos-arm64"]
+checksum = "sha256:fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-aarch64"
+url_api = "https://api.github.com/repos/herdrdev/herdr/releases/assets/640898230"
+provenance = "github-attestations"
+
+[tools."github:herdrdev/herdr"."platforms.macos-x64"]
+checksum = "sha256:5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-x86_64"
+url_api = "https://api.github.com/repos/herdrdev/herdr/releases/assets/640898229"
+provenance = "github-attestations"
+
 [[tools."github:supabase-community/postgres-language-server"]]
 version = "0.28.2"
 backend = "github:supabase-community/postgres-language-server"
@@ -438,6 +467,19 @@ url_api = "https://api.github.com/repos/warrensbox/terraform-switcher/releases/a
 version = "0.25.0"
 backend = "go:golang.org/x/tools/gopls"
 specifiers = ["0.25.0"]
+
+[[tools."http:rex"]]
+version = "1.0.1"
+backend = "http:rex"
+specifiers = ["1.0.1"]
+
+[tools."http:rex"."platforms.linux-arm64"]
+checksum = "sha256:8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea"
+url = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-arm64.tar.gz"
+
+[tools."http:rex"."platforms.linux-x64"]
+checksum = "sha256:5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac"
+url = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz"
 
 [[tools."npm:@microsoft/compose-language-service"]]
 version = "1.0.0"

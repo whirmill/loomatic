@@ -225,9 +225,16 @@ class HerdrBootstrapTests(unittest.TestCase):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as raw:
                 app = self.app(Path(raw))
                 app.platform.key = platform
-                with patch.object(app, "install_dependency") as install, contextlib.redirect_stdout(io.StringIO()):
+                # The herdr TUI is the component's package step (installer/mise.toml), never a dependency or the app.
+                steps: list[dict[str, list[str]]] = []
+                with patch.object(app, "install_dependency") as install, \
+                        patch.object(app, "install_package_lists",
+                                     side_effect=lambda components: steps.append(app.package_selection(components))), \
+                        contextlib.redirect_stdout(io.StringIO()):
                     app.apply_install(components=["herdr"], dependencies=[], skip_dependency_install=False, deps_only=False)
-                self.assertEqual([call.args[0] for call in install.call_args_list], ["herdr"])
+                self.assertEqual([call.args[0] for call in install.call_args_list], [])
+                self.assertEqual([step["mise"] for step in steps], [["github:herdrdev/herdr"]])
+                self.assertEqual([step["brew"] + step["distro"] for step in steps], [["mise"]])
 
     def test_dry_run_does_not_create_home(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

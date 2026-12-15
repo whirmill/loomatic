@@ -18,6 +18,10 @@
 "aqua:stern/stern" = "1.35.0"
 "aqua:argoproj/argo-cd" = "3.6.6"
 
+# The Herdr TUI (the herdr component, a default): the official raw release binaries, provenance from GitHub attestations
+# at lock time.
+"github:herdrdev/herdr" = "0.9.5"
+
 # The language servers (nvim's defaults, the lsp-extra component's opt-ins). Each npm: key is locked through aube
 # (the .mise/locks sidecars beside mise.lock); its minimum_release_age is the former `npm install --before` cutoff,
 # the day after its publish (typescript's: the later of the two js-ts packages), and gates the whole transitive graph
@@ -41,3 +45,10 @@
 [tools."github:tamasfe/taplo"]
 version = "0.10.0"
 platforms = { linux-arm64 = { checksum = "sha256:033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07bccdcc3" }, linux-x64 = { checksum = "sha256:8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156" }, macos-arm64 = { checksum = "sha256:713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d" }, macos-x64 = { checksum = "sha256:898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2" } }
+
+# The Rex Linux server (the rex component on Linux; macOS has Rex.app): no registry or aqua entry, so a url and its sha256
+# per platform (F4), kept by hand at each pin bump (the stable build fd6318a2 of 1.0.1, from Rex's release index).
+[tools."http:rex"]
+version = "1.0.1"
+os = ["linux"]
+platforms = { linux-arm64 = { url = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-arm64.tar.gz", checksum = "sha256:8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea" }, linux-x64 = { url = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz", checksum = "sha256:5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac" } }
