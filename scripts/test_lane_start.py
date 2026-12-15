@@ -121,6 +121,7 @@ class LifecycleStartTests(LifecycleTestCase):
             (writer + 'effort = "xhigh"\n', ["--role", "writer"], "effort xhigh is refused"),
             (writer + 'effort = "max"\n', ["--role", "writer"], "effort max is refused"),
             (writer + 'fallback = "sonnet"\n', ["--role", "writer"], "[roles.writer.fallback] must be a table"),
+            ('[[roles.writer]]\nkind = "claude"\n', ["--role", "writer"], "[roles.writer] must be a table"),
             (writer + 'alternative = "sonnet"\n', ["--role", "writer"], "unknown key(s) alternative"),
             ('[roles.writer]\nkind = "claude"\nmodel = ["claude-opus-5-5", "sonnet"]\n', ["--role", "writer"],
              "model must be a non-empty string (one value, never a list)"),
