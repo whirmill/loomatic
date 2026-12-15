@@ -320,10 +320,7 @@ never from pane text. Every switch prints a `FALLBACK:` line and is recorded wit
 never moved: a lane that hit its quota stops, and restarting it on the fallback is the coordinator's step.
 
 **Rejected.** A list of alternative routes per role, a fallback of a fallback, a fallback on a pay-per-use Pi
-provider, and any automatic switch of a running lane. Enabling paid usage to get past a quota wall. The
-`test-author` role's ordered candidates are no such list: `lane start` picks one by the implementer's vendor
-before anything starts ([test-author routing](orchestration-routing.md#test-author-routing-relative-to-the-implementers-vendor)),
-each candidate keeps at most one declared fallback, and a candidate that fails is never replaced by the next one.
+provider, and any automatic switch of a running lane. Enabling paid usage to get past a quota wall.
 
 **Not "never paid".** Pi can run on pay-per-use API providers, and the optional `vast-llm` and `azure-llm` kits
 rent GPUs. They are not default components and spend money only when you start them.
@@ -539,9 +536,9 @@ test can still fail where the change itself does not show it.
   weaken, skip or delete tests to pass" are invariants in `scripts/test_root_contracts.py`).
 - The implementation, review, forge-pr-workflow and orchestration skills: the `Test:` line, the mutation
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
-- `.agents/forge.toml` has no `[tests]` table, so forge-task checks no test record here. The old check
-  (`skills/forge-pr-workflow/scripts/forge/testing.py`) and the `test-author` routing role are still in the
-  code until they are removed (#155).
+- forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
+  with a warning (`scripts/test_forge_task.py`), and `lane start` refuses a routing table that still routes a
+  retired role (`scripts/test_lane_start.py`); both were removed in #155.
 
 ## Changing a principle
 
