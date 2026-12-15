@@ -182,6 +182,16 @@ class ChangedSinceTests(unittest.TestCase):
                 self.commit(source)
                 self.assertEqual(set(self.picked(base)), components)
 
+    def test_the_moved_retirement_lists_pick_their_harness(self) -> None:
+        # Each harness's retired-settings.toml left its configuration tree for installer/legacy/<harness> (#174): a
+        # change to one still syncs that harness, as it did beside its tree.
+        for harness in ("claude", "antigravity", "pi"):
+            with self.subTest(harness=harness):
+                base = self.git("rev-parse", "HEAD")
+                self.write(f"installer/legacy/{harness}/retired-settings.toml", f"# {base}\n")
+                self.commit(harness)
+                self.assertEqual(self.picked(base), [harness])
+
     def test_moved_pi_configuration_picks_pi(self) -> None:
         # The Pi configuration left pi/ for dotfiles/pi, its provenance and project resources for skills/ (#174): a
         # change to one still syncs Pi.
