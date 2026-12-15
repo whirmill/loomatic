@@ -1,7 +1,7 @@
 """`lane start --role`: a role's harness, model and effort from the machine's routing table.
 
-The table is ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml (machine-local; config/routing.example.toml in the
-Loomatic repository documents it): one [roles.<role>] table per role with `kind` and optionally `model` and
+The table is ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml (machine-local; tools/mux/routing.example.toml in
+the Loomatic repository documents it): one [roles.<role>] table per role with `kind` and optionally `model` and
 `effort`, and at most one [roles.<role>.fallback] with the same three keys (one level: no fallback of a
 fallback, no list, no alternative). The fallback is the user's declared second route: `start` takes it only
 when the primary's login check fails or an unexpired quota marker names the primary (quota.py), or with
@@ -43,7 +43,7 @@ LISTED_KEYS = ("role", "provider", "model")
 # The only Pi providers a fallback may name: subscriptions (docs/pi-harness.md). Every other provider, a pay-per-use
 # API (OpenRouter, Anthropic, OpenAI, Google's Gemini API, Bedrock, ...) or one of models.json, is refused.
 PI_SUBSCRIPTIONS = ("google-ai-ultra", "openai-codex")
-EXAMPLE = "config/routing.example.toml"
+EXAMPLE = "tools/mux/routing.example.toml"
 # Roles whose grant is the role itself, not a harness: without [roles.<role>] in the table they start on the
 # explicit --kind, --model and --effort (issue #128); every other role refuses a missing route.
 EXPLICIT_ROLES = ("coordinator",)

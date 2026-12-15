@@ -1,4 +1,4 @@
-# Lane routing table for `lane start <name> --role <role>` (mux/lib/mux_lane/routing.py).
+# Lane routing table for `lane start <name> --role <role>` (tools/mux/lib/mux_lane/routing.py).
 #
 # Copy to ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml (machine-local, never committed) and set the
 # harness, model and effort you want for each role. `lane start --role R` then passes them as
@@ -9,7 +9,7 @@
 #   (an alternative, a list) is refused.
 # - At most one fallback per role, [roles.<role>.fallback], with the same keys and checks. It is never the
 #   role's own route, never has a fallback of its own, and a pi fallback is <provider>/<model> with a
-#   subscription provider (PI_SUBSCRIPTIONS in mux/lib/mux_lane/routing.py); any other provider is refused.
+#   subscription provider (PI_SUBSCRIPTIONS in tools/mux/lib/mux_lane/routing.py); any other provider is refused.
 #   `lane start --role R` takes it only when the primary's login check says it is not logged in, or an
 #   unexpired quota marker names the primary (`lane quota --help`), or with --fallback; it always prints a
 #   `FALLBACK:` line with the reason and records it. --no-fallback forbids it. Nothing else is substituted:

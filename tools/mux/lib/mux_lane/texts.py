@@ -62,7 +62,7 @@ gets `--autocompact 600k` (its record keeps `autocompact`); a coordinator keeps 
 
 `--role writer|review|ops|coordinator` takes the kind, model and effort from that
 role's route in the machine's routing table, ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml
-(the Loomatic checkout's config/routing.example.toml documents it), and prints the
+(the Loomatic checkout's tools/mux/routing.example.toml documents it), and prints the
 route it took, once. Explicit --model and --effort win and pin that route; an explicit
 --kind must be the role's own. A missing table or entry, an unknown or nested key, a list,
 a pi route without a model and an xhigh or max effort in the table are refused before
