@@ -24,6 +24,14 @@ class Stop(Exception):
     """A condition that needs a human; nothing after it was done."""
 
 
+@dataclass(frozen=True)
+class ExpectedJobs:
+    """One [[expected_jobs]] entry: when a changed path matches paths, each job must have passed on the head."""
+    workflow: str            # the workflow file, e.g. .github/workflows/unit.yml (a run's `path`)
+    jobs: tuple[str, ...]    # job names as the run's jobs listing names them (each matrix instance its own)
+    paths: tuple[str, ...]   # GitHub `paths` filter patterns, in order; a leading ! negates
+
+
 @dataclass
 class Repo:
     slug: str
@@ -40,6 +48,7 @@ class Repo:
     warning: str | None = None
     merge_author: str | None = None  # "git": the merge commit's author email is this checkout's user.email
     develop: str | None = None    # the long-lived branch feature PRs target (opt-in); main gets it by promotion
+    expected_jobs: list[ExpectedJobs] = field(default_factory=list)  # opt-in: path-filtered jobs finish verifies
 
 
 def strip_gh_hint(text: str) -> str:

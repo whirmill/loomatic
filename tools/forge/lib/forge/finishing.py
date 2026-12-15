@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .core import Repo, Stop, gh_json, git, remote_sha, require_clean, run, worktrees
 from .issues import close_issues
+from .jobs import expected_jobs_verdict
 from .machines import fast_forward_machines, post_merge_here
 from .policy import announce, head_config
 from .pulls import checks_verdict, merge, view_pr
@@ -136,6 +137,9 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
             run("gh", "pr", "ready", str(args.pr), "-R", repo.slug)
             lines.append("Ready    marked ready for review")
         lines.append(f"Checks   {checks_verdict(repo, args.pr, args.allow_no_checks, develop=bool(develop))}")
+        if repo.expected_jobs and not develop:
+            # Opt-in: the path-filtered jobs the PR's changes call for passed on the head (none run into develop).
+            lines += expected_jobs_verdict(repo, pr, args.head)
         merged = merge(repo, pr, settings, args.head, queue=not develop)
     lines.append(f"Merged   {merged}")
     if develop:
