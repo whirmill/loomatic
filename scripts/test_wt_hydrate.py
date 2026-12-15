@@ -249,6 +249,18 @@ class WtHydrateTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual([row["tool"] for row in self.calls()], ["pnpm", "uv"])
 
+    def test_this_repository_installs_both_workspaces_and_copies_neither(self) -> None:
+        """Loomatic's own root: npm ci (the npm workspace) then uv sync --locked (the uv workspace, with the test kit);
+        no .worktreeinclude, so neither node_modules nor .venv is ever copied (both are recreated)."""
+        names = ("package.json", "package-lock.json", "pyproject.toml", "uv.lock")
+        for name in names:
+            self.assertTrue((REPO / name).is_file(), f"the repository root has no {name}")
+            self.write(name, (REPO / name).read_text())
+        self.assertFalse((REPO / ".worktreeinclude").exists(), "wt-hydrate would copy what a .worktreeinclude selects")
+        done = self.run_hydrate("--no-copy", slot=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([(row["tool"], row["argv"]) for row in self.calls()], [("npm", "ci"), ("uv", "sync --locked")])
+
     def test_no_lockfile_means_no_install(self) -> None:
         self.write("package.json", "{}")
         self.write("pyproject.toml")

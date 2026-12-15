@@ -395,6 +395,12 @@ wt-hydrate --from main --no-install
   JavaScript lockfiles are refused before any step, other lockfiles (bun,
   poetry, Cargo...) are named and skipped. Package managers run with stdin
   closed.
+- In this repository: there is no `.worktreeinclude`, so `wt-hydrate` copies
+  nothing, neither `.venv/` nor `node_modules/` (both gitignored); the root
+  lockfiles make it run `npm ci` (`package-lock.json`, the npm workspace) and
+  `uv sync --locked` (`uv.lock`, the uv workspace with the test kit), which
+  recreate both. A `.worktreeinclude` that selects `node_modules` stays a
+  deliberate opt-in for other repositories: `wt-hydrate` copies it there.
 - One heavy slot for the whole run: outside a slot (`LANE_HEAVY_SLOT` unset)
   it re-runs itself as `lane-heavy -- wt-hydrate ...`, and without `lane-heavy`
   (mux component) it refuses (exit 69), so a bare `wt-hydrate` is limited too. Writing
