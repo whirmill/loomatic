@@ -28,7 +28,7 @@ from loomatic_paths import INSTALL_RECORD, STATE
 SELECTION = "skills/selection.toml"
 MANIFEST = "config/bootstrap.toml"
 # Where each harness that copies exact files keeps the shared skills (Codex mirrors whole directories under a
-# receipt, ~/.codex/skills/.loomatic-managed.json, and retires an unselected one itself: exact_copy over tree_files).
+# receipt, ~/.codex/skills/.loomatic-managed.json, and retires an unselected one itself: exact_copy over assembled).
 TARGETS = {"pi": ".pi/agent/skills", "claude": ".claude/skills", "antigravity": ".gemini/config/skills"}
 # The one repository root an external source may name (a tool's own sources).
 EXTERNAL_ROOT = "tools"

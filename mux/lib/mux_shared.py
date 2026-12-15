@@ -169,7 +169,7 @@ def normalize_remote(url: str | None) -> str | None:
     """`host/owner/repo`, lowercase, for a network remote; None for a local path or file URL.
 
     The same as engram_memory.normalize_remote (pi/.pi/agent/packages/engram-memory/cli) and forge-task's
-    (tools/forge/lib/forge/core.py, installed in the forge-pr-workflow skill), mirrored there because those are installed on their
+    (skills/forge-pr-workflow/scripts/forge/core.py), mirrored there because those are installed on their
     own; scripts/test_lane_core.py keeps them equal.
     """
     if not url or url.startswith(("file:", "/", ".")):
