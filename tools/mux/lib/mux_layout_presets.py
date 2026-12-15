@@ -95,7 +95,7 @@ def review(cwd: str, env: Mapping[str, str], result: str | None) -> Preset:
         target = str(lanes) if lanes.is_dir() else None
     if not tool("lazygit", env):
         git_note: str | None = ("lazygit is not installed: it is opt-in (Loomatic bootstrap: --components nvim, or "
-                                "--dependencies toolkit)")
+                                "--components toolkit)")
     elif not in_git_worktree(Path(cwd)):
         git_note = f"not a Git worktree: {cwd}: run mux-layout review from the worktree to review"
     else:
@@ -112,15 +112,15 @@ def review(cwd: str, env: Mapping[str, str], result: str | None) -> Preset:
 def ops(cwd: str, env: Mapping[str, str], backend: str) -> Preset:
     """btop, `tail -F` on this backend's mux-job logs (a note while there are none), the services every 10 s."""
     btop_note = None if tool("btop", env) else (
-        "btop is not installed (opt-in, Loomatic's toolkit alias): install it with "
-        "python3 installer/sync.py deps install --dependencies btop --yes, or brew install btop, apt install btop")
+        "btop is not installed (opt-in, Loomatic's toolkit component): install it with "
+        "python3 installer/sync.py install --yes --components toolkit, or brew install btop, apt install btop")
     jobs = state_home(env) / "mux-job" / backend
     # The shell in the pane expands the glob: every log there when the line runs.
     logs_line = f"tail -n 20 -F {shlex.quote(str(jobs))}/*.log"
     logs_note = None if any(jobs.glob("*.log")) else f"no mux-job logs yet in {jobs}"
     services_note = None
     if not tool("watch", env):
-        services_note = "watch is not installed: it is opt-in (Loomatic bootstrap: --dependencies toolkit)"
+        services_note = "watch is not installed: it is opt-in (Loomatic bootstrap: --components toolkit)"
     elif not tool("mux-service", env):
         services_note = "mux-service is not on PATH: sync the mux component (Loomatic bootstrap)"
     services_line = f"watch -n {SERVICES_REFRESH_S} mux-service list"

@@ -24,3 +24,9 @@ exclude-newer = "2026-12-09T00:00:00Z"
 # az extension add runs pip in az's environment, and uv tool environments have none: pip at the version the cutoff
 # resolves (docs/bootstrap.md, "az-log-analytics").
 with = ["pip==26.3"]
+
+[tools.ty]
+package = "ty==1.4.0"
+python = "3.13"
+# The day after 1.4.0 reached PyPI (2026-12-10T21:25Z); ty has no runtime dependencies.
+exclude-newer = "2026-12-11T00:00:00Z"

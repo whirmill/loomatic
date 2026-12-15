@@ -264,14 +264,17 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                                    or any(not isinstance(item, str) or item in manifest.get("components", {})
                                           or item == name for item in former)):
             issues.append(f"components.{name}.renamed_from must be a non-empty list of former names no component has")
+    retired_names = retired_dependencies(manifest)
     for name, component in manifest.get("components", {}).items():
-        # An existing home whose install record lists these dependencies counts as having the component.
+        # An existing home whose install record lists these dependencies counts as having the component: its own,
+        # or former ones [retired.dependencies] maps to it.
         adopts = component.get("adopts_dependencies")
         if adopts is not None and (not isinstance(adopts, list) or not adopts or any(
-                not isinstance(item, str) or item not in (component.get("dependencies") or []) for item in adopts)
+                not isinstance(item, str) or (item not in (component.get("dependencies") or [])
+                                              and name not in retired_names.get(item, ())) for item in adopts)
                 or name in defaults):
             issues.append(f"components.{name}.adopts_dependencies must be a non-empty list of the opt-in "
-                          "component's own dependencies")
+                          "component's own dependencies or former ones [retired.dependencies] maps to it")
     for name, component in manifest.get("components", {}).items():
         # A former default: an install without --components keeps it where the home has it (its marker or record).
         former_default = component.get("former_default")
@@ -333,7 +336,8 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
         table = {}
     aliases = manifest.get("aliases", {}).get("dependencies", {})
     for name, carriers in table.items():
-        if name in dependencies or name in aliases:
+        # An alias may keep a key while it lists carriers: its packages that moved (full's toolkit tools).
+        if name in dependencies or name in aliases and not carriers:
             issues.append(f"retired.dependencies.{name} is still a dependency or an alias")
         if not isinstance(carriers, list) or any(not isinstance(item, str) or item not in manifest.get("components", {})
                                                  for item in carriers):

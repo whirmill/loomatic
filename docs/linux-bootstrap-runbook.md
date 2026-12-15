@@ -13,8 +13,8 @@ change made there.
    server binary, [Rex server](#rex-server-linux-only)) and what the harnesses bring (the
    `agent-search`, `agent-shell` and `agent-checks` tools). The opt-in `nvim` component adds Neovim
    `0.12+`, tree-sitter CLI `0.26.1+`, a C compiler, `make`, archive tools, language servers, `stylua`,
-   `ruff` and `lazygit`; the `toolkit` alias (`bat btop watch direnv tree pv gitleaks lazygit`) and
-   `full` (every former default) are opt-in too.
+   `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
+   package lists) and `full` (every former default) are opt-in too.
 2. Installs `antigen` to `~/.antigen/antigen.zsh` and `nvm` to `~/.nvm` with the
    official pinned `install.sh` and `PROFILE=/dev/null`, so repo-managed shell
    files stay authoritative.

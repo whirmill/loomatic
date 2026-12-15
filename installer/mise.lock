@@ -89,6 +89,64 @@ checksum_source = "mise-versions"
 url = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_amd64.tar.gz"
 url_api = "https://api.github.com/repos/derailed/k9s/releases/assets/841831080"
 
+[[tools."aqua:gitleaks/gitleaks"]]
+version = "8.30.1"
+backend = "aqua:gitleaks/gitleaks"
+specifiers = ["8.30.1"]
+
+[tools."aqua:gitleaks/gitleaks"."platforms.linux-arm64"]
+checksum = "sha256:e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+checksum_source = "mise-versions"
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/gitleaks/gitleaks/releases/assets/378332057"
+
+[tools."aqua:gitleaks/gitleaks"."platforms.linux-x64"]
+checksum = "sha256:551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+checksum_source = "mise-versions"
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+url_api = "https://api.github.com/repos/gitleaks/gitleaks/releases/assets/378332058"
+
+[tools."aqua:gitleaks/gitleaks"."platforms.macos-arm64"]
+checksum = "sha256:b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"
+checksum_source = "mise-versions"
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/gitleaks/gitleaks/releases/assets/378332059"
+
+[tools."aqua:gitleaks/gitleaks"."platforms.macos-x64"]
+checksum = "sha256:dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709"
+checksum_source = "mise-versions"
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_x64.tar.gz"
+url_api = "https://api.github.com/repos/gitleaks/gitleaks/releases/assets/378332053"
+
+[[tools."aqua:hadolint/hadolint"]]
+version = "2.16.1"
+backend = "aqua:hadolint/hadolint"
+specifiers = ["2.16.1"]
+
+[tools."aqua:hadolint/hadolint"."platforms.linux-arm64"]
+checksum = "sha256:1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-arm64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/845529324"
+provenance = "github-attestations"
+
+[tools."aqua:hadolint/hadolint"."platforms.linux-x64"]
+checksum = "sha256:a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-x86_64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/845529322"
+provenance = "github-attestations"
+
+[tools."aqua:hadolint/hadolint"."platforms.macos-arm64"]
+checksum = "sha256:9c04539bd0eb6306b07bb42431013ddc2099f3d3e2363449df11709008d61712"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-arm64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/845529327"
+provenance = "github-attestations"
+
+[tools."aqua:hadolint/hadolint"."platforms.macos-x64"]
+checksum = "sha256:a92fe0bfefe1d4aa5082c54ad051f1e9c8b5b21f0a9cfa475867ee1cd5882672"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-x86_64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/845529323"
+provenance = "github-attestations"
+
 [[tools."aqua:hashicorp/terraform-ls"]]
 version = "0.39.1"
 backend = "aqua:hashicorp/terraform-ls"
@@ -181,6 +239,35 @@ url = "https://dl.k8s.io/v1.37.4/bin/darwin/arm64/kubectl"
 checksum = "sha256:c05ca5243893c412800aae8f5fbec76408775bc4df5bff20c0d174cc8a51f410"
 url = "https://dl.k8s.io/v1.37.4/bin/darwin/amd64/kubectl"
 
+[[tools."aqua:nektos/act"]]
+version = "0.2.99"
+backend = "aqua:nektos/act"
+specifiers = ["0.2.99"]
+
+[tools."aqua:nektos/act"."platforms.linux-arm64"]
+checksum = "sha256:e7544abd0d74a06fd63a158a45c0f935c54a3f8759bf4c615034b1eb66d3a950"
+checksum_source = "mise-versions"
+url = "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/nektos/act/releases/assets/802523676"
+
+[tools."aqua:nektos/act"."platforms.linux-x64"]
+checksum = "sha256:244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd"
+checksum_source = "mise-versions"
+url = "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_x86_64.tar.gz"
+url_api = "https://api.github.com/repos/nektos/act/releases/assets/802523673"
+
+[tools."aqua:nektos/act"."platforms.macos-arm64"]
+checksum = "sha256:53e650238211e6af86458c252e896dac30497eb16fecf08dd7fef4d9ce6eec5b"
+checksum_source = "mise-versions"
+url = "https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/nektos/act/releases/assets/802523672"
+
+[tools."aqua:nektos/act"."platforms.macos-x64"]
+checksum = "sha256:67129cc527906cad2cbfe90fbae73d0fc9c077d481c8fea2da874c94e0500203"
+checksum_source = "mise-versions"
+url = "https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_x86_64.tar.gz"
+url_api = "https://api.github.com/repos/nektos/act/releases/assets/802523671"
+
 [[tools."aqua:stern/stern"]]
 version = "1.35.0"
 backend = "aqua:stern/stern"
@@ -209,6 +296,31 @@ checksum = "sha256:6a0b9d99a73a70326fc30079d1b70f03c9593f1b1d441c64a93907e79baec
 checksum_source = "mise-versions"
 url = "https://github.com/stern/stern/releases/download/v1.35.0/stern_1.35.0_darwin_amd64.tar.gz"
 url_api = "https://api.github.com/repos/stern/stern/releases/assets/666034790"
+
+[[tools."aqua:wagoodman/dive"]]
+version = "0.13.1"
+backend = "aqua:wagoodman/dive"
+specifiers = ["0.13.1"]
+
+[tools."aqua:wagoodman/dive"."platforms.linux-arm64"]
+checksum = "sha256:2fcd2cf20f634ccdb41efac44048b204bfc867c115641f37a7420693ed480a18"
+url = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/wagoodman/dive/releases/assets/241842459"
+
+[tools."aqua:wagoodman/dive"."platforms.linux-x64"]
+checksum = "sha256:0970549eb4a306f8825a84145a2534153badb4d7dcf3febd1967c706367c3d0e"
+url = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/wagoodman/dive/releases/assets/241842462"
+
+[tools."aqua:wagoodman/dive"."platforms.macos-arm64"]
+checksum = "sha256:38b7fa95a13e7f4d0b3060c875fe7427c2a0613ecff674bb45156eb34bca0b09"
+url = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/wagoodman/dive/releases/assets/241842465"
+
+[tools."aqua:wagoodman/dive"."platforms.macos-x64"]
+checksum = "sha256:04e4c1bac21be3aef99799cf0e470149a072ea4786be50718aa846cd13746523"
+url = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_amd64.tar.gz"
+url_api = "https://api.github.com/repos/wagoodman/dive/releases/assets/241842456"
 
 [[tools."github:JohnnyMorganz/StyLua"]]
 version = "2.6.0"
@@ -292,6 +404,35 @@ url_api = "https://api.github.com/repos/tamasfe/taplo/releases/assets/257323110"
 checksum = "sha256:898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2"
 url = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-x86_64.gz"
 url_api = "https://api.github.com/repos/tamasfe/taplo/releases/assets/257323116"
+
+[[tools."github:warrensbox/terraform-switcher"]]
+version = "1.21.0"
+backend = "github:warrensbox/terraform-switcher"
+specifiers = ["1.21.0"]
+
+[tools."github:warrensbox/terraform-switcher"."platforms.linux-arm64"]
+checksum = "sha256:59005714f87e5db8c54aa31349d73b3fdb74f0bc4081f7e56714ef50a14f146e"
+checksum_source = "mise-versions"
+url = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/warrensbox/terraform-switcher/releases/assets/843958674"
+
+[tools."github:warrensbox/terraform-switcher"."platforms.linux-x64"]
+checksum = "sha256:ccab30665f0594ce49f942c7b6b3f90d7cf8b826390cce81d9daeccff0d8a6b6"
+checksum_source = "mise-versions"
+url = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/warrensbox/terraform-switcher/releases/assets/843958694"
+
+[tools."github:warrensbox/terraform-switcher"."platforms.macos-arm64"]
+checksum = "sha256:a22c106975f47f99e63053dab4a8f72d293d12399ec0f66eb87703866c67f704"
+checksum_source = "mise-versions"
+url = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/warrensbox/terraform-switcher/releases/assets/843958572"
+
+[tools."github:warrensbox/terraform-switcher"."platforms.macos-x64"]
+checksum = "sha256:ecb12854e49675311df2bd803d264f1d420a48f3357a4586fd39ffcdac58bbb5"
+checksum_source = "mise-versions"
+url = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_amd64.tar.gz"
+url_api = "https://api.github.com/repos/warrensbox/terraform-switcher/releases/assets/843958693"
 
 [[tools."go:golang.org/x/tools/gopls"]]
 version = "0.25.0"

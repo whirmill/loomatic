@@ -316,14 +316,15 @@ def selection_table(value: object, section: str, catalog: SelectionCatalog | Non
             continue
         known: Mapping[str, tuple[str, ...]] = getattr(catalog, kind)
         retired = catalog.retired_dependencies if kind == "dependencies" else {}
-        moved = [name for name in names if name not in known and name in retired]
+        # A retired alias (full) also keeps selecting its remaining members.
+        moved = [name for name in names if name in retired]  # never a dependency (validate_manifest), maybe an alias
         if moved:
             carriers = tuple(component for name in moved for component in retired[name])
             chosen["components"] = tuple(dict.fromkeys((*chosen["components"], *carriers)))
             chosen["deprecations"] = tuple(retired_dependency_notice(
                 name, retired[name], f"overlay: [{section}] dependencies", f"[{section}] components")
                 for name in moved)
-            names = [name for name in names if name not in moved]
+            names = [name for name in names if name not in moved or name in known]
         missing = [name for name in names if name not in known]
         if removed := removed_names(kind, missing):
             # Fail closed like any unknown name, but name the removal and the fix.

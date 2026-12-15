@@ -17,8 +17,8 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
 2. Installs missing dependencies through Homebrew: the minimal defaults (`git`, `zsh`, `herdr`) and what the
    harnesses bring (the `agent-search`, `agent-shell` and `agent-checks` tools; `yamllint` is an exact uv tool
    pin, never Homebrew). The `nvim` component adds Neovim `0.12+`, tree-sitter CLI `0.26.1+`, the language
-   servers, `stylua`, `ruff` and `lazygit`; the `toolkit` alias (`bat btop watch direnv tree pv gitleaks
-   lazygit`; `gitleaks` is an exact release pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
+   servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks
+   lazygit` from the package lists; `gitleaks` is an exact mise pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
    official artifacts, not Homebrew; global npm packages (Pi) go to `~/.local`
    with `--prefix` when npm's global prefix is Homebrew's, so they never write
    into brew-owned paths such as a `pi-coding-agent` formula's
