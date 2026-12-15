@@ -1,8 +1,7 @@
 """What a coordinator lane (a sub-coordinator, `lane start --role coordinator` from a root) may orchestrate.
 
 Its record grants it (api.coordinator_grant); this module bounds it: it drives only the lanes it started (their
-record names it as `parent` and its pane as `coordinator`), whatever the lane_ownership guard's mode, and never
-with --take-over; it never starts another coordinator lane (delegation nests at most one coordinator level); and its
+record names it as `parent` and its pane as `coordinator`); it never starts another coordinator lane (delegation nests at most one coordinator level); and its
 lanes' capabilities stay within its own (delegation never broadens authority). Records, never the environment,
 decide each of these.
 """
@@ -15,7 +14,7 @@ from . import ctx
 from .api import Sub
 from .config import MAX_DEPTH
 from .errors import LaneError
-from .ownership import lane_of
+from .targets import lane_of
 from .state import lane_records
 
 
@@ -36,15 +35,7 @@ def check_scope(sub: Sub, command: str, targets: Iterable[str]) -> None:
         found = lane_of(target, pane_ids=command in ("send", "wait"))
         if found is None or found[2] or not is_child(sub.name, sub.pane, found[1]):
             raise LaneError(f"{target}: not a lane of coordinator lane {sub.name}, which drives only the lanes it "
-                            f"started (--take-over included); its own coordinator or a root drives it")
-
-
-def check_sub_take_over(sub: Sub, take_over: bool) -> None:
-    """A coordinator lane never takes a lane over: its own lanes already name its pane, and a take-over from it
-    would move one to whichever pane its multiplexer variables name (detaching it from the sub's tree)."""
-    if take_over:
-        raise LaneError(f"--take-over is refused inside coordinator lane {sub.name}: its lanes already name its pane "
-                        "as their coordinator; drive them without it (a root takes a lane over)")
+                            f"started; its own coordinator or a root drives it")
 
 
 def check_sub_start(sub: Sub, args: argparse.Namespace) -> None:

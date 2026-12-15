@@ -1192,10 +1192,12 @@ class MachineLaneTests(unittest.TestCase):
                 # The live agent is a replacement with the same name, even if Herdr reused the pane ID.
                 replacement = {**json.loads(mirror.read_text()), "generation": "other", "pane_id": pane}
                 mirror.write_text(json.dumps(replacement))
-                self.routes.unlink()
+                self.routes.unlink(missing_ok=True)
                 closed = self.run_tool("close", "fix-x", FAKE_ASSERT_NAME_RESERVED="1", FAKE_PANE=pane)
                 self.assert_close_did_not_touch_pane(closed, "peer mirror is missing or has a different identity")
-                self.assertFalse(any(line.startswith("box2/") for line in self.routes.read_text().splitlines()))
+                # No multiplexer call at all leaves no route log (close asks no local pane since #159).
+                routes = self.routes.read_text() if self.routes.exists() else ""
+                self.assertFalse(any(line.startswith("box2/") for line in routes.splitlines()))
                 self.assertEqual(self.record(), original)
                 self.assertEqual(json.loads(mirror.read_text()), replacement)
                 self.assertTrue((self.peer / "fix-x.checkpoints").exists())
@@ -1488,7 +1490,9 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(self.record(), original)
         self.assertEqual(mirror.read_text(), "not JSON")
         self.assertFalse((self.state / "lane/fix-x.released").exists())
-        self.assertFalse(any(line.startswith("box2/") for line in self.routes.read_text().splitlines()))
+        # No multiplexer call at all leaves no route log (close asks no local pane since #159).
+        routes = self.routes.read_text() if self.routes.exists() else ""
+        self.assertFalse(any(line.startswith("box2/") for line in routes.splitlines()))
 
     def test_peer_can_confirm_a_pane_closed_even_when_it_cannot_remove_the_mirror(self) -> None:
         self.start()

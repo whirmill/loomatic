@@ -54,8 +54,7 @@ below and prints the model line from its screen. Every root inside Herdr also na
   ([routing](orchestration-routing.md)), and no trust automation beyond the rule below.
 
 `lane close` closes only panes `start` recorded (`<lane>.lane`), never the tab; it refuses a working lane (`--wait`
-waits up to 10 min for it to stop), a lane whose coordinator is another live pane (unless `--take-over`) and a lane
-that still owns a running `mux-job` (`--stop-jobs`); it deletes the lane's done jobs and files its failed, stopped
+waits up to 10 min for it to stop) and a lane that still owns a running `mux-job` (`--stop-jobs`); it deletes the lane's done jobs and files its failed, stopped
 and gone ones in `<lane>/jobs/<name>/` (0700) before the release, on the lane's machine ([mux-job](mux.md#mux-job)).
 Close local lanes from their original Herdr session.
 
@@ -342,7 +341,7 @@ What a coordinator was told about a lane, and what is still owed, lives on the c
   lock. Events: `start`, `send`, `send-failed`, `armed`, the outcomes told (`result`, `checkpoint`, `blocked`, `gone`,
   `failed`, `settled`, `quiet`, `job`, with the wait or watch and its pid), `read` (`result` showed it), `ack`, `ended`
   (timeout, replaced, stopped, coordinator_gone, unreachable, herdr_unresponsive, error, not_delivered) and `close`.
-  It is per lane, not per coordinator: a lane changes coordinator on `--take-over`, and the lane is the unit of start,
+  It is per lane, not per coordinator: the lane is the unit of start,
   close and prune. Lines keep `RESULT:` lines, capped checkpoint texts, states, digests, pids, panes and times, never a
   result body, a brief or a prompt. `start` begins a lane's history; `lane history <lane>` prints it (`--all`, `--json`,
   `--lines N`), also inside a lane.

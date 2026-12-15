@@ -150,7 +150,7 @@ SSH failure (255) stays "not reachable over SSH".
   starts on a guarded peer that cannot verify the session. For a legacy
   coordinator record without a session, automatic close requires the same
   saved SSH target and explicit `default` session; a different or missing
-  route is refused. `--take-over` changes only who can request close.
+  route is refused.
 - A lane's mux-jobs live on its machine: a peer whose `remote
   version` says `lane_jobs` refuses the close there while one runs (or stops
   them with `--stop-jobs`) and files them before releasing the mirror; with a

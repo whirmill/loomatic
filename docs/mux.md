@@ -118,8 +118,8 @@ The first match wins:
    only when asked. On Linux, Herdr is the local terminal UI and Rex a server you drive from the Rex app or CLI.
 
 The same file holds the modes of gated guards, `[guards] <key> = "off" | "warn" | "enforce"` (default `warn`;
-`MUX_GUARD_<KEY>` overrides it for one call), for example `lane_ownership`
-([orchestration](orchestration.md#lane-ownership)).
+`MUX_GUARD_<KEY>` overrides it for one call), for example `lane_admission`
+([orchestration](orchestration.md#who-drives-a-lane)).
 
 Nothing else: there is no built-in default backend ([#142](https://github.com/whirmill/loomatic/issues/142)), and
 both backends stay installed. With no choice (outside a session, no `MUX_BACKEND`, no config):
@@ -719,22 +719,20 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   `--coalesce-s` batches summary checkpoints the same way on Rex and Herdr, streamed or polled.
 - **Across backends.** A lane is driven through the backend its record names, whichever launcher runs:
   `lane status` and `close` judge a Rex lane on Rex and a Herdr lane on Herdr, whichever backend runs them. A coordinator
-  pane is judged on its own multiplexer by its ID (`block:…` is Rex), so a lane whose coordinator still
-  lives is refused `close` to any other caller without `--take-over`, from either launcher, and `send`, `allow`,
-  `brief` and `put` go through the gated `lane_ownership` guard the same way, on Rex and Herdr alike (a
-  `--machine` lane's `send` is judged on its own machine too, from its mirror record;
-  [orchestration](orchestration.md#lane-ownership)). One writer per
+  pane is judged on its own multiplexer by its ID (`block:…` is Rex): `status` marks a lane whose coordinator
+  is gone as orphaned, from either launcher; who started a lane never blocks another pane
+  ([orchestration](orchestration.md#who-drives-a-lane)). One writer per
   worktree and the lane budget count the live lanes of both, and the budget their live coordinators and
   mirrored lanes too ([lane start admission](orchestration.md#heavy-commands-and-machine-load)).
 - **Sub-coordinators.** A coordinator lane (`lane start --role coordinator`, from a root) is engine-level: its
   grant (its own record, by name, pane and generation, bound to the caller's process tree through the record's
   `multiplexer` route as the exec-time guard binds a lane), its depth and scope (its lanes' `coordinator` pinned
-  to its own pane, `--take-over` refused), the status tree and `close --cascade` work the same on Rex and Herdr, locally and with `--machine` (the mirror carries `depth`, `parent` and
+  to its own pane), the status tree and `close --cascade` work the same on Rex and Herdr, locally and with `--machine` (the mirror carries `depth`, `parent` and
   `orchestrate`); [orchestration](orchestration.md#sub-coordinators-coordinator-lanes).
 - **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`mux/lib/mux_lane/guards.py`):
   `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`; an invalid
-  value reads as `warn`. The same on both backends; `lane_admission` and `lane_ownership` use it, and their modes
-  (`off`, `warn`, `enforce`) are in [orchestration](orchestration.md#lane-ownership).
+  value reads as `warn`. The same on both backends; `lane_admission` uses it
+  ([orchestration](orchestration.md#who-drives-a-lane)).
 - **Close.** `rex block close`, checked gone; the record is released with its generation as on Herdr.
 - **Notices.** Rex has no notification call: what Herdr shows as a notification (a checkpoint, a refused
   async wait, a Codex thread a wait could not wake) is an OSC 9 notification on the caller's terminal, and a

@@ -218,7 +218,7 @@ answered what; one level covers a project per sub-coordinator).
   and its pane, its generation matching) holds `role = "coordinator"`, `orchestrate = true` and `depth = 1`
   (`coordinator_grant()`); anything missing, unreadable or different refuses (fail closed). A real `prune` and
   `quota clear` stay a root's. `mux/lib/mux_lane/scope.py` limits a coordinator lane to the
-  lanes it started (`parent` and `coordinator` in their records, `--take-over` included), refuses its `start
+  lanes it started (`parent` and `coordinator` in their records), refuses its `start
   --role coordinator` (`MAX_DEPTH = 2` in `mux/lib/mux_lane/config.py`) and any `--allow` or `lane allow`
   beyond its own capabilities; `scripts/test_lane_sub_coordinator.py` checks each, on Rex and Herdr, local and
   `--machine`.
