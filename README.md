@@ -42,11 +42,10 @@ and where each rule is enforced are in [principles](docs/principles.md).
 - **Root sessions, not subagents:** delegated work runs as a separate harness
   session in its own pane and worktree (one writer each), and the coordinating
   session keeps the authority and checks the result.
-- **Fail closed:** where a mistake is costly (a merge, a push to the default
-  branch or a mirror, a force push, production), a delegated lane needs explicit
-  permission from the coordinator, and inside a lane a command the guard cannot
-  parse is refused; the guard is friction against mistakes, not a security
-  boundary.
+- **Fail closed:** where a mistake is costly (billing settings, secrets,
+  irreversible forge actions such as a merge or a force push), the tooling refuses
+  what it cannot verify, the server's rules hold where the forge offers them, and
+  the owner's approval elsewhere.
 - **Your accounts, no surprises:** no paid usage, highest effort levels
   (`xhigh`/`max`) or model/provider fallback without your decision; the one
   fallback is a subscription route you declare for a role, always reported.
@@ -184,7 +183,7 @@ runs on the default branch after each promotion. Details:
 | [repository-map.md](docs/repository-map.md) | layout, bootstrap flow, where each concern lives |
 | [macos-bootstrap-runbook.md](docs/macos-bootstrap-runbook.md), [linux-bootstrap-runbook.md](docs/linux-bootstrap-runbook.md) | platform setup and checks |
 | [pi-harness.md](docs/pi-harness.md), [claude-code.md](docs/claude-code.md), [codex.md](docs/codex.md), [antigravity.md](docs/antigravity.md) | harness runbooks |
-| [orchestration.md](docs/orchestration.md) with [authority](docs/orchestration-authority.md), [lane commands](docs/orchestration-coordination.md), [machines](docs/orchestration-machines.md) and [routing](docs/orchestration-routing.md) | root-only delegation on Rex or Herdr: lane authority and the guard, lane start/wait/result mechanics, lanes on other machines, role routing |
+| [orchestration.md](docs/orchestration.md) with [lane commands](docs/orchestration-coordination.md), [machines](docs/orchestration-machines.md) and [routing](docs/orchestration-routing.md) | root-only delegation on Rex or Herdr: lane authority and the guard, lane start/wait/result mechanics, lanes on other machines, role routing |
 | [herdr.md](docs/herdr.md) | Herdr preferences, plugins, services and the optional `herdr-app` component (Herdr desktop app on macOS, herdr-core on Linux) |
 | [mux.md](docs/mux.md) | multiplexer-neutral `lane`, `lane-heavy`, `mux-layout`, `mux-service`, and `mux-job` (background jobs on either backend; Rex/Herdr parity): backend choice, env names, lane on Rex |
 | [notify.md](docs/notify.md) | root notifier: forward a root session's questions to an ntfy server (`mux notify on/off/status/test`), what is sent, privacy |

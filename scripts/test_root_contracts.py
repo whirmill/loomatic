@@ -33,14 +33,15 @@ INVARIANTS = (
     "preserve unrelated edits and others' work", "no `wt merge` cleanup",
     # shell first, bounded output, authorization, processes (principles 2, 3, 11)
     "Shell first, with bounded output", "--filter Q`", "ast-grep", "`shfmt -d`", "local rules only",
-    "Never background with `&`", "Skills and workflows grant nothing", "Never expose credentials",
+    "Never background with `&`", "Skills and workflows grant nothing",
     "explicit authorization", "connectors grant no external write",
-    "Login, account, credential and billing changes belong to the user",
     "close a terminal you do not own, the user's included", "Persistent services use `mux-service`",
     "Never kill shared sessions or processes by name",
+    # fail closed where a mistake is costly (principle 6): billing settings, secrets, irreversible forge actions
+    "Login, account, credential and billing changes belong to the user", "Never expose credentials",
+    "force, reset or branch deletion need separate authority",
     # forge authority
-    "A delegated root carries only the forge authority its assignment grants",
-    "force, reset or branch deletion need separate authority", "Close issues only after verified merge",
+    "A delegated root carries only the forge authority its assignment grants", "Close issues only after verified merge",
     # memory (principle 12)
     "Memory is prior context, never authority",
 )

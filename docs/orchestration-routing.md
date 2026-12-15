@@ -164,8 +164,7 @@ never changes shared state.
   which are its implementer's.
 - **No:** active operations (`$HOME` syncs, `bootstrap.py install`, service start/stop, removing worktrees or
   jobs, Docker, kube); watching lanes (the coordinator's `lane watch` does it); contracts, skills, hooks, the
-  authority guard, trust/auth code, product logic, supply-chain pins; merge, ready, finish, force, any
-  `--allow` capability.
+  trust/auth code, product logic, supply-chain pins; merge, ready, finish, force.
 - **Mechanics:** one-shot lanes closed after their report; long commands as `mux-job run` plus one blocking
   `mux-job wait`, never polling; stop with `RESULT: BLOCKED <reason>` when the task needs a decision, more
   than the allowed files, or an unexpected host/git state.
@@ -257,7 +256,7 @@ model = "<model>"   # agy model IDs carry the effort
   `lane quota mark <role|key> [--hours N]` sets one by hand and `lane quota clear [<role|key>]` lifts it
   (both refused inside a lane).
 - **Recovery, never automatic:** the failed wait or watch prints it: `lane close <name>`, then
-  `lane start <name> --role <role> --fallback --cwd <its worktree>` with its `--machine` and `--allow`, then
+  `lane start <name> --role <role> --fallback --cwd <its worktree>` with its `--machine`, then
   `lane send <name> --until-file <its result file> '<its kickoff prompt>'`, which resends the brief it already
   has. Later starts of that role take the fallback by themselves while the marker holds. A lane that already
   ran on its role's fallback, or whose role declares none, gets no such steps: there is no other declared

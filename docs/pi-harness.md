@@ -298,20 +298,10 @@ Herdr tab), or stops a job
 (`/jobs tail|focus|stop <name>`). `scripts/test_pi_background.mjs` tests it on a stub SDK;
 `scripts/check_pi_background.mjs` (a Pi runtime check) runs it on the pinned Pi's real `bash`.
 
-As a lane, the same package's `lane-authority.ts` blocks `bash` calls the lane
-was not granted (gh pr merge, forge-task ready/finish, mirror pushes,
-production kube contexts) through the mux component's guard
-(`~/.local/lib/mux/lane_authority.py`, on the interpreter the bootstrap recorded,
-`~/.local/lib/loomatic/python3`)
-([lane authority](orchestration.md#lane-authority)); in every session, a coordinator
-included, it blocks a backgrounding `&` with guidance to use `mux-job`, `mux-service` and
-`job_wait`; outside a lane that is the only rule. Inside a lane an unusable
-interpreter, a missing guard, a spawn error, a crash or non-zero exit, a timeout
-or an unreadable answer blocks the call with the cause and the fix
-([principle 6](principles.md#6-fail-closed-where-a-mistake-is-expensive)); a
-coordinator is let through in each case. The root notifier
-(`root-notify.ts`) runs on the same recorded interpreter, and sends nothing
-without it.
+The lane authority guard's `lane-authority.ts` is retired (#167;
+[lane authority](orchestration.md#lane-authority)): the `pi` component retires the installed copy by fingerprint.
+The root notifier (`root-notify.ts`) runs on the interpreter the bootstrap recorded
+(`~/.local/lib/loomatic/python3`), and sends nothing without it; a lane registers `lane_wait` too.
 
 Use task-owned Rex or Herdr panes with explicit IDs and --no-focus; no nested
 tmux. Shared project service sessions remain shared, not task-owned.
