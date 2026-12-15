@@ -64,7 +64,7 @@ jobs:
         with:
           node-version: "24.24.0" # config/bootstrap.toml [dependencies.pi-coding-agent] node_version
 
-      # basedpyright for scripts/check_lane_types.py, which fails in CI without it: the lsp-python pin and npm
+      # basedpyright for tools/mux/tests/check_lane_types.py, which fails in CI without it: the lsp-python pin and npm
       # cutoff of config/bootstrap.toml.
       - &install-basedpyright
         name: Install basedpyright

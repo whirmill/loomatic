@@ -14,7 +14,8 @@ own last-failed record leaves those out): check_all.py retries exactly them.
 
 STARTED_IN_A_TEST tells a conftest whether this run was started by a test of an outer run (pytest sets
 PYTEST_CURRENT_TEST only while a test runs, and xdist workers start without it); the hermetic environment drops that
-variable, so this is the one place that still knows (scripts/conftest.py gives such a run its own fake-rex run id).
+variable, so this is the one place that still knows (tools/mux/tests/conftest.py gives such a run its own fake-rex
+run id).
 """
 from __future__ import annotations
 
