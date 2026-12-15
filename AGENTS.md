@@ -28,7 +28,7 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 - No paid usage, `xhigh`/`max` effort or automatic model/provider fallback without the user's decision; the
   one exception is a subscription fallback the user declared for `lane start --role`, always reported, never
   moving a running lane.
-- Rex and Herdr are peers (goal, #141; no built-in default backend, #142): core orchestration
+- Rex and Herdr are peers (goal, #141; no built-in default backend): core orchestration
   changes land on both; a native extra goes in `docs/mux.md`'s capability table, and a command needing it on
   the other backend exits 69 naming the gap (in code for `mux-service closed`; the capability flags are in
   `mux_shared.py`), never a poor emulation.

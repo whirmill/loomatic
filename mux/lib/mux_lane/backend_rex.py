@@ -63,7 +63,7 @@ from mux_rex import client
 from mux_rex.client import NOT_FOUND, UNREACHABLE
 
 from . import ctx
-from .backend import Event
+from .backend import Event, pick_workspace
 from .config import (
     CALL_S, FILE_BACKSTOP_S, SCREEN_TAIL, SETTLED_UNTIL, SHELLS, START_READY_S, SUBMIT_MS, TRUST_READY_MS,
 )
@@ -579,6 +579,12 @@ class RexBackend:
     def own_pane_env(self) -> str | None:
         return os.environ.get("REX_BLOCK") or None
 
+    def resolve_workspace(self, value: str) -> str:
+        """`--workspace`: the ID of the Rex session with that ID or label (on the Rex host, if any): a label kept as
+        the lane's workspace_id would fail every later call that needs a session ID."""
+        rows = rex_json("ls", "--json").get("sessions") or []
+        return pick_workspace(rows, value, "session_id", "Rex session", "rex ls")
+
     def panes(self, local: bool = False) -> list[dict]:
         """Every block of every session (a lane's block may be moved to another session); `local`: this
         machine's server, not the lane's host."""
@@ -885,7 +891,7 @@ class RexBackend:
     def host_session(self, explicit: str | None, coordinator_session: str | None) -> tuple[str, dict | None]:
         """The lane host's session for the coordinator's project: (its ID, None), or (its label, {"create_session":
         label}) when the host has none, which open_lane creates with the lane's window as its first (no idle shell
-        is left behind). `--workspace` names a session there as is."""
+        is left behind). `--workspace` names a session there (starting.start resolved it to its ID)."""
         if explicit:
             return explicit, None
         project = None

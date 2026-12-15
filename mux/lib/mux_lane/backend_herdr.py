@@ -22,7 +22,7 @@ import herdr_shared
 import mux_shared
 
 from . import ctx
-from .backend import Event
+from .backend import Event, pick_workspace
 from .config import CALL_S, LANE_NAME, START_READY_S, SUBMIT_MS
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
@@ -333,6 +333,11 @@ class HerdrBackend:
 
     def own_pane_env(self) -> str | None:
         return os.environ.get("HERDR_PANE_ID") or None
+
+    def resolve_workspace(self, value: str) -> str:
+        """`--workspace`: the ID of the Herdr workspace with that ID or label (on the pinned machine, if any)."""
+        rows = herdr_json("workspace", "list").get("workspaces") or []
+        return pick_workspace(rows, value, "workspace_id", "Herdr workspace", "herdr workspace list")
 
     def panes(self, local: bool = False) -> list[dict]:
         return herdr_json("pane", "list", local=local).get("panes") or []

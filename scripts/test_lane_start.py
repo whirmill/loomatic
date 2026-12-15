@@ -28,7 +28,7 @@ class LifecycleStartTests(LifecycleTestCase):
 
     def test_start_places_names_and_starts_with_full_access(self) -> None:
         # A Claude lane starts lean: never the Chrome integration.
-        for kind, flags in (("claude", "--permission-mode bypassPermissions --no-chrome --model opus"),
+        for kind, flags in (("claude", "--permission-mode bypassPermissions --no-chrome --autocompact 600k --model opus"),
                             ("codex", "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust "
                                       "-m gpt-6.1-sol -c model_reasoning_effort=high")):
             with self.subTest(kind=kind):
@@ -60,6 +60,56 @@ class LifecycleStartTests(LifecycleTestCase):
                          " export LOOMATIC_LANE=lane-codex LOOMATIC_LANE_ALLOW= "
                          f"LOOMATIC_LANE_GENERATION={generation['lane-codex']}")
         self.assertIn("model: Opus 5.5", self.run_tool("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd)).stdout)
+
+    def test_opus_non_coordinator_starts_pin_autocompact_and_records_it(self) -> None:
+        cases = (
+            ("opus-default", "claude", "Opus 5.5", None, True),
+            ("opus-explicit-role", "claude", "claude-opus-5-5", "writer", True),
+            ("coordinator", "claude", "opus", "coordinator", False),
+            ("sonnet", "claude", "claude-sonnet-5-5", None, False),
+            ("haiku", "claude", "claude-haiku-5-5", None, False),
+            ("no-model", "claude", None, None, False),
+            ("codex-opus", "codex", "opus", None, False),
+            ("pi-opus", "pi", "openrouter/anthropic/claude-opus-5.5", None, False),
+            ("agy-opus", "agy", "opus", None, False),
+        )
+        env = self.routing(self.ROUTES)
+        for name, kind, model, role, expected in cases:
+            with self.subTest(name=name):
+                args = ["start", name, "--kind", kind, "--cwd", str(self.cwd)]
+                if model is not None:
+                    args.extend(("--model", model))
+                if role is not None:
+                    args.extend(("--role", role))
+                if kind in ("codex", "pi") or role == "coordinator":
+                    args.extend(("--effort", "high"))
+                args.append("--force")
+                result = self.run_tool(*args, **(env if role == "writer" else {}))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                start = self.calls_of("agent start")[-1]
+                self.assertEqual(start.count("--autocompact"), 1 if expected else 0, start)
+                if expected:
+                    self.assertIn("--autocompact 600k", start)
+                record = json.loads((Path(self.tmp.name) / f"xdg/lane/{name}.lane").read_text())
+                self.assertEqual(record.get("autocompact"), "600k" if expected else None)
+
+    def test_start_workspace_label_resolves_to_its_id(self) -> None:
+        # `--workspace <label>`: the record keeps the workspace's ID (later calls need an ID), the tab opens there.
+        lanes = Path(self.tmp.name) / "xdg/lane"
+        started = self.run_tool("start", "lane-label", "--kind", "claude", "--cwd", str(self.cwd), "--workspace", "other")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertEqual(json.loads((lanes / "lane-label.lane").read_text())["workspace_id"], "w2")
+        self.assertIn("--workspace w2 ", self.calls_of("tab create")[-1])
+
+    def test_start_workspace_unknown_label_is_refused_before_anything_is_created(self) -> None:
+        lanes = Path(self.tmp.name) / "xdg/lane"
+        tabs = self.calls_of("tab create")
+        refused = self.run_tool("start", "lane-nowhere", "--kind", "claude", "--cwd", str(self.cwd),
+                                "--workspace", "nowhere")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn("--workspace nowhere: no Herdr workspace has that ID or label", refused.stderr)
+        self.assertEqual(self.calls_of("tab create"), tabs)
+        self.assertEqual(sorted(path.name for path in lanes.glob("lane-nowhere*")), [])
 
     def test_a_lane_tab_shell_starts_with_the_lane_marker(self) -> None:
         # The marker is in the new tab's environment from its creation (herdr tab create --env), before its shell's

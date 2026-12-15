@@ -79,8 +79,10 @@ def build_parser() -> argparse.ArgumentParser:
     begin.add_argument("--cwd", required=True, help="the lane's worktree")
     begin.add_argument("--model", help="model to pass to the CLI (Pi: also needed for the login check)")
     begin.add_argument("--effort", help="reasoning effort (Codex model_reasoning_effort, Claude and agy --effort, Pi --thinking)")
-    begin.add_argument("--workspace", help="default: your own pane's workspace (with --machine: the workspace "
-                                           "there labeled like yours, created without focus when missing)")
+    begin.add_argument("--workspace", help="a workspace's (Rex: session's) ID or unique label, recorded as its ID; "
+                                           "an unknown one is refused. Default: your own pane's workspace (with "
+                                           "--machine: the workspace there labeled like yours, created without "
+                                           "focus when missing)")
     begin.add_argument("--machine", help={"rex": "a Rex host (rex hosts): start the lane on its Rex server",
                                           None: "a Rex host (rex hosts) on Rex, a saved Herdr machine (herdr "
                                                 "machine list) on Herdr: start the lane there"}.get(

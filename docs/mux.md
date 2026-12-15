@@ -43,8 +43,7 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
   and `mux_shared.require_capability`, the exit-69 refusal. Today `mux-service closed` (the hook a pane's state
   change runs, Herdr's laneguard plugin) needs `pane-state-hook`: on Rex it exits 69 naming the gap.
 - **No backend is preferred.** Rex-first or Herdr-first wording, ordering or defaults are bugs. There is no
-  built-in default backend ([#142](https://github.com/whirmill/loomatic/issues/142); see
-  [Backend choice](#backend-choice)).
+  built-in default backend (see [Backend choice](#backend-choice)).
 
 Known gaps against this rule are tracked in [#141](https://github.com/whirmill/loomatic/issues/141); they are bugs
 to fix, not capabilities.
@@ -123,7 +122,7 @@ The same file holds the modes of gated guards, `[guards] <key> = "off" | "warn" 
 `MUX_GUARD_<KEY>` overrides it for one call), for example `lane_ownership`
 ([orchestration](orchestration.md#lane-ownership)).
 
-Nothing else: there is no built-in default backend ([#142](https://github.com/whirmill/loomatic/issues/142)), and
+Nothing else: there is no built-in default backend, and
 both backends stay installed. With no choice (outside a session, no `MUX_BACKEND`, no config):
 
 - `mux backend` prints `none (...)` and exits 0 (`--json`: `"backend": null`).
@@ -664,7 +663,8 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   and a call that names no recorded lane use the launcher's backend. `--machine HOST` runs the lane on
   a Rex host (below).
 - **Start.** `lane start` opens a window labeled after the lane in your session (the one holding
-  `$REX_BLOCK`; else `--workspace SESSION`), without focus, labels its block the same, and passes the
+  `$REX_BLOCK`; else `--workspace SESSION`, a session's ID or unique label, recorded as its ID; an unknown one
+  is refused before anything is created), without focus, labels its block the same, and passes the
   lane's environment with `rex window new --env`: `LOOMATIC_LANE`, `LOOMATIC_LANE_ALLOW`,
   `LOOMATIC_LANE_GENERATION` and the harness defaults (a lean Claude lane). The window runs
   `mux_rex/lane_runner.py` through your interactive login shell. The runner waits for the lane's start
