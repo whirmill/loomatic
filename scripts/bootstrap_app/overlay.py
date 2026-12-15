@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import billing_config
 from bootstrap_journal import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from render_contracts import INSTALLED as CONTRACTS, PROFILE, parse_profile
@@ -65,7 +66,8 @@ class AllowedTarget:
     overlay changes the file)."""
 
     mode: int
-    check: str  # profile: the contract profile schema; mux-config: TOML with a valid backend; toml: valid TOML; text: UTF-8
+    check: str  # profile: the contract profile schema; mux-config: TOML with a valid backend; billing: the billing
+    # overrides' schema (billing_config); toml: valid TOML; text: UTF-8
     dependents: tuple[tuple[str, str], ...] = ()  # (component, installed marker relative to the home)
     xdg_config: str | None = None  # the path under ${XDG_CONFIG_HOME:-~/.config} its reader uses
 
@@ -79,6 +81,9 @@ ALLOWED_TARGETS: dict[str, AllowedTarget] = {
     # This machine's multiplexer backend outside a Rex or Herdr session (`mux backend set`, docs/mux.md).
     "~/.config/mux/config.toml": AllowedTarget(0o644, "mux-config", xdg_config="mux/config.toml"),
     "~/.codex/config.local.toml": AllowedTarget(0o600, "toml", dependents=(("codex", ".codex/config.toml"),)),
+    # The Claude Code and Antigravity billing overrides (billing_config, issue #160), read only by their mergers.
+    "~/" + billing_config.BILLING_LOCAL: AllowedTarget(0o644, "billing", dependents=(
+        ("claude", ".claude/settings.json"), ("antigravity", ".gemini/antigravity-cli/settings.json"))),
     "~/.ssh/config.local": AllowedTarget(0o600, "text"),
     "~/.gitconfig.local": AllowedTarget(0o644, "text"),
     # direnv's user config: helper functions an .envrc calls (paths only, never secrets) and its [global] options.
@@ -271,6 +276,11 @@ def check_content(name: str, source: Path, content: bytes) -> None:
         if check == "mux-config" and data.get("backend") not in MUX_BACKENDS:
             raise BootstrapError(f"overlay: {source} (for {name}) needs backend = \"rex\" or \"herdr\" "
                                  "(this machine's multiplexer outside a session; docs/mux.md, Backend choice)")
+    elif check == "billing":
+        try:
+            billing_config.parse_overrides(text)
+        except ValueError as error:
+            raise BootstrapError(f"overlay: {source} (for {name}): {error}") from None
 
 
 def file_table(value: object, section: str) -> dict[str, object]:
