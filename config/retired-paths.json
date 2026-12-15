@@ -404,5 +404,8 @@
         "a0b90d1563c22ee9f402fc520cb49a62dce2fa8c5b9d567851d6ddf7d56d3264"
       ]
     }
+  },
+  "discord": {
+    "~/.local/bin/discord": "997a4cc643e73ebc4102e355f41ccdc7cca653f67a0736e18730714cfcc6da7a"
   }
 }

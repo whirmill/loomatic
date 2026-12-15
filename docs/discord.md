@@ -1,14 +1,14 @@
 # Discord bot CLI
 
 Agent sessions drive a configured Discord bot, in the servers it belongs to,
-with the `discord` CLI and the shared `discord` skill. Nothing keeps a
+with the `discord-bot` CLI and the shared `discord` skill. Nothing keeps a
 connection open: every command is one or a few REST API v10 calls, and `wait`
 polls.
 
-Source: `discord/bin/discord`, a launcher over the `discord/lib/discord_cli` package (standard library Python). Skill:
+Source: `tools/discord/bin/discord-bot`, a launcher over the `tools/discord/lib/discord_cli` package (standard library Python). Skill:
 `skills/discord/SKILL.md`, an optional skill of `skills/selection.toml`: Claude Code, Codex, Pi and Antigravity get it
 only where this component is installed.
-Test: `scripts/test_discord_cli.py` (hermetic, fake HTTP).
+Test: `tools/discord/tests/test_discord_cli.py` (hermetic, fake HTTP).
 
 ## Setup
 
@@ -18,7 +18,9 @@ Test: `scripts/test_discord_cli.py` (hermetic, fake HTTP).
    python3 scripts/bootstrap.py install --yes --skip-dependency-install --components discord,pi,claude,codex,antigravity
    ```
 
-   It installs `~/.local/bin/discord` and `~/.local/lib/discord/discord_cli`, and the harnesses synced in the same
+   It installs `~/.local/bin/discord-bot` (not `discord`: the Linux Discord client installs a `discord` executable;
+   an unedited `~/.local/bin/discord` of the former name moves into the bootstrap backup, an edited one stays and
+   is reported) and `~/.local/lib/discord/discord_cli`, and the harnesses synced in the same
    run get the `discord` skill. A harness synced later gets it too while
    the component is installed: its install writes the marker `~/.local/state/loomatic/discord.installed`, which also
    keeps it current in later `install --changed-since installed` runs; machines without it never get it. Once the
@@ -198,43 +200,43 @@ A 403 names the missing permission or intent.
 ## Examples
 
 ```sh
-discord guilds
-discord channels --guild MyServer
-discord read '#general' --guild MyServer --limit 10
+discord-bot guilds
+discord-bot channels --guild MyServer
+discord-bot read '#general' --guild MyServer --limit 10
 
 # Ask and collect replies: capture the last id first, then wait after it.
-last=$(discord --json read '#general' --guild MyServer --limit 1 | jq -r '.[-1].id')
-discord send '#general' --guild MyServer 'Deploy done, anything broken?'
-discord --json wait '#general' --guild MyServer --after "$last" --timeout 15m
+last=$(discord-bot --json read '#general' --guild MyServer --limit 1 | jq -r '.[-1].id')
+discord-bot send '#general' --guild MyServer 'Deploy done, anything broken?'
+discord-bot --json wait '#general' --guild MyServer --after "$last" --timeout 15m
 
-discord send '#general' --guild MyServer --reply-to 1234567890123456789 --file notes.md
-discord --dry-run send '#general' --guild MyServer 'Q3 report' --attach report.pdf --attach report.docx
-discord channel-perms '#ops' --guild MyServer --show
-discord --dry-run channel-perms '#ops' --guild MyServer @everyone --deny send_messages
-discord channel-perms '#ops' --guild MyServer @everyone --deny send_messages --yes --reason 'freeze'
-discord role-create helpers --guild MyServer --color '#5865f2' --mentionable
-discord role-edit helpers --guild MyServer --grant manage_messages --yes --reason 'moderation'
-discord --dry-run role-edit helpers --guild MyServer --above Mod
-discord role-add someuser helpers --guild MyServer --yes
-discord --json threads '#general' --guild MyServer          # find e.g. the standup thread
-discord thread-create '#general' --guild MyServer 'Follow-up' --message 1234567890123456789
-discord send 1575000000000000000 'Posted in the thread'        # a thread id is a channel target
-discord react '#general' --guild MyServer 1234567890123456789 👀      # working on a reply
-discord typing '#general' --guild MyServer --for 5m &                # human shell only: an agent runs it with mux-job
-discord send '#general' --guild MyServer --reply-to 1234567890123456789 'Done: ...'
-discord unreact '#general' --guild MyServer 1234567890123456789 👀
-discord --dry-run channel-move '#😂memes' --guild MyServer --after '#💬general'
-discord channel-move '#📦server-ad' --guild MyServer --category '🗄 archive' --sync-perms --yes --reason 'archive'
-discord channel-move '🛡️ staff' --guild MyServer --last
-discord layout --guild MyServer > layout.json      # edit the order, then preview and apply it
-discord --dry-run layout-apply layout.json
-discord layout-apply layout.json --yes --reason 'reorganize channels'
-discord webhooks --guild MyServer
-discord webhook-create '#🧾logs' --guild MyServer deploy-alerts --show-url   # prints the secret URL once
-discord webhook-delete deploy-alerts --guild MyServer --yes --reason 'rotated'
-discord timeout someuser --guild MyServer --duration 1h --yes --reason 'spam'
-discord --dry-run attachments '#general' --guild MyServer 1234567890123456789
-discord --json attachments '#general' --guild MyServer 1234567890123456789 --out "$TMPDIR/discord-files" --type 'image/*'
+discord-bot send '#general' --guild MyServer --reply-to 1234567890123456789 --file notes.md
+discord-bot --dry-run send '#general' --guild MyServer 'Q3 report' --attach report.pdf --attach report.docx
+discord-bot channel-perms '#ops' --guild MyServer --show
+discord-bot --dry-run channel-perms '#ops' --guild MyServer @everyone --deny send_messages
+discord-bot channel-perms '#ops' --guild MyServer @everyone --deny send_messages --yes --reason 'freeze'
+discord-bot role-create helpers --guild MyServer --color '#5865f2' --mentionable
+discord-bot role-edit helpers --guild MyServer --grant manage_messages --yes --reason 'moderation'
+discord-bot --dry-run role-edit helpers --guild MyServer --above Mod
+discord-bot role-add someuser helpers --guild MyServer --yes
+discord-bot --json threads '#general' --guild MyServer          # find e.g. the standup thread
+discord-bot thread-create '#general' --guild MyServer 'Follow-up' --message 1234567890123456789
+discord-bot send 1575000000000000000 'Posted in the thread'        # a thread id is a channel target
+discord-bot react '#general' --guild MyServer 1234567890123456789 👀      # working on a reply
+discord-bot typing '#general' --guild MyServer --for 5m &                # human shell only: an agent runs it with mux-job
+discord-bot send '#general' --guild MyServer --reply-to 1234567890123456789 'Done: ...'
+discord-bot unreact '#general' --guild MyServer 1234567890123456789 👀
+discord-bot --dry-run channel-move '#😂memes' --guild MyServer --after '#💬general'
+discord-bot channel-move '#📦server-ad' --guild MyServer --category '🗄 archive' --sync-perms --yes --reason 'archive'
+discord-bot channel-move '🛡️ staff' --guild MyServer --last
+discord-bot layout --guild MyServer > layout.json      # edit the order, then preview and apply it
+discord-bot --dry-run layout-apply layout.json
+discord-bot layout-apply layout.json --yes --reason 'reorganize channels'
+discord-bot webhooks --guild MyServer
+discord-bot webhook-create '#🧾logs' --guild MyServer deploy-alerts --show-url   # prints the secret URL once
+discord-bot webhook-delete deploy-alerts --guild MyServer --yes --reason 'rotated'
+discord-bot timeout someuser --guild MyServer --duration 1h --yes --reason 'spam'
+discord-bot --dry-run attachments '#general' --guild MyServer 1234567890123456789
+discord-bot --json attachments '#general' --guild MyServer 1234567890123456789 --out "$TMPDIR/discord-files" --type 'image/*'
 ```
 
 Agents follow the skill: write only when asked, preview admin and destructive

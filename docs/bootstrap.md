@@ -259,7 +259,7 @@ on the `python3` first on `PATH`, and fail closed with one line naming the fix w
 is missing or not an executable file (Antigravity's Engram hook answers with that line
 as an injected message instead: memory never blocks a session). The Python launchers
 the install copies into `~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`,
-`via-mac-egress`, `wt-hydrate`, `git-ff-default`, `discord`, `rex-app-settings`) start on
+`via-mac-egress`, `wt-hydrate`, `git-ff-default`, `discord-bot`, `rex-app-settings`) start on
 it directly: their installed copy's first line is `#!<home>/.local/lib/loomatic/python3`
 (the link, not its target, so a new pin needs no new launcher) where the repository copy
 has `#!/usr/bin/env python3`, which keeps running from the checkout; a home whose link
@@ -942,7 +942,7 @@ root, not a package itself: its `dev` group pins pytest, pytest-xdist and ruff
 exactly and installs the test kit, `tests/testkit`, from the workspace, locked in
 `uv.lock`; `uv sync --locked` is enough) and `scripts/conftest.py`. It collects
 every `test_*.py` of its `testpaths` (`scripts/` and, during the stage 7
-restructuring, each moved test location: `tests/testkit`, `tests/pi-testkit`):
+restructuring, each moved test location: `tests/testkit`, `tests/pi-testkit`, `tools/discord/tests`):
 unittest `TestCase` classes and pytest functions alike. One shim,
 `scripts/test_script_checks.py`, runs as one subprocess test each what pytest
 does not collect itself (`scripts/script_checks.py` lists them): every

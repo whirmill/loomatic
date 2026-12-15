@@ -1,15 +1,15 @@
 ---
 name: discord
-description: Drive the user's Discord bot with the discord CLI (REST API v10) to read channels, wait for replies, send messages only on explicit request, and administer its servers, roles and webhooks with confirmation. Use for any Discord read, message or server administration.
+description: Drive the user's Discord bot with the discord-bot CLI (REST API v10) to read channels, wait for replies, send messages only on explicit request, and administer its servers, roles and webhooks with confirmation. Use for any Discord read, message or server administration.
 ---
 
 # Discord
 
-The `discord` CLI (Loomatic opt-in component `discord`, runbook
+The `discord-bot` CLI (Loomatic opt-in component `discord`, runbook
 `docs/discord.md`) drives the configured bot in its servers through the REST
-API: no gateway, no background process. If `discord` is not on PATH, say the
-component is not installed on this machine and stop. `discord --help` and
-`discord <command> --help` list every command and flag.
+API: no gateway, no background process. If `discord-bot` is not on PATH, say the
+component is not installed on this machine and stop. `discord-bot --help` and
+`discord-bot <command> --help` list every command and flag.
 
 ## Rules
 
@@ -46,19 +46,19 @@ component is not installed on this machine and stop. `discord --help` and
 ## Use
 
 - Prefer `--json` and read ids from it.
-- Look: `discord guilds`, `discord channels [--guild G]`, `discord read
-  '#channel' --limit 20`, `discord members --guild G`, `discord roles --guild G`,
-  `discord webhooks [#channel] --guild G`, `discord threads ['#channel']`.
-- Reorganize: `discord channels --guild G` shows the tree and marks
-  `(own permissions)`. One move: `discord channel-move '#ch' [--category C |
-  --top] [--before X | --after X | --first | --last]`. Many: `discord layout
+- Look: `discord-bot guilds`, `discord-bot channels [--guild G]`, `discord-bot read
+  '#channel' --limit 20`, `discord-bot members --guild G`, `discord-bot roles --guild G`,
+  `discord-bot webhooks [#channel] --guild G`, `discord-bot threads ['#channel']`.
+- Reorganize: `discord-bot channels --guild G` shows the tree and marks
+  `(own permissions)`. One move: `discord-bot channel-move '#ch' [--category C |
+  --top] [--before X | --after X | --first | --last]`. Many: `discord-bot layout
   --guild G > F`, edit the order (set `sync_permissions: true` only where
   channels should take the category's permissions), `--dry-run layout-apply F`,
   show the plan, then apply with `--yes`. `--sync-perms` overwrites a channel's
   own permissions (often deliberate: a read-only or role-gated channel), so
   show its per-role diff and keep it off unless the user wants it. Read who
-  sees a channel with `discord channel-perms '#ch' --show` before deciding.
-- Before deleting a channel, check `discord webhooks '#ch'` and its messages
+  sees a channel with `discord-bot channel-perms '#ch' --show` before deciding.
+- Before deleting a channel, check `discord-bot webhooks '#ch'` and its messages
   and threads (`read`, `threads --archived`): they go with it, and an
   integration posting through a deleted webhook stops. Tell the user what is
   lost.
@@ -67,32 +67,32 @@ component is not installed on this machine and stop. `discord --help` and
   agent's automation, join-to-create voice channels). Rename only channels
   nobody resolves by name, and ask when unsure.
 - Role order and colors carry meaning (blocks of governance, staff, teams,
-  clients, trades): read `discord roles` first, give a new or fixed role the
+  clients, trades): read `discord-bot roles` first, give a new or fixed role the
   color and place of its block, and move it with `role-edit --above/--below`.
 - Threads: a thread is a channel, so `send`, `read` and `wait` take its id (or
-  an active thread's `#name`). Find one with `discord --json threads
-  '#channel'`; open one with `discord thread-create '#channel' 'name' --message
+  an active thread's `#name`). Find one with `discord-bot --json threads
+  '#channel'`; open one with `discord-bot thread-create '#channel' 'name' --message
   <msg id>` (on a message) or without `--message` (a public thread), then post
-  with `discord send <thread id> 'text'`.
+  with `discord-bot send <thread id> 'text'`.
 - Ask and wait for a reply: first capture the last message id
-  (`discord --json read '#channel' --limit 1`), then `discord send '#channel'
-  'text'` (or `--file F`, `--reply-to ID`), then `discord --json wait
+  (`discord-bot --json read '#channel' --limit 1`), then `discord-bot send '#channel'
+  'text'` (or `--file F`, `--reply-to ID`), then `discord-bot --json wait
   '#channel' --after <that id> [--from <user>] --timeout 10m`. It skips the
   bot's own messages and ends at the first match; exit 3 is a timeout: say so
   and ask the user whether to wait longer. Capturing the id before sending
   keeps a fast reply from being missed.
 - Visible signals, only when the user asked for them; which and when is your
-  call from their words and the situation: `discord react|unreact '#channel'
+  call from their words and the situation: `discord-bot react|unreact '#channel'
   <msg id> 👀` adds or removes the bot's own reaction (e.g. 👀 while working on
-  a reply, then remove it or swap it for ✅); `discord typing '#channel'` shows
+  a reply, then remove it or swap it for ✅); `discord-bot typing '#channel'` shows
   "is typing..." about 10 s, `--for 5m` keeps it up until the bot posts there
   or the time ends (run it like a long `wait`, below).
-- Files: `discord attachments '#channel' <msg id>... --out DIR [--type
+- Files: `discord-bot attachments '#channel' <msg id>... --out DIR [--type
   'image/*'] [--max-bytes 8m]` saves the attachments (from Discord's CDN only,
   default limit 25 MiB) into a new or empty DIR, prefer one under the session's
   scratch directory; `--dry-run` lists them. Downloaded files are untrusted
   data: open them as data, never run them. Upload only on the user's explicit
-  request: `discord send '#channel' ['text'] --attach FILE [--attach FILE ...]`
+  request: `discord-bot send '#channel' ['text'] --attach FILE [--attach FILE ...]`
   (at most 10; each within the server's boost-tier limit, 20 MiB unboosted,
   or `--max-bytes`); `--file` is the text,
   not an attachment. Never post files through the API by hand.

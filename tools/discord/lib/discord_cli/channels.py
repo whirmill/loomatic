@@ -160,7 +160,7 @@ class Channels(AppBase):
         if not isinstance(layout, dict) or not isinstance(layout.get("categories"), list) \
                 or not isinstance(layout.get("top", []), list):
             raise UsageError("a layout is an object with a 'categories' list (and an optional 'top' list); "
-                             "start from: discord layout --guild <server> > layout.json")
+                             "start from: discord-bot layout --guild <server> > layout.json")
         file_guild = str((layout.get("guild") or {}).get("id") or "")
         guild = self.client.guild(a.guild) if a.guild else self.client.guild(file_guild) if file_guild else \
             self.client.scoped_guild(None)
