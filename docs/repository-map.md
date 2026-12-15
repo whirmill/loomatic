@@ -54,8 +54,8 @@ and `kubernetes-azure` only install packages (pinned dependencies or package-lis
    managers through `installer/lib/loomatic_installer/bootstrap_platforms/`.
 2. Selections come from platform defaults unless overridden by flags or
    `LOOMATIC_PACKAGES` / `LOOMATIC_DEPENDENCIES`. Harness components add their
-   required CLIs (`pi-coding-agent`, `claude-code`, `codex-cli`,
-   `antigravity-cli`, `worktrunk`) and the agent toolbelt (the `agent-search` and
+   required CLIs (`pi-coding-agent` and `worktrunk`; Claude Code, Codex and agy from
+   the package lists, `installer/mise.toml`) and the agent toolbelt (the `agent-search` and
    `agent-shell` aliases, plus `agent-checks`) unless dependency installation is skipped.
    The defaults are minimal (`nvim`, `ssh` and the people tools of the `toolkit`
    component are opt-in); an install without `--components` keeps a former default

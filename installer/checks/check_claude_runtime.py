@@ -42,24 +42,29 @@ SESSION = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", 
            "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CONFIG_DIR")
 
 
+# Claude Code's installer/mise.toml key (the claude component's package list) and how `claude --version` shows it.
+MISE_KEY = "aqua:anthropics/claude-code"
+VERSION_REGEX = r"([0-9]+\.[0-9]+\.[0-9]+)"
+
+
 def pinned_claude() -> tuple[str | None, str]:
     """The installed claude when it is the pinned version and signed in, else None and why."""
-    dependency = tomllib.loads((ROOT / "installer/manifest.toml").read_text())["dependencies"]["claude-code"]
+    pinned = str(tomllib.loads((ROOT / "installer/mise.toml").read_text())["tools"][MISE_KEY])
     claude = shutil.which("claude")
     if not claude:
         return None, "claude is not installed"
     try:
         output = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=30).stdout
-        found = re.search(dependency["version_regex"], output)
-        if not found or found.group(1) != dependency["pinned_version"]:
-            return None, f"installed claude {output.strip()[:40]!r} is not the pinned {dependency['pinned_version']}"
+        found = re.search(VERSION_REGEX, output)
+        if not found or found.group(1) != pinned:
+            return None, f"installed claude {output.strip()[:40]!r} is not the pinned {pinned}"
         status = subprocess.run([claude, "auth", "status", "--json"], capture_output=True, text=True, timeout=30)
         signed_in = json.loads(status.stdout).get("loggedIn") is True
     except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError) as error:
         return None, f"claude --version or auth status failed ({error})"
     if not signed_in:
         return None, "claude is not signed in"
-    return claude, f"claude {dependency['pinned_version']}"
+    return claude, f"claude {pinned}"
 
 
 def signed_in_account(claude: str) -> tuple[Path, str | None]:
@@ -152,7 +157,7 @@ def probe(claude: str, settings: str) -> tuple[list[str], set[str], set[str]]:
 def main() -> int:
     claude, reason = pinned_claude()
     if not claude:
-        raise SystemExit(f"{reason}; install the claude component's dependency first")
+        raise SystemExit(f"{reason}; install the claude component's CLI first (an explicit install, installer/mise.toml)")
     baseline = json.loads(BASELINE.read_text())
     overrides = baseline["skillOverrides"]
     skills, _, tools = probe(claude, str(BASELINE))

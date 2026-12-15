@@ -22,6 +22,8 @@ from .core import path_relative_to_home, unique_backup_destination
 # The receipt of the retired skill catalog (~/.codex/skill-catalog), retired before the project was renamed from
 # dotfiles, so it only ever had this name: read only to remove what it lists (retire_codex_skill_catalog).
 CATALOG_RECEIPT_NAME = ".dotfiles-managed.json"
+# The Codex CLI's installer/mise.toml key (the codex component's package list): its version is the Codex pin.
+CODEX_MISE_KEY = "aqua:openai/codex"
 
 
 def valid_receipt_name(value: object) -> bool:
@@ -271,7 +273,7 @@ class CodexMixin:
             pass
         # The installer's latest-channel marker; an explicit (pinned) selection clears it.
         follows_latest = present(root / "auto-update-version")
-        pinned = str(self.dependencies["codex-cli"]["pinned_version"])
+        pinned = self.codex_pin()
         return {
             "package": str(root),
             "release": os.path.realpath(root / "current") if present(root / "current") else None,
@@ -280,13 +282,16 @@ class CodexMixin:
             "exact": version == pinned and not follows_latest and root == dedicated,
         }
 
+    def codex_pin(self) -> str:
+        """The Codex CLI pin: its installer/mise.toml version."""
+        return str(self.package_lists().mise[CODEX_MISE_KEY]["version"])
+
     def pinned_codex_package(self) -> Path | None:
-        """A complete codex-package at the pin: the bootstrap install, else the package PATH's codex runs from."""
-        pinned = str(self.dependencies["codex-cli"]["pinned_version"])
-        candidates = [self.home / ".local/share/codex" / pinned]
+        """A complete codex-package at the pin: the one ~/.local/bin/codex (else PATH's codex) runs from, the mise
+        install an explicit install links there."""
+        pinned = self.codex_pin()
         resolved = self.resolved_dependency_command("codex")
-        if resolved:
-            candidates.append(Path(os.path.realpath(resolved)).parent.parent)
+        candidates = [Path(os.path.realpath(resolved)).parent.parent] if resolved else []
         for candidate in candidates:
             try:
                 manifest = json.loads((candidate / "codex-package.json").read_text())
@@ -308,7 +313,7 @@ class CodexMixin:
         state = self.codex_daemon_state()
         if state is None or state["exact"]:
             return
-        pinned = str(self.dependencies["codex-cli"]["pinned_version"])
+        pinned = self.codex_pin()
         selected = f"{state['version'] or 'an unreadable version'}{' on the latest channel' if state['follows_latest'] else ''}"
         update = ["app-server", "daemon", "update", "--from-cli", "--yes"]
         if self.runner.dry_run:
@@ -320,12 +325,14 @@ class CodexMixin:
             return
         if self.home.resolve() != Path(pwd.getpwuid(os.getuid()).pw_dir).resolve():
             self.runner.log(f"The Codex app-server daemon package in {self.home} is {selected}, not pinned {pinned}; "
-                            f"only the real home's daemon is changed. There: ~/.local/share/codex/{pinned}/bin/codex {' '.join(update)}")
+                            f"only the real home's daemon is changed. There, with Codex {pinned} in ~/.local/bin: "
+                            f"~/.local/bin/codex {' '.join(update)}")
             return
         source = self.pinned_codex_package()
         if source is None:
             self.runner.log(f"WARNING: no complete Codex {pinned} package to pin the app-server daemon from "
-                            f"(it is {selected}); install the codex-cli dependency, then rerun")
+                            f"(it is {selected}); install the codex component's CLI (an explicit install, installer/mise.toml), "
+                            "then rerun")
             return
         dedicated = self.home / ".codex/packages/app-server-daemon"
         backup = None

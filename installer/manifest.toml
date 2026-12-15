@@ -30,6 +30,7 @@ full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "un
 [retired.dependencies]
 1password-cli = ["1password-cli"]
 act = ["act"]
+antigravity-cli = ["antigravity"]
 argocd = ["kubernetes-azure"]
 az-log-analytics = []
 azure-cli = ["kubernetes-azure"]
@@ -37,6 +38,8 @@ base = ["toolkit"]
 bash = ["bash"]
 bat = ["toolkit"]
 btop = ["toolkit"]
+claude-code = ["claude"]
+codex-cli = ["codex"]
 direnv = ["toolkit"]
 dive = ["dive"]
 full = ["toolkit"]
@@ -207,40 +210,12 @@ backup_targets = []
 kind = "sync_codex"
 group = "ai"
 description = "Managed Codex root-only baseline: Rex or Herdr orchestration, native multi-agent flags off, retired native agent catalog and selected skills."
-consequences = ["Installs exactly Codex CLI 0.177.1 and Worktrunk 0.84.0 (only the bootstrap-managed copies count) and the agent toolbelt unless dependency installation is skipped; update checks and the app-server daemon's auto-update are off, and an existing daemon on another package is backed up and re-pinned to 0.177.1 (never started).", "Syncs the rendered AGENTS.md (contracts/ with ~/.config/loomatic/profile.toml), selected skills (skills/selection.toml) as real files, and renders ~/.codex/config.toml (notify runs the mux root notifier) keeping an unmanaged local config and workspace trust entries.", "Retires formerly managed files only on an exact fingerprint match (installer/legacy/retired-paths.json) and skill-catalog entries only through their receipt; auth, cache, sessions, approvals, logs and ~/.codex/rules/default.rules (seeded only when missing) stay machine-local."]
+# Codex CLI comes from installer/mise.toml (locked in mise.lock); mise from the Brewfile on macOS and the distro on Linux.
+packages = { mise = ["aqua:openai/codex"], brew = ["mise"], distro = ["mise"] }
+consequences = ["On an explicit install, Codex CLI 0.177.1 with mise install --locked (the official codex-package release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), its executables linked from ~/.local/bin (a different ~/.local/bin/codex moves to the run's backup), plus Worktrunk 0.84.0 (only the bootstrap-managed copy counts) and the agent toolbelt; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. Update checks and the app-server daemon's auto-update are off, and an existing daemon on another package is backed up and re-pinned to 0.177.1 (never started).", "Syncs the rendered AGENTS.md (contracts/ with ~/.config/loomatic/profile.toml), selected skills (skills/selection.toml) as real files, and renders ~/.codex/config.toml (notify runs the mux root notifier) keeping an unmanaged local config and workspace trust entries.", "Retires formerly managed files only on an exact fingerprint match (installer/legacy/retired-paths.json) and skill-catalog entries only through their receipt; auth, cache, sessions, approvals, logs and ~/.codex/rules/default.rules (seeded only when missing) stay machine-local."]
 targets = ["~/.codex"]
 backup_targets = ["~/.codex/AGENTS.md", "~/.codex/config.toml", "~/.codex/config.local.example.toml"]
 managed_sections = ["agents_doc", "config", "rules", "skills"]
-
-[dependencies.codex-cli]
-group = "ai"
-label = "Codex CLI"
-description = "OpenAI Codex CLI with user-owned ChatGPT login."
-detect_commands = ["codex"]
-version_command = ["codex", "--version"]
-version_regex = 'codex-cli ([0-9]+\.[0-9]+\.[0-9]+)'
-pinned_version = "0.177.1"
-managed_only = true
-consequences = ["Exactly Codex CLI 0.177.1, and only the bootstrap-managed copy: the SHA-256-verified official codex-package under ~/.local/share/codex/0.177.1, linked from ~/.local/bin/codex; any other copy is reported and replaced, and a different ~/.local/bin/codex moves to the bootstrap backup.", "A Homebrew cask or the standalone package under ~/.codex/packages stays installed, shadowed and listed by bootstrap doctor; update checks are off (codex component). Never logs in or invokes a model."]
-
-[dependencies.codex-cli.installers.default]
-method = "archive-release"
-name = "codex"
-version = "0.177.1"
-command = "codex"
-binary_path = "bin/codex"
-
-[dependencies.codex-cli.installers.default.urls]
-darwin-arm64 = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-aarch64-apple-darwin.tar.gz"
-darwin-x64 = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-apple-darwin.tar.gz"
-linux-x64 = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-unknown-linux-musl.tar.gz"
-linux-arm64 = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-aarch64-unknown-linux-musl.tar.gz"
-
-[dependencies.codex-cli.installers.default.sha256]
-"https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-aarch64-apple-darwin.tar.gz" = "1a293515c27c7208504829f27ccdbdff2d67061c4d9af88f848455e9d3648d02"
-"https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-apple-darwin.tar.gz" = "4a0fde4cb6eba874cf718fccb4900c7648001ad51a618ba9c5e9282ea349591e"
-"https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-unknown-linux-musl.tar.gz" = "adddda54e486a41e38b700771d4bb0da1a1d51cc77a2b57dbd0ebfb08f06abf3"
-"https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-aarch64-unknown-linux-musl.tar.gz" = "0524f51c4a8a70af7d34b233fe637fb766283b6aa9803f73d4d9bbf0d8cde305"
 
 [components.pi]
 kind = "sync_pi"
@@ -522,80 +497,25 @@ kind = "sync_claude"
 group = "ai"
 label = "Claude Code"
 description = "Native Claude Code subscription baseline: managed settings (shipped with Opus/high), global instructions, selected skills and root-only orchestration (Rex or Herdr); Agent denied."
-consequences = ["Installs exactly Claude Code 2.1.341 (the SHA-256-pinned official binary linked from ~/.local/bin; other copies stay shadowed; DISABLE_AUTOUPDATER=1), Worktrunk 0.84.0 and the agent toolbelt unless dependency installation is skipped.", "Syncs whitelisted instruction and skill files as real files and merges owned settings leaves (bypassPermissions default, Agent denied, account login only, auto-memory off) plus the root notifier hooks (the retired lane authority guard's and foreground advice's groups are dropped); conflicts are backed up, installer/legacy/claude/retired-settings.toml keys and rules go only while they hold a formerly managed value, and exact former files go by fingerprint (installer/legacy/retired-paths.json).", "Keeps auth, sessions, trust, native project memory and local permission rules, hooks, plugins and MCPs untouched; refuses symlinked targets and a conflicting apiKeyHelper. Bash(gh pr merge *) is allowed only to avoid the classifier block and grants no merge authority."]
+# Claude Code comes from installer/mise.toml (locked in mise.lock); mise from the Brewfile on macOS and the distro on Linux.
+packages = { mise = ["aqua:anthropics/claude-code"], brew = ["mise"], distro = ["mise"] }
+consequences = ["On an explicit install, Claude Code 2.1.341 with mise install --locked (the official GitHub release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/claude (a different ~/.local/bin/claude moves to the run's backup; other copies stay where they are; DISABLE_AUTOUPDATER=1), plus Worktrunk 0.84.0 and the agent toolbelt; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs whitelisted instruction and skill files as real files and merges owned settings leaves (bypassPermissions default, Agent denied, account login only, auto-memory off) plus the root notifier hooks (the retired lane authority guard's and foreground advice's groups are dropped); conflicts are backed up, installer/legacy/claude/retired-settings.toml keys and rules go only while they hold a formerly managed value, and exact former files go by fingerprint (installer/legacy/retired-paths.json).", "Keeps auth, sessions, trust, native project memory and local permission rules, hooks, plugins and MCPs untouched; refuses symlinked targets and a conflicting apiKeyHelper. Bash(gh pr merge *) is allowed only to avoid the classifier block and grants no merge authority."]
 targets = ["~/.claude"]
 backup_targets = ["~/.claude/CLAUDE.md", "~/.claude/settings.json", "~/.claude/skills"]
 managed_sections = ["instructions", "settings", "skills"]
-
-[dependencies.claude-code]
-label = "Claude Code CLI"
-description = "Native Anthropic coding CLI with interactive Claude subscription login."
-detect_commands = ["claude"]
-version_command = ["claude", "--version"]
-version_regex = '([0-9]+\.[0-9]+\.[0-9]+)'
-pinned_version = "2.1.341"
-managed_only = true
-consequences = ["Exactly Claude Code 2.1.341, and only the bootstrap-managed copy: the SHA-256-verified official binary under ~/.local/share/claude-code/2.1.341, linked from ~/.local/bin/claude; any other copy is reported and replaced, and a different ~/.local/bin/claude moves to the bootstrap backup.", "A Homebrew cask or the native installer's versions stay installed, shadowed and listed by bootstrap doctor; self-update is off through DISABLE_AUTOUPDATER=1 (claude component). Never logs in or invokes a model."]
-
-[dependencies.claude-code.installers.default]
-method = "archive-release"
-raw_binary = true
-name = "claude-code"
-version = "2.1.341"
-command = "claude"
-binary_path = "claude"
-
-[dependencies.claude-code.installers.default.urls]
-darwin-arm64 = "https://downloads.claude.ai/claude-code-releases/2.1.341/darwin-arm64/claude"
-darwin-x64 = "https://downloads.claude.ai/claude-code-releases/2.1.341/darwin-x64/claude"
-linux-x64 = "https://downloads.claude.ai/claude-code-releases/2.1.341/linux-x64/claude"
-linux-arm64 = "https://downloads.claude.ai/claude-code-releases/2.1.341/linux-arm64/claude"
-
-[dependencies.claude-code.installers.default.sha256]
-"https://downloads.claude.ai/claude-code-releases/2.1.341/darwin-arm64/claude" = "d8764aa714ef64a5b11dfc56015586a1c93f9d013444c721a86d9bc8b1fbebcd"
-"https://downloads.claude.ai/claude-code-releases/2.1.341/darwin-x64/claude" = "d2977486f82fc6ae92767a0858195e8cac62b68f21d83824f79ede195cd22f33"
-"https://downloads.claude.ai/claude-code-releases/2.1.341/linux-x64/claude" = "7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa"
-"https://downloads.claude.ai/claude-code-releases/2.1.341/linux-arm64/claude" = "b406fb810df10643416b6699bcab0c64a4bb6c7a766b5c09a591ae0f7d3f6b91"
 
 [components.antigravity]
 kind = "sync_antigravity"
 group = "ai"
 label = "Antigravity CLI"
 description = "Antigravity CLI (agy) root harness on the user's Google account, a default harness beside Pi, Claude Code and Codex: Gemini 4 Hydrogen (Medium), root contract, selected skills, Engram recall and root-only orchestration (Rex or Herdr); native subagents denied."
-consequences = ["Installs exactly Antigravity CLI 1.5.28 and Worktrunk 0.84.0 (only the bootstrap-managed copies count) and the agent toolbelt unless dependency installation is skipped; agy's self-update is off through AGY_CLI_DISABLE_AUTO_UPDATE=true (zsh component).", "Writes ~/.gemini/GEMINI.md (the rendered root contract) and the whitelisted skills (plus Rex's rex stub once Rex set itself up) as real files (orchestration comes from ~/.agents/skills, which agy reads natively; an exact former copy under ~/.gemini/config/skills is retired by fingerprint), merges only its leaves into antigravity-cli/settings.json, and owns five named loomatic-* groups in ~/.gemini/config/hooks.json (Engram recall, root-only, root notify, lane session), removing their former dotfiles-* names, dotfiles-yolo and the retired lane authority group and keeping other groups.", "Never logs in, connects a Google Cloud project, enables paid credits or invokes a model; refuses symlinked targets and invalid JSON before the first write and backs up conflicting files."]
+# agy comes from installer/mise.toml (an http: key, its vendor archive's url and sha256 per platform, F4); mise from the
+# Brewfile on macOS and the distro on Linux.
+packages = { mise = ["http:antigravity-cli"], brew = ["mise"], distro = ["mise"] }
+consequences = ["On an explicit install, Antigravity CLI 1.5.28 with mise install --locked (the official archive, checked against the sha256 in installer/mise.toml and mise.lock for macOS arm64/x64 and Linux x64/arm64, its antigravity executable renamed agy), linked from ~/.local/bin/agy (a different ~/.local/bin/agy moves to the run's backup), plus Worktrunk 0.84.0 (only the bootstrap-managed copy counts) and the agent toolbelt; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. agy's self-update is off through AGY_CLI_DISABLE_AUTO_UPDATE=true (zsh component).", "Writes ~/.gemini/GEMINI.md (the rendered root contract) and the whitelisted skills (plus Rex's rex stub once Rex set itself up) as real files (orchestration comes from ~/.agents/skills, which agy reads natively; an exact former copy under ~/.gemini/config/skills is retired by fingerprint), merges only its leaves into antigravity-cli/settings.json, and owns five named loomatic-* groups in ~/.gemini/config/hooks.json (Engram recall, root-only, root notify, lane session), removing their former dotfiles-* names, dotfiles-yolo and the retired lane authority group and keeping other groups.", "Never logs in, connects a Google Cloud project, enables paid credits or invokes a model; refuses symlinked targets and invalid JSON before the first write and backs up conflicting files."]
 targets = ["~/.gemini/GEMINI.md", "~/.gemini/config/skills", "~/.gemini/antigravity-cli/settings.json", "~/.gemini/config/hooks.json"]
 backup_targets = ["~/.gemini/GEMINI.md", "~/.gemini/config/skills", "~/.gemini/antigravity-cli/settings.json", "~/.gemini/config/hooks.json"]
 managed_sections = ["instructions", "settings", "hooks", "skills"]
-
-[dependencies.antigravity-cli]
-group = "ai"
-label = "Antigravity CLI"
-description = "Google Antigravity CLI (agy) with user-owned Google sign-in."
-detect_commands = ["agy"]
-version_command = ["agy", "--version"]
-version_regex = '([0-9]+\.[0-9]+\.[0-9]+)'
-pinned_version = "1.5.28"
-managed_only = true
-consequences = ["Exactly agy 1.5.28, and only the bootstrap-managed copy: the SHA-256-verified official archive under ~/.local/share/antigravity/1.5.28, linked from ~/.local/bin/agy; any other copy is reported and replaced, a different ~/.local/bin/agy moves to the bootstrap backup, and a pinned directory a self-update rewrote is reinstalled.", "Skips the upstream installer's shell setup; self-update is off through AGY_CLI_DISABLE_AUTO_UPDATE=true (zsh component). Never logs in or invokes a model."]
-
-[dependencies.antigravity-cli.installers.default]
-method = "archive-release"
-name = "antigravity"
-version = "1.5.28"
-command = "agy"
-binary_path = "antigravity"
-
-[dependencies.antigravity-cli.installers.default.urls]
-darwin-arm64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz"
-darwin-x64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz"
-linux-x64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz"
-linux-arm64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz"
-
-[dependencies.antigravity-cli.installers.default.sha256]
-"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz" = "ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca"
-"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz" = "ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271"
-"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz" = "b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613"
-"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz" = "5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479"
 
 [components.colab-llm]
 kind = "sync_colab_llm"

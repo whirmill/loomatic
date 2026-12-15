@@ -11,7 +11,6 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import antigravity_config
@@ -21,7 +20,6 @@ from bootstrap import BootstrapApp, BootstrapError
 from harness_config import FORMER_HOOK_PYTHON, HOOK_PYTHON, hook_python_missing
 from hook_fixtures import dual_lane_command, legacy_hook_command
 from render_contracts import render
-from gate_python import system_path
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
@@ -265,96 +263,15 @@ class AntigravityBootstrapTests(unittest.TestCase):
         for skip in (True, False):
             with self.subTest(skip=skip), tempfile.TemporaryDirectory() as raw:
                 app = self.app(Path(raw))
-                with patch.object(app, "install_dependency") as install:
+                # Hermetic: no package manager runs here; the package-list steps are stubbed like the dependencies.
+                with patch.object(app, "install_dependency") as install, \
+                        patch.object(app, "install_package_lists") as package_lists:
                     self.install(app, skip=skip)
                 self.assertEqual([call.args[0] for call in install.call_args_list],
-                                 [] if skip else ["antigravity-cli", "worktrunk", *TOOLBELT])
-
-    def test_pinned_archives_per_host(self) -> None:
-        config = MANIFEST["dependencies"]["antigravity-cli"]
-        default = config["installers"]["default"]
-        with tempfile.TemporaryDirectory() as raw:
-            app = self.app(Path(raw))
-            for platform, machine, asset in (("darwin", "arm64", "darwin-arm/cli_mac_arm64"),
-                                             ("darwin", "x86_64", "darwin-x64/cli_mac_x64"),
-                                             ("linux", "x86_64", "linux-x64/cli_linux_x64"),
-                                             ("linux", "aarch64", "linux-arm/cli_linux_arm64")):
-                app.platform.key = platform
-                with self.subTest(platform=platform, machine=machine), patch(
-                        "os.uname", return_value=SimpleNamespace(machine=machine)):
-                    url = app.download_url_for_host(default)
-                    self.assertTrue(url.endswith(f"/1.5.28-5974023193100288/{asset}.tar.gz"), url)
-                    self.assertEqual(len(app.manifest_digest_for_url(url)), 64)
-
-    def test_only_the_managed_pinned_cli_is_preserved(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            app = self.app(Path(raw))
-            with patch("shutil.which", return_value="/bin/agy"), patch.object(
-                app.runner, "run", return_value=subprocess.CompletedProcess(["agy"], 0, "1.5.28\n", "")
-            ), patch.object(app, "run_dependency_installer") as install, contextlib.redirect_stdout(io.StringIO()):
-                # managed_only: an agy at 1.5.28 elsewhere on PATH is not the managed copy.
-                with self.assertRaises(BootstrapError):
-                    app.install_dependency("antigravity-cli")
-                install.assert_called_once()
-                install.reset_mock()
-                binary = app.home / ".local/share/antigravity/1.5.28/antigravity"
-                binary.parent.mkdir(parents=True)
-                binary.write_text("#!/bin/sh\n")
-                (app.home / ".local/bin").mkdir(parents=True)
-                (app.home / ".local/bin/agy").symlink_to(binary)
-                app.invalidate_dependency_probe("antigravity-cli")
-                app.install_dependency("antigravity-cli")
-                install.assert_not_called()
-
-
-    def archive(self, version: str) -> bytes:
-        import tarfile
-        body = f"#!/bin/sh\necho {version}\n".encode()
-        buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-            info = tarfile.TarInfo("antigravity")
-            info.size, info.mode = len(body), 0o755
-            archive.addfile(info, io.BytesIO(body))
-        return buffer.getvalue()
-
-    def test_upstream_copy_at_another_version_is_replaced_by_the_pin(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            upstream = home / ".local/bin/agy"  # what agy's own installer and updater leave
-            upstream.parent.mkdir(parents=True)
-            upstream.write_text("#!/bin/sh\necho 1.5.16\n")
-            upstream.chmod(0o755)
-            app = self.app(home)
-            app.platform.key = "darwin"
-            with patch("os.uname", return_value=SimpleNamespace(machine="arm64")), \
-                    patch("bootstrap_downloads.fetch", return_value=self.archive("1.5.28")) as fetch, \
-                    patch.dict("os.environ", {"PATH": system_path(upstream.parent)}), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                app.install_dependency("antigravity-cli")
-            fetch.assert_called_once()
-            pinned = home / ".local/share/antigravity/1.5.28/antigravity"
-            self.assertEqual(upstream.resolve(), pinned)
-            self.assertEqual([path.read_text() for path in app.backup_dir.rglob("agy")], ["#!/bin/sh\necho 1.5.16\n"])
-
-            # A self-update that rewrote the pinned directory in place is reinstalled.
-            pinned.write_text("#!/bin/sh\necho 1.5.20\n")
-            app.invalidate_dependency_probe("antigravity-cli")
-            with patch("os.uname", return_value=SimpleNamespace(machine="arm64")), \
-                    patch("bootstrap_downloads.fetch", return_value=self.archive("1.5.28")) as fetch, \
-                    patch.dict("os.environ", {"PATH": system_path(upstream.parent)}), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                app.install_dependency("antigravity-cli")
-            fetch.assert_called_once()
-            self.assertEqual(pinned.read_text(), "#!/bin/sh\necho 1.5.28\n")
-            self.assertEqual(upstream.resolve(), pinned)
-
-    def test_newer_cli_is_not_preserved(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            app = self.app(Path(raw))
-            with patch("shutil.which", return_value="/bin/agy"), patch.object(
-                app.runner, "run", return_value=subprocess.CompletedProcess(["agy"], 0, "1.5.19\n", "")
-            ):
-                self.assertFalse(app.is_dependency_present("antigravity-cli", MANIFEST["dependencies"]["antigravity-cli"]))
+                                 [] if skip else ["worktrunk", *TOOLBELT])
+                # The CLI itself comes from the package lists (installer/mise.toml, #171), on an explicit install only.
+                self.assertEqual([set(call.args[0]) for call in package_lists.call_args_list], [] if skip else [{"antigravity"}])
+                self.assertEqual(app.package_selection(["antigravity"])["mise"], ["http:antigravity-cli"])
 
     def test_self_update_opt_out_is_exported_by_the_managed_shell_env(self) -> None:
         # antigravity.google/docs/cli/troubleshooting: set AGY_CLI_DISABLE_AUTO_UPDATE=true in the
@@ -398,26 +315,41 @@ class AntigravityBootstrapTests(unittest.TestCase):
             self.assertEqual(unmanaged, ["mine"])
 
     def test_runtime_check_accepts_only_the_managed_pinned_cli(self) -> None:
-        config = MANIFEST["dependencies"]["antigravity-cli"]
-        pinned = config["pinned_version"]
+        pinned = check_antigravity_runtime.pinned_version(REPO)
+        self.assertEqual(pinned, tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"][
+            "http:antigravity-cli"]["version"])
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
-            binary = check_antigravity_runtime.managed_binary(home, config)
-            self.assertEqual(binary, home / f".local/share/antigravity/{pinned}/antigravity")
-            self.assertEqual(check_antigravity_runtime.cli_problems(home, config, None, ""), ["agy is not on PATH"])
+            # mise's install at the pin (its data directory: MISE_DATA_DIR, else $XDG_DATA_HOME/mise, else
+            # ~/.local/share/mise), which an explicit install links from ~/.local/bin/agy.
+            binary = check_antigravity_runtime.managed_binary(home, pinned, {})
+            self.assertEqual(binary, home / f".local/share/mise/installs/http-antigravity-cli/{pinned}/agy")
+            self.assertEqual(check_antigravity_runtime.managed_binary(home, pinned, {"XDG_DATA_HOME": "/x"}),
+                             Path(f"/x/mise/installs/http-antigravity-cli/{pinned}/agy"))
+            self.assertEqual(check_antigravity_runtime.managed_binary(home, pinned, {"MISE_DATA_DIR": "/m"}),
+                             Path(f"/m/installs/http-antigravity-cli/{pinned}/agy"))
+            self.assertEqual(check_antigravity_runtime.cli_problems(home, pinned, None, "", {}), ["agy is not on PATH"])
             binary.parent.mkdir(parents=True)
             binary.write_text("#!/bin/sh\n")
             link = home / ".local/bin/agy"
             link.parent.mkdir(parents=True)
             link.symlink_to(binary)
-            self.assertEqual(check_antigravity_runtime.cli_problems(home, config, str(link), f"{pinned}\n"), [])
+            self.assertEqual(check_antigravity_runtime.cli_problems(home, pinned, str(link), f"{pinned}\n", {}), [])
             other = home / "elsewhere/agy"
             other.parent.mkdir()
             other.write_text("#!/bin/sh\n")
-            problems = check_antigravity_runtime.cli_problems(home, config, str(other), "1.5.99\n")
+            problems = check_antigravity_runtime.cli_problems(home, pinned, str(other), "1.5.99\n", {})
             self.assertEqual(len(problems), 2)
             self.assertIn("is not the managed copy", problems[0])
             self.assertIn("not the pinned", problems[1])
+            # The former archive install (~/.local/share/antigravity/<pin>) is no managed copy any more.
+            former = home / f".local/share/antigravity/{pinned}/antigravity"
+            former.parent.mkdir(parents=True)
+            former.write_text("#!/bin/sh\n")
+            link.unlink()
+            link.symlink_to(former)
+            self.assertIn("is not the managed copy",
+                          check_antigravity_runtime.cli_problems(home, pinned, str(link), f"{pinned}\n", {})[0])
 
 if __name__ == "__main__":
     unittest.main()

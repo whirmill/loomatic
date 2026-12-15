@@ -45,8 +45,9 @@ def rex_tarball(version: str) -> bytes:
     return buffer.getvalue()
 
 
-HARNESS_PINS = {"claude-code":"2.1.341", "codex-cli": "0.177.1", "pi-coding-agent": "1.9.1",
-                "antigravity-cli": "1.5.28", "herdr": "0.9.5", "worktrunk": "0.84.0"}
+# The harness CLIs claude-code, codex-cli and antigravity-cli are installer/mise.toml pins since #171 (their exact
+# versions and per-platform sha256: test_package_lists.py).
+HARNESS_PINS = {"pi-coding-agent": "1.9.1", "herdr": "0.9.5", "worktrunk": "0.84.0"}
 
 
 def fake_command(directory: Path, name: str, body: str) -> Path:
@@ -278,9 +279,9 @@ class BootstrapManifestTests(unittest.TestCase):
                 ensure(set(installers["default"]["sha256"]) == set(urls.values()), f"{name} digests do not match its URLs")
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=root, home=Path(raw), manifest=manifest, dry_run=False)
-            config = manifest["dependencies"]["claude-code"]
-            for output, exact in (("2.1.341 (Claude Code)\n", True), ("2.1.340 (Claude Code)\n", False),
-                                  ("2.1.333 (Claude Code)\n", False), ("2.2.0 (Claude Code)\n", False)):
+            config = manifest["dependencies"]["worktrunk"]
+            for output, exact in (("wt v0.84.0\n", True), ("wt v0.83.9\n", False),
+                                  ("wt v0.80.0\n", False), ("wt v0.85.0\n", False)):
                 with patch.object(app.runner, "run", return_value=SimpleNamespace(returncode=0, stdout=output, stderr="")):
                     ensure(app.dependency_command_check_passes(config) == exact, f"pin check for {output!r}")
         broken = []
@@ -288,8 +289,8 @@ class BootstrapManifestTests(unittest.TestCase):
             lambda deps: deps["herdr"].__setitem__("minimum_version", "0.9.5"),
             lambda deps: deps["herdr"]["installers"]["default"].__setitem__("version", "0.9.6"),
             lambda deps: deps["pi-coding-agent"]["installers"]["default"].__setitem__("package", "@earendil-works/pi-coding-agent@1.7.0"),
-            lambda deps: deps["claude-code"]["installers"].__setitem__("darwin", {"method": "brew-cask", "package": "claude-code"}),
-            lambda deps: deps["codex-cli"]["installers"]["default"]["urls"].__setitem__("linux-x64", "https://example.test/latest/codex.tar.gz"),
+            lambda deps: deps["worktrunk"]["installers"].__setitem__("darwin", {"method": "brew-cask", "package": "worktrunk"}),
+            lambda deps: deps["worktrunk"]["installers"]["default"]["urls"].__setitem__("linux-x64", "https://example.test/latest/wt.tar.xz"),
             lambda deps: deps["worktrunk"].pop("pinned_version"),
             lambda deps: deps["herdr"]["installers"].__setitem__("brew", {"method": "package", "package": "herdr"}),
             lambda deps: deps["pi-coding-agent"]["installers"]["default"].__setitem__(

@@ -20,10 +20,9 @@ from typing import Any
 TIMEOUT = 15
 USER_AGENT = "loomatic-pin-freshness"
 GITHUB_RELEASE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/releases/download/")
-# Pins whose upstream the default installer does not name (vendor download hosts).
+# Pins whose upstream the default installer does not name (vendor download hosts). The harness CLIs left with their move
+# to installer/mise.toml (#171): `mise outdated` reports those.
 UPSTREAM_OVERRIDES: dict[str, tuple[str, str]] = {
-    "claude-code": ("npm", "@anthropic-ai/claude-code"),
-    "antigravity-cli": ("none", "no public release index for its storage.googleapis.com archives"),
     "rex": ("superlogical", "rex/stable"),  # its artifacts are addressed by commit; the index names the version
 }
 VERSION = re.compile(r"([0-9]+(?:\.[0-9]+)*)(?:[-.]?(a|alpha|b|beta|rc)\.?([0-9]+))?$")

@@ -6,8 +6,8 @@ Each probe checks a harness or tool as installed on this machine: the Pi node ch
 pinned claude only), check_worktrunk_runtime.py, check_antigravity_runtime.py (offline), check_herdr_runtime.py and
 check_rex_runtime.py (offline, never starting a Rex server). Without --changed every probe runs; with --changed [REF]
 (default origin/main, uncommitted work included; with HEAD at REF, as on main after a merge, since HEAD's first
-parent) only those the paths changed since REF call for (RUNTIME; a manifest change counts when its diff names the tool
-as a whole word): a promotion pull request's workstation gate, as `check_all.py --changed --runtime-only` ran them
+parent) only those the paths changed since REF call for (RUNTIME; a change of the manifest or installer/mise.toml counts
+when its diff names the tool as a whole word): a promotion pull request's workstation gate, as `check_all.py --changed --runtime-only` ran them
 before 7f. A probe whose runtime is missing is reported as skipped (Rex too where its rex shim finds no Rex.app), never
 as passing; a failed probe is retried once at once (passing then, it is reported FLAKY). It ends with
 `[verify] passed|FAILED ...`. Exit: 0 passed (skipped probes included), 1 a probe failed, 2 the changes since REF
@@ -99,7 +99,8 @@ MUX_JOB = ("tools/mux/bin/mux-job", "tools/mux/lib/mux_dispatch/", "tools/mux/li
 # The mux component's sources (tools/mux, #174) that both backends' checks cover, as mux/ did: the lane, lane-heavy and
 # mux* launchers, the modules and the orchestration skill; not git-ff-default, the example routing table or the tests.
 MUX = ("tools/mux/bin/lane", "tools/mux/bin/mux", "tools/mux/lib/", "skills/orchestration/")
-# probe -> path prefixes that call for it (a manifest change counts when its diff names the tool as a whole word).
+# probe -> path prefixes that call for it, and the word (or words) whose whole-word mention in a diff of the manifest or
+# installer/mise.toml (the harness CLIs' pins, #171) calls for it too.
 # The installer's engine (ENGINE) and its runtime probes (CHECKS) by repository path (#174); ENGINE's harness_config.py
 # is imported by every harness's installer, so it calls for each of their probes; each harness's retirement list
 # (installer/legacy/<harness>/) calls for its probe, as it did beside the harness's configuration tree.
@@ -115,7 +116,7 @@ RUNTIME = {
            "pi-coding-agent"),
     "claude": (("dotfiles/claude/", "skills/", "contracts/", f"{ENGINE}claude_config.py", f"{ENGINE}skill_selection.py",
                 "tools/forge/lib/", f"{CHECKS}check_claude_runtime.py", "installer/legacy/claude/", HARNESS_CONFIG),
-               "claude-code"),
+               "claude-code"),  # aqua:anthropics/claude-code in installer/mise.toml
     "worktrunk": (("dotfiles/worktrunk/", f"{ENGINE}worktrunk_config.py", f"{CHECKS}check_worktrunk_runtime.py",
                    "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate", HARNESS_CONFIG), "worktrunk"),
     # Both backends' checks cover all of MUX: their own packages, and the shared modules' installed copies; Herdr's
@@ -127,11 +128,13 @@ RUNTIME = {
     "antigravity": (("dotfiles/antigravity/", "skills/",
                      f"{ENGINE}antigravity_config.py", f"{ENGINE}skill_selection.py", "tools/forge/lib/",
                      f"{CHECKS}check_antigravity_runtime.py", "installer/legacy/antigravity/", HARNESS_CONFIG),
-                    "antigravity"),
+                    ("antigravity", "antigravity-cli")),  # http:antigravity-cli in installer/mise.toml
     "rex": (("dotfiles/rex/", *MUX, "tools/helpers/bin/rex", f"{ENGINE}rex_", f"{CHECKS}check_rex_runtime.py",
             HARNESS_CONFIG),
             "rex"),
 }
+# The files whose diff calls for a probe naming its tool (RUNTIME's words).
+PIN_FILES = ("installer/manifest.toml", "installer/mise.toml")
 # probe -> the command it needs on PATH, when not named after the probe
 COMMANDS = {"worktrunk": "wt", "antigravity": "agy"}
 PI_CHECKS = ("check_pi_runtime.mjs", "check_pi_packages.mjs", "check_pi_engram_extension.mjs", "check_pi_render.mjs",
@@ -139,8 +142,8 @@ PI_CHECKS = ("check_pi_runtime.mjs", "check_pi_packages.mjs", "check_pi_engram_e
 
 
 def changed_paths(root: Path, ref: str) -> tuple[set[str], str]:
-    """The paths changed since the merge base of REF and HEAD (uncommitted and untracked included) and the
-    manifest's diff. When HEAD is that merge base (the default branch right after a merge or a pull, HEAD at
+    """The paths changed since the merge base of REF and HEAD (uncommitted and untracked included) and the diff of
+    the manifest and installer/mise.toml. When HEAD is that merge base (the default branch right after a merge or a pull, HEAD at
     REF), the base is HEAD's first parent instead: the last commit's changes, a merge's whole branch."""
     git = ["git", "-C", str(root), "-c", "core.quotePath=false"]
 
@@ -155,14 +158,15 @@ def changed_paths(root: Path, ref: str) -> tuple[set[str], str]:
     names = set()
     for args in (("diff", "--name-only", "-z", base), ("ls-files", "-z", "--others", "--exclude-standard")):
         names |= {name for name in out(*args).split("\0") if name}
-    return names, out("diff", base, "--", "installer/manifest.toml")
+    return names, out("diff", base, "--", *PIN_FILES)
 
 
 def selected(paths: set[str], manifest_diff: str) -> list[str]:
-    """The probes the changed paths (or a manifest diff naming the tool as a whole word) call for."""
+    """The probes the changed paths (or a diff of PIN_FILES naming the tool as a whole word) call for."""
     lines = [line for line in manifest_diff.splitlines() if line[:1] in "+-" and line[:3] not in ("+++", "---")]
-    named = {name: re.compile(rf"(?<![\w-]){re.escape(dependency)}(?![\w-])")
-             for name, (_, dependency) in RUNTIME.items()}
+    named = {name: re.compile("|".join(rf"(?<![\w-]){re.escape(word)}(?![\w-])"
+                                       for word in ((words,) if isinstance(words, str) else words)))
+             for name, (_, words) in RUNTIME.items()}
     return [name for name, (prefixes, _) in RUNTIME.items()
             if any(named[name].search(line) for line in lines) or any(path.startswith(prefixes) for path in paths)]
 

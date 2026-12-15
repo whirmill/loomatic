@@ -48,11 +48,12 @@ DEFAULT_DEPENDENCIES_FALLBACK = ["git", "zsh", "herdr"]
 AGENT_SEARCH = ["ripgrep", "fd", "jq", "fzf", "gh"]
 AGENT_SHELL = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
 AGENT_CHECKS = ["timeout", "yamllint"]
-HARNESS_CLIS = {
-    "claude": "claude-code",
-    "codex": "codex-cli",
-    "pi": "pi-coding-agent",
-    "antigravity": "antigravity-cli",
+# Each harness brings its CLI: Pi's as a manifest dependency, the others' from installer/mise.toml (#171, 8a).
+HARNESS_CLIS = {"pi": "pi-coding-agent"}
+HARNESS_CLI_PACKAGES = {
+    "claude": "aqua:anthropics/claude-code",
+    "codex": "aqua:openai/codex",
+    "antigravity": "http:antigravity-cli",
 }
 
 # The language servers and StyLua are nvim's package-list entries (test_package_lists.py); nvm is the Node they run on.
@@ -264,15 +265,18 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             home = Path(raw).resolve()
             app = BootstrapApp(repo_root=REPO, home=home, manifest=data, dry_run=True)
             self.assertExactListMembers(app.resolve_dependencies("agent-checks"), AGENT_CHECKS, "resolve agent-checks")
-            for harness, cli in HARNESS_CLIS.items():
+            for harness in [*HARNESS_CLIS, *HARNESS_CLI_PACKAGES]:
                 deps = app.component_dependencies([harness])
                 self.assertExactListMembers(
                     deps,
-                    [cli, "worktrunk", *expected_toolbelt],
+                    [*([HARNESS_CLIS[harness]] if harness in HARNESS_CLIS else []), "worktrunk", *expected_toolbelt],
                     f"component_dependencies([{harness}])",
                 )
+                if harness in HARNESS_CLI_PACKAGES:
+                    self.assertEqual(app.package_selection([harness])["mise"], [HARNESS_CLI_PACKAGES[harness]], harness)
                 installed: list[str] = []
                 with patch.object(app, "install_dependency", side_effect=installed.append), \
+                        patch.object(app, "install_package_lists"), \
                         patch.object(app, "sync_component"), \
                         patch.object(app, "install_pi_extensions"), \
                         patch.object(app, "doctor", return_value={"issues": []}), \
@@ -535,6 +539,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                     set(HARNESS_CLIS.values()) <= dep_set,
                     f"fresh home on {key} missed harness CLIs: {set(HARNESS_CLIS.values()) - dep_set}",
                 )
+                missed = [entry for entry in HARNESS_CLI_PACKAGES.values() if entry not in output]
+                self.assertEqual(missed, [], f"fresh home on {key} missed the harness CLIs' package-list entries")
 
     # Criterion 10 (overlay with nvim, ssh, toolkit)
     def test_overlay_selection_installs_nvim_ssh_and_the_former_toolkit_alias(self) -> None:

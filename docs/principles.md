@@ -100,7 +100,7 @@ work instead of for scrolling.
   budget with every optional skill installed.
 - `installer/lib/loomatic_installer/bootstrap_app/selection.py` (`component_dependencies`): the claude, codex, pi and antigravity
   components pull the toolbelt groups; `installer/tests/test_claude_bootstrap.py`,
-  `installer/tests/test_codex_cli_dependency.py`, `installer/tests/test_antigravity_bootstrap.py` and
+  `installer/tests/test_minimal_defaults_bootstrap.py`, `installer/tests/test_antigravity_bootstrap.py` and
   `installer/tests/test_pi_bootstrap.py` check it.
 - `installer/checks/check_agent_shell_tools.py`: an offline smoke of every `agent-search` and `agent-shell` tool on
   fixtures, with version floors from the manifest.

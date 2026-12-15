@@ -14,7 +14,6 @@ import tomllib
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -25,7 +24,6 @@ import claude_config
 import retired_paths
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
-from gate_python import system_path
 from harness_config import HOOK_PYTHON
 
 REPO = Path(__file__).resolve().parents[2]
@@ -388,64 +386,31 @@ class ClaudeBootstrapTests(unittest.TestCase):
         for skip in (True, False):
             with self.subTest(skip=skip), tempfile.TemporaryDirectory() as raw:
                 app = self.app(Path(raw))
-                with patch.object(app, "install_dependency") as install:
+                # Hermetic: no package manager runs here; the package-list steps are stubbed like the dependencies.
+                with patch.object(app, "install_dependency") as install, \
+                        patch.object(app, "install_package_lists") as package_lists:
                     self.install(app, skip=skip)
-                self.assertEqual([call.args[0] for call in install.call_args_list], [] if skip else ["claude-code", "worktrunk", *TOOLBELT])
+                self.assertEqual([call.args[0] for call in install.call_args_list],
+                                 [] if skip else ["worktrunk", *TOOLBELT])
+                # The CLI itself comes from the package lists (installer/mise.toml, #171), on an explicit install only.
+                self.assertEqual([set(call.args[0]) for call in package_lists.call_args_list], [] if skip else [{"claude"}])
+                self.assertEqual(app.package_selection(["claude"])["mise"], ["aqua:anthropics/claude-code"])
 
-    def test_same_pinned_artifact_on_macos_and_linux(self) -> None:
-        config = MANIFEST["dependencies"]["claude-code"]
-        default = config["installers"]["default"]
-        self.assertEqual(config["pinned_version"], "2.1.341")
+    def test_runtime_check_runs_only_the_claude_at_the_mise_toml_pin(self) -> None:
+        # installer/sync.py verify runs check_claude_runtime.py only on a signed-in claude at the pin, which is
+        # installer/mise.toml's aqua:anthropics/claude-code version since #171 (no manifest dependency any more).
+        pinned = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]["aqua:anthropics/claude-code"]
+        self.assertNotIn("claude-code", MANIFEST["dependencies"])
         with tempfile.TemporaryDirectory() as raw:
-            app = self.app(Path(raw).resolve())
-            for platform, available in (("darwin", ["brew"]), ("linux", ["apt-get", "brew"])):
-                app.platform.key = platform
-                with patch.object(app.platform, "available_installers", return_value=available):
-                    self.assertEqual(app.select_dependency_installer(config)[0], "default")
-            for platform, machine, asset in (("darwin", "arm64", "darwin-arm64"), ("darwin", "x86_64", "darwin-x64"),
-                                             ("linux", "x86_64", "linux-x64"), ("linux", "aarch64", "linux-arm64")):
-                app.platform.key = platform
-                with self.subTest(platform=platform, machine=machine), patch(
-                        "os.uname", return_value=SimpleNamespace(machine=machine)):
-                    url = app.download_url_for_host(default)
-                    self.assertEqual(url, f"https://downloads.claude.ai/claude-code-releases/2.1.341/{asset}/claude")
-                    self.assertEqual(len(app.manifest_digest_for_url(url)), 64)
-            app.platform.key = "darwin"
-            binary = b"#!/bin/sh\necho '2.1.341 (Claude Code)'\n"
-            with patch("shutil.which", return_value=None), patch(
-                    "os.uname", return_value=SimpleNamespace(machine="arm64")), patch(
-                    "bootstrap_downloads.fetch", return_value=binary) as fetch, contextlib.redirect_stdout(io.StringIO()):
-                app.install_dependency("claude-code")
-            url = default["urls"]["darwin-arm64"]
-            fetch.assert_called_once_with(url, sha256=default["sha256"][url])
-            installed = app.home / ".local/share/claude-code/2.1.341/claude"
-            self.assertEqual(installed.read_bytes(), binary)
-            self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
-            self.assertEqual((app.home / ".local/bin/claude").resolve(), installed)
-
-    def test_other_versions_are_replaced_and_the_cask_is_left_shadowed(self) -> None:
-        # managed_only: the cask at the exact pin is not the managed copy either.
-        for found, replaced in (("2.1.341", True), ("2.1.326", True), ("2.1.400", True)):
-            with self.subTest(found=found), tempfile.TemporaryDirectory() as raw:
-                home = Path(raw).resolve()
-                app = self.app(home)
-                app.platform.key = "darwin"
-                cask = home / "homebrew/bin/claude"
-                cask.parent.mkdir(parents=True)
-                cask.write_text(f"#!/bin/sh\necho '{found} (Claude Code)'\n")
-                cask.chmod(0o755)
-                output = io.StringIO()
-                with patch("os.uname", return_value=SimpleNamespace(machine="arm64")), patch(
-                        "bootstrap_downloads.fetch", return_value=b"#!/bin/sh\necho '2.1.341 (Claude Code)'\n") as fetch, patch.dict(
-                        "os.environ", {"PATH": system_path(home / '.local/bin', cask.parent)}), contextlib.redirect_stdout(output):
-                    app.install_dependency("claude-code")
-                self.assertEqual(fetch.called, replaced)
-                self.assertTrue(cask.is_file())  # never uninstalled
-                if replaced:
-                    managed = ", not the managed copy" if found == "2.1.341" else ""
-                    self.assertIn(f"found {found} at {cask}{managed}", output.getvalue())
-                    self.assertIn(f"{cask} stays installed, shadowed by {home / '.local/bin/claude'}", output.getvalue())
-                    self.assertTrue((home / ".local/bin/claude").is_symlink())
+            claude = Path(raw) / "claude"
+            for version, expected in ((pinned, f"claude {pinned}"), ("2.1.340", f"is not the pinned {pinned}")):
+                with self.subTest(version=version):
+                    claude.write_text(f'#!/bin/sh\n[ "$1" = auth ] && echo \'{{"loggedIn": true}}\' || echo "{version} (Claude Code)"\n')
+                    claude.chmod(0o755)
+                    with patch("shutil.which", return_value=str(claude)):
+                        found, reason = check_claude_runtime.pinned_claude()
+                    self.assertEqual(found, str(claude) if version == pinned else None)
+                    self.assertIn(expected, reason)
 
     def test_sync_hook_groups_follow_the_merge(self) -> None:
         """A sync keeps the managed group's place among local groups, and makes the group exactly the managed one:

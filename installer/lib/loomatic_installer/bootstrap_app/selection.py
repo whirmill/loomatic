@@ -254,9 +254,10 @@ class SelectionMixin:
             "pi": ["pi-coding-agent", "worktrunk", *toolbelt],
             "herdr": ["herdr"],
             "worktrunk": ["worktrunk"],
-            "claude": ["claude-code", "worktrunk", *toolbelt],
-            "antigravity": ["antigravity-cli", "worktrunk", *toolbelt],
-            "codex": ["codex-cli", "worktrunk", *toolbelt],
+            # Their CLIs come from the package lists (the components' `packages`), not from a dependency.
+            "claude": ["worktrunk", *toolbelt],
+            "antigravity": ["worktrunk", *toolbelt],
+            "codex": ["worktrunk", *toolbelt],
         }
         selected = set(components)
         required: list[str] = []

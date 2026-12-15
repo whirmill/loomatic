@@ -253,8 +253,11 @@ exec(code, {'__name__': '__main__', '__file__': script})
                    "preview did not expand the named dependency alias")
             ensure(not dependencies["uv"]["selected"] and dependencies["yamllint"]["requires"] == ["uv"],
                    "preview did not distinguish selected dependencies from prerequisites")
-            ensure({"pi-coding-agent", "claude-code", "worktrunk", "nvm"} <= dependencies.keys(),
+            ensure({"pi-coding-agent", "worktrunk", "nvm"} <= dependencies.keys(),
                    "preview omitted harness dependencies or their prerequisites")
+            # Claude Code's CLI comes from the package lists (#171): the preview names its mise.toml key.
+            ensure(components["claude"]["packages"].get("mise") == ["aqua:anthropics/claude-code"],
+                   f"preview omitted the harness CLI's package-list entry: {components['claude']['packages']}")
             ensure(secrets.read_text() == trap and auth.read_text() == (outside / "settings.json").read_text() == private,
                    "preview modified its private fixtures")
             ensure(not (home / "preview-was-sourced").exists() and not (root / "cache").exists(),

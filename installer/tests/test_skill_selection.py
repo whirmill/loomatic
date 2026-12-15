@@ -119,8 +119,10 @@ class SkillSelectionTests(unittest.TestCase):
             home = Path(raw) / "home"
             record(home, components=list(HARNESSES), dependencies=["playwright-cli", "semgrep"])
             self.assertTrue({"browser-debug", "semgrep"} <= set(self.app(home).installed_opt_in_components()))
-            # The run syncs them. Hermetic: no Pi binary here or on CI, so its pinned-extension step is stubbed like the dependencies.
-            with patch.object(BootstrapApp, "install_dependency"), patch.object(BootstrapApp, "install_pi_extensions"):
+            # The run syncs them. Hermetic: no Pi binary here or on CI, so its pinned-extension step is stubbed like the dependencies,
+            # and so are the package-list steps (the harness CLIs' mise install).
+            with patch.object(BootstrapApp, "install_dependency"), patch.object(BootstrapApp, "install_pi_extensions"), \
+                    patch.object(BootstrapApp, "install_package_lists"):
                 self.install(home, [*HARNESSES, "browser-debug", "semgrep"], skip=False)
             for harness, directory in SKILL_DIRS.items():
                 for name in ("browser-debug", "semgrep"):

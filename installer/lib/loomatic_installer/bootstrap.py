@@ -196,12 +196,12 @@ def print_doctor(report: dict[str, Any], output_format: str) -> None:
                 node_state = "ok" if node["exact"] else "not the pinned Node; install rewrites the shim"
                 print(f"      shim Node: {node['version'] or 'unreadable'} at {node['path'] or 'no shim'} "
                       f"(pin {node['pinned']}, {node_state})")
-            daemon = pin.get("daemon")
-            if daemon:
-                channel = ", latest channel" if daemon["follows_latest"] else ""
-                daemon_state = "ok" if daemon["exact"] else "not pinned; the codex component pins it"
-                print(f"      app-server daemon package: {daemon['version'] or 'unreadable'}{channel} at "
-                      f"{daemon['release'] or daemon['package']} ({daemon_state})")
+    daemon = report.get("components", {}).get("codex", {}).get("daemon")
+    if daemon:
+        channel = ", latest channel" if daemon["follows_latest"] else ""
+        daemon_state = "ok" if daemon["exact"] else "not pinned; the codex component pins it"
+        print(f"Codex app-server daemon package: {daemon['version'] or 'unreadable'}{channel} at "
+              f"{daemon['release'] or daemon['package']} ({daemon_state})")
     if report["issues"]:
         print("Issues:")
         for issue in report["issues"]:
