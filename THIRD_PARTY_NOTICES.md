@@ -81,5 +81,5 @@ lists the npm packages pi-render loads and the MIT-licensed prior art it read.
 
 ## Owner-authored material
 
-`colab-llm/` (imported from a first-party kit, see `colab-llm/PROVENANCE.md`)
-and `vast-llm/` are first-party work and carry no third-party notice.
+`tools/gpu/providers/colab/` (imported from a first-party kit, see `tools/gpu/providers/colab/PROVENANCE.md`)
+and `tools/gpu/providers/vast/` are first-party work and carry no third-party notice.

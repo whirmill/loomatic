@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 # Share exactly the same provider merge with the installed pi-sync command.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "colab-llm/lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "providers/colab/lib"))
 from colab_profiles import allow_models, enable_package, fingerprint, load_profiles, merge_models, provider, read_object, safe_target, write_private
 from colab_profiles import configuration_lock as configuration_lock  # re-exported: bootstrap_app/install.py uses it
 from loomatic_paths import RECEIPT_NAME
@@ -150,13 +150,13 @@ def plan(repo: Path, home: Path) -> list[Write]:
     # A dry run before the move (migrate) reads the receipt where it still is.
     former = home / ".local/share/colab-qwen"
     hashes = read_receipt(code if code.exists() or not former.is_dir() or former.is_symlink() else former, "Colab")
-    desired = {f"code/{name}": (code / name, (repo / "colab-llm" / name).read_bytes(),
+    desired = {f"code/{name}": (code / name, (repo / "tools/gpu/providers/colab" / name).read_bytes(),
                                 0o755 if name in {"colab-llm", "lib/proxy.sh"} else 0o644)
                for name in SOURCES}
-    # The shared model catalog (llm-catalog/), read by the profiles that reference models by name.
-    desired["code/catalog.json"] = (code / "catalog.json", (repo / "llm-catalog/catalog.json").read_bytes(), 0o644)
+    # The shared model catalog (tools/gpu/catalog/), read by the profiles that reference models by name.
+    desired["code/catalog.json"] = (code / "catalog.json", (repo / "tools/gpu/catalog/catalog.json").read_bytes(), 0o644)
     for name, source in (("profiles.example.json", "profiles.json"), ("system-append.example.md", "system-append.md")):
-        desired[f"code/{name}"] = (code / name, (repo / "colab-llm" / source).read_bytes(), 0o644)
+        desired[f"code/{name}"] = (code / name, (repo / "tools/gpu/providers/colab" / source).read_bytes(), 0o644)
     launcher = f'#!/usr/bin/env bash\n# Managed Colab launcher by loomatic.\nexec {shlex.quote(str(code / "colab-llm"))} "$@"\n'
     desired["launcher"] = (home / ".local/bin/colab-llm", launcher.encode(), 0o755)
     desired.update(package_files(repo, agent, "pi-colab"))
@@ -175,15 +175,15 @@ def plan(repo: Path, home: Path) -> list[Write]:
     for filename in ("profiles.json", "system-append.md"):
         target = config / filename
         if not target.exists() and not (filename == "system-append.md" and (config / f"{filename}.off").exists()):
-            writes.append(Write(target, (repo / "colab-llm" / filename).read_bytes()))
+            writes.append(Write(target, (repo / "tools/gpu/providers/colab" / filename).read_bytes()))
     settings = agent / "settings.json"
     current_settings = read_object(settings)
     # A scoped model picker (enabledModels) must also find the colab models, or `/model colab/...` matches nothing.
     merged_settings = allow_models(enable_package(current_settings, "./packages/pi-colab"), "colab/*")
     if merged_settings != current_settings:
         writes.append(Write(settings, (json.dumps(merged_settings, indent=2) + "\n").encode()))
-    profile_path = config / "profiles.json" if (config / "profiles.json").exists() else repo / "colab-llm/profiles.json"
-    document = load_profiles(profile_path, repo / "llm-catalog/catalog.json")
+    profile_path = config / "profiles.json" if (config / "profiles.json").exists() else repo / "tools/gpu/providers/colab/profiles.json"
+    document = load_profiles(profile_path, repo / "tools/gpu/catalog/catalog.json")
     models = agent / "models.json"
     current_models = read_object(models)
     merged = merge_models(current_models, provider(document, os.environ.get("COLAB_LLM_PORT", "18000")))

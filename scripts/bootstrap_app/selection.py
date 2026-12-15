@@ -124,19 +124,24 @@ class SelectionMixin:
         return roots + (custom.sources if custom else ())
 
     def installer_paths(self, module: str) -> set[str]:
-        """The installer module and every scripts/ module it imports, transitively: a change to any of them
-        changes what the component writes (the harness installers take their lane hook and shared writers
-        from harness_config)."""
-        scripts, seen, pending = self.repo_root / "scripts", set(), [module]
+        """The installer module (a scripts/ module name, or the repository path of one outside scripts/: the gpu
+        kits' planners in tools/gpu/install) and every module it imports from its own directory or scripts/,
+        transitively: a change to any of them changes what the component writes (the harness installers take
+        their lane hook and shared writers from harness_config)."""
+        if "/" in module and (module.startswith("/") or ".." in module.split("/")):
+            raise ValueError(f"installer module {module!r} must be a repository-relative path without '..'")
+        seen: set[str] = set()
+        pending = [module if "/" in module else f"scripts/{module}"]
         while pending:
-            name = pending.pop()
-            if name in seen or name == "bootstrap.py":
+            path = pending.pop()
+            if path in seen or path == "scripts/bootstrap.py":
                 continue
-            seen.add(name)
+            seen.add(path)
             try:
-                tree = ast.parse((scripts / name).read_text())
+                tree = ast.parse((self.repo_root / path).read_text())
             except (OSError, SyntaxError, ValueError):
                 continue
+            folders = dict.fromkeys((path.rpartition("/")[0], "scripts"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     imported = [alias.name for alias in node.names]
@@ -144,9 +149,12 @@ class SelectionMixin:
                     imported = [node.module]
                 else:
                     continue
-                pending.extend(f"{top}.py" for top in (dotted.split(".")[0] for dotted in imported)
-                               if (scripts / f"{top}.py").is_file())
-        return {f"scripts/{name}" for name in seen}
+                for top in (dotted.split(".")[0] for dotted in imported):
+                    found = next((f"{folder}/{top}.py" for folder in folders
+                                  if (self.repo_root / folder / f"{top}.py").is_file()), None)
+                    if found:
+                        pending.append(found)
+        return seen
 
     def effective_components(self, components: Iterable[str], skip_dependency_install: bool) -> list[str]:
         """The selected components a run actually installs: without dependency installation a dependencies-kind

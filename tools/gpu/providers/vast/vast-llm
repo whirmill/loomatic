@@ -33,9 +33,11 @@ on_error() { local rc=$?; say "failed: line $1 (exit $rc); an instance may still
 trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
+# The shared flow: installed next to this file by the bootstrap, else read from the checkout (tools/gpu/lib).
+if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib; else FLOW=$(cd "$DIR/../../lib" && pwd); fi
 KIT=vast-llm KIT_ENV=VAST_LLM RETRY_HINT="rent another offer"
-# shellcheck source-path=SCRIPTDIR source=lib/flow.sh
-. "$DIR/lib/flow.sh"
+# shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
+. "$FLOW/flow.sh"
 STATE_DIR="$HOME/.local/state/vast-llm"
 STATE="$STATE_DIR/instance"
 OFFERS="$STATE_DIR/offers.json"   # machine and price of the offers last listed, per profile

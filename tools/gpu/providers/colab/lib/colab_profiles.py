@@ -37,12 +37,12 @@ CATALOG_REPO = re.compile(r"[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+")
 
 
 def catalog_path() -> Path:
-    """LLM_CATALOG, else the kit's installed copy, else the repository's llm-catalog/catalog.json."""
+    """LLM_CATALOG, else the kit's installed copy, else the repository's tools/gpu/catalog/catalog.json."""
     if os.environ.get("LLM_CATALOG"):
         return Path(os.environ["LLM_CATALOG"])
     here = Path(__file__).resolve()
     installed = here.parents[1] / "catalog.json"
-    return installed if installed.exists() else here.parents[2] / "llm-catalog/catalog.json"
+    return installed if installed.exists() else here.parents[3] / "catalog/catalog.json"
 
 
 def load_catalog(path: Path | None = None) -> dict[str, Any]:

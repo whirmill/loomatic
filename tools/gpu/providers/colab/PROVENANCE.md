@@ -61,7 +61,7 @@ follows the repository's licence.
 - vLLM 0.32.0 on the VM, as in the kit; no vLLM on the local computer.
 - The CLI and vLLM have top-level pins, not locks of their transitive dependencies.
   The Colab image is not immutable, and the Hugging Face weights are pinned only by
-  the revision a shipped profile's catalog model names (llm-catalog/catalog.json;
+  the revision a shipped profile's catalog model names (tools/gpu/catalog/catalog.json;
   no per-file SHA-256 check on the VM): a checkout reproduces the installed files but
   not a bit-for-bit GPU environment.
 

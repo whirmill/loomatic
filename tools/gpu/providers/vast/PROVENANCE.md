@@ -28,7 +28,7 @@ The original package's `SHA256SUMS` was verified again before the import.
 
 - `build-runtime.sh` → `remote/setup.sh`: the same static CUDA build of `llama-server`, but the commit
   and CUDA architecture come from the profile, and build and download run in parallel with idempotent markers.
-- `download-glm.sh` + `glm-model-manifest.json` → `remote/fetch.py` + the shared `llm-catalog/catalog.json`:
+- `download-glm.sh` + `glm-model-manifest.json` → `remote/fetch.py` + the shared `tools/gpu/catalog/catalog.json`:
   the same per-file size and SHA-256 check, on a pinned revision, hashing in parallel.
 - `start-glm-server.sh` → `remote/serve.sh` + the profiles' `server_args`: the same flags (layer split,
   batch 512, Flash Attention auto, `--jinja`, reasoning `deepseek`/low), bound to loopback only.

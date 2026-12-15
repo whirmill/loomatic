@@ -198,7 +198,7 @@ runs on the default branch after each promotion. Details:
 | [discord.md](docs/discord.md) | optional Discord bot CLI and the shared discord skill: setup, intents, permissions |
 | [posting.md](docs/posting.md) | optional Posting API client (requests as YAML files): install, collections, curl/Postman/OpenAPI import, key bindings |
 | [lazydocker-harlequin.md](docs/lazydocker-harlequin.md) | optional lazydocker container TUI and Harlequin SQL TUI (PostgreSQL adapter) for the Docker-only databases on 127.0.0.1: install, connect, adapters, key bindings |
-| [llm-catalog/README.md](llm-catalog/README.md) | model catalog shared by the Colab, Vast and Azure kits |
+| [tools/gpu/catalog/README.md](tools/gpu/catalog/README.md) | model catalog shared by the Colab, Vast and Azure kits |
 | [nvim-treesitter-bootstrap-notes.md](docs/nvim-treesitter-bootstrap-notes.md) | editor |
 | [backlog.md](docs/backlog.md) | initiatives to evaluate (harness weight, worktree dependencies), not decisions |
 | [codex-storage-portability-todo.md](docs/codex-storage-portability-todo.md) | deferred TODO, not current state |

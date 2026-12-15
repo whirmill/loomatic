@@ -10,9 +10,9 @@ import sys
 from pathlib import Path
 
 # The same receipts, link checks, atomic writes and additive Pi merge as colab-llm and vast-llm.
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "colab-llm/lib"))
-sys.path.insert(0, str(REPO_ROOT / "azure-llm/lib"))
+GPU = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(GPU / "providers/colab/lib"))
+sys.path.insert(0, str(GPU / "providers/azure/lib"))
 from colab_profiles import allow_models, enable_package, fingerprint, merge_models, read_object, safe_target  # noqa: E402
 from colab_llm import PACKAGE, Write, agent_dir, apply, package_files, package_targets, read_receipt, receipt_paths, receipt_writes  # noqa: E402,F401  (apply and PACKAGE are part of this module's interface)
 import azure_profiles  # noqa: E402
@@ -20,18 +20,18 @@ import azure_profiles  # noqa: E402
 # Installed path -> repository source. The kit reuses vast-llm's instance scripts, profile validation, shared bash
 # flow and bench: they are installed next to it, so azure-llm works without the vast-llm component.
 SOURCES = {
-    "azure-llm": "azure-llm/azure-llm",
-    "profiles.json": "azure-llm/profiles.json",
-    "lib/azure_profiles.py": "azure-llm/lib/azure_profiles.py",
-    "remote/azure_guard.py": "azure-llm/remote/azure_guard.py",
-    "remote/arm-guard-azure.sh": "azure-llm/remote/arm-guard-azure.sh",
-    "vast-profiles.json": "vast-llm/profiles.json",
-    "lib/flow.sh": "vast-llm/lib/flow.sh",
-    "lib/vast_profiles.py": "vast-llm/lib/vast_profiles.py",
-    "lib/vast_bench.py": "vast-llm/lib/vast_bench.py",
-    "lib/colab_profiles.py": "colab-llm/lib/colab_profiles.py",
-    "catalog.json": "llm-catalog/catalog.json",
-    **{f"remote/{name}": f"vast-llm/remote/{name}" for name in ("setup.sh", "fetch.py", "serve.sh", "sv.sh", "probe.sh", "guard.py")},
+    "azure-llm": "tools/gpu/providers/azure/azure-llm",
+    "profiles.json": "tools/gpu/providers/azure/profiles.json",
+    "lib/azure_profiles.py": "tools/gpu/providers/azure/lib/azure_profiles.py",
+    "remote/azure_guard.py": "tools/gpu/providers/azure/remote/azure_guard.py",
+    "remote/arm-guard-azure.sh": "tools/gpu/providers/azure/remote/arm-guard-azure.sh",
+    "vast-profiles.json": "tools/gpu/providers/vast/profiles.json",
+    "lib/flow.sh": "tools/gpu/lib/flow.sh",
+    "lib/vast_profiles.py": "tools/gpu/providers/vast/lib/vast_profiles.py",
+    "lib/vast_bench.py": "tools/gpu/providers/vast/lib/vast_bench.py",
+    "lib/colab_profiles.py": "tools/gpu/providers/colab/lib/colab_profiles.py",
+    "catalog.json": "tools/gpu/catalog/catalog.json",
+    **{f"remote/{name}": f"tools/gpu/providers/vast/remote/{name}" for name in ("setup.sh", "fetch.py", "serve.sh", "sv.sh", "probe.sh", "guard.py")},
 }
 EXECUTABLE = {"azure-llm", "lib/azure_profiles.py", "lib/vast_profiles.py", "lib/vast_bench.py", "remote/setup.sh",
               "remote/serve.sh", "remote/probe.sh", "remote/arm-guard-azure.sh"}
@@ -69,9 +69,10 @@ def plan(repo: Path, home: Path) -> list[Write]:
         if path.resolve().is_relative_to(repo.resolve()):
             raise ValueError("azure-llm target must not be inside the repository")
     hashes = read_receipt(code, "azure-llm")
-    catalog = repo / "llm-catalog/catalog.json"
+    catalog = repo / "tools/gpu/catalog/catalog.json"
     # Never install profiles the launcher would reject.
-    document = azure_profiles.load(repo / "azure-llm/profiles.json", repo / "vast-llm/profiles.json", catalog)
+    document = azure_profiles.load(repo / "tools/gpu/providers/azure/profiles.json", repo / "tools/gpu/providers/vast/profiles.json",
+                                   catalog)
     desired = {f"code/{name}": (code / name, (repo / source).read_bytes(), 0o755 if name in EXECUTABLE else 0o644)
                for name, source in SOURCES.items()}
     launcher = f'#!/usr/bin/env bash\n# Managed azure-llm launcher by loomatic.\nexec {shlex.quote(str(code / "azure-llm"))} "$@"\n'
