@@ -581,13 +581,13 @@ targets = ["~/.local/bin/discord", "~/.local/lib/discord/discord_cli"]
 backup_targets = ["~/.local/bin/discord", "~/.local/lib/discord/discord_cli"]
 
 [[components.discord.sync_roots]]
-source = "discord/bin/discord"
+source = "tools/discord/bin/discord"
 target = "~/.local/bin/discord"
 type = "file"
 backup = true
 
 [[components.discord.sync_roots]]
-source = "discord/lib/discord_cli"
+source = "tools/discord/lib/discord_cli"
 target = "~/.local/lib/discord/discord_cli"
 type = "dir"
 delete = true

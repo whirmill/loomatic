@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""discord CLI (discord/bin/discord) against a fake Discord: no network, no real sleeps.
+"""discord CLI (tools/discord/bin/discord) against a fake Discord: no network, no real sleeps.
 
 Covers token masking and the secrets.zsh fallback (fake HOME), --yes gating, --dry-run,
 ambiguous and emoji-prefixed channel names, 429 retries and rate-limit buckets, wait (timeout
@@ -32,19 +32,17 @@ from pathlib import Path
 from typing import Any, Callable
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / "discord/bin/discord"
+ROOT = Path(__file__).resolve().parents[3]
+CLI = ROOT / "tools/discord/bin/discord"
 TOKEN = "MTIz.fake-token.SECRET-value-42"
 
 
 def load_module(name: str) -> Any:
     """A module of the discord_cli package, without writing bytecode into the sources."""
     written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    sys.path.insert(0, str(ROOT / "discord/lib"))
     try:
         return importlib.import_module(f"discord_cli.{name}")
     finally:
-        sys.path.remove(str(ROOT / "discord/lib"))
         sys.dont_write_bytecode = written
 
 
@@ -1142,7 +1140,7 @@ class InstalledLayoutTests(unittest.TestCase):
             self.assertEqual(missing.returncode, 1)
             self.assertIn("sync the discord component", missing.stderr)
             package = home / ".local/lib/discord/discord_cli"
-            shutil.copytree(ROOT / "discord/lib/discord_cli", package, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(ROOT / "tools/discord/lib/discord_cli", package, ignore=shutil.ignore_patterns("__pycache__"))
             found = run()
             self.assertEqual(found.returncode, 0, found.stderr)
             self.assertFalse((package / "__pycache__").exists())

@@ -5,10 +5,10 @@ with the `discord` CLI and the shared `discord` skill. Nothing keeps a
 connection open: every command is one or a few REST API v10 calls, and `wait`
 polls.
 
-Source: `discord/bin/discord`, a launcher over the `discord/lib/discord_cli` package (standard library Python). Skill:
+Source: `tools/discord/bin/discord`, a launcher over the `tools/discord/lib/discord_cli` package (standard library Python). Skill:
 `skills/discord/SKILL.md`, an optional skill of `skills/selection.toml`: Claude Code, Codex, Pi and Antigravity get it
 only where this component is installed.
-Test: `scripts/test_discord_cli.py` (hermetic, fake HTTP).
+Test: `tools/discord/tests/test_discord_cli.py` (hermetic, fake HTTP).
 
 ## Setup
 
