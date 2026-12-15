@@ -100,7 +100,7 @@ MUX_JOB = ("tools/mux/bin/mux-job", "tools/mux/lib/mux_dispatch/", "tools/mux/li
 # mux* launchers, the modules and the orchestration skill; not git-ff-default, the example routing table or the tests.
 MUX = ("tools/mux/bin/lane", "tools/mux/bin/mux", "tools/mux/lib/", "skills/orchestration/")
 # probe -> path prefixes that call for it, and the word (or words) whose whole-word mention in a diff of the manifest or
-# installer/mise.toml (the harness CLIs' pins, #171) calls for it too.
+# installer/mise.toml (the pins moved to the package lists, #171) calls for it too.
 # The installer's engine (ENGINE) and its runtime probes (CHECKS) by repository path (#174); ENGINE's harness_config.py
 # is imported by every harness's installer, so it calls for each of their probes; each harness's retirement list
 # (installer/legacy/<harness>/) calls for its probe, as it did beside the harness's configuration tree.
@@ -143,8 +143,9 @@ PI_CHECKS = ("check_pi_runtime.mjs", "check_pi_packages.mjs", "check_pi_engram_e
 
 def changed_paths(root: Path, ref: str) -> tuple[set[str], str]:
     """The paths changed since the merge base of REF and HEAD (uncommitted and untracked included) and the diff of
-    the manifest and installer/mise.toml. When HEAD is that merge base (the default branch right after a merge or a pull, HEAD at
-    REF), the base is HEAD's first parent instead: the last commit's changes, a merge's whole branch."""
+    the files that hold pins (PIN_FILES: the manifest and installer/mise.toml, #171). When HEAD is that merge base (the
+    default branch right after a merge or a pull, HEAD at REF), the base is HEAD's first parent instead: the last
+    commit's changes, a merge's whole branch."""
     git = ["git", "-C", str(root), "-c", "core.quotePath=false"]
 
     def out(*args: str) -> str:

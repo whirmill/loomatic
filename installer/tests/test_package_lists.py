@@ -77,15 +77,25 @@ PACKAGES = {
     "codex": {"mise": ["aqua:openai/codex"], **MISE_ENTRY},
     "claude": {"mise": ["aqua:anthropics/claude-code"], **MISE_ENTRY},
     "antigravity": {"mise": ["http:antigravity-cli"], **MISE_ENTRY},
+    # The Rex and Herdr binaries: row 40 (the Herdr TUI, the default herdr component), row 42 (the Rex Linux server, the
+    # default rex component; its http:rex key is Linux-only) and row 2 (the Herdr app cask); row 3 (herdr-core on
+    # Linux) is a manual step (F3, docs/bootstrap.md "Bootstrap order").
+    "herdr": {"mise": ["github:herdrdev/herdr"], **MISE_ENTRY},
+    "rex": {"mise": ["http:rex"], "distro": ["mise"]},
+    "herdr-app": {"brew": ["herdr-app"]},
 }
 # The lists' entries, exactly.
 BREW = {"installer/Brewfile": ['brew "mise"'],
         "installer/Brewfile.optional": ['brew "bash"', 'brew "bat"', 'brew "btop"', 'brew "direnv"', 'brew "lazygit"',
                                         'brew "libpq"', 'brew "lua-language-server"', 'brew "marksman"', 'brew "pandoc"',
                                         'brew "pv"', 'brew "redis"', 'brew "tree"', 'brew "watch"',
-                                        'cask "1password-cli"']}
+                                        'cask "1password-cli"', 'cask "herdr-app"']}
 DISTRO = ["mise", "bat", "btop", "direnv", "lazygit", "lua-language-server", "marksman", "pandoc-cli", "postgresql-libs",
           "procps-ng", "pv", "tree", "valkey"]
+
+
+# The stable build of rex 1.0.1, addressed by its release commit.
+REX_URL = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/{asset}"
 
 
 def npm(version: str, cutoff: str) -> dict[str, str]:
@@ -108,6 +118,7 @@ MISE = {
     "aqua:argoproj/argo-cd": "3.6.6",
     "aqua:anthropics/claude-code": "2.1.341",
     "aqua:openai/codex": "0.177.1",
+    "github:herdrdev/herdr": "0.9.5",
     "npm:vscode-langservers-extracted": npm("4.10.0", "2024-05-09T00:00:00Z"),
     "npm:typescript": npm("7.0.2", "2026-07-09T00:00:00Z"),
     "npm:typescript-language-server": npm("5.3.0", "2026-07-09T00:00:00Z"),
@@ -136,6 +147,13 @@ MISE = {
             ("linux-x64", "linux-x64", "linux_x64", "b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613"),
             ("macos-arm64", "darwin-arm", "mac_arm64", "ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca"),
             ("macos-x64", "darwin-x64", "mac_x64", "ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271"))}},
+    # The Rex Linux server (F4): no registry entry, so its url and sha256 per platform (the former manifest's), Linux
+    # only (macOS has Rex.app).
+    "http:rex": {"version": "1.0.1", "os": ["linux"], "platforms": {
+        "linux-arm64": {"url": REX_URL.format(asset="rex-linux-arm64.tar.gz"),
+                        "checksum": "sha256:8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea"},
+        "linux-x64": {"url": REX_URL.format(asset="rex-linux-amd64.tar.gz"),
+                      "checksum": "sha256:5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac"}}},
 }
 
 
@@ -175,6 +193,8 @@ MISE_URLS = {
     "aqua:anthropics/claude-code": "https://github.com/anthropics/claude-code/releases/download/v2.1.341/claude-",
     "aqua:openai/codex": "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-",
     "http:antigravity-cli": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/",
+    "github:herdrdev/herdr": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/",
+    "http:rex": REX_URL.format(asset=""),
 }
 # The sha256 the former manifest pinned for each release download: mise.lock holds exactly the same artifacts.
 FORMER_SHA256 = {
@@ -194,6 +214,12 @@ FORMER_SHA256 = {
         "macos-x64": "8c709d766ea9c6715a150dbca7c9c0e07dc0b6e585ba329449b0a22839921eca",
         "linux-x64": "82ff82e39be65824378afa5d02626a1b42e8d8e48f97cb4938e4d477c8a9be52",
         "linux-arm64": "7be7de3660df047fd712f8fca4d6c42ecf1515daad952715eb02e29053ce256c"},
+    "github:herdrdev/herdr": {
+        "macos-arm64": "fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2",
+        "macos-x64": "5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369",
+        "linux-x64": "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d",
+        "linux-arm64": "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c"},
+    "http:rex": MISE["http:rex"]["platforms"],  # type: ignore[index]
 }
 FORMER_SHA256.update({
     "aqua:openai/codex": {
@@ -224,12 +250,16 @@ COMPONENT_DEPENDENCIES = {"posting": ["uv"], "harlequin": ["uv"], "lazydocker": 
                                    "fd", "ruff", "nvm"],
                           "toolkit": None, "dive": None, "tfswitch": None, "pandoc": None, "act": None, "psql": None,
                           "redis-cli": None, "hadolint": None, "ty": ["uv"], "bash": None, "1password-cli": None,
-                          "codex": None, "claude": None, "antigravity": None}
+                          "codex": None, "claude": None, "antigravity": None, "herdr": None, "rex": ["rex-app"],
+                          "herdr-app": None}
 # Former dependency names and aliases -> the components now carrying them ([retired.dependencies]; [] = a manual step,
 # docs/bootstrap.md "az-log-analytics" and "Bootstrap order"; "Retired dependency names").
 RETIRED = {
-    **{name: ["toolkit"] for name in ("toolkit", "base", "full", "bat", "btop", "watch", "direnv", "tree", "pv",
-                                      "gitleaks", "lazygit")},
+    **{name: ["toolkit"] for name in ("toolkit", "bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks",
+                                      "lazygit")},
+    # base and full also named herdr, now the herdr component's.
+    **{name: ["herdr", "toolkit"] for name in ("base", "full")},
+    **{name: [name] for name in ("herdr", "rex", "herdr-app")}, "herdr-core": [],
     **{name: [name] for name in ("dive", "tfswitch", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash",
                                  "1password-cli")},
     "argocd": ["kubernetes-azure"], "az-log-analytics": [], "azure-cli": ["kubernetes-azure"], "helm": ["kubernetes-azure"],
@@ -257,7 +287,9 @@ UV = {
 }
 # Optional groups are opt-in components, never a platform default or an alias (G7).
 OPT_IN = ("posting", "lazydocker", "harlequin", "kubernetes-azure", "nvim", "lsp-extra", "toolkit", "dive", "tfswitch",
-          "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "1password-cli")
+          "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "1password-cli", "herdr-app")
+# The default components whose packages moved to the lists: every platform's (rex: the macOS and Linux defaults).
+DEFAULT_PACKAGE_COMPONENTS = {"herdr": ("darwin", "linux", "default"), "rex": ("darwin", "linux")}
 # Former manifest dependencies whose install code left with their move (az-log-analytics and lsp-rust: to manual steps).
 MOVED = ("posting", "lazydocker", "harlequin", *(name for name in RETIRED if name not in RETIRED_ALIASES), "lsp-extra")
 LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
@@ -349,6 +381,13 @@ class PackageListTableTests(unittest.TestCase):
         for name in OPT_IN:
             for platform, names in manifest["defaults"]["components"].items():
                 self.assertNotIn(name, names, f"{name} is a {platform} default")
+        # The default components that moved theirs (the Herdr TUI, the Rex Linux server) stay defaults, and no former
+        # name of theirs is a default dependency.
+        for name, platforms in DEFAULT_PACKAGE_COMPONENTS.items():
+            for platform in platforms:
+                self.assertIn(name, manifest["defaults"]["components"][platform], f"{name} is no {platform} default")
+        for platform, names in manifest["defaults"]["dependencies"].items():
+            self.assertFalse(set(RETIRED) & set(names), f"a retired name is a {platform} default dependency")
         # A retired name maps to the components now carrying it, and is no dependency any more; an alias only while it
         # keeps carriers (full, base).
         self.assertEqual(manifest["retired"]["dependencies"], RETIRED)
@@ -364,6 +403,34 @@ class PackageListTableTests(unittest.TestCase):
         self.assertEqual(lines, sorted(RETIRED), "[retired.dependencies]: one line per key, sorted")
         lists = package_lists()
         self.assertEqual(lists.problems(lists.load(ROOT), manifest), [])
+
+    def test_the_rex_server_and_the_rex_shim_never_share_a_platform(self) -> None:
+        # The two writers of ~/.local/bin/rex never meet: the shim syncs on darwin only, the server binary installs on
+        # Linux only (its mise key's os); on Linux the rex component, a default there, syncs no file and so is only its
+        # package step and rex skill setup.
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        roots = manifest["components"]["rex"]["sync_roots"]
+        shim = [root for root in roots if root["target"] == "~/.local/bin/rex"]
+        self.assertEqual([root.get("platform") for root in shim], ["darwin"])
+        self.assertTrue(all(root.get("platform") == "darwin" for root in roots), "a rex sync root installs on Linux")
+        self.assertIn("rex", manifest["defaults"]["components"]["linux"])
+        self.assertEqual(read_toml("installer/mise.toml")["tools"].get("http:rex", {}).get("os"), ["linux"])
+        lists = package_lists()
+        loaded = lists.load(ROOT)
+        self.assertEqual(lists.selection(loaded, manifest, ["rex"], "darwin"),
+                         {"brew": [], "distro": [], "mise": [], "uv": []})
+        self.assertEqual(lists.selection(loaded, manifest, ["rex"], "linux"),
+                         {"brew": [], "distro": ["mise"], "mise": ["http:rex"], "uv": []})
+
+    def test_the_runtime_probes_check_the_mise_toml_pins(self) -> None:
+        # check_herdr_runtime.py and check_rex_runtime.py compare the installed version with installer/mise.toml's.
+        tools = read_toml("installer/mise.toml")["tools"]
+        for probe, attribute, pinned in (("check_herdr_runtime", "PINNED", tools.get("github:herdrdev/herdr")),
+                                         ("check_rex_runtime", "PIN", tools.get("http:rex", {}).get("version"))):
+            with self.subTest(probe):
+                module = importlib.import_module(probe)
+                self.assertEqual((getattr(module, attribute, None), pinned),
+                                 ({"check_herdr_runtime": "0.9.5", "check_rex_runtime": "1.0.1"}[probe],) * 2)
 
     def test_the_mise_lock_is_readable_by_the_oldest_mise_and_covers_every_platform(self) -> None:
         lock = read_toml("installer/mise.lock")
@@ -389,7 +456,12 @@ class PackageListTableTests(unittest.TestCase):
             if key in GO_KEYS:
                 self.assertNotIn("platforms.linux-x64", locked[0], key)  # Go's checksum database, not a download
                 continue
-            for platform in LOCK_PLATFORMS:
+            # A key limited to some systems (os, mise's names: rex on Linux) is locked for exactly their platforms.
+            systems = value.get("os") if isinstance(value, dict) else None
+            platforms = [platform for platform in LOCK_PLATFORMS if not systems or platform.split("-")[0] in systems]
+            self.assertEqual(sorted(name for name in locked[0] if name.startswith("platforms.")),
+                             [f"platforms.{platform}" for platform in platforms], key)
+            for platform in platforms:
                 entry = locked[0].get(f"platforms.{platform}", {})
                 self.assertRegex(entry.get("checksum", ""), r"^sha256:[0-9a-f]{64}$", f"{key} {platform}")
                 self.assertTrue(entry.get("url", "").startswith(MISE_URLS[key]), f"{key} {platform}")
@@ -398,9 +470,10 @@ class PackageListTableTests(unittest.TestCase):
                     former = former["checksum"] if isinstance(former, dict) else f"sha256:{former}"
                     self.assertEqual(entry["checksum"], former, f"{key} {platform}")
             if key.startswith("http:"):
-                # F4: the lock holds mise.toml's own url per platform, and the rename (agy) it installs under.
-                self.assertEqual(locked[0].get("options"), {"rename_exe": value["rename_exe"]}, key)
-                for platform in LOCK_PLATFORMS:
+                # F4: the lock holds mise.toml's own url per platform, and the rename (agy) it installs under, if any.
+                options = {"rename_exe": value["rename_exe"]} if "rename_exe" in value else None
+                self.assertEqual(locked[0].get("options"), options, key)
+                for platform in platforms:
                     self.assertEqual(locked[0][f"platforms.{platform}"]["url"], value["platforms"][platform]["url"],
                                      f"{key} {platform}")
         # Every committed sidecar belongs to a key.
@@ -498,7 +571,7 @@ class PackageStepTests(unittest.TestCase):
         self.installs = self.root / "mise/mise_data_dir/installs"  # under MISE_DATA_DIR (env), as mise installs
         self.missing = ""
         for name, body in (("mise", FAKE_MISE), ("uv", FAKE_UV), ("pacman", FAKE_PACMAN), ("brew", FAKE_BREW),
-                           ("sudo", FAKE)):
+                           ("sudo", FAKE), ("systemctl", FAKE)):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
 
@@ -643,6 +716,70 @@ class PackageStepTests(unittest.TestCase):
                 else:
                     self.assertNotIn("Backing up", output)  # the repeat run replaces nothing
         self.assertTrue({"antigravity", "claude", "codex"} <= set(self.record()["components"]))
+    def test_the_herdr_tui_and_the_rex_server_install_from_mise_on_linux(self) -> None:
+        # An upgraded home: herdr's former archive link and the rex that `rex server install` wrote, with its systemd
+        # unit. Both binaries come from mise --locked; the former copies move to the backup; the unit is untouched and
+        # systemctl never runs; a repeat run replaces nothing.
+        bin_dir = self.home / ".local/bin"
+        former = self.home / ".local/share/herdr/0.9.5/herdr"
+        former.parent.mkdir(parents=True)
+        former.write_text("#!/bin/sh\necho 'herdr 0.9.5'\n")
+        former.chmod(0o755)
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "herdr").symlink_to(former)
+        (bin_dir / "rex").write_text("#!/bin/sh\necho 'rex 1.0.1'\n")
+        (bin_dir / "rex").chmod(0o755)
+        unit = self.home / ".config/systemd/user/rex.service"
+        unit.parent.mkdir(parents=True)
+        unit.write_text("[Service]\nExecStart=%h/.local/bin/rex server run\n")
+        before = unit.read_bytes()
+        keys = ["github:herdrdev/herdr", "http:rex"]
+        for run in ("first", "repeat"):
+            with self.subTest(run):
+                self.log.write_text("")
+                code, output = self.install(self.linux(), "herdr,rex")
+                self.assertEqual(code, 0, output[-3000:])
+                self.assertEqual(self.calls("pacman") + self.calls("sudo") + self.calls("brew") +
+                                 self.calls("systemctl"), [])
+                self.assertEqual(self.calls("mise "), [f"mise install --locked {' '.join(keys)}",
+                                                       *(f"mise bin-paths {key}" for key in keys)])
+                self.assertEqual(os.readlink(bin_dir / "herdr"),
+                                 str(self.installs / "herdr/github_herdrdev_herdr/herdr"))
+                self.assertEqual(os.readlink(bin_dir / "rex"), str(self.installs / "rex/http_rex/rex"))
+                self.assertEqual(unit.read_bytes(), before)
+                self.assertTrue((self.home / ".config/herdr/config.toml").is_file())  # the herdr configuration syncs
+                record = self.record()
+                self.assertTrue({"herdr", "rex"} <= set(record["components"]), record)
+                self.assertFalse({"herdr", "rex"} & set(record["dependencies"]), record)
+                if run == "repeat":
+                    self.assertNotIn("Backing up", output)
+        backups = self.home / ".local/state/loomatic/backups"
+        self.assertEqual(sorted(path.name for path in backups.rglob("*") if path.parent.name == "bin"),
+                         ["herdr", "rex"])
+        saved_rex = next(path for path in backups.rglob("rex") if path.parent.name == "bin")
+        self.assertEqual(saved_rex.read_text(), "#!/bin/sh\necho 'rex 1.0.1'\n")
+        self.assertTrue(former.is_file(), "the former herdr version directory was touched")
+
+    def test_macos_installs_herdr_and_the_herdr_app_cask(self) -> None:
+        # (The rex component's mise key is Linux-only: test_the_rex_server_and_the_rex_shim_never_share_a_platform.)
+        code, output = self.install(self.macos(), "herdr,herdr-app")
+        self.assertEqual(code, 0, output[-3000:])
+        bundle = self.calls("brew bundle")
+        self.assertEqual(len(bundle), 1, self.calls())
+        log = self.log.read_text().splitlines()
+        start = log.index(bundle[0]) + 1
+        self.assertEqual(log[start:start + 2], ['brew "mise"', 'cask "herdr-app"'])
+        self.assertEqual(self.calls("mise install"), ["mise install --locked github:herdrdev/herdr"])
+        self.assertTrue((self.home / ".local/state/loomatic/herdr-app.installed").is_file())
+
+    def test_herdr_app_installs_nothing_on_linux_where_herdr_core_is_a_manual_step(self) -> None:
+        code, output = self.install(self.linux(), "herdr-app")
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(self.calls("mise") + self.calls("pacman") + self.calls("brew") + self.calls("sudo"), [])
+        self.assertNotIn("herdr", self.log.read_text())
+        for name in ("herdr-core", "hc"):
+            self.assertFalse(os.path.lexists(self.home / ".local/bin" / name), name)
+        self.assertTrue((self.home / ".local/state/loomatic/herdr-app.installed").is_file())
 
     def test_a_former_archive_link_moves_to_the_backup(self) -> None:
         former = self.home / ".local/share/lazydocker/0.25.2/lazydocker"
@@ -985,10 +1122,10 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(code, 0, output[-3000:])
         self.assertEqual(errors.getvalue().splitlines(), [
             "[bootstrap] Deprecated: --dependencies: 'base' is still a dependency alias, but part of it is no longer a "
-            "dependency: the package lists install that part with the component toolkit (docs/bootstrap.md, "
-            "\"Package sources\"), selected alongside the alias's remaining members; name toolkit in --components too "
-            "and keep 'base' for its remaining members"])
-        self.assertIn("Retired dependency names: also installing toolkit", output)
+            "dependency: the package lists install that part with the components herdr, toolkit (docs/bootstrap.md, "
+            "\"Package sources\"), selected alongside the alias's remaining members; name herdr, toolkit in --components "
+            "too and keep 'base' for its remaining members"])
+        self.assertIn("Retired dependency names: also installing herdr, toolkit", output)
 
     def test_modes_that_add_no_component_name_the_install_command_for_retired_names(self) -> None:
         # deps install, install --deps-only, doctor and deps doctor select no component for a retired dependency name
@@ -1003,7 +1140,7 @@ class PackageStepTests(unittest.TestCase):
             "deps doctor checks no component": ["deps", "doctor", "--home", home],
         }
         for phrase, argv in modes.items():
-            for name, carrier, alias in (("kubectl", "kubernetes-azure", False), ("base", "toolkit", True)):
+            for name, carriers, alias in (("kubectl", ["kubernetes-azure"], False), ("base", ["herdr", "toolkit"], True)):
                 with self.subTest(mode=phrase, name=name):
                     self.log.write_text("")
                     errors = io.StringIO()
@@ -1015,30 +1152,37 @@ class PackageStepTests(unittest.TestCase):
                              "is no longer a dependency: the package lists install it")
                     selected = ("so only the alias's remaining members are selected; install that part with" if alias
                                 else "so nothing is selected for it; install it with")
+                    noun = "component" if len(carriers) == 1 else "components"
                     self.assertEqual(errors.getvalue().splitlines(), [
-                        f"[bootstrap] Deprecated: --dependencies: {name!r} {moved} with the component {carrier} "
-                        f"(docs/bootstrap.md, \"Package sources\"); {phrase}, {selected} installer/sync.py install "
-                        f"--yes --components {carrier}"])
+                        f"[bootstrap] Deprecated: --dependencies: {name!r} {moved} with the {noun} "
+                        f"{', '.join(carriers)} (docs/bootstrap.md, \"Package sources\"); {phrase}, {selected} "
+                        f"installer/sync.py install --yes --components {','.join(carriers)}"])
                     self.assertNotIn("also installing", output)
-                    self.assertNotIn(carrier, output + " ".join(self.calls()))
-                    self.assertFalse((self.home / f".local/state/loomatic/{carrier}.installed").exists())
+                    for carrier in carriers:
+                        self.assertNotIn(carrier, output + " ".join(self.calls()))
+                        self.assertFalse((self.home / f".local/state/loomatic/{carrier}.installed").exists())
 
     def test_the_configuration_only_sync_runs_no_package_step(self) -> None:
-        code, output = self.install(self.linux(), "lazydocker,posting,harlequin,kubernetes-azure,nvim,lsp-extra",
-                                    extra=("--skip-dependency-install",))
+        code, output = self.install(self.linux(), "lazydocker,posting,harlequin,kubernetes-azure,nvim,lsp-extra,herdr,"
+                                    "rex,herdr-app", extra=("--skip-dependency-install",))
         self.assertEqual(code, 0, output[-3000:])
         self.assertEqual(self.log.read_text(), "")
         skipped = [line for line in output.splitlines() if "package lists skipped" in line]
         self.assertEqual(skipped, ["[bootstrap] Configuration only: package lists skipped (brew bundle, the "
                                    "distro-package check, mise install --locked, uv tool install: mise, "
-                                   "lazygit, lua-language-server, marksman, aqua:kubernetes/kubernetes/kubectl, aqua:helm/helm, "
+                                   "lazygit, lua-language-server, marksman, github:herdrdev/herdr, "
+                                   "aqua:kubernetes/kubernetes/kubectl, aqua:helm/helm, "
                                    "aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, "
                                    "aqua:jesseduffield/lazydocker, "
-                                   f"{', '.join(LSP_EXTRA_MISE + NVIM_MISE)}, harlequin, azure-cli, posting); an explicit "
+                                   f"{', '.join(LSP_EXTRA_MISE + NVIM_MISE)}, http:rex, harlequin, azure-cli, posting); an "
+                                   "explicit "
                                    "install runs them: installer/sync.py install --yes"])
         # A dependencies-kind component the home does not have yet is neither marked nor recorded.
-        self.assertFalse((self.home / ".local/state/loomatic/kubernetes-azure.installed").exists())
-        self.assertNotIn("kubernetes-azure", self.record()["components"])
+        for name in ("kubernetes-azure", "herdr-app"):
+            self.assertFalse((self.home / f".local/state/loomatic/{name}.installed").exists(), name)
+            self.assertNotIn(name, self.record()["components"])
+        for name in ("herdr", "rex"):
+            self.assertFalse(os.path.lexists(self.home / ".local/bin" / name), name)
         self.assertTrue((self.home / ".config/nvim/init.lua").is_file())  # nvim's configuration still syncs
 
     def test_a_selection_without_package_lists_runs_no_package_step(self) -> None:
@@ -1077,15 +1221,16 @@ class RetiredDependencyNameTests(unittest.TestCase):
             home.mkdir()
             overlay = self.overlay(root, self.FORMER)
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(manifest))
-            # full keeps its members (dependencies) and selects the toolkit; each opt-in tool its own component.
-            self.assertEqual(plan.selection.components, ("toolkit", *self.FORMER[1:]))
+            # full keeps its members (dependencies) and selects herdr and the toolkit; each opt-in tool its own
+            # component.
+            self.assertEqual(plan.selection.components, ("herdr", "toolkit", *self.FORMER[1:]))
             self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
             app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=True)
             errors = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
                 app.set_overlay(overlay, None)
                 components, _ = app.add_overlay_selection(["git"], [], components_given=False, dependencies_given=False)
-            self.assertEqual(components, ["git", "toolkit", *self.FORMER[1:]])
+            self.assertEqual(components, ["git", "herdr", "toolkit", *self.FORMER[1:]])
             # One deprecation line per former name, on stderr, naming the new spelling.
             notices = errors.getvalue().splitlines()
             self.assertEqual([line.split("'")[1] for line in notices], self.FORMER, notices)
@@ -1093,9 +1238,9 @@ class RetiredDependencyNameTests(unittest.TestCase):
             # never to drop it (that would drop those members).
             self.assertEqual(notices[0], "[bootstrap] Deprecated: overlay: [selection] dependencies: 'full' is still a "
                              "dependency alias, but part of it is no longer a dependency: the package lists install "
-                             "that part with the component toolkit (docs/bootstrap.md, \"Package sources\"), selected "
-                             "alongside the alias's remaining members; name toolkit in [selection] components too and "
-                             "keep 'full' for its remaining members")
+                             "that part with the components herdr, toolkit (docs/bootstrap.md, \"Package sources\"), "
+                             "selected alongside the alias's remaining members; name herdr, toolkit in [selection] "
+                             "components too and keep 'full' for its remaining members")
             self.assertIn("name pandoc in [selection] components and drop 'pandoc'", notices[1])
 
     def test_an_unknown_or_removed_name_still_fails_closed(self) -> None:

@@ -13,7 +13,7 @@ multiplexer of the pane they start in and, elsewhere, on the machine's choice
 ## Install
 
 The `rex` component is a default component on macOS and Linux (`installer/manifest.toml`), as `herdr` is. On
-Linux it syncs no file: it installs the pinned `rex` server binary
+Linux it syncs no file: an explicit install installs the pinned `rex` server binary from `installer/mise.toml`
 ([Linux runbook](linux-bootstrap-runbook.md#rex-server-linux-only)) and runs `rex skill setup` (below). On
 macOS its
 `rex-app` dependency installs Rex.app from the official Homebrew cask:

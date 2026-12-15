@@ -4,11 +4,12 @@ linux = ["zsh", "rex", "mux", "codex", "pi", "claude", "antigravity", "engram-me
 default = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git"]
 
 # Minimal: the harnesses bring their own CLIs and toolbelt; people tools are opt-in (the toolkit and nvim components,
-# the full alias). herdr and rex (Linux) are also default components; listed here as principle 8 states.
+# the full alias). The Herdr TUI and the Rex Linux server come from the package lists with the default herdr and rex
+# components (#171).
 [defaults.dependencies]
-darwin = ["git", "zsh", "herdr"]
-linux = ["git", "zsh", "herdr", "rex"]
-default = ["git", "zsh", "herdr"]
+darwin = ["git", "zsh"]
+linux = ["git", "zsh"]
+default = ["git", "zsh"]
 
 [aliases.dependencies]
 # The agent toolbelt every harness component (pi, claude, codex) requires: pinned,
@@ -18,11 +19,11 @@ agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
 # The focused checks every harness's implementation skill runs (timeout for bounded waits, yamllint for YAML);
 # kept out of agent-shell, whose members check_agent_shell_tools version-probes.
 agent-checks = ["timeout", "yamllint"]
-base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr"]
+base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh"]
 nvim = ["curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd"]
 # Everything that was a default before the minimal defaults, plus playwright-cli; the toolkit's tools left it for the
 # toolkit component ([retired.dependencies]).
-full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
 
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
 # manual step, docs/bootstrap.md "Package sources"). A --dependencies or overlay [selection] dependencies entry naming
@@ -34,7 +35,7 @@ antigravity-cli = ["antigravity"]
 argocd = ["kubernetes-azure"]
 az-log-analytics = []
 azure-cli = ["kubernetes-azure"]
-base = ["toolkit"]
+base = ["herdr", "toolkit"]
 bash = ["bash"]
 bat = ["toolkit"]
 btop = ["toolkit"]
@@ -42,10 +43,13 @@ claude-code = ["claude"]
 codex-cli = ["codex"]
 direnv = ["toolkit"]
 dive = ["dive"]
-full = ["toolkit"]
+full = ["herdr", "toolkit"]
 gitleaks = ["toolkit"]
 hadolint = ["hadolint"]
 helm = ["kubernetes-azure"]
+herdr = ["herdr"]
+herdr-app = ["herdr-app"]
+herdr-core = []
 k9s = ["kubernetes-azure"]
 kubectl = ["kubernetes-azure"]
 kubelogin = ["kubernetes-azure"]
@@ -72,6 +76,7 @@ pandoc = ["pandoc"]
 psql = ["psql"]
 pv = ["toolkit"]
 redis-cli = ["redis-cli"]
+rex = ["rex"]
 stern = ["kubernetes-azure"]
 stylua = ["nvim"]
 tfswitch = ["tfswitch"]
@@ -134,11 +139,13 @@ backup = true
 kind = "sync"
 group = "terminal"
 label = "Rex"
-description = "Rex (superlogical) terminal and multiplexer: on macOS Rex.app from its Homebrew cask rex-app (an existing app is adopted), managed init.lua key bindings and a rex CLI shim on PATH; on Linux the pinned rex server binary; then on both rex skill setup for Claude Code, Codex and Pi when Rex is installed."
-# Per platform: rex-app (the cask) on macOS, rex (the pinned server binary, ~/.local/bin/rex) on Linux, where the
-# sync roots below install nothing and the component only runs rex skill setup, as on a Mac.
-dependencies = ["rex-app", "rex"]
-consequences = ["Backs up and replaces only ~/.config/rex/init.lua (managed real file); sessions, hosts, pairing, Tailscale state and Rex.app settings stay local. Installs the ~/.local/bin/rex shim (the Rex terminal's binary, else Rex.app's server copy or bundled CLI; exit 127 without Rex.app) and ~/.local/bin/rex-app-settings with ~/.config/rex/app-settings.toml, applied only when run by hand.", "After the sync runs rex skill setup --agent claude --agent codex --agent pi --session-naming=false --json --autostart=false against the bootstrap home (--dry-run on a dry run): Rex writes its rex skill stub and a SessionStart hook for Claude Code and Codex, keeping other hooks; these are Rex's own writes, which the install's backups do not hold. A missing CLI or a Rex error is a skip or a warning, never a failed install.", "Installs Rex.app with brew install --cask --adopt rex-app, only while Homebrew has neither rex-app nor rex-app@snapshot (the casks conflict); an existing /Applications/Rex.app is adopted, not reinstalled, and the cask links $HOMEBREW_PREFIX/bin/rex to the app's server binary. No version pin and no upgrade: Rex.app updates itself (Sparkle). Without Homebrew a warning says how to install Rex.app by hand, never a failed install; nothing with --skip-dependency-install.", "On Linux it syncs no file (the files above are macOS only): it installs the pinned rex server binary ([dependencies.rex]) and runs the same rex skill setup with that ~/.local/bin/rex.", "Never starts, stops or reloads Rex or its server (run rex config check and rex config reload explicitly); Herdr is unchanged."]
+description = "Rex (superlogical) terminal and multiplexer: on macOS Rex.app from its Homebrew cask rex-app (an existing app is adopted), managed init.lua key bindings and a rex CLI shim on PATH; on Linux the pinned rex server binary from installer/mise.toml; then on both rex skill setup for Claude Code, Codex and Pi when Rex is installed."
+# Per platform: rex-app (the cask) on macOS; on Linux the rex server binary, the http:rex key of installer/mise.toml
+# (os = ["linux"], locked in mise.lock), with mise from the distro. There the sync roots below install nothing and the
+# component only runs rex skill setup, as on a Mac.
+dependencies = ["rex-app"]
+packages = { mise = ["http:rex"], distro = ["mise"] }
+consequences = ["Backs up and replaces only ~/.config/rex/init.lua (managed real file); sessions, hosts, pairing, Tailscale state and Rex.app settings stay local. Installs the ~/.local/bin/rex shim (the Rex terminal's binary, else Rex.app's server copy or bundled CLI; exit 127 without Rex.app) and ~/.local/bin/rex-app-settings with ~/.config/rex/app-settings.toml, applied only when run by hand.", "After the sync runs rex skill setup --agent claude --agent codex --agent pi --session-naming=false --json --autostart=false against the bootstrap home (--dry-run on a dry run): Rex writes its rex skill stub and a SessionStart hook for Claude Code and Codex, keeping other hooks; these are Rex's own writes, which the install's backups do not hold. A missing CLI or a Rex error is a skip or a warning, never a failed install.", "Installs Rex.app with brew install --cask --adopt rex-app, only while Homebrew has neither rex-app nor rex-app@snapshot (the casks conflict); an existing /Applications/Rex.app is adopted, not reinstalled, and the cask links $HOMEBREW_PREFIX/bin/rex to the app's server binary. No version pin and no upgrade: Rex.app updates itself (Sparkle). Without Homebrew a warning says how to install Rex.app by hand, never a failed install; nothing with --skip-dependency-install.", "On Linux it syncs no file (the files above are macOS only): an explicit install installs rex 1.0.1 (stable build fd6318a2) with mise install --locked, the official tarball checked against the sha256 in installer/mise.toml and mise.lock, linked from ~/.local/bin/rex (a different ~/.local/bin/rex, such as the copy rex server install wrote, moves to the bootstrap backup), then runs the same rex skill setup with that ~/.local/bin/rex. A missing distro mise is reported with its sudo command (exit 75); the configuration-only sync installs nothing.", "Never writes, enables, starts or restarts the systemd units rex server install owns: a running server keeps its version until the user restarts it.", "Never starts, stops or reloads Rex or its server (run rex config check and rex config reload explicitly); Herdr is unchanged."]
 targets = ["/Applications/Rex.app", "~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings"]
 backup_targets = ["~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings"]
 
@@ -405,8 +412,11 @@ backup_targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", 
 kind = "sync"
 group = "shell"
 label = "Herdr"
-description = "User-imported Herdr preferences (Dracula theme, status symbols, in-app notifications) and on-demand pane layouts."
-consequences = ["Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Installs herdr-layout, herdr-service, herdr-job and via-mac-egress into ~/.local/bin (the Herdr library they import, herdr_shared and herdr_events, is the mux component's, in ~/.local/lib/mux); the lane engine is the mux component's lane. The former guard shim ~/.local/lib/herdr/lane_authority.py is retired by fingerprint: an exact copy moves into the bootstrap backup, an edited one stays and is reported.", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install."]
+description = "The Herdr TUI 0.9.5 from installer/mise.toml, user-imported Herdr preferences (Dracula theme, status symbols, in-app notifications) and on-demand pane layouts."
+# The herdr TUI comes from installer/mise.toml (github:herdrdev/herdr, locked in mise.lock); mise from the Brewfile on
+# macOS and the distro on Linux.
+packages = { mise = ["github:herdrdev/herdr"], brew = ["mise"], distro = ["mise"] }
+consequences = ["Installs herdr 0.9.5 with mise install --locked on an explicit install (the official release binary, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/herdr; a different ~/.local/bin/herdr (the former ~/.local/share/herdr/0.9.5 link included) moves to the bootstrap backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing; an update is a pin bump in the repository.", "Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Installs herdr-layout, herdr-service, herdr-job and via-mac-egress into ~/.local/bin (the Herdr library they import, herdr_shared and herdr_events, is the mux component's, in ~/.local/lib/mux); the lane engine is the mux component's lane. The former guard shim ~/.local/lib/herdr/lane_authority.py is retired by fingerprint: an exact copy moves into the bootstrap backup, an edited one stays and is reported.", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install."]
 targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-layout", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
 backup_targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-layout", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
 
@@ -456,41 +466,15 @@ delete = true
 kind = "dependencies"
 group = "shell"
 label = "Herdr app and herdr-core"
-description = "Opt-in Herdr desktop app on macOS (Homebrew cask herdr-app, which brings herdr-core) or herdr-core alone on Linux; herdr-core is a separate program from the herdr TUI and sees no Rex or Herdr TUI lanes. See docs/herdr.md#herdr-app-and-herdr-core."
-# macOS installs only the herdr-app dependency, Linux only herdr-core (each dependency's `platforms`).
-dependencies = ["herdr-app", "herdr-core"]
-# It syncs no files: a dependency install writes this marker, so the configuration-only sync keeps it where installed.
+description = "Opt-in Herdr desktop app on macOS (Homebrew cask herdr-app, which brings herdr-core); on Linux herdr-core is a documented manual step. herdr-core is a separate program from the herdr TUI and sees no Rex or Herdr TUI lanes. See docs/herdr.md#herdr-app-and-herdr-core."
+# macOS: the herdr-app cask of installer/Brewfile.optional. Linux: nothing; herdr-core is a manual step (F3,
+# docs/bootstrap.md "Bootstrap order").
+packages = { brew = ["herdr-app"] }
+# It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/herdr-app.installed"
-consequences = ["macOS: brew install --cask --adopt herdr-app, only while Homebrew has no herdr-app cask; an existing /Applications/Herdr.app is adopted, not reinstalled. The app installs herdr-core itself (~/.local/share/herdr-core, ~/.local/bin/herdr-core and hc) and updates itself and the core: the bootstrap neither touches herdr-core there nor upgrades either.", "Linux: herdr-core only, as releases.herdr.dev/core/install.sh installs it but never piped to sh: the build latest.json names for this architecture, SHA-256-verified against it, into ~/.local/bin/herdr-core, with hc linked beside it only when no hc exists; only while no working herdr-core is found, so hc update owns every update. No core server is started.", "Separate from the herdr component (the TUI, pinned, default): nothing here changes it, Rex or the lanes. Writes the component install marker under ~/.local/state/loomatic; nothing with --skip-dependency-install."]
-targets = ["/Applications/Herdr.app", "~/.local/bin/herdr-core", "~/.local/bin/hc", "~/.local/state/loomatic/herdr-app.installed"]
+consequences = ["macOS: brew bundle --no-upgrade with the herdr-app cask of installer/Brewfile.optional (brew bundle adopts an existing /Applications/Herdr.app); nothing when Homebrew already has the cask. The app installs herdr-core itself (~/.local/share/herdr-core, ~/.local/bin/herdr-core and hc) and updates itself and the core: the bootstrap neither touches herdr-core there nor upgrades either.", "Linux: installs nothing. herdr-core is a manual step (docs/bootstrap.md, \"Bootstrap order\"): Herdr's documented install, checked against the sha256 releases.herdr.dev/core/latest.json lists, then hc update owns every update.", "Separate from the herdr component (the TUI, pinned, default): nothing here changes it, Rex or the lanes. Writes the component install marker under ~/.local/state/loomatic; nothing with --skip-dependency-install."]
+targets = ["/Applications/Herdr.app", "~/.local/state/loomatic/herdr-app.installed"]
 backup_targets = []
-
-[dependencies.herdr-app]
-group = "shell"
-label = "Herdr app (macOS)"
-description = "Herdr's desktop app from its Homebrew cask (auto_updates: the app updates itself), for the herdr-app component."
-platforms = ["darwin"]
-# Present once Homebrew has the cask (a hand-installed app is not: the install adopts it); never brew is run to probe.
-detect_paths = ["/opt/homebrew/Caskroom/herdr-app", "/usr/local/Caskroom/herdr-app"]
-consequences = ["macOS only: brew install --cask --adopt herdr-app, which takes over an existing /Applications/Herdr.app; nothing when Homebrew already has the cask. No version pin and no upgrade: the app updates itself and herdr-core."]
-
-[dependencies.herdr-app.installers.darwin]
-method = "brew-cask"
-package = "herdr-app"
-adopt = true
-
-[dependencies.herdr-core]
-group = "shell"
-label = "herdr-core (Linux)"
-description = "herdr-core (hc), the core behind Herdr's desktop and mobile apps, on Linux, for the herdr-app component; a separate program from the herdr TUI."
-platforms = ["linux"]
-detect_commands = ["herdr-core"]
-verify_command = ["herdr-core", "--version"]
-consequences = ["Linux x86_64/aarch64 only, while no working herdr-core is on PATH or in ~/.local/bin: the build https://releases.herdr.dev/core/latest.json names, refused unless its SHA-256 matches the manifest and it is served over https from releases.herdr.dev, written to ~/.local/bin/herdr-core in one rename (a broken copy there moves to the bootstrap backup).", "Links ~/.local/bin/hc -> herdr-core only when no hc exists (some window managers ship one). No version pin: hc update updates it, and no core server is started."]
-
-[dependencies.herdr-core.installers.linux]
-method = "herdr-core-release"
-manifest_url = "https://releases.herdr.dev/core/latest.json"
 
 [components.claude]
 kind = "sync_claude"
@@ -1380,37 +1364,6 @@ linux-arm64 = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_
 "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_amd64.tar.gz" = "79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f"
 "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_arm64.tar.gz" = "b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02"
 
-[dependencies.herdr]
-group = "shell"
-description = "Terminal agent multiplexer for persistent workspaces and coding-agent sessions."
-detect_commands = ["herdr"]
-version_command = ["herdr", "--version"]
-version_regex = '^herdr ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-pinned_version = "0.9.5"
-managed_only = true
-skip_with_package_flag = true
-consequences = ["Exactly herdr 0.9.5, and only the bootstrap-managed copy: the SHA-256-verified official binary under ~/.local/share/herdr/0.9.5, linked from ~/.local/bin/herdr; any other copy is reported and replaced, and a different ~/.local/bin/herdr moves to the bootstrap backup.", "A Homebrew formula stays installed, shadowed and listed by bootstrap doctor; an update needs an explicit herdr update. Never starts, stops or reloads a server or changes shell configuration."]
-
-[dependencies.herdr.installers.default]
-method = "archive-release"
-raw_binary = true
-name = "herdr"
-version = "0.9.5"
-command = "herdr"
-binary_path = "herdr"
-
-[dependencies.herdr.installers.default.urls]
-darwin-arm64 = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-aarch64"
-darwin-x64 = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-x86_64"
-linux-x64 = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64"
-linux-arm64 = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64"
-
-[dependencies.herdr.installers.default.sha256]
-"https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-aarch64" = "fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2"
-"https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-x86_64" = "5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369"
-"https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64" = "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d"
-"https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64" = "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c"
-
 [dependencies.rex-app]
 group = "terminal"
 label = "Rex.app (macOS)"
@@ -1427,37 +1380,6 @@ package = "rex-app"
 adopt = true
 # A Mac without Homebrew gets this hint instead of a failed install (Rex is a default component there).
 without_homebrew = "install Rex.app by hand from https://www.superlogical.com/rex/download (it updates itself)"
-
-[dependencies.rex]
-group = "terminal"
-label = "Rex (Linux server)"
-platforms = ["linux"]
-description = "Rex's rex binary (server and CLI) on Linux, pinned to the same version as the macOS Rex.app, so a Linux machine can be a Rex host for lanes."
-detect_commands = ["rex"]
-version_command = ["rex", "version"]
-version_regex = '(?m)^rex ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-pinned_version = "1.0.1"
-managed_only = true
-consequences = ["Linux (glibc x64/ARM64) only: exactly rex 1.0.1 (stable build fd6318a2), the SHA-256-verified official tarball under ~/.local/share/rex/1.0.1, linked from ~/.local/bin/rex; a different ~/.local/bin/rex moves to the bootstrap backup. On macOS ~/.local/bin/rex is the rex component's shim.", "Never writes, enables, starts or restarts the systemd units rex server install owns; a running server keeps its version until the user restarts it.", "Moving the pin is a repository change: the version, release commit and both SHA-256 from the stable release API."]
-
-[dependencies.rex.installers.default]
-method = "archive-release"
-name = "rex"
-version = "1.0.1"
-release_commit = "fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0"
-command = "rex"
-
-[dependencies.rex.installers.default.binary_paths]
-linux-x64 = "rex"
-linux-arm64 = "rex"
-
-[dependencies.rex.installers.default.urls]
-linux-x64 = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz"
-linux-arm64 = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-arm64.tar.gz"
-
-[dependencies.rex.installers.default.sha256]
-"https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz" = "5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac"
-"https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-arm64.tar.gz" = "8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea"
 
 [dependencies.worktrunk]
 group = "ai"

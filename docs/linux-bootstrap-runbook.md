@@ -60,17 +60,18 @@ Fallbacks when packages are missing or too old:
 
 ## Pinned harnesses
 
-The AI harnesses, herdr and Worktrunk are exact pins from their official x86_64/ARM64 artifacts
+The AI harnesses and Worktrunk are exact pins from their official x86_64/ARM64 artifacts
 (Pi: its npm package), the same as on macOS; distro or AUR packages stay installed and shadowed. Versions, the managed paths
 and the self-updater settings: [pinned harnesses](bootstrap.md#pinned-harnesses).
 
 ## Rex server (Linux only)
 
 Linux pins `rex` 1.0.1, the same version as the macOS Rex.app pin, so the machine can be a
-Rex host for lanes (`lane start --machine HOST`, [mux](mux.md)): the official
-glibc tarball of that release, addressed by its commit (`release_commit`), SHA-256
-verified, unpacked under `~/.local/share/rex/1.0.1` and linked from
-`~/.local/bin/rex`. macOS has no installer for it: there `~/.local/bin/rex` is the
+Rex host for lanes (`lane start --machine HOST`, [mux](mux.md)): the `rex` component's
+`http:rex` key of `installer/mise.toml` (Linux only), the official glibc tarball of that
+release, addressed by its commit, with its url and SHA-256 per platform there and in
+`mise.lock`; an explicit install runs `mise install --locked` and links it from
+`~/.local/bin/rex` (the configuration-only sync installs nothing). macOS has no installer for it: there `~/.local/bin/rex` is the
 `rex` component's shim (a darwin-only sync root), so the two never write the same
 path. The `rex` component is a Linux default too: it syncs no file there, and
 after the binary is installed runs `rex skill setup` for Claude Code, Codex and
@@ -80,9 +81,9 @@ server once from the machine that runs Rex.app with `rex server install --label 
 `ExecStart` is `~/.local/bin/rex`, and turns lingering on). The copy it installs
 in `~/.local/bin` is replaced by the pinned link (and kept in the backup). A
 running server keeps its version until it restarts; `systemctl --user restart
-rex.service` ends its sessions, so it stays the user's call;
-`bootstrap.py pins` reads Rex's release index. Moving the pin: the version, the
-release commit and both SHA-256 from `https://blob.superlogical.com/api/releases/rex/stable`.
+rex.service` ends its sessions, so it stays the user's call. Moving the pin: the version, the
+release commit's two URLs and both SHA-256 from `https://blob.superlogical.com/api/releases/rex/stable` in
+`installer/mise.toml`, then `mise lock` for `http:rex` ([mise rules](bootstrap.md#mise-rules)).
 
 ## sshd ClientAlive on a Linux machine
 

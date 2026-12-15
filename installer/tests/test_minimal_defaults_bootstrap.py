@@ -41,9 +41,11 @@ DEFAULT_COMPONENTS_FALLBACK = [
     "engram-memory", "worktrunk", "herdr", "orchestration", "git",
 ]
 
-DEFAULT_DEPENDENCIES_DARWIN = ["git", "zsh", "herdr"]
-DEFAULT_DEPENDENCIES_LINUX = ["git", "zsh", "herdr", "rex"]
-DEFAULT_DEPENDENCIES_FALLBACK = ["git", "zsh", "herdr"]
+# The Herdr TUI and the Rex Linux server are the default herdr and rex components' package-list entries (#171).
+DEFAULT_DEPENDENCIES_DARWIN = ["git", "zsh"]
+DEFAULT_DEPENDENCIES_LINUX = ["git", "zsh"]
+DEFAULT_DEPENDENCIES_FALLBACK = ["git", "zsh"]
+DEFAULT_PACKAGE_ENTRIES = {"darwin": ["github:herdrdev/herdr"], "linux": ["github:herdrdev/herdr", "http:rex"]}
 
 AGENT_SEARCH = ["ripgrep", "fd", "jq", "fzf", "gh"]
 AGENT_SHELL = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
@@ -76,7 +78,7 @@ NVIM_PACKAGES = {
 TOOLKIT_FORMER = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
 FULL_DEPENDENCIES = [
     "git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar",
-    "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr",
+    "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh",
     "yamllint", "playwright-cli",
     "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab",
 ]
@@ -397,7 +399,9 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             self.assertNotIn("toolkit", defaults, f"toolkit is a default component on {platform}")
         for name in ("toolkit", "base", "full", *TOOLKIT_FORMER):
             self.assertNotIn(name, data["dependencies"])
-            self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), ["toolkit"], name)
+            # base and full also named herdr, now the herdr component's.
+            carriers = ["herdr", "toolkit"] if name in ("base", "full") else ["toolkit"]
+            self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), carriers, name)
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=REPO, home=Path(raw).resolve(), manifest=data, dry_run=True)
             errors = io.StringIO()
@@ -422,8 +426,9 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         self.assertExactListMembers(darwin_defaults, DEFAULT_DEPENDENCIES_DARWIN, "defaults.dependencies.darwin")
         full_set = set(aliases["full"])
         self.assertLess(set(darwin_defaults), full_set)
-        # The toolkit's tools left full for the toolkit component, which full now also selects.
-        self.assertEqual(data.get("retired", {}).get("dependencies", {}).get("full"), ["toolkit"])
+        # The toolkit's tools left full for the toolkit component and herdr for the herdr component, which full now
+        # also selects.
+        self.assertEqual(data.get("retired", {}).get("dependencies", {}).get("full"), ["herdr", "toolkit"])
         self.assertTrue(set(aliases.get("agent-checks", [])) <= full_set and bool(aliases.get("agent-checks")))
         nvim_deps = data["components"]["nvim"].get("dependencies", [])
         self.assertTrue(set(nvim_deps) <= full_set and bool(nvim_deps))
@@ -524,6 +529,10 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                     forbidden & dep_set,
                     f"fresh home on {key} selected excluded dependencies: {sorted(forbidden & dep_set)}",
                 )
+                # The default herdr (and, on Linux, rex) components' package step: the Herdr TUI and the Rex server.
+                defaults_line = next((line for line in output.splitlines() if "mise install --locked" in line), "")
+                self.assertEqual([entry for entry in ("github:herdrdev/herdr", "http:rex") if entry in defaults_line],
+                                 DEFAULT_PACKAGE_ENTRIES[key], f"fresh home package entries on {key}: {defaults_line}")
                 lsp_selected = [entry for entry in NVIM_PACKAGE_ENTRIES if entry in output]
                 self.assertEqual(lsp_selected, [], f"fresh home on {key} selected language servers: {lsp_selected}")
 
@@ -601,8 +610,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             home = root / "home"
             home.mkdir()
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(data))
-            # full keeps its members and also selects the toolkit component, its former tools' carrier.
-            self.assertEqual(plan.selection.components, ("nvim", "ssh", "toolkit"))
+            # full keeps its members and also selects the herdr and toolkit components, its former tools' carriers.
+            self.assertEqual(plan.selection.components, ("nvim", "ssh", "herdr", "toolkit"))
             self.assertExactListMembers(list(plan.selection.dependencies), FULL_DEPENDENCIES, "overlay full")
 
             # Confirm the overlay actually adds nvim, ssh, and the non-default full tools over minimal defaults.

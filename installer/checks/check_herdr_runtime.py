@@ -31,7 +31,8 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
+# The herdr pin: the herdr component installs installer/mise.toml's github:herdrdev/herdr.
+PINNED = tomllib.loads((ROOT / "installer/mise.toml").read_text())["tools"]["github:herdrdev/herdr"]
 
 # command -> flags the helpers pass
 CLI = {
@@ -193,8 +194,8 @@ def check_config(home: Path, warnings: list[str]) -> str:
 
 def main() -> int:
     if not shutil.which("herdr"):
-        fail("herdr is not on PATH; install the herdr dependency first")
-    pinned = MANIFEST["dependencies"]["herdr"]["pinned_version"]
+        fail("herdr is not on PATH; install the herdr component first (python3 installer/sync.py install --yes --components herdr)")
+    pinned = PINNED
     version = run("--version").strip()
     if version != f"herdr {pinned}":
         fail(f"installed {version!r} differs from the pinned herdr {pinned}; update the pin and this check together")
