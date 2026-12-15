@@ -54,7 +54,7 @@ if(process.env.PI_WEB_ACTIVATION_PROBE==='1'){
 function probeWebActivation(){
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'pi-web-activation-'));
  try{
-  fs.copyFileSync(path.join(repo,'pi/.pi/agent/web-search.json'),path.join(temp,'web-search.json'));
+  fs.copyFileSync(path.join(repo,'dotfiles/pi/.pi/agent/web-search.json'),path.join(temp,'web-search.json'));
   fs.writeFileSync(path.join(temp,'settings.json'),JSON.stringify({packages:[path.join(root,'npm/node_modules/pi-web-access')]}));
   return JSON.parse(execFileSync(process.execPath,[fileURLToPath(import.meta.url)],{encoding:'utf8',timeout:120000,
    env:{...process.env,PI_WEB_ACTIVATION_PROBE:'1',PI_CODING_AGENT_DIR:temp}}));
@@ -140,7 +140,7 @@ assert(!tools.some(name=>name.startsWith('mem_')),'Memory package must register 
 assert(!settings.packages.some(p=>String(typeof p==='string'?p:p.source).includes('pi-subagent-lite')));
 const questionTool=loader.getExtensions().extensions.flatMap(e=>[...e.tools.values()]).find(t=>t.definition.name==='ask_user_question').definition;
 assert.equal(questionTool.exposure,'model-only','Root questions must remain available in codemode only mode');
-for(const item of read(path.join(repo,'pi/.pi/agent/settings.json')).packages){
+for(const item of read(path.join(repo,'dotfiles/pi/.pi/agent/settings.json')).packages){
  const source=typeof item==='string'?item:item.source;
  if(!source.startsWith('npm:'))continue;
  assert(settings.packages.some(p=>(typeof p==='string'?p:p.source)===source),`Managed pin missing: ${source}`);
@@ -156,7 +156,7 @@ for(const choice of [{name:'root'}, {name:'manual-luna',id:'gpt-6-luna',thinking
  }finally{session.dispose()}
 }
 assert(runtime.getModel('openai-codex','gpt-6-luna'),'Manual Luna model must resolve');
-const selected=JSON.parse(fs.readFileSync(path.join(repo,'pi/.pi/agent/models.json'),'utf8'));
+const selected=JSON.parse(fs.readFileSync(path.join(repo,'dotfiles/pi/.pi/agent/models.json'),'utf8'));
 const resolvedModels=[];
 for(const [provider,info] of Object.entries(selected.providers)){
  for(const metadata of info.models){
@@ -167,12 +167,12 @@ for(const [provider,info] of Object.entries(selected.providers)){
  }
 }
 // Managed openrouter/* picker entries come from Pi's built-in OpenRouter catalog (or models.json): each must resolve offline.
-for(const ref of read(path.join(repo,'pi/.pi/agent/settings.json')).enabledModels.filter(ref=>ref.startsWith('openrouter/'))){
+for(const ref of read(path.join(repo,'dotfiles/pi/.pi/agent/settings.json')).enabledModels.filter(ref=>ref.startsWith('openrouter/'))){
  assert(runtime.getModel('openrouter',ref.slice('openrouter/'.length)),`Managed OpenRouter model not resolved: ${ref}`);
  if(!resolvedModels.includes(ref))resolvedModels.push(ref);
 }
 // Managed web defaults: dynamic activation keeps web tools off until web_enable, with source_check disabled (DuckDuckGo only).
-const managedWeb=read(path.join(repo,'pi/.pi/agent/web-search.json'));
+const managedWeb=read(path.join(repo,'dotfiles/pi/.pi/agent/web-search.json'));
 assert.equal(managedWeb.toolActivation,'dynamic','Managed web-search.json must use dynamic activation');
 assert.equal(managedWeb.tools?.sourceCheck?.enabled,false,'Managed web-search.json must disable sourceCheck');
 const webActivation=probeWebActivation();

@@ -308,13 +308,13 @@ class ComponentsMixin:
             self.validate_pi_target(target)
         settings = self.home / ".pi/agent/settings.json"
         self.validate_pi_target(settings)
-        merge_pi_settings(load_pi_settings(settings), load_pi_settings(self.repo_root / "pi/.pi/agent/settings.json"))
+        merge_pi_settings(load_pi_settings(settings), load_pi_settings(self.repo_root / "dotfiles/pi/.pi/agent/settings.json"))
         models = self.home / ".pi/agent/models.json"
         self.validate_pi_target(models)
-        merge_pi_models(load_pi_settings(models), load_pi_settings(self.repo_root / "pi/.pi/agent/models.json"))
+        merge_pi_models(load_pi_settings(models), load_pi_settings(self.repo_root / "dotfiles/pi/.pi/agent/models.json"))
         web_access = self.home / ".pi/agent/web-search.json"
         self.validate_pi_target(web_access)
-        merge_pi_web_access(load_pi_settings(web_access), load_pi_settings(self.repo_root / "pi/.pi/agent/web-search.json"))
+        merge_pi_web_access(load_pi_settings(web_access), load_pi_settings(self.repo_root / "dotfiles/pi/.pi/agent/web-search.json"))
         ask_user = self.home / ASK_USER_CONFIG
         self.validate_pi_target(ask_user)
         merge_pi_ask_user(load_pi_settings(ask_user), load_pi_settings(self.repo_root / ASK_USER_SOURCE))

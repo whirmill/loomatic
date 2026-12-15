@@ -59,9 +59,9 @@ class PiMixin:
             else:
                 self.sync_file(source, target, backup=True)
         for baseline, relative, merge in (
-                ("pi/.pi/agent/settings.json", ".pi/agent/settings.json", merge_pi_settings),
-                ("pi/.pi/agent/models.json", ".pi/agent/models.json", merge_pi_models),
-                ("pi/.pi/agent/web-search.json", ".pi/agent/web-search.json", merge_pi_web_access),
+                ("dotfiles/pi/.pi/agent/settings.json", ".pi/agent/settings.json", merge_pi_settings),
+                ("dotfiles/pi/.pi/agent/models.json", ".pi/agent/models.json", merge_pi_models),
+                ("dotfiles/pi/.pi/agent/web-search.json", ".pi/agent/web-search.json", merge_pi_web_access),
                 (ASK_USER_SOURCE, ASK_USER_CONFIG, merge_pi_ask_user)):
             target = self.home / relative
             self.materialize_repo_backed_target_path(target)
@@ -96,7 +96,7 @@ class PiMixin:
         command = str(pi) if pi.is_file() else shutil.which("pi")
         if not command and not self.runner.dry_run:
             raise BootstrapError("Pi is required to install its pinned extensions")
-        for item in load_pi_settings(self.repo_root / "pi/.pi/agent/settings.json")["packages"]:
+        for item in load_pi_settings(self.repo_root / "dotfiles/pi/.pi/agent/settings.json")["packages"]:
             source = item if isinstance(item, str) else item["source"]
             if source.startswith("npm:"):
                 self.runner.run(["env", f"PI_CODING_AGENT_DIR={self.home / '.pi/agent'}", command or "pi", "install", source], cwd=self.home if self.home.exists() else None)
@@ -104,7 +104,7 @@ class PiMixin:
         self.remove_retired_pi_npm_copies(command or "pi")
 
     def remove_retired_pi_npm_copies(self, pi: str) -> None:
-        """Uninstall the npm copy of a retired package (pi/retired-settings.toml) with `pi remove`.
+        """Uninstall the npm copy of a retired package (dotfiles/pi/retired-settings.toml) with `pi remove`.
 
         Pi never removes an npm package that left settings. Only the exact formerly managed version goes,
         and only while settings reference that package in no form (a kept entry keeps its copy). Settings
@@ -112,7 +112,7 @@ class PiMixin:
         the directory, not the exit code, says whether it went.
         """
         agent = self.home / ".pi/agent"
-        retired = retired_settings(self.repo_root / "pi/retired-settings.toml")
+        retired = retired_settings(self.repo_root / "dotfiles/pi/retired-settings.toml")
         current = load_pi_settings(agent / "settings.json") if (agent / "settings.json").is_file() else {}
         referenced = {package_identity(item if isinstance(item, str) else str(item.get("source", "")))
                       for item in current.get("packages", [])}
@@ -142,7 +142,7 @@ class PiMixin:
     def local_pi_lockfiles(self) -> list[tuple[str, Path]]:
         """Local packages of the Pi baseline that ship a package-lock.json, with that lockfile."""
         found: list[tuple[str, Path]] = []
-        for item in load_pi_settings(self.repo_root / "pi/.pi/agent/settings.json")["packages"]:
+        for item in load_pi_settings(self.repo_root / "dotfiles/pi/.pi/agent/settings.json")["packages"]:
             source = item if isinstance(item, str) else item["source"]
             name = source.removeprefix("./packages/")
             if name == source or not name or "/" in name or name in {".", ".."}:
