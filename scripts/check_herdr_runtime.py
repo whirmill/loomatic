@@ -87,7 +87,7 @@ LEGACY_PLUGINS = ("dotfiles.autoname", "dotfiles.laneguard")
 OPTIONAL = ("label", "agent_session")
 SYNC = "python3 scripts/bootstrap.py install --yes --skip-dependency-install"
 CONFIG = ".config/herdr/config.toml"
-CONFIG_SOURCE = ROOT / "herdr/.config/herdr/config.toml"
+CONFIG_SOURCE = ROOT / "dotfiles/herdr/.config/herdr/config.toml"
 MUX_LIB_SOURCE = ROOT / "tools/mux/lib"
 # Installed (home-relative) -> repository source this check fails on when missing or stale: the Herdr backends, the
 # mux-job core they import and the Herdr helpers' own library. Every other tools/mux/lib entry but the other
@@ -182,7 +182,7 @@ def check_config(home: Path, warnings: list[str]) -> str:
     if not config.is_file():
         return "config.toml not managed here"
     if config.read_bytes() != CONFIG_SOURCE.read_bytes():
-        warnings.append(f"{config} differs from herdr/.config/herdr/config.toml; sync it ({SYNC})")
+        warnings.append(f"{config} differs from dotfiles/herdr/.config/herdr/config.toml; sync it ({SYNC})")
     result = subprocess.run(["herdr", "config", "check"], capture_output=True, text=True, timeout=30,
                             stdin=subprocess.DEVNULL)
     if result.returncode != 0:

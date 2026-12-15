@@ -104,8 +104,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     root = repo_root()
-    generated_root = root / "codex/.codex/generated"
-    agents_md = root / "codex/.codex/AGENTS.md"
+    generated_root = root / "dotfiles/codex/.codex/generated"
+    agents_md = root / "dotfiles/codex/.codex/AGENTS.md"
     if generated_root.exists():
         fail(f"Versioned generated Codex snapshots are no longer allowed: {generated_root}")
     if not agents_md.is_file():
@@ -118,10 +118,10 @@ def main() -> int:
     if missing := missing_markers(agents_text, AGENTS_MARKERS):
         fail(f"AGENTS.md missing orchestration markers: {', '.join(missing)}")
 
-    if (root / "codex/.codex/agent-policies").exists():
+    if (root / "dotfiles/codex/.codex/agent-policies").exists():
         fail("agent-policies/ is retired: Codex instructions live in contracts/ (rendered AGENTS.md)")
 
-    config = load_toml(root / "codex/.codex/config.toml")
+    config = load_toml(root / "dotfiles/codex/.codex/config.toml")
     # The built-in personality section is dropped from the developer prompt; the root contract sets the tone.
     if config.get("personality") != "none":
         fail(f"Portable baseline must set personality = \"none\", got {config.get('personality')!r}")

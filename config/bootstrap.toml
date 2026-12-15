@@ -40,43 +40,43 @@ targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh
 backup_targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh/env.zsh", "~/.config/zsh/secrets.zsh.example", "~/.zshrc.local.example"]
 
 [[components.zsh.sync_roots]]
-source = "zsh/.zprofile"
+source = "dotfiles/zsh/.zprofile"
 target = "~/.zprofile"
 type = "file"
 backup = true
 
 [[components.zsh.sync_roots]]
-source = "zsh/.zshenv"
+source = "dotfiles/zsh/.zshenv"
 target = "~/.zshenv"
 type = "file"
 backup = true
 
 [[components.zsh.sync_roots]]
-source = "zsh/.zshrc"
+source = "dotfiles/zsh/.zshrc"
 target = "~/.zshrc"
 type = "file"
 backup = true
 
 [[components.zsh.sync_roots]]
-source = "zsh/.p10k.zsh"
+source = "dotfiles/zsh/.p10k.zsh"
 target = "~/.p10k.zsh"
 type = "file"
 backup = true
 
 [[components.zsh.sync_roots]]
-source = "zsh/.config/zsh/env.zsh"
+source = "dotfiles/zsh/.config/zsh/env.zsh"
 target = "~/.config/zsh/env.zsh"
 type = "file"
 backup = true
 
 [[components.zsh.sync_roots]]
-source = "zsh/.config/zsh/secrets.zsh.example"
+source = "dotfiles/zsh/.config/zsh/secrets.zsh.example"
 target = "~/.config/zsh/secrets.zsh.example"
 type = "file"
 backup = true
 
 [[components.zsh.sync_roots]]
-source = "zsh/.zshrc.local.example"
+source = "dotfiles/zsh/.zshrc.local.example"
 target = "~/.zshrc.local.example"
 type = "file"
 backup = true
@@ -94,14 +94,14 @@ targets = ["/Applications/Rex.app", "~/.config/rex/init.lua", "~/.config/rex/app
 backup_targets = ["~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings"]
 
 [[components.rex.sync_roots]]
-source = "rex/.config/rex/init.lua"
+source = "dotfiles/rex/.config/rex/init.lua"
 target = "~/.config/rex/init.lua"
 platform = "darwin"
 type = "file"
 backup = true
 
 [[components.rex.sync_roots]]
-source = "rex/.config/rex/app-settings.toml"
+source = "dotfiles/rex/.config/rex/app-settings.toml"
 target = "~/.config/rex/app-settings.toml"
 platform = "darwin"
 type = "file"
@@ -134,7 +134,7 @@ targets = ["~/.config/nvim"]
 backup_targets = []
 
 [[components.nvim.sync_roots]]
-source = "nvim/.config/nvim"
+source = "dotfiles/nvim/.config/nvim"
 target = "~/.config/nvim"
 type = "dir"
 delete = true
@@ -372,7 +372,7 @@ targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-layout", "~/.local
 backup_targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-layout", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
 
 [[components.herdr.sync_roots]]
-source = "herdr/.config/herdr/config.toml"
+source = "dotfiles/herdr/.config/herdr/config.toml"
 target = "~/.config/herdr/config.toml"
 type = "file"
 backup = true
@@ -633,7 +633,7 @@ targets = ["~/.config/posting/config.yaml"]
 backup_targets = ["~/.config/posting/config.yaml"]
 
 [[components.posting.sync_roots]]
-source = "posting/.config/posting/config.yaml"
+source = "dotfiles/posting/.config/posting/config.yaml"
 target = "~/.config/posting/config.yaml"
 type = "file"
 backup = true
@@ -747,14 +747,14 @@ targets = ["~/Library/Application Support/harlequin/config.toml", "~/.config/har
 backup_targets = ["~/Library/Application Support/harlequin/config.toml", "~/.config/harlequin/config.toml"]
 
 [[components.harlequin.sync_roots]]
-source = "harlequin/.config/harlequin/config.toml"
+source = "dotfiles/harlequin/.config/harlequin/config.toml"
 target = "~/Library/Application Support/harlequin/config.toml"
 platform = "darwin"
 type = "file"
 backup = true
 
 [[components.harlequin.sync_roots]]
-source = "harlequin/.config/harlequin/config.toml"
+source = "dotfiles/harlequin/.config/harlequin/config.toml"
 target = "~/.config/harlequin/config.toml"
 platform = "linux"
 type = "file"
@@ -1069,7 +1069,7 @@ targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/gi
 backup_targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/git-ff-default"]
 
 [[components.git.sync_roots]]
-source = "git/.gitconfig"
+source = "dotfiles/git/.gitconfig"
 target = "~/.gitconfig"
 type = "file"
 backup = true
@@ -1098,7 +1098,7 @@ targets = ["~/.ssh/config"]
 backup_targets = ["~/.ssh/config"]
 
 [[components.ssh.sync_roots]]
-source = "ssh/.ssh/config"
+source = "dotfiles/ssh/.ssh/config"
 target = "~/.ssh/config"
 type = "file"
 backup = true

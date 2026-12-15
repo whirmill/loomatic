@@ -5,7 +5,7 @@ The settings merge also owns hook groups: the root notifier's (notify_hooks: Pre
 Notification on permission prompts), which forward a root session's question to ntfy when `mux notify on`
 (docs/notify.md) and do nothing in a lane; a retired hook script's managed group goes
 (harness_config.RETIRED_HOOK_SCRIPTS: the foreground advice, #159, and the lane authority guard, #167). Sync also drops the settings keys and permission
-rules the baseline no longer manages (claude/retired-settings.toml), each only while it holds
+rules the baseline no longer manages (dotfiles/claude/retired-settings.toml), each only while it holds
 a formerly managed value.
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ from harness_config import (NOTIFIER, RETIRED_HOOK_SCRIPTS, RetiredKeys, Write, 
 
 def source_files(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[tuple[Path, Path]]:
     """The managed files; optional: the enabled optional skills (None: the ones this home has installed)."""
-    source = repo / "claude/.claude"
+    source = repo / "dotfiles/claude/.claude"
     target = home / ".claude"
     pairs = [(source / name, target / name) for name in ("CLAUDE.md",)]
     for name, relative, origin in skill_selection.whitelist(repo, home, optional):
@@ -42,7 +42,7 @@ def paths(repo: Path, home: Path) -> list[Path]:
     return [target for _, target in source_files(repo, home)] + [home / ".claude/settings.json"]
 
 
-RETIRED_SETTINGS = "claude/retired-settings.toml"
+RETIRED_SETTINGS = "dotfiles/claude/retired-settings.toml"
 
 
 @dataclass(frozen=True)
@@ -54,7 +54,7 @@ class RetiredSettings:
 
 
 def retired_settings(path: Path) -> RetiredSettings:
-    """Read claude/retired-settings.toml: `keys` ([[keys]] path + values), `allow` and `deny` rule lists."""
+    """Read dotfiles/claude/retired-settings.toml: `keys` ([[keys]] path + values), `allow` and `deny` rule lists."""
     data = load_retired(path, ("keys",), ("allow", "deny"), label="Claude")
     for field in ("allow", "deny"):
         if any(not isinstance(rule, str) for rule in data[field]):
@@ -131,7 +131,7 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
 
 def billing_notes(repo: Path, home: Path) -> list[str]:
     """The Claude billing defaults this home's billing override changes (install log, doctor)."""
-    return billing_config.harness_notes(home, "claude", read_settings(repo / "claude/.claude/settings.json"))
+    return billing_config.harness_notes(home, "claude", read_settings(repo / "dotfiles/claude/.claude/settings.json"))
 
 
 def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[Write]:
@@ -144,7 +144,7 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
     for target in [*(target for _, target in pairs), settings]:
         safe_target(target, home)
     current = read_settings(settings)
-    merged = merge_settings(current, read_settings(repo / "claude/.claude/settings.json"),
+    merged = merge_settings(current, read_settings(repo / "dotfiles/claude/.claude/settings.json"),
                             retired_settings(repo / RETIRED_SETTINGS),
                             billing_config.load_overrides(home).get("claude"))
     notify = notify_hooks(home)

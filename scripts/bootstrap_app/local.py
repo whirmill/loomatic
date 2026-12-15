@@ -9,7 +9,7 @@ import stat
 from pathlib import Path
 
 # The zsh completion directories under the home that compinit audits: antigen's tree (its bundles go on fpath)
-# and the fpath entries the managed zsh files add there (zsh/.config/zsh/env.zsh: prepend_fpath).
+# and the fpath entries the managed zsh files add there (dotfiles/zsh/.config/zsh/env.zsh: prepend_fpath).
 ZSH_AUDITED_TREES = (".antigen", ".docker/completions")
 GROUP_OTHER_WRITE = stat.S_IWGRP | stat.S_IWOTH
 ANTIGEN_CACHE = (".antigen/init.zsh", ".antigen/init.zsh.zwc")
@@ -124,19 +124,19 @@ class LocalMixin:
         templates = [
             (
                 "zsh",
-                self.repo_root / "zsh/.config/zsh/secrets.zsh.example",
+                self.repo_root / "dotfiles/zsh/.config/zsh/secrets.zsh.example",
                 self.home / ".config/zsh/secrets.zsh",
                 0o600,
             ),
             (
                 "git",
-                self.repo_root / "git/.gitconfig.local.example",
+                self.repo_root / "dotfiles/git/.gitconfig.local.example",
                 self.home / ".gitconfig.local",
                 0o644,
             ),
             (
                 "ssh",
-                self.repo_root / "ssh/.ssh/config.local.example",
+                self.repo_root / "dotfiles/ssh/.ssh/config.local.example",
                 self.home / ".ssh/config.local",
                 0o600,
             ),
@@ -156,7 +156,7 @@ class LocalMixin:
     def refresh_antigen_cache(self, zshrc_changed: bool) -> None:
         """Move Antigen's bundle cache into this run's backup when it may load retired bundles, so Antigen
         rebuilds it from the managed ~/.zshrc at the next shell: after the sync changed ~/.zshrc, or when the
-        bundles it records differ from those the managed zsh/.zshrc declares. A matching cache stays."""
+        bundles it records differ from those the managed dotfiles/zsh/.zshrc declares. A matching cache stays."""
         cache = self.home / ANTIGEN_CACHE[0]
         if not cache.is_file():
             return
@@ -165,7 +165,7 @@ class LocalMixin:
         else:
             try:
                 recorded = cached_antigen_bundles(cache.read_text(encoding="utf-8", errors="replace"))
-                managed = managed_antigen_bundles((self.repo_root / "zsh/.zshrc").read_text(encoding="utf-8"))
+                managed = managed_antigen_bundles((self.repo_root / "dotfiles/zsh/.zshrc").read_text(encoding="utf-8"))
             except OSError as error:
                 self.runner.log(f"Warning: could not compare the antigen cache {cache}: {error}; leaving it")
                 return

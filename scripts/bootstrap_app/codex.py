@@ -188,7 +188,7 @@ class CodexMixin:
         self.sync_directory(tree, target_dir, delete=True, exclude=[])
 
     def sync_codex_component(self) -> None:
-        source_root = self.repo_root / "codex/.codex"
+        source_root = self.repo_root / "dotfiles/codex/.codex"
         target_root = self.home / ".codex"
         self.ensure_directory(target_root)
         # The root contract, rendered with this home's profile (scripts/render_contracts.py).
@@ -352,7 +352,7 @@ class CodexMixin:
                         f"now {after['version'] if after else 'absent'}): {' / '.join(detail) or 'no output'}.{restore}")
 
     def seed_codex_default_rules(self) -> None:
-        source = self.repo_root / "codex/.codex/rules/default.rules"
+        source = self.repo_root / "dotfiles/codex/.codex/rules/default.rules"
         target = self.home / ".codex/rules/default.rules"
         self.ensure_directory(target.parent)
         if target.is_symlink():

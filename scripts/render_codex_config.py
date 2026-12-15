@@ -278,7 +278,7 @@ def render_codex_config(
     repo_root = repo_root.resolve()
     home = home.resolve()
 
-    baseline_path = repo_root / "codex/.codex/config.toml"
+    baseline_path = repo_root / "dotfiles/codex/.codex/config.toml"
     overlay_path = home / ".codex/config.local.toml"
     output_path = home / ".codex/config.toml"
 
@@ -363,7 +363,7 @@ def billing_notes(repo_root: Path, home: Path) -> list[str]:
     (billing_config.codex_notes): the install log and doctor report them."""
     overlay_path = home / ".codex/config.local.toml"
     overlay = load_toml(overlay_path) if overlay_path.exists() else None
-    return billing_config.codex_notes(load_toml(repo_root / "codex/.codex/config.toml"), overlay)
+    return billing_config.codex_notes(load_toml(repo_root / "dotfiles/codex/.codex/config.toml"), overlay)
 
 
 def main() -> int:
