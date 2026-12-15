@@ -865,7 +865,9 @@ class PiBootstrapTests(unittest.TestCase):
                     self.assertEqual((home / ".pi/agent/packages/unrelated/local-note").read_text(), "unrelated package")
                 self.assertEqual({str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}, before)
 
-    def test_repo_backed_skills_symlink_rollback_preserves_checkout(self) -> None:
+    def test_repo_backed_skills_symlink_is_materialized_without_touching_the_checkout(self) -> None:
+        # A legacy ~/.pi/agent/skills linked into the checkout becomes a real directory of the selected skills;
+        # the sync never writes or deletes through the link into the checkout's skills.
         with tempfile.TemporaryDirectory() as raw:
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
             shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
@@ -875,22 +877,16 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")
-            shutil.copytree(REPO / "dotfiles/git", repo / "dotfiles/git")
-            shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
+            (repo / "skills/checkout-only-note").write_text("not a skill")
             link = home / ".pi/agent/skills"
             link.parent.mkdir(parents=True)
             link.symlink_to(repo / "skills", target_is_directory=True)
             before = {str(p): p.read_bytes() for p in (repo / "skills").rglob("*") if p.is_file()}
-            app = self.app(home, repo=repo)
-            sync = app.sync_component
-            def fail_before_pi(name: str) -> None:
-                if name == "git":
-                    raise OSError("injected before pi materialization")
-                sync(name)
-            app.sync_component = fail_before_pi
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                app.apply_install(components=["git", "pi"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            self.assertTrue(link.is_symlink())
+            self.install(self.app(home, repo=repo))
+            self.assertFalse(link.is_symlink())
+            self.assertTrue(link.is_dir())
+            self.assertEqual((link / "implementation/SKILL.md").read_bytes(),
+                             (repo / "skills/implementation/SKILL.md").read_bytes())
             self.assertEqual({str(p): p.read_bytes() for p in (repo / "skills").rglob("*") if p.is_file()}, before)
 
     def test_foreign_local_package_symlink_fails_before_sync(self) -> None:
