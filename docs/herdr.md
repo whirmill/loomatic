@@ -57,7 +57,7 @@ herdr notification show "Herdr test" --body "Notification and sound check" --sou
 
 ## Pane layouts on demand
 
-Herdr has no tiling engine, so `herdr/bin/herdr-layout` (installed to
+Herdr has no tiling engine, so `tools/mux/bin/herdr-layout` (installed to
 `~/.local/bin`) arranges the active tab only when the user asks. Its tree
 planner is the mux component's `mux_layout_plan` (`~/.local/lib/mux`), shared
 with `mux-layout` on Rex. The focused
@@ -112,9 +112,9 @@ See [root-session policy, migration and limits](orchestration.md). This
 adds no scheduler, implicit paid calls or automatic permission handling.
 
 The lane engine is the mux component's `lane` (in-process on Herdr and Rex;
-`mux/lib/mux_lane`, installed in `~/.local/lib/mux`). The Herdr library the
+`tools/mux/lib/mux_lane`, installed in `~/.local/lib/mux`). The Herdr library the
 engine, `herdr-service` and `herdr-job` import (`herdr_shared`, `herdr_events`) is
-the mux component's too (`mux/lib`, installed in `~/.local/lib/mux`). The former
+the mux component's too (`tools/mux/lib`, installed in `~/.local/lib/mux`). The former
 copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py`) and the former guard shim in
 `~/.local/lib/herdr` are retired by fingerprint
@@ -338,13 +338,13 @@ Hermetic tests: `scripts/test_herdr_app_bootstrap.py`.
 
 Run them with `uv run --locked pytest <files>`. `scripts/test_herdr_bootstrap.py`
 covers preferences, key bindings, backup, dry-run and runtime preservation without
-a live server or sound; `scripts/test_herdr_layout.py` checks the templates against
-a fake server that enforces Herdr's move rules; `scripts/test_lane_core.py` and
-`scripts/test_lane_*.py` cover `lane`; `scripts/test_orchestration.py`
-the orchestration skill and the Codex lane hooks; `scripts/test_herdr_autoname.py`
-and `scripts/test_herdr_laneguard.py` the two plugins; `scripts/test_herdr_service.py`
-`herdr-service`; `scripts/test_mux_herdr_job.py` `herdr-job`; `scripts/test_herdr_agent_setup.py` the agent-integration step; and
-`scripts/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
+a live server or sound; `tools/mux/tests/tools/test_herdr_layout.py` checks the templates against
+a fake server that enforces Herdr's move rules; `tools/mux/tests/lane/test_lane_core.py` and
+`tools/mux/tests/lane/test_lane_*.py` cover `lane`; `scripts/test_orchestration.py`
+the orchestration skill and the Codex lane hooks; `tools/mux/tests/tools/test_herdr_autoname.py`
+and `tools/mux/tests/tools/test_herdr_laneguard.py` the two plugins; `tools/mux/tests/tools/test_herdr_service.py`
+`herdr-service`; `tools/mux/tests/tools/test_mux_herdr_job.py` `herdr-job`; `scripts/test_herdr_agent_setup.py` the agent-integration step; and
+`tools/mux/tests/lane/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
 check. After a Herdr bump, `python3 scripts/check_herdr_runtime.py` checks the
 installed CLI still has every command, flag, value and JSON field the helpers use
 (lanes, services, jobs, layouts, the plugins, agy lanes, the machine, status and

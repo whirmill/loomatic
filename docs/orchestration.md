@@ -16,7 +16,7 @@ This runbook holds the rules; three topic documents hold the mechanics behind th
 | [orchestration-machines.md](orchestration-machines.md) | Lanes on other machines: setup, how remote lanes work, the remote call budget, mixed versions, lane directories, clones and memory |
 | [orchestration-routing.md](orchestration-routing.md) | Routing by role, cross-vendor review, quota and failure rules |
 
-The coordinator's step-by-step procedure is the `orchestration` skill (`mux/skills/orchestration/SKILL.md`); `lane
+The coordinator's step-by-step procedure is the `orchestration` skill (`skills/orchestration/SKILL.md`); `lane
 --help` and `lane help <topic>` give each command's syntax. Each fact has one home: the skill points here, this
 runbook points at the topic documents.
 
@@ -40,7 +40,7 @@ runbook points at the topic documents.
 
 ## The skill and the root-only settings
 
-The canonical skill source is `mux/skills/orchestration/SKILL.md`. The `orchestration` bootstrap component (default)
+The canonical skill source is `skills/orchestration/SKILL.md`. The `orchestration` bootstrap component (default)
 installs identical real files at `~/.agents/skills/orchestration/SKILL.md` (Pi and Codex),
 `~/.claude/skills/orchestration/SKILL.md` (Claude Code) and, copied by the `antigravity` component itself,
 `~/.gemini/config/skills/orchestration/SKILL.md`; no duplicate per harness directory, and each global contract names
@@ -412,7 +412,7 @@ wt-hydrate --from main --no-install
 
 Every agent pane inside Herdr gets a name without the model doing anything. The
 herdr component installs a Herdr plugin, `loomatic.autoname`
-(`herdr/plugins/autoname`, linked with `herdr plugin link`). On each
+(`tools/mux/herdr-plugins/autoname`, linked with `herdr plugin link`). On each
 `pane.agent_status_changed` event it names an unnamed pane after the task:
 - the task branch slug, when the pane's cwd is a worktree on a non-default
   branch (`feat/x` becomes `feat-x`);
@@ -509,7 +509,7 @@ takes over the lanes instead, and only when the user asks for it.
 What stays refused, and why:
 
 - **Starting lanes from a lane.** `lane start` is refused inside a lane that is not a coordinator lane
-  (`start_role()` in `mux/lib/mux_lane/api.py`): the caller is a lane when `LOOMATIC_LANE` is set or when its own
+  (`start_role()` in `tools/mux/lib/mux_lane/api.py`): the caller is a lane when `LOOMATIC_LANE` is set or when its own
   pane or block matches a lane's start record. `start` exports `LOOMATIC_LANE` into the lane's pane or block, so it
   stays in the harness's process environment and in a harness restarted there. Every other `lane` command works
   from any lane. The reason is the contract's: delegation nests coordinators only as deep as `LANE_MAX_DEPTH`
@@ -560,7 +560,7 @@ none of them moves the lane to another coordinator. A coordinator lane still
 drives only the lanes it started ([sub-coordinators](#sub-coordinators-coordinator-lanes)).
 
 Gated guards (`lane_admission`) read their mode the same way
-(`mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then `[guards] <key>` in
+(`tools/mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then `[guards] <key>` in
 `~/.config/mux/config.toml`, else warn; an invalid value warns and reads as
 warn): `off` is silent, `warn` proceeds with one line, `enforce` refuses with the
 way through.

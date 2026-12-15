@@ -11,7 +11,7 @@ name roles and never models.
 ## The routing table
 
 - **Where:** `${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml`, machine-local and never committed.
-  [`config/routing.example.toml`](../config/routing.example.toml) documents it and is a neutral starting
+  [`tools/mux/routing.example.toml`](../tools/mux/routing.example.toml) documents it and is a neutral starting
   point (every role on its harness's default model, the Pi routes with a `<provider>/<model>` placeholder, a
   fallback only as a commented example): copy it there and set your routes.
 - **Shape:** one `[roles.<role>]` table per role, with `kind` (`agy`, `claude`, `codex` or `pi`) and optional
@@ -211,7 +211,7 @@ unavailable model, or quota banner):
 A role may declare one fallback route; the user's table entry is the standing decision that lets
 `lane start --role` take it, always reported. For example a review route on Pi with a subscription
 provider, falling back to Antigravity on its own subscription (the commented example in
-[`config/routing.example.toml`](../config/routing.example.toml)):
+[`tools/mux/routing.example.toml`](../tools/mux/routing.example.toml)):
 
 ```toml
 [roles.review]

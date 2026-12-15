@@ -198,11 +198,11 @@ pin); `rex <command> --help` still lists every flag the mux helpers pass (for
 example `--env` and `--keep-open` on `new` and `window new`); the managed
 `~/.config/rex/init.lua` passes `rex config check`; `~/.local/lib/mux/mux_rex`
 (the Rex backends and `client.py`, the Rex CLI client they share) and
-`~/.local/lib/mux/mux_job` match `mux/lib`, and the other shared `mux/lib`
+`~/.local/lib/mux/mux_job` match `tools/mux/lib`, and the other shared `tools/mux/lib`
 modules are a warning when missing or different; and `rex skill status` reports
 Rex's skill and hook for Claude Code, Codex and Pi (a warning only: approving
 Codex's hook is the user's). A drifted `init.lua`, or on macOS a drifted shim,
-is a warning. `check_all.py --changed` runs it for changes under `rex/`, `mux/`,
+is a warning. `check_all.py --changed` runs it for changes under `rex/`, `tools/mux/`'s launchers and modules,
 `scripts/rex_*` and the check itself, and reports it as skipped without `rex`
 on PATH. Tests: `scripts/test_check_rex_runtime.py` (a
 fake rex).

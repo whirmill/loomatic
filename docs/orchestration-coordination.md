@@ -207,7 +207,7 @@ that line, at `blocked` or at the timeout, never at idle or done.
 - Screen tails may be incomplete: read the complete result file (`lane result <lane>`: the file from the lane's machine
   with a complete / stale / in progress / missing header, bounded to 200 lines) rather than clipped output.
 - Delegated roots return BLOCKED with evidence and choices. The coordinator reads the actual question and answers
-  within scope or asks the user ([questions](../mux/skills/orchestration/SKILL.md)).
+  within scope or asks the user ([questions](../skills/orchestration/SKILL.md)).
 
 ### Checkpoints
 
@@ -234,7 +234,7 @@ coordinator's remote watch and the `remote checkpoints` op read that log, so a r
 
 ## Herdr's event bus
 
-Herdr streams events on its API socket (`events.subscribe`; `mux/lib/herdr_events.py`, installed as
+Herdr streams events on its API socket (`events.subscribe`; `tools/mux/lib/herdr_events.py`, installed as
 `~/.local/lib/mux/herdr_events.py`, is a small stdlib client): `pane.agent_status_changed` on every agent state change,
 `pane.updated`, `pane.exited`/`pane.closed`/`pane.moved`, and `pane.output_matched` once on the first match. Each helper
 subscribes, checks the current state once, then acts on events only. Without the module or the socket (an older
@@ -380,7 +380,7 @@ coordinator can read only one event line. So `<lane>.sent` separates `delivered`
 
 A lane that turns `blocked` while a `lane wait` is armed wakes its coordinator. One that turns `blocked` after the wait
 ended (a timeout not yet re-armed, a coordinator that forgot or went away) would sit at its dialog unseen. The herdr
-component installs a second plugin, `loomatic.laneguard` (`herdr/plugins/laneguard`, linked like autoname). On each
+component installs a second plugin, `loomatic.laneguard` (`tools/mux/herdr-plugins/laneguard`, linked like autoname). On each
 `pane.agent_status_changed` it looks for a lane recorded on its machine: by the pane in a start record (lanes started
 here) or in a mirror record ([lanes started from another machine](orchestration-machines.md)), else by the pane's label.
 When no wait is armed on it (its `<lane>.pid`, or a remote watch's `<lane>.remote-pid`, names a live lane wait on that

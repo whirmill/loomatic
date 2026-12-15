@@ -10,7 +10,7 @@ ntfy only notifies: answering from the notification is out of scope. Configure a
 ntfy server and client that you control; any ntfy server works.
 
 The notifier is `~/.local/lib/mux/mux_notify.py` (mux component,
-source `mux/lib/mux_notify.py`); its commands are `mux notify ...`.
+source `tools/mux/lib/mux_notify.py`); its commands are `mux notify ...`.
 
 ## Switch on and off
 
@@ -94,7 +94,7 @@ nothing else, stores no message, and `mux notify status` shows the server's host
 
 ## Checks
 
-`scripts/test_mux_notify.py` (the command, each harness's hook as installed, lanes
+`tools/mux/tests/tools/test_mux_notify.py` (the command, each harness's hook as installed, lanes
 silent, the detached sender, errors once, text bound),
 and `scripts/test_pi_root_notify.mjs` (Pi's bridge), both against a fake ntfy
 server on 127.0.0.1 with a temporary home.

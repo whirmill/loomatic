@@ -61,7 +61,7 @@ name is unknown (never interactive `fzf`, which would wait for a keypress no one
 JSON, YAML and TOML, `ast-grep` for structural search and rewrites, `uv` honoring the lockfile, and
 ShellCheck, `shfmt -d` and actionlint on changed shell scripts and workflows. Any static analyzer runs only
 with local rules, never a remote rule registry or `--config auto`: the rule is tool-neutral, so it holds
-wherever an analyzer comes from. Example: to find where a setting is read, `rg -l 'routing.toml' mux/` prints
+wherever an analyzer comes from. Example: to find where a setting is read, `rg -l 'routing.toml' tools/mux/` prints
 a few file names instead of hundreds of matching lines.
 
 A tool that is not part of the toolbelt below carries its instructions with it: an opt-in component binds a
@@ -214,16 +214,16 @@ raise `LANE_MAX_DEPTH` where a deeper tree pays off).
   `scripts/test_antigravity_bootstrap.py`); `/swarm` itself, a slash command, is refused by the contract text, and
   the hook on the swarm and workflow tools is not verified with a model run. agy fails a user hook open (see
   principle 6, "Still open"), so this hook is friction too.
-- The start role check, `start_role()` in `mux/lib/mux_lane/api.py`: only a root and a coordinator lane start
+- The start role check, `start_role()` in `tools/mux/lib/mux_lane/api.py`: only a root and a coordinator lane start
   lanes; a lane's `lane start` is refused, with nothing created, unless its own record (found by its name, or by
   the caller's pane) holds `role = "coordinator"`, `orchestrate = true` and a depth >= 1 (`coordinator_lane()`).
   Every other lane command (brief, send, wait, watch, read, result, close, put, prune, quota) works from any lane.
   `lane start` checks the depth once, before anything is created (`depth_refusal()` in
-  `mux/lib/mux_lane/starting.py`, the setting `LANE_MAX_DEPTH` read by `max_depth()` in
-  `mux/lib/mux_lane/config.py`); `mux/lib/mux_lane/scope.py` finds a coordinator lane's lanes (`parent` and
+  `tools/mux/lib/mux_lane/starting.py`, the setting `LANE_MAX_DEPTH` read by `max_depth()` in
+  `tools/mux/lib/mux_lane/config.py`); `tools/mux/lib/mux_lane/scope.py` finds a coordinator lane's lanes (`parent` and
   `coordinator` in their records) for the `lane status` tree and `close --cascade`. That it drives only the lanes it
-  started is the contract's, not code's. `scripts/test_lane_sub_coordinator.py` checks the role on every harness,
-  the depth, tree, cascade and escalation, and `scripts/test_lane_sub_coordinator_tree.py` the rest on Rex and
+  started is the contract's, not code's. `tools/mux/tests/lane/test_lane_sub_coordinator.py` checks the role on every harness,
+  the depth, tree, cascade and escalation, and `tools/mux/tests/lane/test_lane_sub_coordinator_tree.py` the rest on Rex and
   Herdr, local and `--machine`.
 - Limits: a plain role check, not a security boundary: the caller's environment names its lane (LOOMATIC_LANE), so
   a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
@@ -267,7 +267,7 @@ session in scope; the real guarantee is a credential a session does not have.
 
 **Enforced.** `contracts/common/work.md`, `contracts/common/forge.md` and each harness template (billing), with
 their sentences in `scripts/test_root_contracts.py` (`INVARIANTS`, principle 6);
-`scripts/test_lane_start.py` (`test_role_refusals_create_nothing`); `scripts/test_bootstrap_overlay.py`;
+`tools/mux/tests/lane/test_lane_start.py` (`test_role_refusals_create_nothing`); `scripts/test_bootstrap_overlay.py`;
 `scripts/render_contracts.py` with `scripts/test_root_contracts.py`
 (`test_a_bad_profile_stops_the_install_before_any_write`); `scripts/harness_config.py` (`HOOK_PYTHON`) with
 `scripts/test_python_hygiene.py`.
@@ -321,20 +321,20 @@ rent GPUs. They are not default components and spend money only when you start t
 - Codex: `codex/.codex/config.toml` sets `forced_login_method = "chatgpt"`, so Codex accepts a ChatGPT-account
   login and refuses an API key unless a machine opts in through its `config.local.toml`; checked in
   `scripts/test_codex_config_render.py`.
-- `mux/lib/mux_lane/routing.py`: a role has one route and at most one fallback, never a fallback of a fallback
+- `tools/mux/lib/mux_lane/routing.py`: a role has one route and at most one fallback, never a fallback of a fallback
   or the primary itself; a Pi fallback names a provider in `PI_SUBSCRIPTIONS`; an effort above `max_effort` in
-  the table is refused; `scripts/test_lane_start.py` (`test_role_refusals_create_nothing`).
+  the table is refused; `tools/mux/tests/lane/test_lane_start.py` (`test_role_refusals_create_nothing`).
 - Billing settings ([billing settings](orchestration-routing.md#billing-settings)): the routing table's
   `[billing]` (`metered` default `deny`, `max_effort` default `high`, `[[billing.listed]]` routes) and
   `routing.check_billing`, the one validator every attempted route of `lane start` passes before its login
   check, so a metered route, an effort above the cap or an ambiguous Pi route never starts without the
-  user's setting; `scripts/test_lane_billing.py`. The harness billing defaults above are overridable only
+  user's setting; `tools/mux/tests/lane/test_lane_billing.py`. The harness billing defaults above are overridable only
   through `~/.config/loomatic/billing.local.toml` (Claude, Antigravity) and `config.local.toml` (Codex), each
   reported, root-only values reapplied last and any non-billing key refused
   (`scripts/billing_config.py`; `scripts/test_billing_overrides.py`).
-- `mux/lib/mux_lane/starting.py`: `logged_out()` decides the positive "not logged in" answer, `routed_check()`
-  takes the fallback and prints `FALLBACK:`; `mux/lib/mux_lane/quota.py` writes markers only from `lane wait`
-  and `lane watch` on a structured quota error. `scripts/test_lane_fallback.py` covers the table's
+- `tools/mux/lib/mux_lane/starting.py`: `logged_out()` decides the positive "not logged in" answer, `routed_check()`
+  takes the fallback and prints `FALLBACK:`; `tools/mux/lib/mux_lane/quota.py` writes markers only from `lane wait`
+  and `lane watch` on a structured quota error. `tools/mux/tests/lane/test_lane_fallback.py` covers the table's
   refusals, the logged-out answers, the markers and that `--resume` never switches.
 - [Routing](orchestration-routing.md#provider-or-model-failure-stop-and-ask): the stop-and-ask procedure for
   every failure the declared fallback does not cover.
@@ -354,7 +354,7 @@ command that needs it exits 69 on the other backend and names the gap, instead o
 backend is preferred.
 
 **Why.** You choose the terminal you like, per machine, and lose nothing in orchestration. One shared core
-(`mux_lane`, `mux_job.core`, `mux_service.core`, `mux_layout_plan` under `mux/lib/`) keeps the two from
+(`mux_lane`, `mux_job.core`, `mux_service.core`, `mux_layout_plan` under `tools/mux/lib/`) keeps the two from
 drifting.
 
 **Rejected.** Emulating a missing native feature badly on the other backend; a built-in default backend;
@@ -373,14 +373,14 @@ is a default dependency).
 - the capabilities are declared in that table and in code (`mux_shared.CAPABILITIES`, matching the table's Flag,
   Rex and Herdr columns); `mux_shared.require_capability` is the exit-69 refusal of a command that needs one, used
   so far by `mux-service closed` (pane-state-hook, absent on Rex); exit 69 from `not_implemented` in
-  `mux/lib/mux_shared.py` still marks a recorded parity gap that is not implemented yet;
+  `tools/mux/lib/mux_shared.py` still marks a recorded parity gap that is not implemented yet;
 - known gaps between the backends are tracked as bugs in issue #141.
 
 **Enforced today.** The shared core above (the service and layout lifecycles included: `mux_service.core`,
 `mux_layout_plan`, with thin backend adapters), the lane backend Protocol (`LaneBackend` in
-`mux/lib/mux_lane/backend.py`, checked by `scripts/check_lane_types.py`), and mirrored test suites that drive the
-same commands end to end against a fake Rex and a fake Herdr (for example `scripts/test_mux_rex_job.py` and its
-mirror `scripts/test_mux_herdr_job.py`). One parameterised conformance suite per tool over both fakes, on the
+`tools/mux/lib/mux_lane/backend.py`, checked by `tools/mux/tests/check_lane_types.py`), and mirrored test suites that drive the
+same commands end to end against a fake Rex and a fake Herdr (for example `tools/mux/tests/tools/test_mux_rex_job.py` and its
+mirror `tools/mux/tests/tools/test_mux_herdr_job.py`). One parameterised conformance suite per tool over both fakes, on the
 seams of `mux_shared.SEAMS`, is issue #1's last step.
 
 ## 9. Machine-local and secret data stays on the machine
@@ -445,7 +445,7 @@ routed through `wt` instead.
   external system or app, across machines", "preserve unrelated edits and others' work" and "no `wt merge`
   cleanup" are invariants in `scripts/test_root_contracts.py`.
 - `lane start --wt-branch` refuses a second writer in the worktree of an active lane
-  (`mux/lib/mux_lane/starting.py`).
+  (`tools/mux/lib/mux_lane/starting.py`).
 
 ## 11. Owned, visible processes
 
@@ -524,7 +524,7 @@ test can still fail where the change itself does not show it.
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`scripts/test_forge_task.py`), and `lane start` refuses a routing table that still routes a
-  retired role (`scripts/test_lane_start.py`); both were removed in #155.
+  retired role (`tools/mux/tests/lane/test_lane_start.py`); both were removed in #155.
 
 ## Changing a principle
 
