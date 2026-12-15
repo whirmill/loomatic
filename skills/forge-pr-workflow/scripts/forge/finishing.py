@@ -95,6 +95,11 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
     if pr["baseRefName"] != default and not develop:
         also = f" or the develop branch {repo.develop}" if repo.develop else ""
         raise Stop(f"PR #{args.pr} targets {pr['baseRefName']}, not the default branch {default}{also}; ask the user")
+    # The promotion PR (develop -> default branch): the long-lived develop branch and its worktree outlive it.
+    promotion = bool(repo.develop) and branch == repo.develop and not develop
+    if promotion and args.delete_branches:
+        raise Stop(f"PR #{args.pr} is the promotion PR of the long-lived {branch} branch, which is never deleted; "
+                   "rerun without --delete-branches")
     trees = worktrees()
     default_path = trees.get(default)
     if not default_path:
@@ -105,7 +110,7 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
         require_clean(develop_path, "develop")
     feature_path = trees.get(branch)
     if feature_path:
-        require_clean(feature_path, "feature")
+        require_clean(feature_path, "develop" if promotion else "feature")
     local = run("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).stdout.strip()
     if local and local != args.head and pr["state"] != "MERGED":
         raise Stop(f"local {branch} is at {local[:12]}, not --head; unpushed or diverged work")
@@ -114,6 +119,10 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
         merged = f"{pr['mergeCommit']['oid']} (already merged)"
         lines.append("Checks   not re-read (already merged)")
     else:
+        if settings["deleteBranchOnMerge"] and promotion:
+            raise Stop(f"{repo.slug} deletes head branches on merge, so merging this promotion PR would delete the "
+                       f"long-lived {branch} branch; ask the user to turn that setting off "
+                       "(this script never changes repository settings)")
         if settings["deleteBranchOnMerge"] and not args.delete_branches:
             raise Stop(f"{repo.slug} deletes head branches on merge and --delete-branches was not given; "
                        "ask the user (this script never changes repository settings)")
@@ -138,5 +147,8 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
         lines += fast_forward_machines(repo, default_path, local_default)
         if here:
             lines.append(here.result())
+    if promotion:
+        return lines + [f"Worktree {feature_path or 'none'} kept: {branch} is the long-lived develop branch",
+                        f"Branch   {branch} kept, local and remote"]
     lines += remove_worktree(repo, branch, args.head, feature_path, default_path, args.delete_branches)
     return lines

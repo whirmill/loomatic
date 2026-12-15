@@ -57,8 +57,9 @@ A repository may set `develop` in its policy: feature PRs then merge into that
 branch (`finish` requires no check but stops on a pending or failed one, closes
 no issue, syncs no machine) and each batch or stage reaches the default branch
 with one promotion PR, opened by hand (`gh pr create --base <default> --head
-develop`) and finished as any PR into the default branch. `$FT` drops gh's agent
-hint (`gh event listen`) from the gh output it passes through. In a delegated lane
+develop`) and finished as any PR into the default branch, keeping develop's
+worktree and branch (`--delete-branches` or `deleteBranchOnMerge` stops it).
+`$FT` drops gh's agent hint (`gh event listen`) from the gh output it passes through. In a delegated lane
 (`LOOMATIC_LANE`), `ready` and `finish` refuse unless the lane was granted
 `forge-ready`/`forge-finish`; ask the coordinator instead of working around it.
 

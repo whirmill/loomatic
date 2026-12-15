@@ -1603,6 +1603,71 @@ time.sleep(10)
             self.assertEqual(result.returncode, 1, value)
             self.assertIn("develop must be a branch name other than the default branch main", result.stderr)
 
+    # the promotion PR (develop -> main): develop outlives it
+
+    def promotion_pr(self) -> Path:
+        """A local develop worktree one pushed commit ahead of main, and PR #9 from it into main (the policy
+        must already set develop)."""
+        path = Path(self.tmp.name).resolve() / "dev"
+        self.git("worktree", "add", "-q", "-b", "develop", str(path), "main")
+        (path / "stage.txt").write_text("stage\n")
+        self.git("add", "stage.txt", cwd=path)
+        self.git("commit", "-qm", "stage", cwd=path)
+        self.git("push", "-q", "origin", "develop", cwd=path)
+        state = self.state()
+        state["prs"]["9"].update(headRefName="develop", headRefOid=self.git("rev-parse", "HEAD", cwd=path))
+        self.save(state)
+        self.head = state["prs"]["9"]["headRefOid"]
+        return path
+
+    def test_finish_promotion_pr_keeps_the_develop_worktree_and_branch_and_runs_post_merge(self) -> None:
+        self.config('develop = "develop"\n')
+        self.post_merge('touch "$HOME/post-merge-ran"')
+        dev = self.promotion_pr()
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = self.state()
+        merged = state["prs"]["9"]["mergeCommit"]["oid"]
+        self.assertEqual(self.git("rev-parse", "refs/heads/main", cwd=self.origin), merged)
+        self.assertEqual(self.git("rev-parse", "HEAD"), merged)
+        self.assertEqual(state["issues"]["7"]["state"], "CLOSED")
+        self.assertIn("PostMerge here: post-merge ok", result.stdout)
+        self.assertTrue((Path(self.tmp.name).resolve() / "post-merge-ran").exists())
+        self.assertTrue(dev.exists(), "the develop worktree is kept")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=dev), self.head)
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop"), self.head)
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop", cwd=self.origin), self.head)
+        self.assertFalse(self.called("wt"))
+        self.assertIn(f"Worktree {dev} kept: develop is the long-lived develop branch\n", result.stdout)
+        self.assertIn("Branch   develop kept, local and remote", result.stdout)
+
+    def test_finish_promotion_pr_refuses_delete_branches_before_merge(self) -> None:
+        self.config('develop = "develop"\n')
+        dev = self.promotion_pr()
+        result = self.finish("--delete-branches")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("PR #9 is the promotion PR of the long-lived develop branch, which is never deleted; "
+                      "rerun without --delete-branches", result.stderr)
+        self.assertFalse(self.called("pr", "ready"))
+        self.assertFalse(self.called("pr", "merge"))
+        self.assertTrue(dev.exists())
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop"), self.head)
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop", cwd=self.origin), self.head)
+
+    def test_finish_promotion_pr_stops_before_merge_when_the_repository_deletes_head_branches(self) -> None:
+        self.config('develop = "develop"\n')
+        dev = self.promotion_pr()
+        state = self.state()
+        state["repo"]["deleteBranchOnMerge"] = True
+        self.save(state)
+        setting = self.finish()
+        self.assertEqual(setting.returncode, 1)
+        self.assertIn("merging this promotion PR would delete the long-lived develop branch", setting.stderr)
+        self.assertFalse(self.called("pr", "ready"))
+        self.assertFalse(self.called("pr", "merge"))
+        self.assertTrue(dev.exists())
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop", cwd=self.origin), self.head)
+
 
 class RemoteSupervisorTests(unittest.TestCase):
     """Execute the shipped supervisor with fake process observation and monotonic time."""

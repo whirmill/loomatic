@@ -100,7 +100,9 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
         of <remote>/develop): no issue is closed and no machine or post_merge
         runs, since the default branch has not changed. The change reaches it
         with the stage's promotion PR (develop -> default branch), finished
-        as any PR into the default branch.""",
+        as any PR into the default branch except that the long-lived develop
+        branch survives it: --delete-branches and deleteBranchOnMerge stop
+        before the merge, and step 8 keeps its worktree and branch.""",
     "config": """\
 Repository policy, optional: .agents/forge.toml on the owning remote's default
 branch, read with `git show` after a fetch, whichever worktree runs the command
