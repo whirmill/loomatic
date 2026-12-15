@@ -627,7 +627,7 @@ overlay's `[selection]` or `--components`.
 
 | Component | Source | Installs to |
 |---|---|---|
-| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`, and its dependencies: the Neovim toolchain (`neovim tree-sitter c-compiler make unzip tar curl ripgrep fd`), the default language servers (`lsp` alias), `stylua`, `ruff`, `lazygit` |
+| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`, and its dependencies: the Neovim toolchain (`neovim tree-sitter c-compiler make unzip tar curl ripgrep fd`), `ruff`, `lazygit` and `nvm`; the default language servers and StyLua from the package lists ([Language servers](#language-servers)) |
 | `ssh` | `dotfiles/ssh/` | `~/.ssh/config` |
 
 Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
@@ -674,11 +674,11 @@ Default dependencies are minimal: `git zsh herdr`; Linux adds `rex`, the pinned 
 Linux machine can be a Rex host. Loomatic installs what its defaults and the agents need, and nothing for people
 alone; everything else is opt-in, through the overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own) or `--dependencies`:
-- the `nvim` component brings the editor's toolchain, the default language servers (`lsp` alias,
-  [Language servers](#language-servers)), `stylua`, `ruff` and `lazygit`;
+- the `nvim` component brings the editor's toolchain, `ruff`, `lazygit` and, from the package lists, the default
+  language servers and StyLua ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
 - the `toolkit` alias is the people tools (`bat btop watch direnv tree pv gitleaks lazygit`);
 - the `full` alias is every former default (the `base` toolchain `git zsh curl neovim tree-sitter c-compiler make
-  unzip tar ripgrep fd bat fzf jq timeout watch direnv nvm gh lazygit btop tree pv herdr`, the `lsp` alias,
+  unzip tar ripgrep fd bat fzf jq timeout watch direnv nvm gh lazygit btop tree pv herdr`,
   `gitleaks`, `yamllint`, the `agent-shell` tools and `ruff`) plus `playwright-cli`, which otherwise comes with the
   opt-in `browser-debug` component;
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
@@ -744,43 +744,52 @@ manager. Notable install paths:
 ### Language servers
 
 Neovim enables a server only while its executable is on `PATH` (Mason's `bin` counts), so each one below works as soon
-as it is installed and costs nothing where it is not. The defaults (`lsp` alias) come with the `nvim` component; every npm one
-requires `nvm`, is an exact package with npm's `--before` cutoff and keeps an installed copy of any version; taplo and
-StyLua are exact SHA-256-verified release pins under `~/.local/share/<tool>/<version>`, linked from `~/.local/bin`.
+as it is installed and costs nothing where it is not. They come from the package lists ([Package
+sources](#package-sources), rows 47-61 and 63) on an explicit install only: the defaults with the `nvim` component, the
+stack-specific ones with the opt-in `lsp-extra` component. mise installs its keys with `mise install --locked` and links
+their executables into `~/.local/bin`; each `npm:` key is the exact package locked through aube (its whole dependency
+graph in a sidecar under `installer/.mise/locks`), its `minimum_release_age` the former npm `--before` cutoff, and runs
+on the `node` on `PATH` (nvm's, which `nvim` and `lsp-extra` bring, until Node moves to mise).
 
-| Dependency | Neovim server(s) | Package and pin | Default |
-|---|---|---|---|
-| `lsp-python` | `basedpyright` (types, hover) | npm `basedpyright@1.39.9` | yes |
-| `ruff` | `ruff` (lint, format, imports) | uv tool `ruff==0.17.7` | yes |
-| `lsp-lua` | `lua_ls` | Homebrew/pacman, else release 3.19.2 | yes |
-| `lsp-markdown` | `marksman` | Homebrew/pacman, else release 2026-02-08 | yes |
-| `lsp-js-ts` | `ts_ls` | npm `typescript@7.0.2`, `typescript-language-server@5.3.0` | yes |
-| `lsp-web` | `html`, `cssls`, `eslint`, `jsonls` | npm `vscode-langservers-extracted@4.10.0` (one package for the four) | yes |
-| `lsp-bash` | `bashls` (ShellCheck diagnostics) | npm `bash-language-server@5.8.1` | yes |
-| `lsp-docker` | `dockerls` | npm `dockerfile-language-server-nodejs@0.15.0` | yes |
-| `lsp-compose` | `docker_compose_language_service` | npm `@microsoft/compose-language-service@1.0.0` | yes |
-| `lsp-yaml` | `yamlls` | npm `yaml-language-server@2.0.0` | yes |
-| `lsp-toml` | `taplo` | taplo 0.10.0 release | yes |
-| `stylua` | (Lua formatter) | StyLua 2.6.0 release | yes |
-| `lsp-rust` | `rust_analyzer` | `rustup component add rust-analyzer` (the toolchain's version; needs rustup) | opt-in |
-| `lsp-go` | `gopls` | `go install golang.org/x/tools/gopls@v0.25.0` into `~/.local/bin` (needs Go) | opt-in |
-| `lsp-terraform` | `terraformls` | terraform-ls 0.39.1 from releases.hashicorp.com | opt-in |
-| `lsp-sql` | `postgres_lsp` | postgres-language-server 0.28.2 release | opt-in |
-| `lsp-tailwind` | `tailwindcss` | npm `@tailwindcss/language-server@0.16.0` | opt-in |
+| Neovim server(s) | Source and pin | Selection |
+|---|---|---|
+| `basedpyright` (types, hover) | mise `npm:basedpyright` 1.39.9 | `nvim` |
+| `ruff` (lint, format, imports) | uv tool `ruff==0.17.7` (a dependency) | `nvim` |
+| `lua_ls` | `Brewfile.optional` / distro `lua-language-server` | `nvim` |
+| `marksman` | `Brewfile.optional` / distro `marksman` | `nvim` |
+| `ts_ls` | mise `npm:typescript` 7.0.2 and `npm:typescript-language-server` 5.3.0 | `nvim` |
+| `html`, `cssls`, `eslint`, `jsonls` | mise `npm:vscode-langservers-extracted` 4.10.0 (one package for the four) | `nvim` |
+| `bashls` (ShellCheck diagnostics) | mise `npm:bash-language-server` 5.8.1 | `nvim` |
+| `dockerls` | mise `npm:dockerfile-language-server-nodejs` 0.15.0 | `nvim` |
+| `docker_compose_language_service` | mise `npm:@microsoft/compose-language-service` 1.0.0 | `nvim` |
+| `yamlls` | mise `npm:yaml-language-server` 2.0.0 | `nvim` |
+| `taplo` | mise `github:tamasfe/taplo` 0.10.0 (four sha256 in `mise.toml`, F10) | `nvim` |
+| (Lua formatter) | mise `github:JohnnyMorganz/StyLua` 2.6.0 | `nvim` |
+| `rust_analyzer` | manual: `rustup component add rust-analyzer` (the toolchain's version; needs rustup) | your own step |
+| `gopls` | mise `go:golang.org/x/tools/gopls` 0.25.0, built with your Go (needs Go) | `lsp-extra` |
+| `terraformls` | mise `aqua:hashicorp/terraform-ls` 0.39.1 (releases.hashicorp.com) | `lsp-extra` |
+| `postgres_lsp` | mise `github:supabase-community/postgres-language-server` 0.28.2 | `lsp-extra` |
+| `tailwindcss` | mise `npm:@tailwindcss/language-server` 0.16.0 | `lsp-extra` |
 
-The opt-in servers (`lsp-extra` alias) are never downloaded by Mason, which only fills in a missing default server or
-tool (and `lemminx` and `prettierd`, which the bootstrap does not install). Install them on a machine that has their
-stacks, `rustup` and Go first for the first two (or name `lsp-extra` in an overlay `[selection]`):
+The opt-in servers are never downloaded by Mason, which only fills in a missing default server or tool (and `lemminx`
+and `prettierd`, which the bootstrap does not install). Install them on a machine that has their stacks, Go first for
+gopls (or name `lsp-extra` under `components` in an overlay `[selection]`), and rust-analyzer by hand where you have
+rustup:
 
 ```sh
-python3 installer/sync.py deps install --dependencies lsp-extra --yes
-python3 installer/sync.py doctor --components none --dependencies lsp,lsp-extra
+python3 installer/sync.py install --yes --components lsp-extra
+rustup component add rust-analyzer
 ```
 
-`lsp-sql` is the Postgres language server (PostgreSQL is the database the skills and Harlequin target): `sqlls`
+The former dependency names (`lsp`, `lsp-extra`, `lsp-markdown`, `lsp-web`, `lsp-js-ts`, `lsp-lua`, `lsp-python`,
+`lsp-bash`, `lsp-docker`, `lsp-compose`, `lsp-yaml`, `lsp-toml`, `stylua`, `lsp-go`, `lsp-terraform`, `lsp-sql`,
+`lsp-tailwind`, `lsp-rust`) are retired: an overlay `[selection]` or `--dependencies` naming one selects the component
+now carrying it (`nvim` or `lsp-extra`; `lsp-rust` nothing, it is a manual step) and logs one `Deprecated:` line per
+name, until you move it under `components` (`[retired.dependencies]` in `installer/manifest.toml`).
+
+`postgres_lsp` is the Postgres language server (PostgreSQL is the database the skills and Harlequin target): `sqlls`
 (`sql-language-server` 1.7.1, its last release) does not install on the Node 24 nvm provides, since its `sqlite3`
-dependency has no prebuilt binary there and its bundled node-gyp fails to build one. `lsp-svg` is now `lsp-web`: the
-same npm package, named for the four servers it gives.
+dependency has no prebuilt binary there and its bundled node-gyp fails to build one.
 
 ### Opt-in tools
 
@@ -806,14 +815,14 @@ missing and keep any version.
 | `dive` | Docker image layer explorer, beside `lazydocker` | dive 0.13.1 release |
 
 Loomatic never runs `op`: its dependency has no version probe, so neither install nor doctor executes it, and
-nothing signs in or reads a secret with it. The stack-specific language servers are opt-in the same way
-([Language servers](#language-servers)), and so are `k9s`, `stern` and `argocd`, through the `kubernetes-azure`
-component. Everything above at once, for example:
+nothing signs in or reads a secret with it. The stack-specific language servers are opt-in too, through the
+`lsp-extra` component ([Language servers](#language-servers)), and so are `k9s`, `stern` and `argocd`, through the
+`kubernetes-azure` component. Everything above at once, for example:
 
 ```sh
 python3 installer/sync.py deps install --yes --dependencies \
-  lsp-extra,pandoc,act,psql,redis-cli,hadolint,ty,bash,tfswitch,1password-cli,dive
-python3 installer/sync.py install --yes --components kubernetes-azure --dependencies none
+  pandoc,act,psql,redis-cli,hadolint,ty,bash,tfswitch,1password-cli,dive
+python3 installer/sync.py install --yes --components kubernetes-azure,lsp-extra --dependencies none
 ```
 
 (`bash` is macOS only: drop it on Linux; an overlay `[selection]` that names it leaves it out there by itself.)
@@ -821,9 +830,8 @@ The same set as an overlay selection:
 
 ```toml
 [selection]
-components = ["kubernetes-azure"]
-dependencies = ["lsp-extra", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch",
-                "1password-cli", "dive"]
+components = ["kubernetes-azure", "lsp-extra"]
+dependencies = ["pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch", "1password-cli", "dive"]
 ```
 
 ### Kubernetes on Azure (opt-in)
@@ -934,8 +942,8 @@ Moving a pin is a repository change followed by a bootstrap on every machine.
 ## Package sources
 
 **Status: the stage 8 target (#171), partly the installer's behavior.** The package lists and the steps that read
-them exist; the first 8a pull request moved rows 6, 7 and 9 (posting, lazydocker, harlequin). Until each other 8a
-pull request moves its group, `installer/manifest.toml` installs the rest as the sections above describe. This section
+them exist; the first 8a pull requests moved rows 6, 7 and 9 (posting, lazydocker, harlequin) and the language
+servers, rows 47-61 and 63 (row 51, lsp-rust, became a manual step). Until each other 8a pull request moves its group, `installer/manifest.toml` installs the rest as the sections above describe. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
@@ -1001,8 +1009,11 @@ The configuration-only sync (`--skip-dependency-install`, the post-merge) runs n
 `Configuration only: package lists skipped` line; a dry run logs the commands and checks nothing. The preflight
 refuses a selection whose lists disagree with the manifest or `mise.lock` (an entry missing, an entry no component
 names, a key without its backend or an exact version, an `os` value mise does not know (`darwin` for `macos`), a lock
-entry without a sha256 for one of its platforms, a lock format that is not an integer from 1 to 4, a uv tool without an exact pin, Python and cutoff); `installer/tests/test_package_lists.py` holds the
-moved rows to exactly this table.
+entry without a sha256 for one of its platforms, an `npm:` key without a `minimum_release_age` timestamp or whose
+lock entry lacks its aube sidecar (a `.mise/locks` directory beside `mise.lock` with `package.json` and
+`aube-lock.yaml`, and its sha256 digest), a lock format that is not an integer from 1 to 4, a uv tool without an exact
+pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the module against its checksum database);
+`installer/tests/test_package_lists.py` holds the moved rows to exactly this table.
 
 ### mise rules
 
@@ -1181,8 +1192,9 @@ macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
 5. The first explicit install runs, in order: `brew bundle` with `installer/Brewfile` (and `Brewfile.optional` for
    opt-ins), which brings `mise` and `uv`; `mise install --locked`, with `node` before the `npm:` tools;
    `uv tool install` from `installer/uv-tools.toml`; `uv python install` at the pin.
-6. Opt-in manual steps, when wanted: `rustup component add rust-analyzer` (lsp-rust, with your own rustup), the
-   [az-log-analytics](#az-log-analytics) step, and Go for gopls.
+6. Opt-in manual steps, when wanted: `rustup component add rust-analyzer` (lsp-rust, row 51, with your own rustup;
+   the installer no longer runs it), the [az-log-analytics](#az-log-analytics) step, and Go for gopls (before the
+   `lsp-extra` component).
 
 #### Full profile, Arch-family Linux
 
@@ -1393,7 +1405,7 @@ what the suites need:
 | CPython 3.14 (uv-managed, SQLite 3.5x) | the tests; Ubuntu's Python 3.12 and SQLite 3.45 behave differently where tests pin behaviour (argparse, mimetypes, pathlib, WAL checkpoints) | `astral-sh/setup-uv` (uv 0.13.9, the bootstrap pin), `uv python install --default` (`.python-version`) |
 | pytest, pytest-xdist, ruff, the test kit | the runner and the lint | `uv sync --locked` (the `dev` group of `pyproject.toml`, `uv.lock`) |
 | Node 24.24.0 | the `.mjs` tests and the Pi extensions the suites load (TypeScript type stripping) | `actions/setup-node`, the version Pi is pinned to; `npm ci` for the Pi packages |
-| basedpyright 1.39.9 | `check_lane_types.py` and the mux conformance tests, which fail in CI without it (a workstation without it skips) | npm, the `lsp-python` pin and `--before` cutoff (unit-mux's tools shard) |
+| basedpyright 1.39.9 | `check_lane_types.py` and the mux conformance tests, which fail in CI without it (a workstation without it skips) | npm, the `npm:basedpyright` pin of `installer/mise.toml` and its `minimum_release_age` as `--before` (unit-mux's tools shard) |
 | Git 2.43+ | Worktrunk and the git fixtures | Ubuntu 24.04's; macOS: Homebrew |
 | zsh | the shell startup tests and the zsh-driven fakes (dotfiles, mux, installer, forge, gpu) | apt, with the `compaudit` permission fix; macOS: system zsh |
 | bash 4+, coreutils `timeout` | the kits' flows on macOS (nightly) | Homebrew |
