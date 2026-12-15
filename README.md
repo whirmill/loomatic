@@ -20,8 +20,7 @@ The orchestration toolkit runs on the Rex and Herdr terminal multiplexers:
   down/up notifications and optional respawn;
 - smaller helpers: `lane start --role` (a routed harness and model per role),
   `lane-heavy` (a slot limit for heavy commands),
-  `mux-layout`, `mux notify` (forward a root session's questions to ntfy) and
-  `mux handoff` (move a coordinator session between Rex and Herdr).
+  `mux-layout` and `mux notify` (forward a root session's questions to ntfy).
 
 Native subagents stay off in every harness: delegated work is always a separate
 root CLI session that the coordinating session briefs, waits on and verifies

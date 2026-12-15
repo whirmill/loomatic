@@ -84,7 +84,6 @@ RECORD_COMMANDS: dict[str, dict[str, tuple[frozenset[str], bool]]] = {
 
 USAGE = """usage: mux backend [--json]
        mux backend set rex|herdr
-       mux handoff [OPTIONS] [TARGET]
        mux notify on|off|status|test
 
 Subcommands:
@@ -97,9 +96,6 @@ Subcommands:
                             run on their records' backend.
   backend set rex|herdr     Record this machine's choice in that config.toml (atomic; other keys and comments
                             are kept). It applies outside a Rex or Herdr session: inside one, the session decides.
-  handoff [OPTIONS] [TARGET]
-                            Break-glass coordinator handoff between Rex and Herdr (dry run by default;
-                            run `mux handoff --help` for options).
   notify on|off|status|test Forward root-session questions to an ntfy server (off by default; never from a
                             lane; docs/notify.md; `mux notify --help`)."""
 
@@ -386,9 +382,6 @@ def mux_command(argv: list[str], env: Mapping[str, str]) -> int:
     if argv in (["-h"], ["--help"]):
         print(USAGE)
         return 0
-    if argv and argv[0] == "handoff":
-        from . import handoff
-        return handoff.main(argv[1:], env)
     if argv and argv[0] == "notify":
         import mux_notify  # mux/lib (or ~/.local/lib/mux), on sys.path through the launcher
         return mux_notify.command(argv[1:])

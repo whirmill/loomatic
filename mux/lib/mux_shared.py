@@ -684,7 +684,7 @@ def terminal_notice(text: str) -> bool:
 # Backends: the two multiplexers as the code knows them ---------------------------------------------------------
 #
 # docs/mux.md, Parity between Rex and Herdr. Three things, for every mux tool (lane, mux-job, mux-service,
-# mux-layout, the dispatcher and the handoff):
+# mux-layout and the dispatcher):
 #
 # - BACKEND_NAMES: the backends, in no preferred order (alphabetical; neither is a default, issue #142).
 # - Capabilities: the backend-native extras of docs/mux.md's "Capability differences" table, one Capability per
@@ -723,8 +723,6 @@ class Capability(enum.Enum):
                       "a local interface on Linux; Rex on Linux is a server, driven from its apps or the CLI")
     NATIVE_APPS = ("native-apps", "Apps",
                    "native macOS and iOS apps; Herdr's own is its terminal UI")
-    HANDOFF_RESUME_DATA = ("handoff-resume-data", "`mux handoff` resume data",
-                           "a session's command and environment as handoff resume data; Herdr does not expose them")
     AGENT_BLOCKED_KIND = ("agent-blocked-kind", "agy's sign-in at `lane start`",
                           "why an agent is blocked (agy's sign-in, kind auth); Herdr's agent status has no blocked kind")
 
@@ -736,8 +734,7 @@ class Capability(enum.Enum):
 
 CAPABILITIES: dict[str, frozenset[Capability]] = {
     "herdr": frozenset({Capability.PANE_STATE_HOOK, Capability.LINUX_LOCAL_UI}),
-    "rex": frozenset({Capability.PROGRAM_STATUS, Capability.NATIVE_APPS, Capability.HANDOFF_RESUME_DATA,
-                      Capability.AGENT_BLOCKED_KIND}),
+    "rex": frozenset({Capability.PROGRAM_STATUS, Capability.NATIVE_APPS, Capability.AGENT_BLOCKED_KIND}),
 }
 
 

@@ -359,7 +359,7 @@ rent GPUs. They are not default components and spend money only when you start t
 yet (see Status).
 
 **What.** Orchestration works the same on both multiplexers: `lane`, `mux-job`, `mux-service`,
-`mux-layout`, `lane-heavy`, the lane authority guard, notifications and `mux handoff`. A change to one of them
+`mux-layout`, `lane-heavy`, the lane authority guard and notifications. A change to one of them
 lands on both in the same change. Where a multiplexer simply has a feature the other lacks (for example Rex's
 status display of any program, or Herdr's local interface on Linux), it is to be a declared capability: a
 command that needs it exits 69 on the other backend and names the gap, instead of a poor imitation. Neither

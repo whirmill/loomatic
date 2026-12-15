@@ -15,7 +15,6 @@ Herdr. Rex and Herdr are peers: inside a session that session decides, outside o
 | `mux-job` | `herdr-job` (`mux_herdr.job`) | `mux_rex.job`: both over `mux_job.core`, [mux-job](#mux-job) |
 | `mux backend [--json]` | which backend, and why (its source) | |
 | `mux backend set rex\|herdr` | this machine's choice, in `~/.config/mux/config.toml` | |
-| `mux handoff [OPTIONS] [TARGET]` | [break-glass coordinator handoff](#break-glass-handoff-mux-handoff) between Rex and Herdr (dry run by default) | |
 | `mux notify on\|off\|status\|test` | the [root notifier](notify.md): forward a root session's questions to an ntfy server | |
 
 A Rex module that is missing makes its command exit 69 on the Rex backend; all of
@@ -29,7 +28,7 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
 
 - **Core orchestration moves in lockstep.** `lane` (start, send, wait, watch, read, result, checkpoints,
   close, prune, remote machines), `mux-job`, `mux-service`, `mux-layout`, `lane-heavy`, the
-  lane authority guard, notifications and `mux handoff` behave the same on both backends. A change to one of
+  lane authority guard and notifications behave the same on both backends. A change to one of
   them lands on both in the same change, kept honest by a shared core (`mux_lane`, `mux_job.core`,
   `mux_service.core`, `mux_layout_plan`), one typed lane backend interface (`mux_lane/backend.py`'s
   `LaneBackend` Protocol, which both lane backends implement and `scripts/check_lane_types.py` enforces) and by
@@ -61,7 +60,6 @@ emulation that costs more than it gives.
 | Timer-based checks: stalled lane (`LANE_STALL_S`), fallback notice for an unhooked prompt | `timer-checks` | no (they lived in the retired Rex supervisor) | no: the plugin runs on pane events, with no timer | `lane wait`/`watch` and `lane read` still see a stalled lane; the harness hooks notify the user directly |
 | Local interface on Linux | `linux-local-ui` | no: Rex on Linux is a server, driven from the macOS or iOS app or the CLI | yes: full terminal UI | product scope of Rex |
 | Apps | `native-apps` | yes: native macOS app and iOS app | no: terminal UI (the Herdr desktop and mobile apps belong to herdr-core, a separate program) | product scope |
-| `mux handoff` resume data | `handoff-resume-data` | yes: Rex to Herdr keeps the session's command and environment | no: Herdr to Rex rebuilds the resume command without the original flags and environment | Herdr does not expose them |
 | agy's sign-in at `lane start` | `agent-blocked-kind` | yes: its status report says it is blocked on sign-in (kind `auth`): the start waits out agy's "Signing in..." and exits 3 with `login_required` when it stays signed out | no: agent status has no blocked kind: a signed-out agy ends the start as any startup dialog (exit 3, read it in full); whether `herdr agent start` waits out "Signing in..." is not verified on Herdr 0.9.5 | Herdr reporting why an agent is blocked; a screen-text emulation was rejected |
 
 ### Same result, different mechanism
@@ -160,7 +158,7 @@ the wait polls instead), `LANE_REX_NO_EVENTS_POLL_S` (1: that poll's interval), 
 `LANE_START_READY_S`), Herdr laneguard's `LANE_GUARD_SETTLE_S` and `LANE_ASYNC_OK`. `lane help` names them by
 these names on either backend.
 
-The bound of one multiplexer call (default 60 s for the lane engine, 30 s for `mux handoff`) is one
+The bound of one multiplexer call (default 60 s for the lane engine) is one
 setting under two names, the first one set winning: `LANE_CALL_S`, then `MUX_CALL_S`: with
 `LANE_CALL_S=5`, a wedged `rex` or `herdr` call fails at 5 s.
 
@@ -825,65 +823,6 @@ seam (`MUX`), so a Rex server hook could drive it again (capability table). `lan
 the stop command and exits 2; a `lane-guard` service left running from before is stopped with `mux-service stop
 lane-guard`.
 
-## Break-glass handoff (`mux handoff`)
-
-`mux handoff [OPTIONS] [TARGET]` moves a running coordinator session between Rex and Herdr from the
-CLI alone, including over SSH with no GUI focus. Run it from SSH or another terminal, not from inside
-the coordinator pane being stopped.
-
-```bash
-# Dry run (default): prints planned source, target, cwd and redacted command; mutates nothing
-mux handoff block:<id>
-mux handoff w1:p1 --adopt-lanes
-
-# Execute: preflight target, stop source gracefully, verify gone + record cleared, start 1 instance
-mux handoff block:<id> --yes --adopt-lanes
-mux handoff w1:p1 --to rex --workspace project --yes --adopt-lanes
-```
-
-- **Target resolution.** `TARGET` is a Rex block ID (`block:...`), a Herdr pane ID (`w1:p1`), a
-  unique block/pane label or Herdr agent name, or omitted to use `$REX_BLOCK` / `$HERDR_PANE_ID`.
-  `--from rex|herdr` and `--to rex|herdr` override inference (`--to` defaults to the other
-  multiplexer). `--workspace <id-or-label>` picks an explicit target session or workspace; otherwise
-  `mux handoff` matches the source session/workspace label or creates a new unfocused
-  session/workspace with that label.
-- **Resume sources.**
-  - **Rex -> Herdr (first class, break-glass):** reads `rex block call -b <block> program_resume_records`
-    and requires a record with both `chosen: true` and `trusted: true`, plus `cwd` and `command`.
-    Trusted Rex `env` values pass through Herdr's `--env` flag (never printed in dry-run, JSON or
-    error output).
-  - **Herdr -> Rex (first class):** reads `agent_session` (`agent`, `kind`, `value`) and `cwd` from
-    `herdr agent get` / `herdr pane get`, rebuilding the harness resume command (`claude --resume`,
-    `codex resume`, `pi --session`, `agy --conversation`) from `agent_session` without original CLI
-    flags or env.
-- **Dry run and redaction.** Without `--yes`, nothing is mutated (no keys sent, no tabs/windows
-  created, no lane records edited). Both dry-run and execution output (plain text or `--json`) print
-  only allowlisted argv flags (replacing unknown flags, their values and extra positionals with
-  `<redacted>`) and omit environment variables completely.
-- **Execution (`--yes`).** Before touching the source, `mux handoff` verifies the working directory
-  exists and the target multiplexer/workspace is reachable. It then sends `ctrl+c` (following up with
-  a second `ctrl+c`, and `ctrl+d` only if the source process is still running after a brief poll),
-  polls until the source process has exited **and** its resume/status record (`program_resume_records`
-  + `program_status` on Rex; `agent_session` + `agent get` on Herdr) has cleared within `--grace`
-  seconds (default 10 s, env `MUX_HANDOFF_GRACE_S`), and only then starts **exactly one** unfocused
-  resumed instance (`--no-focus` on Herdr, `--focus=false` on Rex) in the same `cwd`.
-- **Lane adoption (`--adopt-lanes`).** After the target starts, updates `coordinator` (and
-  `coordinator_workspace`) on every local `*.lane` record owned by the source coordinator in one
-  atomic `mux_lane.state.records_locked()` hold (remote `.mirror` records keep the old coordinator
-  field, which remote machines do not judge). Re-arm any active `lane wait`/`watch` from the resumed
-  coordinator afterwards.
-- **Four explicit refusals** (non-zero exit, zero mutations, no target started):
-  1. inside a delegated lane (`LOOMATIC_LANE` set);
-  2. targeting a delegated lane block/pane (matching a `.lane`/`.mirror` record or running
-     `lane_runner.py`);
-  3. missing or untrusted resume record / missing or unsupported `agent_session` (prints the harness's
-     manual resume command instead);
-  4. source process still alive or resume/status record still present after `--grace` (never starts a
-     duplicate second instance).
-
-Tests: `scripts/test_mux_handoff.py` (fake rex with `fake_rex_hygiene.py` and fake herdr, including
-`pane report-agent-session` -> `agent get` round-trip).
-
 ## Resuming a session by hand (`lane start --resume`)
 
 Removed in #138: `lane suspend` and `lane resume` (they exit 2 naming `lane start --resume`). Maintenance that
@@ -891,8 +830,7 @@ needs zero running lanes: let the lanes settle and note the session ID of each l
 `lane close`, which drops it; close every lane (not only the accepted ones); afterwards start each one again with
 `lane start --resume`, the manual path, and continue it with `lane send`. The steps are also in
 [orchestration.md](orchestration.md#maintenance-and-session-resume-lane-start---resume). The per-kind resume arguments
-(`mux_lane/sessions.py`) are shared with `mux handoff` (`mux_dispatch/handoff.py`, a coordinator's resume
-record, graceful stop and start).
+are in `mux_lane/sessions.py`.
 
 ```bash
 lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on its own
@@ -925,7 +863,7 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   by cwd and time they cannot tell two sessions in one worktree apart. A lane on another machine keeps its
   file there; `lane remote session` answers it (checked against the mirror's generation and kind).
 
-Tests: `scripts/test_lane_start.py` (`--resume`), `scripts/test_lane_rex_wait.py` and `scripts/test_mux_handoff.py`.
+Tests: `scripts/test_lane_start.py` (`--resume`) and `scripts/test_lane_rex_wait.py`.
 
 ## Files
 
@@ -958,7 +896,7 @@ computes its guard setup (`lane-env`) on the interpreter and guard the remote's 
 reported none, or one without `lane_env_checked` (its `lane-env` predates the per-shim check and would export a shims
 directory missing `git`), is refused before anything starts (never a `python3` on its PATH): sync that machine first.
 Tests:
-`scripts/test_mux_launchers.py`, `scripts/test_mux_handoff.py`, `scripts/test_mux_rex_layout.py`, `scripts/test_mux_rex_service.py`, `scripts/test_mux_rex_job.py`,
+`scripts/test_mux_launchers.py`, `scripts/test_mux_rex_layout.py`, `scripts/test_mux_rex_service.py`, `scripts/test_mux_rex_job.py`,
 `scripts/test_mux_herdr_job.py`,
 `scripts/test_lane_rex*.py`, `scripts/test_mux_notify.py`, `scripts/test_mux_herdr_library.py`. The Herdr library the
 lane engine imports (`herdr_shared`, `herdr_events`) is this component's (`mux/lib`, in `~/.local/lib/mux`), so

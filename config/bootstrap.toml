@@ -282,7 +282,7 @@ target = "~/.local/lib/mux/mux_job"
 type = "dir"
 backup = true
 
-# Before mux_dispatch and mux_lane: the handoff and the lane Rex backend import its Rex client (mux_rex.client).
+# Before mux_dispatch and mux_lane: the lane Rex backend imports its Rex client (mux_rex.client).
 [[components.mux.sync_roots]]
 source = "mux/lib/mux_rex"
 target = "~/.local/lib/mux/mux_rex"

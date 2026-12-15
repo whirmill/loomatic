@@ -11,7 +11,7 @@ Covers:
   `MUX_JOB_HERDR` take effect on `mux-job` (both backends) and `herdr-job`; `HERDR_JOB_*` and
   `HERDR_JOB_HERDR` alone have no effect.
 - Call timeout (`LANE_CALL_S` / `MUX_CALL_S`): neutral names take effect in `mux_shared.call_s_env`,
-  `mux_dispatch.handoff.call_timeout`, and end-to-end `lane whoami` on both Rex and Herdr; `HERDR_CALL_S`
+  and end-to-end `lane whoami` on both Rex and Herdr; `HERDR_CALL_S`
   alone has no effect (default 60 s used). `lane help all` names no legacy env vars.
 - Launcher (`mux_dispatch`): passes the environment unchanged to `herdr-service`, `herdr-job`,
   `herdr-layout`, and `lane` — no env-name mapping, no overwriting of `HERDR_*`, no "overrides" note
@@ -892,7 +892,7 @@ def test_job_herdr_cli_env_neutral_only() -> None:
 
 
 def test_call_timeout_helpers_and_help_neutral_only() -> None:
-    """`mux_shared.CALL_S_NAMES`, `call_s_env`, `handoff.call_timeout`, and `lane help all` drop `HERDR_CALL_S`."""
+    """`mux_shared.CALL_S_NAMES`, `call_s_env` and `lane help all` drop `HERDR_CALL_S`."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"
@@ -901,16 +901,12 @@ def test_call_timeout_helpers_and_help_neutral_only() -> None:
 
         probe = (
             f"import json, sys; sys.path.insert(0, {str(MUX_LIB)!r}); "
-            "import mux_shared; from mux_dispatch import handoff; "
+            "import mux_shared; "
             "print(json.dumps({"
             "'names': list(mux_shared.CALL_S_NAMES), "
             "'lane_wins': mux_shared.call_s_env({'LANE_CALL_S': '2', 'MUX_CALL_S': '4', 'HERDR_CALL_S': '8'}), "
             "'mux_only': mux_shared.call_s_env({'MUX_CALL_S': '4', 'HERDR_CALL_S': '8'}), "
-            "'herdr_only': mux_shared.call_s_env({'HERDR_CALL_S': '4'}), "
-            "'handoff_lane': handoff.call_timeout({'LANE_CALL_S': '3'}), "
-            "'handoff_mux': handoff.call_timeout({'MUX_CALL_S': '4'}), "
-            "'handoff_herdr': handoff.call_timeout({'HERDR_CALL_S': '2'}), "
-            "'handoff_default': handoff.DEFAULT_CALL_S"
+            "'herdr_only': mux_shared.call_s_env({'HERDR_CALL_S': '4'})"
             "}))"
         )
         got = run_probe(probe, base_env)
@@ -918,11 +914,6 @@ def test_call_timeout_helpers_and_help_neutral_only() -> None:
         assert got["lane_wins"] == "2"
         assert got["mux_only"] == "4"
         assert got["herdr_only"] is None, f"HERDR_CALL_S was not ignored by call_s_env: {got}"
-        assert got["handoff_lane"] == 3.0
-        assert got["handoff_mux"] == 4.0
-        assert got["handoff_herdr"] == got["handoff_default"], (
-            f"HERDR_CALL_S affected handoff.call_timeout: {got['handoff_herdr']} != {got['handoff_default']}"
-        )
 
         help_out = subprocess.run([str(LANE), "help", "all"], env=base_env,
                                   capture_output=True, text=True, timeout=30)

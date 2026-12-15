@@ -154,7 +154,7 @@ def test_runtime_selection() -> None:
     assert check_all.selected(set(), "+version = 'worktrunk 1'\n--- a/config\n") == ["worktrunk"]
     assert check_all.selected({"scripts/test_x.py"}, "") == []
     # A shared mux module or launcher calls for both backends' checks, as a backend's own package does for its own.
-    for shared in ("mux/lib/mux_dispatch/handoff.py", "mux/lib/mux_layout_presets.py", "mux/lib/mux_notify.py",
+    for shared in ("mux/lib/mux_dispatch/core.py", "mux/lib/mux_layout_presets.py", "mux/lib/mux_notify.py",
                    "mux/bin/mux", "mux/lib/mux_lane/state.py"):
         assert {"herdr", "rex"} <= set(check_all.selected({shared}, "")), shared
     assert "herdr" in check_all.selected({"mux/lib/mux_herdr/job.py"}, "")

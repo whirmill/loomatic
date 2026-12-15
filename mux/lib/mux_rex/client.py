@@ -7,7 +7,7 @@ still resolves; a call about the caller itself (`whoami`) keeps them (`keep_scop
 
 Used by mux-service and mux-job on Rex (mux_rex/service.py, mux_rex/job.py, through `Client`), mux-layout on Rex
 (`find_rex`), the lane engine's Rex backend (mux_lane/backend_rex.py: its own bounded, tracked calls on these
-helpers) and the coordinator handoff (mux_dispatch/handoff.py). The process identity helpers (`pid_alive`,
+helpers). The process identity helpers (`pid_alive`,
 `pid_identity`, `pid_started`, `parse_lstart`) are here too: a Rex service's runner is identified by its PID and
 start time. Standard library only, plus mux_shared (the bundled CLI's path).
 """

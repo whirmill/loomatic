@@ -178,7 +178,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
 
     def test_the_workspace_tab_agent_and_session_commands_the_helpers_call_are_checked(self) -> None:
         # lane (project workspace, tab, agent rename and keys, a pinned session's socket), herdr-service,
-        # mux-job (--workspace label), the handoff (--env) and Pi's /jobs focus call these.
+        # mux-job (--workspace label) and Pi's /jobs focus call these.
         expected = {("workspace", "create"): ("--label", "--cwd", "--env", "--no-focus"), ("workspace", "list"): (),
                     ("tab", "create"): ("--workspace", "--label", "--cwd", "--env", "--no-focus"), ("tab", "focus"): (),
                     ("agent", "rename"): (), ("agent", "send-keys"): (), ("session", "list"): ("--json",)}

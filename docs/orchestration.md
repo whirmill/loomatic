@@ -468,7 +468,7 @@ nests at most one coordinator level and never broadens authority
   capability it does not hold itself (`start --allow`, `lane allow`), never
   drives a lane it did not start, whatever the `lane_ownership` mode, and never
   passes `--take-over` (refused, its own lanes included). A
-  real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
+  real `prune`, `quota clear` and the `lane remote` ops that
   write records or lane files (`watch` and `lanes` included: they record a result file and marker in a mirror and a
   `.remote-pid`), create a worktree or fast-forward a checkout (`worktree`, `fresh`) stay a root's.
 - **What grants it.** Its own record and the caller's process tree, never the environment: `refuse_in_lane()` lets it
@@ -605,14 +605,6 @@ taken as the caller's Rex block by this guard. `lane close` keeps its own
 refusal and `--take-over` whatever the mode. Every gated guard reads its mode
 the same way (`mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then
 `[guards] <key>`, else warn; an invalid value warns and reads as warn).
-
-### Break-glass multiplexer handoff (`mux handoff`)
-
-To vacate Rex or Herdr mid-session (moving a live coordinator between them over SSH) without a new conversation, use
-`mux handoff` (CLI-only, no focus; full reference, flags and refusals: [mux.md](mux.md#break-glass-handoff-mux-handoff)).
-Preview first (`mux handoff <block-or-pane-id> --adopt-lanes`, the default dry run), then add `--yes`: it starts exactly
-one resumed instance on the target and rewrites `coordinator` on the local lane records. From the resumed coordinator,
-run `lane status` and re-arm `lane watch`/`lane wait` on any working lanes.
 
 ### Maintenance and session resume (`lane start --resume`)
 
