@@ -34,9 +34,9 @@ class MuxBackendInstallTests(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         self.repo = self.root / "repo"
-        (self.repo / "mux/lib").mkdir(parents=True)
+        (self.repo / "tools/mux/lib").mkdir(parents=True)
         # The checkout's own `mux backend set` editor, as the bootstrap loads it from repo_root.
-        (self.repo / "mux/lib/mux_dispatch").symlink_to(REPO / "mux/lib/mux_dispatch")
+        (self.repo / "tools/mux/lib/mux_dispatch").symlink_to(REPO / "tools/mux/lib/mux_dispatch")
         (self.repo / "source").write_text("managed\n")
         environment = patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""})
         environment.start()

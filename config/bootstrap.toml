@@ -199,44 +199,44 @@ targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-lay
 backup_targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-layout", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_layout_plan.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/mux_layout_presets.py", "~/.local/lib/mux/lane_session.py"]
 
 [[components.mux.sync_roots]]
-source = "mux/bin/lane"
+source = "tools/mux/bin/lane"
 target = "~/.local/bin/lane"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/bin/lane-heavy"
+source = "tools/mux/bin/lane-heavy"
 target = "~/.local/bin/lane-heavy"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/bin/mux-layout"
+source = "tools/mux/bin/mux-layout"
 target = "~/.local/bin/mux-layout"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/bin/mux-service"
+source = "tools/mux/bin/mux-service"
 target = "~/.local/bin/mux-service"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/bin/mux-job"
+source = "tools/mux/bin/mux-job"
 target = "~/.local/bin/mux-job"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/bin/mux"
+source = "tools/mux/bin/mux"
 target = "~/.local/bin/mux"
 type = "file"
 backup = true
 
 # Before mux_dispatch and mux_lane: a concurrent lane-heavy or lane call during sync never finds them missing.
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_shared.py"
+source = "tools/mux/lib/mux_shared.py"
 target = "~/.local/lib/mux/mux_shared.py"
 type = "file"
 backup = true
@@ -244,19 +244,19 @@ backup = true
 # The Herdr backend's library, after mux_shared (herdr_shared re-exports it) and before the Herdr backends that
 # import them (mux_herdr, mux_lane, herdr-service): a lane or service exit during the sync never finds them missing.
 [[components.mux.sync_roots]]
-source = "mux/lib/herdr_shared.py"
+source = "tools/mux/lib/herdr_shared.py"
 target = "~/.local/lib/mux/herdr_shared.py"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/lib/herdr_events.py"
+source = "tools/mux/lib/herdr_events.py"
 target = "~/.local/lib/mux/herdr_events.py"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_heavy.py"
+source = "tools/mux/lib/mux_heavy.py"
 target = "~/.local/lib/mux/mux_heavy.py"
 type = "file"
 backup = true
@@ -264,45 +264,45 @@ backup = true
 # Before mux_rex and herdr-layout/herdr-service (herdr component): the shared layout planner and service core
 # they import, so a concurrent mux-layout or service exit during the sync never finds them missing.
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_layout_plan.py"
+source = "tools/mux/lib/mux_layout_plan.py"
 target = "~/.local/lib/mux/mux_layout_plan.py"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_service"
+source = "tools/mux/lib/mux_service"
 target = "~/.local/lib/mux/mux_service"
 type = "dir"
 backup = true
 
 # Before mux_rex, whose job backend imports it.
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_job"
+source = "tools/mux/lib/mux_job"
 target = "~/.local/lib/mux/mux_job"
 type = "dir"
 backup = true
 
 # Before mux_dispatch and mux_lane: the lane Rex backend imports its Rex client (mux_rex.client).
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_rex"
+source = "tools/mux/lib/mux_rex"
 target = "~/.local/lib/mux/mux_rex"
 type = "dir"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_dispatch"
+source = "tools/mux/lib/mux_dispatch"
 target = "~/.local/lib/mux/mux_dispatch"
 type = "dir"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_herdr"
+source = "tools/mux/lib/mux_herdr"
 target = "~/.local/lib/mux/mux_herdr"
 type = "dir"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_lane"
+source = "tools/mux/lib/mux_lane"
 target = "~/.local/lib/mux/mux_lane"
 type = "dir"
 delete = true
@@ -310,25 +310,25 @@ delete = true
 # The retired lane authority guard's always-allow stub (#167), for one release: sessions started before the sync still
 # run its hook.
 [[components.mux.sync_roots]]
-source = "mux/lib/lane_authority.py"
+source = "tools/mux/lib/lane_authority.py"
 target = "~/.local/lib/mux/lane_authority.py"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/lib/lane_session.py"
+source = "tools/mux/lib/lane_session.py"
 target = "~/.local/lib/mux/lane_session.py"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_notify.py"
+source = "tools/mux/lib/mux_notify.py"
 target = "~/.local/lib/mux/mux_notify.py"
 type = "file"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "mux/lib/mux_layout_presets.py"
+source = "tools/mux/lib/mux_layout_presets.py"
 target = "~/.local/lib/mux/mux_layout_presets.py"
 type = "file"
 backup = true
@@ -338,7 +338,7 @@ kind = "sync_orchestration"
 group = "ai"
 label = "Root-session orchestration"
 description = "One common orchestration skill (lanes on Rex or Herdr) for Pi/Codex and Claude Code, and the Codex lane session hook; root sessions only."
-consequences = ["Copies the canonical orchestration skill (mux/skills/orchestration) as real files to ~/.agents/skills and ~/.claude/skills.", "Merges into ~/.codex/hooks.json a SessionStart lane session hook, which acts only inside a lane; the retired lane authority guard's and foreground advice's hook groups are dropped, other hook groups are kept, and Codex asks once to trust the hook.", "Never starts an agent, creates a worktree or grants authority during bootstrap; native subagent delegation stays disabled by each harness baseline."]
+consequences = ["Copies the canonical orchestration skill (skills/orchestration) as real files to ~/.agents/skills and ~/.claude/skills.", "Merges into ~/.codex/hooks.json a SessionStart lane session hook, which acts only inside a lane; the retired lane authority guard's and foreground advice's hook groups are dropped, other hook groups are kept, and Codex asks once to trust the hook.", "Never starts an agent, creates a worktree or grants authority during bootstrap; native subagent delegation stays disabled by each harness baseline."]
 targets = ["~/.agents/skills/orchestration/SKILL.md", "~/.claude/skills/orchestration/SKILL.md", "~/.codex/hooks.json"]
 backup_targets = ["~/.agents/skills/orchestration/SKILL.md", "~/.claude/skills/orchestration/SKILL.md", "~/.codex/hooks.json"]
 managed_sections = ["skills", "hooks"]
@@ -378,19 +378,19 @@ type = "file"
 backup = true
 
 [[components.herdr.sync_roots]]
-source = "herdr/bin/herdr-layout"
+source = "tools/mux/bin/herdr-layout"
 target = "~/.local/bin/herdr-layout"
 type = "file"
 backup = true
 
 [[components.herdr.sync_roots]]
-source = "herdr/bin/herdr-service"
+source = "tools/mux/bin/herdr-service"
 target = "~/.local/bin/herdr-service"
 type = "file"
 backup = true
 
 [[components.herdr.sync_roots]]
-source = "herdr/bin/herdr-job"
+source = "tools/mux/bin/herdr-job"
 target = "~/.local/bin/herdr-job"
 type = "file"
 backup = true
@@ -402,13 +402,13 @@ type = "file"
 backup = true
 
 [[components.herdr.sync_roots]]
-source = "herdr/plugins/autoname"
+source = "tools/mux/herdr-plugins/autoname"
 target = "~/.local/share/herdr/plugins/autoname"
 type = "dir"
 delete = true
 
 [[components.herdr.sync_roots]]
-source = "herdr/plugins/laneguard"
+source = "tools/mux/herdr-plugins/laneguard"
 target = "~/.local/share/herdr/plugins/laneguard"
 type = "dir"
 delete = true
@@ -1081,7 +1081,7 @@ type = "file"
 backup = true
 
 [[components.git.sync_roots]]
-source = "git/bin/git-ff-default"
+source = "tools/mux/bin/git-ff-default"
 target = "~/.local/bin/git-ff-default"
 type = "file"
 backup = true

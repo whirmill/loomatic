@@ -1,0 +1,36 @@
+# tools/mux
+
+The orchestration tools on Rex and Herdr (workspace member `loomatic-mux`, standard library only). How they behave:
+[mux](../../docs/mux.md), [orchestration](../../docs/orchestration.md), [lane commands](../../docs/orchestration-coordination.md),
+[routing](../../docs/orchestration-routing.md), [notify](../../docs/notify.md).
+
+| Command | Source | Installed as (component) |
+|---|---|---|
+| `lane` | `bin/lane` over `lib/mux_lane` | `~/.local/bin/lane` (mux) |
+| `lane-heavy` | `bin/lane-heavy` over `lib/mux_heavy.py` | `~/.local/bin/lane-heavy` (mux) |
+| `mux-job` | `bin/mux-job` over `lib/mux_job`, `lib/mux_rex/job.py`, `lib/mux_herdr` | `~/.local/bin/mux-job` (mux) |
+| `mux-service` | `bin/mux-service` over `lib/mux_service`, `lib/mux_rex/service.py` | `~/.local/bin/mux-service` (mux) |
+| `mux-layout` | `bin/mux-layout` over `lib/mux_layout_plan.py`, `lib/mux_layout_presets.py`, `lib/mux_rex/layout.py` | `~/.local/bin/mux-layout` (mux) |
+| `mux` | `bin/mux` (`mux backend`, `mux notify` over `lib/mux_notify.py`) | `~/.local/bin/mux` (mux) |
+| `herdr-job`, `herdr-layout`, `herdr-service` | `bin/herdr-*`, the Herdr backends the `mux-*` commands exec | `~/.local/bin/` (herdr) |
+| `git-ff-default` | `bin/git-ff-default` | `~/.local/bin/git-ff-default` (git) |
+
+The six `mux` launchers dispatch through `lib/mux_dispatch` to the backend of the session (`MUX_BACKEND`, the current
+Herdr pane or Rex terminal, else `~/.config/mux/config.toml`). Every module of `lib/` is installed into
+`~/.local/lib/mux` by the mux component, the lane session hook (`lib/lane_session.py`) and the Herdr library
+(`lib/herdr_shared.py`, `lib/herdr_events.py`) included. The herdr component copies the plugins of `herdr-plugins/`
+(`autoname`, `laneguard`) into `~/.local/share/herdr/plugins/` and links them with `herdr plugin link`.
+`routing.example.toml` documents the machine-local `~/.config/mux/routing.toml` that `lane start --role` reads. The orchestration skill lives in
+[`skills/orchestration`](../../skills/orchestration/SKILL.md) (the orchestration component).
+
+## Tests
+
+`tests/lane` (the lane engine) and `tests/tools` (the other tools, the backends and the conformance suites) are the two
+shards; `tests/fakes` holds the fake Rex and Herdr CLIs and their process hygiene, `tests/conftest.py` the fake-rex run
+id and the orphan check that fails a run leaving a fake behind, and `tests/check_lane_types.py` the basedpyright gate
+of the lane engine's types. From the repository root:
+
+```sh
+lane-heavy uv run --locked pytest tools/mux/tests/lane -n auto
+lane-heavy uv run --locked pytest tools/mux/tests/tools -n auto
+```

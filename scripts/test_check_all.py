@@ -154,11 +154,11 @@ def test_runtime_selection() -> None:
     assert check_all.selected(set(), "+version = 'worktrunk 1'\n--- a/config\n") == ["worktrunk"]
     assert check_all.selected({"scripts/test_x.py"}, "") == []
     # A shared mux module or launcher calls for both backends' checks, as a backend's own package does for its own.
-    for shared in ("mux/lib/mux_dispatch/core.py", "mux/lib/mux_layout_presets.py", "mux/lib/mux_notify.py",
-                   "mux/bin/mux", "mux/lib/mux_lane/state.py"):
+    for shared in ("tools/mux/lib/mux_dispatch/core.py", "tools/mux/lib/mux_layout_presets.py",
+                   "tools/mux/lib/mux_notify.py", "tools/mux/bin/mux", "tools/mux/lib/mux_lane/state.py"):
         assert {"herdr", "rex"} <= set(check_all.selected({shared}, "")), shared
-    assert "herdr" in check_all.selected({"mux/lib/mux_herdr/job.py"}, "")
-    assert "rex" in check_all.selected({"mux/lib/mux_rex/job.py"}, "")
+    assert "herdr" in check_all.selected({"tools/mux/lib/mux_herdr/job.py"}, "")
+    assert "rex" in check_all.selected({"tools/mux/lib/mux_rex/job.py"}, "")
     assert check_all.runtime_summary("main", [], []) == "[check_all] No runtime checks selected for paths changed " \
                                                          "since main"
     assert check_all.runtime_summary("main", ["rex"], ["pi"]).endswith("passed: rex; skipped (not passing): pi")
@@ -189,6 +189,27 @@ def test_a_moved_engram_source_calls_for_the_runtime_checks_that_cover_it() -> N
         assert check_all.selected({path}, "") == ["pi"], path
     assert check_all.selected({"skills/engram-memory/SKILL.md"}, "") == ["pi", "claude", "antigravity"]
     for path in ("tools/engram/tests/test_engram_list.py", "tools/engram/bench/measure_engram_recall.py"):
+        assert check_all.selected({path}, "") == [], path
+
+
+def test_a_moved_mux_source_calls_for_the_runtime_checks_that_cover_it() -> None:
+    # The mux launchers, modules and Herdr plugins left mux/ and herdr/ for tools/mux, the orchestration skill for
+    # skills/orchestration (#174); each still calls for the checks its former path did, git-ff-default, the example
+    # routing table, the member's pyproject and its tests for none.
+    for path in ("tools/mux/bin/lane", "tools/mux/bin/lane-heavy", "tools/mux/bin/mux-job",
+                 "tools/mux/lib/mux_lane/state.py", "tools/mux/lib/mux_job/core.py"):
+        assert check_all.selected({path}, "") == ["pi", "herdr", "rex"], path
+    for path in ("tools/mux/bin/mux", "tools/mux/bin/mux-layout", "tools/mux/bin/mux-service",
+                 "tools/mux/lib/mux_notify.py", "tools/mux/lib/mux_rex/layout.py"):
+        assert check_all.selected({path}, "") == ["herdr", "rex"], path
+    assert check_all.selected({"tools/mux/bin/herdr-job"}, "") == ["pi", "herdr"]
+    for path in ("tools/mux/bin/herdr-layout", "tools/mux/bin/herdr-service",
+                 "tools/mux/herdr-plugins/laneguard/laneguard.py", "tools/mux/herdr-plugins/autoname/autoname.py"):
+        assert check_all.selected({path}, "") == ["herdr"], path
+    assert check_all.selected({"skills/orchestration/SKILL.md"}, "") == ["pi", "claude", "herdr", "antigravity", "rex"]
+    for path in ("tools/mux/bin/git-ff-default", "tools/mux/routing.example.toml", "tools/mux/pyproject.toml",
+                 "tools/mux/tests/conftest.py", "tools/mux/tests/fakes/fake_rex_hygiene.py",
+                 "tools/mux/tests/check_lane_types.py", "tools/mux/tests/lane/test_lane_core.py"):
         assert check_all.selected({path}, "") == [], path
 
 

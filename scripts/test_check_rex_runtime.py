@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """check_rex_runtime.py against a fake rex and a temporary HOME: every call passes --autostart=false, a broken
 init.lua, a stale mux_rex, a lost CLI flag or (on Linux) another version than the pin fails, and the skill status,
-a stale shared mux/lib module and (on macOS) a Rex.app past the pin only warn."""
+a stale shared tools/mux/lib module and (on macOS) a Rex.app past the pin only warn."""
 from __future__ import annotations
 
 import json
@@ -65,7 +65,7 @@ class RexRuntimeCheckTests(unittest.TestCase):
             (home / ".config/rex").mkdir(parents=True)
             shutil.copy(ROOT / "rex/.config/rex/init.lua", home / ".config/rex/init.lua")
             (home / ".local/lib/mux").mkdir(parents=True)
-            for entry in sorted((ROOT / "mux/lib").iterdir()):  # as the mux component installs it
+            for entry in sorted((ROOT / "tools/mux/lib").iterdir()):  # as the mux component installs it
                 if entry.is_dir() and entry.name != "__pycache__":
                     shutil.copytree(entry, home / ".local/lib/mux" / entry.name,
                                     ignore=shutil.ignore_patterns("__pycache__"))
@@ -104,7 +104,7 @@ class RexRuntimeCheckTests(unittest.TestCase):
     def test_stale_mux_rex_fails(self) -> None:
         result, _ = self.run_check(stale="1")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("differs from mux/lib/mux_rex in lane.py", result.stderr)
+        self.assertIn("differs from tools/mux/lib/mux_rex in lane.py", result.stderr)
 
     def test_a_flag_the_helpers_pass_lost_from_its_help_fails(self) -> None:
         result, _ = self.run_check(FAKE_REX_LOST="--unwrap")
@@ -125,7 +125,7 @@ class RexRuntimeCheckTests(unittest.TestCase):
         result, _ = self.run_check(stale_shared="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["warnings"], 2)
-        self.assertIn("differs from mux/lib/mux_service in core.py", result.stderr)
+        self.assertIn("differs from tools/mux/lib/mux_service in core.py", result.stderr)
         self.assertIn("mux_notify.py is missing: install the mux component", result.stderr)
 
     def test_a_version_past_the_pin_fails_on_linux_and_warns_on_macos(self) -> None:

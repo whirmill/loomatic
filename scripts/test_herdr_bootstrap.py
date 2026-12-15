@@ -87,7 +87,7 @@ class HerdrBootstrapTests(unittest.TestCase):
             expected_shebang = b"#!" + os.fsencode(home / ".local/lib/loomatic/python3") + b"\n"
             for name in ("herdr-layout", "herdr-service", "herdr-job", "via-mac-egress"):
                 tool = home / ".local/bin" / name
-                source = (REPO / ("tools/helpers/bin" if name == "via-mac-egress" else "herdr/bin") / name).read_bytes()
+                source = (REPO / ("tools/helpers/bin" if name == "via-mac-egress" else "tools/mux/bin") / name).read_bytes()
                 self.assertTrue(source.startswith(b"#!/usr/bin/env python3\n"), name)
                 self.assertEqual(tool.read_bytes(), expected_shebang + source.removeprefix(b"#!/usr/bin/env python3\n"))
                 self.assertTrue(os.access(tool, os.X_OK))
@@ -132,7 +132,7 @@ class HerdrBootstrapTests(unittest.TestCase):
         guard = former_blob(REPO, "cef40c1", "mux/lib/mux_rex/lane_guard.py")
         relative = ".local/lib/mux/mux_rex/lane_guard.py"
         self.assertIn(hashlib.sha256(guard).hexdigest(), retired_paths.load(REPO)["mux"][f"~/{relative}"])
-        self.assertFalse((REPO / "mux/lib/mux_rex/lane_guard.py").exists())
+        self.assertFalse((REPO / "tools/mux/lib/mux_rex/lane_guard.py").exists())
         edited = guard + b"# local edit\n"
         for body, retired in ((guard, True), (edited, False)):
             with tempfile.TemporaryDirectory() as raw:
@@ -167,7 +167,7 @@ class HerdrBootstrapTests(unittest.TestCase):
                         if path.is_file() and "__pycache__" not in path.parts}
 
             installed = home / ".local/lib/mux/mux_lane"
-            self.assertEqual(tree(installed), tree(REPO / "mux/lib/mux_lane"))
+            self.assertEqual(tree(installed), tree(REPO / "tools/mux/lib/mux_lane"))
             # The installed launcher finds the installed package, not the repository's.
             before = bytecode_snapshot.snapshot(home / ".local/lib/mux")
             shown = subprocess.run([sys.executable, str(home / ".local/bin/lane"), "help"],
@@ -188,7 +188,7 @@ class HerdrBootstrapTests(unittest.TestCase):
             plugins = [home / f".local/share/herdr/plugins/{name}" for name in ("autoname", "laneguard")]
             for plugin in plugins:
                 self.assertEqual((plugin / "herdr-plugin.toml").read_bytes(),
-                                 (REPO / f"herdr/plugins/{plugin.name}/herdr-plugin.toml").read_bytes())
+                                 (REPO / f"tools/mux/herdr-plugins/{plugin.name}/herdr-plugin.toml").read_bytes())
                 self.assertTrue((plugin / f"{plugin.name}.py").is_file())
             # The event client is the mux component's (~/.local/lib/mux): the herdr component no longer installs it.
             self.assertFalse((home / ".local/lib/herdr/herdr_events.py").exists())

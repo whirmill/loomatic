@@ -15,8 +15,8 @@ prompts, moves or closes nothing, a server included.
 Offline, in this home ($HOME), as check_rex_runtime.py does for Rex: `herdr config check` passes on the managed
 ~/.config/herdr/config.toml (a copy that differs from the repository's is a warning: bootstrap.py install syncs it);
 ~/.local/lib/mux/mux_herdr (the Herdr backends), mux_job (mux-job's core) and the Herdr library (herdr_shared.py
-and herdr_events.py, beside them) are installed and match the repository; the other shared mux/lib modules (mux_service,
-mux_lane, mux_dispatch, ...) are a warning when missing or different (check_rex_runtime.py judges mux_rex).
+and herdr_events.py, beside them) are installed and match the repository; the other shared tools/mux/lib modules
+(mux_service, mux_lane, mux_dispatch, ...) are a warning when missing or different (check_rex_runtime.py judges mux_rex).
 """
 from __future__ import annotations
 
@@ -88,13 +88,13 @@ OPTIONAL = ("label", "agent_session")
 SYNC = "python3 scripts/bootstrap.py install --yes --skip-dependency-install"
 CONFIG = ".config/herdr/config.toml"
 CONFIG_SOURCE = ROOT / "herdr/.config/herdr/config.toml"
-MUX_LIB_SOURCE = ROOT / "mux/lib"
+MUX_LIB_SOURCE = ROOT / "tools/mux/lib"
 # Installed (home-relative) -> repository source this check fails on when missing or stale: the Herdr backends, the
-# mux-job core they import and the Herdr helpers' own library. Every other mux/lib entry but the other backend's
-# is shared, and a stale one is a warning.
-OWN = {".local/lib/mux/mux_herdr": "mux/lib/mux_herdr", ".local/lib/mux/mux_job": "mux/lib/mux_job",
-       ".local/lib/mux/herdr_shared.py": "mux/lib/herdr_shared.py",
-       ".local/lib/mux/herdr_events.py": "mux/lib/herdr_events.py"}
+# mux-job core they import and the Herdr helpers' own library. Every other tools/mux/lib entry but the other
+# backend's is shared, and a stale one is a warning.
+OWN = {".local/lib/mux/mux_herdr": "tools/mux/lib/mux_herdr", ".local/lib/mux/mux_job": "tools/mux/lib/mux_job",
+       ".local/lib/mux/herdr_shared.py": "tools/mux/lib/herdr_shared.py",
+       ".local/lib/mux/herdr_events.py": "tools/mux/lib/herdr_events.py"}
 OTHER_BACKEND = ("mux_rex",)
 
 
@@ -169,11 +169,11 @@ def check_installed(home: Path, warnings: list[str]) -> str:
         if installed is None:
             warnings.append(f"{target} is missing: install the mux component ({SYNC})")
         elif installed != expected:
-            warnings.append(f"{target} differs from mux/lib/{source.name} in "
+            warnings.append(f"{target} differs from tools/mux/lib/{source.name} in "
                             f"{', '.join(differing(installed, expected, source.name))}; sync it ({SYNC})")
         else:
             matched += 1
-    return f"installed helpers match ({len(OWN)} own, {matched} shared mux/lib entries)"
+    return f"installed helpers match ({len(OWN)} own, {matched} shared tools/mux/lib entries)"
 
 
 def check_config(home: Path, warnings: list[str]) -> str:

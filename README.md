@@ -9,7 +9,7 @@ sources into `$HOME` as real files: shell, editor, terminal and Git
 configuration, plus a managed baseline for the Pi, Claude Code, Codex and
 Antigravity CLIs, with one shared Engram memory per repository.
 
-The orchestration toolkit runs on the Rex and Herdr terminal multiplexers:
+The orchestration toolkit ([`tools/mux`](tools/mux/README.md)) runs on the Rex and Herdr terminal multiplexers:
 
 - **`lane`**: start, wait on, message and close delegated root sessions
   ("lanes"), each in its own pane and Worktrunk worktree, with a written brief,
@@ -106,7 +106,7 @@ with `--overlay`:
 | `~/.ssh/config.local` | SSH host entries and the GitHub authentication key |
 | `~/.codex/config.local.toml` | local Codex overrides |
 | `~/.config/loomatic/profile.toml` | optional: reply and lane language and each root contract's account/model phrase, rendered into the installed contracts (`config/profile.example.toml`; default English) |
-| `~/.config/mux/routing.toml` | optional: the lane routing table `lane start --role` reads (`config/routing.example.toml`) |
+| `~/.config/mux/routing.toml` | optional: the lane routing table `lane start --role` reads (`tools/mux/routing.example.toml`) |
 
 Auth, sessions, logs, caches and runtime state of every tool stay local too.
 Signing and GitHub SSH setup: [GitHub keys](docs/github-keys.md).
@@ -133,7 +133,7 @@ never committed:
 - `~/.config/loomatic/profile.toml` (example: `config/profile.example.toml`):
   the reply and lane languages and each contract's account/model phrase, which
   the bootstrap renders into the installed contracts;
-- `~/.config/mux/routing.toml` (example: `config/routing.example.toml`): the
+- `~/.config/mux/routing.toml` (example: `tools/mux/routing.example.toml`): the
   harness, model and effort each lane role gets with `lane start --role`.
 
 To change the shared contract text itself, edit `contracts/` and run
@@ -199,6 +199,7 @@ runs on the default branch after each promotion. Details:
 | [posting.md](docs/posting.md) | optional Posting API client (requests as YAML files): install, collections, curl/Postman/OpenAPI import, key bindings |
 | [lazydocker-harlequin.md](docs/lazydocker-harlequin.md) | optional lazydocker container TUI and Harlequin SQL TUI (PostgreSQL adapter) for the Docker-only databases on 127.0.0.1: install, connect, adapters, key bindings |
 | [tools/gpu/catalog/README.md](tools/gpu/catalog/README.md) | model catalog shared by the Colab, Vast and Azure kits |
+| [tools/mux/README.md](tools/mux/README.md) | where `lane`, `lane-heavy`, `mux-job`, `mux-service`, `mux-layout` and `mux` live in `tools/mux` (launchers, modules, Herdr plugins, tests) |
 | [nvim-treesitter-bootstrap-notes.md](docs/nvim-treesitter-bootstrap-notes.md) | editor |
 | [backlog.md](docs/backlog.md) | initiatives to evaluate (harness weight, worktree dependencies), not decisions |
 | [codex-storage-portability-todo.md](docs/codex-storage-portability-todo.md) | deferred TODO, not current state |

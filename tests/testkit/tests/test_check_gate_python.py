@@ -1,0 +1,30 @@
+"""check_gate_python.py's reach: every test root (scripts/, the test kits, tests/repo and each workspace member's tests,
+tools/*/tests, whichever members exist) and the shared helper modules at their current paths."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from loomatic_testkit import check_gate_python
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_every_member_test_root_is_scanned() -> None:
+    # A member's tests are scanned once it exists: the moved helpers, gpu and discord suites were missed while the
+    # roots were listed by hand (#174).
+    scanned = set(check_gate_python.scanned())
+    roots = sorted(ROOT.glob("tools/*/tests")) + [ROOT / "tests/repo"]
+    assert len(roots) > 1
+    for root in roots:
+        tests = set(root.rglob("test_*.py"))
+        assert tests, root
+        assert tests <= scanned, sorted(path.relative_to(ROOT).as_posix() for path in tests - scanned)
+
+
+def test_the_shared_helpers_are_scanned_where_they_are() -> None:
+    # SHARED skips a path that does not exist: a moved helper must be listed at its new path, never dropped silently.
+    missing = [name for name in check_gate_python.SHARED if not (ROOT / name).is_file()]
+    assert not missing, missing
+    scanned = set(check_gate_python.scanned())
+    for name in ("tools/mux/tests/fakes/fake_rex_hygiene.py", "tools/mux/tests/fakes/fake_mux_fixtures.py"):
+        assert ROOT / name in scanned, name

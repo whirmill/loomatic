@@ -579,14 +579,14 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 |---|---|---|
 | `zsh` | `zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh` |
 | `rex` | `rex/`, `tools/helpers/bin/{rex,rex-app-settings}` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
-| `git` | `git/`, `tools/helpers/bin/agent-aware-ssh-sign` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default` |
+| `git` | `git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default` |
 | `codex` | `codex/.codex/` | managed files in `~/.codex` |
 | `pi` | `pi/`, `tools/helpers/bin/safe-run` | managed files in `~/.pi/agent`, `~/.config/rpiv-ask-user-question/config.json`, Pi helpers in `~/.local/bin` |
 | `claude` | `claude/` | managed files in `~/.claude` |
 | `antigravity` | `antigravity/` | managed files in `~/.gemini` ([Antigravity](antigravity.md)) |
-| `herdr` | `herdr/.config/herdr/`, `herdr/bin/`, `tools/helpers/bin/via-mac-egress`, `herdr/plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-layout`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
-| `mux` | `mux/` | `~/.local/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux`, `~/.local/lib/mux` (with the Herdr library `herdr_shared.py` and `herdr_events.py`; [neutral commands](mux.md)) |
-| `orchestration` | `mux/skills/` | shared skill for Pi/Codex (`~/.agents/skills`) and Claude, the Codex lane hooks in `~/.codex/hooks.json` (Antigravity gets its copy from the `antigravity` component) |
+| `herdr` | `herdr/.config/herdr/`, `tools/mux/bin/herdr-{layout,service,job}`, `tools/helpers/bin/via-mac-egress`, `tools/mux/herdr-plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-layout`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
+| `mux` | `tools/mux/bin/`, `tools/mux/lib/` | `~/.local/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux`, `~/.local/lib/mux` (with the Herdr library `herdr_shared.py` and `herdr_events.py`; [neutral commands](mux.md)) |
+| `orchestration` | `skills/orchestration/` | shared skill for Pi/Codex (`~/.agents/skills`) and Claude, the Codex lane hooks in `~/.codex/hooks.json` (Antigravity gets its copy from the `antigravity` component) |
 | `engram-memory` | `tools/engram/` (`bin/agent-memory`, `hooks/`, `lib/`), `skills/engram-memory/` | `agent-memory` CLI, hooks and skill for Codex and Claude |
 | `worktrunk` | `worktrunk/`, `tools/helpers/bin/wt-hydrate` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate` |
 
@@ -940,9 +940,9 @@ node scripts/check_pi_background.mjs         # Pi's background jobs, when Pi is 
 The suite is pytest's, configured in the root `pyproject.toml` (the uv workspace
 root, not a package itself: its `dev` group pins pytest, pytest-xdist and ruff
 exactly and installs the test kit, `tests/testkit`, from the workspace, locked in
-`uv.lock`; `uv sync --locked` is enough) and `scripts/conftest.py`. It collects
+`uv.lock`; `uv sync --locked` is enough) and the mux suites' `tools/mux/tests/conftest.py`. It collects
 every `test_*.py` of its `testpaths` (`scripts/` and, during the stage 7
-restructuring, each moved test location: `tests/testkit`, `tests/pi-testkit`, `tools/discord/tests`):
+restructuring, each moved test location: `tests/testkit`, `tests/pi-testkit`, `tests/repo` and each member's `tools/<unit>/tests`):
 unittest `TestCase` classes and pytest functions alike. One shim,
 `scripts/test_script_checks.py`, runs as one subprocess test each what pytest
 does not collect itself (`scripts/script_checks.py` lists them): every
@@ -962,9 +962,9 @@ global Git config, no Rex agent setup or terminal notice, no lane markers, no XD
 base directories, `LANE_HEAVY_DIR_REQUIRED=1`; and it records the failed tests
 for the gate's retry. The kit also ships, as top-level modules, `gate_python`,
 `lane_markers` and `history_fixtures` (their users import them by name), and
-`loomatic_testkit/check_gate_python.py`. `scripts/conftest.py` keeps only what is
-still the scripts' own: one `FAKE_REX_RUN` id per run and, when the session ends,
-`check_fake_rex_orphans.py` failing the run if a fake-rex process of that id is
+`loomatic_testkit/check_gate_python.py`. `tools/mux/tests/conftest.py` keeps what only
+the mux suites need: one `FAKE_REX_RUN` id per run and, when the session ends,
+`fakes/check_fake_rex_orphans.py` failing the run if a fake-rex process of that id is
 left. The Node twin is `tests/pi-testkit` (an npm workspace of the root
 `package.json`, locked in `package-lock.json`): `pi_sdk.mjs`, which the Pi
 runtime probes use to find the installed Pi SDK, and `lane_markers.mjs`.
@@ -1030,7 +1030,8 @@ what the suite needs:
 `--changed [REF]` (default origin/main) adds, after the suite, the
 installed-runtime checks the paths changed since REF call for (Pi, Claude Code,
 Worktrunk, Antigravity, Herdr, Rex; `RUNTIME` in `scripts/check_all.py` maps
-each to its paths, and a change anywhere under `mux/` calls for both the Herdr
+each to its paths, and a change to the mux launchers, modules or orchestration skill
+(`tools/mux/bin/`, `tools/mux/lib/`, `skills/orchestration/`) calls for both the Herdr
 and the Rex check; `scripts/harness_config.py` calls for every harness's; a
 `config/bootstrap.toml` change counts when its diff names the tool as a whole
 word; a missing runtime is reported as skipped, never as passing). On the

@@ -2,8 +2,8 @@
 """check_herdr_runtime.py against a fake herdr and a fake Herdr socket: inside Herdr as before, outside Herdr (a Rex
 pane) through the server `herdr status server --json` finds running, or the CLI help only when none runs; it never
 starts or stops a server. Offline, in a temporary HOME: `herdr config check` on the managed config.toml, the
-installed Herdr helpers (mux_herdr, mux_job, herdr_shared, herdr_events) against the repository (stale fails), the shared mux/lib
-modules (stale warns)."""
+installed Herdr helpers (mux_herdr, mux_job, herdr_shared, herdr_events) against the repository (stale fails), the
+shared tools/mux/lib modules (stale warns)."""
 from __future__ import annotations
 
 import importlib.util
@@ -109,7 +109,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         (self.home / ".config/herdr").mkdir(parents=True)
         shutil.copy(ROOT / "herdr/.config/herdr/config.toml", self.home / ".config/herdr/config.toml")
         (self.home / ".local/lib/mux").mkdir(parents=True)
-        for entry in sorted((ROOT / "mux/lib").iterdir()):
+        for entry in sorted((ROOT / "tools/mux/lib").iterdir()):
             if entry.is_dir() and entry.name != "__pycache__":
                 shutil.copytree(entry, self.home / ".local/lib/mux" / entry.name,
                                 ignore=shutil.ignore_patterns("__pycache__"))
@@ -214,9 +214,9 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
 
     def test_stale_herdr_helpers_fail_and_stale_shared_modules_warn(self) -> None:
         self.status(running=False)
-        for target, stale in ((".local/lib/mux/mux_herdr/job.py", "mux/lib/mux_herdr in job.py"),
-                              (".local/lib/mux/mux_job/core.py", "mux/lib/mux_job in core.py"),
-                              (".local/lib/mux/herdr_events.py", "mux/lib/herdr_events.py in herdr_events.py")):
+        for target, stale in ((".local/lib/mux/mux_herdr/job.py", "tools/mux/lib/mux_herdr in job.py"),
+                              (".local/lib/mux/mux_job/core.py", "tools/mux/lib/mux_job in core.py"),
+                              (".local/lib/mux/herdr_events.py", "tools/mux/lib/herdr_events.py in herdr_events.py")):
             with self.subTest(target=target):
                 path = self.home / target
                 kept = path.read_bytes()
@@ -229,14 +229,14 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 1)
         self.assertIn("mux_herdr is missing: install the mux and herdr components", result.stderr)
-        shutil.copytree(ROOT / "mux/lib/mux_herdr", self.home / ".local/lib/mux/mux_herdr",
+        shutil.copytree(ROOT / "tools/mux/lib/mux_herdr", self.home / ".local/lib/mux/mux_herdr",
                         ignore=shutil.ignore_patterns("__pycache__"))
         # Shared modules warn; the other backend's package is check_rex_runtime.py's.
         (self.home / ".local/lib/mux/mux_lane/state.py").write_text("# stale\n")
         shutil.rmtree(self.home / ".local/lib/mux/mux_rex")
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("mux_lane differs from mux/lib/mux_lane in state.py; sync it", result.stderr)
+        self.assertIn("mux_lane differs from tools/mux/lib/mux_lane in state.py; sync it", result.stderr)
         self.assertNotIn("mux_rex", result.stderr)
         self.assertIn("passed with 1 warning", result.stdout)
 

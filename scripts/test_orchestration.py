@@ -16,7 +16,7 @@ from render_codex_config import MANAGED_MARKER, render_codex_config
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-SKILL = ROOT / "mux/skills/orchestration/SKILL.md"
+SKILL = ROOT / "skills/orchestration/SKILL.md"
 TARGETS = (".agents/skills/orchestration/SKILL.md", ".claude/skills/orchestration/SKILL.md")
 
 
@@ -102,7 +102,7 @@ class RootOrchestrationTests(unittest.TestCase):
             self.assertNotIn(contract_rule, text)
 
     def test_codex_gets_the_lane_session_hook_once_beside_other_session_start_hooks(self) -> None:
-        """SessionStart gains the lane session group (mux/lib/lane_session.py) once; Herdr's and Engram's stay."""
+        """SessionStart gains the lane session group (tools/mux/lib/lane_session.py) once; Herdr's and Engram's stay."""
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw)
             herdr = {"hooks": [{"type": "command", "command": "bash herdr-agent-state.sh session"}]}

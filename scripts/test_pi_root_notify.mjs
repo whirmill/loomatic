@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Hermetic test of loomatic-core's root-notify.ts: against a fake ntfy server on 127.0.0.1 and a
-// temporary HOME holding the real mux/lib/mux_notify.py, a Pi root's ask_user_question call delivers its question,
+// temporary HOME holding the real tools/mux/lib/mux_notify.py, a Pi root's ask_user_question call delivers its question,
 // a Pi lane (LOOMATIC_LANE) sends nothing and spawns nothing, nothing is spawned while notify is off, and the
 // tool_call handler returns at once (it never blocks the question). The notifier runs on the recorded interpreter
 // (~/.local/lib/loomatic/python3), never a python3 on PATH: without it nothing is spawned, even with one on PATH.
@@ -37,7 +37,7 @@ const bin = path.join(base, "bin");
 mkdirSync(path.join(home, ".local/lib/mux"), { recursive: true });
 mkdirSync(bin);
 writeFileSync(path.join(bin, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // never the machine's own Rex
-copyFileSync(path.join(root, "mux/lib/mux_notify.py"), path.join(home, ".local/lib/mux/mux_notify.py"));
+copyFileSync(path.join(root, "tools/mux/lib/mux_notify.py"), path.join(home, ".local/lib/mux/mux_notify.py"));
 const config = path.join(home, ".config/mux/notify.toml");
 mkdirSync(path.dirname(config), { recursive: true });
 const env = (extra = {}) => ({ HOME: home, XDG_STATE_HOME: state, PATH: `${bin}:${process.env.PATH}`, LANG: "C.UTF-8",

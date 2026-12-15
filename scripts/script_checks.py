@@ -18,7 +18,7 @@ GATE_SCRIPTS = (
     ("scripts/check_codex_skills.py", "--source-only"),
     ("scripts/check_third_party.py",),
     ("scripts/check_external_model_policy.py",),
-    ("scripts/check_lane_types.py",),
+    ("tools/mux/tests/check_lane_types.py",),
     ("tests/testkit/src/loomatic_testkit/check_gate_python.py",),
 )
 

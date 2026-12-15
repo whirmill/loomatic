@@ -1,0 +1,35 @@
+# loomatic-mux: the multiplexer-neutral orchestration tools (stage 7 layout, #174): the launchers (bin/lane, lane-heavy,
+# mux, mux-job, mux-layout, mux-service, the Herdr backends herdr-job, herdr-layout, herdr-service, and git-ff-default),
+# their modules (lib/: the lane engine mux_lane, the dispatcher, the Rex and Herdr backends, the shared service, job and
+# layout cores, the notifier and the lane session hook), the Herdr plugins (herdr-plugins/autoname, laneguard) and the
+# example routing table (routing.example.toml). Not a package: nothing is built from here; the installer copies bin/
+# into ~/.local/bin, lib/ into ~/.local/lib/mux and links the plugins (config/bootstrap.toml); runtime standard-library
+# only. Its tests (tests/lane and tests/tools, the CI shards) import the modules, the fakes (tests/fakes) and each
+# other's helpers through `pythonpath`; until the installer moves (7e) they also reach the bootstrap in scripts/.
+[project]
+name = "loomatic-mux"
+version = "0"
+description = "Loomatic's orchestration tools: lane, lane-heavy, mux-job, mux-service, mux-layout and their backends"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["loomatic-testkit"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+loomatic-testkit = { workspace = true }
+
+[tool.pytest.ini_options]
+# tests: check_lane_types (imported by the conformance contracts); tests/lane and tests/tools: the shards import each
+# other's helpers (test_lane_core, test_herdr_events, ...). ../../scripts: the suites that install through the
+# bootstrap or read its modules (`from bootstrap import ...`, harness_config, check_all) until 7e makes the installer
+# a workspace member (loomatic-installer) this dev group can depend on.
+pythonpath = ["lib", "tests", "tests/fakes", "tests/lane", "tests/tools", "../../scripts"]
+testpaths = ["tests"]
+
+[tool.loomatic]
+# Runtime couplings to other Loomatic CLIs: none (the rex CLI its Rex backend runs is the Rex app's).
+uses = []

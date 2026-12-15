@@ -405,7 +405,7 @@ def ff_fixture(home: Path) -> tuple[dict[str, str], Path, Path, Path]:
                 "GIT_COMMITTER_EMAIL": "t@example.invalid"})
     wrapper = home / ".local/bin/git-ff-default"
     wrapper.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/ff-calls"\n'
-                       f'exec "{sys.executable}" "{ROOT / "git/bin/git-ff-default"}" "$@"\n', encoding="utf-8")
+                       f'exec "{sys.executable}" "{ROOT / "tools/mux/bin/git-ff-default"}" "$@"\n', encoding="utf-8")
     wrapper.chmod(0o755)
     origin, upstream, clone = home / "origin.git", home / "upstream", home / "Sources/o/r"
 

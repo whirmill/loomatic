@@ -12,7 +12,6 @@ import skill_selection
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_GLOBS = (
     "skills/*/SKILL.md",
-    "mux/skills/*/SKILL.md",
     "pi/.pi/agent/packages/*/skills/*/SKILL.md",
 )
 FIELD_RE = re.compile(r"^([A-Za-z0-9_-]+):(?:[ \t]+(.*)|[ \t]*)$")
@@ -190,7 +189,7 @@ class SkillFrontmatterTests(unittest.TestCase):
         rels = {path.relative_to(ROOT).as_posix() for path in skills}
         expected_roots = {
             "skills/security-audit/SKILL.md",
-            "mux/skills/orchestration/SKILL.md",
+            "skills/orchestration/SKILL.md",
             "skills/engram-memory/SKILL.md",  # the Pi package installs it from here (#174)
             *(f"skills/{name}/SKILL.md" for name in skill_selection.load(ROOT).every()),
         }
