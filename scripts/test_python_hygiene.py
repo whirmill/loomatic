@@ -611,7 +611,7 @@ class GateTests(Base):
         # A machine or a stripped PATH without basedpyright skips with one note, never failing.
         empty = self.base / "empty-bin"
         empty.mkdir()
-        result = subprocess.run([sys.executable, str(ROOT / "scripts/check_lane_types.py")], capture_output=True,
+        result = subprocess.run([sys.executable, str(ROOT / "tools/mux/tests/check_lane_types.py")], capture_output=True,
                                 text=True, env=clean_env(PATH=str(empty)), timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stderr, "")
@@ -625,7 +625,7 @@ class GateTests(Base):
         empty.mkdir()
         for ci_var in ("CI", "GITHUB_ACTIONS"):
             with self.subTest(ci_var=ci_var):
-                result = subprocess.run([sys.executable, str(ROOT / "scripts/check_lane_types.py")],
+                result = subprocess.run([sys.executable, str(ROOT / "tools/mux/tests/check_lane_types.py")],
                                         capture_output=True, text=True,
                                         env=clean_env(PATH=str(empty), **{ci_var: "true"}), timeout=60)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -1140,8 +1140,10 @@ class CheckoutBytecodeTests(Base):
     GUARDED = (("tools/gpu/providers/colab/lib", "tools/gpu/tests/test_colab_llm.py", "ColabTests.test_opt_in_only"),
                ("tools/gpu/providers/vast/lib", "tools/gpu/tests/test_vast_llm.py",
                 "VastLlmTests.test_repository_profiles_are_valid_and_consistent"),
-               ("mux/lib/mux_rex", "scripts/test_mux_rex_layout.py", "MuxRexLayoutTest.test_no_bytecode_in_repository"),
-               ("mux/lib", "scripts/test_mux_rex_service.py", "RexServiceTest.test_launcher_runs_the_rex_backend"))
+               ("tools/mux/lib/mux_rex", "tools/mux/tests/tools/test_mux_rex_layout.py",
+                "MuxRexLayoutTest.test_no_bytecode_in_repository"),
+               ("tools/mux/lib", "tools/mux/tests/tools/test_mux_rex_service.py",
+                "RexServiceTest.test_launcher_runs_the_rex_backend"))
 
     def setUp(self) -> None:
         super().setUp()

@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # each skill's marker tests; past the limit, move mechanics into a script's
 # help or a references/ file before raising it.
 LIMIT = 10 * 1024
-SKILLS = ("skills/*/SKILL.md", "mux/skills/*/SKILL.md", ".agents/skills/*/SKILL.md")
+SKILLS = ("skills/*/SKILL.md", ".agents/skills/*/SKILL.md")
 # Every session of a harness loads the frontmatter description of each skill it
 # installs. Budgets are UTF-8 bytes of the description values, 15%
 # over the sum measured on 2026-12-04: 2622 B for the same 15 skills in every

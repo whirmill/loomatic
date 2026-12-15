@@ -29,7 +29,7 @@ KeyPath = tuple[str, ...]
 # (key path, every value the baseline once gave it)
 RetiredKeys = tuple[tuple[KeyPath, tuple[Any, ...]], ...]
 
-# The lane session hook (mux component, mux/lib/lane_session.py): a Codex or agy lane's own session, recorded
+# The lane session hook (mux component, tools/mux/lib/lane_session.py): a Codex or agy lane's own session, recorded
 # for `lane start --resume` by hand. Its hook commands return at once outside a lane or when it is not installed.
 LANE_SESSION = ".local/lib/mux/lane_session.py"
 # Antigravity's neutral PreToolUse answer: `ask` hands the call to the normal permission flow (no prompt for reads,
@@ -216,7 +216,7 @@ def hook_python_command(home: Path, script: Path, *args: str, on_missing: str | 
             + "".join(f" {arg}" for arg in args))
 
 
-# The root notifier (mux component, mux/lib/mux_notify.py, docs/notify.md). Its hook commands return at once in a
+# The root notifier (mux component, tools/mux/lib/mux_notify.py, docs/notify.md). Its hook commands return at once in a
 # lane (LOOMATIC_LANE set: LANE_SET), without the notifier installed, or while notify.toml does
 # not say `enabled = true` (one grep, no python3); otherwise the notifier hands the question to a detached sender
 # and returns.
@@ -333,8 +333,8 @@ def pending(desired: list[Write]) -> list[Write]:
 # Hook scripts no component installs any more: sync removes their managed invocations (drop_hook_matching)
 # from Claude Code's settings.json and Codex's hooks.json; the scripts themselves retire by fingerprint
 # (config/retired-paths.json). The foreground advice (#159); the lane authority guard (#167), whose path keeps, for
-# one release, an always-allow stub (mux/lib/lane_authority.py) for the sessions started before the sync, which hold
-# the guard's hook (a framed hook refuses an answer without the guard's decided token).
+# one release, an always-allow stub (tools/mux/lib/lane_authority.py) for the sessions started before the sync, which
+# hold the guard's hook (a framed hook refuses an answer without the guard's decided token).
 RETIRED_HOOK_SCRIPTS = (".local/lib/mux/foreground_advice.py", ".local/lib/mux/lane_authority.py")
 # A single-quoted absolute path in a hook command, as every sync quoted the paths it wrote.
 QUOTED_PATH = re.compile(r"'(/[^'\s]*)'")

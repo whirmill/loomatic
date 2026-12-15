@@ -152,7 +152,7 @@ class RetiredHookTests(unittest.TestCase):
                 self.assertNotIn("/opt/", err)  # the event and the script, never the command
 
 
-GUARD_STUB = ROOT / "mux/lib/lane_authority.py"
+GUARD_STUB = ROOT / "tools/mux/lib/lane_authority.py"
 
 
 class RetiredLaneGuardTests(unittest.TestCase):

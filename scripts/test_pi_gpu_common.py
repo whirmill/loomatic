@@ -34,7 +34,7 @@ from gate_python import system_path  # noqa: E402
 REPO = Path(__file__).resolve().parents[1]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
 COMMON = REPO / "pi/.pi/agent/packages/pi-gpu-common"
-MUX_LIB = REPO / "mux/lib"
+MUX_LIB = REPO / "tools/mux/lib"
 # component, Pi package, command, state directory, recorded job (file stem, run, mux-job name), exit marker,
 # finished-job notice, launcher, a start command that needs no profile, the kit's own allowed variable
 KITS = (

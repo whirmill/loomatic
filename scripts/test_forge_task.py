@@ -730,7 +730,7 @@ class ForgeTaskTests(unittest.TestCase):
         for bin_dir in (ff_bin, plain_bin):
             bin_dir.mkdir(exist_ok=True)
         if not (ff_bin / "git-ff-default").exists():
-            (ff_bin / "git-ff-default").symlink_to(ROOT / "git/bin/git-ff-default")
+            (ff_bin / "git-ff-default").symlink_to(ROOT / "tools/mux/bin/git-ff-default")
         system = system_path()
         hosts, rows = {}, []
         for label, clone, has_tool in names:
@@ -1125,17 +1125,17 @@ time.sleep(10)
             sys.dont_write_bytecode = written
 
     def test_machine_listing_and_ssh_mirror_herdr_shared(self) -> None:
-        # forge/machines.py mirrors mux/lib/herdr_shared.py (forge-task is installed on its own): the same
+        # forge/machines.py mirrors tools/mux/lib/herdr_shared.py (forge-task is installed on its own): the same
         # `herdr machine list --json` rows (target, enabled, label else id) and the same SSH call, with
         # shorter bounds on purpose (a step of finish, bounded per machine): ConnectTimeout 5, keepalives 10 s x 2;
         # a connection of its own, as lane's held streams.
         tool, core = load_tool("machines"), load_tool("core")
         written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-        sys.path.insert(0, str(ROOT / "mux/lib"))
+        sys.path.insert(0, str(ROOT / "tools/mux/lib"))
         try:
             shared = importlib.import_module("herdr_shared")
         finally:
-            sys.path.remove(str(ROOT / "mux/lib"))
+            sys.path.remove(str(ROOT / "tools/mux/lib"))
             sys.dont_write_bytecode = written
         rows = [{"id": "m1", "label": "m1", "target": "user@m1", "enabled": True},
                 {"id": "m-off", "label": "m-off", "target": "user@off", "enabled": False},

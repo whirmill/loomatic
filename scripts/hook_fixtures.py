@@ -24,7 +24,7 @@ LANE_GUARD = ".local/lib/mux/lane_authority.py"
 # inside a lane only) the payload mentions a capability keyword (or, for Claude Code and Codex, JSON-escaped
 # `\u0026`), or (tier 2, lanes and coordinators; agy's Go-escaped payload decoded by AGY_UNESCAPE) it contains `&` and matches
 # a backgrounding `&` candidate (filtering out `&&`, `2>&1`, `>&`, `<&`, `&>`, `|&`, `;&`
-# with `grep -qE`). Accepted gaps are documented in mux/lib/lane_authority.py. `git send-pack` pushes without a
+# with `grep -qE`). Accepted gaps are documented in tools/mux/lib/lane_authority.py. `git send-pack` pushes without a
 # pre-push hook: named on its own (`*push*` already holds `http-push`; a pattern for it would never match).
 # `accept`: glab's `mr accept`, a merge the guard refuses (system review fable-b #13).
 LANE_PREFILTER_CASE = "*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*"
