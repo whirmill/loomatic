@@ -104,6 +104,33 @@ class ChangedSinceTests(unittest.TestCase):
                 self.commit(source)
                 self.assertEqual(set(self.picked(base)), components)
 
+    def test_moved_mux_sources_pick_the_components_that_install_them(self) -> None:
+        # The mux launchers, modules and Herdr plugins live in tools/mux, git-ff-default in tools/mux/bin and the
+        # orchestration skill in skills/orchestration (#174): a change to one still syncs each component that installs
+        # it; the example routing table, the member's pyproject and its tests install nothing.
+        for source, components in (("tools/mux/bin/lane", {"mux"}), ("tools/mux/bin/lane-heavy", {"mux"}),
+                                   ("tools/mux/bin/mux-job", {"mux"}), ("tools/mux/bin/mux", {"mux"}),
+                                   ("tools/mux/lib/mux_lane/state.py", {"mux"}),
+                                   ("tools/mux/lib/mux_shared.py", {"mux"}),
+                                   ("tools/mux/lib/lane_session.py", {"mux"}),
+                                   ("tools/mux/bin/herdr-job", {"herdr"}), ("tools/mux/bin/herdr-layout", {"herdr"}),
+                                   ("tools/mux/bin/herdr-service", {"herdr"}),
+                                   ("tools/mux/herdr-plugins/laneguard/laneguard.py", {"herdr"}),
+                                   ("tools/mux/herdr-plugins/autoname/herdr-plugin.toml", {"herdr"}),
+                                   ("tools/mux/bin/git-ff-default", {"git"}),
+                                   ("skills/orchestration/SKILL.md",
+                                    {"orchestration", "pi", "claude", "codex", "antigravity"}),
+                                   ("tools/mux/routing.example.toml", set()),
+                                   ("tools/mux/pyproject.toml", set()),
+                                   ("tools/mux/tests/conftest.py", set()),
+                                   ("tools/mux/tests/fakes/fake_rex_hygiene.py", set()),
+                                   ("tools/mux/tests/lane/test_lane_core.py", set())):
+            with self.subTest(source=source):
+                base = self.git("rev-parse", "HEAD")
+                self.write(source, f"# {base}\n")
+                self.commit(source)
+                self.assertEqual(set(self.picked(base)), components)
+
     def test_installer_modules_and_retired_paths_count(self) -> None:
         base = self.git("rev-parse", "HEAD")
         self.write("scripts/worktrunk_config.py", "# changed\n")
