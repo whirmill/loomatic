@@ -30,5 +30,13 @@
       "./sanitize-context.ts",
       "./rex-status.ts"
     ]
+  },
+  "loomatic": {
+    "uses": [
+      "mux"
+    ],
+    "reads": [
+      "tests/pi-testkit"
+    ]
   }
 }

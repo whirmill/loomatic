@@ -38,3 +38,11 @@ testpaths = ["tests"]
 [tool.loomatic]
 # Runtime couplings to other Loomatic CLIs: none (it installs them; it runs none of them).
 uses = []
+# reads: the repository trees and files its suites still read in place outside the unit, declared temporary inputs of
+# its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths), each dropped by the stage-8 fixture
+# conversion that frees its last reader. The docs the suites compare are left out: a docs-only change runs pr-gate
+# alone, and those cases run on the nightly and on a promotion pull request that also changes the unit.
+# installer: the manifest's sources it installs from (every tools/* and pi-packages/* member, the dotfiles, the
+# skills and the contracts), the forwarding stubs (scripts/), the forge policy's post-merge command (.agents/forge.toml) and
+# every workflow's Python pin (.github/workflows).
+reads = [".agents/forge.toml", ".github/workflows", "contracts", "dotfiles", "pi-packages", "scripts", "skills", "tools"]

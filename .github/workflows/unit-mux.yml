@@ -1,0 +1,52 @@
+# unit-mux: the orchestration tools (tools/mux), in two shards (tools/mux/tests/lane and tools/mux/tests/tools); zsh, the
+# whole history (history_fixtures until stage 8c) and, for the tools shard, basedpyright and check_lane_types.py.
+# A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
+# tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads`, the
+# members it depends on and the files its workflow installs from) and to the unit's [[expected_jobs]] entry of
+# .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform. Drafts run nothing.
+name: unit-mux
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".github/workflows/_python-unit.yml"
+      - ".github/workflows/unit-mux.yml"
+      - ".python-version"
+      - "dotfiles/codex/**"
+      - "installer/**"
+      - "pi-packages/pi-loomatic-core/**"
+      - "pyproject.toml"
+      - "skills/orchestration/**"
+      - "tests/testkit/**"
+      - "tools/helpers/**"
+      - "tools/mux/**"
+      - "uv.lock"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mux-lane:
+    name: mux-lane
+    if: ${{ github.event.pull_request.draft == false }}
+    uses: ./.github/workflows/_python-unit.yml
+    with:
+      pytest-paths: "tools/mux/tests/lane"
+      fetch-depth: 0
+      zsh: true
+
+  mux-tools:
+    name: mux-tools
+    if: ${{ github.event.pull_request.draft == false }}
+    uses: ./.github/workflows/_python-unit.yml
+    with:
+      pytest-paths: "tools/mux/tests/tools"
+      fetch-depth: 0
+      zsh: true
+      basedpyright: true

@@ -9,10 +9,204 @@ merge_author = "git"
 # Feature PRs target develop (forge-task open's base) and run no CI; finish merges them into develop without
 # required checks, issue closing or machine sync. Each stage reaches main with one develop -> main promotion PR.
 develop = "develop"
-# The check the main ruleset requires on the promotion PR (ci.yml's pull request tier). A draft PR's run reports it
-# as skipped (ci.yml skips drafts), and with this list that leftover skipped check, and the full-gate job a pull
-# request never runs, no longer stop forge-task finish.
+# The check the main ruleset requires on the promotion PR (pr-gate.yml, which always runs). A draft PR's run reports
+# it as skipped (the workflows skip drafts), and with this list such a leftover skipped check, and a unit workflow's
+# job skipped on a draft, no longer stop forge-task finish.
 required_checks = ["pr-gate"]
+
+# The unit workflows forge-task finish requires on a pull request into main, beside required_checks (stage 7f, #174):
+# for each entry whose `paths` (GitHub `paths` patterns) a changed file of the pull request matches, every one of its
+# `jobs` (as the runs' jobs API names them: the calling job's name / the reusable workflow's job) must have succeeded
+# on the head commit. Each entry equals its unit workflow's on.pull_request.paths and the closure its manifests
+# declare (tests/repo/test_ci_paths.py); the mux shards are separate jobs. A docs-only pull request matches none.
+
+[[expected_jobs]]
+workflow = "unit-discord"
+jobs = ["discord / pytest"]
+paths = [
+    ".github/workflows/_python-unit.yml",
+    ".github/workflows/unit-discord.yml",
+    ".python-version",
+    "pyproject.toml",
+    "tests/testkit/**",
+    "tools/discord/**",
+    "uv.lock",
+]
+
+[[expected_jobs]]
+workflow = "unit-dotfiles"
+jobs = ["dotfiles / pytest"]
+paths = [
+    ".github/workflows/_python-unit.yml",
+    ".github/workflows/unit-dotfiles.yml",
+    ".python-version",
+    "dotfiles/**",
+    "installer/**",
+    "pyproject.toml",
+    "tests/dotfiles/**",
+    "tests/testkit/**",
+    "tools/mux/**",
+    "uv.lock",
+]
+
+[[expected_jobs]]
+workflow = "unit-engram"
+jobs = ["engram / pytest"]
+paths = [
+    ".github/workflows/_python-unit.yml",
+    ".github/workflows/unit-engram.yml",
+    ".python-version",
+    "installer/**",
+    "pi-packages/pi-engram-memory/**",
+    "pyproject.toml",
+    "skills/engram-memory/**",
+    "tests/testkit/**",
+    "tools/engram/**",
+    "uv.lock",
+]
+
+[[expected_jobs]]
+workflow = "unit-forge"
+jobs = ["forge / pytest"]
+paths = [
+    ".agents/forge.toml",
+    ".github/workflows/_python-unit.yml",
+    ".github/workflows/unit-forge.yml",
+    ".python-version",
+    "pyproject.toml",
+    "skills/finish-pr/**",
+    "skills/forge-pr-workflow/**",
+    "tests/testkit/**",
+    "tools/forge/**",
+    "tools/mux/**",
+    "uv.lock",
+]
+
+[[expected_jobs]]
+workflow = "unit-gpu"
+jobs = ["gpu / pytest"]
+paths = [
+    ".github/workflows/_python-unit.yml",
+    ".github/workflows/unit-gpu.yml",
+    ".python-version",
+    "dotfiles/pi/**",
+    "installer/**",
+    "pi-packages/pi-gpu/**",
+    "pyproject.toml",
+    "tests/testkit/**",
+    "tools/gpu/**",
+    "tools/mux/**",
+    "uv.lock",
+]
+
+[[expected_jobs]]
+workflow = "unit-helpers"
+jobs = ["helpers / pytest"]
+paths = [
+    ".github/workflows/_python-unit.yml",
+    ".github/workflows/unit-helpers.yml",
+    ".python-version",
+    "dotfiles/rex/**",
+    "installer/**",
+    "pyproject.toml",
+    "tests/testkit/**",
+    "tools/helpers/**",
+    "tools/mux/**",
+    "uv.lock",
+]
+
+[[expected_jobs]]
+workflow = "unit-installer"
+jobs = ["installer / pytest"]
+paths = [
+    ".agents/forge.toml",
+    ".github/workflows/**",
+    ".github/workflows/_python-unit.yml",
+    ".github/workflows/unit-installer.yml",
+    ".python-version",
+    "contracts/**",
+    "dotfiles/**",
+    "installer/**",
+    "pi-packages/**",
+    "pyproject.toml",
+    "scripts/**",
+    "skills/**",
+    "tests/testkit/**",
+    "tools/**",
+    "uv.lock",
+]
+
+[[expected_jobs]]
+workflow = "unit-mux"
+jobs = ["mux-lane / pytest", "mux-tools / pytest"]
+paths = [
+    ".github/workflows/_python-unit.yml",
+    ".github/workflows/unit-mux.yml",
+    ".python-version",
+    "dotfiles/codex/**",
+    "installer/**",
+    "pi-packages/pi-loomatic-core/**",
+    "pyproject.toml",
+    "skills/orchestration/**",
+    "tests/testkit/**",
+    "tools/helpers/**",
+    "tools/mux/**",
+    "uv.lock",
+]
+
+[[expected_jobs]]
+workflow = "unit-pi-engram-memory"
+jobs = ["pi-engram-memory / node"]
+paths = [
+    ".github/workflows/_node-unit.yml",
+    ".github/workflows/unit-pi-engram-memory.yml",
+    "package-lock.json",
+    "package.json",
+    "pi-packages/pi-engram-memory/**",
+]
+
+[[expected_jobs]]
+workflow = "unit-pi-gpu"
+jobs = ["pi-gpu / node"]
+paths = [
+    ".github/workflows/_node-unit.yml",
+    ".github/workflows/unit-pi-gpu.yml",
+    ".python-version",
+    "installer/**",
+    "package-lock.json",
+    "package.json",
+    "pi-packages/pi-gpu/**",
+    "pyproject.toml",
+    "tools/gpu/**",
+    "tools/mux/**",
+    "uv.lock",
+]
+
+[[expected_jobs]]
+workflow = "unit-pi-loomatic-core"
+jobs = ["pi-loomatic-core / node"]
+paths = [
+    ".github/workflows/_node-unit.yml",
+    ".github/workflows/unit-pi-loomatic-core.yml",
+    ".python-version",
+    "package-lock.json",
+    "package.json",
+    "pi-packages/pi-loomatic-core/**",
+    "tests/pi-testkit/**",
+    "tools/mux/**",
+]
+
+[[expected_jobs]]
+workflow = "unit-pi-render"
+jobs = ["pi-render / node"]
+paths = [
+    ".github/workflows/_node-unit.yml",
+    ".github/workflows/unit-pi-render.yml",
+    "dotfiles/pi/**",
+    "package-lock.json",
+    "package.json",
+    "pi-packages/pi-render/**",
+]
 
 # Project Status per step; the Loomatic Project has no release stage.
 [status]

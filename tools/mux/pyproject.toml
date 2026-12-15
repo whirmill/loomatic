@@ -33,3 +33,8 @@ testpaths = ["tests"]
 [tool.loomatic]
 # Runtime couplings to other Loomatic CLIs: none (the rex CLI its Rex backend runs is the Rex app's).
 uses = []
+# reads: the repository trees and files its suites still read in place outside the unit, declared temporary inputs of
+# its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths), each dropped by the stage-8 fixture
+# conversion that frees its last reader. The docs the suites compare are left out: a docs-only change runs pr-gate
+# alone, and those cases run on the nightly and on a promotion pull request that also changes the unit.
+reads = ["dotfiles/codex", "pi-packages/pi-loomatic-core", "skills/orchestration", "tools/helpers"]
