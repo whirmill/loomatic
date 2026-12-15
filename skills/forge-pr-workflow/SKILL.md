@@ -32,7 +32,8 @@ the owning remote's default branch, from any worktree (its `Config` line).
 2. Work on a dedicated branch; push with `git-publish-workflow`.
 3. At the first coherent commit, `python3 $FT open --issue N --title T
    --body-file F`; `--closes` only when the merge completes the issue (a
-   stacked PR's issue closes by hand after checking the integration).
+   stacked PR's issue closes by hand after checking the integration). Its
+   base is the `develop` branch when the policy sets one (`--base` overrides).
 4. Keep the PR text current (keep others' text); comment decisions, scope
    changes, blockers and verification on the PR and issue. The PR body has
    one `Test:` line naming the test that fails without the change, or
@@ -51,7 +52,12 @@ Merge, mirror pushes, approvals, review requests or dismissal and thread
 resolution need separate authority; `finish-pr` grants it for one PR, using
 `python3 $FT finish` (it also fast-forwards the default branch's checkouts on
 the saved machines, Rex hosts and Herdr machines (this machine's backend first), and runs the repository's
-`[post_merge]` command there and here, never fatal; `--help` lists every step). `$FT` drops gh's agent
+`[post_merge]` command there and here, never fatal; `--help` lists every step).
+A repository may set `develop` in its policy: feature PRs then merge into that
+branch (`finish` requires no check but stops on a pending or failed one, closes
+no issue, syncs no machine) and each batch or stage reaches the default branch
+with one promotion PR, opened by hand (`gh pr create --base <default> --head
+develop`) and finished as any PR into the default branch. `$FT` drops gh's agent
 hint (`gh event listen`) from the gh output it passes through. In a delegated lane
 (`LOOMATIC_LANE`), `ready` and `finish` refuse unless the lane was granted
 `forge-ready`/`forge-finish`; ask the coordinator instead of working around it.

@@ -11,7 +11,7 @@ This runbook holds the rules; four topic documents hold the mechanics behind the
 
 | Document | What it covers |
 | --- | --- |
-| This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [merge train](#gating-pull-requests-and-the-merge-train), [tests and review](#tests-and-review), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) and [lane ownership](#lane-ownership), the [saved machine list](#the-saved-machine-list-rex-hosts-and-herdr-machines) |
+| This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [develop flow](#gating-pull-requests-the-develop-flow), [tests and review](#tests-and-review), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) and [lane ownership](#lane-ownership), the [saved machine list](#the-saved-machine-list-rex-hosts-and-herdr-machines) |
 | [orchestration-coordination.md](orchestration-coordination.md) | `lane start`/`send`/`wait`/`watch`/`close`/`status` in full: startup steps and workspace trust, result files, checkpoints, the event bus, many lanes, the lane engine, delivery records and acknowledgements, laneguard |
 | [orchestration-authority.md](orchestration-authority.md) | The lane authority guard: capabilities, records and their binding, the text guard and its parser, the exec-time guard, accepted gaps |
 | [orchestration-machines.md](orchestration-machines.md) | Lanes on other machines: setup, how remote lanes work, the remote call budget, mixed versions, lane directories, clones and memory |
@@ -110,49 +110,40 @@ and the cross-vendor review, quota and failure rules in [orchestration-routing.m
   ([lanes nobody waits on](orchestration-coordination.md#lanes-nobody-waits-on)); Rex has no such hook
   ([mux](mux.md#lane-guard-on-rex)), so the armed waits are the only safety there.
 
-### Gating pull requests and the merge train
+### Gating pull requests: the develop flow
 
-Each part of the gate runs once, where it can:
+Feature pull requests target the long-lived `develop` branch (`develop = "develop"` in `.agents/forge.toml`, so
+`forge-task open` creates them there; a writer lane starts from it, `lane start --wt-branch B --base
+origin/develop`). Each plan stage reaches `main` with one `develop -> main` promotion pull request. Each part of the
+gate runs once, where it can:
 
 - A lane runs the focused tests of the area it changed (the brief names them;
-  `uv run pytest scripts/test_<area>.py`), never the full suite (`check_all.py`
-  without `--runtime-only`, or `pytest` over every file): CI runs it.
-- CI (`.github/workflows/ci.yml`) has three tiers. `pr-gate` (Ubuntu, the
-  required check) is the gate on each ready pull request's head commit: ruff
-  and `check_all.py --impacted origin/<base>`, the test files the changed paths
-  select through `scripts/impacted_tests.toml` plus an always-on fast core
-  (contract render and budgets, skill sizes and frontmatter, manifest, the
-  script-check shim). It fails closed: a path the map does not cover, or an
-  infrastructure path (`pyproject.toml`, `uv.lock`, `.github/`,
-  `scripts/conftest.py`, `scripts/check_all.py`, `scripts/gate_python.py`,
-  `config/`, the map itself), runs the full suite; it prints what it selected
-  and why. `main-gate` runs the full suite on Ubuntu on every push to main;
-  `full-gate` runs it on macOS and Ubuntu nightly and on demand
-  (`workflow_dispatch`). A test the selection missed fails on main: add its
-  path to the map.
-- The coordinator runs only the local part on each pull request, on its
-  branch: `python3 scripts/check_all.py --changed --runtime-only` (under
-  `lane-heavy`; from Rex the Herdr check uses the running Herdr server, or the
-  CLI help only when none runs, and says which). It runs the runtime checks
-  the diff since origin/main needs and no pytest suite (CI is its gate); it
-  ends with `[check_all] RUNTIME-ONLY passed (...)` or `[check_all]
-  RUNTIME-ONLY FAILED at <check>`, after any `[check_all] FLAKY` line. It
-  refuses `--jobs`, `--machine-jobs`, `--machine` and pytest arguments.
-- The full gate, with the whole suite and the saved machines' suites, runs on
-  the default branch after each batch of merges; the machine report
-  (`python3 scripts/check_machines.py`, warnings only) is a separate ops tool,
-  run after the post-merge installs.
-
-The merge train:
-
-1. Per pull request: CI's `pr-gate` green on its head commit (pending, skipped
-   or failed is not passing) and `--changed --runtime-only` passed on its
-   branch.
-2. Merge a batch of pull requests gated that way.
-3. On the default branch after each batch (or nightly), before the next batch:
-   the full gate, `python3 scripts/check_all.py --changed --machine <label>`.
-   It catches what a per-PR run cannot, such as two pull requests that break
-   only together. A failure there stops the train until it is fixed.
+  `uv run pytest scripts/test_<area>.py`, under `lane-heavy`).
+- A feature pull request into `develop` runs no CI (`.github/workflows/ci.yml`
+  starts only on pull requests into `main`; no push starts it). Before its
+  merge: the focused tests, the local gate on its branch, `python3
+  scripts/check_all.py --changed` under `lane-heavy` (the full suite and the
+  runtime checks its diff needs), and the review. `forge-task finish` merges it
+  into `develop` with the head pinned: no check is required but a pending,
+  failed or canceled one stops it, no issue closes and no machine syncs.
+- The promotion pull request runs CI's one required check, `pr-gate` (Ubuntu:
+  ruff and the full suite on its head commit; the main ruleset also requires
+  an up-to-date branch). The coordinator runs the local part on `develop`:
+  `python3 scripts/check_all.py --changed --runtime-only` (under `lane-heavy`;
+  from Rex the Herdr check uses the running Herdr server, or the CLI help only
+  when none runs, and says which), the runtime checks the diff since
+  origin/main needs and no pytest suite; it ends with `[check_all]
+  RUNTIME-ONLY passed (...)` or `[check_all] RUNTIME-ONLY FAILED at <check>`,
+  after any `[check_all] FLAKY` line, and refuses `--jobs`, `--machine-jobs`,
+  `--machine` and pytest arguments. Its `forge-task finish` closes the stage's
+  issues and runs the `[post_merge]` sync on the saved machines.
+- `full-gate` runs the full suite on macOS and Ubuntu nightly and on demand
+  (`workflow_dispatch`).
+- After each promotion merges, the full gate runs on `main`: `python3
+  scripts/check_all.py --changed --machine <label>`, with the saved machines'
+  suites. A failure there stops the next promotion until it is fixed. The
+  machine report (`python3 scripts/check_machines.py`, warnings only) is a
+  separate ops tool, run after the post-merge installs.
 
 CI (generic GitHub-hosted runners, no saved machines) runs the whole suite,
 `uv run --locked python3 scripts/check_all.py` (pytest-xdist, one worker per
