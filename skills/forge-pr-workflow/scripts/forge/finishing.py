@@ -57,14 +57,27 @@ def remove_worktree(repo: Repo, branch: str, head: str, path: Path | None, defau
     return lines
 
 
+def after_develop_merge(repo: Repo, develop: str, default: str, path: Path | None, default_path: Path,
+                        merged_sha: str) -> list[str]:
+    """After a merge into the develop branch: no issue is closed, no machine fast-forwarded and no post_merge
+    run (main has not changed); only this machine's develop is brought to the merge."""
+    if path:
+        local = fast_forward(repo, develop, path, merged_sha)
+        where = f"{develop} == {repo.remote}/{develop} == {local[:12]} in {path}"
+    else:
+        git("fetch", repo.remote, f"+refs/heads/{develop}:refs/remotes/{repo.remote}/{develop}", cwd=default_path)
+        where = f"{repo.remote}/{develop} fetched at {git('rev-parse', f'{repo.remote}/{develop}', cwd=default_path)[:12]}"
+    return [f"Develop  {where}",
+            f"Issue    none closed, no machine fast-forwarded and no post_merge run: {default} has not changed",
+            f"Promote  the change reaches {default} with the stage's promotion PR ({develop} -> {default})"]
+
+
 def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
     settings = gh_json("repo", "view", repo.slug, "--json",
                        "defaultBranchRef,deleteBranchOnMerge,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed")
     default = settings["defaultBranchRef"]["name"]
     pr = view_pr(repo, args.pr)
     branch = pr["headRefName"]
-    if pr["baseRefName"] != default:
-        raise Stop(f"PR #{args.pr} targets {pr['baseRefName']}, not the default branch {default}; ask the user")
     if len(args.head) >= 7 and pr["headRefOid"].startswith(args.head.lower()):
         args.head = pr["headRefOid"]
     if pr["headRefOid"] != args.head:
@@ -72,19 +85,34 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
     if pr["state"] == "CLOSED":
         raise Stop(f"PR #{args.pr} is closed without merge")
     if args.config_from_head:
-        if pr["state"] == "MERGED":
+        # A PR merged into the default branch put its config there; one merged into develop did not, so its
+        # head is read again on a resume.
+        if pr["state"] == "MERGED" and pr["baseRefName"] == default:
             repo.source += " (--config-from-head unused: the PR is merged, the default branch holds its config)"
         else:
             repo = head_config(repo, pr, args.head, args.repo)
         announce(repo, args.command)
+    # A PR into the configured develop branch merges there only: main gets it with the stage's promotion PR.
+    develop = repo.develop if repo.develop and pr["baseRefName"] == repo.develop else None
+    if pr["baseRefName"] != default and not develop:
+        also = f" or the develop branch {repo.develop}" if repo.develop else ""
+        raise Stop(f"PR #{args.pr} targets {pr['baseRefName']}, not the default branch {default}{also}; ask the user")
+    # The promotion PR (develop -> default branch): the long-lived develop branch and its worktree outlive it.
+    promotion = bool(repo.develop) and branch == repo.develop and not develop
+    if promotion and args.delete_branches:
+        raise Stop(f"PR #{args.pr} is the promotion PR of the long-lived {branch} branch, which is never deleted; "
+                   "rerun without --delete-branches")
     trees = worktrees()
     default_path = trees.get(default)
     if not default_path:
         raise Stop(f"no worktree has {default} checked out")
     require_clean(default_path, "default")
+    develop_path = trees.get(develop) if develop else None
+    if develop_path:
+        require_clean(develop_path, "develop")
     feature_path = trees.get(branch)
     if feature_path:
-        require_clean(feature_path, "feature")
+        require_clean(feature_path, "develop" if promotion else "feature")
     local = run("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).stdout.strip()
     if local and local != args.head and pr["state"] != "MERGED":
         raise Stop(f"local {branch} is at {local[:12]}, not --head; unpushed or diverged work")
@@ -93,6 +121,10 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
         merged = f"{pr['mergeCommit']['oid']} (already merged)"
         lines.append("Checks   not re-read (already merged)")
     else:
+        if settings["deleteBranchOnMerge"] and promotion:
+            raise Stop(f"{repo.slug} deletes head branches on merge, so merging this promotion PR would delete the "
+                       f"long-lived {branch} branch; ask the user to turn that setting off "
+                       "(this script never changes repository settings)")
         if settings["deleteBranchOnMerge"] and not args.delete_branches:
             raise Stop(f"{repo.slug} deletes head branches on merge and --delete-branches was not given; "
                        "ask the user (this script never changes repository settings)")
@@ -103,9 +135,12 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
         if pr["isDraft"]:
             run("gh", "pr", "ready", str(args.pr), "-R", repo.slug)
             lines.append("Ready    marked ready for review")
-        lines.append(f"Checks   {checks_verdict(repo, args.pr, args.allow_no_checks)}")
-        merged = merge(repo, pr, settings, args.head)
+        lines.append(f"Checks   {checks_verdict(repo, args.pr, args.allow_no_checks, develop=bool(develop))}")
+        merged = merge(repo, pr, settings, args.head, queue=not develop)
     lines.append(f"Merged   {merged}")
+    if develop:
+        return lines + after_develop_merge(repo, develop, default, develop_path, default_path, merged.split()[0]) + \
+            remove_worktree(repo, branch, args.head, feature_path, default_path, args.delete_branches)
     lines += close_issues(repo, pr, merged)
     local_default = fast_forward(repo, default, default_path, merged.split()[0])
     lines.append(f"Default  {default} == {repo.remote}/{default} == {local_default[:12]} in {default_path}")
@@ -114,5 +149,21 @@ def finish(repo: Repo, args: argparse.Namespace) -> list[str]:
         lines += fast_forward_machines(repo, default_path, local_default)
         if here:
             lines.append(here.result())
+    if promotion:
+        # Reported as observed, not assumed: a promotion merged elsewhere (a resume) may have lost the remote branch
+        # to GitHub's head-branch deletion.
+        remote_tip = run("git", "ls-remote", repo.remote, f"refs/heads/{branch}", cwd=default_path,
+                         check=False).stdout.split()
+        has_local = run("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=default_path,
+                        check=False).stdout.strip()
+        where = ", ".join(name for name, there in (("local", has_local), ("remote", remote_tip)) if there)
+        branch_line = f"Branch   {branch} kept, {where.replace(', ', ' and ')}" if where else ""
+        if not remote_tip:
+            branch_line = (f"Branch   {branch} MISSING on {repo.remote}"
+                           f"{' (kept locally)' if has_local else ''}: restore it with `git push {repo.remote} "
+                           f"{args.head}:refs/heads/{branch}` and check that the repository does not delete head "
+                           "branches on merge")
+        return lines + [f"Worktree {feature_path or 'none'} kept: {branch} is the long-lived develop branch",
+                        branch_line]
     lines += remove_worktree(repo, branch, args.head, feature_path, default_path, args.delete_branches)
     return lines

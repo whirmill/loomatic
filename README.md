@@ -163,17 +163,17 @@ python3 scripts/check_all.py               # the hermetic gate: the pytest suite
 uv run pytest scripts/test_forge_task.py   # the focused tests of one area
 uv run ruff check                          # lint
 python3 scripts/check_all.py --changed     # on a workstation: adds the installed-runtime checks the change needs
-python3 scripts/check_all.py --changed --runtime-only  # a pull request's local part: only those runtime checks
+python3 scripts/check_all.py --changed --runtime-only  # a promotion pull request's local part: only those runtime checks
 ```
 
 The gate never installs dependencies, logs in or runs model inference. CI
-(`.github/workflows/ci.yml`) runs it on GitHub-hosted runners: `pr-gate` (Linux, ready pull requests; drafts
-run no CI) runs the tests the changed paths select (`check_all.py --impacted`), `main-gate` the full suite on
-every push to `main`, `full-gate` the full suite on macOS and Linux nightly. A pull request needs `pr-gate`
-green on its head commit plus
+(`.github/workflows/ci.yml`) runs it on GitHub-hosted runners: `pr-gate` (Linux, ready pull requests into
+`main`; drafts run no CI) runs ruff and the full suite, `full-gate` the full suite on macOS and Linux nightly.
+Feature pull requests target `develop` and run no CI (focused tests, `--changed` on the workstation and the review
+gate them); each stage's `develop -> main` promotion pull request needs `pr-gate` green on its head commit plus
 `--changed --runtime-only` on the workstation (the runtime checks, which CI
 cannot run); the full `--changed --machine <label>`
-runs on the default branch after each batch of merges. Details:
+runs on the default branch after each promotion. Details:
 [validation](docs/bootstrap.md#validation) and [CONTRIBUTING](CONTRIBUTING.md).
 
 ## Documentation

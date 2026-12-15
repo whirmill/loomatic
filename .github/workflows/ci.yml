@@ -1,27 +1,25 @@
-# The hermetic gate (scripts/check_all.py around the pytest suite) and the lint on GitHub-hosted runners, in three
+# The hermetic gate (scripts/check_all.py around the pytest suite) and the lint on GitHub-hosted runners, in two
 # tiers. It installs only what the suite needs (the locked dev group of pyproject.toml) and runs no secret, no login
 # and no model call.
-# - pr-gate (a ready pull request into main, Ubuntu): ruff and `check_all.py --impacted origin/<base>`, the tests the changed
-#   paths select (scripts/impacted_tests.toml; the full suite when a path is not covered or is infrastructure). The
-#   check the main ruleset and .agents/forge.toml require. A pull request also needs `check_all.py --changed
+# - pr-gate (a ready pull request into main, Ubuntu): ruff and the full suite. Feature pull requests target the
+#   `develop` branch and run no CI (their lane's focused tests, the workstation gate and the review gate them); each
+#   plan stage reaches main with one `develop -> main` promotion pull request, the one that runs pr-gate. The check
+#   the main ruleset and .agents/forge.toml require. A pull request also needs `check_all.py --changed
 #   --runtime-only` on a workstation (the installed-runtime checks).
-# - main-gate (every push to main, Ubuntu): the full suite, so whatever the impacted selection missed shows on main.
 # - full-gate (nightly and on demand, macOS and Ubuntu): the full suite on both platforms; runner-image and
-#   upstream drift, and the macOS parity the pull request tier no longer runs.
-# The full `--changed --machine` gate runs on main after each batch (docs/bootstrap.md#validation).
+#   upstream drift, and the macOS parity the pull request tier does not run.
+# The full `--changed --machine` gate runs on main after each promotion (docs/bootstrap.md#validation).
 name: CI
 
 on:
   # Draft pull requests run no CI (pr-gate is skipped below); marking a PR ready for review starts it, and later
   # pushes to a ready PR run it again. Only pull requests into main: filtered on the trigger, so a pull request into
-  # the `integration` branch starts no run and leaves no skipped `pr-gate` check that the main ruleset would count as
-  # passing (docs/orchestration.md, integration branch; that branch is checked by integration-gate.yml). Retargeting
-  # a pull request to main does not start a run: push a commit or close and reopen it.
+  # `develop` starts no run and leaves no skipped `pr-gate` check (docs/orchestration.md, the develop flow); nor does
+  # a push to develop or main. Retargeting a pull request to main does not start a run: push a commit or close and
+  # reopen it.
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main]
   schedule:
     - cron: "23 4 * * *" # nightly 04:23 UTC: catches drift in runner images and upstream tools
   workflow_dispatch:
@@ -40,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      # The whole history: --impacted diffs against the merge base with origin/<base>.
+      # The whole history: a history-backed migration test needs it (on the full-gate's shallow clone it is skipped).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -106,29 +104,6 @@ jobs:
         name: Lint
         run: uv run --locked ruff check --output-format github
 
-      - name: Impacted gate
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: uv run --locked python3 scripts/check_all.py --impacted "origin/$BASE_REF"
-
-  main-gate:
-    name: main-gate
-    if: ${{ github.event_name == 'push' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - *setup-uv
-      - *install-python
-      - *setup-node
-      - *install-basedpyright
-      - *tools-linux
-      - *tool-versions
-      - *dev-group
-      - *lint
       - &full-gate
         name: Hermetic gate (full suite)
         run: uv run --locked python3 scripts/check_all.py
@@ -143,7 +118,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - *checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - *setup-uv
       - *install-python
       - *setup-node
