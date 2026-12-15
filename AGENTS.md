@@ -2,7 +2,7 @@
 
 ## Layout
 
-Dotfiles managed by a Python bootstrap engine; configuration trees sit in `dotfiles/<tool>/` (Pi's still in `pi/`) and
+Dotfiles managed by a Python bootstrap engine; configuration trees sit in `dotfiles/<tool>/` and
 `docs/repository-map.md` maps every directory and concern. Shared method skills: `skills/` (selected for every
 harness by `skills/selection.toml`). Root contracts: edit `contracts/`, then
 `python3 scripts/render_contracts.py --write`; never edit the rendered `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`

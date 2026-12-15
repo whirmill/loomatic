@@ -286,7 +286,7 @@ class ColabTests(unittest.TestCase):
         with self.assertRaisesRegex(BootstrapError, "symlinked"): self.install()
         self.assertEqual(list(outside.iterdir()), [])
         (self.home / ".local").unlink()
-        with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(REPO / "pi/.pi/agent")}):
+        with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(REPO / "dotfiles/pi/.pi/agent")}):
             with self.assertRaisesRegex(BootstrapError, "repository"): self.install()
         with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": "relative/agent"}):
             with self.assertRaisesRegex(BootstrapError, "absolute"): self.install()

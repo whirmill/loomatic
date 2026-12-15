@@ -5,7 +5,7 @@ Before, the baseline listed ./packages/engram-memory and ./packages/loomatic-cor
 (./packages/pi-colab, pi-vast, pi-azure: the plain source when its component enabled it, {"source": ...,
 "extensions": []} inactive) with their runner in pi-gpu-common. Now the packages are pi-engram-memory, pi-loomatic-core,
 pi-render and pi-gpu, whose three kit extensions are enabled one by one through the entry's `extensions` filter. A sync
-migrates the exact old entries (pi/retired-settings.toml lists them): a kit active before stays active, alone; anything
+migrates the exact old entries (dotfiles/pi/retired-settings.toml lists them): a kit active before stays active, alone; anything
 else the user wrote stays. The old package directories are left in place, inert (Pi loads only listed packages), for
 manual removal (docs/bootstrap.md, Legacy cleanup).
 """
@@ -32,7 +32,7 @@ from pi_config import load_settings, merge_settings
 
 REPO = Path(__file__).resolve().parents[1]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
-BASELINE = load_settings(REPO / "pi/.pi/agent/settings.json")
+BASELINE = load_settings(REPO / "dotfiles/pi/.pi/agent/settings.json")
 GPU = "./packages/pi-gpu"
 # The develop tip right before the move: the layout a home synced from develop has.
 PRE_CHANGE = "f033e6bc3b79520d4915fdaa33252bee1cbf691f"

@@ -90,7 +90,7 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   while the installed value is exactly a formerly managed one (an object the
   removal empties goes too); a value you changed stays. A retired rule is a
   plain string, so it goes even if you had also added it yourself. Antigravity and Pi keep the same kind of list
-  (`dotfiles/antigravity/retired-settings.toml`, `pi/retired-settings.toml`; shared code in
+  (`dotfiles/antigravity/retired-settings.toml`, `dotfiles/pi/retired-settings.toml`; shared code in
   `scripts/harness_config.py`).
   Conflicting managed files are backed up; settings are private (0600).
 - `attribution: false`: no `Co-Authored-By` trailer in commits and no "Generated

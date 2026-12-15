@@ -27,7 +27,7 @@ entries.
 ## Re-measuring harness context
 
 The 2026-10-24 measurement of what each harness loads per session is applied:
-Pi's web tools load on request (`pi/.pi/agent/web-search.json`), Claude Code's
+Pi's web tools load on request (`dotfiles/pi/.pi/agent/web-search.json`), Claude Code's
 claude.ai skills are user-invocable only and its connectors off per launch
 ([lean context](claude-code.md#lean-context)), Codex runs with plugins and apps
 off (`features.plugins = false`, `features.apps = false`,

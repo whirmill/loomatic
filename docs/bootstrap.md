@@ -312,7 +312,7 @@ serves a checkout:
 - The Pi packages' former directories (under `~/.pi/agent/packages/`, or `$PI_CODING_AGENT_DIR/packages/`):
   `loomatic-core`, `engram-memory`, `pi-colab`, `pi-vast`, `pi-azure` and `pi-gpu-common`. Since the packages moved
   to `pi-packages/` (#174) they install as `pi-loomatic-core`, `pi-engram-memory` and `pi-gpu` (one package for the
-  three GPU kits); the first sync after it migrated their exact `settings.json` entries (`pi/retired-settings.toml`;
+  three GPU kits); the first sync after it migrated their exact `settings.json` entries (`dotfiles/pi/retired-settings.toml`;
   a kit that was active stays active, alone, in `pi-gpu`'s `extensions` filter), and Pi loads only listed packages, so
   the old directories are inert unless a registration you wrote yourself still names one (e.g. `{"source":
   "./packages/pi-colab", "extensions": ["+index.ts"]}`, which the sync keeps as yours): remove or update such an entry
@@ -589,7 +589,7 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 | `rex` | `dotfiles/rex/`, `tools/helpers/bin/{rex,rex-app-settings}` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
 | `git` | `dotfiles/git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default` |
 | `codex` | `dotfiles/codex/.codex/` | managed files in `~/.codex` |
-| `pi` | `pi/`, `tools/helpers/bin/safe-run` | managed files in `~/.pi/agent`, `~/.config/rpiv-ask-user-question/config.json`, Pi helpers in `~/.local/bin` |
+| `pi` | `dotfiles/pi/`, `tools/helpers/bin/safe-run` | managed files in `~/.pi/agent`, `~/.config/rpiv-ask-user-question/config.json`, Pi helpers in `~/.local/bin` |
 | `claude` | `dotfiles/claude/` | managed files in `~/.claude` |
 | `antigravity` | `dotfiles/antigravity/` | managed files in `~/.gemini` ([Antigravity](antigravity.md)) |
 | `herdr` | `dotfiles/herdr/.config/herdr/`, `tools/mux/bin/herdr-{layout,service,job}`, `tools/helpers/bin/via-mac-egress`, `tools/mux/herdr-plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-layout`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
@@ -858,7 +858,7 @@ Homebrew, distro or self-installed copies stay shadowed, even at the same versio
 
 | Harness | Default model set in | Runbook |
 |---|---|---|
-| Pi 1.9.1 | `pi/.pi/agent/settings.json` | [Pi harness](pi-harness.md) |
+| Pi 1.9.1 | `dotfiles/pi/.pi/agent/settings.json` | [Pi harness](pi-harness.md) |
 | Claude Code 2.1.341 | `dotfiles/claude/.claude/settings.json` | [Claude Code](claude-code.md) |
 | Codex 0.177.1 | `dotfiles/codex/.codex/config.toml` | [Codex](codex.md) |
 | Antigravity CLI 1.5.28 | `dotfiles/antigravity/.gemini/antigravity-cli/settings.json` | [Antigravity](antigravity.md) |

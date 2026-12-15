@@ -63,7 +63,7 @@ GPU_PACKAGE = f"{pi_config.PACKAGES_SOURCE}/pi-gpu"
 CUSTOM_KINDS: dict[str, CustomKind] = {
     "sync_codex": CustomKind(("dotfiles/codex", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"),
                              "render_codex_config.py", "codex"),
-    "sync_pi": CustomKind(("pi", pi_config.PACKAGES_SOURCE, "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts", "tools/gpu/catalog",
+    "sync_pi": CustomKind(("dotfiles/pi", pi_config.PACKAGES_SOURCE, "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts", "tools/gpu/catalog",
                            pi_config.SAFE_RUN_SOURCE, pi_config.PI_MEMORY_SOURCE, "tools/engram/lib"), "pi_config.py", "pi"),
     "sync_claude": CustomKind(("dotfiles/claude", "skills", *skill_selection.ASSEMBLED_SOURCES, "contracts"), "claude_config.py",
                               "managed", claude_config, "Claude", skills=True),
