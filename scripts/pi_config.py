@@ -21,6 +21,8 @@ import skill_selection
 from harness_config import RetiredKeys, drop_retired_entries, drop_retired_keys, load_retired, read_json, same_json
 
 RETIRED_SETTINGS = Path(__file__).resolve().parents[1] / "pi/retired-settings.toml"
+# safe-run lives with the other helper commands (tools/helpers, #174); the Pi component installs it.
+SAFE_RUN_SOURCE = "tools/helpers/bin/safe-run"
 
 
 def load_secrets(home: Path, names: tuple[str, ...], label: str = "Pi API keys") -> dict[str, str]:
@@ -102,7 +104,8 @@ def source_roots(repo: Path, home: Path, optional: Iterable[str] | None = None) 
                  for package, files in package_files.items() for name in files)
     roots.extend((repo / "skills" / name / relative, target / "skills" / name / relative, False)
                  for name, relative in skill_selection.whitelist(repo, home, optional))
-    roots.extend((repo / "pi/bin" / name, home / ".local/bin" / name, False) for name in ("safe-run", "pi-memory"))
+    roots.extend((repo / source, home / ".local/bin" / Path(source).name, False)
+                 for source in (SAFE_RUN_SOURCE, "pi/bin/pi-memory"))
     return roots
 
 
