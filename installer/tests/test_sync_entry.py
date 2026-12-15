@@ -109,6 +109,19 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertEqual(former.returncode, 0, former.stderr)
                 self.assertEqual(former.stdout, self.sync(*expected).stdout)
 
+    def test_the_former_entry_points_import_as_the_engine_modules(self) -> None:
+        # pytest's prepend import mode puts a test's directory (scripts/) first on sys.path: a suite there that imports
+        # bootstrap or render_contracts gets the engine's module of that name, never the stub.
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import bootstrap, render_contracts; "
+                "print(bootstrap.__file__); print(render_contracts.__file__); "
+                "print(sys.modules['bootstrap'] is bootstrap, hasattr(bootstrap, 'BootstrapApp'), "
+                "callable(render_contracts.render))")
+        shown = run([sys.executable, "-I", "-S", "-B", "-c", code, str(ROOT / "scripts")], self.home, self.path)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        engine = ROOT / "installer/lib/loomatic_installer"
+        self.assertEqual(shown.stdout.splitlines(), [str(engine / "bootstrap.py"), str(engine / "render_contracts.py"),
+                                                     "True True True"])
+
     def test_both_post_merge_commands_sync_this_tree_from_zsh_with_an_old_python3(self) -> None:
         command = tomllib.loads((ROOT / ".agents/forge.toml").read_text())["post_merge"]["command"]
         # Only the entry point's path changed: the recorded-Python prefix and the installed-scope sync stay.
