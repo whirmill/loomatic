@@ -206,6 +206,126 @@ class SkillSelectionTests(unittest.TestCase):
             record(home, dependencies=["playwright-cli"])
             self.assertEqual(self.app(home).skill_dependents(["browser-debug"], False), [])  # already enabled
 
+    def test_every_harness_installs_the_forge_scripts_from_tools_forge_lib(self) -> None:
+        # forge-task moved to tools/forge/lib (#174); the forge-pr-workflow skill keeps scripts/forge_task.py and
+        # scripts/forge/* in every harness, sync after sync, and every file of the tool is assembled into it.
+        lib = REPO / "tools/forge/lib"
+        tool = {path.relative_to(lib).as_posix() for path in lib.rglob("*")
+                if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"}
+        self.assertIn("forge_task.py", tool)
+        self.assertIn("forge/__init__.py", tool)
+        selection = skill_selection.load(REPO)
+        self.assertEqual(selection.sources["forge-pr-workflow"],
+                         {f"scripts/{item}": f"tools/forge/lib/{item}" for item in sorted(tool)})
+        for name, sources in selection.sources.items():  # each assembled source syncs every harness
+            for source in sources.values():
+                self.assertTrue(any(source.startswith(f"{root}/") for root in skill_selection.ASSEMBLED_SOURCES),
+                                (name, source))
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            for _ in range(2):
+                self.install(home, list(HARNESSES))
+                for harness, directory in SKILL_DIRS.items():
+                    installed = home / directory / "forge-pr-workflow"
+                    with self.subTest(harness=harness):
+                        self.assertEqual({path.relative_to(installed).as_posix() for path in installed.rglob("*")
+                                          if path.is_file()}, {"SKILL.md", *(f"scripts/{item}" for item in tool)})
+                        for item in tool:
+                            self.assertEqual((installed / "scripts" / item).read_bytes(), (lib / item).read_bytes(),
+                                             item)
+                        self.assertEqual((installed / "SKILL.md").read_bytes(),
+                                         (REPO / "skills/forge-pr-workflow/SKILL.md").read_bytes())
+
+    def assembly_repo(self, root: Path, files: str) -> Path:
+        """A repository whose skill demo has its own SKILL.md and agents/ metadata and maps files from tools/."""
+        repo = root / "repo"
+        for relative, text in (("skills/demo/SKILL.md", "---\nname: demo\n---\n"),
+                               ("skills/demo/agents/openai.yaml", "interface: {}\n"),
+                               ("tools/demo/lib/run.py", "print('run')\n"),
+                               ("tools/demo/lib/pkg/__init__.py", "")):
+            (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+            (repo / relative).write_text(text)
+        (repo / "skills/selection.toml").write_text(f"[skills]\ndemo = {files}\n")
+        return repo
+
+    def test_a_skill_file_from_an_external_source_must_be_a_file_under_tools(self) -> None:
+        # The external-source form (#174, skill assembly): a tool's own file, mapped inside the skill.
+        refused = {
+            '{ path = "scripts/x.py", source = "../tools/x.py" }': "is not a file under tools/",
+            '{ path = "scripts/x.py", source = "tools/../skills/x.py" }': "is not a file under tools/",
+            '{ path = "scripts/x.py", source = "tools/a/../../x.py" }': "is not a file under tools/",
+            '{ path = "scripts/x.py", source = "/repo/tools/x.py" }': "is not a file under tools/",
+            '{ path = "scripts/x.py", source = "scripts/x.py" }': "is not a file under tools/",
+            '{ path = "scripts/x.py", source = "tools" }': "is not a file under tools/",
+            '{ path = "scripts/x.py", source = "tools//x.py" }': "is not a file under tools/",
+            '{ path = "scripts/x.py", source = 1 }': "is not a file under tools/",
+            '{ path = "scripts/x.py" }': "an external source is",
+            '{ path = "scripts/x.py", source = "tools/x.py", mode = 1 }': "an external source is",
+            '{ path = "SKILL.md", source = "tools/x.py" }': "SKILL.md comes from the skill's directory",
+            '{ path = "../x.py", source = "tools/x.py" }': "Invalid skill selection path",
+            '{ path = "/x.py", source = "tools/x.py" }': "Invalid skill selection path",
+        }
+        for entry, message in refused.items():
+            with self.subTest(entry=entry), tempfile.TemporaryDirectory() as raw:
+                repo = self.assembly_repo(Path(raw), f'["SKILL.md", {entry}]')
+                with self.assertRaisesRegex(Exception, message) as caught:  # refused, never a crash
+                    skill_selection.load(repo)
+                self.assertIsInstance(caught.exception, ValueError)
+
+    def test_an_external_source_must_resolve_to_a_file_inside_tools(self) -> None:
+        # Resolved paths, not only their text: a directory, a missing file or a symlink leading out of tools/ is
+        # refused before any sync.
+        cases = {
+            "directory": ("tools/demo/lib", None),
+            "missing": ("tools/demo/lib/missing.py", None),
+            "symlinked directory": ("tools/outside-dir/secret.py", ("tools/outside-dir", "outside")),
+            "symlinked file": ("tools/demo/lib/link.py", ("tools/demo/lib/link.py", "outside/secret.py")),
+        }
+        for label, (source, link) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as raw:
+                repo = self.assembly_repo(Path(raw), f'["SKILL.md", {{ path = "scripts/x.py", source = "{source}" }}]')
+                (repo / "outside").mkdir()
+                (repo / "outside/secret.py").write_text("secret\n")
+                if link:
+                    (repo / link[0]).symlink_to(repo / link[1])
+                with self.assertRaisesRegex(ValueError, "is not a file under tools/"):
+                    skill_selection.whitelist(repo, Path(raw) / "home")
+
+    def test_an_external_source_is_installed_at_its_path_inside_the_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            repo = self.assembly_repo(root, '["SKILL.md", { path = "scripts/run.py", source = "tools/demo/lib/run.py" },'
+                                            ' { path = "scripts/pkg/__init__.py", source = "tools/demo/lib/pkg/__init__.py" }]')
+            home = root / "home"
+            selection = skill_selection.load(repo)
+            self.assertEqual(selection.files("demo"), ("SKILL.md", "scripts/run.py", "scripts/pkg/__init__.py"))
+            self.assertEqual(skill_selection.whitelist(repo, home), [
+                ("demo", Path("SKILL.md"), repo / "skills/demo/SKILL.md"),
+                ("demo", Path("scripts/run.py"), repo / "tools/demo/lib/run.py"),
+                ("demo", Path("scripts/pkg/__init__.py"), repo / "tools/demo/lib/pkg/__init__.py"),
+            ])
+            # Codex mirrors the assembled tree: the skill's directory (agents/ included) and the external files.
+            self.assertEqual(skill_selection.assembled(repo, "demo"), {
+                "SKILL.md": repo / "skills/demo/SKILL.md", "agents/openai.yaml": repo / "skills/demo/agents/openai.yaml",
+                "scripts/pkg/__init__.py": repo / "tools/demo/lib/pkg/__init__.py",
+                "scripts/run.py": repo / "tools/demo/lib/run.py",
+            })
+            app = BootstrapApp(repo_root=repo, home=home, manifest=MANIFEST, dry_run=False)
+            with contextlib.redirect_stdout(io.StringIO()):
+                for _ in range(2):  # a second sync keeps the assembled files (delete=True mirrors the assembled tree)
+                    app.sync_codex_skills()
+            installed = home / ".codex/skills/demo"
+            self.assertEqual(sorted(path.relative_to(installed).as_posix() for path in installed.rglob("*")
+                                    if path.is_file()),
+                             ["SKILL.md", "agents/openai.yaml", "scripts/pkg/__init__.py", "scripts/run.py"])
+            self.assertEqual((installed / "scripts/run.py").read_text(), "print('run')\n")
+            self.assertTrue(skill_selection.exact_copy(home, installed, skill_selection.assembled(repo, "demo")))
+            # A file both in the skill's directory and mapped from an external source is refused.
+            (repo / "skills/demo/scripts").mkdir()
+            (repo / "skills/demo/scripts/run.py").write_text("print('shadow')\n")
+            with self.assertRaisesRegex(ValueError, "is both in skills/demo and mapped from tools/demo/lib/run.py"):
+                skill_selection.assembled(repo, "demo")
+
 
 if __name__ == "__main__":
     unittest.main()

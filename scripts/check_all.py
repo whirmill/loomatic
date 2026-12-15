@@ -11,7 +11,7 @@ pytest and pytest-xdist, else from `uv run --locked` (the pyproject's dev group)
 same suite without the retry and the flags below.
 
 --jobs N|auto (default auto) is pytest-xdist's -n (1: no workers, in process). Arguments after `--` go to pytest
-as they are: `check_all.py -- scripts/test_forge_task.py -k finish` runs a selection (a lane runs the tests of its
+as they are: `check_all.py -- tools/forge/tests/test_forge_task.py -k finish` runs a selection (a lane runs the tests of its
 area this way, or with `uv run pytest` directly).
 
 A failed run is retried once (--no-retry: never): only the failed tests (their ids as the testkit plugin records
@@ -225,10 +225,10 @@ RUNTIME = {
     "pi": (("pi/", "skills/", "contracts/", "tools/engram/bin/", "tools/engram/hooks/", "tools/engram/lib/",
             "tools/mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
             "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "tests/pi-testkit/pi_sdk.mjs",
-            "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run", HARNESS_CONFIG),
+            "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run", "tools/forge/lib/", HARNESS_CONFIG),
            "pi-coding-agent"),
     "claude": (("claude/", "skills/", "contracts/", "scripts/claude_config.py", "scripts/skill_selection.py",
-                "scripts/check_claude_runtime.py", HARNESS_CONFIG),
+                "tools/forge/lib/", "scripts/check_claude_runtime.py", HARNESS_CONFIG),
                "claude-code"),
     "worktrunk": (("worktrunk/", "scripts/worktrunk_config.py", "scripts/check_worktrunk_runtime.py",
                    "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate", HARNESS_CONFIG), "worktrunk"),
@@ -239,7 +239,7 @@ RUNTIME = {
               "herdr"),
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
     "antigravity": (("antigravity/", "skills/",
-                     "scripts/antigravity_config.py", "scripts/skill_selection.py",
+                     "scripts/antigravity_config.py", "scripts/skill_selection.py", "tools/forge/lib/",
                      "scripts/check_antigravity_runtime.py", HARNESS_CONFIG),
                     "antigravity"),
     "rex": (("rex/", *MUX, "tools/helpers/bin/rex", "scripts/rex_", "scripts/check_rex_runtime.py", HARNESS_CONFIG),

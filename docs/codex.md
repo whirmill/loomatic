@@ -204,8 +204,9 @@ git-publish-workflow, forge-pr-workflow, modern-python), the user-invoked
 optional skills of opt-in components: discord (`discord`, [runbook](discord.md)),
 browser-debug (`browser-debug`), semgrep (`semgrep`) and api-probes (`posting`).
 `skills/selection.toml`, shared by every harness, names them (an optional skill
-only where its component is installed); bootstrap copies each one's directory
-into `~/.codex/skills/` and records it in its `.loomatic-managed.json` receipt.
+only where its component is installed); bootstrap copies each one's directory,
+with the files the selection assembles from `tools/` (forge-pr-workflow's
+`scripts/` from `tools/forge/lib`), into `~/.codex/skills/` and records it in its `.loomatic-managed.json` receipt.
 A skill a later selection drops is removed; an optional skill its component no
 longer enables is retired like in the other harnesses: an exact copy into the
 bootstrap backup, an edited copy kept (and still listed, so each sync reports it).

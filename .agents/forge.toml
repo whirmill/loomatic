@@ -1,4 +1,4 @@
-# Forge policy read by forge-task (skills/forge-pr-workflow/scripts/forge_task.py).
+# Forge policy read by forge-task (tools/forge/lib/forge_task.py, installed as forge-pr-workflow's scripts/forge_task.py).
 # origin owns issues, PRs and the Project; history uses merge commits.
 repo = "whirmill/loomatic"
 remote = "origin"

@@ -133,8 +133,8 @@ class FixtureMigrationTests(unittest.TestCase):
         for edited in (False, True):
             with self.subTest(edited=edited), tempfile.TemporaryDirectory() as raw:
                 repo, home = Path(raw) / "repo", Path(raw) / "home"
-                # tools/helpers/bin: safe-run; tools/engram: the memory CLI and pi-memory (#174)
-                for tree in ("pi", "skills", "contracts", "tools/helpers/bin", "tools/engram"):
+                # tools/helpers/bin: safe-run; tools/forge/lib: forge-pr-workflow's scripts; tools/engram: the memory CLI (#174)
+                for tree in ("pi", "skills", "contracts", "tools/helpers/bin", "tools/forge/lib", "tools/engram"):
                     shutil.copytree(REPO / tree, repo / tree)
                 manifest = retired_paths.load(REPO)
                 packages = home / ".pi/agent/packages"

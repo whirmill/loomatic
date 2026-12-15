@@ -249,6 +249,7 @@ class PiBootstrapTests(unittest.TestCase):
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
             shutil.copytree(REPO / "pi", repo / "pi")
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+            shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
@@ -851,6 +852,7 @@ class PiBootstrapTests(unittest.TestCase):
             repo, home = Path(raw).resolve() / "repo", Path(raw).resolve() / "home"
             shutil.copytree(REPO / "pi", repo / "pi")
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+            shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
@@ -906,6 +908,7 @@ class PiBootstrapTests(unittest.TestCase):
                     repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
                     shutil.copytree(REPO / "pi", repo / "pi")
                     shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+                    shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
                     shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
                     shutil.copytree(REPO / "skills", repo / "skills")
                     shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
@@ -953,6 +956,7 @@ class PiBootstrapTests(unittest.TestCase):
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
             shutil.copytree(REPO / "pi", repo / "pi")
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+            shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")
@@ -1015,6 +1019,7 @@ class PiBootstrapTests(unittest.TestCase):
                 repo, home = Path(raw) / "repo", Path(raw) / "home"
                 shutil.copytree(REPO / "pi", repo / "pi")
                 shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+                shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
                 shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
                 shutil.copytree(REPO / "skills", repo / "skills")
                 shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
@@ -1065,7 +1070,7 @@ class PiBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             for source, _, _ in source_roots(REPO, Path(raw)):
                 self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("pi", "skills", "tools/helpers/bin/safe-run",
-                                                                         "tools/engram/lib", "tools/engram/bin/pi-memory")), source)
+                                                                         "tools/forge/lib", "tools/engram/lib", "tools/engram/bin/pi-memory")), source)
 
     def test_root_only_skill_selection(self) -> None:
         selection = skill_selection.load(REPO)

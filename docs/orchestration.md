@@ -585,7 +585,7 @@ clones, worktrees, authority and memory.
 
 ### The saved machine list: Rex hosts and Herdr machines
 
-`forge-task finish` reads the saved machines afresh on every run from one list, `skills/forge-pr-workflow/scripts/forge/machine_list.py` (in the
+`forge-task finish` reads the saved machines afresh on every run from one list, `tools/forge/lib/forge/machine_list.py` (installed in the
 skill because forge-task is installed on its own), this machine's backend first (as `mux backend` picks it,
 [backend choice](mux.md#backend-choice); with none chosen, neither comes first and both are judged alike):
 

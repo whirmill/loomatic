@@ -2,7 +2,7 @@
 """Remote normalization agrees across its three copies: mux_shared's (the lane engine imports it), Engram's and
 forge-task's mirrors, each installed on its own. Split out of tools/mux/tests/lane/test_lane_start.py (#174): it
 reads three units, so it is a repository test; the modules come from the root pytest pythonpath (tools/mux/lib,
-tools/engram/lib) and, until forge moves to tools/forge/lib, from the forge-pr-workflow skill's scripts/."""
+tools/engram/lib) and tools/forge/lib, all on the root pytest pythonpath."""
 from __future__ import annotations
 
 import importlib
@@ -25,8 +25,6 @@ class LifecycleStartTests(unittest.TestCase):
         lane = sys.modules["mux_shared"]
         self.assertIs(sys.modules["mux_lane.trust"].normalize_remote, lane.normalize_remote)
         engram = importlib.import_module("engram_app.base")
-        sys.path.insert(0, str(ROOT / "skills/forge-pr-workflow/scripts"))
-        self.addCleanup(sys.path.remove, str(ROOT / "skills/forge-pr-workflow/scripts"))
         written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
         self.addCleanup(setattr, sys, "dont_write_bytecode", written)
         forge = importlib.import_module("forge.core")

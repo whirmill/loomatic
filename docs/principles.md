@@ -523,7 +523,7 @@ test can still fail where the change itself does not show it.
 - The implementation, review, forge-pr-workflow and orchestration skills: the `Test:` line, the mutation
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
-  with a warning (`scripts/test_forge_task.py`), and `lane start` refuses a routing table that still routes a
+  with a warning (`tools/forge/tests/test_forge_task.py`), and `lane start` refuses a routing table that still routes a
   retired role (`tools/mux/tests/lane/test_lane_start.py`); both were removed in #155.
 
 ## Changing a principle
