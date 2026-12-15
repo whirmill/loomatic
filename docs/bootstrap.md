@@ -976,13 +976,23 @@ dependencies and before any configuration is written, runs for the selected comp
 1. macOS: `brew bundle install --no-upgrade` with a temporary Brewfile of the selected lines of `installer/Brewfile`
    and `Brewfile.optional` (Homebrew missing stops the run, naming <https://brew.sh>).
 2. Linux: the distro-package check, `pacman -T` on the selected entries of `installer/linux-packages.txt` (a `mise`
-   on PATH satisfies the `mise` entry). The installer never runs `sudo`: what is missing ends the run with one
-   `PENDING` line naming `sudo pacman -S --needed <packages>` and exit 75 (forge-task's pending), everything else
-   synced. Without pacman the packages are named for your own package manager, with the same exit.
+   in `~/.local/bin` or on PATH satisfies the `mise` entry). The installer never runs `sudo`: what is missing ends the
+   run with one `PENDING` line naming `sudo pacman -S --needed <packages>` and the rerun, and exit 75 (forge-task's
+   pending), everything else synced. Without pacman the packages are named for your own package manager, with the
+   same exit. A component whose package step waits on them (a missing distro entry of its own, or a mise entry
+   while mise is missing) is neither marked nor recorded as installed unless the home already had it, and the
+   rerun names it with `--components` (and the run's `--dependencies`) when it is not a default, since an install
+   without `--components` would not select it.
 3. `mise install --locked <keys>` with `installer/mise.toml` as mise's only configuration (`MISE_GLOBAL_CONFIG_FILE`,
-   `mise.lock` beside it), from an empty directory so no project configuration joins; each key's executables
-   (`mise bin-paths`) are then linked into `~/.local/bin`, another file there moving to the run's backup. With
-   `--home` other than your own, mise's data, cache, state and config directories go under that home.
+   `mise.lock` beside it): `MISE_CONFIG_DIR` is an empty temporary directory (no `~/.config/mise/conf.d` or
+   `settings.toml`), `MISE_SYSTEM_CONFIG_FILE` a missing file in it, `MISE_CEILING_PATHS` stops the config search
+   at it, `MISE_CONFIG_FILE`, `MISE_ENV`, `MISE_OVERRIDE_CONFIG_FILENAMES`, `MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES`
+   and `MISE_SETTINGS` are dropped, and mise runs from an empty directory so no project configuration joins. Each
+   key's executables (`mise bin-paths`) are then linked into `~/.local/bin`: a link to another version under mise's
+   installs (`MISE_DATA_DIR/installs`, symlinked parents resolved) is replaced, any other file there moves to the
+   run's backup; a `~/.local/bin` link left dangling into mise's installs (a `mise uninstall`, an executable a new
+   version dropped) is removed, and no other link or file. With `--home` other than your own (compared resolved),
+   mise's data, cache and state directories go under that home.
 4. `uv tool install --python <python> --exclude-newer <cutoff> [--with <pin>...] <package>` for each selected entry of
    `installer/uv-tools.toml`, into `~/.local/share/uv/tools`, linked from `~/.local/bin`; without `--force`, so a
    `~/.local/bin` executable uv does not manage stops the run instead of being replaced.
@@ -990,8 +1000,8 @@ dependencies and before any configuration is written, runs for the selected comp
 The configuration-only sync (`--skip-dependency-install`, the post-merge) runs none of them and says so in one
 `Configuration only: package lists skipped` line; a dry run logs the commands and checks nothing. The preflight
 refuses a selection whose lists disagree with the manifest or `mise.lock` (an entry missing, an entry no component
-names, a key without its backend or an exact version, a lock entry without a sha256 for one of its platforms, a lock
-format above 4, a uv tool without an exact pin, Python and cutoff); `installer/tests/test_package_lists.py` holds the
+names, a key without its backend or an exact version, an `os` value mise does not know (`darwin` for `macos`), a lock
+entry without a sha256 for one of its platforms, a lock format that is not an integer from 1 to 4, a uv tool without an exact pin, Python and cutoff); `installer/tests/test_package_lists.py` holds the
 moved rows to exactly this table.
 
 ### mise rules

@@ -182,7 +182,8 @@ history keep the SQL you typed, so keep literal secrets out of queries.
 
 Run `uv tool uninstall harlequin`, delete `~/.local/bin/lazydocker` (and
 `~/.local/share/lazydocker`, left by the former archive install; `mise uninstall
-aqua:jesseduffield/lazydocker@0.25.2` removes mise's copy), the Harlequin config above and the markers
+aqua:jesseduffield/lazydocker@0.25.2` removes mise's copy, and the next explicit install
+that runs mise removes a `~/.local/bin` link it left dangling), the Harlequin config above and the markers
 `~/.local/state/loomatic/lazydocker.installed` and `harlequin.installed`, then
 drop the names from `components` and `dependencies` in
 `~/.local/state/loomatic/installed.json` so the post-merge configuration-only sync
