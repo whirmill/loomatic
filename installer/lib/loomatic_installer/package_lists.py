@@ -24,6 +24,8 @@ SOURCES = {"brew": ("darwin",), "distro": ("linux",), "mise": ("darwin", "linux"
 ORDER = ("brew", "distro", "mise", "uv")
 # mise's name for each platform the bootstrap knows, and the platforms every mise.lock entry covers.
 MISE_OS = {"darwin": "macos", "linux": "linux"}
+# The `os` values mise knows: another one (darwin for macos) would match no platform and skip every checksum check.
+MISE_OS_NAMES = ("linux", "macos", "windows")
 LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
 # mise 2026.11.8, the oldest in use, reads lockfile format 4 at most (docs/bootstrap.md, "mise rules").
 MAX_LOCKFILE_VERSION = 4
@@ -150,12 +152,19 @@ def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:
             if entry not in claimed[source]:
                 issues.append(f"{source} list entry {entry} belongs to no component's packages")
     version = lists.mise_lock.get("lockfile_version")
-    if not isinstance(version, int) or version > MAX_LOCKFILE_VERSION:
-        issues.append(f"{MISE_LOCK}: lockfile_version must be at most {MAX_LOCKFILE_VERSION} (mise 2026.11.8 reads "
-                      f"no newer format; lock with the oldest mise in use), not {version!r}")
+    if isinstance(version, bool) or not isinstance(version, int) or not 1 <= version <= MAX_LOCKFILE_VERSION:
+        issues.append(f"{MISE_LOCK}: lockfile_version must be an integer from 1 to {MAX_LOCKFILE_VERSION} (mise "
+                      f"2026.11.8 reads no newer format; lock with the oldest mise in use), not {version!r}")
     locked = lists.mise_lock.get("tools") or {}
     for key, options in lists.mise.items():
         pinned = str(options.get("version", ""))
+        allowed = options.get("os")
+        if allowed is not None and (not isinstance(allowed, list) or not allowed):
+            issues.append(f"{MISE_CONFIG}: {key} os must be a list of {', '.join(MISE_OS_NAMES)}, not {allowed!r}")
+        for name in allowed if isinstance(allowed, list) else []:
+            if name not in MISE_OS_NAMES:
+                issues.append(f"{MISE_CONFIG}: {key} os names {name}, which mise does not know "
+                              f"({', '.join(MISE_OS_NAMES)})")
         if ":" not in key:
             issues.append(f"{MISE_CONFIG}: {key} must name its backend (aqua:, github:, npm:...), never a registry "
                           "short name")

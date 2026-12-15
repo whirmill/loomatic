@@ -106,7 +106,7 @@ class DependenciesMixin:
                 waiting.append(f"{name} (needs {', '.join(packages)})")
         commands = "; ".join(" ".join(self.platform.install_packages_command(installer, list(dict.fromkeys(packages))))
                              for installer, packages in by_installer.items())
-        home = "" if self.home == Path.home() else f" --home {shlex_quote(str(self.home))}"
+        home = "" if self.is_own_home() else f" --home {shlex_quote(str(self.home))}"
         rerun = f"cd {shlex_quote(str(self.repo_root))} && python3 installer/sync.py install --yes{home}"
         also = f"; and after them {', '.join(waiting)}" if waiting else ""
         self.runner.log(f"PENDING (needs sudo in an interactive run): {commands}{also}. Everything else is synced; "

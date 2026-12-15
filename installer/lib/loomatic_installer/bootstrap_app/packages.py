@@ -15,9 +15,20 @@ from runner import BootstrapError, RunResult, shlex_quote
 
 from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
 
-# Distro entries a command on PATH satisfies too: mise may come from its documented installer instead of the distro.
+# Distro entries a command satisfies too (local_command): mise may come from its documented installer instead of the
+# distro, into ~/.local/bin.
 SATISFIED_BY_COMMAND = {"mise": "mise"}
 STEPS = "brew bundle, the distro-package check, mise install --locked, uv tool install"
+# Inherited mise variables that would add configuration to installer/mise.toml's (mise_environment drops them).
+MISE_INHERITED = ("MISE_CONFIG_FILE", "MISE_ENV", "MISE_OVERRIDE_CONFIG_FILENAMES",
+                  "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES", "MISE_SETTINGS")
+
+
+def lies_under(link: Path, directory: Path) -> bool:
+    """Whether link's target lies under directory, both sides with their symlinked parents resolved and `..` folded
+    (the target itself is not followed: it may be missing, or a link of its own)."""
+    target = link.parent / os.readlink(link)
+    return (target.parent.resolve() / target.name).is_relative_to(directory.resolve())
 
 
 class PackagesMixin:
@@ -56,6 +67,28 @@ class PackagesMixin:
         self.check_distro_packages(selected["distro"])
         self.mise_install(selected["mise"])
         self.uv_tools_install(selected["uv"])
+        self.pending_components = self.deferred_components(components)
+        # Not on the home yet: neither marked (write_installed_marker) nor recorded until its package step has run.
+        self.withheld_components = [name for name in self.pending_components if not self.has_component(name)]
+
+    def deferred_components(self, components: Iterable[str]) -> list[str]:
+        """The components whose package step this run left pending: a distro entry missing (pending_packages), or a
+        mise entry skipped while mise is."""
+        pending, skipped = set(self.pending_packages), set(self.deferred_mise_keys)
+        deferred = []
+        for name in sorted(set(components)):
+            selected = self.package_selection([name])
+            if pending & set(selected["distro"]) or skipped & set(selected["mise"]):
+                deferred.append(name)
+        return deferred
+
+    def local_command(self, name: str) -> str | None:
+        """name from ~/.local/bin, where mise's and uv's own installers put it (not on PATH before ~/.zshenv is
+        synced), else from PATH."""
+        local = self.home / ".local/bin" / name
+        if local.is_file() and os.access(local, os.X_OK):
+            return str(local)
+        return shutil.which(name)
 
     def brew_bundle(self, names: list[str]) -> None:
         """brew bundle --no-upgrade with the selected Brewfile entries (a temporary Brewfile of just those lines)."""
@@ -75,7 +108,7 @@ class PackagesMixin:
         """Check the selected linux-packages.txt entries with pacman -T; never install them. What is missing goes to
         pending_packages: the end of the run names the exact sudo command and the run exits 75."""
         wanted = [name for name in names
-                  if not (name in SATISFIED_BY_COMMAND and shutil.which(SATISFIED_BY_COMMAND[name]))]
+                  if not (name in SATISFIED_BY_COMMAND and self.local_command(SATISFIED_BY_COMMAND[name]))]
         if not wanted:
             return
         if self.runner.dry_run:
@@ -97,49 +130,83 @@ class PackagesMixin:
                 self.pending_packages.append(name)
 
     def report_pending_packages(self) -> None:
-        """The one line naming the missing distro packages and the command that installs them (exit 75 follows)."""
+        """The one line naming the missing distro packages, the command that installs them and the rerun that then
+        installs the components waiting on them (exit 75 follows). An install without --components selects only the
+        defaults (or the pinned selection) and the overlay's: a pending component outside the defaults is named."""
         if not self.pending_packages:
             return
         packages = " ".join(self.pending_packages)
         command = (f"sudo pacman -S --needed {packages}" if shutil.which("pacman") else
                    f"install {packages} with your distribution's package manager (installer/linux-packages.txt names "
                    "Arch packages; docs/bootstrap.md, \"apt and dnf hosts\")")
-        home = "" if self.home == Path.home() else f" --home {shlex_quote(str(self.home))}"
+        home = "" if self.is_own_home() else f" --home {shlex_quote(str(self.home))}"
         rerun = f"cd {shlex_quote(str(self.repo_root))} && python3 installer/sync.py install --yes{home}"
+        if not set(self.pending_components) <= set(self.base_components()):
+            rerun += f" --components {shlex_quote(','.join(self.pending_components))}"
+            if self.explicit_dependencies is not None:
+                rerun += f" --dependencies {shlex_quote(self.explicit_dependencies)}"
         self.runner.log(f"PENDING (distro packages the installer never installs, it runs no sudo): {command}; "
                         f"everything else is synced. Then rerun: {rerun}")
 
-    def mise_environment(self) -> dict[str, str]:
-        """mise reads only installer/mise.toml (as its global config, with mise.lock beside it) and, for a --home
-        other than this user's, keeps its data, cache, state and config under that home."""
-        env = {**os.environ, "MISE_GLOBAL_CONFIG_FILE": str(self.repo_root / package_lists.MISE_CONFIG),
-               "MISE_LOCKED": "1", "MISE_YES": "1"}
-        if self.home != Path.home():
+    def mise_environment(self, scratch: Path) -> dict[str, str]:
+        """mise reads only installer/mise.toml (as its global config, with mise.lock beside it): its configuration
+        directory is an empty one in scratch (no ~/.config/mise/conf.d or settings.toml), the system file a missing
+        one, no config search goes above scratch, and inherited variables adding configuration are dropped. For a
+        --home other than this user's, its data, cache and state go under that home."""
+        config_dir = scratch / "config"
+        config_dir.mkdir()
+        env = {name: value for name, value in os.environ.items() if name not in MISE_INHERITED}
+        env.update(MISE_GLOBAL_CONFIG_FILE=str(self.repo_root / package_lists.MISE_CONFIG), MISE_LOCKED="1",
+                   MISE_YES="1", MISE_CONFIG_DIR=str(config_dir), MISE_SYSTEM_CONFIG_FILE=str(config_dir / "system.toml"),
+                   MISE_CEILING_PATHS=str(scratch))
+        if not self.is_own_home():
             env.update(MISE_DATA_DIR=str(self.home / ".local/share/mise"), MISE_CACHE_DIR=str(self.home / ".cache/mise"),
-                       MISE_STATE_DIR=str(self.home / ".local/state/mise"), MISE_CONFIG_DIR=str(self.home / ".config/mise"))
+                       MISE_STATE_DIR=str(self.home / ".local/state/mise"))
         return env
 
     def mise_install(self, keys: list[str]) -> None:
         """mise install --locked with the selected mise.toml keys, then their executables linked into ~/.local/bin."""
         if not keys:
             return
-        mise = shutil.which("mise")
+        mise = self.local_command("mise")
         if mise is None:
             if self.runner.dry_run:
                 mise = "mise"
             elif "mise" in self.pending_packages:
                 self.runner.log(f"Not installing {', '.join(keys)} now: mise is missing (pending above)")
+                self.deferred_mise_keys.extend(keys)
                 return
             else:
                 raise BootstrapError(f"mise is missing and the selection needs {', '.join(keys)} from "
                                      "installer/mise.toml: install mise (docs/bootstrap.md, \"Bootstrap order\") and "
                                      f"rerun {EXPLICIT_INSTALL}")
-        env = self.mise_environment()
         with tempfile.TemporaryDirectory(prefix="bootstrap-mise-") as directory:
+            scratch = Path(directory)
+            env = self.mise_environment(scratch)
             # From an empty directory: no project mise.toml or .tool-versions of the user's joins the run.
-            self.runner.run([mise, "install", "--locked", *keys], cwd=Path(directory), env=env)
+            cwd = scratch / "work"
+            cwd.mkdir()
+            self.runner.run([mise, "install", "--locked", *keys], cwd=cwd, env=env)
             for key in keys:
-                self.link_mise_tool(mise, key, env, Path(directory))
+                self.link_mise_tool(mise, key, env, cwd)
+            self.prune_mise_links(env)
+
+    def mise_installs(self, env: dict[str, str]) -> Path:
+        """Where mise installs tool versions in env (MISE_DATA_DIR/installs)."""
+        data = env.get("MISE_DATA_DIR") or str(Path(env.get("XDG_DATA_HOME") or self.home / ".local/share") / "mise")
+        return Path(data) / "installs"
+
+    def prune_mise_links(self, env: dict[str, str]) -> None:
+        """Remove the ~/.local/bin links left dangling into mise's installs (a mise uninstall, a version that dropped
+        an executable); every other link, dangling or not, and every file stay."""
+        bin_dir = self.home / ".local/bin"
+        if self.runner.dry_run or not bin_dir.is_dir():
+            return
+        installs = self.mise_installs(env)
+        for link in sorted(bin_dir.iterdir()):
+            if link.is_symlink() and not link.exists() and lies_under(link, installs):
+                self.runner.log(f"Removing {link}: it points to a version mise no longer has")
+                link.unlink()
 
     def link_mise_tool(self, mise: str, key: str, env: dict[str, str], cwd: Path) -> None:
         """Link each executable of key's installed version into ~/.local/bin, moving any other file there (a former
@@ -149,8 +216,7 @@ class PackagesMixin:
             return
         result = self.runner.run([mise, "bin-paths", key], cwd=cwd, env=env, capture_output=True)
         bin_dir = self.home / ".local/bin"
-        data = env.get("MISE_DATA_DIR") or str(Path(env.get("XDG_DATA_HOME") or self.home / ".local/share") / "mise")
-        installs = Path(data) / "installs"
+        installs = self.mise_installs(env)
         linked = []
         for line in result.stdout.splitlines():
             directory = Path(line.strip())
@@ -164,7 +230,7 @@ class PackagesMixin:
                     linked.append(executable.name)
                     continue
                 self.ensure_directory(bin_dir)
-                if link.is_symlink() and Path(os.readlink(link)).is_relative_to(installs):
+                if link.is_symlink() and lies_under(link, installs):
                     link.unlink()  # this link to another mise version of it: replaced, not backed up
                 else:
                     self.backup_path(link)
@@ -179,8 +245,7 @@ class PackagesMixin:
         --force: a ~/.local/bin executable uv does not manage stops the run (uv names it) instead of being replaced."""
         if not names:
             return
-        local = self.home / ".local/bin/uv"
-        uv = str(local) if local.is_file() else shutil.which("uv")
+        uv = self.local_command("uv")
         if uv is None:
             if not self.runner.dry_run:
                 raise BootstrapError(f"uv is missing and the selection needs {', '.join(names)} from "

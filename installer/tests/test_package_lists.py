@@ -12,7 +12,9 @@ from __future__ import annotations
 import contextlib
 import importlib
 import io
+import json
 import os
+import shlex
 import shutil
 import tempfile
 import tomllib
@@ -60,19 +62,23 @@ LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
 MISE_DIRS = ("MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR", "MISE_CONFIG_DIR")
 # The system tools the install and the fakes use, linked into a directory of their own: no system directory is on
 # PATH, so a real mise, uv, brew, pacman or sudo of the machine is never found.
-SYSTEM_TOOLS = ("sh", "env", "cat", "mkdir", "chmod", "basename", "git")
+SYSTEM_TOOLS = ("sh", "env", "cat", "mkdir", "chmod", "basename", "git", "ls")
 # Any download through Python's urllib fails fast instead of reaching the network.
 NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
                                                       "all_proxy", "ALL_PROXY")}
 
-# Each fake appends its argv to $FAKE_LOG; mise also its view of the environment and working directory.
+# Each fake appends its argv to $FAKE_LOG; mise also its view of the environment and working directory, its whole
+# environment at install ($FAKE_LOG.env) and what its configuration directory holds ($FAKE_LOG.config-dir). It installs
+# under $MISE_DATA_DIR/installs, as mise does.
 FAKE = """#!/bin/sh
 printf '%s\\n' "$(basename "$0") $*" >> "$FAKE_LOG"
 """
 FAKE_MISE = FAKE + """printf 'mise-env %s %s %s %s\\n' "$MISE_GLOBAL_CONFIG_FILE" "$MISE_LOCKED" "$MISE_DATA_DIR" "$PWD" >> "$FAKE_LOG"
+installs="$MISE_DATA_DIR/installs"
 case "$1" in
-  install) mkdir -p "$FAKE_INSTALLS/lazydocker/0.25.2" && printf '#!/bin/sh\\necho lazydocker\\n' > "$FAKE_INSTALLS/lazydocker/0.25.2/lazydocker" && chmod 755 "$FAKE_INSTALLS/lazydocker/0.25.2/lazydocker" && printf 'license\\n' > "$FAKE_INSTALLS/lazydocker/0.25.2/LICENSE" ;;
-  bin-paths) echo "$FAKE_INSTALLS/lazydocker/0.25.2" ;;
+  install) env > "$FAKE_LOG.env"; ls -A "$MISE_CONFIG_DIR" > "$FAKE_LOG.config-dir"
+    mkdir -p "$installs/lazydocker/0.25.2" && printf '#!/bin/sh\\necho lazydocker\\n' > "$installs/lazydocker/0.25.2/lazydocker" && chmod 755 "$installs/lazydocker/0.25.2/lazydocker" && printf 'license\\n' > "$installs/lazydocker/0.25.2/LICENSE" ;;
+  bin-paths) echo "$installs/lazydocker/0.25.2" ;;
 esac
 """
 FAKE_UV = FAKE + """[ "$1" = "--version" ] && echo "uv 0.13.9"
@@ -150,18 +156,25 @@ class PackageListTableTests(unittest.TestCase):
     def test_inconsistent_lists_are_problems(self) -> None:
         lists = package_lists()
         manifest = load_manifest(INSTALLER / "manifest.toml")
-        cases = {
-            "lockfile_version must be at most 4": ("installer/mise.lock", "lockfile_version = 4", "lockfile_version = 5"),
-            "belongs to no component's packages": ("installer/linux-packages.txt", "\nmise\n", "\nmise\ngit\n"),
-            "never a registry short name": ("installer/mise.toml", '"aqua:jesseduffield/lazydocker"', '"lazydocker"'),
-            "tools.posting.package must be": ("installer/uv-tools.toml", "posting==2.11.1", "posting>=2.11.1"),
-            "tools.posting.exclude-newer": ("installer/uv-tools.toml", f'exclude-newer = "{CUTOFF}"\n\n',
-                                            'exclude-newer = "yesterday"\n\n'),
-            "no sha256 checksum for linux-x64": ("installer/mise.lock", 'checksum = "sha256:0d9dbfc2',
-                                                 'checksum = "md5:0d9dbfc2'),
-        }
-        for expected, (relative, old, new) in cases.items():
-            with self.subTest(expected), tempfile.TemporaryDirectory() as raw:
+        lock_format = "lockfile_version must be an integer from 1 to 4"
+        lazydocker = '"aqua:jesseduffield/lazydocker" = "0.25.2"'
+        cases = [
+            (lock_format, "installer/mise.lock", "lockfile_version = 4", "lockfile_version = 5"),
+            (lock_format, "installer/mise.lock", "lockfile_version = 4", "lockfile_version = true"),
+            (lock_format, "installer/mise.lock", "lockfile_version = 4", "lockfile_version = 0"),
+            ("belongs to no component's packages", "installer/linux-packages.txt", "\nmise\n", "\nmise\ngit\n"),
+            ("never a registry short name", "installer/mise.toml", '"aqua:jesseduffield/lazydocker"', '"lazydocker"'),
+            # mise's name is macos: darwin would match no platform and skip every checksum check.
+            ("os names darwin", "installer/mise.toml", lazydocker,
+             '"aqua:jesseduffield/lazydocker" = { version = "0.25.2", os = ["linux", "darwin"] }'),
+            ("tools.posting.package must be", "installer/uv-tools.toml", "posting==2.11.1", "posting>=2.11.1"),
+            ("tools.posting.exclude-newer", "installer/uv-tools.toml", f'exclude-newer = "{CUTOFF}"\n\n',
+             'exclude-newer = "yesterday"\n\n'),
+            ("no sha256 checksum for linux-x64", "installer/mise.lock", 'checksum = "sha256:0d9dbfc2',
+             'checksum = "md5:0d9dbfc2'),
+        ]
+        for expected, relative, old, new in cases:
+            with self.subTest(expected, new=new), tempfile.TemporaryDirectory() as raw:
                 root = Path(raw)
                 for name in ("Brewfile", "Brewfile.optional", "linux-packages.txt", "mise.toml", "mise.lock",
                              "uv-tools.toml"):
@@ -190,7 +203,7 @@ class PackageStepTests(unittest.TestCase):
             if found is None:
                 raise AssertionError(f"{tool} is not on PATH: these tests need it")
             (self.tools / tool).symlink_to(found)
-        self.installs = self.root / "mise/installs"
+        self.installs = self.root / "mise/mise_data_dir/installs"  # under MISE_DATA_DIR (env), as mise installs
         self.missing = ""
         for name, body in (("mise", FAKE_MISE), ("uv", FAKE_UV), ("pacman", FAKE_PACMAN), ("brew", FAKE_BREW),
                            ("sudo", FAKE)):
@@ -199,25 +212,44 @@ class PackageStepTests(unittest.TestCase):
 
     def env(self, home: Path | None = None) -> dict[str, str]:
         isolated = {name: str(self.root / "mise" / name.lower()) for name in MISE_DIRS}
-        return {"PATH": os.pathsep.join((str(self.bin), str(self.tools), str(python_dir()))), "HOME": str(home or self.home), "FAKE_LOG": str(self.log),
-                "FAKE_INSTALLS": str(self.installs), "FAKE_MISSING": self.missing, **isolated, **NO_NETWORK}
+        return {"PATH": os.pathsep.join((str(self.bin), str(self.tools), str(python_dir()))),
+                "HOME": str(home or self.home), "FAKE_LOG": str(self.log), "FAKE_MISSING": self.missing, **isolated,
+                **NO_NETWORK}
 
     def calls(self, prefix: str = "") -> list[str]:
         return [line for line in self.log.read_text().splitlines() if line.startswith(prefix)]
 
     def install(self, platform: Any, components: str, *, home: Path | None = None,
-                extra: tuple[str, ...] = ()) -> tuple[int, str]:
+                extra: tuple[str, ...] = (), home_arg: Path | None = None,
+                environ: dict[str, str] | None = None) -> tuple[int, str]:
+        return self.main(platform, ["install", "--yes", "--home", str(home_arg or self.home), "--components", components,
+                                    "--dependencies", "none", *extra], home=home, environ=environ)
+
+    def main(self, platform: Any, argv: list[str], *, home: Path | None = None,
+             environ: dict[str, str] | None = None) -> tuple[int, str]:
         output = io.StringIO()
-        with mock.patch.dict(os.environ, self.env(home), clear=True), \
+        with mock.patch.dict(os.environ, {**self.env(home), **(environ or {})}, clear=True), \
                 mock.patch("bootstrap_app.selection.detect_platform", return_value=platform), \
                 contextlib.redirect_stdout(output):
             try:
-                code = bootstrap.main(["install", "--yes", "--home", str(self.home), "--components", components,
-                                       "--dependencies", "none", *extra])
+                code = bootstrap.main(argv)
             except (BootstrapError, OSError) as error:  # a failed install: exit 1, as installer/sync.py reports it
                 code = 1
                 print(f"bootstrap error: {error}")
         return code, output.getvalue()
+
+    def record(self) -> dict[str, Any]:
+        return json.loads((self.home / ".local/state/loomatic/installed.json").read_text())
+
+    def rerun(self, platform: Any, output: str) -> tuple[int, str]:
+        """Run the command the PENDING line prints (`cd <repo> && python3 installer/sync.py ...`) as printed."""
+        line = output.strip().splitlines()[-1]
+        command = line.partition("Then rerun: ")[2]
+        directory, _, sync = command.partition(" && ")
+        self.assertEqual(directory, f"cd {ROOT}", line)
+        argv = shlex.split(sync)
+        self.assertEqual(argv[:2], ["python3", "installer/sync.py"], line)
+        return self.main(platform, argv[2:])
 
     @staticmethod
     def linux() -> LinuxPlatform:
@@ -270,6 +302,83 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(os.readlink(link), str(self.installs / "lazydocker/0.25.2/lazydocker"))
         self.assertIn(f"Backing up {link} to ", output)
 
+    def backups(self, name: str) -> list[Path]:
+        """The files called name in the run backups (bootstrap backup directories under the state directory)."""
+        return [path for path in (self.home / ".local/state").rglob(name) if "backup" in str(path)]
+
+    def test_a_users_own_file_moves_to_the_backup(self) -> None:
+        link = self.home / ".local/bin/lazydocker"
+        link.parent.mkdir(parents=True)
+        link.write_text("#!/bin/sh\necho mine\n")
+        code, output = self.install(self.linux(), "lazydocker")
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(os.readlink(link), str(self.installs / "lazydocker/0.25.2/lazydocker"))
+        self.assertIn(f"Backing up {link} to ", output)
+        self.assertEqual([path.read_text() for path in self.backups("lazydocker")], ["#!/bin/sh\necho mine\n"])
+
+    def test_a_dangling_former_archive_link_moves_to_the_backup(self) -> None:
+        link = self.home / ".local/bin/lazydocker"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(self.home / ".local/share/lazydocker/0.25.2/lazydocker")  # its directory already deleted
+        code, output = self.install(self.linux(), "lazydocker")
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(os.readlink(link), str(self.installs / "lazydocker/0.25.2/lazydocker"))
+        self.assertIn(f"Backing up {link} to ", output)
+        self.assertEqual([os.readlink(path) for path in self.backups("lazydocker")],
+                         [str(self.home / ".local/share/lazydocker/0.25.2/lazydocker")])
+
+    def test_a_link_to_another_mise_version_is_replaced_without_a_backup(self) -> None:
+        # MISE_DATA_DIR reached through a symlinked parent too (macOS's /var and /private/var): still mise's.
+        alias = self.root / "alias"
+        alias.symlink_to(self.installs.parent)
+        link = self.home / ".local/bin/lazydocker"
+        link.parent.mkdir(parents=True)
+        for case, installs, live in (("live", self.installs, True), ("dangling", self.installs, False),
+                                     ("through a symlinked parent", alias / "installs", False)):
+            with self.subTest(case):
+                older = installs / "lazydocker/0.25.1/lazydocker"
+                if live:
+                    older.parent.mkdir(parents=True, exist_ok=True)
+                    older.write_text("#!/bin/sh\n")
+                link.unlink(missing_ok=True)
+                link.symlink_to(older)
+                code, output = self.install(self.linux(), "lazydocker")
+                self.assertEqual(code, 0, output[-3000:])
+                self.assertEqual(os.readlink(link), str(self.installs / "lazydocker/0.25.2/lazydocker"))
+                self.assertNotIn("Backing up", output)
+                if live:
+                    shutil.rmtree(older.parent)
+        self.assertEqual(self.backups("lazydocker"), [])
+
+    def test_dangling_links_into_mise_installs_are_pruned_and_no_other_link(self) -> None:
+        bin_dir = self.home / ".local/bin"
+        bin_dir.mkdir(parents=True)
+        alias = self.root / "alias"
+        alias.symlink_to(self.installs.parent)
+        live = self.installs / "other/1.0/other"
+        live.parent.mkdir(parents=True)
+        live.write_text("#!/bin/sh\n")
+        links = {
+            "gone": (self.installs / "gone/1.0/gone", False),  # a mise uninstall left it: pruned
+            "gone-relative": (Path(os.path.relpath(self.installs / "gone/1.0/x", bin_dir)), False),
+            "gone-aliased": (alias / "installs/gone/1.0/y", False),
+            "other": (live, True),  # live: kept
+            "elsewhere": (self.root / "elsewhere/missing", True),  # dangling, not mise's: kept
+            "near-miss": (Path(f"{self.installs}-old/gone/1.0/gone"), True),  # beside installs, not under: kept
+        }
+        for name, (target, _) in links.items():
+            (bin_dir / name).symlink_to(target)
+        code, output = self.install(self.linux(), "lazydocker")
+        self.assertEqual(code, 0, output[-3000:])
+        for name, (target, kept) in links.items():
+            self.assertEqual((bin_dir / name).is_symlink(), kept, name)
+            if kept:
+                self.assertEqual(os.readlink(bin_dir / name), str(target), name)
+            else:
+                self.assertIn(f"Removing {bin_dir / name}", output)
+        self.assertTrue((bin_dir / "lazydocker").exists())
+        self.assertEqual(self.backups("gone*") + self.backups("other") + self.backups("elsewhere"), [])
+
     def test_another_home_keeps_mise_state_under_it(self) -> None:
         other = self.root / "user"
         other.mkdir()
@@ -278,6 +387,64 @@ class PackageStepTests(unittest.TestCase):
         seen = self.calls("mise-env ")
         self.assertTrue(seen, "mise did not run")
         self.assertEqual(seen[0].split()[3], str(self.home / ".local/share/mise"))
+        env = dict(line.split("=", 1) for line in Path(f"{self.log}.env").read_text().splitlines() if "=" in line)
+        self.assertEqual(env["MISE_CACHE_DIR"], str(self.home / ".cache/mise"))
+        self.assertEqual(env["MISE_STATE_DIR"], str(self.home / ".local/state/mise"))
+
+    def test_the_same_home_through_a_symlink_is_this_users(self) -> None:
+        alias = self.root / "home-alias"
+        alias.symlink_to(self.home)
+        (self.bin / "mise").unlink()
+        self.missing = "mise"
+        code, output = self.install(self.linux(), "lazydocker", home_arg=alias)
+        self.assertEqual(code, PENDING_EXIT, output[-3000:])
+        self.assertNotIn("--home", output.strip().splitlines()[-1])
+        (self.bin / "mise").write_text(FAKE_MISE)
+        (self.bin / "mise").chmod(0o755)
+        code, output = self.install(self.linux(), "lazydocker", home_arg=alias)
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(self.calls("mise-env ")[0].split()[3], self.env()["MISE_DATA_DIR"])
+
+    def test_mise_reads_no_configuration_but_installer_mise_toml(self) -> None:
+        inherited = {"MISE_CONFIG_FILE": str(self.root / "user-mise.toml"), "MISE_ENV": "work",
+                     "MISE_OVERRIDE_CONFIG_FILENAMES": "custom.toml",
+                     "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES": ".custom-versions", "MISE_SETTINGS": "{}",
+                     "MISE_SYSTEM_CONFIG_FILE": str(self.root / "etc-mise.toml"),
+                     "MISE_CEILING_PATHS": str(self.root / "nowhere")}
+        config_dir = Path(self.env()["MISE_CONFIG_DIR"])
+        (config_dir / "conf.d").mkdir(parents=True)
+        (config_dir / "conf.d/user.toml").write_text('[tools]\nnode = "latest"\n')
+        system = Path(inherited["MISE_SYSTEM_CONFIG_FILE"])
+        system.write_text('[tools]\nnode = "latest"\n')
+        code, output = self.install(self.linux(), "lazydocker", environ=inherited)
+        self.assertEqual(code, 0, output[-3000:])
+        env = dict(line.split("=", 1) for line in Path(f"{self.log}.env").read_text().splitlines() if "=" in line)
+        for name in ("MISE_CONFIG_FILE", "MISE_ENV", "MISE_OVERRIDE_CONFIG_FILENAMES",
+                     "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES", "MISE_SETTINGS"):
+            self.assertNotIn(name, env)
+        self.assertEqual(env["MISE_GLOBAL_CONFIG_FILE"], str(INSTALLER / "mise.toml"))
+        # An empty configuration directory, no system file, and no config search above the run's scratch directory.
+        scratch = Path(env["MISE_CEILING_PATHS"])
+        self.assertNotEqual(scratch, Path(inherited["MISE_CEILING_PATHS"]))
+        self.assertTrue(Path(env["PWD"]).is_relative_to(scratch), env["PWD"])
+        self.assertTrue(Path(env["MISE_CONFIG_DIR"]).is_relative_to(scratch), env["MISE_CONFIG_DIR"])
+        self.assertTrue(Path(env["MISE_SYSTEM_CONFIG_FILE"]).is_relative_to(scratch), env["MISE_SYSTEM_CONFIG_FILE"])
+        self.assertEqual(Path(f"{self.log}.config-dir").read_text(), "")
+        self.assertFalse(scratch.exists(), "the scratch directory outlived the run")
+
+    def test_mise_in_local_bin_off_path_satisfies_the_distro_entry(self) -> None:
+        # mise's own installer (https://mise.run) puts it in ~/.local/bin, not on PATH before ~/.zshenv is synced.
+        local = self.home / ".local/bin/mise"
+        local.parent.mkdir(parents=True)
+        (self.bin / "mise").rename(local)
+        self.missing = "mise"
+        code, output = self.install(self.linux(), "lazydocker")
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(self.calls("pacman"), [])
+        self.assertEqual(self.calls("mise "), ["mise install --locked aqua:jesseduffield/lazydocker",
+                                               "mise bin-paths aqua:jesseduffield/lazydocker"])
+        self.assertTrue((self.home / ".local/bin/lazydocker").is_symlink())
+        self.assertTrue(local.is_file() and not local.is_symlink())
 
     def test_a_missing_distro_package_is_named_with_its_command_and_the_run_is_pending(self) -> None:
         (self.bin / "mise").unlink()
@@ -286,14 +453,64 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(code, PENDING_EXIT, output[-3000:])
         self.assertEqual(self.calls("pacman"), ["pacman -T mise"])
         self.assertEqual(self.calls("sudo"), [], "the installer ran sudo")
+        # lazydocker is no default: the rerun names it (and the run's own --dependencies), or it would never install.
         self.assertEqual(output.strip().splitlines()[-1],
                          "[bootstrap] PENDING (distro packages the installer never installs, it runs no sudo): "
                          "sudo pacman -S --needed mise; everything else is synced. Then rerun: "
-                         f"cd {ROOT} && python3 installer/sync.py install --yes")
+                         f"cd {ROOT} && python3 installer/sync.py install --yes --components lazydocker "
+                         "--dependencies none")
         self.assertIn("Not installing aqua:jesseduffield/lazydocker now: mise is missing", output)
         # The rest ran: posting from uv-tools.toml and its configuration.
         self.assertEqual(len([call for call in self.calls("uv ") if " tool install " in call]), 1)
         self.assertTrue((self.home / ".config/posting/config.yaml").is_file())
+        # lazydocker's package step is pending: neither marked nor recorded as installed; posting is both.
+        marker = self.home / ".local/state/loomatic/lazydocker.installed"
+        self.assertFalse(marker.exists(), "lazydocker is marked installed while its package step is pending")
+        self.assertNotIn("lazydocker", self.record()["components"])
+        self.assertIn("posting", self.record()["components"])
+        self.assertFalse((self.home / ".local/bin/lazydocker").exists())
+        # Once mise is there, the printed command installs, links, marks and records it.
+        (self.bin / "mise").write_text(FAKE_MISE)
+        (self.bin / "mise").chmod(0o755)
+        self.missing = ""
+        code, output = self.rerun(self.linux(), output)
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertIn("mise install --locked aqua:jesseduffield/lazydocker", self.calls("mise "))
+        self.assertEqual(os.readlink(self.home / ".local/bin/lazydocker"),
+                         str(self.installs / "lazydocker/0.25.2/lazydocker"))
+        self.assertTrue(marker.is_file())
+        self.assertIn("lazydocker", self.record()["components"])
+
+    def test_a_pending_component_the_home_already_has_stays_marked_and_recorded(self) -> None:
+        marker = self.home / ".local/state/loomatic/lazydocker.installed"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("lazydocker installed by loomatic bootstrap\n")
+        (self.bin / "mise").unlink()
+        self.missing = "mise"
+        code, output = self.install(self.linux(), "lazydocker")
+        self.assertEqual(code, PENDING_EXIT, output[-3000:])
+        self.assertTrue(marker.is_file())
+        self.assertIn("lazydocker", self.record()["components"])
+        # An explicit install without --components would still not run its package step: the rerun names it.
+        self.assertTrue(output.strip().endswith("install --yes --components lazydocker --dependencies none"),
+                        output.strip().splitlines()[-1])
+
+    def test_without_pacman_the_packages_are_named_for_the_users_package_manager(self) -> None:
+        (self.bin / "mise").unlink()
+        (self.bin / "pacman").unlink()
+        code, output = self.install(self.linux(), "lazydocker")
+        self.assertEqual(code, PENDING_EXIT, output[-3000:])
+        self.assertIn("PENDING (distro packages the installer never installs, it runs no sudo): install mise with "
+                      "your distribution's package manager", output.strip().splitlines()[-1])
+        self.assertEqual(self.calls("sudo"), [])
+
+    def test_a_failing_pacman_query_stops_the_run(self) -> None:
+        (self.bin / "mise").unlink()
+        (self.bin / "pacman").write_text(FAKE + "echo 'error: database is locked' >&2\nexit 1\n")
+        code, output = self.install(self.linux(), "lazydocker")
+        self.assertEqual(code, 1, output[-3000:])
+        self.assertIn("pacman -T mise failed (1): error: database is locked", output)
+        self.assertFalse((self.home / ".local/state/loomatic/lazydocker.installed").exists())
 
     def test_macos_bundles_only_the_selected_brewfile_entries(self) -> None:
         code, output = self.install(self.macos(), "lazydocker")
@@ -305,6 +522,31 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(log[log.index(bundle[0]) + 1:log.index(bundle[0]) + 2], ['brew "mise"'])
         self.assertEqual(self.calls("pacman"), [])
         self.assertIn("mise install --locked aqua:jesseduffield/lazydocker", self.calls("mise "))
+
+    def test_macos_bundles_only_the_selected_entries_of_both_brewfiles(self) -> None:
+        # A fixture with entries in both Brewfiles, each claimed by its own component: one selected, one bundled.
+        repo = self.root / "repo"
+        (repo / "installer").mkdir(parents=True)
+        for name in ("linux-packages.txt", "mise.toml", "mise.lock", "uv-tools.toml"):
+            shutil.copy(INSTALLER / name, repo / "installer" / name)
+        (repo / "installer/Brewfile").write_text('brew "mise"\nbrew "fixture-core"\n')
+        (repo / "installer/Brewfile.optional").write_text('# optional\ncask "fixture-optional"\n')
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        for name in ("fixture-core", "fixture-optional"):
+            manifest["components"][name] = {**manifest["components"]["lazydocker"], "packages": {"brew": [name]}}
+        lists = package_lists()
+        self.assertEqual(lists.problems(lists.load(repo), manifest), [])
+        for selected, line in (("fixture-optional", 'cask "fixture-optional"'), ("fixture-core", 'brew "fixture-core"')):
+            with self.subTest(selected):
+                self.log.write_text("")
+                with mock.patch.dict(os.environ, self.env(), clear=True), \
+                        mock.patch("bootstrap_app.selection.detect_platform", return_value=self.macos()), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    app = BootstrapApp(repo_root=repo, home=self.home, manifest=manifest, dry_run=False)
+                    app.install_package_lists([selected, "git"])
+                log = self.log.read_text().splitlines()
+                self.assertRegex(log[0], r"^brew bundle install --no-upgrade --file=\S+/Brewfile$")
+                self.assertEqual(log[1:], [line])  # the bundle's whole Brewfile, then no other call
 
     def test_the_configuration_only_sync_runs_no_package_step(self) -> None:
         code, output = self.install(self.linux(), "lazydocker,posting,harlequin", extra=("--skip-dependency-install",))

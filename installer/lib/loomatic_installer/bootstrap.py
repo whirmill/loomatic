@@ -343,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
     pinned = app.pinned_selection()  # fails closed on a recorded name the manifest does not have
     components = app.resolve_components(packages_raw)
     dependencies = app.resolve_dependencies(dependencies_raw)
+    if split_selector(dependencies_raw or ""):
+        app.explicit_dependencies = ",".join(split_selector(dependencies_raw))  # a pending rerun keeps it
     if pinned is not None and not split_selector(packages_raw or ""):
         app.runner.log(f"Pinned selection: {', '.join(pinned)} (instead of the defaults; --unpin-selection "
                        "returns to them)")
