@@ -23,7 +23,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[3]
 KIT = REPO / "tools/gpu/providers/vast"
 FP8 = "qwen4-heretic-fp8-1m-1xpro6000"  # the profile with orchestrator and lane Pi aliases
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 sys.dont_write_bytecode = True  # importing source modules below must not dirty either checkout lib
 import vast_profiles  # noqa: E402
 import vast_llm  # noqa: E402

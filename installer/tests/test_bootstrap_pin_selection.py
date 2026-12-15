@@ -29,9 +29,9 @@ import bootstrap_app.install as bootstrap_install
 from bootstrap import BootstrapApp, BootstrapError, load_manifest
 from bootstrap_app.overlay import OVERLAY_MANIFEST
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
-# Pre-existing install record keys (scripts/bootstrap_app/selection.py). Any pinned selection
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = load_manifest(REPO / "installer/manifest.toml")
+# Pre-existing install record keys (installer/lib/loomatic_installer/bootstrap_app/selection.py). Any pinned selection
 # field recorded in installed.json lives outside these standard keys.
 STANDARD_RECORD_KEYS = frozenset({"format", "commit", "time", "repo", "components", "dependencies", "overlay"})
 
@@ -79,8 +79,8 @@ class PinSelectionTests(unittest.TestCase):
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
-        self.write_repo("config/retired-paths.json", "{}\n")
-        self.write_repo("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_text(encoding="utf-8"))
+        self.write_repo("installer/legacy/retired-paths.json", "{}\n")
+        self.write_repo("installer/manifest.toml", (REPO / "installer/manifest.toml").read_text(encoding="utf-8"))
         self.write_repo("skills/selection.toml", (REPO / "skills/selection.toml").read_text(encoding="utf-8"))
         # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
         for source in sorted({s for mapping in skill_selection.load(REPO).sources.values() for s in mapping.values()}):
@@ -142,7 +142,7 @@ class PinSelectionTests(unittest.TestCase):
         stderr_buf = io.StringIO()
         with (
             mock.patch.dict(os.environ, clean_env, clear=True),
-            mock.patch.object(bootstrap, "__file__", str(self.repo / "scripts/bootstrap.py")),
+            mock.patch.object(bootstrap, "__file__", str(self.repo / "installer/lib/loomatic_installer/bootstrap.py")),
             mock.patch.object(BootstrapApp, "doctor", return_value={"issues": []}),
             mock.patch.object(BootstrapApp, "install_dependency", autospec=True,
                               side_effect=lambda _self, name: installed_deps.append(name)),
@@ -270,7 +270,7 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(self.read_record()["commit"], c3)
 
         # Installer core change: re-syncs the pinned selection only, never unselected defaults.
-        self.write_repo("scripts/bootstrap_sync.py", "# changed\n")
+        self.write_repo("installer/lib/loomatic_installer/bootstrap_sync.py", "# changed\n")
         c4 = self.commit("installer core")
         code, synced, _deps, out, err = self.run_cli_install("--changed-since", "installed")
         self.assertEqual(code, 0, err + out)
@@ -278,13 +278,13 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(self.read_record()["commit"], c4)
 
         # Dependency table bumps: installs a pinned component's dependency, skips an unselected harness's.
-        manifest_text = (self.repo / "config/bootstrap.toml").read_text(encoding="utf-8")
+        manifest_text = (self.repo / "installer/manifest.toml").read_text(encoding="utf-8")
         claude_pin = MANIFEST["dependencies"]["claude-code"]["pinned_version"]
         nvim_min = MANIFEST["dependencies"]["neovim"]["minimum_version"]
         updated = manifest_text.replace(f'pinned_version = "{claude_pin}"', 'pinned_version = "9.9.9"', 1)
         updated = updated.replace(f'minimum_version = "{nvim_min}"', 'minimum_version = "0.99.0"', 1)
         self.assertNotEqual(updated, manifest_text)
-        self.write_repo("config/bootstrap.toml", updated)
+        self.write_repo("installer/manifest.toml", updated)
         c5 = self.commit("bump claude-code and neovim")
         code, _synced, deps, out, err = self.run_cli_install("--changed-since", "installed")
         self.assertEqual(code, 0, err + out)
@@ -395,7 +395,7 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(self.read_record()["commit"], self.base)
 
         # Remove [components.harlequin] and its [[components.harlequin.sync_roots]] from the synthetic manifest.
-        lines = (self.repo / "config/bootstrap.toml").read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = (self.repo / "installer/manifest.toml").read_text(encoding="utf-8").splitlines(keepends=True)
         filtered: list[str] = []
         skipping = False
         for line in lines:
@@ -404,7 +404,7 @@ class PinSelectionTests(unittest.TestCase):
                 skipping = stripped in ("[components.harlequin]", "[[components.harlequin.sync_roots]]")
             if not skipping:
                 filtered.append(line)
-        self.write_repo("config/bootstrap.toml", "".join(filtered))
+        self.write_repo("installer/manifest.toml", "".join(filtered))
         self.commit("drop harlequin from manifest")
 
         for args in ((), ("--changed-since", "installed")):
@@ -416,7 +416,7 @@ class PinSelectionTests(unittest.TestCase):
                 self.assertEqual(self.read_record()["commit"], self.base)
 
         # Case 2: installed.json's pinned selection itself holds an unknown or removed component name.
-        self.write_repo("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_text(encoding="utf-8"))
+        self.write_repo("installer/manifest.toml", (REPO / "installer/manifest.toml").read_text(encoding="utf-8"))
         restored = self.commit("restore manifest")
         for bad in ("no-such-component", "yazi"):
             tampered_home = self.root / f"tampered-{bad}"
@@ -447,7 +447,7 @@ class PinSelectionTests(unittest.TestCase):
 
         def run_real(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
-                [sys.executable, str(REPO / "scripts/bootstrap.py"), "install", "--yes",
+                [sys.executable, str(REPO / "installer/sync.py"), "install", "--yes",
                  "--skip-dependency-install", "--home", str(self.home), *args],
                 capture_output=True, text=True, env=env, timeout=120,
             )

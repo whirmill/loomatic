@@ -27,7 +27,7 @@ from harness_config import HOOK_PYTHON, bootstrap_python
 import bytecode_snapshot
 
 REPO = Path(__file__).resolve().parents[3]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 
 
 class ColabTests(unittest.TestCase):

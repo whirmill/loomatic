@@ -14,8 +14,8 @@ from bootstrap import BootstrapApp
 from harness_config import lane_session_command
 from render_codex_config import MANAGED_MARKER, render_codex_config
 
-ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
 SKILL = ROOT / "skills/orchestration/SKILL.md"
 TARGETS = (".agents/skills/orchestration/SKILL.md", ".claude/skills/orchestration/SKILL.md")
 

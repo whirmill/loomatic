@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 import tempfile
 import tomllib
 import unittest
@@ -12,14 +11,13 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+ROOT = Path(__file__).resolve().parents[2]
 from bootstrap import BootstrapApp  # noqa: E402
 from bootstrap_journal import BootstrapError  # noqa: E402
 from bootstrap_manifest import validate_manifest  # noqa: E402
 from gate_python import system_path  # noqa: E402
 
-MANIFEST = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
 
 
 class NpmPrefixTests(unittest.TestCase):

@@ -26,8 +26,8 @@ from bootstrap import BootstrapApp, BootstrapError  # noqa: E402
 from bootstrap_app.overlay import OVERLAY_MANIFEST, load_overlay  # noqa: E402
 from render_codex_config import render_codex_config  # noqa: E402
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 BILLING = ".config/loomatic/billing.local.toml"
 CLAUDE_DEFAULTS = {"maxEffortLevel": "high", "fastMode": False, "forceLoginMethod": "claudeai", "fallbackModel": []}
 CREDENTIALS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
@@ -170,7 +170,7 @@ class BillingOverrideTests(unittest.TestCase):
         render_codex_config(REPO, self.home)
         rendered = tomllib.loads((self.home / ".codex/config.toml").read_text())
         self.assertEqual(rendered["forced_login_method"], "chatgpt")
-        quiet = subprocess.run([sys.executable, str(REPO / "scripts/render_codex_config.py"), "--repo-root", str(REPO),
+        quiet = subprocess.run([sys.executable, str(REPO / "installer/lib/loomatic_installer/render_codex_config.py"), "--repo-root", str(REPO),
                                 "--home", str(self.home), "--dry-run"], capture_output=True, text=True, check=True)
         self.assertNotIn("billing:", quiet.stdout)
         (self.home / ".codex/config.local.toml").write_text(
@@ -179,7 +179,7 @@ class BillingOverrideTests(unittest.TestCase):
         rendered = tomllib.loads((self.home / ".codex/config.toml").read_text())
         self.assertEqual(rendered["forced_login_method"], "api")
         self.assertEqual((rendered["features"]["multi_agent"], rendered["features"]["multi_agent_v2"]), (False, False))
-        shown = subprocess.run([sys.executable, str(REPO / "scripts/render_codex_config.py"), "--repo-root", str(REPO),
+        shown = subprocess.run([sys.executable, str(REPO / "installer/lib/loomatic_installer/render_codex_config.py"), "--repo-root", str(REPO),
                                 "--home", str(self.home), "--dry-run"], capture_output=True, text=True, check=True)
         self.assertIn("billing: Codex forced_login_method = 'api' overrides the default 'chatgpt' "
                       "(~/.codex/config.local.toml)", shown.stdout)

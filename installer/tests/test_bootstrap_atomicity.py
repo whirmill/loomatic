@@ -20,7 +20,7 @@ from bootstrap import BootstrapApp, BootstrapError
 from bootstrap_app.install import INSTALL_LOCK, LOCK_TIMEOUT_ENV, install_lock
 from bootstrap_sync import apply_directory_sync_plan, plan_directory_sync
 
-SCRIPTS = Path(__file__).resolve().parent
+SCRIPTS = Path(__file__).resolve().parents[2] / "installer/lib/loomatic_installer"
 SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed", "type": "file"}]}}}
 
 
@@ -92,9 +92,9 @@ class BootstrapAtomicityTests(unittest.TestCase):
 
     def test_retired_path_rolls_back(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
-            root=Path(raw); repo=root/'repo';home=root/'home';(repo/'config').mkdir(parents=True);home.mkdir()
+            root=Path(raw); repo=root/'repo';home=root/'home';(repo/'installer/legacy').mkdir(parents=True);home.mkdir()
             (repo/'first').write_text('new');(home/'.retired').write_text('old')
-            (repo/'config/retired-paths.json').write_text(json.dumps({'first':{'~/.retired':hashlib.sha256(b'old').hexdigest()}}))
+            (repo/'installer/legacy/retired-paths.json').write_text(json.dumps({'first':{'~/.retired':hashlib.sha256(b'old').hexdigest()}}))
             manifest={'components':{'first':{'kind':'sync','sync_roots':[{'source':'first','target':'~/.first','type':'file'}]},
                                     'second':{'kind':'sync','sync_roots':[]}}}
             app=BootstrapApp(repo_root=repo,home=home,manifest=manifest,dry_run=False)

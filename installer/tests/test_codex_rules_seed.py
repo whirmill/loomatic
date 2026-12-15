@@ -8,7 +8,7 @@ import re
 import unittest
 from pathlib import Path
 
-SEED = Path(__file__).resolve().parents[1] / "dotfiles/codex/.codex/rules/default.rules"
+SEED = Path(__file__).resolve().parents[2] / "dotfiles/codex/.codex/rules/default.rules"
 TOOLS = {"rg", "jq", "fzf", "git", "gh", "docker"}
 
 

@@ -21,7 +21,7 @@ from gate_python import system_path
 from history_fixtures import former_blob
 
 REPO = Path(__file__).resolve().parents[4]
-MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
+MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 # Permanent main commit right before PR 1 moved herdr/lib/{herdr_shared,herdr_events}.py into mux/lib/.
 BASE_COMMIT = "e56f4e4"
 LIB_FILES = ("herdr_shared.py", "herdr_events.py")
@@ -172,7 +172,7 @@ def test_retired_paths_manifest_fingerprints_former_herdr_library(name: str) -> 
     expected_digest = FORMER_DIGESTS[name]
     entries = [manifest.get(component, {}).get(target) for component in ("mux", "herdr")
                if target in manifest.get(component, {})]
-    assert entries, f"{target} missing from config/retired-paths.json under mux or herdr"
+    assert entries, f"{target} missing from installer/legacy/retired-paths.json under mux or herdr"
     assert any(expected_digest in retired_paths.accepted(entry) for entry in entries), (
         f"{target} does not match pre-move SHA-256 {expected_digest}"
     )
@@ -233,8 +233,8 @@ def test_changed_since_move_selects_mux_and_herdr() -> None:
             path.write_bytes(data)
 
         git("init", "-q", "-b", "main")
-        write_bytes("config/bootstrap.toml", base_manifest)
-        write_bytes("config/retired-paths.json", base_retired)
+        write_bytes("installer/manifest.toml", base_manifest)
+        write_bytes("installer/legacy/retired-paths.json", base_retired)
         for name, data in base_files.items():
             write_bytes(f"herdr/lib/{name}", data)
         git("add", "-A")
@@ -244,8 +244,8 @@ def test_changed_since_move_selects_mux_and_herdr() -> None:
         (repo / "tools/mux/lib").mkdir(parents=True, exist_ok=True)
         for name in LIB_FILES:
             git("mv", f"herdr/lib/{name}", f"tools/mux/lib/{name}")
-        write_bytes("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_bytes())
-        write_bytes("config/retired-paths.json", (REPO / "config/retired-paths.json").read_bytes())
+        write_bytes("installer/manifest.toml", (REPO / "installer/manifest.toml").read_bytes())
+        write_bytes("installer/legacy/retired-paths.json", (REPO / "installer/legacy/retired-paths.json").read_bytes())
         git("add", "-A")
         git("commit", "-q", "-m", "move herdr library to mux")
 
@@ -268,8 +268,8 @@ def test_changed_since_mux_library_edit_selects_mux() -> None:
                                   check=True, capture_output=True, text=True).stdout.strip()
 
         git("init", "-q", "-b", "main")
-        (repo / "config").mkdir()
-        (repo / "config/retired-paths.json").write_text("{}\n")
+        (repo / "installer/legacy").mkdir(parents=True)
+        (repo / "installer/legacy/retired-paths.json").write_text("{}\n")
         (repo / "README.md").write_text("x\n")
         git("add", "-A")
         git("commit", "-q", "-m", "base")

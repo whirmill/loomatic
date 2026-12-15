@@ -476,14 +476,11 @@ class HeavyTests(unittest.TestCase):
 
     def test_installed_lane_heavy_works(self) -> None:
         # Bootstrap installs mux_heavy.py in ~/.local/lib/mux; the installed lane-heavy holds slots and writes no bytecode.
-        scripts_dir = str(ROOT / "scripts")
-        if scripts_dir not in sys.path:
-            sys.path.insert(0, scripts_dir)
         import bytecode_snapshot
         from bootstrap import BootstrapApp, load_manifest
 
         home = self.base / "installed-home"
-        app = BootstrapApp(repo_root=ROOT, home=home, manifest=load_manifest(ROOT / "config/bootstrap.toml"),
+        app = BootstrapApp(repo_root=ROOT, home=home, manifest=load_manifest(ROOT / "installer/manifest.toml"),
                            dry_run=False)
         with mock.patch.object(app.runner, "run"), contextlib.redirect_stdout(io.StringIO()):
             app.apply_install(components=["mux", "herdr"], dependencies=[], skip_dependency_install=True,
@@ -583,7 +580,6 @@ class HermeticGuardTests(unittest.TestCase):
             self.assertTrue(marker.exists())
 
     def test_the_gate_runs_every_test_with_the_guard(self) -> None:
-        sys.path.insert(0, str(ROOT / "scripts"))
         import check_all
 
         env = check_all.hermetic_env({"LANE_HEAVY_DIR": "/shared/heavy", "LANE_HEAVY_DIR_REQUIRED": "", "PATH": "/bin"})
@@ -598,7 +594,8 @@ class HermeticGuardTests(unittest.TestCase):
         # catches a call that slips through without it (lane swallows a failing status). Only a path that
         # resolves the executable counts; a bare source path used as data (check_all's registry map) does not.
         runs_tool = re.compile(r'with_name\("lane-heavy"\)|/\s*"tools/mux/bin/lane-heavy"')
-        tests = [*(ROOT / "scripts").glob("test_*.py"), *(ROOT / "tools").glob("*/tests/**/test_*.py")]
+        tests = [*(ROOT / "scripts").glob("test_*.py"), *(ROOT / "installer/tests").glob("test_*.py"),
+                 *(ROOT / "tools").glob("*/tests/**/test_*.py")]
         users = [path for path in sorted(tests) if runs_tool.search(path.read_text())]
         self.assertIn(Path(__file__).resolve(), users)
         missing = [path.name for path in users if "LANE_HEAVY_DIR" not in path.read_text()]

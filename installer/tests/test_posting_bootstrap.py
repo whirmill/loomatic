@@ -18,7 +18,7 @@ from bootstrap import BootstrapApp, load_manifest
 from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CUTOFF = "2026-12-01T00:00:00Z"
 # name: (pin, commands uv links, config source, config target)
 TOOLS = {
@@ -38,7 +38,7 @@ def executable(path: Path, text: str) -> None:
 
 
 def manifest() -> dict:
-    return load_manifest(ROOT / "config/bootstrap.toml")
+    return load_manifest(ROOT / "installer/manifest.toml")
 
 
 class PostingBootstrapTests(unittest.TestCase):

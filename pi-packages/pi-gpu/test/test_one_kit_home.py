@@ -28,7 +28,7 @@ from bootstrap import BootstrapApp  # noqa: E402
 from pi_config import PACKAGE_FILES, source_of  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 COMMON = REPO / "pi-packages/pi-gpu"
 # component, its pi-gpu extension's directory, command, state directory, recorded job (file stem, run, mux-job name),
 # exit marker, finished-job notice, launcher, a start command that needs no profile, the kit's own allowed variable

@@ -6,7 +6,7 @@ fixture repository of each test's own, build_fixture_repo, apart from the one ch
 - `.python-version` at the repository root holds one `3.<minor>` pin satisfying `pyproject.toml`
   `requires-python` and `harness_config.MIN_PYTHON`, and every workflow in `.github/workflows` reads that pin
   instead of hardcoding a Python version in `uv python install` or `uv sync`.
-- `scripts/bootstrap.py install` installs the pin with `uv` into `~/.local/share/loomatic/python` (`--no-bin`,
+- `installer/sync.py install` installs the pin with `uv` into `~/.local/share/loomatic/python` (`--no-bin`,
   never `--default`, never touching uv's global dir or `~/.local/bin`), verifies the interpreter (runs,
   `sys.version_info[:2]` equals the pin and `>= MIN_PYTHON`), and points `~/.local/lib/loomatic/python3`
   (`HOOK_PYTHON`) into `~/.local/share/loomatic/python`.
@@ -48,8 +48,7 @@ from pathlib import Path
 from typing import Any
 
 sys.dont_write_bytecode = True
-REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "scripts"))
+REPO = Path(__file__).resolve().parents[2]
 
 import bootstrap  # noqa: E402
 import gate_python  # noqa: E402

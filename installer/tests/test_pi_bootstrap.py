@@ -24,8 +24,8 @@ import skill_selection
 from bootstrap import BootstrapApp, BootstrapError, RunResult
 from pi_config import load_api_keys, load_settings, merge_settings, source_roots
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 BASELINE = load_settings(REPO / "dotfiles/pi/.pi/agent/settings.json")
 
 
@@ -553,7 +553,7 @@ class PiBootstrapTests(unittest.TestCase):
 
     def test_retired_settings_drop_only_formerly_managed_entries(self) -> None:
         declared = pi_config.retired_settings()
-        # The former RETIRED_MODELS live in dotfiles/pi/retired-settings.toml, and the declared list never clashes.
+        # The former RETIRED_MODELS live in installer/legacy/pi/retired-settings.toml, and the declared list never clashes.
         self.assertTrue({"openai/gpt-6.1-sol", "openai/gpt-6-astra"} <= set(declared.models))
         merge_settings({}, BASELINE, declared)
         web = load_settings(REPO / "dotfiles/pi/.pi/agent/web-search.json")
@@ -1032,8 +1032,8 @@ class PiBootstrapTests(unittest.TestCase):
                 old = home / ".pi/agent/packages/former-package"
                 old.mkdir(parents=True); (old / "index.ts").write_bytes(b"owned fixture")
                 manifest = {"pi": {"~/.pi/agent/packages/former-package": {"index.ts": hashlib.sha256(b"owned fixture").hexdigest()}}}
-                (repo / "config").mkdir()
-                (repo / "config/retired-paths.json").write_text(json.dumps(manifest))
+                (repo / "installer/legacy").mkdir(parents=True)
+                (repo / "installer/legacy/retired-paths.json").write_text(json.dumps(manifest))
                 if modified:
                     (old / "custom").write_text("unknown local work")
                 app = self.app(home, repo=repo)

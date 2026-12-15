@@ -20,8 +20,8 @@ import retired_paths
 from bootstrap import BootstrapApp, load_manifest
 from history_fixtures import former_blob
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 SOURCE = REPO / "dotfiles/herdr/.config/herdr/config.toml"
 
 
@@ -101,7 +101,7 @@ class HerdrBootstrapTests(unittest.TestCase):
 
     def test_sync_retires_the_former_guard_shim_only_on_an_exact_copy(self) -> None:
         """~/.local/lib/herdr/lane_authority.py, the shim that ran the moved lane guard, is retired by fingerprint
-        (config/retired-paths.json): an exact copy goes into the backup, an edited one stays and is reported."""
+        (installer/legacy/retired-paths.json): an exact copy goes into the backup, an edited one stays and is reported."""
         shim = former_blob(REPO, "f85c04e", "herdr/lib/lane_authority.py")
         relative = ".local/lib/herdr/lane_authority.py"
         self.assertEqual(retired_paths.load(REPO)["herdr"][f"~/{relative}"], hashlib.sha256(shim).hexdigest())

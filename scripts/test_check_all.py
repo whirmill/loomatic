@@ -238,7 +238,7 @@ def test_the_moved_pi_configuration_calls_for_the_pi_runtime_checks() -> None:
     # The Pi configuration left pi/ for dotfiles/pi, its provenance and project resources for skills/ (#174); each
     # still calls for the Pi checks its former path did.
     for path in ("dotfiles/pi/.pi/agent/settings.json", "dotfiles/pi/.pi/agent/models.json",
-                 "dotfiles/pi/.config/rpiv-ask-user-question/config.json", "dotfiles/pi/retired-settings.toml"):
+                 "dotfiles/pi/.config/rpiv-ask-user-question/config.json", "installer/legacy/pi/retired-settings.toml"):
         assert check_all.selected({path}, "") == ["pi"], path
     for path in ("skills/PROVENANCE.md", "skills/project-resources/README.md"):
         assert "pi" in check_all.selected({path}, ""), path
@@ -320,8 +320,8 @@ def test_selected_uses_word_boundaries_for_manifest_diff() -> None:
 
 
 def test_selected_includes_harness_config_runtime_checks() -> None:
-    # carbon-b F12: scripts/harness_config.py is imported by harness installers and must trigger runtime checks.
-    selected = set(check_all.selected({"scripts/harness_config.py"}, ""))
+    # carbon-b F12: harness_config.py is imported by harness installers and must trigger runtime checks.
+    selected = set(check_all.selected({"installer/lib/loomatic_installer/harness_config.py"}, ""))
     assert {"claude", "antigravity", "worktrunk"} <= selected, selected
 
 

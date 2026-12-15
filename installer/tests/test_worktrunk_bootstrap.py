@@ -15,8 +15,8 @@ import engram_config
 import worktrunk_config
 from bootstrap import BootstrapApp, BootstrapError
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 HERDR = {"type": "command", "command": "bash '/fixture/herdr-agent-state.sh' session", "timeout": 10}
 CLAUDE_ASYNC_EVENTS = {"UserPromptSubmit", "Notification", "Stop"}
 CLAUDE_SYNC_EVENTS = {"SessionEnd", "PermissionRequest", "PreToolUse", "WorktreeCreate", "WorktreeRemove"}

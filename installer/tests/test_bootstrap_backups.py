@@ -18,8 +18,8 @@ from unittest.mock import patch
 
 from bootstrap import BACKUP_ROOT, KEEP_RUNS, BootstrapApp, BootstrapError, prune_backups, run_backup_dir
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 
 
 @contextlib.contextmanager

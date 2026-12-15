@@ -18,8 +18,8 @@ import threading
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-CHECK = ROOT / "scripts/check_herdr_runtime.py"
+ROOT = Path(__file__).resolve().parents[2]
+CHECK = ROOT / "installer/checks/check_herdr_runtime.py"
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("check_herdr_runtime", CHECK)
 check = importlib.util.module_from_spec(spec)

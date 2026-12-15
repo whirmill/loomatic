@@ -2,8 +2,8 @@
 """Black-box tests for PR 2 of #74: `lane-heavy` is the only heavy-slot limiter name.
 
 Covers:
-- Removal & retirement: `herdr/bin/herdr-heavy` deleted, removed from `config/bootstrap.toml`, never installed,
-  fingerprinted in `config/retired-paths.json` (exact copy moves to backup; edited copy stays and is reported),
+- Removal & retirement: `herdr/bin/herdr-heavy` deleted, removed from `installer/manifest.toml`, never installed,
+  fingerprinted in `installer/legacy/retired-paths.json` (exact copy moves to backup; edited copy stays and is reported),
   and `--changed-since` deleting `herdr/bin/herdr-heavy` selects `mux` and `herdr`.
 - `lane-heavy` without the `herdr` component: default slot dir `/tmp/lane-heavy-<uid>` (via `status --json`),
   and a command in a slot sees `LANE_HEAVY_SLOT` and NOT `HERDR_HEAVY_SLOT`.
@@ -39,7 +39,7 @@ REPO = Path(__file__).resolve().parents[4]
 LANE = REPO / "tools/mux/bin/lane"
 LANE_HEAVY = REPO / "tools/mux/bin/lane-heavy"
 WT_HYDRATE = REPO / "tools/helpers/bin/wt-hydrate"
-MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
+MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 # Permanent main commit right before PR 2 removed herdr/bin/herdr-heavy.
 BASE_COMMIT = "17b9a47"
 FORMER_HERDR_HEAVY_DIGEST = "9439c7adba7187711a8af57db154d5d3dd986ca0d629353bcc5493f4aeccd8a4"
@@ -84,7 +84,7 @@ def heavy_status_json(tool: Path, env: dict[str, str]) -> tuple[subprocess.Compl
 
 
 def test_herdr_heavy_removed_from_repo_manifest_and_install() -> None:
-    """`herdr/bin/herdr-heavy` is deleted, removed from `config/bootstrap.toml`, and never installed."""
+    """`herdr/bin/herdr-heavy` is deleted, removed from `installer/manifest.toml`, and never installed."""
     herdr = MANIFEST["components"]["herdr"]
     assert not (REPO / "herdr/bin/herdr-heavy").exists()
     assert "~/.local/bin/herdr-heavy" not in herdr.get("targets", [])
@@ -101,11 +101,11 @@ def test_herdr_heavy_removed_from_repo_manifest_and_install() -> None:
 
 
 def test_retired_paths_manifest_fingerprints_herdr_heavy() -> None:
-    """`config/retired-paths.json` fingerprints `~/.local/bin/herdr-heavy` with its pre-PR-2 SHA-256."""
+    """`installer/legacy/retired-paths.json` fingerprints `~/.local/bin/herdr-heavy` with its pre-PR-2 SHA-256."""
     manifest = retired_paths.load(REPO)
     target = "~/.local/bin/herdr-heavy"
     entries = [manifest.get(comp, {}).get(target) for comp in ("mux", "herdr") if target in manifest.get(comp, {})]
-    assert entries, f"{target} missing from config/retired-paths.json under mux or herdr"
+    assert entries, f"{target} missing from installer/legacy/retired-paths.json under mux or herdr"
     assert any(FORMER_HERDR_HEAVY_DIGEST in retired_paths.accepted(entry) for entry in entries), (
         f"{target} does not match pre-PR-2 SHA-256 {FORMER_HERDR_HEAVY_DIGEST}"
     )
@@ -163,16 +163,16 @@ def test_changed_since_herdr_heavy_deletion_selects_mux_and_herdr() -> None:
             path.write_bytes(data)
 
         git("init", "-q", "-b", "main")
-        write_bytes("config/bootstrap.toml", base_manifest)
-        write_bytes("config/retired-paths.json", base_retired)
+        write_bytes("installer/manifest.toml", base_manifest)
+        write_bytes("installer/legacy/retired-paths.json", base_retired)
         write_bytes("herdr/bin/herdr-heavy", base_tool)
         git("add", "-A")
         git("commit", "-q", "-m", "base")
         base_ref = git("rev-parse", "HEAD")
 
         git("rm", "-q", "herdr/bin/herdr-heavy")
-        write_bytes("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_bytes())
-        write_bytes("config/retired-paths.json", (REPO / "config/retired-paths.json").read_bytes())
+        write_bytes("installer/manifest.toml", (REPO / "installer/manifest.toml").read_bytes())
+        write_bytes("installer/legacy/retired-paths.json", (REPO / "installer/legacy/retired-paths.json").read_bytes())
         git("add", "-A")
         git("commit", "-q", "-m", "delete herdr-heavy")
 

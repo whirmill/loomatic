@@ -23,8 +23,8 @@ from hook_fixtures import dual_lane_command, legacy_hook_command
 from render_contracts import render
 from gate_python import system_path
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"],
             *MANIFEST["aliases"]["dependencies"]["agent-checks"]]
 BASELINE = json.loads((REPO / antigravity_config.SETTINGS_SOURCE).read_text())

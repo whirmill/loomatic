@@ -23,8 +23,8 @@ import herdr_agents
 from bootstrap import BootstrapApp
 from gate_python import system_path
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 FAKE = f"""#!{sys.executable}
 import json, os, sys
 from pathlib import Path
@@ -146,7 +146,7 @@ class HerdrAgentSetupTests(unittest.TestCase):
                                      deps_only=False)
         self.assertIn("[bootstrap] Herdr agent setup: installed codex, pi, antigravity-cli", output.getvalue())
         # --changed-since: a change to the step's module re-syncs the herdr component.
-        self.assertIn("scripts/herdr_agents.py", self.app().component_sources("herdr"))
+        self.assertIn("installer/lib/loomatic_installer/herdr_agents.py", self.app().component_sources("herdr"))
         self.assertTrue(any("herdr integration install" in line
                             for line in MANIFEST["components"]["herdr"]["consequences"]))
 

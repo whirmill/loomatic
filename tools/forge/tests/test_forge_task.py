@@ -948,10 +948,10 @@ printf '%s\\n' 'private command output'; printf '%s\\n' 'private stderr' >&2'''
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             repo, home, fake_bin = root / "repo", root / "home", root / "bin"
-            (repo / "scripts").mkdir(parents=True)
+            (repo / "installer").mkdir(parents=True)
             fake_bin.mkdir()
             marker = root / "ran.json"
-            (repo / "scripts/bootstrap.py").write_text(
+            (repo / "installer/sync.py").write_text(
                 "import json, sys\n"
                 "from pathlib import Path\n"
                 f"Path({str(marker)!r}).write_text(json.dumps({{'exe': sys.executable, 'argv': sys.argv[1:]}}))\n"

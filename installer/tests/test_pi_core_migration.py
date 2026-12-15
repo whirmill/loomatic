@@ -2,8 +2,8 @@
 """Migration of a Pi home from herdr-lane-wait and pi-rex-status to the one loomatic-core package (#130).
 
 A home installed before the merge has both old package directories and their settings.json entries. The next sync
-must leave only loomatic-core: config/retired-paths.json archives each exact old directory into the bootstrap
-backup, dotfiles/pi/retired-settings.toml drops the two entries, and a directory with a user edit stays where it is.
+must leave only loomatic-core: installer/legacy/retired-paths.json archives each exact old directory into the bootstrap
+backup, installer/legacy/pi/retired-settings.toml drops the two entries, and a directory with a user edit stays where it is.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ import pi_config
 import retired_paths
 from bootstrap import BootstrapApp
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 # The last main commit with the two packages: the pre-change layout the end-to-end test installs first.
 PRE_CHANGE = "35dabe08d3bab8ce84afce3f3fe5715ddc3e4728"
 OLD = {"herdr-lane-wait": "./packages/herdr-lane-wait", "pi-rex-status": "./packages/pi-rex-status"}
@@ -117,7 +117,7 @@ class RetirementManifestTests(unittest.TestCase):
                 self.assertRegex(digest, r"^[0-9a-f]{64}$")
 
     def test_retired_settings_drop_both_entries_and_the_baseline_has_the_core(self) -> None:
-        retired = tomllib.loads((REPO / "dotfiles/pi/retired-settings.toml").read_text())
+        retired = tomllib.loads((REPO / "installer/legacy/pi/retired-settings.toml").read_text())
         self.assertLessEqual(set(OLD.values()), {item for item in retired["packages"] if isinstance(item, str)})
         baseline = sources(REPO / "dotfiles/pi/.pi/agent/settings.json")
         self.assertIn(CORE, baseline)
@@ -147,7 +147,7 @@ class FixtureMigrationTests(unittest.TestCase):
                         (packages / name / file).parent.mkdir(parents=True, exist_ok=True)
                         (packages / name / file).write_bytes(content)
                         manifest["pi"][relative][file] = hashlib.sha256(content).hexdigest()
-                (repo / "config").mkdir()
+                (repo / "installer/legacy").mkdir(parents=True)
                 (repo / retired_paths.MANIFEST).write_text(json.dumps(manifest))
                 baseline: dict[str, Any] = json.loads((REPO / "dotfiles/pi/.pi/agent/settings.json").read_text())
                 index = baseline["packages"].index(CORE)
@@ -155,7 +155,7 @@ class FixtureMigrationTests(unittest.TestCase):
                 (home / ".pi/agent/settings.json").write_text(json.dumps(baseline, indent=2) + "\n")
                 if edited:
                     (packages / "herdr-lane-wait/local.ts").write_text("unknown local work\n")
-                bootstrap_manifest = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+                bootstrap_manifest = tomllib.loads((REPO / "installer/manifest.toml").read_text())
                 app = BootstrapApp(repo_root=repo, home=home, manifest=bootstrap_manifest, dry_run=False)
                 with unittest.mock.patch.dict("os.environ", {"OPENROUTER_API_KEY": "", "ANTHROPIC_API_KEY": "",
                                                              "ZAI_API_KEY": ""}), \

@@ -15,8 +15,8 @@ import bootstrap_pins
 import unittest
 from bootstrap_pins import build_report, compare, normalize_tag, render_text, upstream_source, version_key
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_PATH = REPO_ROOT / "config/bootstrap.toml"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MANIFEST_PATH = REPO_ROOT / "installer/manifest.toml"
 EXPECTED_SOURCES = {
     "codex-cli": ("github", "openai/codex"),
     "claude-code": ("npm", "@anthropic-ai/claude-code"),

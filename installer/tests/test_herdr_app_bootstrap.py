@@ -21,14 +21,14 @@ from bootstrap_journal import BootstrapError, RunResult
 from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_URL = "https://releases.herdr.dev/core/latest.json"
 CORE = b"#!/bin/sh\necho 'hc 0.1.23'\n"
 MARKER = "~/.local/state/loomatic/herdr-app.installed"
 
 
 def manifest() -> dict:
-    return load_manifest(ROOT / "config/bootstrap.toml")
+    return load_manifest(ROOT / "installer/manifest.toml")
 
 
 def tarball(binary: bytes = CORE) -> bytes:

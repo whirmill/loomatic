@@ -17,7 +17,7 @@ from bootstrap import BootstrapApp, BootstrapError
 from bootstrap_downloads import DEFAULT_TIMEOUT, extract_archive, fetch
 from bootstrap_app.install import InstallTerminated
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -60,7 +60,7 @@ def expect_rejected(payload: bytes, suffix: str, message: str) -> None:
 def quiet_app(home: Path) -> BootstrapApp:
     from bootstrap import load_manifest
 
-    app = BootstrapApp(repo_root=ROOT, home=home, manifest=load_manifest(ROOT / "config/bootstrap.toml"), dry_run=False)
+    app = BootstrapApp(repo_root=ROOT, home=home, manifest=load_manifest(ROOT / "installer/manifest.toml"), dry_run=False)
     app.manifest_digest_for_url = lambda url: "0" * 64
     return app
 
@@ -117,10 +117,10 @@ class BootstrapDownloadSafetyTests(unittest.TestCase):
                 raise AssertionError("digest mismatch was accepted")
 
     def test_antigen_uses_verified_manifest_download(self) -> None:
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[2]
         from bootstrap import load_manifest
 
-        manifest = load_manifest(root / "config/bootstrap.toml")
+        manifest = load_manifest(root / "installer/manifest.toml")
         installer = manifest["dependencies"]["antigen"]["installers"]["default"]
         with tempfile.TemporaryDirectory() as raw_home:
             app = BootstrapApp(repo_root=root, home=Path(raw_home), manifest=manifest, dry_run=False)

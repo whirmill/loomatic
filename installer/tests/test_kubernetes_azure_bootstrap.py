@@ -23,7 +23,7 @@ from bootstrap import BootstrapApp, load_manifest
 from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PINS = {"kubectl": "1.37.4", "helm": "4.3.3", "kubelogin": "0.2.22", "k9s": "0.60.0", "stern": "1.35.0",
         "argocd": "3.6.6", "azure-cli": "2.94.1"}
 ARCHIVES = ("kubectl", "helm", "kubelogin", "k9s", "stern", "argocd")
@@ -54,7 +54,7 @@ def ensure(condition: bool, message: str) -> None:
 
 
 def manifest() -> dict:
-    return load_manifest(ROOT / "config/bootstrap.toml")
+    return load_manifest(ROOT / "installer/manifest.toml")
 
 
 def script(name: str, version: str) -> bytes:

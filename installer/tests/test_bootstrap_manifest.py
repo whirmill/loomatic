@@ -88,15 +88,15 @@ def stdin_that_never_ends():
 
 class BootstrapManifestTests(unittest.TestCase):
     def test_repository_manifest_is_supply_chain_ready(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        manifest = load_manifest(root / "config/bootstrap.toml")
+        root = Path(__file__).resolve().parents[2]
+        manifest = load_manifest(root / "installer/manifest.toml")
         ensure(manifest["dependencies"]["playwright-cli"]["requires"] == ["nvm"], "Focused browser bootstrap lacks npm prerequisite")
         issues = validate_manifest(manifest)
         ensure(not issues, f"repository manifest has supply-chain issues: {issues}")
 
     def test_antigen_is_pinned_and_checksum_verified(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        installer_config = load_manifest(root / "config/bootstrap.toml")["dependencies"]["antigen"]["installers"]["default"]
+        root = Path(__file__).resolve().parents[2]
+        installer_config = load_manifest(root / "installer/manifest.toml")["dependencies"]["antigen"]["installers"]["default"]
         revision = installer_config["revision"]
         ensure(installer_config["method"] == "download-file", "Antigen does not use the verified file installer")
         ensure(len(revision) == 40, "Antigen is not pinned to an immutable commit")
@@ -104,8 +104,8 @@ class BootstrapManifestTests(unittest.TestCase):
         ensure(len(installer_config["sha256"]) == 64, "Antigen does not have a SHA-256 digest")
 
     def test_herdr_defaults_and_platform_installers(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        manifest = load_manifest(root / "config/bootstrap.toml")
+        root = Path(__file__).resolve().parents[2]
+        manifest = load_manifest(root / "installer/manifest.toml")
         config = manifest["dependencies"]["herdr"]
         ensure(config["pinned_version"] == "0.9.5", "herdr pin drifted")
         for platform in ("darwin", "linux", "default"):
@@ -140,8 +140,8 @@ class BootstrapManifestTests(unittest.TestCase):
                     raise AssertionError("unsupported herdr architecture was accepted")
 
     def test_herdr_download_exact_version_and_replacement(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        manifest = load_manifest(root / "config/bootstrap.toml")
+        root = Path(__file__).resolve().parents[2]
+        manifest = load_manifest(root / "installer/manifest.toml")
         config = manifest["dependencies"]["herdr"]
         default = config["installers"]["default"]
         url = default["urls"]["linux-x64"]
@@ -194,8 +194,8 @@ class BootstrapManifestTests(unittest.TestCase):
                     download.assert_called_once_with(url, sha256=default["sha256"][url])
 
     def test_rex_is_a_linux_only_pin_disjoint_from_the_darwin_shim(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        manifest = load_manifest(root / "config/bootstrap.toml")
+        root = Path(__file__).resolve().parents[2]
+        manifest = load_manifest(root / "installer/manifest.toml")
         config = manifest["dependencies"]["rex"]
         default = config["installers"]["default"]
         commit = default["release_commit"]
@@ -279,8 +279,8 @@ class BootstrapManifestTests(unittest.TestCase):
 
     def test_harness_pins_are_exact_and_validated(self) -> None:
         from copy import deepcopy
-        root = Path(__file__).resolve().parents[1]
-        manifest = load_manifest(root / "config/bootstrap.toml")
+        root = Path(__file__).resolve().parents[2]
+        manifest = load_manifest(root / "installer/manifest.toml")
         for name, pinned in HARNESS_PINS.items():
             config = manifest["dependencies"][name]
             ensure(config.get("pinned_version") == pinned and "minimum_version" not in config, f"{name} is not pinned exactly")
@@ -317,8 +317,8 @@ class BootstrapManifestTests(unittest.TestCase):
         ensure(all(broken), f"invalid pins were accepted: {broken}")
 
     def test_npm_tools_are_pinned_exactly(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        manifest = load_manifest(root / "config/bootstrap.toml")
+        root = Path(__file__).resolve().parents[2]
+        manifest = load_manifest(root / "installer/manifest.toml")
         dependencies = manifest["dependencies"]
         for name, config in dependencies.items():
             for installer_name, installer in config.get("installers", {}).items():
@@ -347,7 +347,7 @@ class BootstrapManifestTests(unittest.TestCase):
                     app.install_dependency(name)
             ensure(all(f"{name} already present" in logged for name in EXACT_TOOL_PINS), f"probe output: {logged}")
             names = ",".join(EXACT_TOOL_PINS)
-            result = subprocess.run([sys.executable, str(root / "scripts/bootstrap.py"), "doctor", "--home", raw,
+            result = subprocess.run([sys.executable, str(root / "installer/sync.py"), "doctor", "--home", raw,
                                      "--components", "none", "--dependencies", names, "--format", "json"],
                                     capture_output=True, text=True, check=True)
             report = json.loads(result.stdout)
@@ -372,7 +372,7 @@ class BootstrapManifestTests(unittest.TestCase):
                 "components": {"kit": {"kind": "dependencies", "installed_marker": "~/.local/state/loomatic/kit.x"}}}
         ensure(any("installed_marker" in issue for issue in validate_manifest(deps)), "dependencies marker not checked")
         # Every opt-in component of the real manifest follows the rule.
-        real = load_manifest(Path(__file__).resolve().parents[1] / "config/bootstrap.toml")
+        real = load_manifest(Path(__file__).resolve().parents[2] / "installer/manifest.toml")
         defaults = {name for names in real["defaults"]["components"].values() for name in names}
         for name, component in real["components"].items():
             if name not in defaults:
@@ -390,8 +390,8 @@ class BootstrapManifestTests(unittest.TestCase):
         for kind, value in (("sync_pi", "2026-11-03"), ("sync_pi", 20261103), ("sync", "2026-11-03T00:00:00Z")):
             ensure(any("npm_before" in issue for issue in validate_manifest(manifest(kind, value))),
                    f"npm_before {value!r} on {kind} was accepted")
-        root = Path(__file__).resolve().parents[1]
-        pi = load_manifest(root / "config/bootstrap.toml")["components"]["pi"]
+        root = Path(__file__).resolve().parents[2]
+        pi = load_manifest(root / "installer/manifest.toml")["components"]["pi"]
         ensure(bool(pi.get("npm_before")), "the pi component lacks the npm_before cutoff its local lockfiles need")
 
     def test_rejects_missing_or_invalid_digest(self) -> None:
@@ -513,8 +513,8 @@ class BootstrapManifestTests(unittest.TestCase):
             ensure(zsh_probes == ["antigen", "antigen"], f"zsh implicit Antigen preflight changed: {zsh_probes}")
 
     def test_nvm_prerequisite_is_installable_in_order(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        config = load_manifest(root / "config/bootstrap.toml")
+        root = Path(__file__).resolve().parents[2]
+        config = load_manifest(root / "installer/manifest.toml")
         ensure(config["dependencies"]["nvm"]["requires"] == ["curl"], "nvm prerequisite drifted")
         with tempfile.TemporaryDirectory() as raw:
             ui = BootstrapApp(repo_root=root, home=Path(raw), manifest={"dependencies": {"nvm": {"requires": ["curl"]}, "curl": {}}}, dry_run=True)
@@ -530,8 +530,8 @@ class BootstrapManifestTests(unittest.TestCase):
             ensure(installed == ["curl", "nvm"], f"prerequisite installation order wrong: {installed}")
 
     def test_retired_opencode_and_fff_mcp_surfaces_are_absent(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        manifest_path = root / "config/bootstrap.toml"
+        root = Path(__file__).resolve().parents[2]
+        manifest_path = root / "installer/manifest.toml"
         manifest = load_manifest(manifest_path)
         manifest_text = manifest_path.read_text(encoding="utf-8").lower()
         ensure("opencode" not in manifest["components"], "OpenCode remains a bootstrap component")

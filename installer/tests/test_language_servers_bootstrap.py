@@ -27,7 +27,7 @@ from bootstrap_journal import BootstrapError
 from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = {"darwin-arm64": ("darwin", "arm64"), "darwin-x64": ("darwin", "x86_64"),
              "linux-x64": ("linux", "x86_64"), "linux-arm64": ("linux", "aarch64")}
 DEFAULT_SERVERS = ["lsp-markdown", "lsp-web", "lsp-js-ts", "lsp-lua", "lsp-python", "lsp-bash", "lsp-docker",
@@ -58,7 +58,7 @@ def ensure(condition: bool, message: str) -> None:
 
 
 def manifest() -> dict:
-    return load_manifest(ROOT / "config/bootstrap.toml")
+    return load_manifest(ROOT / "installer/manifest.toml")
 
 
 def script(output: str) -> bytes:
@@ -238,7 +238,7 @@ class LanguageServerBootstrapTests(unittest.TestCase):
     def test_doctor_reports_opt_in_servers_without_installing_them(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             names = ",".join(OPT_IN_SERVERS)
-            result = subprocess.run([sys.executable, str(ROOT / "scripts/bootstrap.py"), "doctor", "--home", raw,
+            result = subprocess.run([sys.executable, str(ROOT / "installer/sync.py"), "doctor", "--home", raw,
                                      "--components", "none", "--dependencies", "lsp-extra", "--format", "json"],
                                     capture_output=True, text=True, check=True,
                                     env={**os.environ, "PATH": system_path()})

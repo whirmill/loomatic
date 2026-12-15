@@ -16,8 +16,8 @@ from bootstrap import BootstrapApp, load_manifest
 from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 NVM_CONFIG = MANIFEST["dependencies"]["nvm"]
 NVM_INSTALLER = NVM_CONFIG["installers"]["default"]
 

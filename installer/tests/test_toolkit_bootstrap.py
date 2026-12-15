@@ -21,7 +21,7 @@ from bootstrap import BootstrapApp, load_manifest
 from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 MANAGERS = {"brew", "apt-get", "dnf", "yay", "pacman"}
 # Default tools from the native package manager: dependency -> its package on each manager.
 PACKAGE_DEFAULTS = {
@@ -54,7 +54,7 @@ def ensure(condition: bool, message: str) -> None:
 
 
 def manifest() -> dict:
-    return load_manifest(ROOT / "config/bootstrap.toml")
+    return load_manifest(ROOT / "installer/manifest.toml")
 
 
 class ToolkitBootstrapTests(unittest.TestCase):

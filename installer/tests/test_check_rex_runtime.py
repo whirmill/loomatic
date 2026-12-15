@@ -15,13 +15,9 @@ import unittest.mock
 from pathlib import Path
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
-CHECK = ROOT / "scripts/check_rex_runtime.py"
-sys.path.insert(0, str(ROOT / "scripts"))
-try:
-    import check_rex_runtime
-finally:
-    sys.path.remove(str(ROOT / "scripts"))
+ROOT = Path(__file__).resolve().parents[2]
+CHECK = ROOT / "installer/checks/check_rex_runtime.py"
+import check_rex_runtime  # noqa: E402
 # Every --help lists every flag the helpers pass (FAKE_REX_LOST drops one).
 HELP = "\n".join(sorted({flag for flags in check_rex_runtime.CLI.values() for flag in flags}))
 FAKE = r'''#!/usr/bin/env python3
@@ -159,16 +155,12 @@ class RexRuntimeCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("rex is not on PATH", result.stderr)
         # The rex component brings Rex.app (its rex-app cask): no "install it by hand".
-        self.assertIn("Rex.app from the rex-app cask (python3 scripts/bootstrap.py install --yes --components rex)",
+        self.assertIn("Rex.app from the rex-app cask (python3 installer/sync.py install --yes --components rex)",
                       result.stderr)
 
     def test_the_shim_without_rex_app_is_a_missing_rex_cli(self) -> None:
         # check_all.py skips the check there (missing_rex_cli); run by hand, it still fails with the remedy.
-        sys.path.insert(0, str(ROOT / "scripts"))
-        try:
-            import check_rex_runtime
-        finally:
-            sys.path.remove(str(ROOT / "scripts"))
+        import check_rex_runtime
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw).resolve()
             shim = base / "rex"

@@ -20,8 +20,8 @@ sys.dont_write_bytecode = True
 from bootstrap import BootstrapApp, BootstrapError, load_manifest
 from bootstrap_app.overlay import OVERLAY_MANIFEST, OverlaySelection, SelectionCatalog, load_overlay
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed",
                                                                      "type": "file"}]}}}
 SECRET_TEXT = "overlay-fixture-secret-value"
@@ -329,7 +329,7 @@ class OverlayTests(unittest.TestCase):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("XDG_", "LOOMATIC_")) and key != "CODEX_HOME"}
         env.update(HOME=str(self.home), CLAUDE_CONFIG_DIR="")
-        return subprocess.run([sys.executable, str(REPO / "scripts/bootstrap.py"), "install", "--yes",
+        return subprocess.run([sys.executable, str(REPO / "installer/sync.py"), "install", "--yes",
                                "--skip-dependency-install", "--home", str(self.home), *args],
                               capture_output=True, text=True, env=env, timeout=300)
 
@@ -337,7 +337,7 @@ class OverlayTests(unittest.TestCase):
         return json.loads((self.home / ".local/state/loomatic/installed.json").read_text())
 
     def contracts_agree(self) -> None:
-        checked = subprocess.run([sys.executable, str(REPO / "scripts/render_contracts.py"), "--installed",
+        checked = subprocess.run([sys.executable, str(REPO / "installer/sync.py"), "render-contracts", "--installed",
                                   "--home", str(self.home)], capture_output=True, text=True)
         self.assertEqual(checked.returncode, 0, checked.stderr)
 

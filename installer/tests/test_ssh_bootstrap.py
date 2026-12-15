@@ -18,7 +18,7 @@ from bootstrap import BootstrapApp, load_manifest
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 
 TEMPLATE = "ssh/.ssh/config.macos.example"  # the macOS template earlier installs copied (Linux got an empty file)
 EMPTY = hashlib.sha256(b"").hexdigest()
@@ -43,7 +43,7 @@ class SshBootstrapTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def install(self, platform: object) -> tuple[BootstrapApp, str]:
-        app = BootstrapApp(repo_root=REPO, home=self.home, manifest=load_manifest(REPO / "config/bootstrap.toml"),
+        app = BootstrapApp(repo_root=REPO, home=self.home, manifest=load_manifest(REPO / "installer/manifest.toml"),
                            dry_run=False)
         app.platform = platform  # type: ignore[assignment]
         output = io.StringIO()

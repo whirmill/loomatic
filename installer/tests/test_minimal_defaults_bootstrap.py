@@ -27,8 +27,8 @@ from bootstrap_platforms import BasePlatform, LinuxPlatform, MacOSPlatform
 from gate_python import system_path
 from loomatic_paths import INSTALL_RECORD
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST_PATH = REPO / "config/bootstrap.toml"
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST_PATH = REPO / "installer/manifest.toml"
 
 DEFAULT_COMPONENTS_WITH_REX = [
     "zsh", "rex", "mux", "codex", "pi", "claude", "antigravity",
@@ -194,7 +194,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         return subprocess.run(
             [
                 sys.executable,
-                str(REPO / "scripts/bootstrap.py"),
+                str(REPO / "installer/sync.py"),
                 "install",
                 "--yes",
                 "--skip-dependency-install",
@@ -501,8 +501,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                 target.write_text(text, encoding="utf-8")
 
             git("init", "-q", "-b", "main")
-            write_repo("config/bootstrap.toml", manifest_text)
-            write_repo("config/retired-paths.json", "{}\n")
+            write_repo("installer/manifest.toml", manifest_text)
+            write_repo("installer/legacy/retired-paths.json", "{}\n")
             write_repo("dotfiles/nvim/.config/nvim/init.lua", "-- base\n")
             write_repo("dotfiles/ssh/.ssh/config", "Host *\n  AddKeysToAgent no\n")
             write_repo("dotfiles/ssh/.ssh/config.local.example", "# example\n")
@@ -513,7 +513,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
 
             write_repo("dotfiles/nvim/.config/nvim/init.lua", "-- updated\n")
             write_repo("dotfiles/ssh/.ssh/config", "Host *\n  AddKeysToAgent no\n  ServerAliveInterval 60\n")
-            write_repo("config/bootstrap.toml", bump_stylua_pin(manifest_text))
+            write_repo("installer/manifest.toml", bump_stylua_pin(manifest_text))
             git("add", "-A")
             git("commit", "-q", "-m", "update nvim, ssh and stylua")
 

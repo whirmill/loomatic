@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-sys.dont_write_bytecode = True  # importing the runtime check below must not write into scripts/
+sys.dont_write_bytecode = True  # importing the runtime check below must not write into installer/checks/
 
 import check_claude_runtime
 import claude_config
@@ -28,8 +28,8 @@ from bootstrap import BootstrapApp, BootstrapError
 from gate_python import system_path
 from harness_config import HOOK_PYTHON
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"],
             *MANIFEST["aliases"]["dependencies"]["agent-checks"]]
 BASELINE = claude_config.read_settings(REPO / "dotfiles/claude/.claude/settings.json")

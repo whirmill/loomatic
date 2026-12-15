@@ -20,7 +20,7 @@ from bootstrap import BootstrapApp, BootstrapError
 from bootstrap_app.overlay import OVERLAY_MANIFEST, configured_mux_backend
 from bootstrap_tui import BootstrapTUI
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed",
                                                                      "type": "file"}]}}}
 CONFIG = ".config/mux/config.toml"
@@ -162,7 +162,7 @@ class MuxBackendCommandLineTests(unittest.TestCase):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("XDG_", "LOOMATIC_")) and key != "CODEX_HOME"}
         env.update(HOME=str(self.home), CLAUDE_CONFIG_DIR="")
-        return subprocess.run([sys.executable, str(REPO / "scripts/bootstrap.py"), "install", "--yes",
+        return subprocess.run([sys.executable, str(REPO / "installer/sync.py"), "install", "--yes",
                                "--skip-dependency-install", "--home", str(self.home), *args],
                               capture_output=True, text=True, env=env, timeout=300)
 

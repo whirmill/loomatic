@@ -28,8 +28,8 @@ from bootstrap import BootstrapApp
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 STUB = """---
 name: rex
 description: Use the rex CLI to manage Rex sessions.
@@ -296,8 +296,8 @@ class RexAgentSetupTests(unittest.TestCase):
         self.assertTrue(any("rex skill setup --agent claude --agent codex --agent pi --session-naming=false"
                             in line for line in component["consequences"]))
         # --changed-since: a change to the step's module re-syncs the rex component (and antigravity, which imports it).
-        self.assertIn("scripts/rex_agents.py", self.app().component_sources("rex"))
-        self.assertIn("scripts/rex_agents.py", self.app().installer_paths("antigravity_config.py"))
+        self.assertIn("installer/lib/loomatic_installer/rex_agents.py", self.app().component_sources("rex"))
+        self.assertIn("installer/lib/loomatic_installer/rex_agents.py", self.app().installer_paths("antigravity_config.py"))
         self.assertNotIn("does not run rex skill setup", " ".join(component["consequences"]))
 
 

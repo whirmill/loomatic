@@ -22,7 +22,7 @@ from bootstrap import BootstrapApp, BootstrapError
 
 
 # The delta component's last managed files (repository history was squashed, so frozen here): the git sync
-# retires an exact copy (config/retired-paths.json).
+# retires an exact copy (installer/legacy/retired-paths.json).
 DELTA_GITCONFIG = (
     b'# Managed by the opt-in delta component (docs/delta.md); ~/.gitconfig includes it\n'
     b'# before ~/.gitconfig.local, so a local core.pager or interactive.diffFilter wins.\n'
@@ -119,8 +119,8 @@ import pwd
 import shutil
 
 script, protected, *preview_args = sys.argv[1:]
-repo = os.path.dirname(os.path.dirname(script))
-manifest = os.path.join(repo, 'config', 'bootstrap.toml')
+repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(script))))
+manifest = os.path.join(repo, 'installer', 'manifest.toml')
 with open(script, 'rb') as source:
     code = compile(source.read(), script, 'exec')
 sys.argv = [script, *preview_args]
@@ -262,7 +262,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ):
                 ensure(bootstrap.main(["preview", "--format", "json"]) == 0, "default preview failed")
                 report = json.loads(output.getvalue())
-                manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[1] / "config/bootstrap.toml")
+                manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[3] / "installer/manifest.toml")
                 defaults = manifest["defaults"]
                 ensure(report["selection"] == {"components": "platform_default", "dependencies": "platform_default"},
                        "default selection not identified")
@@ -499,7 +499,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
             repo, home = root / "repo", root / "home"
             old, edited = b"former managed\n", b"former managed\n# local edit\n"
             digest = hashlib.sha256(old).hexdigest()
-            (repo / "config").mkdir(parents=True)
+            (repo / "installer/legacy").mkdir(parents=True)
             (repo / retired_paths.MANIFEST).write_text(json.dumps({"pi": {
                 "~/.pi/agent/prompts/old.md": [hashlib.sha256(b"older\n").hexdigest(), digest],
                 "~/.pi/agent/skills/old": {"SKILL.md": digest},
@@ -543,7 +543,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
     def test_retired_ghostty_and_tmux_files_leave_with_the_zsh_sync(self) -> None:
         # The removed tmux and ghostty components cannot retire their own files (a removed name is never synced):
         # the default zsh component does, from the real manifest, for the last managed revision of each file.
-        repo = Path(__file__).resolve().parents[1]
+        repo = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
             # The marker text changed with the rename: either text is a bootstrap-written marker.
@@ -583,7 +583,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
     def test_retired_codex_profile_and_mcp_census_leave_with_the_codex_sync(self) -> None:
         # The inactive experimental profile and the MCP census are no longer installed: the codex component
         # retires an exact copy of their last managed revision and keeps (and reports) an edited one.
-        repo = Path(__file__).resolve().parents[1]
+        repo = Path(__file__).resolve().parents[2]
         ensure(not (repo / "dotfiles/codex/.codex/experimental.config.toml").exists()
                and not (repo / "dotfiles/codex/.codex/mcp-selection.toml").exists(), "a retired Codex source is still shipped")
         with tempfile.TemporaryDirectory() as raw:
@@ -616,7 +616,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
     def test_retired_glow_files_leave_with_the_zsh_sync(self) -> None:
         # The removed glow component's config (one source, synced to glow's native path per platform), markers and
         # pinned release directory per platform archive (with its ~/.local/bin/glow link) leave with the zsh sync.
-        repo = Path(__file__).resolve().parents[1]
+        repo = Path(__file__).resolve().parents[2]
         ensure(not (repo / "glow").exists(), "the glow sources are still shipped")
         entries = retired_paths.load(repo)["zsh"]
         ensure({next(iter(tree)).split("/")[0] for tree in entries["~/.local/share/glow/3.1.0"]} == {
@@ -648,7 +648,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # The removed gh-dash component: the git sync retires its exact files, marker and raw-binary release
         # directory (one per platform, the binary's SHA-256 being the download's); its config is checked by
         # digest only (too long to inline), an edited one stays.
-        repo = Path(__file__).resolve().parents[1]
+        repo = Path(__file__).resolve().parents[2]
         ensure(not (repo / "gh-dash").exists(), "the gh-dash sources are still shipped")
         entries = retired_paths.load(repo)["git"]
         ensure([set(tree) for tree in entries["~/.local/share/gh-dash/4.27.0"]] == [{"gh-dash"}, {"gh-dash"}],
@@ -680,7 +680,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # The removed yazi component (its config was nvim's opener): the nvim sync retires its exact config, markers
         # and pinned release directory (one tree per platform archive, with its ~/.local/bin/yazi link); an edited
         # config or release directory stays, with its link, and is reported.
-        repo = Path(__file__).resolve().parents[1]
+        repo = Path(__file__).resolve().parents[2]
         ensure(not (repo / "yazi").exists(), "the yazi sources are still shipped")
         entries = retired_paths.load(repo)["nvim"]
         trees = entries["~/.local/share/yazi/26.9.1"]
@@ -728,7 +728,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
     def test_retired_lnav_and_jless_leave_with_the_mux_sync(self) -> None:
         # The removed lnav-jless component synced no files: the mux sync retires its marker and the two pinned
         # release directories (one tree per platform archive, each with its ~/.local/bin link, as above).
-        repo = Path(__file__).resolve().parents[1]
+        repo = Path(__file__).resolve().parents[2]
         entries = retired_paths.load(repo)["mux"]
         ensure([set(tree) for tree in entries["~/.local/share/lnav/0.14.1"]]
                == [{"lnav-0.14.1/lnav", "lnav-0.14.1/lnav.1", "lnav-0.14.1/NEWS.md", "lnav-0.14.1/README"}] * 2,
@@ -752,8 +752,8 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # Elixir is no longer a dependency: Loomatic's own ElixirLS release leaves with the nvim sync, a package
         # manager's or Mason's copy stays, and the first install after the change (the record still names it)
         # prints the command that removes it, running nothing.
-        repo = Path(__file__).resolve().parents[1]
-        manifest = bootstrap.load_manifest(repo / "config/bootstrap.toml")
+        repo = Path(__file__).resolve().parents[2]
+        manifest = bootstrap.load_manifest(repo / "installer/manifest.toml")
         ensure(not {"elixir", "lsp-elixir"} & set(manifest["dependencies"]), "Elixir is still a dependency")
         trees = retired_paths.load(repo)["nvim"]["~/.local/share/elixir-ls/v0.31.1"]
         ensure("language_server.sh" in trees and len(trees) == 17, "the ElixirLS release tree is not the archive's")
@@ -805,7 +805,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
             repo, home = root / "repo", root / "home"
             binary = b"#!/bin/sh\necho tool 1.0.0\n"
             tree = {"tool-1.0.0/tool": hashlib.sha256(binary).hexdigest()}
-            (repo / "config").mkdir(parents=True)
+            (repo / "installer/legacy").mkdir(parents=True)
             (repo / retired_paths.MANIFEST).write_text(json.dumps({"git": {
                 "~/.local/share/tool/1.0.0": [{"other/tool": "0" * 64}, tree],
                 "~/.local/share/edited/1.0.0": tree,
@@ -853,7 +853,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
     def test_retired_delta_files_leave_with_the_git_sync(self) -> None:
         # The removed delta component cannot retire its files: the default git component does, from the real
         # manifest (its pinned release directory per platform, with the ~/.local/bin/delta link, as above).
-        repo = Path(__file__).resolve().parents[1]
+        repo = Path(__file__).resolve().parents[2]
         ensure(not (repo / "delta").exists(), "the delta sources are still shipped")
         gitconfig = (repo / "dotfiles/git/.gitconfig").read_text()
         ensure("delta" not in gitconfig, "the managed git config still includes delta's")

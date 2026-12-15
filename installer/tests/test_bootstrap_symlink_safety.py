@@ -13,7 +13,7 @@ from render_codex_config import MANAGED_MARKER
 
 
 def repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
+    return Path(__file__).resolve().parents[2]
 
 
 def fail(message: str) -> None:
@@ -32,7 +32,7 @@ def run_bootstrap(home: Path, packages: str | None = None) -> None:
     # The default components include rex: never run the real Rex CLI (rex skill setup) from a test.
     env["LOOMATIC_REX_AGENT_SETUP"] = "0"
     result = subprocess.run(
-        ["python3", str(repo_root() / "scripts/bootstrap.py"), "install", "--yes", "--skip-dependency-install",
+        ["python3", str(repo_root() / "installer/sync.py"), "install", "--yes", "--skip-dependency-install",
          *(["--packages", packages] if packages else [])],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -238,7 +238,7 @@ class BootstrapSymlinkSafetyTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    # An explicit root keeps the fixture for debugging: python3 scripts/test_bootstrap_symlink_safety.py ROOT
+    # An explicit root keeps the fixture for debugging: python3 installer/tests/test_bootstrap_symlink_safety.py ROOT
     if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
         raise SystemExit(run(Path(sys.argv[1])))
     unittest.main()

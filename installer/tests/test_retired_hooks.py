@@ -24,7 +24,7 @@ import hook_fixtures
 import orchestration_config
 from harness_config import HOOK_PYTHON, RETIRED_HOOK_SCRIPTS
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 # The foreground advice hook command as the last sync that managed it wrote it (main 9a207a7), for a home at /HOME
 # (@HARNESS@: claude or codex): a frozen literal, never derived from the production helpers.

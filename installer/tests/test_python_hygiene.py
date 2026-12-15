@@ -24,8 +24,7 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+ROOT = Path(__file__).resolve().parents[2]
 
 import engram_config  # noqa: E402
 import pi_config  # noqa: E402
@@ -459,7 +458,7 @@ class RecordTests(Base):
     def test_the_rollback_journals_the_link_and_the_former_links_directory(self) -> None:
         import tomllib
         from bootstrap import BootstrapApp
-        manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+        manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
         app = BootstrapApp(repo_root=ROOT, home=self.home, manifest=manifest, dry_run=False)
         paths = app.configuration_rollback_paths(["git"])
         self.assertIn(self.home / ".local", paths)  # the link's topmost missing ancestor, once
@@ -500,7 +499,7 @@ class RecordTests(Base):
         (same / "python3").symlink_to(os.path.realpath(sys.executable))
         script = "import sys; sys.path.insert(0, sys.argv[1]); import harness_config; print(harness_config.bootstrap_python())"
         for path, expected in ((str(same), str(same / "python3")), (str(self.bin), sys.executable)):
-            shown = subprocess.run([sys.executable, "-c", script, str(ROOT / "scripts")], capture_output=True,
+            shown = subprocess.run([sys.executable, "-c", script, str(ROOT / "installer/lib/loomatic_installer")], capture_output=True,
                                    text=True, env=clean_env(PATH=path), timeout=30)
             if path == str(self.bin) and sys.prefix != sys.base_prefix:
                 expected = sys._base_executable
@@ -514,7 +513,7 @@ class RecordTests(Base):
         import tomllib
         from bootstrap import BootstrapApp
         from bootstrap_journal import BootstrapError
-        manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+        manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
         app = BootstrapApp(repo_root=ROOT, home=self.home, manifest=manifest, dry_run=False)
         seen: list[tuple[str, bool]] = []
         original = app.sync_component
@@ -584,7 +583,7 @@ class RecordTests(Base):
 
     def test_an_install_records_it_and_a_dry_run_does_not(self) -> None:
         env = clean_env(HOME=str(self.home), LOOMATIC_REX_AGENT_SETUP="0")
-        base = [sys.executable, str(ROOT / "scripts/bootstrap.py"), "install", "--yes", "--packages", "git",
+        base = [sys.executable, str(ROOT / "installer/sync.py"), "install", "--yes", "--packages", "git",
                 "--skip-dependency-install", "--home", str(self.home)]
         dry = subprocess.run([*base, "--dry-run"], capture_output=True, text=True, env=env, timeout=300)
         self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
@@ -790,7 +789,7 @@ class UpgradeTests(Base):
         self.assertIn(str(home / FORMER_HOOK_PYTHON), settings.read_text())
         self.assertIn(str(home / FORMER_HOOK_PYTHON), codex.read_text())
 
-        manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+        manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -884,7 +883,7 @@ class UpgradeTests(Base):
         codex.parent.mkdir(parents=True)
         codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local],
                                                "SessionStart": [old["codex_session"]]}}))
-        manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+        manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -940,7 +939,7 @@ class UpgradeTests(Base):
         codex = home / ".codex/hooks.json"
         codex.parent.mkdir(parents=True)
         codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local]}}))
-        manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+        manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -1008,7 +1007,7 @@ class UpgradeTests(Base):
         codex.parent.mkdir(parents=True)
         codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local],
                                                "SessionStart": [old["codex_session"]]}}))
-        manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+        manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -1181,7 +1180,7 @@ class CheckoutBytecodeTests(Base):
 
     def test_an_install_writes_no_bytecode_into_the_checkout(self) -> None:
         self.assertEqual(self.caches(), [])
-        done = subprocess.run([sys.executable, str(self.checkout / "scripts/bootstrap.py"), "install", "--yes",
+        done = subprocess.run([sys.executable, str(self.checkout / "installer/sync.py"), "install", "--yes",
                                "--skip-dependency-install", "--home", str(self.home)],
                               cwd=self.checkout, capture_output=True, text=True, env=self.env, timeout=300)
         self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-2000:])

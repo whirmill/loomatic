@@ -19,8 +19,8 @@ from bootstrap import BootstrapApp
 from bootstrap_manifest import recorded_components, validate_manifest
 from loomatic_paths import INSTALL_RECORD
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 HARNESSES = ("claude", "codex", "pi", "antigravity")
 SKILL_DIRS = {"claude": ".claude/skills", "codex": ".codex/skills", "pi": ".pi/agent/skills",
               "antigravity": ".gemini/config/skills"}
@@ -122,8 +122,8 @@ class SkillSelectionTests(unittest.TestCase):
             root = Path(raw)
             env = {**os.environ, "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
             repo = root / "repo"
-            (repo / "config").mkdir(parents=True)
-            (repo / "config/retired-paths.json").write_text("{}\n")
+            (repo / "installer/legacy").mkdir(parents=True)
+            (repo / "installer/legacy/retired-paths.json").write_text("{}\n")
 
             def git(*args: str) -> str:
                 return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, env=env,
@@ -133,8 +133,8 @@ class SkillSelectionTests(unittest.TestCase):
             git("add", "-A")
             git("commit", "-q", "-m", "base")
             base = git("rev-parse", "HEAD")
-            (repo / "scripts").mkdir()
-            (repo / "scripts/skill_selection.py").write_text("# changed\n")  # the installer core, as in this change
+            (repo / "installer/lib/loomatic_installer").mkdir(parents=True)
+            (repo / "installer/lib/loomatic_installer/skill_selection.py").write_text("# changed\n")  # the installer core, as in this change
             git("add", "-A")
             git("commit", "-q", "-m", "core")
             home = root / "home"

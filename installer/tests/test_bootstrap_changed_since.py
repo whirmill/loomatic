@@ -17,8 +17,8 @@ import skill_selection
 import bootstrap_app.install as bootstrap_install
 from bootstrap import CUSTOM_KINDS, INSTALLER_CORE, BootstrapApp, load_manifest
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 
 
 class ChangedSinceTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class ChangedSinceTests(unittest.TestCase):
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
-        self.write("config/retired-paths.json", "{}\n")
+        self.write("installer/legacy/retired-paths.json", "{}\n")
         self.write("README.md", "x\n")
         self.commit("base")
 
@@ -166,7 +166,7 @@ class ChangedSinceTests(unittest.TestCase):
                                    ("dotfiles/nvim/.config/nvim/init.lua", {"nvim"}),
                                    ("dotfiles/git/.gitconfig", {"git"}), ("dotfiles/ssh/.ssh/config", {"ssh"}),
                                    ("dotfiles/claude/.claude/settings.json", {"claude"}),
-                                   ("dotfiles/claude/retired-settings.toml", {"claude"}),
+                                   ("installer/legacy/claude/retired-settings.toml", {"claude"}),
                                    ("dotfiles/codex/.codex/config.toml", {"codex"}),
                                    ("dotfiles/antigravity/.gemini/antigravity-cli/settings.json", {"antigravity"}),
                                    ("dotfiles/rex/.config/rex/init.lua", {"rex"}),
@@ -186,7 +186,7 @@ class ChangedSinceTests(unittest.TestCase):
         # The Pi configuration left pi/ for dotfiles/pi, its provenance and project resources for skills/ (#174): a
         # change to one still syncs Pi.
         for source in ("dotfiles/pi/.pi/agent/settings.json", "dotfiles/pi/.pi/agent/AGENTS.md",
-                       "dotfiles/pi/.config/rpiv-ask-user-question/config.json", "dotfiles/pi/retired-settings.toml"):
+                       "dotfiles/pi/.config/rpiv-ask-user-question/config.json", "installer/legacy/pi/retired-settings.toml"):
             with self.subTest(source=source):
                 base = self.git("rev-parse", "HEAD")
                 self.write(source, f"# {base}\n")
@@ -201,26 +201,26 @@ class ChangedSinceTests(unittest.TestCase):
 
     def test_installer_modules_and_retired_paths_count(self) -> None:
         base = self.git("rev-parse", "HEAD")
-        self.write("scripts/worktrunk_config.py", "# changed\n")
-        self.write("config/retired-paths.json", json.dumps({"engram-memory": {"~/.x": ["0" * 64]}}) + "\n")
+        self.write("installer/lib/loomatic_installer/worktrunk_config.py", "# changed\n")
+        self.write("installer/legacy/retired-paths.json", json.dumps({"engram-memory": {"~/.x": ["0" * 64]}}) + "\n")
         self.commit("installer and retirement")
         self.assertEqual(set(self.picked(base)), {"worktrunk", "engram-memory"})
 
     def test_modules_an_installer_imports_count_too(self) -> None:
         # The harness installers share harness_config: a change there re-syncs each importer,
         # directly, through another installer module or from a function-level import.
-        self.write("scripts/antigravity_config.py", "from harness_config import lane_guard_command\n")
-        self.write("scripts/claude_config.py", "from engram_config import merge_hooks\n")
-        self.write("scripts/worktrunk_config.py", "import engram_config\n")
-        self.write("scripts/engram_config.py", "def helper():\n    from harness_config import Write\n")
-        self.write("scripts/harness_config.py", "# guard\n")
-        self.write("scripts/pi_config.py", "import json\n")
+        self.write("installer/lib/loomatic_installer/antigravity_config.py", "from harness_config import lane_guard_command\n")
+        self.write("installer/lib/loomatic_installer/claude_config.py", "from engram_config import merge_hooks\n")
+        self.write("installer/lib/loomatic_installer/worktrunk_config.py", "import engram_config\n")
+        self.write("installer/lib/loomatic_installer/engram_config.py", "def helper():\n    from harness_config import Write\n")
+        self.write("installer/lib/loomatic_installer/harness_config.py", "# guard\n")
+        self.write("installer/lib/loomatic_installer/pi_config.py", "import json\n")
         base = self.commit("installers")
-        self.write("scripts/harness_config.py", "# guard answers a decision\n")
+        self.write("installer/lib/loomatic_installer/harness_config.py", "# guard answers a decision\n")
         self.commit("shared helper")
         self.assertEqual(set(self.picked(base)), {"claude", "antigravity", "engram-memory", "worktrunk"})
         base = self.git("rev-parse", "HEAD")
-        self.write("scripts/pi_config.py", "import json  # changed\n")
+        self.write("installer/lib/loomatic_installer/pi_config.py", "import json  # changed\n")
         self.commit("pi only")
         self.assertEqual(self.picked(base), ["pi"])
 
@@ -243,9 +243,10 @@ class ChangedSinceTests(unittest.TestCase):
     def test_installer_core_changes_sync_every_installed_component(self) -> None:
         # bootstrap.py is split into bootstrap_journal.py, bootstrap_tui.py and bootstrap_app/;
         # the shared sync, download, manifest, retirement, platform and state-path modules count too.
-        for path in ("scripts/bootstrap_sync.py", "scripts/retired_paths.py", "scripts/bootstrap_downloads.py",
-                     "scripts/bootstrap_manifest.py", "scripts/bootstrap_platforms/base.py",
-                     "scripts/bootstrap_app/selection.py", "scripts/loomatic_paths.py"):
+        for path in ("installer/lib/loomatic_installer/bootstrap_sync.py", "installer/lib/loomatic_installer/retired_paths.py",
+                     "installer/lib/loomatic_installer/bootstrap_downloads.py", "installer/lib/loomatic_installer/bootstrap_manifest.py",
+                     "installer/lib/loomatic_installer/bootstrap_platforms/base.py", "installer/lib/loomatic_installer/bootstrap_app/selection.py",
+                     "installer/lib/loomatic_installer/loomatic_paths.py"):
             self.assertIn(path, INSTALLER_CORE)
         self.mark("vast-llm")
         everything = [*self.app().default_components(), "vast-llm"]
@@ -269,7 +270,7 @@ class ChangedSinceTests(unittest.TestCase):
         self.assertEqual(kinds, set(CUSTOM_KINDS))
         for kind, custom in CUSTOM_KINDS.items():
             with self.subTest(kind=kind):
-                self.assertTrue((REPO / (custom.installer if "/" in custom.installer else f"scripts/{custom.installer}")).is_file())
+                self.assertTrue((REPO / (custom.installer if "/" in custom.installer else f"installer/lib/loomatic_installer/{custom.installer}")).is_file())
                 self.assertIn(custom.style, ("codex", "pi", "managed", "kit"))
                 self.assertEqual(custom.module is None, custom.style in ("codex", "pi"))
                 if custom.module is not None:
@@ -281,7 +282,7 @@ class ChangedSinceTests(unittest.TestCase):
         app = BootstrapApp(repo_root=REPO, home=self.root / "home", manifest=MANIFEST, dry_run=True)
         for kind in ("sync_claude", "sync_antigravity", "sync_engram", "sync_worktrunk", "sync_orchestration"):
             with self.subTest(kind=kind):
-                self.assertIn("scripts/harness_config.py", app.installer_paths(CUSTOM_KINDS[kind].installer))
+                self.assertIn("installer/lib/loomatic_installer/harness_config.py", app.installer_paths(CUSTOM_KINDS[kind].installer))
 
     def test_an_installer_path_outside_the_repository_is_refused(self) -> None:
         app = BootstrapApp(repo_root=REPO, home=self.root / "home", manifest=MANIFEST, dry_run=True)
@@ -330,8 +331,8 @@ class ChangedSinceTests(unittest.TestCase):
             return self.app().dependencies_changed_since(ref)
 
     def test_manifest_tables_pick_components_and_dependencies(self) -> None:
-        text = (REPO / "config/bootstrap.toml").read_text()
-        self.write("config/bootstrap.toml", text)
+        text = (REPO / "installer/manifest.toml").read_text()
+        self.write("installer/manifest.toml", text)
         base = self.commit("manifest")
         self.assertEqual((self.picked(base), self.deps(base)), ([], []))
         # A harness pin bump: its dependency, not a component; a pin on an
@@ -340,7 +341,7 @@ class ChangedSinceTests(unittest.TestCase):
         kubectl = MANIFEST["dependencies"]["kubectl"]["pinned_version"]
         text = text.replace(f'pinned_version = "{claude}"', 'pinned_version = "9.9.9"', 1)
         text = text.replace(f'pinned_version = "{kubectl}"', 'pinned_version = "9.9.8"', 1)
-        self.write("config/bootstrap.toml", text)
+        self.write("installer/manifest.toml", text)
         self.commit("pins")
         self.assertEqual(self.picked(base), [])
         self.assertEqual(self.deps(base), ["claude-code"])
@@ -351,14 +352,14 @@ class ChangedSinceTests(unittest.TestCase):
         self.assertEqual(sorted(self.deps(base)), ["claude-code", "kubectl"])
         # A component table change re-syncs that component.
         text = text.replace('label = "Kubernetes on Azure (AKS)"', 'label = "AKS"', 1)
-        self.write("config/bootstrap.toml", text)
+        self.write("installer/manifest.toml", text)
         self.commit("component table")
         self.assertEqual(self.picked(base), ["kubernetes-azure"])
 
     def test_local_pi_lockfile_or_cutoff_changes_pick_the_pi_component(self) -> None:
         # The pi component's install step runs npm ci for local lockfiles: a new lockfile or cutoff re-runs it.
-        text = (REPO / "config/bootstrap.toml").read_text()
-        self.write("config/bootstrap.toml", text)
+        text = (REPO / "installer/manifest.toml").read_text()
+        self.write("installer/manifest.toml", text)
         self.write("pi-packages/pi-render/package-lock.json", "{}\n")
         base = self.commit("manifest and lockfile")
         self.assertEqual(self.picked(base), [])
@@ -366,7 +367,7 @@ class ChangedSinceTests(unittest.TestCase):
         lockfile = self.commit("lockfile")
         self.assertEqual(self.picked(base), ["pi"])
         cutoff = MANIFEST["components"]["pi"]["npm_before"]
-        self.write("config/bootstrap.toml", text.replace(f'npm_before = "{cutoff}"', 'npm_before = "2030-01-01T00:00:00Z"', 1))
+        self.write("installer/manifest.toml", text.replace(f'npm_before = "{cutoff}"', 'npm_before = "2030-01-01T00:00:00Z"', 1))
         self.commit("cutoff")
         self.assertEqual(self.picked(lockfile), ["pi"])
 
@@ -431,14 +432,14 @@ class ChangedSinceTests(unittest.TestCase):
     def test_newly_required_existing_dependencies_are_installed(self) -> None:
         # An existing dependency joining an alias or a component table's list reaches every machine,
         # while the unchanged dependencies of a component picked by its files stay as they are.
-        text = (REPO / "config/bootstrap.toml").read_text()
-        self.write("config/bootstrap.toml", text)
+        text = (REPO / "installer/manifest.toml").read_text()
+        self.write("installer/manifest.toml", text)
         base = self.commit("manifest")
         for name in ("kubectl", "helm"):
             self.assertNotIn(name, self.app().used_dependencies())
         alias = 'agent-shell = ["uv",'
         self.assertIn(alias, text)
-        self.write("config/bootstrap.toml", text.replace(alias, 'agent-shell = ["kubectl", "uv",', 1))
+        self.write("installer/manifest.toml", text.replace(alias, 'agent-shell = ["kubectl", "uv",', 1))
         self.write("dotfiles/claude/.claude/x", "x\n")
         self.commit("kubectl joins the toolbelt")
         self.assertEqual(self.deps(base), ["kubectl"])
@@ -446,7 +447,7 @@ class ChangedSinceTests(unittest.TestCase):
         base = self.commit("next")
         table = "[components.git]\n"
         self.assertIn(table, text)
-        self.write("config/bootstrap.toml", text.replace(table, table + 'dependencies = ["helm"]\n', 1))
+        self.write("installer/manifest.toml", text.replace(table, table + 'dependencies = ["helm"]\n', 1))
         self.commit("git names helm")
         self.assertEqual(self.deps(base), ["helm"])
         self.assertEqual(self.picked(base), ["git"])
@@ -454,12 +455,12 @@ class ChangedSinceTests(unittest.TestCase):
     def test_promoting_opt_in_component_to_default_picks_its_dependencies(self) -> None:
         # Promoting an existing opt-in component into [defaults.components] must install its dependencies
         # under --changed-since on homes that never opted in, while homes that already had it skip them.
-        promoted = (REPO / "config/bootstrap.toml").read_text()
+        promoted = (REPO / "installer/manifest.toml").read_text()
         before = promoted.replace('"claude", "antigravity",', '"claude",')
         self.assertNotEqual(before, promoted)
-        self.write("config/bootstrap.toml", before)
+        self.write("installer/manifest.toml", before)
         base = self.commit("before antigravity default")
-        self.write("config/bootstrap.toml", promoted)
+        self.write("installer/manifest.toml", promoted)
         self.commit("promote antigravity to default")
         self.assertIn("antigravity-cli", self.deps(base))
         record = self.root / "home/.local/state/loomatic/installed.json"
@@ -546,7 +547,7 @@ class ChangedSinceTests(unittest.TestCase):
         output = io.StringIO()
         with (
             mock.patch.dict(os.environ, clean_env, clear=True),
-            mock.patch.object(bootstrap, "__file__", str(self.repo / "scripts/bootstrap.py")),
+            mock.patch.object(bootstrap, "__file__", str(self.repo / "installer/lib/loomatic_installer/bootstrap.py")),
             mock.patch.object(BootstrapApp, "doctor", return_value={"issues": []}),
             mock.patch.object(BootstrapApp, "install_dependency", return_value=None),
             mock.patch.object(BootstrapApp, "sync_component", autospec=True,
@@ -569,7 +570,7 @@ class ChangedSinceTests(unittest.TestCase):
         # non-former_default opt-in component (vast-llm) must either sync that component too or keep
         # installed.json["commit"] at base so later `--changed-since installed` runs still see its update.
         self.assertFalse(MANIFEST["components"]["vast-llm"].get("former_default"))
-        self.write("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_text())
+        self.write("installer/manifest.toml", (REPO / "installer/manifest.toml").read_text())
         self.write("skills/selection.toml", (REPO / "skills/selection.toml").read_text())
         # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
         for source in sorted({s for mapping in skill_selection.load(REPO).sources.values() for s in mapping.values()}):
@@ -600,7 +601,7 @@ class ChangedSinceTests(unittest.TestCase):
     def test_changed_since_newer_ref_does_not_advance_install_record(self) -> None:
         # Regression (fable-b #6): `--changed-since <REF>` where REF is newer than the recorded commit
         # syncs only REF..HEAD, so it must not advance installed.json["commit"] over unsynced commits.
-        self.write("config/bootstrap.toml", (REPO / "config/bootstrap.toml").read_text())
+        self.write("installer/manifest.toml", (REPO / "installer/manifest.toml").read_text())
         self.write("skills/selection.toml", (REPO / "skills/selection.toml").read_text())
         # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
         for source in sorted({s for mapping in skill_selection.load(REPO).sources.values() for s in mapping.values()}):

@@ -26,8 +26,8 @@ from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
 from gate_python import system_path
 
-REPO = Path(__file__).resolve().parents[1]
-SCRIPTS = Path(__file__).resolve().parent
+REPO = Path(__file__).resolve().parents[2]
+SCRIPTS = Path(__file__).resolve().parents[2] / "installer/lib/loomatic_installer"
 
 # sudo -n exits $FAKE_SUDO_N (0: passwordless); anything else runs as root would.
 FAKE_SUDO = """#!/bin/sh
@@ -130,7 +130,7 @@ class UnattendedSudoTests(unittest.TestCase):
         self.assertEqual(last, f"[bootstrap] PENDING (needs sudo in an interactive run): yay -S --noconfirm fake-btop fake-pv; "
                                "and after them fake-viewer (needs fake-btop). Everything else is synced; the install record "
                                "does not count them as installed. Run in a terminal: "
-                               f"cd {self.root / 'repo'} && python3 scripts/bootstrap.py install --yes --home {self.home}")
+                               f"cd {self.root / 'repo'} && python3 installer/sync.py install --yes --home {self.home}")
         self.assertEqual(output.count("PENDING"), 1)
         self.assertNotIn("still unavailable", output)
 
@@ -324,7 +324,7 @@ class UnattendedSudoTests(unittest.TestCase):
         # Regression (carbon-b F15): [dependencies.gh] documents a Linux ~/.local/bin/gh fallback
         # ([dependencies.gh.installers.default], method = "gh-release"), but fallback_installer is
         # missing and package-manager failure raises BootstrapError before any fallback runs.
-        real_manifest = load_manifest(REPO / "config/bootstrap.toml")
+        real_manifest = load_manifest(REPO / "installer/manifest.toml")
         gh_archive = self._tar_gz_bytes({"gh_2.105.0_linux/bin/gh": b"#!/bin/sh\necho 'gh version 2.105.0'\n"})
         (self.bin / "apt-get").write_text(
             "#!/bin/sh\n"
@@ -361,7 +361,7 @@ class UnattendedSudoTests(unittest.TestCase):
         # Regression (carbon-b F15): on unattended Linux without passwordless sudo, dependencies that
         # declare a verified no-sudo user-local Linux fallback (neovim -> linux-upstream, gh -> gh-release)
         # must run that fallback instead of deferring to pending_sudo.
-        real_manifest = load_manifest(REPO / "config/bootstrap.toml")
+        real_manifest = load_manifest(REPO / "installer/manifest.toml")
         app = BootstrapApp(repo_root=REPO, home=self.home, manifest=real_manifest, dry_run=False)
         app.platform = linux()
         nvim_bin_path = app.value_for_host(

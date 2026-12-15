@@ -14,8 +14,8 @@ from pathlib import Path
 from bootstrap import BootstrapApp
 from bootstrap_app.codex import managed_receipt_names
 
-REPO = Path(__file__).resolve().parents[1]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+REPO = Path(__file__).resolve().parents[2]
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 
 
 # Managed skill receipts: a malformed one must never widen what cleanup may delete.

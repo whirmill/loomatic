@@ -23,7 +23,7 @@ from bootstrap import BootstrapApp, load_manifest
 from bootstrap_manifest import validate_manifest
 from gate_python import system_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CUTOFF = "2026-12-01T00:00:00Z"
 LAZYDOCKER = "0.25.2"
 HARLEQUIN = "2.18.0"
@@ -47,7 +47,7 @@ def executable(path: Path, text: str) -> None:
 
 
 def manifest() -> dict:
-    return load_manifest(ROOT / "config/bootstrap.toml")
+    return load_manifest(ROOT / "installer/manifest.toml")
 
 
 def lazydocker_output(version: str) -> str:

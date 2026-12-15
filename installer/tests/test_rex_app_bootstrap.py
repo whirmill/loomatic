@@ -15,13 +15,13 @@ from bootstrap import BootstrapApp, load_manifest
 from bootstrap_journal import BootstrapError, RunResult
 from bootstrap_manifest import validate_manifest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DOWNLOAD = "https://www.superlogical.com/rex/download"
 BREW = "/opt/homebrew/bin/brew"
 
 
 def manifest() -> dict:
-    return load_manifest(ROOT / "config/bootstrap.toml")
+    return load_manifest(ROOT / "installer/manifest.toml")
 
 
 def app_for(home: Path, platform: str, *, dry_run: bool = False) -> BootstrapApp:
