@@ -457,6 +457,21 @@ class LifecycleStartTests(LifecycleTestCase):
                      "● The usage limit docs say 5 requests per second", "> "):
             self.assertFalse(lane.ERROR_LINE.match(line), line)
 
+    def test_agy_quota_refusal_is_a_harness_error_and_its_replies_are_not(self) -> None:
+        # Herdr reads agy's refused turn as done: only the screen's warning-signed banner says it failed.
+        lane = lane_module("config")
+        engine = lane_module("engine")
+        quota = ("⚠ Individual quota reached. Please upgrade your subscription to increase your limits. "
+                 "Resets in 58h18m25s.")
+        self.assertTrue(lane.ERROR_LINE.match(quota))
+        self.assertEqual(engine.harness_error(["> review the patch", quota, "Error ID: 7f3c2a", "> "]), quota)
+        reply = ["> review the patch", "I checked the quota handling: the individual quota reached its limit in the",
+                 "test fixture, so the refusal path is covered.", "Individual quota reached is the banner agy shows.",
+                 "Error ID: is printed below it.", "RESULT: done", "> "]
+        for line in reply:
+            self.assertFalse(lane.ERROR_LINE.match(line), line)
+        self.assertIsNone(engine.harness_error(reply))
+
     def test_a_wedged_herdr_is_a_bounded_error(self) -> None:
         slow = Path(self.tmp.name) / "slow"
         slow.mkdir()
