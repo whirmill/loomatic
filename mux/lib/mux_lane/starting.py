@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import mux_heavy
 import mux_shared
 
 from . import admission, ctx, ledger, quota
@@ -248,8 +249,10 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
     """The target machine's lane-heavy budget, under admission.locked() when it starts a lane: refused over it
     unless --force (Admission.refused; refusal() raises it once the lock is released).
 
-    Over budget (always refused): the 1-minute load above the cores, or this machine's live lanes there (in-flight
-    starts included) at lane-heavy's lane budget (about cores/1.5). Gated by the `lane_admission` guard
+    Over budget (always refused): the load rule of lane-heavy's report (mux_heavy.load_verdict: measured CPU busy at
+    or above LANE_HEAVY_MAX_CPU_PCT, or a 1-minute load above the cores and rising; the load average alone when the
+    CPU was not sampled), or this machine's live lanes there (in-flight starts included) at lane-heavy's lane budget
+    (about cores/1.5). Gated by the `lane_admission` guard
     (guards.guard_mode; warn by default, enforce refuses, off is silent): the live count there, its lanes, their
     distinct live coordinators and the lanes mirrored there (admission.Live), at that budget. `report`: the lane
     machine's lane-heavy report its preflight already carried (no `heavy` call of its own); a peer's carries its
@@ -258,12 +261,13 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
     where = ctx.MACHINE["label"] if ctx.MACHINE else "this machine"
     if report is None:
         try:
-            report = (remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report()
+            report = (remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report(cpu=True)
         except LaneError as error:
             return Admission(f"load on {where}: not checked ({error})")
     if not report or not report.get("load") or not report.get("cores"):
         return Admission(f"load on {where}: not checked (lane-heavy status unavailable there)")
-    cores, load = int(report["cores"]), float(report["load"][0])
+    cores = int(report["cores"])
+    load_text, load_over, fallback = mux_heavy.load_verdict(report)
     budget = int(report.get("lane_budget") or max(1, round(cores / 1.5)))
     label = ctx.MACHINE["label"] if ctx.MACHINE else None
     counted: admission.Live | None
@@ -286,13 +290,13 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
         lanes = counted.lanes
     origin = report.get("lane_budget_source")
     source = f" from {origin}" if origin == "LANE_HEAVY_LANE_BUDGET" else ""
-    line = (f"load on {where}: {load:.1f} on {cores} cores, {lanes} live lane(s) of this machine there "
+    line = (f"load on {where}: {load_text}, {lanes} live lane(s) of this machine there "
             f"(budget {budget}{source}); lane-heavy slots "
             f"{sum(1 for slot in report.get('slots') or [] if slot.get('busy'))}/{report.get('max')} busy; "
             + (f"live there: {counted.text()}" if counted is not None
-               else "its coordinators and mirrored lanes not counted (its lane engine predates it)"))
-    over = [reason for reason, hit in ((f"load {load:.1f} is above {cores} cores", load > cores),
-                                       (f"{lanes} lanes reach the budget of {budget}", lanes >= budget)) if hit]
+               else "its coordinators and mirrored lanes not counted (its lane engine predates it)")
+            + (f"; {fallback}" if fallback else ""))
+    over = load_over + ([f"{lanes} lanes reach the budget of {budget}"] if lanes >= budget else [])
     mode = None
     gated = f"{counted.text()} reach the budget of {budget}" if counted and counted.total >= budget else None
     if gated and lanes < budget:  # the lanes alone at the budget: refused above, whatever the mode
@@ -443,7 +447,7 @@ def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
     unchecked = None
     if heavy is None:  # asked before the admission lock: a start holds it only to count and reserve
         try:
-            heavy = ((remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report()) or {}
+            heavy = ((remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report(cpu=True)) or {}
         except LaneError as error:
             unchecked = f"load on {where}: not checked ({error})"
     # Atomic admission: the count (this machine's starts in flight included) and this start's in-flight entry

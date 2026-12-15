@@ -49,7 +49,8 @@ up.
 
 `status` lists busy slots (slot, PID, its Herdr pane or Rex block, its lane and
 project, cwd, command, time held), the commands waiting for one in queue order
-(with the same labels), the load average against the core count, the setup lane
+(with the same labels), the load average against the core count, the measured
+CPU use (below), the setup lane
 budget (about cores / 1.5 lanes while lanes install and typecheck) and the live
 count `lane start` holds against it (--json: "live"): this machine's live lanes
 (starts in flight included), their distinct live coordinators and the lanes
@@ -68,6 +69,22 @@ comes from (--json: lane_budget_source, the variable it was read from, or "defau
 lane_budget_note for an ignored value). `lane start` refuses a machine
 whose lanes reach it, and warns (its lane_admission guard) when the live count
 does.
+
+`status` samples the CPU use over a short window (--json: cpu_busy_pct, null when
+not sampled, cpu_note says why; cpu_sample_s): two reads of /proc/stat on Linux
+(busy is the total minus idle and iowait), `iostat -n 0 -c 2 -w N` on macOS
+(100 - idle of the window's row; whole seconds). LANE_HEAVY_CPU_SAMPLE_S sets
+the window (default 1, at most 10; 0 turns sampling off). `lane start` admits
+on it: it refuses a machine whose measured CPU is at or above
+LANE_HEAVY_MAX_CPU_PCT (default 90; --json: cpu_max_pct), or whose 1-minute
+load is above the cores and rising, above the 5-minute load by more than
+LANE_HEAVY_LOAD_RISE_PCT percent (default 10; --json: load_rise_pct): work
+that is starting has not shown in the sample yet. A high load that is flat or
+falling with the CPU under the threshold is admitted. Without a sample it
+falls back to the load-average rule (the 1-minute load above the cores) and
+says so. These defaults are the author's; set the variables, like the lane
+budget, in that machine's shell environment. Busy slots stay the explicit
+signal of heavy work in flight.
 
 Slots and waiters record their lane (LOOMATIC_LANE, else the lane whose record
 names the Herdr pane or Rex block) and their project, the name of the Git
@@ -210,6 +227,144 @@ def lane_budget_info() -> tuple[int, str, str | None]:
 
 def lane_budget() -> int:
     return lane_budget_info()[0]
+
+
+# Lane start admission on CPU use (the author's defaults; set LANE_HEAVY_<X> in the shell to change them).
+CPU_SAMPLE_S = 1.0  # LANE_HEAVY_CPU_SAMPLE_S: the sampling window in seconds; 0 turns sampling off
+CPU_SAMPLE_MAX_S = 10.0
+MAX_CPU_PCT = 90.0  # LANE_HEAVY_MAX_CPU_PCT: lane start refuses at or above this measured busy percentage
+LOAD_RISE_PCT = 10.0  # LANE_HEAVY_LOAD_RISE_PCT: the 1-minute load "rises" above the 5-minute load by more than this
+
+
+def bounded_setting(suffix: str, default: float, low: float, high: float) -> tuple[float, str | None]:
+    """LANE_HEAVY_<suffix> within [low, high], else default; an invalid value falls back with a note, never an
+    error, so `status` (and `lane start`, which reads it) keeps working."""
+    try:
+        value = env_number(suffix, default, minimum=low)
+    except HeavyError as error:
+        return default, f"{error}; using {default:g}"
+    if value > high:
+        return default, f"{ENV_PREFIX}{suffix}={value:g} is above {high:g}; using {default:g}"
+    return value, None
+
+
+def proc_stat_busy(before: str, after: str) -> float | None:
+    """Linux: the busy percentage between two reads of /proc/stat, from their aggregate `cpu` lines
+    (user nice system idle iowait irq softirq steal; guest time is already in user and nice): busy is the total
+    minus idle and iowait. None when a line is missing or no time passed."""
+    def ticks(text: str) -> tuple[int, int] | None:
+        for line in text.splitlines():
+            fields = line.split()
+            if fields[:1] == ["cpu"] and len(fields) >= 5:
+                try:
+                    values = [int(field) for field in fields[1:9]]
+                except ValueError:
+                    return None
+                return sum(values), values[3] + (values[4] if len(values) > 4 else 0)
+        return None
+    first, second = ticks(before), ticks(after)
+    if first is None or second is None:
+        return None
+    total, idle = second[0] - first[0], second[1] - first[1]
+    if total <= 0 or idle < 0:
+        return None
+    return max(0.0, min(100.0, 100.0 * (total - idle) / total))
+
+
+def iostat_busy(text: str) -> float | None:
+    """macOS: the busy percentage (100 - id) of the last row of `iostat -n 0 -c 2 -w N`, whose first row covers the
+    time since boot and the second the window. None when the `id` column or a second row is missing."""
+    rows = [line.split() for line in text.splitlines() if line.strip()]
+    for index, header in enumerate(rows):
+        if "id" in header and "us" in header:
+            column = header.index("id")
+            data = [row for row in rows[index + 1:] if len(row) == len(header)]
+            if len(data) < 2:
+                return None
+            try:
+                idle = float(data[-1][column])
+            except ValueError:
+                return None
+            return max(0.0, min(100.0, 100.0 - idle))
+    return None
+
+
+def cpu_sample(window: float) -> tuple[float | None, str | None]:
+    """(busy percentage over `window` seconds, why it is None): /proc/stat on Linux, iostat on macOS (whole
+    seconds, at least 1); never raises."""
+    try:
+        if sys.platform.startswith("linux"):
+            stat_file = Path("/proc/stat")
+            before = stat_file.read_text()
+            time.sleep(window)
+            busy = proc_stat_busy(before, stat_file.read_text())
+            return (busy, None) if busy is not None else (None, "/proc/stat had no usable cpu line")
+        if sys.platform == "darwin":
+            seconds = max(1, round(window))
+            done = subprocess.run(["iostat", "-n", "0", "-c", "2", "-w", str(seconds)], capture_output=True,
+                                  text=True, timeout=seconds + 10, check=False)
+            busy = iostat_busy(done.stdout) if done.returncode == 0 else None
+            return (busy, None) if busy is not None else (None, f"iostat gave no CPU row (exit {done.returncode})")
+        return None, f"no CPU sampler on {sys.platform}"
+    except (OSError, subprocess.SubprocessError) as error:
+        return None, f"sampling failed: {error}"
+
+
+def cpu_fields(sampler=None) -> dict:
+    """The report's CPU fields: cpu_busy_pct (None when not sampled, cpu_note says why), the window, and the
+    thresholds lane start applies with them (this machine's settings, as the lane budget is)."""
+    window, window_note = bounded_setting("CPU_SAMPLE_S", CPU_SAMPLE_S, 0.0, CPU_SAMPLE_MAX_S)
+    limit, limit_note = bounded_setting("MAX_CPU_PCT", MAX_CPU_PCT, 1.0, 100.0)
+    rise, rise_note = bounded_setting("LOAD_RISE_PCT", LOAD_RISE_PCT, 0.0, 1000.0)
+    busy, why = (None, f"{ENV_PREFIX}CPU_SAMPLE_S=0: sampling off") if window == 0 else (sampler or cpu_sample)(window)
+    if sys.platform == "darwin" and window:
+        window = float(max(1, round(window)))
+    notes = [note for note in (why, window_note, limit_note, rise_note) if note]
+    return {"cpu_busy_pct": None if busy is None else round(busy, 1), "cpu_sample_s": window,
+            "cpu_max_pct": limit, "load_rise_pct": rise, **({"cpu_note": "; ".join(notes)} if notes else {})}
+
+
+def number(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def percent(value: float) -> str:
+    return f"{value:.1f}".rstrip("0").rstrip(".")
+
+
+def load_verdict(report: dict) -> tuple[str, list[str], str | None]:
+    """lane start's load rule on a lane-heavy report (`load`, `cores` and the cpu_fields): (its text for the load
+    line, the signals that refuse, the note of a fallback to the load-average rule or None).
+
+    Measured: refused when cpu_busy_pct is at or above cpu_max_pct, or when the 1-minute load is above the cores and
+    rising, above the 5-minute load by more than load_rise_pct percent (work starting that the sample does not show
+    yet; without a 5-minute figure the load counts as rising). A high but flat or falling load with the CPU under the
+    threshold is admitted. Not sampled (a failed or disabled sampler, an older lane-heavy): the load-average rule,
+    refused when the 1-minute load is above the cores."""
+    cores = int(report["cores"])
+    loads = [float(value) for value in report["load"]]
+    load = loads[0]
+    busy = number(report.get("cpu_busy_pct"))
+    if busy is None:
+        why = report.get("cpu_note") or "its lane-heavy does not report it"
+        return (f"{load:.1f} on {cores} cores", [f"load {load:.1f} is above {cores} cores"] if load > cores else [],
+                f"CPU not sampled ({why}): the load-average rule")
+    limit = number(report.get("cpu_max_pct")) or MAX_CPU_PCT
+    rise = number(report.get("load_rise_pct"))
+    rise = LOAD_RISE_PCT if rise is None else rise
+    window = number(report.get("cpu_sample_s")) or CPU_SAMPLE_S
+    if len(loads) > 1:
+        rising = loads[0] > loads[1] * (1 + rise / 100)
+        trend = f"5-min {loads[1]:.1f}, {'rising' if rising else 'not rising'}"
+    else:
+        rising, trend = True, "no 5-min load: counted as rising"
+    over = []
+    if busy >= limit:
+        over.append(f"measured CPU {percent(busy)}% busy is at or above {percent(limit)}%")
+    if load > cores and rising:
+        over.append(f"load {load:.1f} is above {cores} cores and rising ({trend})")
+    return (f"CPU {percent(busy)}% busy ({window:g} s sample), load {load:.1f} on {cores} cores ({trend})", over,
+            None)
 
 
 def alive(pid: object) -> bool:
@@ -716,9 +871,10 @@ def live_count() -> dict | None:
     return report_fields()
 
 
-def status_report(*, live: bool = False) -> dict:
+def status_report(*, live: bool = False, cpu: bool = False, sampler=None) -> dict:
     """In-process slot, waiter, load and lane-budget report (no Spotlight / df / mdutil calls); `live` adds the
-    live count (live_count: asks this machine's multiplexers)."""
+    live count (live_count: asks this machine's multiplexers), `cpu` the measured CPU use (cpu_fields: takes the
+    sampling window, about 1 s; `sampler` stands in for cpu_sample in tests)."""
     directory, source = slot_dir(create=False), state_dir()[1]
     rows, (queue, stale_queue) = slots(directory), waiters(directory)
     load = list(os.getloadavg())
@@ -727,11 +883,11 @@ def status_report(*, live: bool = False) -> dict:
             "stale_waiting": stale_queue,
             "load": [round(value, 2) for value in load], "cores": cores(), "lane_budget": budget,
             "lane_budget_source": budget_source, **({"lane_budget_note": budget_note} if budget_note else {}),
-            **({"live": live_count()} if live else {}), "spotlight": None}
+            **(cpu_fields(sampler) if cpu else {}), **({"live": live_count()} if live else {}), "spotlight": None}
 
 
 def status(as_json: bool) -> int:
-    report = status_report(live=True)
+    report = status_report(live=True, cpu=True)
     if as_json:
         print(json.dumps(report, indent=2))
         return 0
@@ -758,10 +914,17 @@ def status(as_json: bool) -> int:
     if stale_queue:
         print(f"stale: {len(stale_queue)} waiting marker(s) of exited processes (the next command that waits "
               f"removes them)")
-    over = "  over the core count: open no new lane" if load[0] > report["cores"] else ""
     origin = f"from {budget_source}" if budget_source == LANE_BUDGET_SOURCE else "cores / 1.5"
     print(f"load: {load[0]:.1f} {load[1]:.1f} {load[2]:.1f} (1/5/15 min) on {report['cores']} cores; "
-          f"setup budget about {report['lane_budget']} lanes ({origin}){over}")
+          f"setup budget about {report['lane_budget']} lanes ({origin})")
+    _, over, fallback = load_verdict(report)
+    busy = report["cpu_busy_pct"]
+    rule = ("lane start uses the load-average rule (the 1-minute load above the cores)" if fallback else
+            f"lane start refuses at {percent(report['cpu_max_pct'])}% busy, or at a 1-minute load above the cores "
+            f"that rises over the 5-minute load by more than {percent(report['load_rise_pct'])}%")
+    measured = (f"not sampled ({report.get('cpu_note')})" if busy is None
+                else f"{percent(busy)}% busy ({report['cpu_sample_s']:g} s sample)")
+    print(f"cpu: {measured}; {rule}" + (f"; open no new lane: {'; '.join(over)}" if over else ""))
     if budget_note:
         print(f"lane budget: {budget_note}")
     counted = report.get("live")

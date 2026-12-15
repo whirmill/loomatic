@@ -109,9 +109,14 @@ checkpoint stay available.
 
 Before it creates anything, `start` reads the target machine's lane-heavy
 report (here, or `lane remote heavy` there) and prints its load line; it
-refuses when the 1-minute load is above the cores or this machine's live lanes
-there (starts in flight included) reach lane-heavy's lane budget (about
-cores/1.5), unless --force. The check and the start's reservation hold one
+refuses, unless --force, when that machine's measured CPU use (a 1 s sample)
+is at or above LANE_HEAVY_MAX_CPU_PCT (default 90), when its 1-minute load is
+above the cores and rising over the 5-minute load by more than
+LANE_HEAVY_LOAD_RISE_PCT (default 10%), or when this machine's live lanes there
+(starts in flight included) reach lane-heavy's lane budget (about cores/1.5).
+The load line names the signal that refused. Without a CPU sample (sampling
+failed or off, an older lane-heavy) it applies the load-average rule: the
+1-minute load above the cores. The check and the start's reservation hold one
 lock, so concurrent starts cannot all pass. The live count there (its lanes,
 their distinct live coordinators and the lanes mirrored there from other
 machines, shown in the load line and by lane-heavy status) reaching the budget

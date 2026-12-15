@@ -90,8 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="capabilities the lane's brief grants, exported as LOOMATIC_LANE_ALLOW: "
                             + ", ".join(CAPABILITIES))
     begin.add_argument("--force", action="store_true",
-                       help="start even when the target machine is over its load or lane budget (recorded in the lane "
-                            "history)")
+                       help="start even when the target machine is over its CPU, load or lane budget (recorded in the "
+                            "lane history)")
     begin.add_argument("--wt-branch", metavar="BRANCH",
                        help="--cwd is the repository: start in BRANCH's Worktrunk worktree there, created when "
                             "missing (wt switch [--create] --no-cd --no-hooks, on the lane's machine), tracking "

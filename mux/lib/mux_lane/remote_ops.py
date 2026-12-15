@@ -114,7 +114,7 @@ def remote_op(args: argparse.Namespace) -> dict:
             # here without a login shell.
             herdr_path = shutil.which("herdr")
             answer = {"ok": True, "login": preflight(args.kind, args.model, over_ssh=True), "cwd": str(cwd.resolve()),
-                      "rex": rex_paths(args.kind), **version_fields(), "heavy": heavy_report(live=True) or {},
+                      "rex": rex_paths(args.kind), **version_fields(), "heavy": heavy_report(live=True, cpu=True) or {},
                       "herdr": os.path.abspath(herdr_path) if herdr_path else None, "guard": guard_paths()}
         elif args.op == "status-batch":  # every lane of one coordinator's `status` on this machine
             answer = status_batch(json.loads(args.data or "[]"))
@@ -166,7 +166,7 @@ def remote_op(args: argparse.Namespace) -> dict:
         elif args.op == "checkpoints":  # the baseline (counts) and, past a baseline, the new texts
             answer = checkpoint_news(marker)
         elif args.op == "heavy":
-            answer = heavy_report(live=True) or {}
+            answer = heavy_report(live=True, cpu=True) or {}
         elif args.op == "read":  # this machine's Herdr: the lane runs here
             text, error = screen_text(args.lane or "", args.lines)
             answer = {"text": text} if text is not None else {"ok": False, "error": error}
