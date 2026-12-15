@@ -314,7 +314,9 @@ serves a checkout:
   to `pi-packages/` (#174) they install as `pi-loomatic-core`, `pi-engram-memory` and `pi-gpu` (one package for the
   three GPU kits); the first sync after it migrated their exact `settings.json` entries (`pi/retired-settings.toml`;
   a kit that was active stays active, alone, in `pi-gpu`'s `extensions` filter), and Pi loads only listed packages, so
-  the old directories are inert.
+  the old directories are inert unless a registration you wrote yourself still names one (e.g. `{"source":
+  "./packages/pi-colab", "extensions": ["+index.ts"]}`, which the sync keeps as yours): remove or update such an entry
+  before removing its directory, or the kit loads twice once its new filter is active.
 
 ### Retired: Ghostty and the tmux profile
 
