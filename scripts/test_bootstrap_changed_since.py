@@ -155,6 +155,13 @@ class ChangedSinceTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertIn("scripts/harness_config.py", app.installer_paths(CUSTOM_KINDS[kind].installer))
 
+    def test_an_installer_path_outside_the_repository_is_refused(self) -> None:
+        app = BootstrapApp(repo_root=REPO, home=self.root / "home", manifest=MANIFEST, dry_run=True)
+        for module in ("/etc/passwd", "../outside/planner.py", "tools/../../outside.py"):
+            with self.subTest(module=module), self.assertRaises(ValueError):
+                app.installer_paths(module)
+        self.assertIn("tools/gpu/install/vast_llm.py", app.installer_paths("tools/gpu/install/vast_llm.py"))
+
     def test_opt_in_components_only_where_installed(self) -> None:
         base = self.git("rev-parse", "HEAD")
         self.write("tools/gpu/providers/vast/vast-llm", "#!/bin/sh\n")

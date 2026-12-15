@@ -128,6 +128,8 @@ class SelectionMixin:
         kits' planners in tools/gpu/install) and every module it imports from its own directory or scripts/,
         transitively: a change to any of them changes what the component writes (the harness installers take
         their lane hook and shared writers from harness_config)."""
+        if "/" in module and (module.startswith("/") or ".." in module.split("/")):
+            raise ValueError(f"installer module {module!r} must be a repository-relative path without '..'")
         seen: set[str] = set()
         pending = [module if "/" in module else f"scripts/{module}"]
         while pending:
