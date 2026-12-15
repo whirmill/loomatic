@@ -12,6 +12,7 @@ ruff = "2026-12-11T00:00:00Z"
 members = [
     "loomatic",
     "loomatic-discord",
+    "loomatic-forge",
     "loomatic-gpu",
     "loomatic-helpers",
     "loomatic-testkit",
@@ -71,6 +72,21 @@ dev = [
 name = "loomatic-discord"
 version = "0"
 source = { virtual = "tools/discord" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
+
+[[package]]
+name = "loomatic-forge"
+version = "0"
+source = { virtual = "tools/forge" }
 
 [package.dev-dependencies]
 dev = [
