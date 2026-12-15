@@ -108,14 +108,14 @@ type = "file"
 backup = true
 
 [[components.rex.sync_roots]]
-source = "rex/bin/rex-app-settings"
+source = "tools/helpers/bin/rex-app-settings"
 target = "~/.local/bin/rex-app-settings"
 platform = "darwin"
 type = "file"
 backup = true
 
 [[components.rex.sync_roots]]
-source = "rex/bin/rex"
+source = "tools/helpers/bin/rex"
 target = "~/.local/bin/rex"
 platform = "darwin"
 type = "file"
@@ -396,7 +396,7 @@ type = "file"
 backup = true
 
 [[components.herdr.sync_roots]]
-source = "herdr/bin/via-mac-egress"
+source = "tools/helpers/bin/via-mac-egress"
 target = "~/.local/bin/via-mac-egress"
 type = "file"
 backup = true
@@ -1075,7 +1075,7 @@ type = "file"
 backup = true
 
 [[components.git.sync_roots]]
-source = "git/bin/agent-aware-ssh-sign"
+source = "tools/helpers/bin/agent-aware-ssh-sign"
 target = "~/.local/bin/agent-aware-ssh-sign"
 type = "file"
 backup = true

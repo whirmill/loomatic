@@ -12,8 +12,8 @@ import threading
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "herdr/bin/via-mac-egress"
+ROOT = Path(__file__).resolve().parents[3]
+TOOL = ROOT / "tools/helpers/bin/via-mac-egress"
 
 
 class FakeForward:

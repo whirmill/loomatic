@@ -38,7 +38,7 @@ from history_fixtures import former_blob
 REPO = Path(__file__).resolve().parents[1]
 LANE = REPO / "mux/bin/lane"
 LANE_HEAVY = REPO / "mux/bin/lane-heavy"
-WT_HYDRATE = REPO / "worktrunk/bin/wt-hydrate"
+WT_HYDRATE = REPO / "tools/helpers/bin/wt-hydrate"
 MANIFEST = load_manifest(REPO / "config/bootstrap.toml")
 # Permanent main commit right before PR 2 removed herdr/bin/herdr-heavy.
 BASE_COMMIT = "17b9a47"

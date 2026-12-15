@@ -33,7 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INIT_SOURCE = ROOT / "rex/.config/rex/init.lua"
-SHIM_SOURCE = ROOT / "rex/bin/rex"
+SHIM_SOURCE = ROOT / "tools/helpers/bin/rex"
 MUX_LIB_SOURCE = ROOT / "mux/lib"
 INIT = ".config/rex/init.lua"
 SHIM = ".local/bin/rex"
@@ -249,7 +249,7 @@ def main() -> int:
     shim = home / SHIM
     # The shim is the rex component's on macOS only; on Linux ~/.local/bin/rex is the pinned binary's link.
     if sys.platform == "darwin" and shim.is_file() and shim.read_bytes() != SHIM_SOURCE.read_bytes():
-        warnings.append(f"{shim} differs from rex/bin/rex; sync it ({SYNC})")  # also when Rex's own bin dir comes first
+        warnings.append(f"{shim} differs from tools/helpers/bin/rex; sync it ({SYNC})")  # also when Rex's own bin dir comes first
     try:
         results = {"rex": binary, "version": check_version(binary, warnings), "cli": check_cli(binary),
                    "init.lua": check_config(binary, home, warnings), "mux_rex": check_mux_rex(home, warnings),

@@ -17,7 +17,7 @@ from harness_config import (Write, installed_launcher, json_write, merge_hooks, 
 
 CONFIG_SOURCE = "worktrunk/.config/worktrunk/config.toml"
 CONFIG_TARGET = ".config/worktrunk/config.toml"
-HYDRATE_SOURCE = "worktrunk/bin/wt-hydrate"
+HYDRATE_SOURCE = "tools/helpers/bin/wt-hydrate"
 HYDRATE_TARGET = ".local/bin/wt-hydrate"
 CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"

@@ -45,7 +45,7 @@ LANE = REPO / "mux/bin/lane"
 LANE_SESSION = REPO / "mux/lib/lane_session.py"
 GIT_FF_DEFAULT = REPO / "git/bin/git-ff-default"
 LANEGUARD = REPO / "herdr/plugins/laneguard/laneguard.py"
-SAFE_RUN = REPO / "pi/bin/safe-run"
+SAFE_RUN = REPO / "tools/helpers/bin/safe-run"
 PI_LOOMATIC_CORE = REPO / "pi/.pi/agent/packages/loomatic-core/index.ts"
 
 # Retired Pi package name from #130 (design §1.6: frozen historical name) is excluded via (?!-wait),

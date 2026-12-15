@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from gate_python import system_path
 
-REPO = Path(__file__).resolve().parents[1]
-SCRIPT = REPO / "worktrunk/bin/wt-hydrate"
+REPO = Path(__file__).resolve().parents[3]
+SCRIPT = REPO / "tools/helpers/bin/wt-hydrate"
 
 # Logs its argv; `config show` prints FAKE_WT_USER; `step copy-ignored` plans FAKE_WT_ENTRIES minus the
 # --config-set excludes (by name, or anchored /path/), as Worktrunk does at the entry level.

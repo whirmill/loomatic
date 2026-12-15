@@ -71,6 +71,21 @@ class ChangedSinceTests(unittest.TestCase):
         self.commit("skill")
         self.assertEqual(set(self.picked(base)), {"herdr", "pi", "claude", "codex", "antigravity"})
 
+    def test_moved_helpers_pick_the_component_that_installs_them(self) -> None:
+        # The helper commands live in tools/helpers/bin (#174): a change to one still syncs the component that
+        # installs it (the manifest's sync roots, the Pi and Worktrunk installers' own sources).
+        for source, component in (("tools/helpers/bin/agent-aware-ssh-sign", "git"),
+                                  ("tools/helpers/bin/wt-hydrate", "worktrunk"),
+                                  ("tools/helpers/bin/safe-run", "pi"),
+                                  ("tools/helpers/bin/rex", "rex"),
+                                  ("tools/helpers/bin/rex-app-settings", "rex"),
+                                  ("tools/helpers/bin/via-mac-egress", "herdr")):
+            with self.subTest(source=source):
+                base = self.git("rev-parse", "HEAD")
+                self.write(source, f"#!/bin/sh\necho {base}\n")
+                self.commit(source)
+                self.assertEqual(self.picked(base), [component])
+
     def test_installer_modules_and_retired_paths_count(self) -> None:
         base = self.git("rev-parse", "HEAD")
         self.write("scripts/worktrunk_config.py", "# changed\n")

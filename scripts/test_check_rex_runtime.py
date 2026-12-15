@@ -172,11 +172,11 @@ class RexRuntimeCheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw).resolve()
             shim = base / "rex"
-            # As the managed shim (rex/bin/rex) ends when it finds no Rex CLI: its own exit 127 (the real one would
+            # As the managed shim (tools/helpers/bin/rex) ends when it finds no Rex CLI: its own exit 127 (the real one would
             # find a Rex.app this test machine may have in /Applications).
             shim.write_text("#!/bin/sh\necho 'rex: no Rex CLI found; install Rex.app' >&2\nexit 127\n")
             shim.chmod(0o755)
-            self.assertIn("\nexit 127\n", (ROOT / "rex/bin/rex").read_text())
+            self.assertIn("\nexit 127\n", (ROOT / "tools/helpers/bin/rex").read_text())
             env = {"HOME": str(base / "home"), "PATH": system_path(base)}
             with unittest.mock.patch.dict(os.environ, env):
                 for name in ("REX_BIN_DIR", "REX_APP"):

@@ -414,7 +414,7 @@ putting secrets in an overlay, even a private one.
 - The shipped defaults name no personal host, account or agent: `ssh/.ssh/config` and its local example set
   no SSH agent and no personal host alias (the 1Password recipe is an opt-in in `config.local.example`), and
   your own commits are signed with `ssh-keygen` unless your global Git config opts into 1Password
-  (`scripts/test_ssh_bootstrap.py`, `scripts/test_agent_signing.py`).
+  (`scripts/test_ssh_bootstrap.py`, `tools/helpers/tests/test_agent_signing.py`).
 - `scripts/bootstrap_app/overlay.py`: `ALLOWED_TARGETS`, a list of secret paths refused by name
   (`secrets.zsh`, SSH keys, auth stores) and name patterns (`*secret*`, `*token*`, `*.pem`, ...), and a
   private-key check on file contents. `scripts/test_bootstrap_overlay.py` covers each refusal and checks that

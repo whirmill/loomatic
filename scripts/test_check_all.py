@@ -164,6 +164,16 @@ def test_runtime_selection() -> None:
     assert check_all.runtime_summary("main", ["rex"], ["pi"]).endswith("passed: rex; skipped (not passing): pi")
 
 
+def test_a_moved_helper_calls_for_the_runtime_check_of_its_component() -> None:
+    # The helper commands left their components' directories for tools/helpers/bin (#174); each still calls for the
+    # check its former directory did.
+    for path, check in (("tools/helpers/bin/rex", "rex"), ("tools/helpers/bin/rex-app-settings", "rex"),
+                        ("tools/helpers/bin/wt-hydrate", "worktrunk"), ("tools/helpers/bin/safe-run", "pi"),
+                        ("tools/helpers/bin/via-mac-egress", "herdr")):
+        assert check_all.selected({path}, "") == [check], path
+    assert check_all.selected({"tools/helpers/bin/agent-aware-ssh-sign"}, "") == []
+
+
 def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(check_all, "changed_paths", lambda root, ref: ({"rex/init.lua", "worktrunk/x"}, ""))
     monkeypatch.setattr(check_all.shutil, "which", lambda name: "/bin/true" if name == "wt" else None)

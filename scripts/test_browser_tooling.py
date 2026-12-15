@@ -11,7 +11,6 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from audit_codex_processes import classify
 from bootstrap import BootstrapApp, load_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,12 +55,6 @@ class BrowserToolingTests(unittest.TestCase):
         assert not any(k.startswith('PLAYWRIGHT_MCP_') for k in env)
         assert 'PLAYWRIGHT_CLI_SESSION' not in env and env['PWTEST_CLI_GLOBAL_CONFIG'] == '/isolated'
         assert json.loads((SHARED / 'browser-debug/scripts/owned-browser.json').read_text()) == {'browser': {'isolated': True}}
-
-    def test_sanitized_census_fixtures(self) -> None:
-        assert classify('node /cache/@playwright/cli/node_modules/playwright-core/lib/entry/cliDaemon.js task-a') == 'playwright-cli-daemon'
-        assert classify('node /cache/playwright-core/lib/entry/dashboardApp.js') == 'playwright-cli-dashboard'
-        assert classify('/Applications/Firefox.app/Contents/MacOS/firefox') is None
-        assert classify("zsh -lc playwright-cli --json list") is None, "shell command text was mistaken for browser process"
 
     def test_exact_version_pin(self) -> None:
         _manifest, config = playwright_manifest()

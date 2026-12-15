@@ -13,6 +13,7 @@ members = [
     "loomatic",
     "loomatic-discord",
     "loomatic-gpu",
+    "loomatic-helpers",
     "loomatic-testkit",
 ]
 
@@ -85,6 +86,21 @@ dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
 name = "loomatic-gpu"
 version = "0"
 source = { virtual = "tools/gpu" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
+
+[[package]]
+name = "loomatic-helpers"
+version = "0"
+source = { virtual = "tools/helpers" }
 
 [package.dev-dependencies]
 dev = [
