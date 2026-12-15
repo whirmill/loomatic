@@ -83,6 +83,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
             sources = {path.relative_to(root).as_posix() for path in root.rglob("*")
                        if path.is_file() and not {"__pycache__", "agents"} & set(path.relative_to(root).parts)
                        and path.name != ".DS_Store"}
+            sources |= set(selection.sources.get(name, {}))  # assembled from tools/ (test_skill_selection.py)
             with self.subTest(skill=name):
                 self.assertEqual(set(files), sources)
 
