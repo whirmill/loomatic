@@ -12,7 +12,7 @@ from pathlib import Path
 from . import ctx, lane_jobs, ledger
 from .acks import age, owed_line
 from .backend import LocalPanes, current_name, pane_backend
-from .api import caller_lane, coordinator_grant, heavy_report, lane_look, lane_screen, live_panes, mux_label, server_status_command
+from .api import caller_lane, coordinator_lane, heavy_report, lane_look, lane_screen, live_panes, mux_label, server_status_command
 from .checkpoints import checkpoint_news
 from .config import SCREEN_TAIL
 from .engine import SETTLED_STATES, Look, Verdict, judge, reported_of
@@ -41,8 +41,8 @@ def status(args: argparse.Namespace) -> int:
     if ctx.LAUNCHER_BACKEND:
         here.live(ctx.LAUNCHER_BACKEND)
     mine = caller_lane(here)
-    # A coordinator lane (its record grants it) lists itself and the lanes under it; any other lane only itself.
-    sub = coordinator_grant(mine, here)[0] if mine else None
+    # A coordinator lane (its record's role) lists itself and the lanes under it; any other lane only itself.
+    sub = coordinator_lane(mine)[0] if mine else None
     records = [(name, record, False) for name, record in lane_records()]
     if mine:
         below = descendants([(sub.name, {"pane_id": sub.pane})], records) if sub is not None else []
@@ -164,7 +164,6 @@ def status(args: argparse.Namespace) -> int:
                      "depth": depth if type(depth := record.get("depth")) is int else 1,
                      "parent": record.get("parent"),
                      "state": state, "coordinator": coordinator, "orphaned": orphaned,
-                     "allow": record.get("allow") or [], "allow_changed": record.get("allow_changed"),
                      "own_job": str(job) if job else None,
                      "situation": situation.kind if situation else None, "marks": marks, "warnings": warnings,
                      "wait_armed": bool(armed), "result_file": result_file, "result": result,
@@ -208,10 +207,6 @@ def status(args: argparse.Namespace) -> int:
             print(f"  branch: {row['branch']}")
         if isinstance(row["fallback"], dict):
             print(f"  route: {fallback_text(row['role'], row['fallback'])}")
-        if row["allow"] or row["allow_changed"]:
-            changed = (f" (changed {time.strftime('%Y-%m-%d %H:%M', time.localtime(row['allow_changed']))} by "
-                       f"{ctx.TOOL} allow)") if row["allow_changed"] else ""
-            print(f"  allow: {','.join(row['allow']) or 'none'}{changed}")
         if row["result_file"]:
             print(f"  result: {row['result_file']}: {row['result']}")
         if row["told"]:
@@ -496,6 +491,8 @@ def event_line(row: dict) -> str:
     elif ev == "close":
         parts.append(f"pane {row.get('pane')}" + (f" on {row['machine']}" if row.get("machine") else "")
                      + ("" if row.get("released") else f": {row.get('failure') or 'not released there'}"))
+        if row.get("forced"):
+            parts.append("forced (--force)")
     if row.get("state") and ev in ("checkpoint", "blocked", "settled", "result", "job"):
         parts.append(f"(lane {row['state']})")
     if row.get("machine") and ev not in ("start", "close"):

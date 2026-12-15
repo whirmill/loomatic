@@ -8,14 +8,14 @@ fi
 
 # direnv (a default dependency): an allowed .envrc loads on cd into its directory
 # and unloads on leaving, in the user's interactive TTY shells only. Never in an
-# agent's or a lane's shell (their markers: LOOMATIC_LANE, LOOMATIC_LANE_SHIMS),
+# agent's or a lane's shell (their markers: LOOMATIC_LANE),
 # so no .envrc loads implicitly there.
 # The first export runs before the instant prompt, the hook after the prompt
 # setup, as Powerlevel10k documents, so a tab opened in such a directory prints
 # direnv's lines before the prompt rather than during it.
 typeset -gi ZSH_DIRENV_HOOK=0
 if (( ZSH_HAS_TTY )) && (( ${+commands[direnv]} )) \
-  && [[ -z "${LOOMATIC_LANE:-}${LOOMATIC_LANE_SHIMS:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${ANTIGRAVITY_AGENT:-}${ANTIGRAVITY_CONVERSATION_ID:-}" ]]; then
+  && [[ -z "${LOOMATIC_LANE:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${ANTIGRAVITY_AGENT:-}${ANTIGRAVITY_CONVERSATION_ID:-}" ]]; then
   ZSH_DIRENV_HOOK=1
   emulate zsh -c "$(command direnv export zsh)"
 fi
@@ -168,8 +168,5 @@ fi
 if [[ -n "${REX_BIN_DIR:-}" ]]; then
   path=("$REX_BIN_DIR" "${(@)path:#$REX_BIN_DIR}")
 fi
-
-# A delegated lane's exec-time guard shims (env.zsh) go first, after all of the above.
-if typeset -f zsh_lane_shims_first >/dev/null 2>&1; then zsh_lane_shims_first; fi
 
 if (( ${+_loomatic_bash_compat} )); then setopt SH_WORD_SPLIT NO_NOMATCH; fi

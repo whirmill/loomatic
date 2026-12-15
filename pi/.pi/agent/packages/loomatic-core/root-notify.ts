@@ -8,15 +8,42 @@
  * notifier installed, or until `mux notify on` writes `enabled = true` to notify.toml (checked here before any
  * spawn). The spawn is detached and unawaited: the question opens at once, and a notifier failure never reaches
  * the session (the notifier logs it once in its own state directory). The notifier runs on the Python the Loomatic
- * bootstrap recorded (lane-authority.ts defaultPython: mux_notify.py needs 3.11+), never a python3 on PATH that may
- * be too old; without a usable one nothing is sent.
+ * bootstrap recorded (defaultPython: mux_notify.py needs 3.11+), never a python3 on PATH that may be too old; without
+ * a usable one nothing is sent.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { defaultPython, inLane, usablePython } from "./lane-authority.ts";
+
+/** The interpreter the Loomatic bootstrap records for every managed hook: scripts/harness_config.py's HOOK_PYTHON. */
+const PYTHON_REL = ".local/lib/loomatic/python3";
+
+/** The recorded interpreter. */
+export function defaultPython(env: NodeJS.ProcessEnv): string {
+	return join(env.HOME || homedir(), PYTHON_REL);
+}
+
+/** An executable regular file (the sh hooks' `[ -f ] && [ -x ]`): a directory or a file without x is unusable. */
+export function usablePython(python: string): boolean {
+	try {
+		if (!statSync(python).isFile()) return false;
+		accessSync(python, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Whether this session is a delegated lane: LOOMATIC_LANE set (lane start exports it before the harness runs),
+ * LOOMATIC_LANE_SHIMS (a lane started before the guard's retirement, #167), or a lane started before the rename to
+ * Loomatic (any non-empty DOTFILES_LANE*). */
+export function inLane(env: NodeJS.ProcessEnv): boolean {
+	if (env.LOOMATIC_LANE || env.LOOMATIC_LANE_SHIMS) return true;
+	return Object.entries(env).some(([key, value]) =>
+		Boolean(value) && (key === "DOTFILES_LANE" || key.startsWith("DOTFILES_LANE_")));
+}
 
 export const QUESTION_TOOL = "ask_user_question";
 const NOTIFIER_REL = ".local/lib/mux/mux_notify.py";

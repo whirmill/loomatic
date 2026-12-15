@@ -51,30 +51,23 @@ print(json.dumps({"raw": raw, "fixed": fixed}))
 '''
 
 
-class LaneRunnerGuardEnvTest(unittest.TestCase):
-    """The runner sets up the exec-time guard (its markers, the lane's hook) for a lane LOOMATIC_LANE names, and starts
-    nothing without it: a start from a coordinator older than the rename (the former DOTFILES_LANE* only) is refused
-    (fail closed). Mutation caught: the runner keying on the former name again, or on no name."""
+class LaneRunnerMarkerTest(unittest.TestCase):
+    """The runner starts a lane LOOMATIC_LANE names, and nothing without it: a start from a coordinator older than
+    the rename (the former DOTFILES_LANE* only) is refused. Mutation caught: the runner keying on the former name
+    again, or on no name. (The exec-time guard it set up beside the marker retired, #167.)"""
 
-    def test_the_lane_name_gets_the_exec_time_guard(self) -> None:
+    def test_the_lane_name_is_the_runners_marker(self) -> None:
         sys.path.insert(0, str(RUNNER.parent))
         try:
             import lane_runner
         finally:
             sys.path.remove(str(RUNNER.parent))
-        base = {"PATH": system_path(), "HOME": "/nonexistent"}
-        with mock.patch.dict(os.environ, {**base, "LOOMATIC_LANE": "lane-x"}, clear=True), \
-                mock.patch.object(sys, "dont_write_bytecode", True):
-            env = lane_runner.exec_guard_env("lane-x")
-            self.assertTrue(env.get("LOOMATIC_LANE_SHIMS"), env)
-            self.assertFalse([key for key in env if key.startswith("DOTFILES_LANE")], env)
-            self.assertIn("hook.loomatic-lane-guard.event", env.values())
-        # The runner only ever starts a lane: without its marker the environment was lost (or the start came from a
-        # coordinator older than the rename), so nothing starts.
+        base = {"PATH": system_path(), "HOME": "/nonexistent", "XDG_STATE_HOME": "/nonexistent/state"}
+        with mock.patch.dict(os.environ, {**base, "LOOMATIC_LANE": "lane-x"}, clear=True):
+            self.assertIsNone(lane_runner.missing_marker("lane-x"))
         for environ in (base, {**base, "DOTFILES_LANE": "lane-x"}):
-            with self.subTest(environ=environ), mock.patch.dict(os.environ, environ, clear=True), \
-                    self.assertRaisesRegex(lane_runner.GuardSetupError, "no lane marker"):
-                lane_runner.exec_guard_env("lane-x")
+            with self.subTest(environ=environ), mock.patch.dict(os.environ, environ, clear=True):
+                self.assertIn("no lane marker", lane_runner.missing_marker("lane-x") or "")
 
 
 class LaneRunnerGroupTest(unittest.TestCase):

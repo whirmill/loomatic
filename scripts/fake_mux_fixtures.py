@@ -429,7 +429,7 @@ def trusted():
 
 state_dir = Path(os.environ["XDG_STATE_HOME"]) / "lane"
 lane = os.environ.get("LOOMATIC_LANE", "")
-seen = {key: os.environ.get(key) for key in ("LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "LOOMATIC_LANE_GENERATION",
+seen = {key: os.environ.get(key) for key in ("LOOMATIC_LANE", "LOOMATIC_LANE_GENERATION",
                                              "ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_DISABLE_ARTIFACT",
                                              "LOOMATIC_LANE_SHIMS", "PATH")}
 seen["git_config"] = {key: value for key, value in os.environ.items() if key.startswith("GIT_CONFIG_")}
@@ -886,6 +886,12 @@ elif (group, verb) == ("agent", "wait"):
         fail("timeout")
     elif os.environ.get("FAKE_SETTLE") == "timeout" and pane["status"] == "working":
         fail("timeout")
+    elif pane["status"] == "unknown" and "unknown" not in args:
+        # A wait for a known settled state: FAKE_UNKNOWN_SETTLES names the state it reaches, else it stays unknown.
+        if not os.environ.get("FAKE_UNKNOWN_SETTLES"):
+            fail("timeout")
+        pane["status"] = os.environ["FAKE_UNKNOWN_SETTLES"]
+        out({"agent": {"agent_status": pane["status"]}})
     elif pane["status"] == "blocked" and "blocked" not in args:
         fail("timeout")
     else:

@@ -137,9 +137,7 @@ The concrete baselines below (principle 4) are checked.
 `glab`, `kubectl`, `docker exec`) rather than an MCP server or a plugin. Example: `gh pr view 12 --json
 state` instead of a GitHub MCP server.
 
-**Why.** A CLI call is visible in the transcript, runs the same in every harness, and for `git`, `gh`,
-`glab`, `kubectl` and `helm` is checked by the lane authority guard
-([principle 6](#6-fail-closed-where-a-mistake-is-expensive)). An MCP server adds tool descriptions to every
+**Why.** A CLI call is visible in the transcript and runs the same in every harness. An MCP server adds tool descriptions to every
 session's context and a process that has to start with it: the Claude Code runbook measured the claude.ai
 connectors at about 2.4k tokens of a session's start ([lean context](claude-code.md#lean-context)), and slow
 MCP starts have their own [troubleshooting page](codex-mcp-startup-latency.md).
@@ -175,8 +173,8 @@ root coordinator (`lane start --role coordinator`), may start, brief, drive, wai
 Delegation nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1): by default that is one level
 below the root, so a coordinator lane never starts another coordinator lane and its lanes never start any; a
 raised setting lets a coordinator lane at depth d start lanes while d <= `LANE_MAX_DEPTH` and a coordinator lane
-while d + 1 <= `LANE_MAX_DEPTH`. Authority only narrows at each level: a coordinator lane's lanes get no
-capability it does not hold itself, and it drives only the lanes it started. Example: a coordinator in
+while d + 1 <= `LANE_MAX_DEPTH`. Authority only narrows at each level: a brief grants no more than its
+coordinator holds, and a coordinator lane drives only the lanes it started. Example: a coordinator in
 Claude Code can give a review to a Codex lane; the review runs in a pane you can watch, on Codex's own login, and
 its findings come back as a file the coordinator checks; a behavioral or risky change gets such a read-only
 reviewer of another vendor ([principle 13](#13-tested-changes-and-cross-vendor-review)).
@@ -187,15 +185,14 @@ and it writes in a worktree no other writer touches ([three owners](orchestratio
 [principle 10](#10-one-writer-per-worktree)). Any harness can take any lane, so a Claude Code coordinator can
 ask Codex for a review. Authority stays in one place: a lane's brief can only narrow what the user allowed,
 never widen it. One coordinator lane per project lets one person steer several projects without one coordinator
-being flooded by the events of every lane, and without giving a delegate more than the owner wrote down; a
-coordinator lane is still a lane, so the lane authority guard checks its own merges and pushes like any other.
+being flooded by the events of every lane, and without giving a delegate more than the owner wrote down.
 
 **Rejected.** Native subagents and agent teams in every harness, custom schedulers and API bridges between
 harnesses (named in the contract). The written record keeps the rule and the reasons above, not a separate
 comparison with each native feature. Promoting a running lane to coordinator in place is refused too: a new
 root takes over instead ([promoting a lane](orchestration.md#promoting-a-lane-to-coordinator)). For
 sub-coordinators: peer roots the owner opens and that relay the owner's decisions by message (unverifiable, and
-they run unguarded, outside every lane record), and a fixed depth in code (each level adds latency and dilutes
+outside every lane record), and a fixed depth in code (each level adds latency and dilutes
 who answered what, so the default stays one level, which covers a project per sub-coordinator; the owner may
 raise `LANE_MAX_DEPTH` where a deeper tree pays off).
 
@@ -217,87 +214,63 @@ raise `LANE_MAX_DEPTH` where a deeper tree pays off).
   `scripts/test_antigravity_bootstrap.py`); `/swarm` itself, a slash command, is refused by the contract text, and
   the hook on the swarm and workflow tools is not verified with a model run. agy fails a user hook open (see
   principle 6, "Still open"), so this hook is friction too.
-- `refuse_in_lane()` in `mux/lib/mux_lane/api.py`: `lane start`, `send`, `wait`, `close` and the other
-  coordinator commands refuse to run inside a lane, except a coordinator lane whose own record (found by its name
-  and its pane, its generation matching) holds `role = "coordinator"`, `orchestrate = true` and a depth >= 1
-  (`coordinator_grant()`); anything missing, unreadable or different refuses (fail closed). A real `prune` and
-  `quota clear` stay a root's. `lane start` checks the depth once, before anything is created
-  (`depth_refusal()` in `mux/lib/mux_lane/starting.py`, the setting `LANE_MAX_DEPTH` read by `max_depth()` in
-  `mux/lib/mux_lane/config.py`); `mux/lib/mux_lane/scope.py` refuses any `--allow` or `lane allow` beyond a
-  coordinator lane's own capabilities and finds its lanes (`parent` and `coordinator` in their records) for the
-  `lane status` tree and `close --cascade`. That it drives only the lanes it started is the contract's, not
-  code's. `scripts/test_lane_sub_coordinator.py` checks the depth, tree, cascade and escalation, and
-  `scripts/test_lane_coordinator_grant.py` the grant and the capability ceiling, on Rex and Herdr, local and
-  `--machine`.
-- Limits: records are files of the same user, so a session that edits its own record by hand defeats the grant,
-  as it does `allow` (principle 6, "Limits"); a remote coordinator lane's grant is its mirror there, trusted like
-  `allow`. They stop a confused delegate, not a hostile one.
+- The start role check, `start_role()` in `mux/lib/mux_lane/api.py`: only a root and a coordinator lane start
+  lanes; a lane's `lane start` is refused, with nothing created, unless its own record (found by its name, or by
+  the caller's pane) holds `role = "coordinator"`, `orchestrate = true` and a depth >= 1 (`coordinator_lane()`).
+  Every other lane command (brief, send, wait, watch, read, result, close, put, prune, quota) works from any lane.
+  `lane start` checks the depth once, before anything is created (`depth_refusal()` in
+  `mux/lib/mux_lane/starting.py`, the setting `LANE_MAX_DEPTH` read by `max_depth()` in
+  `mux/lib/mux_lane/config.py`); `mux/lib/mux_lane/scope.py` finds a coordinator lane's lanes (`parent` and
+  `coordinator` in their records) for the `lane status` tree and `close --cascade`. That it drives only the lanes it
+  started is the contract's, not code's. `scripts/test_lane_sub_coordinator.py` checks the role on every harness,
+  the depth, tree, cascade and escalation, and `scripts/test_lane_sub_coordinator_tree.py` the rest on Rex and
+  Herdr, local and `--machine`.
+- Limits: a plain role check, not a security boundary: the caller's environment names its lane (LOOMATIC_LANE), so
+  a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
+  its mirror there. It stops a confused delegate, not a hostile one (owner decision D1, #167: the lane authority
+  guard and its capabilities are retired, the contract and the owner's review are the controls).
 
 ## 6. Fail closed where a mistake is expensive
 
-**What.** Where an action is hard to undo, the tooling refuses what it cannot verify instead of guessing.
-Examples:
-- **Lane authority guard.** Inside a lane, merging a pull request or pushing to the default branch,
-  `forge-task ready|finish`, pushing to a mirror, force-pushing or deleting a remote branch, and `kubectl` or
-  `helm` on a context or cluster whose name contains `prod` need a capability the coordinator granted
-  (`lane start --allow ...`). It checks the shell text before it runs and again at execution time (shims for
-  `git`, `gh`, `glab`, `kubectl`, `helm`, `direnv` and a pre-push hook); inside a lane, shell text the guard
-  cannot parse is refused.
-- **Routing.** `lane start --role` refuses an unknown role, a missing route, an unknown key and `xhigh` or
-  `max` effort before it creates anything.
-- **Overlay.** Any refused file stops the install with nothing changed ([principle 9](#9-machine-local-and-secret-data-stays-on-the-machine)).
-- **Profile.** A profile with a key it does not define, or a profile that is a link rather than a regular
-  file, stops the install before any write.
-- **Lane guard hooks.** They run on the Python the bootstrap recorded (`~/.local/lib/loomatic/python3`), never on the first
-  `python3` on PATH. Inside a lane, a command the prefilter sends to the guard is refused, with one line naming
-  the cause and the fix, when the payload cannot be read, that Python is missing, the guard
-  (`lane_authority.py`) is missing, or the guard cannot start, crashes, exits non-zero, exits without confirming
-  it decided (the shell hooks run it `--framed` and pass on only an answer ending with its token; a deny only once
-  the recorded Python parsed it and printed it again), answers anything but exactly its decision (Pi: exactly
-  `{block, reason}`), cannot read the payload or find a command in it, or does not finish within its own 12 s
-  deadline (below the hooks' 15 s timeout); a prefilter `grep` or `sed` that fails sends the command to the guard
-  instead of skipping it, and a Pi `bash` call without a string command is refused. A root session's hook lets
-  the command through in each case, so a coordinator is never locked out
-  ([lane authority](orchestration-authority.md)).
-- **Lane start.** A lane whose exec-time guard cannot be set up never starts its harness: on Herdr, `lane-env`
-  failing, printing nothing or any line but its own exports (checked before the `eval`), or the lane's shims
-  missing after it, or a remote whose preflight reported no guard or one without `lane_env_checked` (an older
-  `lane-env` that skips the per-shim check; refused before anything starts, never a `python3` on its PATH); on Rex,
-  the lane runner failing to load or set it up, or started without the lane's marker, or a Rex host whose preflight
-  lacks `guard_checked` (an older runner; refused before anything starts).
+**What.** Where an action is hard to undo, the tooling refuses what it cannot verify instead of guessing, and
+the rest needs the owner's approval. The costly mistakes are three:
+- **Billing settings.** `lane start --role` refuses an unknown role, a missing route, an unknown key, `xhigh` or
+  `max` effort and a metered route the machine's `[billing]` does not allow, before it creates anything
+  ([principle 7](#7-your-subscriptions-no-surprise-bills-no-silent-fallback)); login, account, credential and
+  billing changes belong to the user.
+- **Secrets.** Any refused overlay file stops the install with nothing changed, and a profile with a key it does
+  not define, or one that is a link rather than a regular file, stops it before any write
+  ([principle 9](#9-machine-local-and-secret-data-stays-on-the-machine)); credentials are never exposed.
+- **Irreversible forge actions.** Merge, ready promotion, deploy, release, tags, force, reset and branch deletion
+  need separate authority: enforced by the server where the forge offers it (a ruleset on the default branch,
+  required checks), and by the owner's approval elsewhere.
+
+The managed hooks run on the Python the bootstrap recorded (`~/.local/lib/loomatic/python3`), never on the first
+`python3` on PATH; a hook that refuses (Engram's) refuses when that Python is missing, with one line naming the fix.
 
 **Why.** A wrong refusal costs a question; a wrong merge or a push to production costs much more.
 
-**Limits, stated by the code itself.** The guard is friction against mistakes, not a security boundary: a
-process can escape it, and the real guarantee is a credential the lane does not have
-([lane authority](orchestration-authority.md)). Outside a lane only backgrounding with `&` is refused
-([principle 11](#11-owned-visible-processes)), and not even that when the hook's Python is missing; text the
-guard cannot read is allowed. Database clients are deliberately not guarded. The harnesses themselves run
-with broad permissions (Claude Code's baseline uses `bypassPermissions`, Codex's `approval_policy = "never"`
-with `sandbox_mode = "danger-full-access"`, and `lane start` launches every harness with its full-access
-flags), so the contracts and the guard, not permission prompts, are what keep a session in scope.
+**Rejected.** A lane authority guard (retired, owner decision D1, #167): a text guard on every shell command, exec
+time shims for `git`, `gh`, `glab`, `kubectl`, `helm` and `direnv`, a pre-push hook and per-lane capabilities
+granted with `lane start --allow`. It was friction against mistakes, never a security boundary, and cost every lane
+command a check; the owner accepted the risks without it (a lane that ignores its brief could merge a green pull
+request, force-push or delete the default branch of a private repository without server rules, reach production
+through the environment it inherits, push to a non-owning remote, run `forge-task ready`/`finish` or background
+with `&`). The contract text and the owner's review are the controls. For one release an always-allow stub stays
+at the guard's installed path in `~/.local/lib/mux` for the sessions started before the sync, which still run its
+hook.
 
-**Still open.** A hook its harness kills at its own 15 s timeout before the guard's deadline answers (an
-interpreter that hangs before the guard runs) is a non-blocking error for Claude Code, so the command runs; Codex
-blocks it (`onFailure: "block"`). Antigravity fails open: since agy 1.5.25 its bundled hooks docs and changelog
-say a user or workspace `PreToolUse` hook that exits non-zero, is missing, times out, prints invalid JSON or no
-valid `decision` lets the call run; only organization-required hooks fail closed, and those come from an
-organization's policy (agy's admin controls), not a file Loomatic can install without admin rights.
-So Loomatic's agy hooks always exit 0 with an explicit decision, but a hook agy kills at its timeout, or one that
-breaks before it prints, lets the command (or the native subagent tool) run. A framed guard answer is trusted to
-be its decision once it ends with the token and, for a deny, parses as exactly that decision: a guard whose own
-serializer is broken yet still prints the token is not caught. On Herdr, a failed guard setup exits the lane
-pane's shell, which the start reports as the pane gone (`pane_not_found`, with the cause named); this path is
-tested with a stub, not against a live Herdr.
+**Limits.** The harnesses run with broad permissions (Claude Code's baseline uses `bypassPermissions`, Codex's
+`approval_policy = "never"` with `sandbox_mode = "danger-full-access"`, and `lane start` launches every harness
+with its full-access flags), so the contracts, server rules and the owner's review, not permission prompts, keep a
+session in scope; the real guarantee is a credential a session does not have.
 
-**Enforced.** `mux/lib/lane_authority.py` and the `lane_auth` package; tests
-`scripts/test_lane_authority.py` (for example `test_unresolved_directories_fail_closed`) and
-`scripts/test_lane_exec_guard.py` (`test_text_guard_gaps_are_refused_at_exec_time`);
+**Enforced.** `contracts/common/work.md`, `contracts/common/forge.md` and each harness template (billing), with
+their sentences in `scripts/test_root_contracts.py` (`INVARIANTS`, principle 6);
 `scripts/test_lane_start.py` (`test_role_refusals_create_nothing`); `scripts/test_bootstrap_overlay.py`;
-`scripts/harness_config.py` (`HOOK_PYTHON`, `lane_guard_command`) with `scripts/test_python_hygiene.py` and
-`scripts/test_lane_guard_fail_closed.py` (each harness's hook, the guard's adapters, `lane-env`, the Rex runner
-and the Herdr start line), and `scripts/test_pi_lane_authority.mjs` for Pi; `scripts/render_contracts.py`
-with `scripts/test_root_contracts.py` (`test_a_bad_profile_stops_the_install_before_any_write`).
+`scripts/render_contracts.py` with `scripts/test_root_contracts.py`
+(`test_a_bad_profile_stops_the_install_before_any_write`); `scripts/harness_config.py` (`HOOK_PYTHON`) with
+`scripts/test_python_hygiene.py`.
 
 ## 7. Your subscriptions, no surprise bills, no silent fallback
 
@@ -374,7 +347,7 @@ rent GPUs. They are not default components and spend money only when you start t
 yet (see Status).
 
 **What.** Orchestration works the same on both multiplexers: `lane`, `mux-job`, `mux-service`,
-`mux-layout`, `lane-heavy`, the lane authority guard and notifications. A change to one of them
+`mux-layout`, `lane-heavy` and notifications. A change to one of them
 lands on both in the same change. Where a multiplexer simply has a feature the other lacks (for example Rex's
 status display of any program, or Herdr's local interface on Linux), it is to be a declared capability: a
 command that needs it exits 69 on the other backend and names the gap, instead of a poor imitation. Neither
@@ -490,10 +463,8 @@ session. A job or a service has a pane, a log, a result and a stop command, and 
 - `contracts/common/tools.md` and `contracts/common/processes.md`; "Never background with `&`", "Persistent
   services use `mux-service`", "Never kill shared sessions or processes by name" and "close a terminal you do
   not own, the user's included" are invariants in `scripts/test_root_contracts.py`.
-- The lane authority guard refuses backgrounding with `&`, top level or nested (`sh -c`, `eval`, `$(...)`),
-  in lanes and coordinators alike, while it tells `&&`, `2>&1` and similar apart; the refusal names the tool to
-  use instead ([lane authority](orchestration-authority.md)). It is the only refusal that also applies outside
-  a lane.
+- No code refuses `&` any more: the lane authority guard that did is retired (#167), so the contract is the
+  control.
 
 ## 12. One shared memory
 

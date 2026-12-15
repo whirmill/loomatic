@@ -1,4 +1,4 @@
-// An environment without the lane markers the lane exec-time guard recognises: the Node twin of lane_markers.py
+// An environment without the lane markers (and, until the cutover, the retired guard's): the Node twin of lane_markers.py
 // (its docstring has the why; test_lane_markers.mjs keeps the two equal). A runtime check that builds its own fake
 // environment drops LOOMATIC_LANE and every LOOMATIC_LANE_* variable (_SHIMS alone marks an unnamed lane), the
 // former DOTFILES_LANE* ones the guard still counts as a lane's (a lane started before the rename), the PATH entries

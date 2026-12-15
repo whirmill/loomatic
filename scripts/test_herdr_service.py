@@ -410,18 +410,18 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(reload.returncode, 128 + signal.SIGHUP)
         self.assertNotIn("gone_at", self.record("api"))
 
-    def test_a_lane_services_pane_shell_keeps_the_lanes_guard_after_its_command(self) -> None:
+    def test_a_lane_services_pane_shell_keeps_the_lanes_markers_after_its_command(self) -> None:
         """Issue #141 (as the Rex runner's login shell): once a lane's service command is over, in `always` (a Ctrl-C
-        too), the pane's shell is exec'd as a login shell with the lane's exec-time guard; a coordinator's service
-        line is unchanged."""
-        shims = TOOL.resolve().parents[2] / "mux/lib/mux_lane/shims"
+        too), the pane's shell is exec'd as a login shell with the lane's markers; a coordinator's service line is
+        unchanged."""
         started = self.run_tool("start", "api", "--cwd", "/tmp", "--", "true", LOOMATIC_LANE="lane-z")
         self.assertEqual(started.returncode, 0, started.stderr)
         token = self.record("api")["token"]
         line = self.typed("w1:p1")
         self.assertTrue(line.endswith(f"--proto 2; exec {TOOL} shell api --token {token} --lane lane-z }}"), line)
         ran = self.run_in_pane(line)
-        self.assertTrue(ran.stdout.splitlines()[-1].endswith(f": {shims} lane-z"), ran.stdout + ran.stderr)
+        self.assertTrue(ran.stdout.splitlines()[-1].endswith(" lane-z"), ran.stdout + ran.stderr)
+        self.assertNotIn("mux_lane/shims", ran.stdout.splitlines()[-1])  # no exec-time guard (#167)
         respawning = self.run_tool("start", "db", "--cwd", "/tmp", "--respawn", "5", "--", "true",
                                    LOOMATIC_LANE="lane-z")
         self.assertEqual(respawning.returncode, 0, respawning.stderr)
@@ -437,9 +437,9 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("pane close w1:p1", self.calls())
         self.assertIn("running", self.run_tool("list").stdout)
 
-    def test_a_lane_service_runs_with_the_lanes_exec_time_guard(self) -> None:
-        """Issue #56: from a lane, the record keeps the lane and `run` gives the command its exec-time guard; with
-        --machine the lane goes to the remote herdr-service (an older one, without these options, refuses)."""
+    def test_a_lane_service_forwards_its_lane_to_the_machine(self) -> None:
+        """Issue #56: from a lane, with --machine the lane goes to the remote herdr-service (an older one, without
+        these options, refuses)."""
         bin_dir = Path(self.tmp.name) / "bin"
         (bin_dir / "herdr").write_text("""#!/bin/sh
 echo "herdr $*" >> "$FAKE_LOG"
@@ -450,17 +450,16 @@ esac
 """)
         (bin_dir / "ssh").write_text("#!/bin/sh\nfor last; do :; done\necho \"remote ran: $last\"\n")
         (bin_dir / "ssh").chmod(0o755)
-        lane = {"LOOMATIC_LANE": "lane-x", "LOOMATIC_LANE_ALLOW": "merge"}
+        lane = {"LOOMATIC_LANE": "lane-x"}
         started = self.run_tool("start", "web", "--machine", "box2", "--cwd", "/srv", "--", "npm", "run", "dev", **lane)
-        # Its name only: the caller's LOOMATIC_LANE_ALLOW is never forwarded (security review of PR #68, finding 1).
+        # Its name only.
         self.assertEqual(started.stdout.strip(), "remote ran: zsh -lc 'env MUX_SERVICE_MACHINE=box2 herdr-service "
                          "start web --cwd /srv --lane-guard=lane-x -- npm run dev'", started.stderr)
         restarted = self.run_tool("restart", "web", "--machine", "box2", **lane)
         self.assertIn("herdr-service restart web --lane-guard=lane-x'", restarted.stdout)
         # A lane whose name is gone (env -u LOOMATIC_LANE) is still one: the unnamed marker goes.
         unnamed = self.run_tool("start", "web", "--machine", "box2", "--cwd", "/srv", "--", "npm", "run", "dev",
-                                LOOMATIC_LANE="", LOOMATIC_LANE_SHIMS="/home/example-user/shims",
-                                LOOMATIC_LANE_ALLOW="forge-ready,forge-finish")
+                                LOOMATIC_LANE="", LOOMATIC_LANE_SHIMS="/home/example-user/shims")
         self.assertIn("--cwd /srv '\"'\"'--lane-guard=(unnamed)'\"'\"' -- npm run dev'", unnamed.stdout)
         self.assertNotIn("--lane-allow", unnamed.stdout)
         listed = self.run_tool("list", "--machine", "box2", **lane)
@@ -469,74 +468,57 @@ esac
         self.assertNotIn("--lane-guard", coordinator.stdout)
 
     def test_a_lane_service_records_its_lane_and_restart_keeps_it(self) -> None:
-        shims = TOOL.resolve().parents[2] / "mux/lib/mux_lane/shims"
-        probe = ["sh", "-c", 'printf "%s\\n" "${PATH%%:*}" "${LOOMATIC_LANE-}"']
+        probe = ["sh", "-c", 'printf "%s\\n" "${LOOMATIC_LANE_SERVICE-}" "${LOOMATIC_LANE-}"']
         # On the machine --machine names: the lane it forwarded.
-        # An older caller's --lane-allow is ignored: a service window holds no capability.
+        # An older caller's --lane-allow is ignored.
         given = self.run_tool("start", "api", "--cwd", "/tmp", "--lane-guard=lane-x", "--lane-allow=merge", "--",
                               *probe)
         self.assertEqual(given.returncode, 0, given.stderr)
-        self.assertEqual(self.record("api")["lane"], {"name": "lane-x", "allow": ""})
+        self.assertEqual(self.record("api")["lane"], {"name": "lane-x"})
         ran = self.run_in_pane(self.typed("w1:p1"))
         token = self.record("api")["token"]  # the runner's own lines carry it: the header, the exit line
-        self.assertEqual([line for line in ran.stdout.splitlines() if token not in line][:2], [str(shims), "lane-x"],
+        self.assertEqual([line for line in ran.stdout.splitlines() if token not in line][:2], ["1", "lane-x"],
                          ran.stderr)
         # A caller in a lane is that lane, whatever --lane-guard says.
         own = self.run_tool("start", "db", "--cwd", "/tmp", "--lane-guard=other", "--", "sleep", "9",
-                            LOOMATIC_LANE="lane-y", LOOMATIC_LANE_ALLOW="merge")
+                            LOOMATIC_LANE="lane-y")
         self.assertEqual(own.returncode, 0, own.stderr)
-        self.assertEqual(self.record("db")["lane"], {"name": "lane-y", "allow": ""})
+        self.assertEqual(self.record("db")["lane"], {"name": "lane-y"})
         # A coordinator's service has none, and a coordinator's restart keeps the lane a service was started for.
         self.assertEqual(self.run_tool("start", "web", "--cwd", "/tmp", "--", "sleep", "9").returncode, 0)
         self.assertNotIn("lane", self.record("web"))
         self.assertEqual(self.run_tool("stop", "api").returncode, 0)
-        self.assertEqual(self.record("api")["lane"], {"name": "lane-x", "allow": ""})
+        self.assertEqual(self.record("api")["lane"], {"name": "lane-x"})
         again = self.run_tool("restart", "api")
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertEqual(self.record("api")["lane"], {"name": "lane-x", "allow": ""})
+        self.assertEqual(self.record("api")["lane"], {"name": "lane-x"})
         # An unnamed lane (env -u LOOMATIC_LANE, the lane's other marks still there, or a lane started before the
-        # rename, which only its former variables or hook mark) records the unnamed marker, and its window gets it
-        # as LOOMATIC_LANE, never an empty one (security review of PR #68, finding 1).
-        for name, marks in (("un1", {"LOOMATIC_LANE": "", "LOOMATIC_LANE_SHIMS": str(shims)}),
+        # rename, which only its former variables mark) records the unnamed marker, and its window gets it as
+        # LOOMATIC_LANE, never an empty one (security review of PR #68, finding 1).
+        for name, marks in (("un1", {"LOOMATIC_LANE": "", "LOOMATIC_LANE_SHIMS": "/old/shims"}),
                             ("un2", {"LOOMATIC_LANE": "", "LOOMATIC_LANE_GENERATION": "3"}),
                             ("un3", {"LOOMATIC_LANE": "", "LOOMATIC_LANE_PYTHON": sys.executable}),
-                            ("un4", {"LOOMATIC_LANE": "", "GIT_CONFIG_COUNT": "1",
-                                     "GIT_CONFIG_KEY_0": "hook.loomatic-lane-guard.event",
-                                     "GIT_CONFIG_VALUE_0": "pre-push"}),
-                            ("un5", {"LOOMATIC_LANE": "", "DOTFILES_LANE": "lane-y"}),
-                            ("un6", {"LOOMATIC_LANE": "", "GIT_CONFIG_COUNT": "1",
-                                     "GIT_CONFIG_KEY_0": "hook.dotfiles-lane-guard.event",
-                                     "GIT_CONFIG_VALUE_0": "pre-push"})):
+                            ("un5", {"LOOMATIC_LANE": "", "DOTFILES_LANE": "lane-y"})):
             with self.subTest(marks=marks):
-                unnamed = self.run_tool("start", name, "--cwd", "/tmp", "--", *probe,
-                                        LOOMATIC_LANE_ALLOW="merge", **marks)
+                unnamed = self.run_tool("start", name, "--cwd", "/tmp", "--", *probe, **marks)
                 self.assertEqual(unnamed.returncode, 0, unnamed.stderr)
-                self.assertEqual(self.record(name)["lane"], {"name": "(unnamed)", "allow": ""})
+                self.assertEqual(self.record(name)["lane"], {"name": "(unnamed)"})
 
-    def test_a_lane_service_window_gets_the_lane_names_and_the_lane_hook(self) -> None:
-        """Review of PR #160 (gemini nit 2): a caller in a lane records its lane, and the window it starts carries
-        its markers under the current names only (the service window holding no capability) and the lane hook,
-        loomatic-lane-guard, after whatever pairs the window inherited. Mutations caught: service_env writing a
-        former name; lane_exec_env not adding the lane hook last."""
+    def test_a_lane_service_window_gets_the_lane_names(self) -> None:
+        """Review of PR #160 (gemini nit 2): a caller in a lane records its lane, and the window it starts carries its
+        markers under the current names only (LOOMATIC_LANE, LOOMATIC_LANE_SERVICE). Mutation caught: the service's
+        lane markers writing a former name."""
         probe = [sys.executable, "-c", "import json, os; print(json.dumps({key: value for key, value in "
-                 "os.environ.items() if 'LANE' in key or key.startswith('GIT_CONFIG')}))"]
-        started = self.run_tool("start", "api", "--cwd", "/tmp", "--", *probe, LOOMATIC_LANE="lane-z",
-                                LOOMATIC_LANE_ALLOW="merge")
+                 "os.environ.items() if 'LANE' in key}))"]
+        started = self.run_tool("start", "api", "--cwd", "/tmp", "--", *probe, LOOMATIC_LANE="lane-z")
         self.assertEqual(started.returncode, 0, started.stderr)
-        self.assertEqual(self.record("api")["lane"], {"name": "lane-z", "allow": ""})
+        self.assertEqual(self.record("api")["lane"], {"name": "lane-z"})
         line = [call for call in self.calls() if call.startswith("pane run ")][-1].split(" ", 3)[3]
-        legacy = {"GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "hook.dotfiles-lane-guard.event",
-                  "GIT_CONFIG_VALUE_0": "pre-push", "GIT_CONFIG_KEY_1": "hook.dotfiles-lane-guard.command",
-                  "GIT_CONFIG_VALUE_1": "python3 -I -B lane_authority.py pre-push",
-                  "GIT_CONFIG_KEY_2": "hook.dotfiles-lane-guard.enabled", "GIT_CONFIG_VALUE_2": "true"}
-        ran = self.run_in_pane(line, **legacy)
+        ran = self.run_in_pane(line)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         window = json.loads(next(text for text in reversed(ran.stdout.splitlines()) if text.startswith("{")))
-        self.assertEqual((window["LOOMATIC_LANE"], window["LOOMATIC_LANE_ALLOW"], window["LOOMATIC_LANE_SERVICE"]),
-                         ("lane-z", "", "1"))
+        self.assertEqual((window["LOOMATIC_LANE"], window["LOOMATIC_LANE_SERVICE"]), ("lane-z", "1"))
         self.assertFalse([key for key in window if key.startswith("DOTFILES_LANE")], window)
-        keys = [window[f"GIT_CONFIG_KEY_{index}"] for index in range(int(window["GIT_CONFIG_COUNT"]))]
-        self.assertEqual(keys[-3:], [f"hook.loomatic-lane-guard.{name}" for name in ("event", "command", "enabled")])
 
     def test_machine_runs_the_whole_command_there(self) -> None:
         bin_dir = Path(self.tmp.name) / "bin"

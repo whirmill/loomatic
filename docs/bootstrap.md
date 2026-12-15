@@ -226,7 +226,7 @@ home down to `~/.local/share/loomatic/python` is a link or not a directory, and 
 interpreter there counts only while it resolves inside that directory (uv's own
 minor-to-patch link does). The interpreter, run with `-I -B`, must print exactly the one
 line asked for (a fresh nonce, `cpython`, its version): CPython, exactly the pinned
-minor, at least 3.11, importing the standard-library modules the guard, Engram and the
+minor, at least 3.11, importing the standard-library modules Engram and the
 notifier use, within 10 seconds. Then, before it syncs any component, the install points
 `~/.local/lib/loomatic/python3` at it, atomically; its preflight refuses a file,
 directory or symlinked directory in the way before anything is written. No uv, a failed
@@ -254,7 +254,7 @@ interpreter as `~/.local/lib/loomatic/python3` did or does; anything else there 
 named in the log, never deleted. A failed install restores both as they were. Nothing
 reads the former link any more, and the hook groups an earlier sync wrote on it are
 replaced, never doubled.
-Every managed hook (lane authority guard, Engram) and the Pi extensions run on it, never
+Every managed hook (Engram, the root notifier, the lane session hook) and the Pi extensions run on it, never
 on the `python3` first on `PATH`, and fail closed with one line naming the fix when it
 is missing or not an executable file (Antigravity's Engram hook answers with that line
 as an injected message instead: memory never blocks a session). The Python launchers
@@ -271,28 +271,12 @@ decision, retired fingerprints) read an installed launcher
 with that first line as its source form. A launcher (or a Herdr plugin) started on a
 Python older than 3.11 anyway runs again on the link once, or stops with one line.
 
-None of them writes bytecode: the exec-time entry points (shims, `pre-push`, direnv) run
-`python -I -B`, while the hook commands run the guard (`-I`) and Engram without `-B`, and they
-and the launchers set `sys.dont_write_bytecode` before importing their modules. So once a
-real install has committed its configuration it compiles the installed Python trees
-(`~/.local/lib/mux`, `~/.local/share/agent-memory`) in place with that interpreter, as
-checked-hash pyc (the import checks the source hash; copies keep checkout mtimes),
-written through a temporary file renamed in place. Every install compiles every source
-of every tree present again, since it records the interpreter again, and rewrites a pyc
-only when the fresh bytes differ: an existing pyc is never trusted or loaded (its header
-covers the source, not the body). Anything else in those `__pycache__` directories
-(other Python versions, removed sources) is removed, and the delete-mode directory swaps
-drop them without a backup (they are not the user's). Nothing is compiled through a
-link: a tree reached through a linked segment from the home, and a directory whose
-`__pycache__` is a link or not a directory that cannot be removed, are skipped with a
-warning. A compile failure or an unreadable `__pycache__` is a warning (that module runs
-from source, the other directories are still compiled); a rolled-back install compiles
-nothing; the checkout is never compiled. The lane authority guard loads its package from
-source when a pyc is unreadable, deciding as without one.
+None of them writes bytecode: the hook commands and the launchers set `sys.dont_write_bytecode` before importing
+their modules, and the install compiles nothing (the checked-hash compile of the installed trees retired with the
+lane authority guard, #167, whose every hook call it served).
 
 If the link is missing or dangling (an interrupted first install, a Homebrew Python
-removed after an upgrade), a root session is never blocked (the lane guards act only
-inside a lane), and one command from the Loomatic checkout restores it:
+removed after an upgrade), a root session is never blocked, and one command from the Loomatic checkout restores it:
 
 ```sh
 python3 scripts/bootstrap.py install --yes --skip-dependency-install   # macOS: /opt/homebrew/bin/python3 ...
@@ -444,6 +428,20 @@ retires what they installed (`config/retired-paths.json`), each only when exact:
 retired path ..."). The Claude Code and Codex syncs remove the foreground advice's hook group from
 `~/.claude/settings.json` and `~/.codex/hooks.json` (`harness_config.drop_hook_matching`); a form you edited stays
 and is reported.
+
+### Retired: the lane authority guard
+
+The lane authority guard is gone (owner decision D1, #167): its text guard, exec-time shims, pre-push hook, hook
+groups, Pi bridge and lane capabilities (`lane start --allow`, `lane allow`), and the bytecode compile of the
+installed trees that served its hooks. The `mux` component retires its package `~/.local/lib/mux/lane_auth/` file by
+file (`config/retired-paths.json`, each only when exact; an edited file stays and is logged, and a leftover
+`lane_auth/__pycache__` can be removed by hand), and the `mux_lane` sync drops the lane shims. For one release
+`~/.local/lib/mux/lane_authority.py` stays as an always-allow stub: harness sessions and lanes started before the
+sync still run the guard's hook (a framed hook refuses an answer without the guard's token) or its pre-push hook.
+The Claude Code and Codex syncs remove the guard's hook group in every form a sync wrote
+(`harness_config.drop_hook_matching`; a form you edited stays and is reported), the Antigravity sync its
+`loomatic-lane-authority` group, and the `pi` component retires `~/.pi/agent/packages/loomatic-core/lane-authority.ts`
+by fingerprint.
 
 ### Overlay: your machine-local files from a repository of your own
 
@@ -1005,9 +1003,9 @@ what the suite needs:
 | pytest, pytest-xdist, ruff | the runner and the lint | `uv sync --locked` (the `dev` group of `pyproject.toml`, `uv.lock`) |
 | Node 24.24.0 | the `.mjs` tests (TypeScript type stripping) | `actions/setup-node`, the version Pi is pinned to |
 | basedpyright 1.39.9 | `check_lane_types.py`, which fails in CI without it (a workstation without it skips) | npm, the `lsp-python` pin and `--before` cutoff |
-| current Git | the lane guard's config-based `pre-push` hook (`test_lane_exec_guard.py`) | Ubuntu: `ppa:git-core/ppa`; macOS: Homebrew |
+| Git 2.43+ | Worktrunk and the git fixtures | Ubuntu 24.04's; macOS: Homebrew |
 | zsh | the shell startup tests | apt; macOS: system zsh |
-| gh | the lane shim tests run the real `gh` (never authenticated) | preinstalled on both runner images |
+| gh | the tool-versions step reports it; the tests use fakes | preinstalled on both runner images |
 
 `--changed [REF]` (default origin/main) adds, after the suite, the
 installed-runtime checks the paths changed since REF call for (Pi, Claude Code,
@@ -1041,7 +1039,7 @@ the full gate on the default branch after each promotion.
 - `zsh/.zshenv` appends `~/.local/bin` to PATH, when it is missing, for a shell
   that is neither interactive nor login (`ssh host cmd`, an app probing for
   `rex` or `herdr`), so the CLIs the bootstrap installs are found there; it only
-  appends, so a lane's guard shims stay first. Such a shell still loads no
+  appends. Such a shell still loads no
   `env.zsh` or `secrets.zsh`: use `ssh host 'zsh -lc …'` when a command needs
   them.
 - Agent tool shell: Claude Code and Codex (and `agy` on macOS) run tool commands
@@ -1082,14 +1080,13 @@ the full gate on the default branch after each promotion.
   needs no new `direnv allow`; each `.envrc` is allowed once per machine.
 - Agent and lane shells never load an `.envrc`: the hook is off when an agent
   or lane marker (`CLAUDECODE`, `CODEX_THREAD_ID`, the Antigravity markers,
-  `LOOMATIC_LANE` or `LOOMATIC_LANE_SHIMS`) is set, and agent commands run no
+  `LOOMATIC_LANE`) is set, and agent commands run no
   prompt hooks. A lane's shell has its marker from the start: a Rex lane's
   terminal and a Herdr lane's tab (or the project workspace created for it,
   `--env`) are created with it, so no `.envrc` loads before the harness runs.
   A lane gets a client identity from its brief as explicit variables on the
   command (`AZURE_CONFIG_DIR=... az ...`); a coordinator may
-  use `direnv exec <dir> <command>`, but not in a lane, since an `.envrc` that
-  changes `PATH` would go in front of the lane's guard shims. The first export
+  use `direnv exec <dir> <command>`. The first export
   runs before Powerlevel10k's instant prompt and the hook after the prompt
   setup, as Powerlevel10k documents; at each prompt an `.envrc`'s `PATH_add`
   entries go in front of everything for that directory. `env.zsh` keeps an
@@ -1104,7 +1101,7 @@ the full gate on the default branch after each promotion.
   installed with `nvm install` (nvm.sh sourced on demand, its messages shown)
   and then selected, in the user's interactive TTY shells only: never in
   non-TTY, agent (`CLAUDECODE`, `CODEX_THREAD_ID`, `ANTIGRAVITY_*`) or lane
-  (`LOOMATIC_LANE`, `LOOMATIC_LANE_SHIMS`) shells, nor for `engines.node`.
+  (`LOOMATIC_LANE`) shells, nor for `engines.node`.
   `LOOMATIC_NVM_AUTO_INSTALL=0` turns it off. A failed or offline install
   leaves `PATH` unchanged and is not retried for that spec in that shell (a new
   shell tries again). Versions and aliases resolve in zsh (`zsh_nvm_resolve_bin`:
@@ -1114,7 +1111,7 @@ the full gate on the default branch after each promotion.
   nvm.sh's `nvm version`. Leaving a project takes its Node off `PATH` unless
   `nvm use` picked another since: TTY shells go back to nvm's default (read
   afresh; none when it is `system` or not installed), other shells to no nvm
-  Node, as they started. Lane guard shims and Rex's CLI stay in front.
+  Node, as they started. Rex's CLI stays in front.
 - zsh-nvm (interactive TTY shells) loads with `NVM_NO_USE=true` and
   `NVM_AUTO_USE=false`, set in `env.zsh` only when unset: its `nvm use default`
   and `.nvmrc` auto-use cost about 1-2 s per shell. TTY shells put nvm's default

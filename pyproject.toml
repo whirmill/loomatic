@@ -46,5 +46,4 @@ ignore = ["B023", "B905"]
 
 [tool.ruff.lint.per-file-ignores]
 # Re-export modules: the names they import are their interface.
-"mux/lib/lane_authority.py" = ["F401"]
 "scripts/bootstrap.py" = ["F401"]

@@ -6,9 +6,7 @@ Covers:
   archived lane jobs all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
 - State dir readers (parametrized over every reader in the design): each sees a record only at `lane/` and
   does NOT see a record only at `herdr-lane/` (kills any read-both):
-  1. lane authority guard grant lookup (`lane_auth.lanes` / `lane_authority.py`)
   2. git-ff-default busy-checkout detection (`git/bin/git-ff-default`)
-  3. forge-task lane check (`skills/forge-pr-workflow/scripts/forge/lanes.py`)
   4. laneguard live/armed detection (`herdr/plugins/laneguard/laneguard.py`)
   5. mux-job `lane_live` (`mux/lib/mux_job/core.py`)
   6. mux_notify caller pane (`mux/lib/mux_notify.py`)
@@ -45,9 +43,7 @@ from gate_python import system_path
 REPO = Path(__file__).resolve().parents[1]
 LANE = REPO / "mux/bin/lane"
 LANE_SESSION = REPO / "mux/lib/lane_session.py"
-LANE_AUTHORITY = REPO / "mux/lib/lane_authority.py"
 GIT_FF_DEFAULT = REPO / "git/bin/git-ff-default"
-FORGE_LANES = REPO / "skills/forge-pr-workflow/scripts/forge/lanes.py"
 LANEGUARD = REPO / "herdr/plugins/laneguard/laneguard.py"
 SAFE_RUN = REPO / "pi/bin/safe-run"
 PI_LOOMATIC_CORE = REPO / "pi/.pi/agent/packages/loomatic-core/index.ts"
@@ -221,27 +217,7 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _check_reader_lane_authority(root: Path, folder: str) -> bool:
-    state_home = root / "state"
-    lanes = state_home / folder
-    lanes.mkdir(parents=True)
-    (lanes / "demo.lane").write_text(json.dumps({"pane_id": "w1:p9", "allow": ["merge"]}))
-    env = clean_env(
-        root / "home",
-        XDG_STATE_HOME=str(state_home),
-        LOOMATIC_LANE="demo",
-        LOOMATIC_LANE_ALLOW="",
-        HERDR_PANE_ID="w1:p9",
-    )
-    code = (
-        f"import sys, json; sys.path.insert(0, {str(REPO / 'mux/lib')!r}); "
-        "from lane_auth.lanes import recorded_allow; "
-        "import os; got = recorded_allow('demo', dict(os.environ)); "
-        "print(json.dumps(sorted(got) if got is not None else None))"
-    )
-    proc = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=30)
-    assert proc.returncode == 0, proc.stderr
-    return json.loads(proc.stdout) == ["merge"]
+
 
 
 def _check_reader_git_ff_default(root: Path, folder: str) -> bool:
@@ -288,20 +264,7 @@ def _check_reader_git_ff_default(root: Path, folder: str) -> bool:
     return "lane demo" in (proc.stdout + proc.stderr)
 
 
-def _check_reader_forge_task(root: Path, folder: str) -> bool:
-    state_home = root / "state"
-    lanes = state_home / folder
-    lanes.mkdir(parents=True)
-    (lanes / "demo.lane").write_text(json.dumps({"pane_id": "w1:p9", "allow": ["forge-ready"]}))
-    env = clean_env(
-        root / "home",
-        XDG_STATE_HOME=str(state_home),
-        LOOMATIC_LANE="demo",
-        LOOMATIC_LANE_ALLOW="",
-        HERDR_PANE_ID="w1:p9",
-    )
-    forge_lanes = load_module_from_path(f"_test_forge_lanes_{folder}", FORGE_LANES)
-    return forge_lanes.lane_refusal("ready", env) is None
+
 
 
 def _check_reader_laneguard(root: Path, folder: str) -> bool:
@@ -405,9 +368,7 @@ def _check_reader_rex_lane_runner(root: Path, folder: str) -> bool:
     return json.loads(proc.stdout) is True
 
 STATE_DIR_READERS = (
-    ("lane_authority_guard", _check_reader_lane_authority),
     ("git_ff_default", _check_reader_git_ff_default),
-    ("forge_task", _check_reader_forge_task),
     ("laneguard", _check_reader_laneguard),
     ("mux_job_lane_live", _check_reader_mux_job_lane_live),
     ("mux_notify", _check_reader_mux_notify),

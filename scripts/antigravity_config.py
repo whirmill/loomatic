@@ -5,15 +5,14 @@ The root contract goes to ~/.gemini/GEMINI.md and the shared skills to
 ~/.gemini/config/skills, both as real files (orchestration comes from ~/.agents/skills,
 which agy also reads). settings.json gets only the
 baseline's top-level leaves and loses the keys antigravity/retired-settings.toml
-lists, while they hold a formerly managed value; hooks.json gets five named groups this component
+lists, while they hold a formerly managed value; hooks.json gets four named groups this component
 owns, named loomatic-* (Engram recall at SessionStart, a PreToolUse hook denying native
-subagents, the lane authority guard as a PreToolUse hook on run_command,
-the root notifier as a PreToolUse hook on ask_question, which forwards a root
+subagents, the root notifier as a PreToolUse hook on ask_question, which forwards a root
 session's question to ntfy when `mux notify on` and answers the neutral `ask`,
 and the lane session hook at PreInvocation, which inside a lane records the lane's
 own conversation, for `lane start --resume` by hand, and answers `{}`)
-and loses the group of the removed YOLO mode and the same five groups under their
-former dotfiles-* names (RETIRED_GROUPS), so a renamed group never runs twice. Rex's `rex` skill stub (which
+and loses the groups of the removed YOLO mode and of the retired lane authority guard (#167), and the same
+groups under their former dotfiles-* names (RETIRED_GROUPS), so a renamed group never runs twice. Rex's `rex` skill stub (which
 `rex skill setup` writes for the other harnesses; Rex does not support
 Antigravity) is copied into the skills, with no hook, only while Rex has set
 itself up in this home (rex_agents.py).
@@ -32,8 +31,8 @@ from engram_config import SKILL_SOURCE, hook_command
 import rex_agents
 from render_contracts import installed_contract
 import skill_selection
-from harness_config import RetiredKeys, Write, drop_retired_keys, json_write, lane_guard_command, \
-    lane_session_command, load_retired, notify_command, pending, read_json, safe_target
+from harness_config import RetiredKeys, Write, drop_retired_keys, json_write, lane_session_command, load_retired, \
+    notify_command, pending, read_json, safe_target
 
 CONTRACT = ("antigravity/.gemini/GEMINI.md", ".gemini/GEMINI.md")
 SKILLS_TARGET = ".gemini/config/skills"
@@ -49,14 +48,13 @@ RETIRED_SETTINGS = "antigravity/retired-settings.toml"
 HOOKS = ".gemini/config/hooks.json"
 ENGRAM_GROUP = "loomatic-engram"
 ROOT_ONLY_GROUP = "loomatic-root-only"
-LANE_GROUP = "loomatic-lane-authority"
 NOTIFY_GROUP = "loomatic-root-notify"
 SESSION_GROUP = "loomatic-lane-session"
-# Groups this component formerly owned, removed on sync: YOLO mode (since removed), and the five groups above under
-# their names before the rename (dotfiles-*), which the loomatic-* ones replace, so no hook runs twice.
+# Groups this component formerly owned, removed on sync: YOLO mode (since removed), the lane authority guard's
+# (retired, #167), and the groups above and the guard's under their names before the rename (dotfiles-*), which the
+# loomatic-* ones replace, so no hook runs twice.
 RETIRED_GROUPS = ("dotfiles-yolo", "dotfiles-engram", "dotfiles-root-only", "dotfiles-lane-authority",
-                  "dotfiles-root-notify", "dotfiles-lane-session")
-SHELL_TOOLS = "run_command"
+                  "dotfiles-root-notify", "dotfiles-lane-session", "loomatic-lane-authority")
 QUESTION_TOOLS = "ask_question"
 # Native subagents, the native swarm and native workflows, by tool name as agy 1.5.28 names them (read from its
 # bundled binary: the agent tools invoke_subagent, define_subagent, manage_subagents and send_message, of its
@@ -121,8 +119,6 @@ def managed_hooks(home: Path) -> dict[str, dict[str, Any]]:
                                          "timeout": 30}]},
         ROOT_ONLY_GROUP: {"PreToolUse": [{"matcher": SUBAGENT_TOOLS, "hooks": [
             {"type": "command", "command": f"printf '%s\\n' {shlex.quote(DENY)}", "timeout": 5}]}]},
-        LANE_GROUP: {"PreToolUse": [{"matcher": SHELL_TOOLS, "hooks": [
-            {"type": "command", "command": lane_guard_command(home, "agy"), "timeout": 15}]}]},
         NOTIFY_GROUP: {"PreToolUse": [{"matcher": QUESTION_TOOLS, "hooks": [
             {"type": "command", "command": notify_command(home, "agy"), "timeout": 10}]}]},
         SESSION_GROUP: {"PreInvocation": [{"type": "command", "command": lane_session_command(home, "agy"),

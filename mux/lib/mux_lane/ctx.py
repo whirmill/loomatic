@@ -81,6 +81,6 @@ BACKEND: str | None = None
 # anything else exits 2 naming `mux backend set` (backend.no_choice).
 LAUNCHER_BACKEND: str | None = None
 TOOL = "lane"  # the command name in hints
-# The coordinator lane this command runs in (api.Sub), set when its record grants it orchestration
-# (api.refuse_in_lane with coordinator_ok); None for a root coordinator.
+# The coordinator lane a `start` runs in (api.Sub), set when its record names role coordinator (api.start_role);
+# None for a root coordinator.
 SUB: Sub | None = None

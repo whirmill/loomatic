@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from bootstrap import BootstrapApp
-from harness_config import lane_guard_command, lane_session_command
+from harness_config import lane_session_command
 from render_codex_config import MANAGED_MARKER, render_codex_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,18 +50,17 @@ class RootOrchestrationTests(unittest.TestCase):
             self.assertEqual(local.read_bytes(), b"local extra")
             # Claude Code's settings belong to the claude component: this one leaves them as they were.
             self.assertEqual((home / ".claude/settings.json").read_text(), claude)
-            # Codex keeps its other keys and gains the lane authority guard on Bash and the lane session hook.
-            lane = {"matcher": "^Bash$", "hooks": [{"type": "command", "timeout": 15, "onFailure": "block",
-                                                    "command": lane_guard_command(home, "codex")}]}
+            # Codex keeps its other keys and gains the lane session hook.
             session = {"hooks": [{"type": "command", "timeout": 10, "command": lane_session_command(home, "codex")}]}
             self.assertEqual(json.loads((home / ".codex/hooks.json").read_text()),
-                             {"hooks": {"PreToolUse": [mine, lane],
+                             {"hooks": {"PreToolUse": [mine],
                                         "SessionStart": [session]}, "keep": 1})
             self.assertFalse((home / ".pi/agent/skills/orchestration").exists())
             self.assertFalse((home / ".codex/skills/orchestration").exists())
 
-    def test_mux_syncs_before_the_components_whose_hooks_run_its_guard(self) -> None:
-        """The guard the harness hooks invoke (~/.local/lib/mux) is synced before the hooks are rewired to it."""
+    def test_mux_syncs_before_the_components_whose_hooks_run_its_scripts(self) -> None:
+        """The scripts the harness hooks invoke (~/.local/lib/mux: the notifier, the lane session hook) are synced
+        before the hooks are rewired to them."""
         from bootstrap_app.core import sync_order
         self.assertEqual(sync_order(["pi", "claude", "herdr", "orchestration", "mux", "codex"])[0], "mux")
         self.assertEqual(sync_order(["pi", "claude"]), ["pi", "claude"])
@@ -101,24 +100,6 @@ class RootOrchestrationTests(unittest.TestCase):
         # the profile's language with the user, declined is not approval.
         for contract_rule in ("is in English", "Answer the user in", "Declined or deferred"):
             self.assertNotIn(contract_rule, text)
-
-    def test_codex_lane_guard_group_is_replaced_by_the_fail_closed_one(self) -> None:
-        """The group main wrote before Codex 0.173's onFailure is replaced in place, never duplicated; other
-        PreToolUse groups and keys stay."""
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw)
-            command = lane_guard_command(home, "codex")
-            other = {"matcher": "^apply_patch$", "hooks": [{"type": "command", "command": "other-hook"}]}
-            previous = {"matcher": "^Bash$", "hooks": [{"type": "command", "command": command, "timeout": 15}]}
-            hooks = home / ".codex/hooks.json"
-            hooks.parent.mkdir()
-            hooks.write_text(json.dumps({"hooks": {"PreToolUse": [other, previous]}, "keep": 1}))
-            app = BootstrapApp(repo_root=ROOT, home=home, manifest=MANIFEST, dry_run=False)
-            for _ in range(2):
-                self.install(app, ["orchestration"])
-                groups = json.loads(hooks.read_text())["hooks"]["PreToolUse"]
-                self.assertEqual(groups, [other, {**previous, "hooks": [{**previous["hooks"][0], "onFailure": "block"}]}])
-            self.assertEqual(json.loads(hooks.read_text())["keep"], 1)
 
     def test_codex_gets_the_lane_session_hook_once_beside_other_session_start_hooks(self) -> None:
         """SessionStart gains the lane session group (mux/lib/lane_session.py) once; Herdr's and Engram's stay."""

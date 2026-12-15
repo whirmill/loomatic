@@ -43,6 +43,9 @@ SETTLE_MS = 300_000
 CLOSE_WAIT_MIN = 10
 # Anything but working: a Codex lane read from its screen may stay `unknown`.
 SETTLED_UNTIL = ("idle", "done", "blocked", "unknown")
+# What a close takes as settled without --force: `unknown` (no report, nothing read off its screen) may still
+# work, so close and --close-on-done wait for one of these instead (#159).
+KNOWN_SETTLED = ("idle", "done", "blocked")
 SETTLED = tuple(arg for state in SETTLED_UNTIL for arg in ("--until", state))  # as herdr agent wait flags
 SUBMIT_MS = 60_000
 START_READY_S = 15
@@ -72,9 +75,6 @@ REMOTE_CALL_S = 120  # a remote op other than the watch (login checks run 30 s e
 REMOTE_WATCH_SLACK_S = 90  # the remote watch ends at its own timeout; this covers SSH and settling
 # Bounded, best-effort timeout for post-flush `remote("seen")` so it never delays the local flush.
 REMOTE_SEEN_TIMEOUT_S = lane_env_float("REMOTE_SEEN_TIMEOUT_S", 15)
-# What a lane may do beyond its default, from `start --allow`; exported as LOOMATIC_LANE_ALLOW
-# for the harness hooks that enforce it.
-CAPABILITIES = ("merge", "forge-ready", "forge-finish", "push-mirror", "push-force", "kube-production")
 PRUNE_DAYS = lane_env_float("PRUNE_DAYS", 14)  # state of released lanes older than this goes
 REMOTE_BACKSTOP_S = 10  # a remote watch notices a vanished coordinator this often
 RESULT_TEXT_MAX = 1_000_000

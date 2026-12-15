@@ -16,11 +16,11 @@ import subprocess
 from collections.abc import Callable
 
 from mux_shared import (
-    UNNAMED_LANE, lane_caller, normalize_remote, read_json, replace_file, service_guard_env, service_lane, ssh_argv,
+    UNNAMED_LANE, lane_caller, normalize_remote, read_json, replace_file, service_lane, service_lane_env, ssh_argv,
     write_json)
 
 __all__ = ["UNNAMED_LANE", "HerdrError", "lane_caller", "normalize_remote", "project_workspace", "read_json",
-           "replace_file", "saved_machine", "service_guard_env", "service_lane", "ssh_argv", "write_json"]
+           "replace_file", "saved_machine", "service_lane", "service_lane_env", "ssh_argv", "write_json"]
 
 
 class HerdrError(Exception):

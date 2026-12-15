@@ -83,8 +83,6 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   settings. `permissions.allow` includes `Bash(gh pr merge *)` to avoid Claude's
   classifier block for `gh pr merge`; this does not grant authority to merge.
   Every merge still requires explicit user authority under the global instructions.
-  Inside a delegated lane the lane authority hook below refuses it unless the lane
-  was granted `merge`; a hook deny beats an allow rule.
   Managed `allow`/`deny` rules are appended to local ones, so removing a rule
   or key from the baseline alone does not revoke it: also list it in
   `claude/retired-settings.toml` (a key path with every value the baseline gave
@@ -108,16 +106,8 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
 - `tui: "fullscreen"`: the same renderer on every machine. Unset, Claude picks it per machine, so a new machine and an old one
   looked different. Being a baseline leaf, a local value is reset on the next
   sync.
-- `hooks.PreToolUse`: one managed group on `Bash` runs the lane authority guard
-  (`~/.local/lib/mux/lane_authority.py`, mux component). Inside a delegated lane
-  (`LOOMATIC_LANE` set) it refuses `gh pr merge`, a push to the owning remote's
-  default branch, `forge-task ready|finish`, a `git push` to a non-owning remote and `kubectl`/`helm` on production contexts
-  unless the lane's grant (its record, else `LOOMATIC_LANE_ALLOW`) names the capability. In every session, a lane or a
-  coordinator, it refuses a backgrounding `&` (`cmd &`, `sh -c 'cmd &'`) with guidance to
-  use `mux-job`, `mux-service` and `run_in_background`; outside a lane that is the only rule,
-  and a command without a backgrounding `&` candidate returns at once. Friction against mistakes, not a security boundary
-  ([lane authority](orchestration.md#lane-authority)).
-- Retired hook scripts (the foreground advice, `~/.local/lib/mux/foreground_advice.py`, #159): sync removes
+- Retired hook scripts (the foreground advice, `~/.local/lib/mux/foreground_advice.py`, #159, and the lane authority
+  guard's `Bash` group, #167, [lane authority](orchestration.md#lane-authority)): sync removes
   every form of their group an earlier sync wrote (`harness_config.drop_hook_matching`: a command naming the
   script single-quoted, beside no other path but the hooks' interpreter), keeping every other hook, matcher and
   the order; a form you edited stays and is reported.

@@ -38,7 +38,7 @@ class PruneFixture(unittest.TestCase):
         self.env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                     "XDG_STATE_HOME": str(self.base / "xdg"), "HOME": str(self.base / "home"),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock")}
-        for key in ("LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "LANE_PRUNE_DAYS", "HERDR_PANE_ID"):
+        for key in ("LOOMATIC_LANE", "LANE_PRUNE_DAYS", "HERDR_PANE_ID"):
             self.env.pop(key, None)
         self.outside = self.base / "outside"
         self.outside.mkdir()
@@ -205,17 +205,16 @@ class PruneTests(PruneFixture):
         self.assertFalse([path for path in self.dir.iterdir() if path.name.startswith(".prune-")])
         self.assertEqual(self.rows("prune", "--dry-run").keys(), dry.keys() - {"done-a"})
 
-    def test_prune_is_refused_inside_a_lane_but_its_dry_run_is_not(self) -> None:
+    def test_prune_and_its_dry_run_work_inside_a_lane(self) -> None:
+        """#167: prune works from any lane, its dry run changing nothing there either."""
         self.lane("done-a")
-        refused = self.run_tool("prune", LOOMATIC_LANE="lane-x")
-        self.assertEqual(refused.returncode, 1)
-        self.assertIn("refused inside lane lane-x", refused.stderr)
-        self.assertTrue((self.dir / "done-a").exists())
-        self.assertEqual(self.run_tool("prune", "--dry-run", LOOMATIC_LANE="lane-x").returncode, 0)
         self.assertEqual(self.run_tool("prune", "--dry-run", LOOMATIC_LANE="lane-x").returncode, 0)
         self.assertTrue((self.dir / "done-a").exists())
         self.assertEqual(self.run_tool("prune", "--dry-run").returncode, 0)
         self.assertTrue((self.dir / "done-a").exists())
+        done = self.run_tool("prune", LOOMATIC_LANE="lane-x")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse((self.dir / "done-a").exists())
 
     def test_days_must_be_finite_and_not_negative(self) -> None:
         directory = self.lane("done-a")

@@ -24,7 +24,7 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
 
   lane start  <name> (--kind agy|claude|codex|pi | --role R [--fallback | --no-fallback]) --cwd PATH
                     [--model M] [--effort E] [--machine M] [--wt-branch B [--base REF] [--share-cwd]]
-                    [--allow CAP[,CAP]] [--resume SESSION] [--force]
+                    [--resume SESSION] [--force]
   lane send   <lane> (<text> | --file PATH | --brief) [--timeout-min N] [--foreground | --thread ID]
                     [--until-file PATH [--close-on-done] | --new-result] [--no-wait]
   lane wait   <lane>        [--timeout-min N] [--foreground | --thread ID] [--until-file PATH [--close-on-done]]
@@ -36,7 +36,6 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
   lane result <lane> [--file PATH] [--lines N]
   lane history <lane> [--all] [--json] [--lines N]
   lane put    <lane> <local-file> [--name NAME]
-  lane allow  <lane> +CAP|-CAP...
   lane brief  <lane> --task FILE (--writes WHAT... | --read-only) [--branch B] [--skill S]... [--check C]...
                     [--service RULE]... [--forge TEXT] [--result PATH]
   lane prune  [--days N] [--dry-run] [--json]
@@ -77,15 +76,13 @@ provider billed per use) unless `metered` allows it ("deny" by default, "listed"
 are refused before anything is created; a metered route never starts with --machine.
 
 `--role coordinator` starts a coordinator lane (a sub-coordinator): its record holds
-orchestrate=true and its depth (a root's lane 1), so it may start, brief, send to, wait on,
-watch, allow and close lanes of its own (one deeper, `parent` its name, its pane their
-coordinator). Delegation nests coordinators only as deep as LANE_MAX_DEPTH allows (default 1,
+orchestrate=true and its depth (a root's lane 1), so it may start lanes of its own (one deeper,
+`parent` its name, its pane their coordinator). Delegation nests coordinators only as deep as LANE_MAX_DEPTH allows (default 1,
 one level below the root): a coordinator lane at depth d starts lanes when d <= LANE_MAX_DEPTH
 and a coordinator lane only when d + 1 <= LANE_MAX_DEPTH; a deeper start is refused before
-anything is created, and a lane started without the role never starts lanes. A coordinator lane
-never grants its lanes a capability it does not hold itself (--allow, `allow`). Only its own
-record (its pane, its LOOMATIC_LANE_GENERATION) grants it, never the environment; a real prune
-and quota clear stay a root's.
+anything is created, and a lane started without the role never starts lanes (a plain role
+check: the caller's own record names role coordinator). Every other command (brief, send, wait,
+watch, read, result, close, put, prune, quota) works from any lane.
 
 A role may declare one fallback, [roles.<role>.fallback] (kind, model, effort; never
 identical to the role's route; a pi one is <provider>/<model> on a subscription,
@@ -105,16 +102,11 @@ another, or release a finished lane with `close` first) or a live agent of that
 name on the target server, and creates the record exclusively, so of two starts
 of one name the second stops; a failed start removes only what it created.
 
-Every lane's pane exports LOOMATIC_LANE=<name> and LOOMATIC_LANE_ALLOW=<caps>
-(from --allow: merge, forge-ready, forge-finish, push-mirror, push-force,
-kube-production; unknown ones are refused) before the root starts, so the
-harness inherits them, and the record keeps the caps. Harness hooks key on them,
-and so does the exec-time guard: the lane's git, gh, kubectl and helm
-shims first on PATH (LOOMATIC_LANE_SHIMS) and its git pre-push hook
-(GIT_CONFIG_COUNT/KEY_n/VALUE_n). A lane never
-orchestrates: start, send, wait and close refuse to run when LOOMATIC_LANE is set
-or the caller's own pane is a recorded lane; whoami, status (its own lane) and
-checkpoint stay available.
+Every lane's pane exports LOOMATIC_LANE=<name> before the root starts, so the
+harness inherits it; harness hooks, mux-job and mux-service key on it. Only
+`start` asks for a role: run where LOOMATIC_LANE is set or the caller's own pane
+is a recorded lane, it is refused unless that lane's record names role
+coordinator, with nothing created.
 
 Before it creates anything, `start` reads the target machine's lane-heavy
 report (here, or `lane remote heavy` there) and prints its load line; it
@@ -277,12 +269,20 @@ file it names; a `wait` ignores what a closed lane left behind.
 
 See also: `lane help wakers`, `lane help async`.""",
     "close": """`close` closes only panes that `start` created and recorded, refuses a lane that
-is still working, and verifies the pane is gone. Any pane may close a lane: the
+is still working or whose state is unknown (its harness reports none and its
+screen tells nothing: it may still work), and verifies the pane is gone.
+--force closes a working or unknown lane too (idle, done and blocked ones close
+without it): closing its pane stops its harness, the release is a normal
+close's and its history records `forced`; with --cascade it applies to the
+lanes closed first; a lane on another machine needs its peer synced.
+--close-on-done never closes an unknown lane: it waits for idle, done or
+blocked, else leaves it open and says so. Any pane may close a lane: the
 coordinator pane that started it (`status --all` shows it) never blocks a close. A coordinator lane
 with lanes of its own is refused until --cascade closes them first, nested coordinator lanes with
 theirs before them (one that does not close leaves it open), or you close them.
 A normal close removes the lane's checkpoints. With --wait it first waits for
-a working lane to stop (default 10 min, then it refuses); in Claude Code run it
+a working lane to stop and an unknown one to reach idle, done or blocked
+(default 10 min, then it refuses, or with --force closes it); in Claude Code run it
 as a background command. It never closes a tab: a lane tab closes with its last
 pane, and the user may have moved panes into it. Close a local lane from its
 original Herdr session. If a remote reply is lost, retry close: a read-only
@@ -351,14 +351,6 @@ so. Read-only; it runs inside a lane too.""",
 lane's machine, <state dir>/<lane>/<name> (the source's name by default; no
 directories), and prints that path: a brief or data for a remote lane without
 ssh. `send --file` submits a local file's text as the prompt itself.""",
-    "allow": """`allow <lane> +CAP -CAP ...` changes a running lane's capabilities (the
-names of --allow): it writes `allow` into the lane's start record and, for a
-remote lane, its mirror record there first, with a short history and a log
-line; `status` shows the change. The lane authority guard (and forge-task)
-prefer that record's `allow`, once changed, over LOOMATIC_LANE_ALLOW, which the
-lane's environment keeps from the start; a record counts only when it names the
-lane's own pane (HERDR_PANE_ID). Friction against mistakes, not a security
-boundary, like the guard. `-CAP` is a change, never an option.""",
     "brief": """`brief <lane>` writes the lane's assignment: your --task file (a section headed
 Objective and one headed Acceptance, plus context, evidence and constraints)
 between the fields below and the standing rules every lane gets beyond its root
@@ -373,7 +365,7 @@ previous task's). `brief` prints both paths and the prompt (Pi: lane_wait's
 --read-only: nothing but its result file. --branch defaults to the --wt-branch
 it started with, else the branch of its local cwd; a writer needs one. --forge is the publication
 authority it carries (default: commit locally only for a writer, none for a
-reader); capabilities granted with `start --allow` or `allow` are listed. --skill, --check and
+reader). --skill, --check and
 --service (a shared or rate-limited service and how this lane may use it) are
 repeatable.""",
     "quota": """`quota` (or `quota list`) prints this machine's quota markers: the routes whose
@@ -387,12 +379,11 @@ error: Pi's own message on Rex (its program status `error`), never the lane's pa
 never `status`. It expires at the reset time the message gives, clamped to 5 min..24 h, else
 after LANE_QUOTA_HOURS (default 2, clamped the same way) hours. That outcome then names the
 recovery: close the lane, start it again with --role R --fallback and the same --cwd,
---machine and --allow, and resend its existing brief (none when it already ran on that
+--machine, and resend its existing brief (none when it already ran on that
 fallback or its role declares none); nothing restarts a lane by itself.
 
 `quota mark <role|key> [--hours N]` sets one by hand (a role: its primary route; for Herdr,
-whose Pi reports no structured error), `quota clear [<role|key>]` removes one or all. A lane
-may list them but never mark or clear.""",
+whose Pi reports no structured error), `quota clear [<role|key>]` removes one or all.""",
     "prune": """`prune` removes this machine's released lane directories: only with release
 evidence for a lane that ran here (<lane>.released, written when a confirmed,
 generation-stamped lane is released: by `close` for a local lane, by the lane's
@@ -634,6 +625,5 @@ STANDING_RULES = """\
 COORDINATOR_RULE = """- You are a coordinator lane: load the orchestration skill and run lanes of your
   own with `lane` (start, brief, send, watch, close), as deep as LANE_MAX_DEPTH
   allows (by default they never start lanes and you start no coordinator lane);
-  drive only the lanes you started and never grant one a capability you do not
-  hold. Answer their questions within this assignment; send the rest up with
+  drive only the lanes you started. Answer their questions within this assignment; send the rest up with
   `lane checkpoint --kind question`. Close your lanes before your result."""

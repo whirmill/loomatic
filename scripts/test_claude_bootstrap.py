@@ -182,20 +182,17 @@ class ClaudeBootstrapTests(unittest.TestCase):
                 path.write_bytes(body)
             self.install(self.app(home))
             first = claude_config.read_settings(settings)
-            lane_hook = claude_config.lane_guard_hooks(home, "claude")["PreToolUse"]
             notify = claude_config.notify_hooks(home)
             self.assertEqual(first, {**claude_config.merge_settings(custom, BASELINE),
                                      "hooks": {"Stop": custom["hooks"]["Stop"],
-                                               "PreToolUse": [lane_hook, notify["PreToolUse"]],
+                                               "PreToolUse": [notify["PreToolUse"]],
                                                "Notification": [notify["Notification"]]}})
-            # Local hooks stay; the managed groups are the lane authority guard on Bash and the root notifier's two.
+            # Local hooks stay; the managed groups are the root notifier's two (the lane authority guard's retired).
             self.assertEqual(notify["PreToolUse"]["matcher"], "^AskUserQuestion$")
             self.assertEqual(notify["Notification"]["matcher"], "permission_prompt")
             self.assertIn(f"'{home}/.local/lib/mux/mux_notify.py' hook claude",
                           notify["PreToolUse"]["hooks"][0]["command"])
             self.assertEqual(first["hooks"]["Stop"][:1], custom["hooks"]["Stop"])
-            self.assertEqual(lane_hook["matcher"], "^Bash$")
-            self.assertIn(f"'{home}/.local/lib/mux/lane_authority.py' claude", lane_hook["hooks"][0]["command"])
             self.assertEqual(first["permissions"]["allow"], custom["permissions"]["allow"] + ["Bash(gh pr merge *)"])
             self.assertEqual(first["permissions"]["deny"], custom["permissions"]["deny"] + BASELINE["permissions"]["deny"])
             self.assertEqual(first["env"]["LOCAL_ONLY"], "yes")

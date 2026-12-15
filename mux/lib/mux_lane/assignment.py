@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
-import json
 import re
 import subprocess
 import sys
@@ -13,11 +12,11 @@ from pathlib import Path
 
 from . import ctx
 from .api import screen_text
-from .config import CAPABILITIES, LANE_NAME, PUT_MAX, PUT_NAME
+from .config import LANE_NAME, PUT_MAX, PUT_NAME
 from .errors import LaneError
 from .remote import remote
 from .state import (
-    lane_dir, log, put_local, set_machine, set_record_allow, state_path, update_record, use_lane_machine,
+    lane_dir, put_local, state_path, update_record, use_lane_machine,
 )
 from .texts import COORDINATOR_RULE, STANDING_RULES, engine, tool_words
 
@@ -99,7 +98,6 @@ def brief(args: argparse.Namespace) -> int:
               ("Machine", ctx.MACHINE["label"] if ctx.MACHINE else None), ("Working directory", cwd), ("Branch", branch),
               ("Ownership", "writer" if args.writes else "read-only: change nothing but your result file and checkpoints"),
               ("You may write", "; ".join(args.writes or []) or None), ("Forge and Git authority", forge),
-              ("Granted capabilities", ", ".join(record.get("allow") or []) or None),
               ("Load these skills", ", ".join(args.skill or []) or None),
               ("Checks to run", "; ".join(args.check or []) or None),
               ("Shared or rate-limited services", "; ".join(args.service or []) or None)]
@@ -107,7 +105,7 @@ def brief(args: argparse.Namespace) -> int:
             + f"\n{task}\n\n## Standing rules\n\n" + tool_words(STANDING_RULES).format(result=result) + "\n"
             + (tool_words(COORDINATOR_RULE) + "\n" if record.get("orchestrate") is True else ""))
     path, _ = put_data(args.lane, f"brief-{time.strftime('%Y%m%d-%H%M%S')}.md", text.encode())
-    # One locked read-modify-write: an `allow` since the record was read above is kept, and one now waits.
+    # One locked read-modify-write: a concurrent record change since the record was read above is kept.
     record = update_record(state_path(args.lane, ".lane"), lambda data: data.update(brief=path, brief_result=str(result)))
     if record is None:
         raise LaneError(f"{args.lane}: its start record is gone (closed meanwhile?); the brief stays at {path}")
@@ -134,37 +132,4 @@ def put(lane: str, source: Path, name: str | None) -> int:
     target, replaced = put_data(lane, name, data)
     where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
     print(f"{target}{where}" + (" (replaced the earlier copy)" if replaced else ""))
-    return 0
-
-
-def allow(lane: str, changes: list[str]) -> int:
-    """`lane allow`: change a running lane's capabilities; its guard reads them from the record."""
-    path = state_path(lane, ".lane")
-    try:
-        record = json.loads(path.read_text())
-    except (OSError, ValueError):
-        raise LaneError(f"{lane}: no start record here ({ctx.TOOL} start creates it)") from None
-    old = [cap for cap in record.get("allow") or [] if cap in CAPABILITIES]
-    caps = set(old)
-    for change in changes:
-        sign, cap = change[:1], change[1:]
-        if sign not in ("+", "-") or cap not in CAPABILITIES:
-            raise LaneError(f"allow takes +CAP or -CAP, not {change!r} (known: {', '.join(CAPABILITIES)})")
-        caps = caps | {cap} if sign == "+" else caps - {cap}
-    new = sorted(caps, key=CAPABILITIES.index)
-    if ctx.SUB is not None:  # a coordinator lane adds only capabilities of its own
-        from .scope import check_sub_allow
-        check_sub_allow(ctx.SUB, lane, [cap for cap in new if cap not in old])
-    set_machine(record)
-    if ctx.MACHINE:  # the guard there reads the mirror record: change it first, or nothing
-        answer = remote("allow", "--lane", lane, "--pane", str(record.get("pane_id")), "--data", json.dumps(new),
-                        timeout=60)
-        if not answer.get("changed"):
-            raise LaneError(f"the mirror record of {lane} on {ctx.MACHINE['label']} is missing or names another pane: "
-                            "its guard would not see the change; nothing was changed")
-    if not set_record_allow(path, record.get("pane_id"), new):
-        raise LaneError(f"{lane}: its start record could not be updated")
-    log(state_path(lane, ".log"), f"allow {','.join(old) or 'none'} -> {','.join(new) or 'none'}")
-    print(f"{lane}: capabilities {','.join(old) or 'none'} -> {','.join(new) or 'none'}; its lane authority guard "
-          "applies them from its next command (LOOMATIC_LANE_ALLOW in its pane keeps the start value)")
     return 0

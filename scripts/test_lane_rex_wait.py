@@ -305,8 +305,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.assertIn("lane-y: 'RESULT: done' told", refused.stdout)
         self.assertNotIn("lane-x:", refused.stdout)
         self.assertRegex(refused.stdout, r"Then re-arm: lane watch (lane-y )?lane-w --timeout-min 1\n")
-        self.assertEqual(self.calls()[before:], [["block", "inspect", CALLER, "--json"]],
-                         "only the in-lane check: the preflight asks Rex nothing")
+        self.assertEqual(self.calls()[before:], [], "the preflight asks Rex nothing (#167: no in-lane check either)")
         self.assertFalse((self.lanes / "lane-w.watch").exists())
         rows = {row["lane"]: row for row in json.loads(self.lane("status", "--json").stdout)}
         self.assertIn("RESULT UNACKED", rows["lane-y"]["marks"])
@@ -334,8 +333,8 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.assertIn("lane watch: not armed (not a lane result)", refused.stdout)
         self.assertIn("read it with lane result lane-x", refused.stdout)
         self.assertRegex(refused.stdout, r"Then re-arm: lane watch (lane-x )?lane-y --timeout-min 1\n")
-        # Only the in-lane check every coordinator command makes first (its own block); the preflight adds none.
-        self.assertEqual(self.calls()[before:], [["block", "inspect", CALLER, "--json"]])
+        # No Rex call: the preflight makes none, and only `start` asks for the caller's lane (#167).
+        self.assertEqual(self.calls()[before:], [])
         self.assertEqual(self.lane("result", "lane-x").returncode, 0)  # read: acknowledged
         gate.touch()
         second = self.lane("watch", "lane-x", "lane-y", "--timeout-min", "1", "--foreground")

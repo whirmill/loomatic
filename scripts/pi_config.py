@@ -89,7 +89,7 @@ def source_roots(repo: Path, home: Path, optional: Iterable[str] | None = None) 
         "pi-azure": ("package.json", "README.md", "index.ts"),
         # Not a Pi package: the mux-job runner the three GPU kits import by relative path.
         "pi-gpu-common": ("gpu-job.ts",),
-        "loomatic-core": ("package.json", "README.md", "index.ts", "blocked.ts", "lane-authority.ts", "root-notify.ts",
+        "loomatic-core": ("package.json", "README.md", "index.ts", "blocked.ts", "root-notify.ts",
                           "activity.ts", "herdr-status.ts", "wake.ts", "background.ts", "sanitize-context.ts",
                           "rex-status.ts"),
         # Its node_modules come from the lockfile (bootstrap runs npm ci there), never from this checkout.

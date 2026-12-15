@@ -111,6 +111,33 @@ class LaneRexCloseTest(LaneRexTestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("still working", done.stdout)
 
+    def test_close_force_closes_a_working_lane_and_an_unknown_one_needs_it(self) -> None:
+        """#159 on Rex: --force closes a working lane; a harness that reports nothing (unknown) is refused."""
+        working = self.start("lane-k")
+        result = self.tmp / "result.md"
+        sent = self.lane("send", "lane-k", f"work:30:{result}:RESULT: done", "--no-wait")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        refused = self.lane("close", "lane-k")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("--force", refused.stdout)
+        self.assertIn(working["pane_id"], self.rex_state()["blocks"])
+        forced = self.lane("close", "lane-k", "--force")
+        self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+        self.assertIn("closed and released (--force)", forced.stdout)
+        self.assertNotIn(working["pane_id"], self.rex_state()["blocks"])
+        self.assertTrue((self.lanes / "lane-k.released").exists())
+        last = json.loads((self.lanes / "lane-k.events").read_text().splitlines()[-1])
+        self.assertEqual((last["ev"], last.get("forced")), ("close", True))
+        silent = self.start("lane-s", kind="codex", mode="silent")  # no report, no dialog: unknown
+        unknown = self.lane("close", "lane-s")
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertIn("lane-s: its state is unknown", unknown.stdout)
+        self.assertIn("--force", unknown.stdout)
+        self.assertIn(silent["pane_id"], self.rex_state()["blocks"])
+        closed = self.lane("close", "lane-s", "--force")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertNotIn(silent["pane_id"], self.rex_state()["blocks"])
+
     def test_rex_paths_name_lane_and_rex_never_herdr(self) -> None:
         """On Rex every hint names `lane`, every message says "Rex lane" or "Rex watch", and the
         program name is argv[0]'s (Herdr's own wording is test_lane_core.py's)."""

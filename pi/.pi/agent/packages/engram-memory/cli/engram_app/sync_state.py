@@ -51,9 +51,9 @@ def read_sync_state(root: Path, origin: str | None) -> dict[str, Any] | None:
     return data
 
 
-# A sync inside a delegated lane (LOOMATIC_LANE) commits its chunks in the shared clone but never pushes: the
-# lane's git guard refuses a push to the memory repository's main as a merge. The next sync outside a lane pushes
-# the commits it left. Healthy, but not a full sync: it does not advance last_ok, so lane-only syncs grow stale.
+# What a sync inside a delegated lane recorded before the lane authority guard's retirement (#167): it committed its
+# chunks in the shared clone but left the push to a sync outside a lane. Still read from such a state file: healthy,
+# but not a full sync. Every sync now pushes, a lane's too.
 PUSH_DEFERRED = "deferred (lane)"
 
 

@@ -1,6 +1,7 @@
 /**
  * Wake Pi from outside: Pi has no background command that starts a turn.
- * - lane_wait (coordinators only): send to a delegated lane (Herdr or Rex) and wake Pi when it settles.
+ * - lane_wait (every session, delegated lanes included): send to a delegated lane (Herdr or Rex) and wake Pi when it
+ *   settles.
  * - job_wait (everywhere, delegated lanes included): wait on mux-job background jobs without ending
  *   the turn; each completion arrives as a steer while Pi works, or starts a turn when it is idle.
  * Lost-wake guard: a wake queued while Pi works is dropped when the queue is cleared (Esc, or Alt+Up
@@ -13,7 +14,6 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { inLane } from "./lane-authority.ts";
 import { createWaker } from "./wake.ts";
 
 // Every running wait is announced on this event, {active, lane, label}: lane_wait's (lane = the lane name) and
@@ -105,9 +105,6 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
-	// A delegated lane is never a coordinator: lane start exports LOOMATIC_LANE before Pi runs, so a lane registers
-	// no lane_wait, nor does an unnamed or pre-rename one (inLane). job_wait and the sibling bridges still load.
-	if (inLane(process.env)) return;
 	pi.registerTool(defineTool({
 		name: "lane_wait",
 		label: "Lane wait",

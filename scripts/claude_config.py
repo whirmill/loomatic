@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Exact Claude Code source whitelist and non-destructive native settings plan.
 
-The settings merge also owns hook groups: PreToolUse on Bash running the lane
-authority guard (lane_guard_command), which refuses unauthorized lane commands, and the
-root notifier's groups (notify_hooks: PreToolUse on AskUserQuestion, Notification on
-permission prompts), which forward a root session's question to ntfy when `mux notify on`
+The settings merge also owns hook groups: the root notifier's (notify_hooks: PreToolUse on AskUserQuestion,
+Notification on permission prompts), which forward a root session's question to ntfy when `mux notify on`
 (docs/notify.md) and do nothing in a lane; a retired hook script's managed group goes
-(harness_config.RETIRED_HOOK_SCRIPTS: the foreground advice, #159). Sync also drops the settings keys and permission
+(harness_config.RETIRED_HOOK_SCRIPTS: the foreground advice, #159, and the lane authority guard, #167). Sync also drops the settings keys and permission
 rules the baseline no longer manages (claude/retired-settings.toml), each only while it holds
 a formerly managed value.
 """
@@ -22,9 +20,9 @@ from typing import Any
 import billing_config
 from render_contracts import INSTALLED, installed_contract
 import skill_selection
-from harness_config import (LANE_GUARD, NOTIFIER, RETIRED_HOOK_SCRIPTS, RetiredKeys, Write, drop_hook_matching,
-                            drop_retired_entries, drop_retired_keys, json_write, lane_guard_hooks, load_retired,
-                            managed_commands, merge_hooks, notify_hooks, pending, read_settings, safe_target)
+from harness_config import (NOTIFIER, RETIRED_HOOK_SCRIPTS, RetiredKeys, Write, drop_hook_matching,
+                            drop_retired_entries, drop_retired_keys, json_write, load_retired, managed_commands,
+                            merge_hooks, notify_hooks, pending, read_settings, safe_target)
 
 
 def source_files(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[tuple[Path, Path]]:
@@ -150,12 +148,12 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
     merged = merge_settings(current, read_settings(repo / "claude/.claude/settings.json"),
                             retired_settings(repo / RETIRED_SETTINGS),
                             billing_config.load_overrides(home).get("claude"))
-    guard, notify = lane_guard_hooks(home, "claude"), notify_hooks(home)
-    # Every earlier sync's form of both goes (replaced, never doubled), and every retired script's group.
-    kept = drop_hook_matching(merged.get("hooks"), home / LANE_GUARD, home / NOTIFIER,
+    notify = notify_hooks(home)
+    # Every earlier sync's form of the notifier goes (replaced, never doubled), and every retired script's group.
+    kept = drop_hook_matching(merged.get("hooks"), home / NOTIFIER,
                               *(home / script for script in RETIRED_HOOK_SCRIPTS), home=home,
-                              keep=managed_commands(guard, notify), label="~/.claude/settings.json hooks")
-    merged["hooks"] = merge_hooks(merge_hooks(kept, guard, "Claude"), notify, "Claude")
+                              keep=managed_commands(notify), label="~/.claude/settings.json hooks")
+    merged["hooks"] = merge_hooks(kept, notify, "Claude")
     desired = []
     for source, target in pairs:
         if source.is_symlink() or not source.is_file():

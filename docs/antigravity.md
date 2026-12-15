@@ -105,7 +105,7 @@ credential moves between machines.
 | `~/.gemini/GEMINI.md` | root contract rendered from `contracts/antigravity.md` (global rule, always on) |
 | `~/.gemini/config/skills/` | the shared method skills of `skills/selection.toml` (same set as Claude Code) and `engram-memory`; Rex's `rex` stub when Rex has set itself up in this home ([Rex](rex.md#agent-skill-and-hooks)). `orchestration` comes from `~/.agents/skills` (orchestration component), which agy reads natively; an exact copy an earlier sync wrote here is retired by fingerprint (`config/retired-paths.json`), an edited one stays and is reported |
 | `~/.gemini/antigravity-cli/settings.json` | only the baseline's top-level leaves: `model`, `useG1Credits: false`, `showTips: false`, `showFeedbackSurvey: false`, `queuedMessages: "send-immediately"` ([steering](#steering-and-background-jobs)), `altScreenMode: "always"` (agy opens full screen instead of its adaptive default, which often renders inline at partial height; `"never"` forces inline); every other key stays. A key removed from the baseline goes in `antigravity/retired-settings.toml` with every value it had there; sync removes it only while it still holds one of them (the former `enableTelemetry: false` goes this way: agy 1.5.28 has no settings.json key for telemetry and rejects it as `unknown setting "enableTelemetry"`; telemetry is an account setting kept on Google's server, `Enable Telemetry` in `/config`, which stays the user's choice) |
-| `~/.gemini/config/hooks.json` | the named groups `loomatic-engram`, `loomatic-root-only`, `loomatic-lane-authority`, `loomatic-root-notify` ([root notifier](notify.md)) and `loomatic-lane-session` (PreInvocation: inside a lane, the lane session hook `mux/lib/lane_session.py` writes the lane's own conversation, `conversationId`, to `<state dir>/<lane>.session` (0600), and answers `{}`; outside a lane it does nothing); the removed YOLO mode's `dotfiles-yolo` group and the five groups' former `dotfiles-*` names (a sync before the rename) are dropped, so no hook runs twice; Herdr's `herdr` group and any other group stay |
+| `~/.gemini/config/hooks.json` | the named groups `loomatic-engram`, `loomatic-root-only`, `loomatic-root-notify` ([root notifier](notify.md)) and `loomatic-lane-session` (PreInvocation: inside a lane, the lane session hook `mux/lib/lane_session.py` writes the lane's own conversation, `conversationId`, to `<state dir>/<lane>.session` (0600), and answers `{}`; outside a lane it does nothing); the removed YOLO mode's `dotfiles-yolo` group and the five groups' former `dotfiles-*` names (a sync before the rename) are dropped, so no hook runs twice; Herdr's `herdr` group and any other group stay |
 
 Project rules come natively from each repository's `AGENTS.md` (and
 `.agents/rules/`, `.agents/skills/`). agy 1.5.28 also loads every skill in the
@@ -136,18 +136,8 @@ stay excluded by the contract too.
 
 ### Lane authority
 
-The `loomatic-lane-authority` group is a `PreToolUse` hook on `run_command`
-running the mux component's lane authority guard
-(`~/.local/lib/mux/lane_authority.py`) on the recorded interpreter
-(`~/.local/lib/loomatic/python3`): inside a delegated lane it denies commands
-the lane was not granted, and in every session it denies a backgrounding `&`;
-otherwise it answers `{"decision":"ask"}`. Inside a lane, a missing or unusable
-interpreter, a missing guard file, a payload it cannot read, or a guard that
-fails, exits non-zero, exits without confirming it decided or answers anything
-but exactly its decision is a deny naming the cause and the fix, never
-the `ask` a lane's `--dangerously-skip-permissions` would approve
-([principle 6](principles.md#6-fail-closed-where-a-mistake-is-expensive));
-outside a lane each still answers `ask`
+The lane authority guard is retired (#167): sync drops its `loomatic-lane-authority` group (and the former
+`dotfiles-lane-authority`) from `hooks.json`
 ([lane authority](orchestration.md#lane-authority)).
 
 Every managed agy hook exits 0 with an explicit `decision`. agy 1.5.18 denied
@@ -160,9 +150,7 @@ policy (agy's admin controls), not from any file a user can write. The one
 local admin file agy 1.5.28 reads, `admin_settings.json` under
 `/Library/Application Support/Antigravity` or `/etc/antigravity`, needs admin
 rights and documents no hooks, so Loomatic installs none there. A hook
-agy kills at its timeout therefore lets the call run
-([principle 6](principles.md#6-fail-closed-where-a-mistake-is-expensive),
-"Still open"). `ask` hands the call to the
+agy kills at its timeout therefore lets the call run. `ask` hands the call to the
 normal permission flow: no prompt where none was due, auto-approved under
 `--dangerously-skip-permissions` (seen live on file reads and writes).
 `allow` would skip interactive prompts, so it

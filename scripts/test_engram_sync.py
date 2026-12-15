@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import fcntl
 import gzip
-import importlib.util
 import json
 import os
 import re
@@ -127,7 +126,6 @@ PARTIAL_IMPORT_CORE = SYNC_CORE.replace(IMPORT, " upsert(json.loads(pathlib.Path
                                         "\n print('Imported')\n")
 assert FAILING_IMPORT_CORE != SYNC_CORE and PARTIAL_IMPORT_CORE != SYNC_CORE
 ORIGIN = "git@github.com:Acme/App.git"
-LANE_GUARD = REPO / "mux/lib/lane_authority.py"  # the lane's exec-time git guard: its shims and pre-push hook
 BACKUP_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}"
 
 
@@ -182,8 +180,8 @@ class SyncTests(unittest.TestCase):
                                            "PI_ENGRAM_SYNC": "manual"})  # explicit syncs only
         self.env.start()
         self.addCleanup(self.env.stop)
-        # Run inside a lane, a sync defers its push: drop the caller's lane (marker, shims, pre-push hook), as the
-        # gate does; lane_env builds one explicitly.
+        # Hermetic: drop the caller's lane (its marker, and the shims and pre-push hook of a lane started before the
+        # lane authority guard's retirement), as the gate does; a test that needs a lane sets LOOMATIC_LANE itself.
         for key in [key for key in os.environ if key.startswith(("LOOMATIC_LANE", "GIT_CONFIG_COUNT",
                                                                     "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))]:
             del os.environ[key]
@@ -1111,105 +1109,32 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(result["exported"])
         self.assertTrue(memory.throttle_path(root, "github.com/acme/app").exists())
 
-    def lane_env(self) -> dict[str, str]:
-        """A delegated lane's environment, built as a lane's harness does (lane_exec_env): LOOMATIC_LANE, the
-        lane's git shim first on PATH and its config-based pre-push hook. The lane holds no capability (no
-        record under this HOME); this test's own lane, if any, is removed first."""
-        guard = sys.modules.get("lane_authority")
-        if guard is None:
-            spec = importlib.util.spec_from_file_location("lane_authority", LANE_GUARD)
-            assert spec is not None and spec.loader is not None
-            guard = importlib.util.module_from_spec(spec)
-            sys.modules["lane_authority"] = guard  # its dataclasses look their module up
-            _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in mux/lib
-            try:
-                spec.loader.exec_module(guard)
-            finally:
-                sys.dont_write_bytecode = _bytecode
-        shims = os.path.realpath(guard.shims_dir())
-        env = {key: value for key, value in os.environ.items()
-               if not key.startswith(("LOOMATIC_LANE", "REX_BLOCK", "HERDR_PANE_ID", "GIT_CONFIG_COUNT",
-                                      "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
-        env["PATH"] = os.pathsep.join(entry for entry in os.environ.get("PATH", "").split(os.pathsep)
-                                      if entry and os.path.realpath(entry) != shims)
-        # Record sys.executable at $HOME/.local/lib/loomatic/python3 so lane-shim.sh's fail-closed check accepts it.
-        recorded = self.base / "home/.local/lib/loomatic/python3"
-        recorded.parent.mkdir(parents=True, exist_ok=True)
-        if not recorded.exists():
-            recorded.symlink_to(sys.executable)
-        env.update(LOOMATIC_LANE="lane-x", LOOMATIC_LANE_ALLOW="")
-        env.update(guard.lane_exec_env(env, python=sys.executable))
-        return env
-
-    def test_the_lane_name_or_its_shim_marker_defers_the_push(self) -> None:
-        """LOOMATIC_LANE or LOOMATIC_LANE_SHIMS is a lane. Mutation caught: in_lane reading only one of them."""
-        names = ("LOOMATIC_LANE", "LOOMATIC_LANE_SHIMS")
-        outside = {key: value for key, value in os.environ.items() if key not in names}
-        for name in names:
-            with self.subTest(name=name), patch.dict(os.environ, {**outside, name: "x"}, clear=True):
-                self.assertTrue(memory.in_lane())
-        with patch.dict(os.environ, outside, clear=True):
-            self.assertFalse(memory.in_lane())
-
-    def test_a_sync_inside_a_lane_commits_locally_and_leaves_the_push_to_one_outside(self) -> None:
+    def test_a_sync_inside_a_lane_pushes_like_any_other(self) -> None:
+        """A delegated lane (LOOMATIC_LANE) syncs both ways like a root: its notes reach the memory repository at once
+        and another machine's next sync (#167: no push is left to a sync outside a lane any more). A state an older
+        sync wrote inside a lane (push deferred) still reads as healthy but not pushed."""
         for name in ("mac", "linux"):
             self.install(name)
             self.setup_sync(name)
         root, clone = self.machines["mac"]["root"], self.machines["mac"]["root"] / "sync"
         self.save("mac", "area/one", "before the lane")
-        self.save("mac", "tools/editor", "personal before the lane", scope="personal")
         self.assertTrue(self.cli("mac", "sync")["synced"])
-        first = memory.read_sync_state(root, "github.com/acme/app")
         pushed = git("rev-parse", "main", cwd=self.remote).strip()
-        memory.mark_rekey_pending(root, "github.com/acme/app", "github.com/acme/old")
-        with patch.dict(os.environ, self.lane_env(), clear=True):
+        with patch.dict(os.environ, {"LOOMATIC_LANE": "lane-x"}):
             self.save("mac", "area/two", "inside the lane")
             self.save("mac", "tools/shell", "personal inside the lane", scope="personal")
             result = self.cli("mac", "sync")
-            # Pulled, imported, exported and committed in the shared clone; no push was tried.
             self.assertTrue(result["synced"] and result["exported"] and result["personal"]["synced"], result)
-            self.assertEqual((result["pull"], result["push"]), ("ok", "deferred (lane)"))
-            self.assertEqual(git("rev-parse", "main", cwd=self.remote).strip(), pushed)
-            self.assertEqual(git("rev-list", "--count", "origin/main..HEAD", cwd=clone).strip(), "1")
-            self.assertEqual(git("status", "--porcelain", cwd=clone).strip(), "")
+            self.assertEqual((result["pull"], result["push"]), ("ok", "ok"), result)
+            self.assertNotEqual(git("rev-parse", "main", cwd=self.remote).strip(), pushed)
+            self.assertEqual(git("rev-list", "--count", "origin/main..HEAD", cwd=clone).strip(), "0")
             for origin in ("github.com/acme/app", "personal"):
-                state = memory.read_sync_state(root, origin)
-                self.assertEqual((state["pull"], state["push"], state.get("error")), ("ok", "deferred (lane)", None))
-                self.assertTrue(memory.sync_ok(state) and not memory.sync_pushed(state), state)
-            # Healthy for recall, but not a full sync: last_ok stays, and the rekey's push is still owed.
-            self.assertEqual(memory.read_sync_state(root, "github.com/acme/app")["last_ok"], first["last_ok"])
-            self.assertIsNotNone(memory.rekey_pending(root, "github.com/acme/app"))
-            recall = self.cli("mac", "recall")  # no failure named; only the rekey's owed push
-            self.assertIn("rekeyed into this project's memory", recall["sync_warning"])
-            self.assertNotIn("failed", recall["text"])
-            # The guard is in force, not weakened: the same push by hand is refused by the git shim and, past
-            # it, by the lane's pre-push hook, with this clone's main as the owning default branch.
-            for label, env in (("shim", os.environ),
-                               ("pre-push hook", {**os.environ, "PATH": os.pathsep.join(
-                                   entry for entry in os.environ["PATH"].split(os.pathsep)
-                                   if entry != os.environ["LOOMATIC_LANE_SHIMS"])})):
-                refused = subprocess.run(["git", "-C", str(clone), "push", "--quiet", "origin", "HEAD:main"], env=env,
-                                         capture_output=True, text=True, timeout=60)
-                self.assertNotEqual(refused.returncode, 0, label)
-                self.assertIn("lacks the merge capability", refused.stderr, label)
-            self.assertEqual(git("rev-parse", "main", cwd=self.remote).strip(), pushed)
-            # The lane's shims on PATH check without LOOMATIC_LANE too: still deferred.
-            self.save("mac", "area/three", "inside the lane, marker gone")
-            unmarked = {key: value for key, value in os.environ.items() if key != "LOOMATIC_LANE"}
-            with patch.dict(os.environ, unmarked, clear=True):
-                self.assertEqual(self.cli("mac", "sync")["push"], "deferred (lane)")
+                self.assertTrue(memory.sync_pushed(memory.read_sync_state(root, origin)), origin)
         self.cli("linux", "sync")
-        self.assertNotIn("inside the lane", self.bodies("linux"))
-        # The next sync outside a lane pushes every commit the lane left.
-        result = self.cli("mac", "sync")
-        self.assertEqual((result["push"], result["synced"]), ("ok", True), result)
-        self.assertEqual(git("rev-list", "--count", "origin/main..HEAD", cwd=clone).strip(), "0")
-        self.assertIsNone(memory.rekey_pending(root, "github.com/acme/app"))
-        self.assertNotEqual(memory.read_sync_state(root, "github.com/acme/app")["last_ok"], None)
-        self.cli("linux", "sync")
-        self.assertEqual(self.bodies("linux"), {"before the lane", "inside the lane", "inside the lane, marker gone"})
-        self.assertEqual(self.bodies("linux", "personal"), {"personal before the lane", "personal inside the lane"})
-
+        self.assertEqual(self.bodies("linux"), {"before the lane", "inside the lane"})
+        self.assertEqual(self.bodies("linux", "personal"), {"personal inside the lane"})
+        older = {"pull": "ok", "push": "deferred (lane)"}
+        self.assertTrue(memory.sync_ok(older) and not memory.sync_pushed(older), older)
 
 if __name__ == "__main__":
     unittest.main()

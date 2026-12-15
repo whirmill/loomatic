@@ -26,14 +26,13 @@ from .checkpoints import checkpoint_news
 from .closing import close_pane, wait_to_close
 from .config import LANE_NAME, PUT_MAX, REMOTE_PROTOCOL
 from .errors import LaneError, LoginFailed
-from .guard_route import ROUTE_KEY, guard_route
 from .jobs import job_in, own_job
 from .results import result_line, result_text
 from .sessions import hook_session_of
 from .starting import preflight
 from .state import (
     digest, identity_fields, lane_claim, lane_dir, lane_records, mark_seen, prune_state, put_local, read_json,
-    records_locked, same_identity, set_record_allow, start_record, state_dir, state_path, update_record,
+    records_locked, same_identity, start_record, state_path, update_record,
     write_json,
 )
 from .waiting import file_wait
@@ -65,16 +64,6 @@ def remote_main(args: argparse.Namespace) -> int:
         answer = {"ok": False, "error": str(error)}
     print(json.dumps(answer), flush=True)
     return 0
-
-
-# The ops that write a lane's records or files here (its mirror, its capabilities, its directory, its delivery, a
-# worktree a start creates, the default branch `fresh` fast-forwards, the result file and marker `watch` and `lanes`
-# record in a mirror with their `.remote-pid`): a root coordinator's over SSH (which forwards no lane variable), refused from inside a lane by its variables
-# (cli: api.refuse_in_lane), so no lane writes a mirror through `lane`, its own (a self-granted coordinator role
-# or capability) or another's. Friction, as editing its own record is: a lane that drops its variables or reaches
-# this machine over SSH is not seen.
-REMOTE_WRITE_OPS = frozenset({"record", "allow", "release", "close-mirror", "put", "dir", "seen", "worktree", "fresh",
-                              "watch", "lanes"})
 
 
 # The ops about one lane's pane that run on its multiplexer as a whole (each other op routes itself: a
@@ -114,7 +103,7 @@ def remote_op(args: argparse.Namespace) -> dict:
             herdr_path = shutil.which("herdr")
             answer = {"ok": True, "login": preflight(args.kind, args.model, over_ssh=True), "cwd": str(cwd.resolve()),
                       "rex": rex_paths(args.kind), **version_fields(), "heavy": heavy_report(live=True, cpu=True) or {},
-                      "herdr": os.path.abspath(herdr_path) if herdr_path else None, "guard": guard_paths()}
+                      "herdr": os.path.abspath(herdr_path) if herdr_path else None}
         elif args.op == "status-batch":  # every lane of one coordinator's `status` on this machine
             answer = status_batch(json.loads(args.data or "[]"))
         elif args.op == "stat":
@@ -135,9 +124,6 @@ def remote_op(args: argparse.Namespace) -> dict:
             payload = sys.stdin.read(PUT_MAX * 2)
             target, replaced = put_local(args.lane or "", args.data or "", base64.b64decode(payload, validate=True))
             answer = {"file": str(target), "replaced": replaced}
-        elif args.op == "allow":  # the mirror's capabilities, for the lane authority guard here
-            answer = {"ok": True, "changed": set_record_allow(state_path(args.lane, ".mirror"), args.pane,
-                                                              json.loads(args.data or "[]"))}
         elif args.op == "worktree":
             spec = json.loads(args.data or "{}")
             answer = make_worktree(str(Path(args.cwd).expanduser()), spec.get("branch") or "", spec.get("base"))
@@ -196,9 +182,11 @@ def version_fields() -> dict:
     rex_mirror: this copy keeps Rex mirrors (their block on this machine's Rex server) and closes them there.
     lane_jobs: its close-mirror handles the lane's mux-jobs here (`jobs` in its payload), and its
     status-batch rows and poll rows carry them.
-    hook_session: its `session` op answers a Codex or agy mirror's session from its lane session hook here."""
+    hook_session: its `session` op answers a Codex or agy mirror's session from its lane session hook here.
+    close_force: its close-mirror closes a working or `unknown` lane when its payload says `force`, and
+    refuses an `unknown` one without it."""
     return {"protocol": REMOTE_PROTOCOL, "guarded_close": True, "guarded_close_session": True, "rex_mirror": True,
-            "lane_jobs": True, "hook_session": True}
+            "lane_jobs": True, "hook_session": True, "close_force": True}
 
 
 def status_batch(specs: object) -> dict:
@@ -256,35 +244,17 @@ def status_batch(specs: object) -> dict:
     return {"ok": True, "heavy": heavy_report() or {}, "lanes": lanes, "job_warnings": warnings}
 
 
-def guard_paths() -> dict | None:
-    """What a Herdr lane's pane here runs for its exec-time guard (backend_herdr.lane_env_line): this Python, the
-    lane_authority.py beside this engine and the directory its lane logs are in; None without the guard file.
-
-    lane_env_checked: this copy's `lane-env` refuses a guard it cannot set up completely (lane_exec_setup: a
-    missing shim, an older guard) instead of exporting it. A coordinator refuses a peer whose record lacks it
-    (backend_herdr.valid_guard, GUARD_OUTDATED): an older `lane-env` exports the shims directory without checking
-    each shim, so its lane could start with no git shim and no pre-push guard."""
-    guard = Path(__file__).resolve().parents[1] / "lane_authority.py"
-    if not guard.is_file():
-        return None
-    return {"python": sys.executable, "path": str(guard), "log_dir": str(state_dir()), "lane_env_checked": True}
-
-
 def rex_paths(kind: str | None) -> dict | None:
     """What a Rex coordinator runs here: this Python, the lane runner and the harness on this machine's PATH, and
     the XDG_STATE_HOME this lane engine keeps its records in, when set (the runner there must find the mirror
-    where this process writes it); None without the lane runner (no mux component).
-
-    guard_checked: this copy's lane runner refuses to start the harness when the lane's exec-time guard cannot be
-    set up completely (lane_runner.exec_guard_env, lane_exec_setup). A coordinator refuses a host whose record
-    lacks it (starting.start, RUNNER_UNCHECKED): an older runner starts the harness without the guard."""
+    where this process writes it); None without the lane runner (no mux component)."""
     from .backend_rex import runner_path  # only a Rex lane needs it
     try:
         runner = str(runner_path())
     except LaneError:
         return None
     return {"python": sys.executable, "runner": runner, "harness": shutil.which(kind) if kind else None,
-            "state_home": os.environ.get("XDG_STATE_HOME") or None, "guard_checked": True}
+            "state_home": os.environ.get("XDG_STATE_HOME") or None}
 
 
 def mirror_payload(lane: str, data: str | None) -> dict:
@@ -339,9 +309,6 @@ def publish_mirror(lane: str, raw: str | None) -> dict:
     session = mirror_session(data)
     if not same_identity(data, data):
         raise LaneError("record needs --data with a valid identity and pane_id")
-    # The exec-time guard's route to this machine's multiplexer: resolved here, never taken from the wire.
-    data[ROUTE_KEY] = guard_route("rex" if session == REX_ROUTE else "herdr",
-                                  None if session == REX_ROUTE else session)
     mirror = state_path(lane, ".mirror")
     with lane_claim(lane) as claimed:
         if not claimed:
@@ -372,9 +339,7 @@ def publish_mirror(lane: str, raw: str | None) -> dict:
         with records_locked():
             write_json(mirror, {**data, "lane": lane, "recorded": time.time()})
     prune_state()
-    # guard_route: whether the exec-time guard can bind this mirror; a coordinator that does not know the
-    # field ignores it.
-    return {"ok": True, "file": str(mirror), **identity_fields(data), "guard_route": data[ROUTE_KEY] is not None}
+    return {"ok": True, "file": str(mirror), **identity_fields(data)}
 
 
 def remove_mirror_claimed(lane: str, expected: dict, *, rollback: bool = False, evidence: bool = False) -> dict:
@@ -486,14 +451,15 @@ def close_mirror(lane: str, pane: str | None, data: str | None, timeout_ms: int)
             # The lane's mux-jobs, on this machine: "close" refuses while one runs, "stop" stops them;
             # no `jobs` (an older coordinator): left as they are.
             jobs = spec.get("jobs") if spec.get("jobs") in ("close", "stop") else None
+            force = spec.get("force") is True  # the coordinator's --force (close_force in version_fields)
             stopped: list[str] = []
             with on_route(session):
-                wait_to_close(lane, pane, timeout_ms, follow_moves=follow_moves)
+                wait_to_close(lane, pane, timeout_ms, follow_moves=follow_moves, force=force)
                 check()
                 try:
                     closed_pane = close_pane(lane, pane, check, follow_moves=follow_moves,
                                              before=(lambda: stopped.append(lane_jobs.close_gate(lane, jobs)))
-                                             if jobs else None)
+                                             if jobs else None, force=force)
                 except lane_jobs.JobsRunning as refusal:
                     return {"ok": False, "closed": False, "released": False, "error": str(refusal),
                             "jobs_running": True}

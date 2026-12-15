@@ -19,7 +19,7 @@ from typing import Any, Iterator
 from .base import atomic_json, digest, foreign, git, locked, normalize_remote, plain, read_json
 from .config import CHUNK_LIMIT, PERSONAL_SYNC, SYNC_INTERVAL, SYNC_LOCK_WAIT, SYNC_REMOTE, SYNC_TIMEOUT
 from .store import check_store, run_core, store_info
-from .sync_state import PUSH_DEFERRED, clear_rekey_pending, rekey_pending, sync_ok, sync_pushed, write_sync_state
+from .sync_state import clear_rekey_pending, rekey_pending, sync_ok, sync_pushed, write_sync_state
 
 
 def sync_git(clone: Path, *args: str, timeout: int = SYNC_TIMEOUT) -> subprocess.CompletedProcess[str]:
@@ -30,12 +30,6 @@ def sync_git(clone: Path, *args: str, timeout: int = SYNC_TIMEOUT) -> subprocess
         return subprocess.run(["git", "-C", str(clone), *args], env=env, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(args, 124, "", "timed out")
-
-
-def in_lane() -> bool:
-    """Inside a delegated lane: its marker (LOOMATIC_LANE), or its git shims (LOOMATIC_LANE_SHIMS: they check
-    whenever they are on PATH)."""
-    return any(os.environ.get(key) for key in ("LOOMATIC_LANE", "LOOMATIC_LANE_SHIMS"))
 
 
 def sync_config(root: Path) -> dict[str, Any] | None:
@@ -306,9 +300,6 @@ def sync_locked(root: Path, info: dict[str, Any] | None, personal_info: dict[str
         for _ in range(3):
             ahead = sync_git(clone, "rev-list", "--count", "origin/main..HEAD")
             if ahead.returncode == 0 and ahead.stdout.strip() == "0":
-                break
-            if in_lane():  # the lane's guard refuses a push to main (a merge): a sync outside a lane pushes it
-                state["push"] = PUSH_DEFERRED
                 break
             pushed = sync_git(clone, "push", "--quiet", "origin", "HEAD:main")
             if pushed.returncode == 0:

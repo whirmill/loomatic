@@ -7,13 +7,12 @@ decides, else the machine's [backend choice](mux.md#backend-choice)), with the s
 scheduler or API bridge. A root session is a scoped assignment, not permission
 to start an independent user backlog.
 
-This runbook holds the rules; four topic documents hold the mechanics behind them:
+This runbook holds the rules; three topic documents hold the mechanics behind them:
 
 | Document | What it covers |
 | --- | --- |
 | This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [develop flow](#gating-pull-requests-the-develop-flow), [tests and review](#tests-and-review), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) and [who drives a lane](#who-drives-a-lane), the [saved machine list](#the-saved-machine-list-rex-hosts-and-herdr-machines) |
 | [orchestration-coordination.md](orchestration-coordination.md) | `lane start`/`send`/`wait`/`watch`/`close`/`status` in full: startup steps and workspace trust, result files, checkpoints, the event bus, many lanes, the lane engine, delivery records and acknowledgements, laneguard |
-| [orchestration-authority.md](orchestration-authority.md) | The lane authority guard: capabilities, records and their binding, the text guard and its parser, the exec-time guard, accepted gaps |
 | [orchestration-machines.md](orchestration-machines.md) | Lanes on other machines: setup, how remote lanes work, the remote call budget, mixed versions, lane directories, clones and memory |
 | [orchestration-routing.md](orchestration-routing.md) | Routing by role, cross-vendor review, quota and failure rules |
 
@@ -199,7 +198,7 @@ Three tiers, the same in every harness and inside delegated lanes:
    `run_in_background` `mux-job wait`; Pi: `job_wait`; Codex: `mux-job wait` waking the thread, or
    `--foreground` when embedded; agy: async `run_command`), and the multiplexer notifies on done or
    error ([mux-job](mux.md#mux-job)). A lane may run
-   jobs; they take no lane budget, and the lane authority guard checks the command after `--`. A lane's
+   jobs; they take no lane budget and run with the lane's marker (`LOOMATIC_LANE`). A lane's
    jobs are its own: `lane close` refuses while one runs (`--stop-jobs`), then deletes the done ones and
    files the failed ones in the lane's directory; `lane status` lists them under each lane and warns once
    about orphaned jobs or failure windows left open; `lane watch` notes them in its summary.
@@ -211,8 +210,7 @@ Native background tasks (Claude Code's `run_in_background`, agy's async `run_com
 `mux-job wait` and `lane wait --foreground` without blocking the turn. **Never background a command with `&`**: a
 harness wakes on the exit of the command it runs, not of a job inside it, so a plain `cmd &` dies with the command or
 wakes nobody; `lane send` and `lane wait` refuse it (detection and limits:
-[coordination](orchestration-coordination.md#start-close-status-and-read)), and the authority guard refuses it
-everywhere.
+[coordination](orchestration-coordination.md#start-close-status-and-read)); elsewhere the contract is the control.
 
 ## Heavy commands and machine load
 
@@ -423,26 +421,17 @@ directory name, `Claude Code`, a shell) and any failure do nothing.
 
 ## Lane authority
 
-What a lane may do is enforced, not only written in its brief, in two layers that share one capability map: the
-harness hooks read the shell text before it runs, and the exec-time guard checks the real argv of `git`, `gh`, `glab`,
-`kubectl` and `helm` and git's own data for each push, in every process the lane starts. Both are friction against
-mistakes, not a security boundary, and the brief remains the authority; the strongest guarantee is a credential the
-lane does not have. Credentials and logins belong to the user. The capabilities (`merge`, `forge-ready`,
-`forge-finish`, `push-mirror`, `push-force`, `kube-production`), what each refuses, the `&` rule, the parser's
-coverage and its accepted gaps are in [orchestration-authority.md](orchestration-authority.md).
+What a lane may do is its brief: the contract, the coordinator's review and the server's rules (a ruleset on the
+default branch, required checks) are the controls. The lane authority guard that read lanes' shell commands and
+checked `git`, `gh`, `glab`, `kubectl` and `helm` at exec time, with per-lane capabilities (`lane start --allow`,
+`lane allow`), is retired (owner decision D1, #167; the accepted risks are in
+[principle 6](principles.md#6-fail-closed-where-a-mistake-is-expensive)). The strongest guarantee is a credential the
+lane does not have; credentials and logins belong to the user. Production data writes need explicit authority from
+the user, the brief or the project's instructions, whichever client makes them, and a read-only database role is the
+control that holds.
 
-- `lane start --allow cap1,cap2` grants capabilities and `lane allow <lane> +cap -cap` changes a running lane's; the
-  lane's record on its machine is the authority.
-- Database clients are deliberately not guarded: production data writes need explicit authority from the user, the
-  brief or the project's instructions, whichever client makes them, and a read-only database role is the control that holds.
-- `python3 ~/.local/lib/mux/lane_authority.py check <command…>` shows the verdict for the current environment.
-
-### Exec-time guard
-
-The text guard cannot be complete, so inside lanes the same capabilities are also enforced where the commands execute
-(shims for `git`, `gh`, `glab`, `kubectl`, `helm` and `direnv`, a config-based pre-push hook, the same environment for
-the lane's `mux-service` windows and `direnv exec` children); what it cannot read it refuses. Details and known gaps:
-[orchestration-authority.md](orchestration-authority.md#exec-time-guard).
+Code keeps one role check: only a root and a coordinator lane start lanes
+([sub-coordinators](#sub-coordinators-coordinator-lanes)); every other `lane` command works from any lane.
 
 ## Sub-coordinators (coordinator lanes)
 
@@ -454,25 +443,21 @@ below the root) and never broadens authority
 
 - **Start.** From a root (or from a coordinator lane, when `LANE_MAX_DEPTH`
   allows: below): `lane start <sub> --role coordinator --cwd ...
-  [--allow CAPS] [--machine M]`, routed by `[roles.coordinator]` in the
+  [--machine M]`, routed by `[roles.coordinator]` in the
   routing table like any role. Without that route (or without a table) it
   starts on explicit `--kind`, `--model` and `--effort`, all three (an empty or
   blank one counts as missing, refused naming the flag), with no
-  fallback: the role is the grant, the harness your choice; with the route an
+  fallback: the role is the coordinator's, the harness your choice; with the route an
   explicit `--kind` must still be the route's. A quota failure of such a lane
   never suggests `--fallback`: its recovery says to close it and start the work
   on another route, or wait for the reset. Its start record (and its mirror on `--machine`)
   holds `role = "coordinator"`, `orchestrate = true` and its depth (`depth = 1`
-  from a root); every other lane holds its depth and no `orchestrate`. When this
-  machine (or the peer, for a mirror) cannot find its multiplexer, the record
-  holds a null route, its grant fails closed and the start warns that it cannot
-  orchestrate, `--allow` or not. Brief it like
-  any lane: its project, the authority it holds (its `--allow` and what it may
-  answer for you) and how it reports (checkpoints, its result file).
-- **What it may do.** From its own pane it runs `start`, `brief`, `put`,
-  `send`, `wait`, `watch`, `allow`, `close`, `quota mark` and
-  `prune --dry-run` like a coordinator; the contract has it drive the lanes it
-  started (no code refuses another lane: [who drives a lane](#who-drives-a-lane)).
+  from a root); every other lane holds its depth and no `orchestrate`. Brief it like
+  any lane: its project, the authority it holds (what it may answer for you) and how it reports (checkpoints, its
+  result file).
+- **What it may do.** From its own pane it runs `start` like a coordinator, and
+  `brief`, `put`, `send`, `wait`, `watch`, `close`, `quota` and `prune` as any lane may; the contract has it drive
+  the lanes it started (no code refuses another lane: [who drives a lane](#who-drives-a-lane)).
   Each lane it starts holds its depth + 1, `parent = <sub>` and its pane as
   `coordinator` (`orchestrate` only with `--role coordinator`), on whichever
   multiplexer or machine it runs (its `coordinator` is the sub's own pane, never
@@ -480,20 +465,11 @@ below the root) and never broadens authority
   anything is created: a coordinator lane at depth d starts lanes while
   d <= `LANE_MAX_DEPTH` and a coordinator lane while d + 1 <= `LANE_MAX_DEPTH`
   (the default, 1: a root's sub starts plain lanes only, and they start none).
-  It never grants a capability it does not hold itself (`start --allow`,
-  `lane allow`). A
-  real `prune`, `quota clear` and the `lane remote` ops that
-  write records or lane files (`watch` and `lanes` included: they record a result file and marker in a mirror and a
-  `.remote-pid`), create a worktree or fast-forward a checkout (`worktree`, `fresh`) stay a root's.
-- **What grants it.** Its own record and the caller's process tree, never the environment: `refuse_in_lane()` lets it
-  through only when `LOOMATIC_LANE` is a valid lane name, the record found by that name names the caller's own pane,
-  its generation is the caller's `LOOMATIC_LANE_GENERATION`, it holds exactly `role = "coordinator"`,
-  `orchestrate = true` and a depth (a whole number >= 1), and the multiplexer the record names (its `multiplexer` route: absolute
-  program and server, never the caller's `PATH`, `LANE_REX`, `REX_*`/`HERDR_*` or `MUX_BACKEND`) reports the pane's
-  root process as an ancestor of the caller, probed in `/` and in a fixed environment (never the caller's cwd or environment: no caller `HOME`, `XDG_*`, `DYLD_*`,
-  `LD_*`, `PYTHON*`, `BASH_ENV`, `ENV` or `IFS`). Lane start records the Rex CLI itself, resolved past Loomatic's `~/.local/bin/rex` shim (`rex/bin/rex`, which picks its CLI from variables); none found records a null route, which grants nothing. Anything missing, unreadable,
-  unanswered or different refuses, in one line naming the way through (a root): another lane copying a sub's pane ID,
-  name and generation into its environment is refused. A lane started by a sub carries only its own `LOOMATIC_LANE*` values.
+- **What makes it one.** A plain role check on its own record (`start_role()`, #167): `lane start` from a lane passes
+  only when `LOOMATIC_LANE` (or the caller's own pane) names a lane whose record here (its mirror for a lane started
+  from another machine) holds `role = "coordinator"`, `orchestrate = true` and a depth (a whole number >= 1); any
+  other lane is refused in one line naming the way through (a root), with nothing created. A lane started by a sub
+  carries only its own `LOOMATIC_LANE*` values.
 - **Questions and results.** Its lanes' questions go to it; it answers within
   its brief, or sends the question up as a `lane checkpoint --kind question`
   (or `RESULT: BLOCKED`) with its options and evidence. A sub's text is
@@ -506,15 +482,14 @@ below the root) and never broadens authority
 - **Close.** `lane close <sub>` is refused while the sub still owns lanes, unless
   `--cascade` (closes them first, a nested sub's lanes before that sub; one that
   does not close, a working one for example, leaves the sub open) or you close
-  them yourself.
+  them yourself. `--cascade --force` closes working or `unknown` lanes too.
   `send`/`wait --close-on-done` on a sub that still owns lanes leaves it open
   the same way and names them; close it with `lane close <sub> --cascade`.
 - **Out of quota or crash.** A root drives a sub or a sub's lane directly
   ([who drives a lane](#who-drives-a-lane)); the records keep their tree. A
   crashed sub's lanes are orphans.
-- **Limits.** Records are files of the same user: a sub that edits its own record defeats the grant, as with `allow`.
-  `lane remote` trusts its SSH caller: the ops that write records or lane files refuse a caller whose lane variables are
-  set, but a lane that drops them or SSHes to a machine reaches the peer protocol as a root would. A remote sub's lanes
+- **Limits.** A plain role check, not a boundary: a lane that names another lane in its environment, or edits its own
+  record, passes it. `lane remote` trusts its SSH caller. A remote sub's lanes
   are recorded on its machine, so the root's `status` and `close --cascade` do not see them from here: close them
   through the sub, or on that machine. A sub's own workspace, shares (lanes and heavy slots per sub) and handover (`--adopt`) are not part
   of this first level (#116, #117).
@@ -527,22 +502,14 @@ takes over the lanes instead, and only when the user asks for it.
 
 What stays refused, and why:
 
-- **Orchestration from a lane.** `lane` refuses `start`,
-  `brief`, `send`, `wait`, `watch`, `allow`, `put`, `close`, a quota change and a real `prune` inside a lane (`refuse_in_lane()` in
-  `mux/lib/mux_lane/api.py`): the caller is a lane when `LOOMATIC_LANE` is
-  set or when its own pane or block matches a lane's start record. `start`
-  exports `LOOMATIC_LANE` into the lane's pane or block, so it stays in the
-  harness's process environment (Pi's `lane_wait` included) and in a harness
-  restarted there; unsetting it in a shell changes nothing for the running
-  harness. `whoami`, `status`, `checkpoint`, `read`, `result`, `history`,
-  `quota list` and `prune --dry-run` stay available. The reason is
-  the contract's: delegation nests coordinators only as deep as `LANE_MAX_DEPTH`
-  allows, and a lane's authority is its brief, not the user's. The one exception
-  is a coordinator lane ([sub-coordinators](#sub-coordinators-coordinator-lanes)),
-  within that depth; it is started as such, never promoted.
-- **Capabilities.** The lane authority guard ([above](#lane-authority)) keeps
-  refusing merge, `forge-task ready|finish`, mirror pushes and production
-  clusters in that pane, by the same environment.
+- **Starting lanes from a lane.** `lane start` is refused inside a lane that is not a coordinator lane
+  (`start_role()` in `mux/lib/mux_lane/api.py`): the caller is a lane when `LOOMATIC_LANE` is set or when its own
+  pane or block matches a lane's start record. `start` exports `LOOMATIC_LANE` into the lane's pane or block, so it
+  stays in the harness's process environment and in a harness restarted there. Every other `lane` command works
+  from any lane. The reason is the contract's: delegation nests coordinators only as deep as `LANE_MAX_DEPTH`
+  allows, and a lane's authority is its brief, not the user's. The one exception is a coordinator lane
+  ([sub-coordinators](#sub-coordinators-coordinator-lanes)), within that depth; it is started as such, never
+  promoted.
 - **Workarounds.** Do not release a live lane's record by hand, clear its
   environment or run a coordinator command from its pane: that is friction the
   refusal text says not to work around, and a released record loses the lane's
@@ -572,7 +539,7 @@ Procedure (user-invoked):
    coordinator. The briefs still name the old coordinator pane, and the lane
    guard (laneguard on Herdr) addresses its coordinator notices to it, so the
    new root relies on its own waits.
-6. **Accept and close.** As usual, with `lane close <name>`. A lane that should go on with
+6. **Accept and close.** As usual, with `lane close <name>` (`--force` for one still working or `unknown`). A lane that should go on with
    coordinator work finishes its own assignment and is closed; that work
    starts again in a root, from a task-owned file.
 
@@ -581,8 +548,8 @@ Procedure (user-invoked):
 A lane's start record keeps the pane that started it (`coordinator`). It decides
 what `lane status` lists without `--all` (your own lanes, and your workspace's
 orphans) and is shown for another pane's lane (a `coordinator:` line, `--json`
-`coordinator`), but it is never a refusal (#159): any root pane may `send` to,
-`allow`, `brief`, `put` into or `close` any lane, on Rex and Herdr alike, and
+`coordinator`), but it is never a refusal (#159): any pane may `send` to,
+`brief`, `put` into or `close` any lane, on Rex and Herdr alike, and
 none of them moves the lane to another coordinator. A coordinator lane still
 drives only the lanes it started ([sub-coordinators](#sub-coordinators-coordinator-lanes)).
 
