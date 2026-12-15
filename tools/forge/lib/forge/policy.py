@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .core import CONFIG, DEFAULT_STATUS, METHODS, Repo, Stop, git, run
+from .jobs import parse_expected_jobs
 
 
 def parse_config(text: str, where: str) -> dict[str, Any]:
@@ -95,7 +96,8 @@ def make_repo(data: dict[str, Any], slug: str | None, top: Path, base_ref: str, 
     retired = f"{CONFIG} on {source}: [tests] is retired and ignored; remove it" if "tests" in data else None
     return Repo(slug, remote, top, merge_method, project, status,
                 bool(data.get("merge_queue", False)), required, post_merge, base_ref, source,
-                warning=retired, merge_author=merge_author, develop=develop)
+                warning=retired, merge_author=merge_author, develop=develop,
+                expected_jobs=parse_expected_jobs(data))
 
 
 def load_repo(slug: str | None) -> Repo:
