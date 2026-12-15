@@ -69,7 +69,11 @@ def tool_path(directory: Path, *tools: str, python3: str | None = None) -> str:
 
 def run(command: list[str], home: Path, path: str, cwd: Path = ROOT,
         extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    env = {"HOME": str(home), "PATH": path, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", **(extra or {})}
+    # mise's directories named explicitly under the temporary home: a fake mise is first on PATH, but a real one never
+    # reaches the user's ~/.local/share/mise either.
+    mise = {"MISE_DATA_DIR": str(home / ".local/share/mise"), "MISE_CACHE_DIR": str(home / ".cache/mise"),
+            "MISE_STATE_DIR": str(home / ".local/state/mise"), "MISE_CONFIG_DIR": str(home / ".config/mise")}
+    env = {"HOME": str(home), "PATH": path, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", **mise, **(extra or {})}
     return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=300)
 
 
