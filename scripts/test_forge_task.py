@@ -1603,6 +1603,14 @@ time.sleep(10)
             self.assertEqual(result.returncode, 1, value)
             self.assertIn("develop must be a branch name other than the default branch main", result.stderr)
 
+    def test_develop_refuses_whitespace_and_a_leading_dash(self) -> None:
+        for value in ('" develop"', '"develop "', '"dev elop"', '"dev\\telop"', '"-x"'):
+            self.config(f"develop = {value}\n")
+            result = self.run_tool("ready", "9")
+            self.assertEqual(result.returncode, 1, value)
+            self.assertIn("develop must be a branch name other than the default branch main "
+                          "(no whitespace, no leading -", result.stderr)
+
     def test_finish_into_develop_bypasses_the_merge_queue(self) -> None:
         # merge_queue describes the default branch: a PR into develop merges directly with the configured method.
         self.develop(extra="merge_queue = true\n")

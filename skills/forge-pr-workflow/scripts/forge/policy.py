@@ -87,9 +87,10 @@ def make_repo(data: dict[str, Any], slug: str | None, top: Path, base_ref: str, 
         raise Stop(f"{CONFIG}: merge_author must be \"git\" (got {merge_author!r})")
     develop = data.get("develop")
     default = base_ref.removeprefix(f"refs/remotes/{remote}/")
-    if develop is not None and not (isinstance(develop, str) and develop and develop != default):
+    if develop is not None and not (isinstance(develop, str) and develop and develop != default
+                                    and not develop.startswith("-") and not any(c.isspace() for c in develop)):
         raise Stop(f"{CONFIG}: develop must be a branch name other than the default branch {default} "
-                   f"(got {develop!r})")
+                   f"(no whitespace, no leading -; got {develop!r})")
     # [tests] (independent test authoring) was retired: an old table is ignored, with a warning to remove it
     retired = f"{CONFIG} on {source}: [tests] is retired and ignored; remove it" if "tests" in data else None
     return Repo(slug, remote, top, merge_method, project, status,
