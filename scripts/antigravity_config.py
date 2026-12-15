@@ -73,8 +73,8 @@ def source_files(repo: Path, home: Path, optional: Iterable[str] | None = None) 
     """The managed files; optional: the enabled optional skills (None: the ones this home has installed)."""
     pairs = [(repo / CONTRACT[0], home / CONTRACT[1])]
     target = home / SKILLS_TARGET
-    pairs.extend((repo / "skills" / name / relative, target / name / relative)
-                 for name, relative in skill_selection.whitelist(repo, home, optional))
+    pairs.extend((origin, target / name / relative)
+                 for name, relative, origin in skill_selection.whitelist(repo, home, optional))
     pairs.extend((repo / source, target / name / "SKILL.md") for source, name in EXTRA_SKILLS)
     targets = [path for _, path in pairs]
     if len(targets) != len(set(targets)):

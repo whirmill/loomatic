@@ -30,9 +30,8 @@ def source_files(repo: Path, home: Path, optional: Iterable[str] | None = None) 
     source = repo / "claude/.claude"
     target = home / ".claude"
     pairs = [(source / name, target / name) for name in ("CLAUDE.md",)]
-    root = repo / "skills"
-    for name, relative in skill_selection.whitelist(repo, home, optional):
-        pairs.append((root / name / relative, target / "skills" / name / relative))
+    for name, relative, origin in skill_selection.whitelist(repo, home, optional):
+        pairs.append((origin, target / "skills" / name / relative))
     targets = [target for _, target in pairs]
     if len(targets) != len(set(targets)):
         raise ValueError("Duplicate Claude source whitelist target")

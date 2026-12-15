@@ -6,6 +6,7 @@ import json
 import os
 import pwd
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -121,7 +122,8 @@ class CodexMixin:
         desired_names = {source_dir.name for source_dir in skill_sources}
         previous_names = self.load_managed_codex_skills(state_path)
 
-        optional = set(skill_selection.load(self.repo_root).optional)
+        selection = skill_selection.load(self.repo_root)
+        optional = set(selection.optional)
         kept: set[str] = set()
         for stale_name in sorted(previous_names - desired_names):
             stale_path = target_base / stale_name
@@ -131,7 +133,8 @@ class CodexMixin:
             if stale_name in optional and source.is_dir():
                 # An optional skill whose component is not installed, as the other harnesses retire it: an exact
                 # copy of its source goes to the bootstrap backup, an edited one stays (and stays in the receipt).
-                if skill_selection.exact_copy(self.home, stale_path, source, skill_selection.tree_files(source)):
+                if skill_selection.exact_copy(self.home, stale_path,
+                                              skill_selection.assembled(self.repo_root, stale_name)):
                     self.runner.log(f"Retiring optional skill {stale_path} (its component is not installed) "
                                     "into bootstrap backup")
                     self.backup_path(stale_path)
@@ -150,25 +153,39 @@ class CodexMixin:
         if not skill_sources:
             return
 
-        for source_dir in skill_sources:
-            target_dir = target_base / source_dir.name
-            if target_dir.is_symlink():
-                try:
-                    target_resolved = target_dir.resolve(strict=True)
-                except OSError:
-                    self.runner.log(f"Keeping broken skill symlink {target_dir}")
-                    continue
-                if target_resolved != source_dir.resolve():
-                    self.runner.log(f"Keeping unmanaged skill symlink {target_dir}")
-                    continue
-                self.runner.log(f"Expanding repo-backed skill symlink {target_dir}")
-                if not self.runner.dry_run:
-                    target_dir.unlink()
-
-            self.ensure_directory(target_dir)
-            self.sync_directory(source_dir, target_dir, delete=True, exclude=[])
+        with tempfile.TemporaryDirectory(prefix="loomatic-codex-skills-") as staging:
+            for source_dir in skill_sources:
+                self._mirror_skill_dir(target_base, source_dir, selection, Path(staging))
 
         self.write_json_file(state_path, {"managed_skill_dirs": sorted(desired_names | kept)})
+
+    def _mirror_skill_dir(self, target_base: Path, source_dir: Path, selection: skill_selection.Selection,
+                          staging: Path) -> None:
+        """Mirror one selected skill (delete=True) from its assembled tree: its directory as it is, or, when the
+        selection maps files from external sources into it (the skill assembly), a staged copy of the directory
+        with those files added (skill_selection.assembled), so the mirror never deletes them."""
+        target_dir = target_base / source_dir.name
+        if target_dir.is_symlink():
+            try:
+                target_resolved = target_dir.resolve(strict=True)
+            except OSError:
+                self.runner.log(f"Keeping broken skill symlink {target_dir}")
+                return
+            if target_resolved != source_dir.resolve():
+                self.runner.log(f"Keeping unmanaged skill symlink {target_dir}")
+                return
+            self.runner.log(f"Expanding repo-backed skill symlink {target_dir}")
+            if not self.runner.dry_run:
+                target_dir.unlink()
+
+        tree = source_dir
+        if selection.sources.get(source_dir.name):
+            tree = staging / source_dir.name
+            for relative, origin in skill_selection.assembled(self.repo_root, source_dir.name).items():
+                (tree / relative).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(origin, tree / relative, follow_symlinks=False)
+        self.ensure_directory(target_dir)
+        self.sync_directory(tree, target_dir, delete=True, exclude=[])
 
     def sync_codex_component(self) -> None:
         source_root = self.repo_root / "codex/.codex"

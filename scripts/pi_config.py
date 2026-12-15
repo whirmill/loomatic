@@ -102,8 +102,8 @@ def source_roots(repo: Path, home: Path, optional: Iterable[str] | None = None) 
     }
     roots.extend((source / "packages" / package / name, target / "packages" / package / name, False)
                  for package, files in package_files.items() for name in files)
-    roots.extend((repo / "skills" / name / relative, target / "skills" / name / relative, False)
-                 for name, relative in skill_selection.whitelist(repo, home, optional))
+    roots.extend((origin, target / "skills" / name / relative, False)
+                 for name, relative, origin in skill_selection.whitelist(repo, home, optional))
     roots.extend((repo / source, home / ".local/bin" / Path(source).name, False)
                  for source in (SAFE_RUN_SOURCE, "pi/bin/pi-memory"))
     return roots
