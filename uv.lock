@@ -15,6 +15,7 @@ members = [
     "loomatic-engram",
     "loomatic-gpu",
     "loomatic-helpers",
+    "loomatic-mux",
     "loomatic-testkit",
 ]
 
@@ -117,6 +118,21 @@ dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
 name = "loomatic-helpers"
 version = "0"
 source = { virtual = "tools/helpers" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
+
+[[package]]
+name = "loomatic-mux"
+version = "0"
+source = { virtual = "tools/mux" }
 
 [package.dev-dependencies]
 dev = [
