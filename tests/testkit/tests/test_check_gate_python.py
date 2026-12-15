@@ -21,6 +21,13 @@ def test_every_member_test_root_is_scanned() -> None:
         assert tests <= scanned, sorted(path.relative_to(ROOT).as_posix() for path in tests - scanned)
 
 
+def test_the_moved_configuration_tests_are_scanned() -> None:
+    # The zsh, config precedence and Neovim suites left scripts/ for tests/dotfiles (#174): still scanned there.
+    tests = set((ROOT / "tests/dotfiles").glob("test_*.py"))
+    assert ROOT / "tests/dotfiles/test_zsh_agent_shell.py" in tests
+    assert tests <= set(check_gate_python.scanned()), sorted(path.name for path in tests)
+
+
 def test_the_shared_helpers_are_scanned_where_they_are() -> None:
     # SHARED skips a path that does not exist: a moved helper must be listed at its new path, never dropped silently.
     missing = [name for name in check_gate_python.SHARED if not (ROOT / name).is_file()]
