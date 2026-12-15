@@ -1171,35 +1171,32 @@ class ZshStartupTests(unittest.TestCase):
             assert f"{nvm_dir}/" not in st["left"][0] and st["left"][0] != "none", st
             assert st["left"][1:] == ["unset", "unset", "unset", "unset", "0"], st
 
-    def test_nvm_cd_preserves_lane_shims_and_rex_bin_dir(self) -> None:
-        """Entering or leaving a `.nvmrc` project keeps LOOMATIC_LANE_SHIMS at path[1] and REX_BIN_DIR ahead of nvm."""
-        with tempfile.TemporaryDirectory(prefix="zsh-nvm-shims-") as raw:
+    def test_nvm_cd_preserves_rex_bin_dir(self) -> None:
+        """Entering or leaving a `.nvmrc` project keeps REX_BIN_DIR at path[1], ahead of nvm (the lane shims that
+        went before it are retired with the lane authority guard, #167)."""
+        with tempfile.TemporaryDirectory(prefix="zsh-nvm-rex-") as raw:
             home = Path(raw).resolve()
             env, nvm_dir = nvm_tty_fixture(home, ("v24.1.0", "v22.3.0"), {"default": "v24.1.0\n"})
-            shims = home / "lane-shims"
-            shims.mkdir()
-            (shims / "lane-shim.sh").write_text("#!/bin/sh\n", encoding="utf-8")
             rex_bin = home / "rex-bin"
             rex_bin.mkdir()
             proj = home / "proj"
             proj.mkdir()
             (proj / ".nvmrc").write_text("22\n", encoding="utf-8")
 
-            env["LOOMATIC_LANE_SHIMS"] = str(shims)
             env["REX_BIN_DIR"] = str(rex_bin)
-            env["PATH"] = system_path(shims, rex_bin, home / "system/bin")
+            env["PATH"] = system_path(rex_bin, home / "system/bin")
             v24 = f"{nvm_dir}/versions/node/v24.1.0/bin"
             v22 = f"{nvm_dir}/versions/node/v22.3.0/bin"
 
             cmd = (
-                'print -r -- "P0|${path[1]}|${path[2]}|${commands[node]:-none}"\n'
+                'print -r -- "P0|${path[1]}|${commands[node]:-none}"\n'
                 f'cd "{proj}"\n'
-                'print -r -- "P1|${path[1]}|${path[2]}|${commands[node]:-none}"\n'
+                'print -r -- "P1|${path[1]}|${commands[node]:-none}"\n'
                 'cd "$HOME"\n'
-                'print -r -- "P2|${path[1]}|${path[2]}|${commands[node]:-none}"\n'
+                'print -r -- "P2|${path[1]}|${commands[node]:-none}"\n'
             )
 
-            # TTY shell: shims first, REX_BIN_DIR second at startup, on cd in, and on cd out.
+            # TTY shell: REX_BIN_DIR first at startup, on cd in, and on cd out.
             out_tty = run_zsh(["-lic", cmd], env, tty=True, cwd=home)
             tty_rows = {
                 parts[0]: parts[1:]
@@ -1207,11 +1204,11 @@ class ZshStartupTests(unittest.TestCase):
                 if line.startswith(("P0|", "P1|", "P2|"))
                 for parts in [line.split("|")]
             }
-            assert tty_rows["P0"] == [str(shims), str(rex_bin), f"{v24}/node"], tty_rows
-            assert tty_rows["P1"] == [str(shims), str(rex_bin), f"{v22}/node"], tty_rows
-            assert tty_rows["P2"] == [str(shims), str(rex_bin), f"{v24}/node"], tty_rows
+            assert tty_rows["P0"] == [str(rex_bin), f"{v24}/node"], tty_rows
+            assert tty_rows["P1"] == [str(rex_bin), f"{v22}/node"], tty_rows
+            assert tty_rows["P2"] == [str(rex_bin), f"{v24}/node"], tty_rows
 
-            # Non-TTY shell (`zsh -lc`): shims stay at path[1] and REX_BIN_DIR at path[2] across cd in and out.
+            # Non-TTY shell (`zsh -lc`): REX_BIN_DIR goes to path[1] on cd in and stays there on cd out.
             out_lc = run_zsh(["-lc", cmd], env, cwd=home)
             lc_rows = {
                 parts[0]: parts[1:]
@@ -1219,10 +1216,9 @@ class ZshStartupTests(unittest.TestCase):
                 if line.startswith(("P0|", "P1|", "P2|"))
                 for parts in [line.split("|")]
             }
-            assert lc_rows["P0"][0] == str(shims), lc_rows
-            assert lc_rows["P1"] == [str(shims), str(rex_bin), f"{v22}/node"], lc_rows
-            assert lc_rows["P2"][:2] == [str(shims), str(rex_bin)], lc_rows
-            assert f"{nvm_dir}/" not in lc_rows["P2"][2], lc_rows
+            assert lc_rows["P1"] == [str(rex_bin), f"{v22}/node"], lc_rows
+            assert lc_rows["P2"][0] == str(rex_bin), lc_rows
+            assert f"{nvm_dir}/" not in lc_rows["P2"][1], lc_rows
 
     def test_nvm_on_demand_and_env_opt_in(self) -> None:
         """On-demand `nvm use` replaces default bin in place; NVM_NO_USE=false / NVM_AUTO_USE=true opt-ins reach zsh-nvm."""
