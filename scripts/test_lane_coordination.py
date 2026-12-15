@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""lane coordination: result, put, allow, watch, send --no-wait/--new-result, start --wt-branch."""
+"""lane coordination: result, put, watch, send --no-wait/--new-result, start --wt-branch."""
 from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -16,7 +15,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from test_lane_core import (  # noqa: E402
-    GIT_ENV, LifecycleTestCase, ROOT, TOOL, git_repo, lane_events, lane_module, no_auto_prune,
+    GIT_ENV, LifecycleTestCase, TOOL, git_repo, lane_events, lane_module, no_auto_prune,
 )
 
 
@@ -43,7 +42,7 @@ printf '{"action":"created","branch":"%s","path":"%s","created_branch":true,"bas
 
 
 class CoordinationTests(unittest.TestCase):
-    """result, put, allow, watch, send --no-wait/--new-result, start --wt-branch, the budget hint.
+    """result, put, watch, send --no-wait/--new-result, start --wt-branch, the budget hint.
     The fake Herdr server and helpers of LifecycleTestCase (test_lane_core.py)."""
     base_setup = LifecycleTestCase.setUp
     tearDown = LifecycleTestCase.tearDown
@@ -59,30 +58,6 @@ class CoordinationTests(unittest.TestCase):
         result = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), *extra, **env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return next(p["pane_id"] for p in self.panes() if p.get("label") == name)
-
-    def test_a_local_start_records_the_multiplexer_route_it_used(self) -> None:
-        """The start record names the Herdr this coordinator reached (absolute program, socket,
-        session), the only one the exec-time guard asks; none found: a null route, and a warning when the lane
-        has capabilities that then hold only in the text guard."""
-        herdr = shutil.which("herdr", path=self.env["PATH"])
-        self.started("lane-d", HERDR_SOCKET_PATH="")  # no socket variable: the default session
-        self.assertEqual(json.loads((self.xdg / "lane-d.lane").read_text())["multiplexer"],
-                         {"program": os.path.abspath(herdr), "server": "/fake/default.sock", "session": "default"})
-        socket = self.env["HERDR_SOCKET_PATH"]  # this fixture's own socket, outside the named sessions: no session
-        self.started("lane-s")
-        self.assertEqual(json.loads((self.xdg / "lane-s.lane").read_text())["multiplexer"],
-                         {"program": os.path.abspath(herdr), "server": socket})
-        self.started("lane-w", HERDR_SOCKET_PATH="/fake/work.sock")
-        record = json.loads((self.xdg / "lane-w.lane").read_text())
-        self.assertEqual(record["multiplexer"]["session"], "work")
-        self.assertNotIn("session", record)  # a top-level session is a remote route (closing.py)
-        result = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd), "--allow", "merge",
-                               FAKE_NO_SESSIONS="1", HERDR_SOCKET_PATH="")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("warning: cannot find this machine's herdr for lane-n's record", result.stdout)
-        self.assertIsNone(json.loads((self.xdg / "lane-n.lane").read_text())["multiplexer"])
-        closed = self.run_tool("close", "lane-w")
-        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)  # the route changes no close
 
     def test_send_no_wait_submits_and_arms_nothing(self) -> None:
         self.started("lane-n")
@@ -135,7 +110,7 @@ class CoordinationTests(unittest.TestCase):
         return self.run_tool("brief", lane, "--task", str(file), *extra, **env)
 
     def test_brief_wraps_the_task_in_the_lanes_fields_and_standing_rules(self) -> None:
-        self.started("lane-b", "--allow", "forge-ready")
+        self.started("lane-b")
         result = self.brief("lane-b", "--writes", "src/", "--writes", "the demo database", "--branch", "fix/x",
                             "--skill", "implementation", "--check", "make test", "--service", "solver: one at a time")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -148,7 +123,7 @@ class CoordinationTests(unittest.TestCase):
         for expected in ("- Coordinator: pane w1:p1", f"- Working directory: {self.cwd.resolve()}", "- Branch: fix/x",
                          "- Ownership: writer", "- You may write: src/; the demo database",
                          "- Forge and Git authority: commit locally only; no push, issue, PR or merge",
-                         "- Granted capabilities: forge-ready", "- Load these skills: implementation",
+                         "- Load these skills: implementation",
                          "- Checks to run: make test", "solver: one at a time", "Fix {x}."):
             self.assertIn(expected, text)
         # The rules every lane gets, moved here from the skill, minus what the root contract
@@ -171,7 +146,9 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(self.brief("lane-i").returncode, 2)  # neither --writes nor --read-only
         self.assertEqual(self.brief("lane-i", "--read-only", "--result", "rel.md").returncode, 2)
         self.assertIn("no start record", self.brief("nolane", "--read-only").stderr)
-        self.assertIn("refused inside lane", self.brief("lane-i", "--read-only", LOOMATIC_LANE="lane-i").stderr)
+        # From inside a lane too (#167: every command but start works from any lane).
+        inside = self.brief("lane-i", "--read-only", LOOMATIC_LANE="lane-r")
+        self.assertEqual(inside.returncode, 0, inside.stderr)
         reader = self.brief("lane-i", "--read-only")
         self.assertEqual(reader.returncode, 0, reader.stderr)
         text = Path(json.loads((self.xdg / "lane-i.lane").read_text())["brief"]).read_text()
@@ -265,36 +242,9 @@ class CoordinationTests(unittest.TestCase):
         self.assertTrue((self.xdg / "lane-p/brief-2.md").exists(), again.stderr)
         self.assertEqual(self.run_tool("put", "lane-p", str(brief), "--name", "../x").returncode, 1)
         self.assertEqual(self.run_tool("put", "nolane", str(brief)).returncode, 1)
-        inside = self.run_tool("put", "lane-p", str(brief), LOOMATIC_LANE="lane-p")
-        self.assertIn("refused inside lane", inside.stderr)
-
-    def test_allow_changes_a_running_lanes_capabilities_and_the_guard_follows(self) -> None:
-        pane = self.started("lane-a", "--allow", "merge")
-        result = self.run_tool("allow", "lane-a", "+forge-ready", "-merge")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("lane-a: capabilities merge -> forge-ready", result.stdout)
-        record = json.loads((self.xdg / "lane-a.lane").read_text())
-        self.assertEqual(record["allow"], ["forge-ready"])
-        self.assertEqual(record["allow_history"][-1]["from"], ["merge"])
-        self.assertIn("allow merge -> forge-ready", (self.xdg / "lane-a.log").read_text())
-        self.assertIn("allow: forge-ready (changed ", self.run_tool("status").stdout)
-        self.assertEqual(self.run_tool("allow", "lane-a", "+root").returncode, 1)
-        guard = ROOT / "mux/lib/lane_authority.py"
-        lane_env = {**self.env, "LOOMATIC_LANE": "lane-a", "LOOMATIC_LANE_ALLOW": "merge"}
-
-        def check(pane_id: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run([sys.executable, str(guard), "check", "gh", "pr", "merge", "12"],
-                                  env={**lane_env, "HERDR_PANE_ID": pane_id}, capture_output=True, text=True,
-                                  cwd=self.cwd, timeout=30)
-        refused = check(pane)
-        self.assertEqual(refused.returncode, 1, refused.stdout)
-        self.assertIn("with lane allow lane-a +merge", refused.stdout)
-        # Another pane's ID finds no record by pane, so the lane's own record by name holds, never the start
-        # value; only a lane without any record here falls back to LOOMATIC_LANE_ALLOW.
-        self.assertEqual(check("w7:p7").returncode, 1)
-        self.assertEqual(subprocess.run([sys.executable, str(guard), "check", "gh", "pr", "merge", "12"],
-                                        env={**lane_env, "LOOMATIC_LANE": "lane-none", "HERDR_PANE_ID": "w7:p7"},
-                                        capture_output=True, text=True, cwd=self.cwd, timeout=30).returncode, 0)
+        inside = self.run_tool("put", "lane-p", str(brief), "--name", "from-a-lane.md", LOOMATIC_LANE="lane-r")
+        self.assertEqual(inside.returncode, 0, inside.stderr)  # from any lane (#167)
+        self.assertTrue((self.xdg / "lane-p/from-a-lane.md").exists())
 
     def state_module(self):
         """mux_lane.state reading this test's state directory (XDG_STATE_HOME stays set while it runs)."""
@@ -303,29 +253,9 @@ class CoordinationTests(unittest.TestCase):
         self.addCleanup(patch.stop)
         return lane_module("state")
 
-    def test_allow_waits_for_a_record_update_in_progress_and_keeps_it(self) -> None:
-        """`allow` while another update (here, brief's) holds the record runs after it, on its result."""
-        self.started("lane-x", "--allow", "merge")
-        state, record = self.state_module(), self.xdg / "lane-x.lane"
-        allowing: list[subprocess.Popen[str]] = []
-
-        def brief_update(data: dict) -> None:
-            allowing.append(subprocess.Popen([sys.executable, str(TOOL), "allow", "lane-x", "-merge"], env=self.env,
-                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
-            with self.assertRaises(subprocess.TimeoutExpired):  # blocked on the lock, not writing past this update
-                allowing[0].wait(timeout=1.5)
-            self.assertEqual(json.loads(record.read_text())["allow"], ["merge"])
-            data.update(brief="/tmp/brief.md", brief_result="/tmp/result.md")
-        self.assertIsNotNone(state.update_record(record, brief_update))
-        out, err = allowing[0].communicate(timeout=30)
-        self.assertEqual(allowing[0].returncode, 0, err)
-        final = json.loads(record.read_text())
-        self.assertEqual(final["allow"], [])
-        self.assertEqual(final["brief"], "/tmp/brief.md")
-
-    def test_brief_rereads_the_record_under_the_lock_and_keeps_an_allow(self) -> None:
-        """An `allow` between brief's first read and its write is not overwritten."""
-        self.started("lane-y", "--allow", "merge")
+    def test_brief_rereads_the_record_under_the_lock_and_keeps_a_concurrent_change(self) -> None:
+        """A record change between brief's first read and its write is not overwritten."""
+        self.started("lane-y")
         state, record = self.state_module(), self.xdg / "lane-y.lane"
         task = self.base / "task.md"
         task.write_text("## Objective\n\nx\n\n## Acceptance\n\ny\n")
@@ -335,14 +265,13 @@ class CoordinationTests(unittest.TestCase):
             self.wait_until(lambda: any((self.xdg / "lane-y").glob("brief-*.md")))  # read the record, wrote the brief
             with self.assertRaises(subprocess.TimeoutExpired):
                 briefing.wait(timeout=1)
-            # What `allow` commits while brief waits for the lock.
-            state.write_json(record, {**json.loads(record.read_text()), "allow": []})
+            # What another writer commits while brief waits for the lock.
+            state.write_json(record, {**json.loads(record.read_text()), "concurrent": "kept"})
         out, err = briefing.communicate(timeout=30)
         self.assertEqual(briefing.returncode, 0, err)
         final = json.loads(record.read_text())
-        self.assertEqual(final["allow"], [])
+        self.assertEqual(final["concurrent"], "kept")
         self.assertTrue(final["brief"].endswith(".md"))
-        self.assertIn("- Granted capabilities: merge", Path(final["brief"]).read_text())  # its first read
 
     def wait_until(self, condition, seconds: float = 15) -> None:
         deadline = time.monotonic() + seconds

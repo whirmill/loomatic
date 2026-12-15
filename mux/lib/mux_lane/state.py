@@ -442,20 +442,6 @@ def put_local(lane: str, name: str, data: bytes) -> tuple[Path, bool]:
     return target, replaced
 
 
-def set_record_allow(path: Path, pane: str | None, caps: list[str]) -> bool:
-    """Set a start or mirror record's capabilities (`allow`), when it names `pane`; keep a short history.
-    One update_record: a concurrent `brief` or `send` neither loses this change nor has its own lost."""
-    def change(data: dict) -> bool:
-        if pane and data.get("pane_id") != pane:
-            return False
-        now = time.time()
-        history = [item for item in data.get("allow_history") or [] if isinstance(item, dict)][-19:]
-        data.update(allow=list(caps), allow_changed=now,
-                    allow_history=[*history, {"time": now, "from": list(data.get("allow") or []), "to": list(caps)}])
-        return True
-    return update_record(path, change) is not None
-
-
 def recorded_result_file(lane: str) -> Path | None:
     """The result file the lane's last --until-file named, from its start record."""
     with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):

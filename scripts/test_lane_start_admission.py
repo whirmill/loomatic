@@ -1306,7 +1306,7 @@ class RemoteHerdrAdmissionTests(unittest.TestCase):
             "LANE_HEAVY_DIR": str(self.heavy_dir),
             "LANE_HEAVY_BIN": str(self.pinned_heavy),
         }
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW",
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE",
                     GUARD_ENV, "REX_BLOCK", "HERDR_BIN_PATH"):
             self.env.pop(key, None)
         for key in [k for k in self.env if k.startswith("LANE_HEAVY_") and k not in ("LANE_HEAVY_DIR", "LANE_HEAVY_BIN")]:

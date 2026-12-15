@@ -12,7 +12,6 @@ import importlib
 import importlib.util
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -33,21 +32,6 @@ from fake_mux_fixtures import (  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "mux/bin/lane"
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-# The line a lane start types after the lane marker: the guard on the lane's machine sets up the shims and
-# the pre-push hook from that shell's own environment, its errors in the lane's log there.
-# The lane pane's guard setup: lane-env's exports evaluated, or (lane-env failing or printing nothing) the refusal on
-# stderr and in the lane's log and the shell exited, so no harness starts there (fail closed).
-# lane-env's output is checked line by line before the eval (only its own `export NAME=VALUE` lines), and the lane's
-# shims must exist after it: frozen here, never derived from the code under test.
-LANE_ENV_CHECK = ("{ printf '%s\\n' \"$_le\" | LC_ALL=C grep -vqE "
-                  "'^export (PATH|LOOMATIC_LANE_[A-Z0-9_]+|GIT_CONFIG_[A-Z0-9_]+)=([A-Za-z0-9_@%+=:,./-]+|"
-                  "('\"'\"'[^'\"'\"']*'\"'\"'|\"'\"'\"'\")+)$'; [ $? -eq 1 ]; } && eval \"$_le\" && "
-                  "[ -d \"${LOOMATIC_LANE_SHIMS:-}\" ]")
-LANE_ENV_LINE = re.compile(r' _le=\$\(\S+ -B \S+/mux/lib/lane_authority\.py lane-env </dev/null '
-                           r'2>>(\S+/lane/[A-Za-z0-9_.-]+\.log)\) && \[ -n "\$_le" \] && '
-                           + re.escape(LANE_ENV_CHECK) + r' \|\| '
-                           r"\{ _le='lane: exec-time guard setup failed here [^']*'; printf '%s\\n' \"\$_le\" >&2; "
-                           r"printf '%s\\n' \"\$_le\" >>\1 2>/dev/null; exit 1; \}; unset _le$")
 
 
 def path_without_ff(bin_dir: Path) -> str:
@@ -120,7 +104,7 @@ class LaneTests(unittest.TestCase):
                     "XDG_STATE_HOME": str(self.state), "FAKE_WAIT": "done", "CODEX_HOME": str(base / "codex-home"),
                     # No event bus: these tests cover the polling path (test_herdr_events covers events).
                     "HERDR_SOCKET_PATH": str(base / "no-herdr.sock")}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW"):
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE"):
             self.env.pop(key, None)
 
     def tearDown(self) -> None:
@@ -784,7 +768,7 @@ class LifecycleTestCase(unittest.TestCase):
                     "FAKE_STATE": str(self.state), "XDG_STATE_HOME": str(base / "xdg"), "HOME": str(base / "home"),
                     "CLAUDE_CODE_SESSION_ID": "own-session", "HERDR_PANE_ID": "w9:p9",
                     "HERDR_SOCKET_PATH": str(base / "no-herdr.sock")}
-        for key in ("CODEX_THREAD_ID", "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW"):
+        for key in ("CODEX_THREAD_ID", "LOOMATIC_LANE"):
             self.env.pop(key, None)
         # The caller's heavy settings must not leak in (the test's own LANE_HEAVY_DIR is set below).
         for key in [key for key in self.env if key.startswith("LANE_HEAVY_")]:

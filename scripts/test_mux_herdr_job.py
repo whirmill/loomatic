@@ -1016,7 +1016,7 @@ class HerdrJobTest(unittest.TestCase):
         self.assertIn("RESULT: done", self.cli("wait", "tool", "--foreground", program=TOOL).stdout)
         # mux-job in a Herdr pane execs herdr-job (found on PATH), with the environment unchanged.
         in_lane = self.cli("run", "lint", "--", "true", program=LAUNCHER, LOOMATIC_LANE="lane-x",
-                           LOOMATIC_LANE_ALLOW="", MUX_BACKEND="", MUX_JOB_POLL_S="0.05")
+                           MUX_BACKEND="", MUX_JOB_POLL_S="0.05")
         self.assertEqual(in_lane.returncode, 0, in_lane.stderr)
         self.assertIn("in tab job-lint", in_lane.stdout)
         self.assertIn("RESULT: done", self.cli("wait", "lint", "--foreground", program=LAUNCHER,
@@ -1031,40 +1031,29 @@ class HerdrJobTest(unittest.TestCase):
         self.assertEqual(job.summarize(["env", "A=1", "pnpm", "test", "--", "--token=x"]), "pnpm test")
         self.assertFalse(hasattr(job.core, "B"), "no module-global backend: JobCore(backend) holds it")
 
-    def test_fable_b4_lane_job_runs_with_lane_exec_guard_in_fresh_shell(self) -> None:
-        """fable-b #4 (Herdr): a job started from a lane must run with the lane's exec-time guard and lane markers
-        even when the job's Herdr tab starts as a fresh shell without caller lane variables."""
+    def test_fable_b4_lane_job_runs_with_the_lane_markers_in_a_fresh_shell(self) -> None:
+        """fable-b #4 (Herdr): a job started from a lane runs with the lane's markers even when the job's Herdr tab
+        starts as a fresh shell without caller lane variables (#167: no exec-time guard any more)."""
         with self.edit_state() as state:
             state["fresh_shell"] = True
-        shims = str(LIB / "mux_lane/shims")
         probe = ("import json, os, sys; "
                  "open(sys.argv[1], 'w').write(json.dumps({"
-                 "'path0': (os.environ.get('PATH') or '').split(os.pathsep)[0], "
                  "'lane': os.environ.get('LOOMATIC_LANE'), "
-                 "'allow': os.environ.get('LOOMATIC_LANE_ALLOW'), "
-                 "'shims': os.environ.get('LOOMATIC_LANE_SHIMS'), "
-                 "'keys': [v for k, v in sorted(os.environ.items()) if k.startswith('GIT_CONFIG_KEY_')]"
+                 "'service': os.environ.get('LOOMATIC_LANE_SERVICE'), "
+                 "'shims': os.environ.get('LOOMATIC_LANE_SHIMS')"
                  "}))")
         lane_out = self.tmp / "lane-env.json"
-        self.run_job("guarded", sys.executable, "-c", probe, str(lane_out),
-                     LOOMATIC_LANE="lane-a", LOOMATIC_LANE_ALLOW="merge")
-        self.wait("guarded")
+        self.run_job("marked", sys.executable, "-c", probe, str(lane_out), LOOMATIC_LANE="lane-a")
+        self.wait("marked")
         seen = json.loads(lane_out.read_text())
-        self.assertEqual(seen["path0"], shims, seen)
-        self.assertEqual(seen["lane"], "lane-a", seen)
-        self.assertEqual(seen["allow"], "", seen)
-        self.assertEqual(seen["shims"], shims, seen)
-        self.assertIn("hook.loomatic-lane-guard.event", seen["keys"], seen)
+        self.assertEqual((seen["lane"], seen["service"], seen["shims"]), ("lane-a", "1", None), seen)
 
-        # A coordinator's job stays unguarded.
+        # A coordinator's job carries no lane.
         coord_out = self.tmp / "coord-env.json"
         self.run_job("coord", sys.executable, "-c", probe, str(coord_out))
         self.wait("coord")
         coord_seen = json.loads(coord_out.read_text())
         self.assertIsNone(coord_seen["lane"], coord_seen)
-        self.assertNotEqual(coord_seen["path0"], shims, coord_seen)
-
-
 def stubborn_group() -> int:
     """A process ignoring SIGTERM and SIGHUP in its own process group (pgid == pid), orphaned so launchd or init
     reaps it once killed: its PID."""

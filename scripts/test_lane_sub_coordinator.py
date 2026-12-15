@@ -10,7 +10,8 @@ Pins:
 - With the setting raised, nested coordinator lanes are covered by the `lane status` tree, `close --cascade`
   (deepest first; a working lane leaves its coordinator open), ancestor close and question escalation.
 - A remote coordinator lane starts lanes on its machine through its mirror.
-The grant's binding, capabilities and `lane remote` refusals: test_lane_coordinator_grant.py.
+Their fixtures, and the other-root drive, cross-multiplexer, close-on-done, status and admission pins on
+Rex and Herdr: test_lane_sub_coordinator_tree.py.
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_lane_coordinator_grant import (  # noqa: E402
+from test_lane_sub_coordinator_tree import (  # noqa: E402
     IN_HERDR_PANE_RUNNER, OTHER_HERDR_PANE, OTHER_HERDR_SESSION, HerdrSubTestCase, RemoteHerdrTestCase, set_pane_pid,
 )
 from test_lane_core import TOOL, no_auto_prune  # noqa: E402
@@ -127,6 +128,25 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
             with self.subTest(caller=label):
                 res = self.run_tool("start", "nope", "--kind", "claude", "--cwd", str(self.cwd), "--force", **env)
                 self.assert_refused_nothing_created(res, "nope", label)
+
+    def test_a_lane_of_every_harness_without_the_role_starts_none(self) -> None:
+        """#167: only the root and coordinator lanes start lanes, a plain role check on the caller's own record,
+        whichever harness runs in the lane: a plain Claude Code, Codex, Antigravity or Pi lane's `start` is refused
+        in one line naming a root, with nothing created (no tab, no record)."""
+        starts = {"claude": (), "codex": (), "agy": ("--model", "gemini-3.8-flash-high"),
+                  "pi": ("--model", "openai-codex/gpt-6.1-sol")}
+        for kind, extra in starts.items():
+            started = self.run_tool("start", f"plain-{kind}", "--kind", kind, "--cwd", str(self.cwd), "--force",
+                                    *extra)
+            self.assertEqual(started.returncode, 0, f"{kind}: {started.stdout}{started.stderr}")
+            self.assertEqual(self.record(f"plain-{kind}")["kind"], kind)
+        self.calls.unlink(missing_ok=True)
+        for kind in starts:
+            with self.subTest(harness=kind):
+                env = self.lane_env(f"plain-{kind}", self.record(f"plain-{kind}"))
+                res = self.run_tool("start", f"nope-{kind}", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                                    **env)
+                self.assert_refused_nothing_created(res, f"nope-{kind}", f"a plain {kind} lane")
 
     def test_lane_max_depth_bounds_the_start_default_one_level_below_the_root(self) -> None:
         _, sub_env = self.start_sub("sub-a")
@@ -270,21 +290,11 @@ class RemoteHerdrSubCoordinatorTests(RemoteHerdrTestCase):
                          (2, "sub-r", mirror["pane_id"]), child_rec)
         self.assertFalse(child_rec.get("orchestrate"), child_rec)
 
-        # Remote sub cannot start a third level, and mismatched generation/pane on its mirror is refused.
+        # Remote sub cannot start a third level.
         self.assert_refused_one_line_root(
             self.run_in_pane(mirror["pane_id"], "start", "sub-nested", "--role", "coordinator",
                              "--cwd", str(self.worktree), **peer_sub_env),
             "remote herdr sub starting coordinator",
-        )
-        self.assert_refused_one_line_root(
-            self.run_in_pane(mirror["pane_id"], "start", "bad-gen", "--kind", "claude", "--cwd", str(self.worktree),
-                             **{**peer_sub_env, "LOOMATIC_LANE_GENERATION": "wrong"}),
-            "remote herdr sub generation mismatch",
-        )
-        self.assert_refused_one_line_root(
-            self.run_in_pane(mirror["pane_id"], "start", "bad-pane", "--kind", "claude", "--cwd", str(self.worktree),
-                             **{**peer_sub_env, "HERDR_PANE_ID": "w1:p99", "FAKE_PANE": "w1:p99"}),
-            "remote herdr sub pane mismatch",
         )
         # Depth-2 child on the remote machine cannot orchestrate.
         self.assert_refused_one_line_root(

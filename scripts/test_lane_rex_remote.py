@@ -49,11 +49,7 @@ case "$command" in
 answer = json.loads(sys.stdin.read().splitlines()[-1])
 for key in ("protocol", "guarded_close", "guarded_close_session", "rex_mirror", "heavy", "herdr"): answer.pop(key, None)
 print(json.dumps(answer))'; exit 0; fi
-    # A host synced before its lane runner refused a lane without its exec-time guard: no guard_checked.
-    if [ -n "$FAKE_PEER_UNCHECKED" ]; then sh -c "$command" | python3 -c 'import json, sys
-answer = json.loads(sys.stdin.read().splitlines()[-1])
-answer["rex"].pop("guard_checked", None)
-print(json.dumps(answer))'; exit 0; fi ;;
+    ;;
   *"remote version"*) if [ -n "$FAKE_PEER_OLD" ]; then
     echo '{"protocol":6,"guarded_close":true,"guarded_close_session":true}'; exit 0; fi ;;
   *"remote record"*) if [ -n "$FAKE_PEER_RECORD_FAILS" ]; then
@@ -116,12 +112,10 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertIn("on box2", done.stdout)
         record = self.record("lane-r")
         block = record["pane_id"]
-        # The host's runner sets up the exec-time guard from the guard installed beside it there.
+        # The host's runner starts the harness with the lane's marker (#167: no exec-time guard).
         seen = self.agent_env_in(self.peer_dir, block)
-        self.assertEqual(seen["PATH"].split(os.pathsep)[0], seen["LOOMATIC_LANE_SHIMS"])
-        self.assertEqual(seen["former_lane_keys"], [])
-        self.assertTrue(seen["LOOMATIC_LANE_SHIMS"].endswith("mux/lib/mux_lane/shims"), seen["LOOMATIC_LANE_SHIMS"])
-        self.assertIn("hook.loomatic-lane-guard.command", seen["git_config"].values())
+        self.assertEqual((seen["LOOMATIC_LANE"], seen["former_lane_keys"]), ("lane-r", []))
+        self.assertIsNone(seen["LOOMATIC_LANE_SHIMS"])
         self.assertEqual((record["machine"], record["target"], record["backend"]), ("box2", "me@box2.lan", "rex"))
         self.assertNotIn("session", record)  # no Herdr session route
         self.assertTrue(block.startswith("block:p"), block)
@@ -353,10 +347,6 @@ class RemoteLaneRexTest(LaneRexTestCase):
         self.assertIn("has no usable ssh:// endpoint (box2.tail1234.ts.net)", tailnet.stderr)
         old = self.remote_start("lane-x", FAKE_PEER_OLD="1")
         self.assertIn("box2: its lane engine predates lanes on Rex hosts", old.stderr)
-        # A runner that predates the fail-closed exec-time guard would start the harness without it (fail closed).
-        unchecked = self.remote_start("lane-x", FAKE_PEER_UNCHECKED="1")
-        self.assertIn("box2: its lane runner predates the fail-closed exec-time guard", unchecked.stderr)
-        self.assertIn("sync that machine", unchecked.stderr)
         missing = self.lane("start", "lane-x", "--kind", "claude", "--cwd", "/no/such/dir", "--machine", "box2")
         self.assertIn("box2: /no/such/dir is not a directory on this machine", missing.stderr)
         down = self.remote_start("lane-x", FAKE_SSH_DOWN="1")
@@ -365,7 +355,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
         # LANE_REMOTE_TOOL: the words that run lane there (a checkout under test on the host).
         tool = self.remote_start("lane-x", FAKE_PEER_OLD="1", LANE_REMOTE_TOOL="env LANE_PROBE=1 lane")
         self.assertIn("env LANE_PROBE=1 lane remote preflight --protocol 6 --backend rex", self.ssh_log.read_text())
-        for result in (unknown, tailnet, old, unchecked, missing, down, tool):
+        for result in (unknown, tailnet, old, missing, down, tool):
             self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.peer()["blocks"], {})
         self.assertFalse((self.lanes / "lane-x.lane").exists())
@@ -422,7 +412,7 @@ class RemoteLaneRexTest(LaneRexTestCase):
         (self.peer_lanes / "lane-q.mirror").write_text(json.dumps({"pane_id": "block:p9", "generation": "g1"}))
         # The lane's marker, as `lane start` sets it: without it the runner starts nothing (fail closed).
         env = self.env(XDG_STATE_HOME=str(self.peer_home), LANE_START_READY_S="2", REX_BLOCK="block:p9",
-                       LOOMATIC_LANE="lane-q", LOOMATIC_LANE_ALLOW="")
+                       LOOMATIC_LANE="lane-q")
         wrong = subprocess.run([sys.executable, str(RUNNER), "lane-q", "--generation", "g1", "--cwd", str(self.cwd),
                                 "--", "touch", str(marker)], env=env, cwd=str(self.tmp), capture_output=True, text=True,
                                timeout=30)

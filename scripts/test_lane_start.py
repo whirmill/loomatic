@@ -16,10 +16,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 from engram_fixture import Memory
-from gate_python import system_path
 import fake_rex_hygiene as hygiene
 from test_lane_core import (  # noqa: E402
-    GIT_ENV, LANE_ENV_LINE, LifecycleTestCase, ROOT, TOOL, git_repo, lane_module, no_auto_prune,
+    GIT_ENV, LifecycleTestCase, ROOT, TOOL, git_repo, lane_module, no_auto_prune,
 )
 
 
@@ -44,20 +43,20 @@ class LifecycleStartTests(LifecycleTestCase):
                 self.assertTrue(start.endswith(f"-- {flags}"), start)
         self.assertEqual([p["label"] for p in self.panes()][1:], ["lane-claude", "lane-codex"])
         typed = {p["label"]: p["typed"] for p in self.panes()[1:]}
-        # One pane run: the lane marker and the Claude lane's defaults in one export, then the exec-time guard.
+        # One pane run: the lane marker and the Claude lane's defaults in one export, and nothing after it.
         self.assertEqual(len(typed["lane-claude"]), 1)
         export, _, guard = typed["lane-claude"][0].partition(";")
         # Which start of that name it is, as on Rex: mux-job records it as its owner's generation.
         generation = {name: json.loads((self.base / f"xdg/lane/{name}.lane").read_text())["generation"]
                       for name in ("lane-claude", "lane-codex")}
-        self.assertEqual(export, " export LOOMATIC_LANE=lane-claude LOOMATIC_LANE_ALLOW= "
+        self.assertEqual(export, " export LOOMATIC_LANE=lane-claude "
                                  f"LOOMATIC_LANE_GENERATION={generation['lane-claude']} "
                                  "ENABLE_CLAUDEAI_MCP_SERVERS=false "
                                  "CLAUDE_CODE_DISABLE_ARTIFACT=1 CLAUDE_CODE_SEND_FEEDBACK=0")
-        self.assertRegex(guard, LANE_ENV_LINE)
+        self.assertEqual(guard, "")  # no exec-time guard setup any more (#167)
         self.assertEqual(len(typed["lane-codex"]), 1)
         self.assertEqual(typed["lane-codex"][0].partition(";")[0],
-                         " export LOOMATIC_LANE=lane-codex LOOMATIC_LANE_ALLOW= "
+                         " export LOOMATIC_LANE=lane-codex "
                          f"LOOMATIC_LANE_GENERATION={generation['lane-codex']}")
         self.assertIn("model: Opus 5.5", self.run_tool("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd)).stdout)
 
@@ -356,27 +355,15 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertEqual(self.calls_of("tab create"), [])
         self.assertFalse((self.base / "xdg/lane/lane-d.lane").exists())
 
-    def test_the_guard_errors_go_to_the_lanes_log_and_values_are_quoted(self) -> None:
-        # Rex's runner logs a guard it could not set up; the Herdr pane's shell appends the guard's errors there.
-        started = self.run_tool("start", "lane-q", "--kind", "claude", "--cwd", str(self.cwd), "--allow", "merge")
-        self.assertEqual(started.returncode, 0, started.stderr)
-        [typed] = [p for p in self.panes() if p.get("agent") == "lane-q"][0]["typed"]
-        log = self.base / "xdg/lane/lane-q.log"
-        self.assertIn(f"lane-env </dev/null 2>>{log}) && ", typed)
-        self.assertIn(f">>{log} 2>/dev/null; exit 1; }}; unset _le", typed)  # a refused start is logged there too
+    def test_the_export_line_quotes_values(self) -> None:
         backend = lane_module("backend_herdr")
-        line = backend.lane_env_line("lane-q")
-        self.assertIn("2>>", line)
-        self.assertIn('/lane/lane-q.log) && [ -n "$_le" ]', line)
-        self.assertIn('lane-env </dev/null 2>>/dev/null) && ', backend.lane_env_line())  # no lane name: nowhere
         # A value the shell would split is quoted (Rex passes them as argv); an empty one stays `KEY=`.
         typed_lines: list[str] = []
         with unittest.mock.patch.object(backend, "pane_run", lambda pane, command: typed_lines.append(command)), \
                 unittest.mock.patch.object(backend, "herdr_json", return_value={}):
             backend.HerdrBackend().start_agent("lane-q", "claude", "w1:p2", {"LOOMATIC_LANE": "lane-q",
-                                               "LOOMATIC_LANE_ALLOW": "", "EXTRA": "a b;c"}, ["claude"])
-        self.assertTrue(typed_lines[0].startswith(" export LOOMATIC_LANE=lane-q LOOMATIC_LANE_ALLOW= EXTRA='a b;c'; "),
-                        typed_lines[0])
+                                               "EMPTY": "", "EXTRA": "a b;c"}, ["claude"])
+        self.assertEqual(typed_lines[0], " export LOOMATIC_LANE=lane-q EMPTY= EXTRA='a b;c'", typed_lines[0])
 
     def test_start_resume_per_kind_with_flags_only_from_the_start(self) -> None:
         # The per-kind resume arguments match the Herdr backend start path.
@@ -563,75 +550,43 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertFalse((self.base / "xdg/lane/lane-x.lane").exists())
         self.assertEqual(self.calls_of("tab create"), [])
 
-    def test_allow_is_validated_recorded_and_exported_before_the_root_starts(self) -> None:
-        bad = self.run_tool("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd), "--allow", "merge,deploy")
-        self.assertEqual(bad.returncode, 2)
-        self.assertIn("unknown capability deploy", bad.stderr)
-        result = self.run_tool("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd),
-                               "--allow", "push-mirror, merge,merge")
+    def test_the_lane_marker_is_exported_before_the_root_starts(self) -> None:
+        result = self.run_tool("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.record("lane-a")["allow"], ["merge", "push-mirror"])
         lane = next(p for p in self.panes() if p.get("label") == "lane-a")
         # A Claude lane also starts without the claude.ai connectors, Artifact and feedback drafts.
-        self.assertEqual(len(lane["typed"]), 1)
-        export, _, guard = lane["typed"][0].partition(";")
-        self.assertEqual(export, " export LOOMATIC_LANE=lane-a LOOMATIC_LANE_ALLOW=merge,push-mirror "
-                                 f"LOOMATIC_LANE_GENERATION={self.record('lane-a')['generation']} "
-                                 "ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_ARTIFACT=1 CLAUDE_CODE_SEND_FEEDBACK=0")
-        self.assertRegex(guard, LANE_ENV_LINE)
+        self.assertEqual(lane["typed"], [" export LOOMATIC_LANE=lane-a "
+                                         f"LOOMATIC_LANE_GENERATION={self.record('lane-a')['generation']} "
+                                         "ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_ARTIFACT=1 "
+                                         "CLAUDE_CODE_SEND_FEEDBACK=0"])
         calls = self.calls.read_text().splitlines()
         run = next(n for n, line in enumerate(calls) if line.startswith("herdr pane run"))
         self.assertLess(run, next(n for n, line in enumerate(calls) if line.startswith("herdr agent start")))
-        plain = self.run_tool("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd))
-        self.assertEqual(plain.returncode, 0, plain.stderr)
-        typed = next(p for p in self.panes() if p.get("label") == "lane-b")["typed"]
-        self.assertEqual(len(typed), 1)
-        export, _, guard = typed[0].partition(";")
-        self.assertEqual(export, " export LOOMATIC_LANE=lane-b LOOMATIC_LANE_ALLOW= "
-                                 f"LOOMATIC_LANE_GENERATION={self.record('lane-b')['generation']} "
-                                 "ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_ARTIFACT=1 CLAUDE_CODE_SEND_FEEDBACK=0")
-        self.assertRegex(guard, LANE_ENV_LINE)
 
-    def test_every_harness_kind_starts_with_the_exec_time_guard(self) -> None:
-        """Each kind's pane gets the lane's shims first on PATH and its pre-push hook before the root starts;
-        the typed lines, run in a shell, set them up from that shell's own environment."""
+    def test_every_harness_kind_starts_with_its_lane_marker(self) -> None:
+        """Each kind's pane gets one typed line, the export of its lane marker, before the root starts, and nothing of
+        the retired exec-time guard (#167)."""
         starts = {"claude": [], "codex": [], "pi": ["--model", "openai-codex/gpt-6.1-sol"], "agy": []}
         for kind, extra in starts.items():
             with self.subTest(kind=kind):
-                result = self.run_tool("start", f"guard-{kind}", "--kind", kind, "--cwd", str(self.cwd), *extra,
+                result = self.run_tool("start", f"lane-{kind}", "--kind", kind, "--cwd", str(self.cwd), *extra,
                                        **({"FAKE_SCREEN": "pi"} if kind == "pi" else {}))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                typed = next(p for p in self.panes() if p.get("label") == f"guard-{kind}")["typed"]
+                typed = next(p for p in self.panes() if p.get("label") == f"lane-{kind}")["typed"]
                 self.assertEqual(len(typed), 1, typed)
-                self.assertTrue(typed[0].startswith(f" export LOOMATIC_LANE=guard-{kind} "),
-                                typed)
-                self.assertRegex(typed[0].partition(";")[2], LANE_ENV_LINE)
-                calls = self.calls.read_text().splitlines()
-                typed_at = max(n for n, line in enumerate(calls) if line.startswith("herdr pane run") and "lane-env" in line)
-                started_at = max(n for n, line in enumerate(calls) if line.startswith("herdr agent start"))
-                self.assertLess(typed_at, started_at)
-                shell = {key: value for key, value in os.environ.items()
-                         if not key.startswith(("LOOMATIC_LANE", "GIT_CONFIG"))}
-                shell.update(PATH=system_path(), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="user.name",
-                             GIT_CONFIG_VALUE_0="kept")
-                probe = subprocess.run(["/bin/sh", "-c", f"{typed[0]}\n"
-                                        'printf "%s\\n" "$PATH" "$GIT_CONFIG_COUNT" "$GIT_CONFIG_KEY_0" "$GIT_CONFIG_KEY_1"'],
-                                       env=shell, capture_output=True, text=True, timeout=30, check=True)
-                path, count, kept, hook = probe.stdout.splitlines()
-                self.assertEqual(path.split(":")[0], str(ROOT / "mux/lib/mux_lane/shims"))
-                # The hook's event, command and enabled=true after the setting already there.
-                self.assertEqual((count, kept, hook), ("4", "user.name", "hook.loomatic-lane-guard.event"))
+                self.assertTrue(typed[0].startswith(f" export LOOMATIC_LANE=lane-{kind} "), typed)
+                self.assertNotIn(";", typed[0])
 
-    def test_a_lane_never_orchestrates(self) -> None:
+    def test_a_lane_starts_no_lane_and_runs_every_other_command(self) -> None:
+        """#167: only `start` asks for a role; inside a plain lane it is refused, by LOOMATIC_LANE, by a lane's
+        former variable (a lane whose name is gone) or by the caller's own pane, while send, prune and close work
+        from any lane."""
         self.run_tool("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd))
-        for argv in (("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd)), ("send", "lane-a", "x"),
-                     ("wait", "lane-a"), ("close", "lane-a"), ("prune",)):
-            with self.subTest(command=argv[0]):
-                refused = self.run_tool(*argv, LOOMATIC_LANE="lane-r")
-                self.assertEqual(refused.returncode, 1)
-                self.assertIn(f"lane {argv[0]}: refused inside lane lane-r", refused.stderr)
+        refused = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd), LOOMATIC_LANE="lane-r")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("lane start: refused inside lane lane-r", refused.stderr)
         # A lane started before the rename (only its former variable): a lane whose name is gone, still refused.
-        refused = self.run_tool("send", "lane-a", "x", DOTFILES_LANE="lane-s")
+        refused = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd), DOTFILES_LANE="lane-s")
         self.assertEqual(refused.returncode, 1)
         self.assertIn("refused inside lane (unnamed)", refused.stderr)
         self.assertEqual(self.run_tool("whoami", LOOMATIC_LANE="lane-a").returncode, 0)
@@ -642,13 +597,17 @@ class LifecycleStartTests(LifecycleTestCase):
         lane = next(p for p in state["panes"] if p.get("label") == "lane-a")
         lane["agent_session"] = {"value": "lane-session"}
         self.state.write_text(json.dumps(state))
-        refused = self.run_tool("close", "lane-a", CLAUDE_CODE_SESSION_ID="lane-session")
+        refused = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd),
+                                CLAUDE_CODE_SESSION_ID="lane-session")
         self.assertIn("refused inside lane lane-a", refused.stderr)
-        self.assertIn("lane-a", [p["label"] for p in self.panes()])
-        refused = self.run_tool("prune", CLAUDE_CODE_SESSION_ID="lane-session")
-        self.assertEqual(refused.returncode, 1)
-        self.assertIn("lane prune: refused inside lane lane-a", refused.stderr)
-        self.assertEqual(self.run_tool("prune", "--dry-run", CLAUDE_CODE_SESSION_ID="lane-session").returncode, 0)
+        self.assertFalse((self.base / "xdg/lane/lane-n.lane").exists())
+        # Every other command works from a lane.
+        sent = self.run_tool("send", "lane-a", "x", "--no-wait", LOOMATIC_LANE="lane-r")
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        self.assertEqual(self.run_tool("prune", LOOMATIC_LANE="lane-r").returncode, 0)
+        closed = self.run_tool("close", "lane-a", LOOMATIC_LANE="lane-r")
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        self.assertNotIn("lane-a", [p["label"] for p in self.panes()])
 
     def test_start_refuses_a_machine_over_its_load_or_lane_budget_unless_forced(self) -> None:
         busy = self.run_tool("start", "lane-l", "--kind", "claude", "--cwd", str(self.cwd), FAKE_LOAD="9.5")

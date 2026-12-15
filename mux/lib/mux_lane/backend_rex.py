@@ -912,8 +912,7 @@ class RexBackend:
         never secrets).
 
         On a Rex host (ctx.MACHINE) the runner, its Python and the harness are the host's (its preflight found
-        them: ctx.MACHINE["peer"], with guard_checked: a runner that refuses a lane without its exec-time guard),
-        cwd was checked there, and the runner waits for the lane's mirror record
+        them: ctx.MACHINE["peer"]), cwd was checked there, and the runner waits for the lane's mirror record
         there (in the host's XDG_STATE_HOME when its lane engine runs with one); this machine's is never passed on. The runner also refuses to start the harness
         anywhere but cwd (Rex starts a terminal in the home directory when -c names no directory)."""
         env = {**env, **mux_shared.lane_marks({"_GENERATION": generation})}  # which start of that name this block is
@@ -923,9 +922,6 @@ class RexBackend:
             peer = ctx.MACHINE.get("peer") or {}
             if not all(isinstance(peer.get(key), str) and peer[key] for key in ("python", "runner", "harness")):
                 raise LaneError(f"{ctx.MACHINE['label']}: its preflight named no harness, Python or lane runner there")
-            if peer.get("guard_checked") is not True:  # starting.start refuses it first (RUNNER_UNCHECKED)
-                raise LaneError(f"{ctx.MACHINE['label']}: its lane runner predates the fail-closed exec-time guard "
-                                "(fail closed): sync the mux component there")
             python, runner, argv = peer["python"], peer["runner"], [peer["harness"], *argv[1:]]
             if isinstance(peer.get("state_home"), str) and peer["state_home"]:  # where the host keeps the mirror
                 env = {**env, "XDG_STATE_HOME": peer["state_home"]}
@@ -941,7 +937,7 @@ class RexBackend:
             if value:
                 flags += ["--env", f"{key}={value}"]
         # Isolated (-I), here and on a Rex host alike: no PYTHON* variable of the shell Rex starts (PYTHONPATH's
-        # sitecustomize, PYTHONPYCACHEPREFIX, a user site) reaches the runner before its guard is loaded (issue #130).
+        # sitecustomize, PYTHONPYCACHEPREFIX, a user site) reaches the runner (issue #130).
         command = ["--", python, "-I", "-B", runner, name, "--generation", generation, "--cwd", cwd, "--", *argv]
         session = (created or {}).get("create_session")
         if session:

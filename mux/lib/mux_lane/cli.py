@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from . import ctx
-from .config import ACCESS, CAPABILITIES, ROLES, CHECKPOINT_KINDS, CLOSE_WAIT_MIN, PRUNE_DAYS, RESULT_LINES
+from .config import ACCESS, ROLES, CHECKPOINT_KINDS, CLOSE_WAIT_MIN, PRUNE_DAYS, RESULT_LINES
 from .errors import LaneError
 from .texts import COMMAND_HELP, TOPICS, USAGE, tool_words
 
@@ -86,9 +86,6 @@ def build_parser() -> argparse.ArgumentParser:
                                                 "machine list) on Herdr: start the lane there"}.get(
                            ctx.LAUNCHER_BACKEND, "a saved Herdr machine (herdr machine list): start the lane there")
                        + "; --cwd is a path on that machine")
-    begin.add_argument("--allow", default="", metavar="CAP[,CAP]",
-                       help="capabilities the lane's brief grants, exported as LOOMATIC_LANE_ALLOW: "
-                            + ", ".join(CAPABILITIES))
     begin.add_argument("--force", action="store_true",
                        help="start even when the target machine is over its CPU, load or lane budget (recorded in the "
                             "lane history)")
@@ -136,9 +133,6 @@ def build_parser() -> argparse.ArgumentParser:
     copier.add_argument("lane")
     copier.add_argument("source", type=Path, help="a file on this machine")
     copier.add_argument("--name", help="file name there (default: the source's)")
-    granter = commands.add_parser("allow", help="change a running lane's capabilities: +CAP or -CAP")
-    granter.add_argument("lane")
-    granter.add_argument("changes", nargs="+", metavar="+CAP|-CAP")
     briefer = commands.add_parser("brief", help="write the lane's assignment: your task plus the standing lane rules")
     briefer.add_argument("lane")
     briefer.add_argument("--task", type=Path, required=True, metavar="FILE",
@@ -194,7 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     inner = commands.add_parser("remote")
     # A copy of another protocol refuses every op (remote() names the machine to sync).
     inner.add_argument("op", choices=("version", "preflight", "stat", "result", "watch", "heavy", "origin", "fresh",
-                                      "checkpoints", "record", "release", "close-mirror", "read", "seen", "dir", "put", "allow",
+                                      "checkpoints", "record", "release", "close-mirror", "read", "seen", "dir", "put",
                                       "worktree", "job", "poll", "lanes", "status-batch", "session"))
     inner.add_argument("--protocol", type=int, required=True)
     # The coordinator's backend for this lane: the launcher's backend here (a lane's record still wins).
@@ -241,17 +235,14 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if ctx.LAUNCHER_BACKEND is None and args.command in NEEDS_LAUNCHER_BACKEND:
             from .backend import no_choice
             raise LaneError(no_choice(), 2)
-        if args.command in ("start", "send", "wait", "close", "watch", "allow", "put", "brief"):
-            from .api import refuse_in_lane
-            from .backend import LocalPanes
-            # The caller's panes, asked once.
-            args.here = LocalPanes()
-            # A coordinator lane (its record's grant) orchestrates too.
-            refuse_in_lane(args.command, here=args.here, coordinator_ok=True)
-            if args.command == "start":  # the one depth check (LANE_MAX_DEPTH), before anything is created
-                from .starting import depth_refusal
-                if reason := depth_refusal(args.name, getattr(args, "role", None)):
-                    raise LaneError(reason)
+        if args.command == "start":
+            from .api import start_role
+            # Only the root and coordinator lanes start lanes (their record's role), then the one depth check
+            # (LANE_MAX_DEPTH), before anything is created. Every other command works from any lane.
+            start_role()
+            from .starting import depth_refusal
+            if reason := depth_refusal(args.name, getattr(args, "role", None)):
+                raise LaneError(reason)
         if args.command == "start":
             from .processes import async_list
             from .routing import plan as route_plan
@@ -269,14 +260,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             # Before anything is checked or created; start takes its route (the primary or the fallback) and
             # prints it once.
             args.route_plan = route_plan(args)
-            args.allow = [cap.strip() for cap in args.allow.split(",") if cap.strip()]
-            unknown = [cap for cap in args.allow if cap not in CAPABILITIES]
-            if unknown:
-                parser.error(f"--allow: unknown capability {', '.join(unknown)} (known: {', '.join(CAPABILITIES)})")
-            args.allow = sorted(set(args.allow), key=CAPABILITIES.index)
-            if ctx.SUB is not None:  # delegation never broadens authority: a lane's capabilities within its sub's
-                from .scope import check_sub_allow
-                check_sub_allow(ctx.SUB, args.name, args.allow)
             if args.resume is not None and not valid_session(args.resume):
                 parser.error("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, "
                              "not starting with -")
@@ -293,9 +276,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             if not math.isfinite(args.days) or args.days < 0:
                 parser.error("--days must be a finite number, not negative")
             from .pruning import prune_main
-            if not args.dry_run:
-                from .api import refuse_in_lane
-                refuse_in_lane(args.command)
             return prune_main(args)
         if args.command == "quota":
             from .quota import quota_main
@@ -306,11 +286,7 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             from .assignment import read_lane
             return read_lane(args.lane, args.lines)
         if args.command == "remote":
-            from .remote_ops import REMOTE_WRITE_OPS, remote_main
-            if args.op in REMOTE_WRITE_OPS:  # a coordinator's, over SSH: never a lane's (its own or another mirror)
-                from .api import refuse_in_lane
-                # By the lane variables alone: SSH forwards none, and a peer call asks no multiplexer for it.
-                refuse_in_lane(f"remote {args.op}", env_only=True)
+            from .remote_ops import remote_main
             return remote_main(args)
         if args.command == "result":
             if args.lines <= 0:
@@ -330,9 +306,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
                 parser.error("--result must be an absolute path on the lane's machine")
             from .assignment import brief
             return brief(args)
-        if args.command == "allow":
-            from .assignment import allow
-            return allow(args.lane, args.changes)
         if args.command == "watch":
             from .watching import watch_main
             return watch_main(args, parser)
@@ -366,9 +339,10 @@ def main() -> int:
     if argv[:1] and argv[0] in REMOVED_COMMANDS:
         print(f"{ctx.TOOL} {argv[0]}: removed in #138; use `{ctx.TOOL} {REMOVED_COMMANDS[argv[0]]}`.", file=sys.stderr)
         return 2
-    if argv[:1] == ["allow"] and len(argv) > 2 and "--" not in argv:
-        # `-CAP` is a change, not an option
-        argv = [*argv[:2], "--", *argv[2:]]
+    if argv[:1] == ["allow"]:
+        print(f"{ctx.TOOL} allow: retired with the lane authority guard (#167): lanes hold no capabilities.",
+              file=sys.stderr)
+        return 2
     args = parser.parse_args(argv)
     if args.command == "help":
         return show_help(args.topic)

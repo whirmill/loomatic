@@ -10,8 +10,8 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
-import sys
 import time
 from collections.abc import Iterator
 from contextvars import ContextVar
@@ -27,11 +27,11 @@ from .config import CALL_S, LANE_NAME, START_READY_S, SUBMIT_MS
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
 from .events import EVENTS, EventsUnavailable
-from .state import lane_record, log, state_dir, state_path
+from .state import lane_record, log, state_path
 
 # The lane marker and its allow list: a new tab's shell gets the first when it is created, the lane's export sets
 # both.
-LANE_MARK_KEYS = ("LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW")
+LANE_MARK_KEYS = ("LOOMATIC_LANE",)
 
 _PINNED_ROUTE: ContextVar[tuple[str, str | None] | None] = ContextVar("pinned_herdr_route", default=None)
 EXITS = ("pane_exited", "pane_closed", "pane_moved")
@@ -80,10 +80,28 @@ def events_socket() -> Path | None:
         return EVENTS.socket_path() if EVENTS is not None else None
     session = route[0]
     if session not in _SESSION_SOCKETS:
-        from .guard_route import herdr_route  # the same lookup a mirror's guard route uses
-        found = herdr_route(session)
-        _SESSION_SOCKETS[session] = Path(found["server"]) if found else None
+        _SESSION_SOCKETS[session] = session_socket(session)
     return _SESSION_SOCKETS[session]
+
+
+SESSION_LIST_TIMEOUT_S = 10
+
+
+def session_socket(session: str) -> Path | None:
+    """The socket of Herdr session `session` on this machine (`herdr session list`, the herdr on PATH); None when
+    there is no such session, or no herdr, or the list fails."""
+    program = shutil.which("herdr")
+    if not program:
+        return None
+    try:
+        done = subprocess.run([program, "session", "list", "--json"], capture_output=True, text=True,
+                              timeout=SESSION_LIST_TIMEOUT_S, check=False, stdin=subprocess.DEVNULL)
+        rows = json.loads(done.stdout).get("sessions") if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return None
+    found = [row for row in rows or [] if isinstance(row, dict) and row.get("name") == session
+             and isinstance(row.get("socket_path"), str) and os.path.isabs(row["socket_path"])]
+    return Path(found[0]["socket_path"]) if len(found) == 1 else None
 
 
 def herdr_argv(args: tuple[str, ...], local: bool = False) -> list[str]:
@@ -164,87 +182,6 @@ def herdr_json(*args: str, local: bool = False, timeout: float | None = None) ->
         return payload["result"]
     error = (payload.get("error") or {}).get("code") or f"exit {call.returncode}"
     raise LaneError(f"herdr {' '.join(args[:2])} failed ({error})")
-
-
-GUARD_SETUP_FAILED = ("lane: exec-time guard setup failed here (lane-env failed or printed nothing), harness not "
-                      "started (fail closed): rerun python3 scripts/bootstrap.py install --yes "
-                      "--skip-dependency-install from the Loomatic checkout on this machine, then start the lane again")
-# A peer that reported no guard (preflight `guard`): its mux component is missing or predates the report.
-GUARD_UNREPORTED = ("{label}: its preflight reported no lane authority guard (no verified interpreter and "
-                    "lane_authority.py there), so a lane cannot start with its exec-time guard (fail closed): sync that "
-                    "machine (python3 scripts/bootstrap.py install --yes --skip-dependency-install from its Loomatic "
-                    "checkout, mux component), then start the lane again")
-# A peer that reported its guard without lane_env_checked (remote_ops.guard_paths): its `lane-env` predates the
-# complete check (lane_exec_setup) and exports the shims directory even when a shim (git) is missing there.
-GUARD_OUTDATED = ("{label}: its lane authority guard predates the complete exec-time guard check (its preflight "
-                  "reported no lane_env_checked: its lane-env could start a lane with a shim missing), so a lane "
-                  "cannot start there (fail closed): sync that machine (python3 scripts/bootstrap.py install --yes "
-                  "--skip-dependency-install from its Loomatic checkout, mux component), then start the lane again")
-# Every line lane-env prints: `export NAME=VALUE`, NAME one it sets (lane_auth.exec_env lane_exec_env) and VALUE as
-# shlex.quote writes it (a word of its safe characters, or single-quoted pieces joined by "'"). Anything else is
-# never eval'd.
-LANE_ENV_EXPORT = ("^export (PATH|LOOMATIC_LANE_[A-Z0-9_]+|GIT_CONFIG_[A-Z0-9_]+)="
-                   "([A-Za-z0-9_@%+=:,./-]+|('[^']*'|\"'\")+)$")
-
-
-def lane_env_line(name: str | None = None) -> str:
-    """The line that sets up a lane pane's exec-time guard: the lane's shims first on PATH and its
-    pre-push hook, computed by the guard on the lane's machine from that shell's own environment
-    (lane_authority.py lane-env).
-
-    Fail closed (principle 6): when lane-env fails (its guard missing, incomplete or erroring), prints nothing (a
-    guard that predates it), prints any line but an export of its own (LANE_ENV_EXPORT, checked before the eval), or
-    leaves the lane's shims unset after it, the line prints GUARD_SETUP_FAILED (on stderr and in the lane's log) and
-    exits the pane's shell, so `herdr agent start` finds no shell to start the harness in and the start fails
-    (start_agent names the cause): no harness runs in a lane without its exec-time guard, as on Rex.
-
-    A lane on another machine runs the guard its preflight reported there (the peer's own interpreter and
-    lane_authority.py, as a Rex host's runner path); a peer that reported none, or one whose `lane-env` predates the
-    complete check (no lane_env_checked), is refused before anything starts (starting.start, guard_refusal), and
-    this line refuses it too rather than run a python3 found on PATH there or an older `lane-env`.
-    With the lane's `name`, the guard's errors go to the lane's log on its machine (Rex's runner logs "exec-time
-    guard not set up" there), else nowhere."""
-    machine = ctx.MACHINE if isinstance(ctx.MACHINE, dict) else None
-    guard = (machine or {}).get("guard") if machine else None
-
-    def refused(errors: str) -> str:
-        refusal = shlex.quote(GUARD_SETUP_FAILED)
-        return (f"{{ _le={refusal}; printf '%s\\n' \"$_le\" >&2; printf '%s\\n' \"$_le\" >>{errors} 2>/dev/null; "
-                "exit 1; }")
-
-    def checked(run: str, errors: str) -> str:
-        exports = f"{{ printf '%s\\n' \"$_le\" | LC_ALL=C grep -vqE {shlex.quote(LANE_ENV_EXPORT)}; [ $? -eq 1 ]; }}"
-        return (f'_le=$({run}) && [ -n "$_le" ] && {exports} && eval "$_le" && [ -d "${{LOOMATIC_LANE_SHIMS:-}}" ] || '
-                f"{refused(errors)}; unset _le")
-    if ctx.MACHINE and not valid_guard(guard):
-        return refused("/dev/null")  # never a python3 on the peer's PATH or an older lane-env (starting.start first)
-    if guard is not None:
-        python, script, logs = guard["python"], guard["path"], guard.get("log_dir")
-    else:
-        python, script = sys.executable, str(Path(__file__).resolve().parents[1] / "lane_authority.py")
-        logs = str(state_dir())
-    errors = (shlex.quote(str(Path(logs) / f"{name}.log")) if name and LANE_NAME.fullmatch(name)
-              and isinstance(logs, str) and logs.startswith("/") else "/dev/null")
-    return checked(f"{shlex.quote(python)} -B {shlex.quote(script)} lane-env </dev/null 2>>{errors}", errors)
-
-
-def reported_guard(guard: object) -> bool:
-    """A peer reported a guard (remote preflight's `guard`): absolute paths of its interpreter and its guard."""
-    return (isinstance(guard, dict) and all(isinstance(guard.get(key), str) and guard[key].startswith("/")
-                                            for key in ("python", "path")))
-
-
-def valid_guard(guard: object) -> bool:
-    """A peer's reported guard a lane may start with: reported (reported_guard) by a copy whose `lane-env` refuses a
-    guard it cannot set up completely (lane_env_checked, remote_ops.guard_paths)."""
-    return reported_guard(guard) and isinstance(guard, dict) and guard.get("lane_env_checked") is True
-
-
-def guard_refusal(guard: object, label: str) -> str | None:
-    """Why a lane cannot start on peer `label` with its reported guard (fail closed), None when it can."""
-    if valid_guard(guard):
-        return None
-    return (GUARD_OUTDATED if reported_guard(guard) else GUARD_UNREPORTED).format(label=label)
 
 
 def error_code(output: str) -> str | None:
@@ -522,15 +459,14 @@ class HerdrBackend:
     def start_agent(self, name: str, kind: str, pane: str, env: dict[str, str], argv: list[str]) -> None:
         """Start the lane's harness (argv: its CLI, then its arguments) in its pane, named after the lane.
         LaneError "agent_not_ready" when it runs but stops on a dialog; any other LaneError when it did not start."""
-        # The lane marker, inherited by the harness: hooks key on it, and a lane cannot orchestrate. Then the
-        # lane's own harness defaults (a lean Claude lane), in the same export, and the exec-time guard (shims
-        # and pre-push hook, set up after the export it keys on): one pane run.
+        # The lane marker, inherited by the harness (hooks key on it), then the lane's own harness defaults (a lean
+        # Claude lane), in the same export: one pane run.
         extra = {key: value for key, value in env.items() if key not in LANE_MARK_KEYS}
         # Each value quoted for the shell (Rex passes them as argv); an empty one stays bare (`KEY=`).
         def word(value: str) -> str:
             return shlex.quote(value) if value else ""
         pane_run(pane, " export" + "".join(f" {key}={word(env[key])}" for key in LANE_MARK_KEYS if key in env)
-                 + "".join(f" {key}={word(value)}" for key, value in extra.items()) + "; " + lane_env_line(name))
+                 + "".join(f" {key}={word(value)}" for key, value in extra.items()))
         # A new tab's shell may still be starting (profile, direnv): retry a busy pane briefly.
         deadline = time.monotonic() + START_READY_S
         while True:
@@ -542,10 +478,6 @@ class HerdrBackend:
                 if "agent_pane_busy" in str(error) and time.monotonic() < deadline:
                     time.sleep(0.5)
                     continue
-                if str(error).endswith("(pane_not_found)"):  # the start line exited the shell (lane_env_line)
-                    raise LaneError(f"{error}: the lane's shell exited before its harness started, as it does when "
-                                    "the lane's exec-time guard cannot be set up there (fail closed; the cause is "
-                                    f"in the lane's log on its machine): {GUARD_SETUP_FAILED}") from None
                 raise
 
     def close_pane(self, pane: str) -> None:

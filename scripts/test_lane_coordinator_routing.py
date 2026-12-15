@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_core import LifecycleTestCase, lane_events, lane_module, no_auto_prune  # noqa: E402
-from test_lane_coordinator_grant import COORDINATOR_ROUTES, clean_lane_env  # noqa: E402
+from test_lane_sub_coordinator_tree import COORDINATOR_ROUTES, clean_lane_env  # noqa: E402
 from test_lane_rex import CALLER, LaneRexTestCase  # noqa: E402
 
 REVIEW_ONLY_ROUTES = """[roles.review]

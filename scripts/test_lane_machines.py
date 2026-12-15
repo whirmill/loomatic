@@ -23,7 +23,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from test_lane_core import LANE_ENV_CHECK, lane_module  # noqa: E402
+from test_lane_core import lane_module  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "mux/bin/lane"
@@ -31,10 +31,6 @@ TOOL = ROOT / "mux/bin/lane"
 # tests only (setUpModule/tearDownModule), never at import: a worker shares os.environ across modules.
 NO_AUTO_PRUNE = unittest.mock.patch.dict(os.environ, {"LANE_AUTO_PRUNE": "0"})
 
-# The lane pane's refusal when its exec-time guard cannot be set up (backend_herdr.GUARD_SETUP_FAILED), frozen here.
-GUARD_SETUP_REFUSAL = ("lane: exec-time guard setup failed here (lane-env failed or printed nothing), harness not "
-                       "started (fail closed): rerun python3 scripts/bootstrap.py install --yes "
-                       "--skip-dependency-install from the Loomatic checkout on this machine, then start the lane again")
 
 
 def setUpModule() -> None:
@@ -209,17 +205,12 @@ time.sleep(float(os.environ["FAKE_SLOW_SEEN"]))'
     fi ;;
   *"remote preflight"*)
     # A preflight without the version fields, heavy report and herdr path (FAKE_OLD, or the FAKE_RELEASE peers
-    # whose `version` answers differently): the coordinator asks `version` and `heavy` on their own. FAKE_NO_GUARD:
-    # a preflight that reports no lane authority guard there (a peer whose mux component is missing or older).
-    # FAKE_GUARD_UNCHECKED: its guard with valid absolute paths but no lane_env_checked (a peer synced before the
-    # complete lane-env check: origin/main's lane-env exported a shims directory with a shim missing).
-    if [ -n "$FAKE_OLD$FAKE_BARE_PREFLIGHT$FAKE_NO_GUARD$FAKE_GUARD_UNCHECKED" ] || [ "$FAKE_RELEASE" = old ] || [ "$FAKE_RELEASE" = unscoped ]; then
+    # whose `version` answers differently): the coordinator asks `version` and `heavy` on their own.
+    if [ -n "$FAKE_OLD$FAKE_BARE_PREFLIGHT" ] || [ "$FAKE_RELEASE" = old ] || [ "$FAKE_RELEASE" = unscoped ]; then
       sh -c "$command" | python3 -c 'import json, os, sys
 answer = json.loads(sys.stdin.read().splitlines()[-1])
 bare = os.environ.get("FAKE_OLD") or os.environ.get("FAKE_BARE_PREFLIGHT") or os.environ.get("FAKE_RELEASE") in ("old", "unscoped")
 for key in ("protocol", "guarded_close", "guarded_close_session", "rex_mirror", "heavy", "herdr") if bare else (): answer.pop(key, None)
-if os.environ.get("FAKE_NO_GUARD"): answer.pop("guard", None)
-if os.environ.get("FAKE_GUARD_UNCHECKED"): answer["guard"].pop("lane_env_checked", None)
 print(json.dumps(answer))'; exit 0
     fi ;;
   *"remote version"*)
@@ -311,7 +302,7 @@ class MachineLaneTests(unittest.TestCase):
                     "FAKE_COORD_STATE": str(self.state), "FAKE_ROUTE_LOG": str(self.routes),
                     "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "FAKE_SSH_DOWN", "FAKE_REMOTE_PROTOCOL", "CLAUDE_CONFIG_DIR",
-                    "LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW"):
+                    "LOOMATIC_LANE"):
             self.env.pop(key, None)
         # The caller's heavy settings must not leak in.
         for key in [key for key in self.env if key.startswith("LANE_HEAVY_")]:
@@ -377,7 +368,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertRegex(generation, r"^[0-9a-f]{16}$")
         self.assertEqual(record, {
             "pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude",
-            "cwd": str(self.worktree), "coordinator": "w9:p1", "coordinator_workspace": "w9", "allow": [],
+            "cwd": str(self.worktree), "coordinator": "w9:p1", "coordinator_workspace": "w9",
             "depth": 1, "machine": "box2", "target": "me@box", "session": "default"})
         # The fake peer uses its own state directory (including independent name claims).
         mirror = json.loads((self.peer / "fix-x.mirror").read_text())
@@ -385,22 +376,12 @@ class MachineLaneTests(unittest.TestCase):
                          ("fix-x", "w1:p2", "box2", "w9:p1"))
         self.assertIn("coordinator_host", mirror)
         self.assertEqual((mirror["generation"], mirror["started"], mirror["session"]), (generation, started, "default"))
-        # The exec-time guard's route there, resolved by the peer; the coordinator's record carries none.
-        self.assertEqual(mirror["multiplexer"]["server"], "/fake/box2/default.sock")
+        self.assertNotIn("multiplexer", mirror)  # no exec-time guard route any more (#167)
         self.assertIn("load on box2: 0.5 on 16 cores", result.stdout)
-        # One pane run: the lane marker and the lane's harness defaults in one export, then the exec-time
-        # guard, set up by the guard installed there from that shell's environment.
-        self.assertIn("box2: herdr pane run w1:p2  export LOOMATIC_LANE=fix-x LOOMATIC_LANE_ALLOW= "
+        # One pane run: the lane marker and the lane's harness defaults in one export, nothing after it.
+        self.assertIn("box2: herdr pane run w1:p2  export LOOMATIC_LANE=fix-x "
                       f"LOOMATIC_LANE_GENERATION={generation} "
-                      "ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_ARTIFACT=1 CLAUDE_CODE_SEND_FEEDBACK=0; "
-                      # The guard the peer's preflight reported there (its Python, its lane_authority.py), as a Rex
-                      # host's runner path; its errors in the lane's log there.
-                      f'_le=$({sys.executable} -B {ROOT}/mux/lib/lane_authority.py lane-env </dev/null '
-                      f'2>>{self.peer}/fix-x.log) && [ -n "$_le" ] && {LANE_ENV_CHECK} || '
-                      # A guard that cannot be set up there: the refusal, on stderr and in that log, and the
-                      # shell exited, so no harness starts in the pane (fail closed).
-                      f"{{ _le='{GUARD_SETUP_REFUSAL}'; printf '%s\\n' \"$_le\" >&2; "
-                      f"printf '%s\\n' \"$_le\" >>{self.peer}/fix-x.log 2>/dev/null; exit 1; }}; unset _le",
+                      "ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_ARTIFACT=1 CLAUDE_CODE_SEND_FEEDBACK=0",
                       self.lines())
         self.assertEqual(sum(line.startswith("box2: herdr pane run") for line in self.lines()), 1)
         calls = self.lines()
@@ -485,97 +466,6 @@ class MachineLaneTests(unittest.TestCase):
         self.assertNotIn("no longer trusts", closed.stdout)
         self.assertEqual(saved.read_text(), answer)
 
-    def test_the_peer_records_its_own_multiplexer_route_never_the_wires(self) -> None:
-        # The mirror names the multiplexer the exec-time guard asks there, as the peer reaches it: its
-        # herdr by absolute path and the socket of the mirror's session; whatever the coordinator sends is replaced.
-        herdr = str((self.bin_dir / "herdr").absolute())
-        wire = {"program": "/evil/herdr", "server": "/evil.sock", "session": "default"}
-        record = {"pane_id": "w1:p2", "generation": "a1b2c3d4e5f60718", "multiplexer": wire}
-        answer = self.peer_op("record", "--lane", "fix-z", "--data", json.dumps(record))
-        self.assertEqual((answer.get("ok"), answer.get("guard_route")), (True, True))
-        self.assertEqual(json.loads((self.peer / "fix-z.mirror").read_text())["multiplexer"],
-                         {"program": herdr, "server": "/fake/box2/default.sock", "session": "default"})
-        other = {**record, "pane_id": "w1:p3", "generation": "0f1e2d3c4b5a6978", "session": "review"}
-        self.assertIs(self.peer_op("record", "--lane", "fix-w", "--data", json.dumps(other)).get("ok"), True)
-        self.assertEqual(json.loads((self.peer / "fix-w.mirror").read_text())["multiplexer"],
-                         {"program": herdr, "server": "/fake/box2/review.sock", "session": "review"})
-        # A session this Herdr does not have: a null route (no capability at exec time), never the wire's.
-        third = {**record, "pane_id": "w1:p4", "generation": "1f1e2d3c4b5a6978", "session": "gone"}
-        answer = self.peer_op("record", "--lane", "fix-v", "--data", json.dumps(third))
-        self.assertEqual((answer.get("ok"), answer.get("guard_route")), (True, False))
-        mirror = json.loads((self.peer / "fix-v.mirror").read_text())
-        self.assertIn("multiplexer", mirror)
-        self.assertIsNone(mirror["multiplexer"])
-
-    def test_a_peer_without_a_route_warns_a_lane_with_capabilities(self) -> None:
-        result = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
-                               "--allow", "merge", FAKE_NO_SESSIONS="1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("warning: box2 cannot find its multiplexer for fix-x's mirror: its capabilities (merge) hold "
-                      "in the text guard only, not at exec time", result.stdout)
-        self.assertIsNone(json.loads((self.peer / "fix-x.mirror").read_text())["multiplexer"])
-
-    def test_coordinator_without_guard_route_warns_even_without_allow_while_plain_stays_silent(self) -> None:
-        """Issue #130 AC6 (Herdr remote & local): starting --role coordinator with no --allow prints a warning
-        naming that the lane cannot orchestrate when the multiplexer route is missing (peer guard_route=False
-        at starting.py:661 or local route=None at starting.py:621); non-coordinator lanes with no --allow stay
-        silent."""
-        empty_cfg = self.base / "empty-cfg"
-        empty_cfg.mkdir()
-
-        # 1. Remote coordinator start with no --allow and peer guard_route: False -> must warn.
-        rem_sub = self.run_tool(
-            "start", "sub-rem", "--role", "coordinator", "--kind", "claude", "--model", "claude-opus-5-5",
-            "--effort", "high", "--cwd", str(self.worktree), "--machine", "box2",
-            FAKE_NO_SESSIONS="1", XDG_CONFIG_HOME=str(empty_cfg),
-        )
-        self.assertEqual(rem_sub.returncode, 0, rem_sub.stdout + rem_sub.stderr)
-        self.assertIsNone(json.loads((self.peer / "sub-rem.mirror").read_text())["multiplexer"])
-        rem_sub_out = rem_sub.stdout + rem_sub.stderr
-        with self.subTest(case="remote-coordinator-no-allow"):
-            self.assertRegex(rem_sub_out, r"(?i)warning:", rem_sub_out)
-            self.assertRegex(rem_sub_out, r"(?i)orchestrat", rem_sub_out)
-            self.assertIn("sub-rem", rem_sub_out)
-            self.assertIn("box2", rem_sub_out)
-
-        # 2. Remote non-coordinator start with no --allow and peer guard_route: False -> stays silent.
-        rem_plain = self.run_tool(
-            "start", "plain-rem", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
-            "--share-cwd", FAKE_NO_SESSIONS="1", XDG_CONFIG_HOME=str(empty_cfg),
-        )
-        self.assertEqual(rem_plain.returncode, 0, rem_plain.stdout + rem_plain.stderr)
-        self.assertIsNone(json.loads((self.peer / "plain-rem.mirror").read_text())["multiplexer"])
-        rem_plain_out = (rem_plain.stdout + rem_plain.stderr).lower()
-        with self.subTest(case="remote-plain-no-allow-silent"):
-            self.assertNotIn("cannot find", rem_plain_out)
-            self.assertNotIn("orchestrat", rem_plain_out)
-
-        # 3. Local coordinator start with no --allow and local route is None -> must warn.
-        loc_sub = self.run_tool(
-            "start", "sub-loc", "--role", "coordinator", "--kind", "claude", "--model", "claude-opus-5-5",
-            "--effort", "high", "--cwd", str(self.worktree), "--share-cwd",
-            FAKE_NO_SESSIONS="1", HERDR_SOCKET_PATH="", XDG_CONFIG_HOME=str(empty_cfg),
-        )
-        self.assertEqual(loc_sub.returncode, 0, loc_sub.stdout + loc_sub.stderr)
-        self.assertIsNone(self.record("sub-loc")["multiplexer"])
-        loc_sub_out = loc_sub.stdout + loc_sub.stderr
-        with self.subTest(case="local-coordinator-no-allow"):
-            self.assertRegex(loc_sub_out, r"(?i)warning:", loc_sub_out)
-            self.assertRegex(loc_sub_out, r"(?i)orchestrat", loc_sub_out)
-            self.assertIn("sub-loc", loc_sub_out)
-
-        # 4. Local non-coordinator start with no --allow and local route is None -> stays silent.
-        loc_plain = self.run_tool(
-            "start", "plain-loc", "--kind", "claude", "--cwd", str(self.worktree), "--share-cwd",
-            FAKE_NO_SESSIONS="1", HERDR_SOCKET_PATH="", XDG_CONFIG_HOME=str(empty_cfg),
-        )
-        self.assertEqual(loc_plain.returncode, 0, loc_plain.stdout + loc_plain.stderr)
-        self.assertIsNone(self.record("plain-loc")["multiplexer"])
-        loc_plain_out = (loc_plain.stdout + loc_plain.stderr).lower()
-        with self.subTest(case="local-plain-no-allow-silent"):
-            self.assertNotIn("cannot find", loc_plain_out)
-            self.assertNotIn("orchestrat", loc_plain_out)
-
     def test_an_older_herdr_backend_lane_there_skips_fresh_main_and_leaves_the_dialog(self) -> None:
         tool = self.bin_dir / "git-ff-default"
         tool.write_text("#!/bin/sh\necho never\n")
@@ -623,35 +513,6 @@ class MachineLaneTests(unittest.TestCase):
         self.assertFalse([line for line in calls if "agent start" in line])
         self.assertIn("box2: herdr pane close w1:p2", calls)
         self.assertFalse((self.state / "lane/fix-x.lane").exists())
-
-    def test_a_peer_without_a_reported_guard_is_refused_before_anything_starts(self) -> None:
-        """A peer whose preflight reports no lane authority guard (its mux component missing or older) never gets a
-        lane: no python3 on its PATH stands in for the guard (fail closed), and nothing is created there."""
-        result = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
-                               FAKE_NO_GUARD="1")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("box2: its preflight reported no lane authority guard", result.stderr)
-        self.assertIn("sync that machine", result.stderr)
-        calls = self.lines()
-        self.assertFalse([line for line in calls if "workspace create" in line or "pane run" in line
-                          or "agent start" in line], "\n".join(calls))
-        self.assertFalse((self.state / "lane/fix-x.lane").exists())
-
-    def test_a_peer_whose_lane_env_predates_the_complete_check_is_refused_before_anything_starts(self) -> None:
-        """A peer synced before lane-env checked each shim reports a guard with valid absolute paths, but its
-        lane-env would export a shims directory missing git: refused without lane_env_checked (fail closed), and
-        nothing is created there. The same peer, current, starts."""
-        result = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
-                               FAKE_GUARD_UNCHECKED="1")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("box2: its lane authority guard predates the complete exec-time guard check", result.stderr)
-        self.assertIn("sync that machine", result.stderr)
-        calls = self.lines()
-        self.assertFalse([line for line in calls if "workspace create" in line or "pane run" in line
-                          or "agent start" in line], "\n".join(calls))
-        self.assertFalse((self.state / "lane/fix-x.lane").exists())
-        self.start()
-        self.assertTrue([line for line in self.lines() if "pane run" in line and "lane_authority.py lane-env" in line])
 
     def test_start_refusals_name_the_machine(self) -> None:
         missing = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", "/no/such/dir", "--machine", "box2")
@@ -1311,9 +1172,8 @@ class MachineLaneTests(unittest.TestCase):
         refused = self.peer_op("record", "--lane", "fix-x", "--data", data)
         self.assertFalse(refused["ok"])
         self.assertIn("prior mirror's agent", refused["error"])
-        # The record op first resolves this machine's own Herdr route for the mirror, then checks liveness.
-        self.assertEqual(self.routes.read_text().splitlines(),
-                         ["box2/default: session list --json", "box2/review: agent get fix-x"])
+        # The record op checks liveness on the prior mirror's own route.
+        self.assertEqual(self.routes.read_text().splitlines(), ["box2/review: agent get fix-x"])
         self.assertEqual((self.peer / "fix-x.mirror").read_bytes(), original)
 
     def test_start_refuses_a_peer_with_unscoped_guarded_publication(self) -> None:
@@ -1783,7 +1643,7 @@ class MachineLaneTests(unittest.TestCase):
         for op in ("remote dir", "remote put"):
             self.assertTrue(any(f"lane {op}" in line for line in self.lines()), op)
 
-    def test_put_new_result_watch_result_and_allow_work_on_the_machine(self) -> None:
+    def test_put_new_result_watch_and_result_work_on_the_machine(self) -> None:
         """A remote lane is set up, watched, read and granted through lane alone."""
         self.start()
         lanes = self.state / "lane"
@@ -1822,10 +1682,6 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(shown.returncode, 0, shown.stderr)
         self.assertIn(f"{result} on box2: complete: ends with 'RESULT: done'", shown.stdout)
         self.assertIn("changed x", shown.stdout)
-        granted = self.run_tool("allow", "fix-x", "+merge")
-        self.assertEqual(granted.returncode, 0, granted.stderr)
-        self.assertEqual(json.loads((self.peer / "fix-x.mirror").read_text())["allow"], ["merge"])
-        self.assertEqual(self.record()["allow"], ["merge"])
 
     def test_start_wt_branch_makes_the_worktree_on_the_machine(self) -> None:
         wt = self.bin_dir / "wt"

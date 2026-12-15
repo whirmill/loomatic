@@ -23,11 +23,9 @@ from .api import (
     pinned_herdr, project_workspace,
 )
 from .backend import current, record_backend, using
-from .backend_herdr import guard_refusal
 from .checkouts import cwd_taken, lane_fresh_main, make_worktree
 from .config import ACCESS, LANE_ARGS, LANE_ENV, max_depth
 from .errors import LaneError, LoginFailed
-from .guard_route import ROUTE_KEY, guard_route
 from .guards import guard_mode
 from .remote import close_capabilities, machine, remote
 from .results import lane_result
@@ -77,14 +75,6 @@ def autocompact(kind: str, model: str | None, role: str | None) -> str | None:
     if kind == "claude" and model and "opus" in model.lower() and role != "coordinator":
         return AUTOCOMPACT
     return None
-
-
-# A Rex host whose preflight's `rex` record lacks guard_checked (remote_ops.rex_paths): its lane runner predates the
-# fail-closed exec-time guard and would start the harness without it (no git shim, no pre-push guard).
-RUNNER_UNCHECKED = ("{label}: its lane runner predates the fail-closed exec-time guard (its preflight reported no "
-                    "guard_checked: it would start the harness without the lane's shims), so a lane cannot start there "
-                    "(fail closed): sync that machine (python3 scripts/bootstrap.py install --yes "
-                    "--skip-dependency-install from its Loomatic checkout, mux component), then start the lane again")
 
 
 # Over SSH a Linux agy signed in only from its desktop session reaches no keyring and reports itself signed out.
@@ -371,7 +361,7 @@ def load_check(name: str, force: bool, report: dict | None = None) -> str:
 
 def lane_depth(role: str | None) -> dict:
     """The new lane's depth fields: one deeper than its coordinator, a coordinator lane (ctx.SUB, its `parent`) or a
-    root (depth 0); `orchestrate` (the grant api.coordinator_grant reads) only with role coordinator."""
+    root (depth 0); `orchestrate` (the role api.coordinator_lane reads) only with role coordinator."""
     parent = {"depth": ctx.SUB.depth + 1, "parent": ctx.SUB.name} if ctx.SUB is not None else {"depth": 1}
     return {**parent, **({"orchestrate": True} if role == "coordinator" else {})}
 
@@ -394,15 +384,6 @@ def depth_refusal(name: str, role: str | None) -> str | None:
         return (f"{name}: a coordinator lane started by {who} would be at depth {depth + 1}, beyond "
                 f"LANE_MAX_DEPTH={limit}; start {name} {where}without --role coordinator")
     return None
-
-
-def unrouted_grants(allow: list[str], orchestrates: bool) -> str | None:
-    """What a lane's record without a route to its multiplexer loses at exec time (the start's warning), or None:
-    its capabilities hold in the text guard only, and a coordinator lane's grant fails closed."""
-    lost = [f"its capabilities ({','.join(allow)}) hold in the text guard only, not at exec time"] if allow else []
-    if orchestrates:
-        lost.append("its coordinator grant fails closed, so it cannot orchestrate")
-    return "; ".join(lost) or None
 
 
 def start(args: argparse.Namespace) -> int:
@@ -435,12 +416,6 @@ def start(args: argparse.Namespace) -> int:
         herdr_path = answer.get("herdr")
         if not rex and isinstance(herdr_path, str) and os.path.isabs(herdr_path):
             ctx.MACHINE["herdr_path"] = herdr_path  # its direct Herdr calls skip the login shell
-        if not rex:
-            # Never a python3 on the peer's PATH, nor an older lane-env that skips the shim check (lane_env_line).
-            refusal = guard_refusal(answer.get("guard"), ctx.MACHINE["label"])
-            if refusal:
-                raise LaneError(refusal)
-            ctx.MACHINE["guard"] = answer["guard"]  # the exec-time guard the lane's pane runs there
         if rex:
             # Only a peer that keeps Rex mirrors closes the lane's block there (an older one would use Herdr).
             if (version or remote("version", timeout=60)).get("rex_mirror") is not True:
@@ -451,8 +426,6 @@ def start(args: argparse.Namespace) -> int:
                 raise LaneError(f"{ctx.MACHINE['label']}: no lane runner there: sync the mux component there")
             if not peer.get("harness"):
                 raise LaneError(f"{ctx.MACHINE['label']}: no {args.kind} on its PATH there")
-            if peer.get("guard_checked") is not True:  # an older runner starts the harness without its guard
-                raise LaneError(RUNNER_UNCHECKED.format(label=ctx.MACHINE["label"]))
             ctx.MACHINE["peer"] = peer
         else:
             guarded, routed = close_capabilities(version)
@@ -471,7 +444,7 @@ def start(args: argparse.Namespace) -> int:
         coordinator = own["pane_id"] if own else None
         coordinator_workspace = args.workspace
     if ctx.SUB is not None:
-        # A coordinator lane's lane: its coordinator is the sub's own pane (its grant bound the caller to it), on
+        # A coordinator lane's lane: its coordinator is the sub's own pane (its record names it), on
         # whichever multiplexer the lane runs, never a pane the caller's variables name on the other one.
         coordinator = ctx.SUB.pane
         coordinator_workspace = ctx.SUB.workspace or (None if args.machine else args.workspace)
@@ -588,10 +561,10 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 raise LaneError(f"{taken}. Pick another --wt-branch, or pass --share-cwd for a read-only lane")
             print(f"warning: {taken} (a writer needs its own: --wt-branch)", flush=True)
         trust = None
-        # The lane marker, inherited by the harness: hooks key on it, and a lane cannot orchestrate; which start of
-        # that name this is (mux-job records it as its owner's generation, on Herdr as on Rex); then the
+        # The lane marker, inherited by the harness (hooks key on it; only a coordinator lane starts lanes); which
+        # start of that name this is (mux-job records it as its owner's generation, on Herdr as on Rex); then the
         # lane's own harness defaults (a lean Claude lane).
-        env = {**mux_shared.lane_marks({"": args.name, "_ALLOW": ",".join(args.allow), "_GENERATION": generation}),
+        env = {**mux_shared.lane_marks({"": args.name, "_GENERATION": generation}),
                **LANE_ENV.get(args.kind, {})}
         seeded = None
         # agy, Codex: trust for the session under the same-origin trust rule
@@ -608,17 +581,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                                 argv=argv, generation=generation)
         pane, tab = created["root_pane"]["pane_id"], created["tab"]["tab_id"]
         workspace = created.get("workspace_id") or workspace  # a session the start created on a Rex host
-        # The exec-time guard asks only this multiplexer about the lane's pane: a local lane's route as this
-        # coordinator reaches it; a lane elsewhere gets the one its machine resolves when it records the mirror.
-        route = None if ctx.MACHINE else guard_route(mux.name)
-        # A coordinator lane's grant to orchestrate is process-bound like a capability: without the route it fails
-        # closed, so the start warns about it too, --allow or not (issue #130).
-        orchestrates = bool(lane_depth(getattr(args, "role", None)).get("orchestrate"))
-        if not ctx.MACHINE and route is None and (lost := unrouted_grants(args.allow, orchestrates)):
-            print(f"warning: cannot find this machine's {mux.name} for {args.name}'s record: {lost}", flush=True)
         data = {"pane_id": pane, "tab_id": tab, "workspace_id": workspace, "kind": args.kind, "cwd": cwd,
                 "coordinator": coordinator, "coordinator_workspace": coordinator_workspace,
-                "allow": args.allow, "started": time.time(), "generation": generation,
+                "started": time.time(), "generation": generation,
                 **({"branch": args.wt_branch} if args.wt_branch else {}),
                 # The model and effort of the start, and the session it resumed (the only place that ID is kept:
                 # never in the log, the ledger or the output).
@@ -626,15 +591,14 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 **({"autocompact": window} if window else {}),
                 **({"role": role} if (role := getattr(args, "role", None)) else {}),  # resolved already (routing.py)
                 # Its place in the tree: depth (a root's lane 1, a coordinator lane's one deeper, `parent` named)
-                # and, with role coordinator, the grant to orchestrate (api.coordinator_grant reads these, the
+                # and, with role coordinator, the role to orchestrate (api.coordinator_lane reads these, the
                 # status tree and close --cascade the `parent`; depth_refusal bounded the depth).
                 **lane_depth(role),
                 # The role's primary it switched from and why (routed_check): shown by status, history, result.
                 **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),
                 **({"resume": resume} if resume else {}),
                 **({"session": ctx.MACHINE["session"]} if ctx.MACHINE and mux.name == "herdr" else {}),
-                **({"backend": mux.name} if mux.name != "herdr" else {}),
-                **({} if ctx.MACHINE else {ROUTE_KEY: route})}
+                **({"backend": mux.name} if mux.name != "herdr" else {})}
         with records_locked():  # a reader sees either the empty reservation or the whole record
             if not is_reservation(record, reservation):
                 raise LaneError(f"{args.name}: start reservation changed; stopped without replacing it")
@@ -649,10 +613,6 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                     raise LaneError(answer.get("error") or "record not confirmed")
                 mirrored = True
                 verified_mirror = answer.get("generation") == generation
-                # an older peer sends no such field
-                if answer.get("guard_route") is False and (lost := unrouted_grants(args.allow, orchestrates)):
-                    print(f"warning: {ctx.MACHINE['label']} cannot find its multiplexer for {args.name}'s mirror: "
-                          f"{lost}", flush=True)
             except LaneError as error:
                 # A guarded close may hold the name on the peer. Never launch without its publication.
                 raise LaneError(f"{args.name}: cannot record its mirror on {ctx.MACHINE['label']}: {error}") from None
@@ -668,7 +628,6 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 ledger.append(args.name, "admission", by=coordinator, **event)
         log(state_path(args.name, ".log"), f"started tab={tab} pane={pane} kind={args.kind}"
                                            + (f" machine={ctx.MACHINE['label']}" if ctx.MACHINE else "")
-                                           + (f" allow={','.join(args.allow)}" if args.allow else "")
                                            + (" resumed its session" if resume else "")
                                            + (f" fallback from {'/'.join(fallback['primary'].values())}"
                                               if (fallback := getattr(args, "fallback_from", None)) else ""))

@@ -185,7 +185,7 @@ class LaneRexTestCase(unittest.TestCase):
 
     def start(self, name: str, kind: str = "claude", mode: str = "idle", model: str | None = None, **env: str) -> dict:
         done = self.lane("start", name, "--kind", kind, *(["--model", model] if model else []), "--cwd", str(self.cwd),
-                         "--allow", "merge", FAKE_AGENT_MODE=mode, **env)
+                         FAKE_AGENT_MODE=mode, **env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence(name))
         return self.record(name)
 
@@ -215,28 +215,23 @@ LaneRexBase = LaneRexTestCase
 
 
 class LaneRexTest(LaneRexTestCase):
-    """start on Rex: the record, the runner, the exec-time guard, readiness and refusals (dialogs, send/wait/watch, status and close: test_lane_rex_*.py)."""
-    def test_every_harness_kind_runs_with_the_exec_time_guard(self) -> None:
-        """The runner puts the lane's shims first on PATH and adds its pre-push hook to git's configuration
-        before it runs the harness, for every kind; a GIT_CONFIG_COUNT already there is kept."""
-        shims = str(ROOT / "mux/lib/mux_lane/shims")
+    """start on Rex: the record, the runner, the lane marker, readiness and refusals (dialogs, send/wait/watch, status and close: test_lane_rex_*.py)."""
+    def test_every_harness_kind_runs_with_its_lane_marker(self) -> None:
+        """The runner starts every kind with the lane's marker (LOOMATIC_LANE, its generation) and nothing of the
+        retired exec-time guard (#167): no shims on PATH, no pre-push hook in git's configuration."""
         for kind, mode in (("claude", "idle"), ("codex", "idle"), ("pi", "idle"), ("agy", "idle")):
             with self.subTest(kind=kind):
                 # Pi on a subscription provider: a pi start without <provider>/<model> is refused (#160).
                 model = ["--model", "openai-codex/gpt-6.1-sol"] if kind == "pi" else []
-                done = self.lane("start", f"guard-{kind}", "--kind", kind, *model, "--cwd", str(self.cwd),
+                done = self.lane("start", f"lane-{kind}", "--kind", kind, *model, "--cwd", str(self.cwd),
                                  "--share-cwd", FAKE_AGENT_MODE=mode)
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-                seen = self.agent_env(self.record(f"guard-{kind}")["pane_id"])
-                self.assertEqual((seen["LOOMATIC_LANE_SHIMS"], seen["former_lane_keys"]), (shims, []))
-                self.assertEqual(seen["PATH"].split(os.pathsep)[0], shims)
-                self.assertEqual(seen["PATH"].split(os.pathsep).count(shims), 1)
-                config = seen["git_config"]
-                pairs = {(config[f"GIT_CONFIG_KEY_{n}"], config[f"GIT_CONFIG_VALUE_{n}"].split(" ")[-1])
-                         for n in range(int(config["GIT_CONFIG_COUNT"]))}
-                self.assertEqual(pairs, {("hook.loomatic-lane-guard.event", "pre-push"),
-                                         ("hook.loomatic-lane-guard.command", "pre-push"),
-                                         ("hook.loomatic-lane-guard.enabled", "true")})
+                record = self.record(f"lane-{kind}")
+                seen = self.agent_env(record["pane_id"])
+                self.assertEqual((seen["LOOMATIC_LANE"], seen["LOOMATIC_LANE_GENERATION"], seen["former_lane_keys"]),
+                                 (f"lane-{kind}", record["generation"], []))
+                self.assertIsNone(seen["LOOMATIC_LANE_SHIMS"])
+                self.assertFalse(any(value.startswith("hook.") for value in seen["git_config"].values()), seen)
 
     def test_opus_non_coordinator_start_passes_autocompact_and_records_it_on_rex(self) -> None:
         started = self.lane(
@@ -273,7 +268,7 @@ class LaneRexTest(LaneRexTestCase):
         self.assertEqual(sorted(path.name for path in self.lanes.glob("lane-nowhere*")), [])
 
     def test_start_records_a_rex_lane_and_holds_the_harness_until_its_record(self) -> None:
-        done = self.lane("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd), "--allow", "merge",
+        done = self.lane("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd),
                          FAKE_AGENT_MODE="idle")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("started lane-a", done.stdout)
@@ -282,8 +277,6 @@ class LaneRexTest(LaneRexTestCase):
         record = self.record("lane-a")
         self.assertEqual(record["backend"], "rex")
         self.assertEqual(record["workspace_id"], SESSION)
-        # The exec-time guard's route: the rex this coordinator ran and the endpoint its server answered on.
-        self.assertEqual(record["multiplexer"], {"program": str(self.bin / "rex"), "server": "unix:///fake/rex/server.sock"})
         self.assertEqual(record["coordinator"], CALLER)
         block = record["pane_id"]
         self.assertTrue(block.startswith("block:"))
@@ -291,7 +284,7 @@ class LaneRexTest(LaneRexTestCase):
         self.assertEqual(state["blocks"][block]["label"], "lane-a")
         self.assertEqual([w["label"] for w in state["windows"]], ["lane-a"])
         seen = self.agent_env(block)
-        self.assertEqual((seen["LOOMATIC_LANE"], seen["LOOMATIC_LANE_ALLOW"]), ("lane-a", "merge"))
+        self.assertEqual(seen["LOOMATIC_LANE"], "lane-a")
         self.assertEqual(seen["LOOMATIC_LANE_GENERATION"], record["generation"])
         self.assertEqual(seen["former_lane_keys"], [])  # the former names are written no more
         self.assertEqual(seen["ENABLE_CLAUDEAI_MCP_SERVERS"], "false")  # the lean Claude lane defaults

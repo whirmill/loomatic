@@ -243,9 +243,9 @@ def pytest_suite(jobs: str, extra: list[str], env: dict[str, str], retries: Retr
     return True
 
 
-# The lane engine `lane` runs, its helpers, the lane authority guard (mux component), the heavy-slot module its
-# heavy_report() imports, the Rex client its Rex backend imports and the Herdr library its Herdr backend imports
-LANE_ENGINE = ("mux/lib/mux_lane/", "mux/lib/mux_shared.py", "mux/lib/lane_auth/", "mux/lib/lane_authority.py",
+# The lane engine `lane` runs, its helpers, the heavy-slot module its heavy_report() imports, the Rex client its Rex
+# backend imports and the Herdr library its Herdr backend imports
+LANE_ENGINE = ("mux/lib/mux_lane/", "mux/lib/mux_shared.py",
                "mux/lib/lane_session.py", "mux/lib/mux_heavy.py", "mux/lib/mux_rex/client.py",
                "mux/lib/herdr_shared.py", "mux/lib/herdr_events.py")
 # mux-job, which Pi's job_wait runs (check_pi_packages.mjs): its launchers, dispatcher, core and both backends (the

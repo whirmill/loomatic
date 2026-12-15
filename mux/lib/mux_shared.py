@@ -4,14 +4,13 @@ the exit-69 placeholder for an unimplemented combination (not_implemented), and 
 them (the end of this file): their capabilities (Capability, CAPABILITIES, require_capability: docs/mux.md's
 table) and each tool's seams (SEAMS, seam_env).
 
-Imported by the lane engine (mux_lane), the lane authority guard's callers, the laneguard plugin, mux_heavy (which
+Imported by the lane engine (mux_lane), mux-job, mux-service, the laneguard plugin, mux_heavy (which
 lane-heavy runs) and herdr_shared (which re-exports these names for herdr-service); standard library only. Installed as ~/.local/lib/mux/mux_shared.py (mux component).
 """
 from __future__ import annotations
 
 import contextlib
 import enum
-import importlib.machinery
 import json
 import os
 import re
@@ -32,7 +31,7 @@ from typing import NoReturn
 def replace_file(path: Path, data: str | bytes, *, fsync: bool = True) -> None:
     """Replace `path` with `data` atomically: a temporary file in the same directory, then `os.replace`.
 
-    A reader in another process (the lane authority guard, laneguard, forge-task, git-ff-default, lane
+    A reader in another process (laneguard, forge-task, git-ff-default, lane
     status, lane-heavy status) sees the old content or the new, never part of one; a write that fails leaves
     the old content and no temporary file. The temporary name starts with "." and ends with ".tmp", so no
     record glob (*.lane, *.mirror, *.json) matches it, and the lane engine's prune_state removes one a killed
@@ -233,16 +232,15 @@ def lane_env_float(suffix: str, default: float) -> float:
 
 # ---------------------------------------------------------------- a service started from a lane
 
-UNNAMED_LANE = "(unnamed)"  # lane_authority.UNNAMED_LANE: a lane whose name is gone
-LANE_VAR = "LOOMATIC_LANE"  # every lane variable: LOOMATIC_LANE<suffix> ("", "_ALLOW", "_GENERATION", ...)
-LANE_HOOK_PREFIX = "hook.loomatic-lane-guard."  # the lane's pre-push hook keys (lane_authority.lane_exec_env)
-# What only lane start (and the lane's exec-time guard after it) sets in a lane's environment.
+UNNAMED_LANE = "(unnamed)"  # a lane whose name is gone
+LANE_VAR = "LOOMATIC_LANE"  # every lane variable: LOOMATIC_LANE<suffix> ("", "_GENERATION", "_SERVICE", ...)
+# What only lane start (and a service it started) sets in a lane's environment; _SHIMS and _PYTHON only in a lane
+# started before the lane authority guard's retirement (#167), whose exec-time guard set them.
 LANE_MARKERS = tuple(LANE_VAR + suffix for suffix in ("_SHIMS", "_PYTHON", "_GENERATION", "_SERVICE"))
 # What a lane started before the rename to Loomatic carries instead: never read for a lane's name or anything
 # else, only counted as a mark of a lane whose name is gone (lane_caller), so such a lane is refused like one,
 # never served as a root (fail closed).
 FORMER_LANE_VAR = "DOTFILES_LANE"
-FORMER_LANE_HOOK_PREFIX = "hook.dotfiles-lane-guard."
 
 
 def lane_var(suffix: str = "", env: Mapping[str, str] | None = None) -> str:
@@ -265,7 +263,7 @@ def in_lane_env(env: Mapping[str, str] | None = None) -> bool:
 
 
 def lane_marks(values: Mapping[str, str]) -> dict[str, str]:
-    """The lane variables to export: {"": name, "_ALLOW": caps, ...} -> {"LOOMATIC_LANE": name, ...}."""
+    """The lane variables to export: {"": name, "_GENERATION": generation, ...} -> {"LOOMATIC_LANE": name, ...}."""
     return {LANE_VAR + suffix: value for suffix, value in values.items()}
 
 
@@ -273,8 +271,7 @@ def lane_caller(env: Mapping[str, str] | None = None) -> str | None:
     """The lane this process runs in, from its environment: LOOMATIC_LANE, else the lane whose record on this
     machine names the caller's pane (HERDR_PANE_ID or REX_BLOCK, as mux_lane.api.caller_lane reads it), else ""
     (a lane whose name is gone) when any other mark of a lane is there (LANE_MARKERS, a variable of a lane started
-    before the rename, a PATH entry holding lane-shim.sh, a key of the lane's pre-push hook, current or former, in
-    GIT_CONFIG_KEY_n); None outside a lane. Only lane start sets any of them."""
+    before the rename); None outside a lane. Only lane start sets any of them."""
     source = os.environ if env is None else env
     named = lane_var("", source)
     if named:
@@ -283,12 +280,6 @@ def lane_caller(env: Mapping[str, str] | None = None) -> str | None:
     if named:
         return named
     if in_lane_env(source) or any(source.get(key) for key in LANE_MARKERS):
-        return ""
-    for entry in (source.get("PATH") or "").split(os.pathsep):
-        if entry and os.path.isfile(os.path.join(entry, "lane-shim.sh")):
-            return ""
-    if any(key.startswith("GIT_CONFIG_KEY_") and value.lower().startswith((LANE_HOOK_PREFIX, FORMER_LANE_HOOK_PREFIX))
-           for key, value in source.items()):
         return ""
     return None
 
@@ -323,131 +314,27 @@ def lane_of_pane(env: Mapping[str, str]) -> str | None:
     return None
 
 
-class RegularFileLoader(importlib.machinery.SourceFileLoader):
-    """lane_authority.py's loader, by the rules of the guard's own (lane_authority._RegularFileLoader, issue #124):
-    it reads the source or its pyc only when it is a regular file. A FIFO, device or directory planted at either is
-    opened without blocking and refused (OSError) before any read: a refused pyc is skipped for the source, as the
-    import system skips an unreadable one, and a refused source fails the load (fail closed). Read through the
-    descriptor it checked, so the file cannot be swapped in between (issue #130). Only the source itself and a pyc of
-    it in __pycache__ beside it are read, none of them through a symbolic link (O_NOFOLLOW,
-    path_stats by lstat): a pyc elsewhere (a cache prefix) is refused for the source, and a linked source fails
-    (issue #130)."""
-
-    def path_stats(self, path: str) -> dict[str, float]:
-        # The source's own entry, never a link's target: a linked source fails its stat, so no pyc is checked
-        # against it and its read below fails the load.
-        status = os.lstat(path)
-        if not stat.S_ISREG(status.st_mode):
-            raise OSError(f"the lane authority guard reads regular files only, not {path}")
-        return {"mtime": status.st_mtime, "size": status.st_size}
-
-    def get_data(self, path: str) -> bytes:
-        folder, name = os.path.split(self.path)
-        parent, cached = os.path.split(path)
-        if path == self.path:
-            steps = [name]
-        elif (os.path.split(parent) == (folder, "__pycache__") and cached.startswith(name.rpartition(".")[0] + ".")
-              and cached.endswith(".pyc")):
-            steps = ["__pycache__", cached]
-        else:  # a pyc elsewhere (a cache prefix) or any other file: never read
-            raise OSError(f"the lane authority guard reads its own tree only, not {path}")
-        cloexec = getattr(os, "O_CLOEXEC", 0)
-        directory = os.open(folder, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | cloexec)
-        try:
-            for step in steps[:-1]:
-                inner = os.open(step, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | cloexec,
-                                dir_fd=directory)
-                os.close(directory)
-                directory = inner
-            descriptor = os.open(steps[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | cloexec, dir_fd=directory)
-        finally:
-            os.close(directory)
-        try:
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                raise OSError(f"the lane authority guard reads regular files only, not {path}")
-            chunks = []
-            while chunk := os.read(descriptor, 1 << 20):
-                chunks.append(chunk)
-            return b"".join(chunks)
-        finally:
-            os.close(descriptor)
-
-
-def lane_authority():
-    """The lane authority guard beside this file (lane_authority.py: ~/.local/lib/mux or mux/lib), loaded by its
-    path (another lane_authority on sys.path, such as ~/.local/lib/herdr's former-path shim, never counts) and read
-    as regular files only (RegularFileLoader), from source when its pyc is unreadable or not a regular file;
-    never from a caller's cache directory (sys.pycache_prefix cleared while it loads); sys.dont_write_bytecode and
-    sys.pycache_prefix restored after."""
-    import importlib.util
-    path = Path(__file__).resolve().parent / "lane_authority.py"
-    loaded = sys.modules.get("_mux_lane_authority")
-    if loaded is not None and getattr(loaded, "__file__", None) == str(path):
-        return loaded
-    spec = importlib.util.spec_from_file_location("_mux_lane_authority", path,
-                                                  loader=RegularFileLoader("_mux_lane_authority", str(path)))
-    if spec is None or spec.loader is None or not path.is_file():
-        raise RuntimeError(f"the lane authority guard is missing ({path}): sync the mux component")
-    bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    # No caller's cache directory (PYTHONPYCACHEPREFIX, -X pycache_prefix): only the pyc beside the source counts,
-    # as under the guard hooks' -I (issue #130).
-    prefix, sys.pycache_prefix = sys.pycache_prefix, None
-    try:
-        try:
-            return _exec_guard(spec)
-        except (EOFError, ValueError, ImportError, TypeError):
-            # An unreadable lane_authority.<tag>.pyc (truncated: EOFError; bad data: ValueError; a non-code object:
-            # ImportError; an unhashable marshalled member: TypeError): once more from source, as the guard's entry
-            # loads its package (os.devnull is never a directory, so no pyc is read there; none is written). A
-            # second failure is raised (issue #118).
-            sys.pycache_prefix = os.devnull
-            return _exec_guard(spec)
-    finally:
-        sys.dont_write_bytecode, sys.pycache_prefix = bytecode, prefix
-
-
-def _exec_guard(spec):
-    """A fresh module of `spec` (lane_authority.py) executed under _mux_lane_authority, or no such module."""
-    import importlib.util
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["_mux_lane_authority"] = module  # its dataclasses resolve their module there
-    try:
-        spec.loader.exec_module(module)
-    except BaseException:
-        sys.modules.pop("_mux_lane_authority", None)
-        raise
-    return module
-
-
-def service_guard_env(lane: Mapping[str, object], env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """What the command of a service started from `lane` (its record's `lane`) adds to its environment: the lane's
-    markers and exec-time guard (lane_authority.service_env). Raises RuntimeError when the guard cannot be set up."""
-    try:
-        module = lane_authority()
-        return module.service_env(dict(lane), dict(os.environ if env is None else env))
-    except RuntimeError:
-        raise
-    except Exception as error:  # noqa: BLE001 - an unreadable or older guard: no guard, so no service
-        raise RuntimeError(f"the lane's exec-time guard cannot be set up: {error}") from None
+def service_lane_env(lane: Mapping[str, object]) -> dict[str, str]:
+    """What the command of a service started from `lane` (its record's `lane`, {"name"}; an older record's "allow"
+    is ignored) adds to its environment: the lane's markers, LOOMATIC_LANE (never empty: UNNAMED_LANE for one whose
+    name was gone) and LOOMATIC_LANE_SERVICE (a service window), so the lane's rules (notifications, direnv) hold
+    there too."""
+    name = lane.get("name")
+    return lane_marks({"": name if isinstance(name, str) and name else UNNAMED_LANE, "_SERVICE": "1"})
 
 
 def service_lane(given: Mapping[str, object] | None = None, env: Mapping[str, str] | None = None
                  ) -> dict[str, str] | None:
     """The lane a service starts for: the caller's own (lane_caller), else `given` (the lane a caller on another
     machine forwarded with --lane-guard, or a restart's recorded one), else None; its name, or the lane's
-    unnamed marker (lane_authority.UNNAMED_LANE) for one whose name is gone. It holds no capability in the service
-    window: no allow list is recorded, and none the caller says (LOOMATIC_LANE_ALLOW, --lane-allow) is trusted. A
-    lane is checked at once: when its exec-time guard cannot be set up here this raises RuntimeError, and the
-    service refuses to start."""
+    unnamed marker (UNNAMED_LANE) for one whose name is gone."""
     source = os.environ if env is None else env
     name = lane_caller(source)
     if name is None and given is not None:
         name = str(given.get("name") or "")
     if name is None:
         return None
-    lane = {"name": name or UNNAMED_LANE, "allow": ""}
-    service_guard_env(lane, source)
-    return lane
+    return {"name": name or UNNAMED_LANE}
 
 
 def call_s_env(env: Mapping[str, str] | None = None) -> str | None:

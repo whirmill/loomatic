@@ -429,7 +429,7 @@ def trusted():
 
 state_dir = Path(os.environ["XDG_STATE_HOME"]) / "lane"
 lane = os.environ.get("LOOMATIC_LANE", "")
-seen = {key: os.environ.get(key) for key in ("LOOMATIC_LANE", "LOOMATIC_LANE_ALLOW", "LOOMATIC_LANE_GENERATION",
+seen = {key: os.environ.get(key) for key in ("LOOMATIC_LANE", "LOOMATIC_LANE_GENERATION",
                                              "ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_DISABLE_ARTIFACT",
                                              "LOOMATIC_LANE_SHIMS", "PATH")}
 seen["git_config"] = {key: value for key, value in os.environ.items() if key.startswith("GIT_CONFIG_")}

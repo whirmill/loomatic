@@ -87,7 +87,8 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertIn("need a decision", (self.lanes / "lane-r.checkpoints").read_text())
         self.assertIn("notice: Lane lane-r: checkpoint: need a decision", noted.stderr)
         self.assertFalse((self.lanes / "notices.jsonl").exists())  # the retired lane guard's spool is gone
-        nested = self.lane("send", "lane-r", "hi", REX_BLOCK=block, LOOMATIC_LANE="lane-r")
+        nested = self.lane("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd), REX_BLOCK=block,
+                           LOOMATIC_LANE="lane-r")
         self.assertNotEqual(nested.returncode, 0)
         self.assertIn("refused inside lane lane-r", nested.stderr)
         self.assertIn("lane checkpoint", nested.stderr)
@@ -225,20 +226,20 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
 
-    def test_a_lane_without_its_marker_cannot_orchestrate_through_the_other_launcher(self) -> None:
+    def test_a_lane_without_its_marker_cannot_start_lanes_through_the_other_launcher(self) -> None:
         # LOOMATIC_LANE is unset (a stripped environment): the caller's own pane is found on its multiplexer.
         record = self.start("lane-m")
-        nested = self.lane("send", "lane-m", "hi", "--no-wait", tool=HERDR_LANE, MUX_BACKEND="herdr", REX_BLOCK=record["pane_id"],
-                           CLAUDE_CODE_SESSION_ID="lane-session")
+        nested = self.lane("start", "nested-1", "--kind", "claude", "--cwd", str(self.cwd), tool=HERDR_LANE,
+                           MUX_BACKEND="herdr", REX_BLOCK=record["pane_id"], CLAUDE_CODE_SESSION_ID="lane-session")
         self.assertNotEqual(nested.returncode, 0)
         self.assertIn("refused inside lane lane-m", nested.stderr)
         self.herdr_backend_lane_record("herdr-x", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-x",))
-        nested = self.lane("send", "lane-m", "hi", "--no-wait", REX_BLOCK="", HERDR_PANE_ID="w1:p2", MUX_BACKEND="rex",
-                           CLAUDE_CODE_SESSION_ID="lane-session", **herdr)
+        nested = self.lane("start", "nested-2", "--kind", "claude", "--cwd", str(self.cwd), REX_BLOCK="",
+                           HERDR_PANE_ID="w1:p2", MUX_BACKEND="rex", CLAUDE_CODE_SESSION_ID="lane-session", **herdr)
         self.assertNotEqual(nested.returncode, 0)
         self.assertIn("refused inside lane herdr-x", nested.stderr)
-        self.assertNotIn("> hi", self.screen(record["pane_id"]))
+        self.assertFalse((self.lanes / "nested-1.lane").exists() or (self.lanes / "nested-2.lane").exists())
 
     def test_a_rex_start_counts_live_herdr_backend_lanes(self) -> None:
         self.herdr_backend_lane_record("herdr-w", "w1:p2")

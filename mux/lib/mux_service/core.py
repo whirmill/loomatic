@@ -273,8 +273,8 @@ def machine_option(word: str) -> bool:
 def remote_args(argv: list[str], lane: str | None) -> list[str]:
     """The command line to run on the machine --machine names: every --machine dropped (abbreviated or not, so the
     remote runs it there and makes no second hop) and, from a lane (`lane`: its name), the hidden --lane-guard on
-    start and restart, so the remote runs the command with that lane's exec-time guard there (an older remote,
-    which does not know the option, refuses to start it). Its name only: no capability there."""
+    start and restart, so the remote runs the command with that lane's markers there (an older remote, which does
+    not know the option, refuses to start it). Its name only."""
     split = argv.index("--") if "--" in argv else len(argv)
     options, command = argv[:split], argv[split:]
     stripped: list[str] = []
@@ -292,7 +292,7 @@ def remote_args(argv: list[str], lane: str | None) -> list[str]:
 
 def given_lane(args: argparse.Namespace) -> dict[str, str] | None:
     """The lane --lane-guard names (a caller in a lane on another machine); --lane-allow, which an older caller
-    sends, is never trusted: a service window holds no capability."""
+    sends, is ignored."""
     if getattr(args, "lane_guard", None) is None:
         return None
     return {"name": args.lane_guard}
@@ -574,12 +574,8 @@ class ServiceCore:
 
     def start_lane(self, name: str, given: dict | None) -> dict | None:
         """The lane this start runs its command for (mux_shared.service_lane): the caller's, else `given` (a
-        restart's recorded lane, or --lane-guard from a caller on another machine); its exec-time guard must be
-        usable here, or no start."""
-        try:
-            return mux_shared.service_lane(given)
-        except RuntimeError as error:
-            raise ServiceError(f"{name} is started from a lane, but {error}; so it does not start") from None
+        restart's recorded lane, or --lane-guard from a caller on another machine)."""
+        return mux_shared.service_lane(given)
 
     def restart_target(self, name: str, workspace: str | None, pinned: str | None,
                        override: bool) -> tuple[str, str | None] | None:

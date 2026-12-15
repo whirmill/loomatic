@@ -213,8 +213,6 @@ def recovery(lane: str, record: dict) -> str:
         start += ["--wt-branch", str(record["branch"])]
     if record.get("machine"):
         start += ["--machine", str(record["machine"])]
-    if record.get("allow"):
-        start += ["--allow", ",".join(record["allow"])]
     if record.get("brief") and record.get("brief_result"):
         send = (shlex.join([tool, "send", lane, "--until-file", str(record["brief_result"]), kickoff(record)])
                 + " (its existing brief, resent as is)")
@@ -288,9 +286,6 @@ def quota_main(args: argparse.Namespace) -> int:
             if row.get("error"):
                 print(f"  error: {row['error']}")
         return 0
-    from .api import refuse_in_lane
-    # A marker is a fact about a shared account: a coordinator lane may set one; clearing them is a root's.
-    refuse_in_lane(f"quota {action}", coordinator_ok=action == "mark")
     if action == "mark":
         if not args.target:
             raise LaneError("quota mark needs a role or a route key")
