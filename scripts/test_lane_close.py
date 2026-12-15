@@ -229,26 +229,36 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(self.record("lane-r")["generation"], "foreign-generation")
         self.assertEqual(lane_events(self.base / "xdg/lane", "lane-r")[-1]["ev"], "result")
 
-    def test_close_leaves_another_live_coordinators_lane_unless_taken_over(self) -> None:
+    def test_another_live_coordinators_lane_is_driven_and_closed_and_status_shows_its_coordinator(self) -> None:
+        """#159: the pane that started a lane (its record's `coordinator`) is shown, never a refusal: another pane
+        sends to it without a warning or a guard event, and closes it, by hand or with --close-on-done."""
         state = json.loads(self.state.read_text())
         state["panes"].append({"pane_id": "w1:p9", "tab_id": "w1:t9", "workspace_id": "w1", "label": "other",
                                "agent_session": {"value": "other-session"}})
         self.state.write_text(json.dumps(state))
         self.run_tool("start", "lane-o", "--kind", "claude", "--cwd", str(self.cwd), CLAUDE_CODE_SESSION_ID="other-session")
-        refused = self.run_tool("close", "lane-o")
-        self.assertEqual(refused.returncode, 1)
-        self.assertIn("lane-o: started by coordinator pane w1:p9, which is still open", refused.stdout)
-        auto = self.run_tool("wait", "lane-o", "--until-file", str(self.result_file("RESULT: done\n")), "--close-on-done")
-        self.assertIn("ends with 'RESULT: done'", auto.stdout)
-        self.assertIn("--close-on-done: lane-o: started by coordinator pane w1:p9", auto.stdout)
-        self.assertEqual(self.calls_of("pane close"), [])
+        self.assertEqual(self.record("lane-o")["coordinator"], "w1:p9")
         self.assertEqual(self.run_tool("status", "--json").stdout.strip(), "[]")  # not this caller's lane
+        listed = self.run_tool("status", "--all")
+        self.assertIn("  coordinator: w1:p9", listed.stdout)
+        sent = self.run_tool("send", "lane-o", "hello", "--no-wait")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        self.assertNotIn("warning", sent.stderr)
+        self.assertNotIn("guard", [row["ev"] for row in lane_events(self.base / "xdg/lane", "lane-o")])
+        self.assertEqual(self.record("lane-o")["coordinator"], "w1:p9")  # sending never moves it
         checkpoints = self.base / "xdg/lane/lane-o.checkpoints"
         checkpoints.write_text('{"text": "x"}\n')
-        taken = self.run_tool("close", "lane-o", "--take-over")
-        self.assertIn("lane-o: pane w1:p3 closed and released", taken.stdout)
+        closed = self.run_tool("close", "lane-o")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertIn("lane-o: pane w1:p3 closed and released", closed.stdout)
         self.assertFalse(checkpoints.exists())
         self.assertIn("closed pane w1:p3", (self.base / "xdg/lane/lane-o.log").read_text())
+        self.run_tool("start", "lane-p", "--kind", "claude", "--cwd", str(self.cwd), CLAUDE_CODE_SESSION_ID="other-session")
+        auto = self.run_tool("wait", "lane-p", "--until-file", str(self.result_file("RESULT: done\n")), "--close-on-done")
+        self.assertIn("ends with 'RESULT: done'", auto.stdout)
+        self.assertIn("--close-on-done: lane-p: pane ", auto.stdout)
+        self.assertIn("closed and released", auto.stdout)
+        self.assertFalse((self.base / "xdg/lane/lane-p.lane").exists())
 
     def test_an_orphaned_lane_is_marked_and_closes_freely(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))

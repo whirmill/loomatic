@@ -282,7 +282,7 @@ target = "~/.local/lib/mux/mux_job"
 type = "dir"
 backup = true
 
-# Before mux_dispatch and mux_lane: the handoff and the lane Rex backend import its Rex client (mux_rex.client).
+# Before mux_dispatch and mux_lane: the lane Rex backend imports its Rex client (mux_rex.client).
 [[components.mux.sync_roots]]
 source = "mux/lib/mux_rex"
 target = "~/.local/lib/mux/mux_rex"
@@ -329,12 +329,6 @@ backup = true
 [[components.mux.sync_roots]]
 source = "mux/lib/mux_notify.py"
 target = "~/.local/lib/mux/mux_notify.py"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "mux/lib/foreground_advice.py"
-target = "~/.local/lib/mux/foreground_advice.py"
 type = "file"
 backup = true
 
@@ -1717,7 +1711,7 @@ version_command = ["rex", "version"]
 version_regex = '(?m)^rex ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
 pinned_version = "1.0.1"
 managed_only = true
-consequences = ["Linux (glibc x64/ARM64) only: exactly rex 1.0.1 (stable build fd6318a2), the SHA-256-verified official tarball under ~/.local/share/rex/1.0.1, linked from ~/.local/bin/rex; a different ~/.local/bin/rex moves to the bootstrap backup. On macOS ~/.local/bin/rex is the rex component's shim.", "Never writes, enables, starts or restarts the systemd units rex server install owns; a running server keeps its version until the user restarts it, and the machine report names the drift.", "Moving the pin is a repository change: the version, release commit and both SHA-256 from the stable release API."]
+consequences = ["Linux (glibc x64/ARM64) only: exactly rex 1.0.1 (stable build fd6318a2), the SHA-256-verified official tarball under ~/.local/share/rex/1.0.1, linked from ~/.local/bin/rex; a different ~/.local/bin/rex moves to the bootstrap backup. On macOS ~/.local/bin/rex is the rex component's shim.", "Never writes, enables, starts or restarts the systemd units rex server install owns; a running server keeps its version until the user restarts it.", "Moving the pin is a repository change: the version, release commit and both SHA-256 from the stable release API."]
 
 [dependencies.rex.installers.default]
 method = "archive-release"

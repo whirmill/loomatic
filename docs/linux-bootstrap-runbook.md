@@ -80,10 +80,7 @@ server once from the machine that runs Rex.app with `rex server install --label 
 `ExecStart` is `~/.local/bin/rex`, and turns lingering on). The copy it installs
 in `~/.local/bin` is replaced by the pinned link (and kept in the backup). A
 running server keeps its version until it restarts; `systemctl --user restart
-rex.service` ends its sessions, so it stays the user's call. The machine report
-warns when a macOS Rex.app, or a Linux host's running server, is not at the pin,
-and when a Rex host has no rex, a server that does not answer, or an API revision
-outside the range the reporting machine's rex speaks;
+rex.service` ends its sessions, so it stays the user's call;
 `bootstrap.py pins` reads Rex's release index. Moving the pin: the version, the
 release commit and both SHA-256 from `https://blob.superlogical.com/api/releases/rex/stable`.
 
@@ -112,11 +109,6 @@ sudo rm /etc/ssh/sshd_config.d/50-clientalive.conf
 sudo sshd -t
 sudo systemctl reload sshd
 ```
-
-The machine report checks saved Linux machines using files readable by the
-connecting user. It warns when no `ClientAliveInterval` directive is visible;
-when sshd configuration files cannot be read, it prints a note instead of
-assuming the setting is absent.
 
 ## Opt-in tools
 
@@ -233,7 +225,7 @@ checks run offline against what this machine has installed
 Conflicting files move into one directory per run,
 `~/.local/state/loomatic/backups/<YYYYmmdd-HHMMSS>/`, laid out like the home;
 the 10 most recent runs are kept. Retention, and the older backup directories
-the machine report names for removal by hand, are described in
+to remove by hand, are described in
 [install behavior](bootstrap.md#install-behavior).
 
 ## Bootstrap TODO

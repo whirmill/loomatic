@@ -1,8 +1,7 @@
 """A harness session a lane resumes (`lane start --resume SESSION`, the manual path): the per-kind resume
 arguments.
 
-The shared core of `mux handoff` (mux_dispatch/handoff.py, which builds a Herdr coordinator's resume command
-with resume_argv) and of `lane start --resume`. A lane's other flags (model, effort, access) come from its
+The core of `lane start --resume`. A lane's other flags (model, effort, access) come from its
 start record (starting.agent_args), so a resume never widens what the lane may do. The session ID is no secret,
 but it is kept out of logs, the ledger and printed plans: only the start record holds it.
 """

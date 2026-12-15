@@ -49,7 +49,7 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 - `python3 scripts/bootstrap.py install --yes [--skip-dependency-install]`: install or refresh into `$HOME`.
 - `python3 scripts/bootstrap.py install --yes --changed-since installed`: sync only what changed since the last
   full install.
-- `python3 scripts/check_all.py`: the local gate, pytest around (`--changed`, `--runtime-only`, `--machine`, `--jobs`,
+- `python3 scripts/check_all.py`: the local gate, pytest around (`--changed`, `--runtime-only`, `--jobs`,
   `-- PYTEST-ARGS`); `uv run pytest scripts/test_<area>.py` for focused tests; `uv run ruff check` to lint.
 - `python3 scripts/render_contracts.py [--write]`: check or regenerate the root contracts.
 
@@ -69,7 +69,7 @@ pull requests target `develop` and run no CI: before their merge, the lane's foc
 scripts/check_all.py --changed` on the workstation and the review. Each plan stage reaches main with one `develop ->
 main` promotion pull request, which needs `check_all.py --changed --runtime-only` on the workstation plus CI's
 `pr-gate` (Ubuntu: ruff and the full suite) green on its head commit; `full-gate` runs the full suite on macOS and
-Linux nightly; `check_all.py --changed --machine <label>` runs on main after a promotion.
+Linux nightly; `check_all.py --changed` runs on main after a promotion.
 Pending, skipped or failed CI is never passing; report a failed Linux job too. Fix Linux issues when observed.
 
 ## Commits and pull requests

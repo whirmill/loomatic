@@ -90,8 +90,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     pinning.add_argument("--pin-selection", action="store_true",
                          help="Record the --components list as this machine's pinned selection in the install record: "
                               "later installs without --components and --changed-since installed select it instead of "
-                              "the platform defaults (an overlay's selection still adds to it), and check_machines "
-                              "judges the machine against it. The run advances the record like a full install.")
+                              "the platform defaults (an overlay's selection still adds to it). The run advances the record like a full install.")
     pinning.add_argument("--unpin-selection", action="store_true",
                          help="Forget the pinned selection: this install and later ones select the platform defaults.")
     install.add_argument("--mux-backend", choices=MUX_BACKENDS,

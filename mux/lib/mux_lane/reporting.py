@@ -199,6 +199,9 @@ def status(args: argparse.Namespace) -> int:
               + (f", own job {row['own_job']}" if row["own_job"] else "")
               + f"  wait {'armed' if row['wait_armed'] else 'none'}"
               + "".join(f"  [{mark}]" for mark in row["marks"]))
+        if row["coordinator"] and row["coordinator"] != (own or {}).get("pane_id"):
+            # Who started it, when not the caller: shown, never a refusal (any pane may send to or close it).
+            print(f"  coordinator: {row['coordinator']}")
         if row["parent"]:
             print(f"  parent: {row['parent']} (depth {row['depth']})")
         if row["branch"]:
@@ -476,8 +479,8 @@ def event_line(row: dict) -> str:
         where = f" on {row.get('owner_host') or 'another machine'}" if row.get("mirror") else ""
         parts.append(f"{row.get('guard')} {row.get('mode')}: {row.get('command')} on coordinator {row.get('owner')}"
                      f"{where}'s lane")
-    elif ev == "take-over":
-        parts.append(f"{row.get('command')} --take-over: coordinator {row.get('owner') or '(none)'} -> {row.get('to')}")
+    elif ev == "take-over":  # written before #159 retired taking a lane over; still read in older histories
+        parts.append(f"{row.get('command')} took it over: coordinator {row.get('owner') or '(none)'} -> {row.get('to')}")
     elif ev == "send-failed":
         parts.append(str(row.get("failure") or ""))
     elif ev == "admission":  # a lane_admission warning, or a refusal passed with --force

@@ -29,7 +29,6 @@ from .config import (
 )
 from .ctx import CURRENT
 from .errors import LaneError, StateLockBusy
-from .ownership import judge
 from .processes import async_list, detach, own_group, replace_running, running_wait, stopped_message, wake
 from .remote import remote
 from .results import result_line
@@ -110,8 +109,8 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     pid_path = state_path(args.lane, ".pid")
     running = running_wait(pid_path, args.lane)
 
-    # Every argument is judged before the ownership guard and before anything changes (a refused or invalid
-    # send changes no record, allocates nothing and sends nothing).
+    # Every argument is judged before anything changes (an invalid send changes no record, allocates nothing and
+    # sends nothing).
     note = ""
     if args.command == "send" and args.new_result and not LANE_NAME.fullmatch(args.lane):
         parser.error("--new-result needs the lane's name, not a pane ID")
@@ -136,16 +135,8 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     # Checkpoints end every wait; only a caller that sets `no_checkpoints` on the namespace (a test: the flag is
     # removed since #138) gets the settle-only wait.
     checkpoints = not getattr(args, "no_checkpoints", False)
-    if args.command == "send":
-        try:  # the lane_ownership guard (a LaneError: refused, nothing changed)
-            if drive := judge("send", args.lane, take_over_lane=args.take_over, here=getattr(args, "here", None)):
-                drive.apply()
-                snapshot = start_record(args.lane)
-        except LaneError as error:
-            print(f"{ctx.TOOL} send: {error}", file=sys.stderr)
-            return error.code
-        if args.brief:  # from the record as it is now: a --take-over names the new coordinator
-            args.text = kickoff(lane_record(args.lane))
+    if args.command == "send" and args.brief:
+        args.text = kickoff(lane_record(args.lane))
 
     path = state_path(args.lane, ".log")
     path.parent.mkdir(parents=True, exist_ok=True)

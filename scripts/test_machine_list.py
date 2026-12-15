@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The neutral machine list (forge/machine_list.py): Rex hosts first, Herdr machines as the fallback, one per
-SSH target, and its three users (forge-task finish is covered in test_forge_task.py); fake rex, herdr and ssh."""
+SSH target (its user, forge-task finish, is covered in test_forge_task.py); fake rex, herdr and ssh."""
 from __future__ import annotations
 
 import importlib
@@ -19,8 +19,6 @@ sys.dont_write_bytecode = True  # no __pycache__ in the skill or scripts
 sys.path.insert(0, str(ROOT / "skills/forge-pr-workflow/scripts"))
 sys.path.insert(0, str(ROOT / "scripts"))
 machine_list = importlib.import_module("forge.machine_list")
-check_machines = importlib.import_module("check_machines")
-check_all = importlib.import_module("check_all")
 
 # Each fake logs its argv, then answers from $FAKE_DIR/<name>.out (exit code in <name>.code, a delay in <name>.sleep).
 FAKE = """#!/bin/sh
@@ -200,7 +198,7 @@ class MachineListTests(Fakes):
         self.both()
         self.assertEqual(machine_list.saved_machines().machines[0].name, "box")
         # No choice: no source is this machine's, so every entry names its source; the shared target is kept once,
-        # in the fixed BACKENDS order, and records the other source (the machine report judges it by both).
+        # in the fixed BACKENDS order, and records the other source.
         config.unlink()
         listing = machine_list.saved_machines()
         self.assertIsNone(listing.local)
@@ -244,71 +242,6 @@ class MachineListTests(Fakes):
         listing = machine_list.saved_machines()
         self.assertEqual((listing.machines, listing.errors, listing.missing), ([], {}, {"rex", "herdr"}))
         self.assertEqual(listing.kinds(), "Herdr machine or Rex host")  # both named, this machine's first
-
-
-class UsersTests(Fakes):
-    """check_all.py --machine and the machine report on the same list."""
-
-    def test_check_all_saved_targets(self) -> None:
-        self.herdr([{"id": "m1", "label": "box2", "target": "me@box2", "enabled": True},
-                    {"id": "m2", "label": "off", "target": "me@off", "enabled": False}])
-        targets, warnings = check_all.saved_targets(["all"])
-        self.assertEqual((targets, warnings), ([("box2", "me@box2")], []))
-        self.assertEqual(check_all.saved_targets(["off", "m1"]), ([("off", "me@off"), ("box2", "me@box2")], []))
-        # Herdr only: the same wording as before Rex hosts.
-        self.assertEqual(check_all.saved_targets(["nowhere"])[1],
-                         ["WARNING machine nowhere: not a saved Herdr machine (herdr machine list)"])
-        self.rex([{"label": "box3", "endpoints": ["ssh://me@box3"]},
-                  {"label": "tailnet", "endpoints": ["tailnet.tail1234.ts.net"]}])
-        targets, warnings = check_all.saved_targets(["all"])
-        self.assertEqual(targets, [("box2", "me@box2"), ("box3 (Rex host)", "me@box3")])
-        self.assertEqual(warnings, ["WARNING machine tailnet (Rex host): skipped (no ssh:// endpoint to drive it "
-                                    "over SSH (endpoints: tailnet.tail1234.ts.net))"])
-        self.assertEqual(check_all.saved_targets(["nowhere"])[1], [
-            "WARNING machine nowhere: not a saved Herdr machine or Rex host (herdr machine list, rex hosts)"])
-        (self.base / "herdr.code").write_text("1")
-        targets, warnings = check_all.saved_targets(["box3"])
-        self.assertEqual(targets, [("box3 (Rex host)", "me@box3")])
-        self.assertEqual(warnings, ["WARNING --machine: herdr machine list failed: exit 1"])
-
-    def test_machine_report_probes_a_rex_host_without_herdr_status(self) -> None:
-        self.herdr([{"id": "m1", "label": "box2", "target": "me@box2", "enabled": True},
-                    {"id": "m2", "label": "down", "target": "me@down", "enabled": True},
-                    {"id": "m3", "label": "box3-herdr", "target": "me@box3", "enabled": True}])
-        self.rex([{"label": "box3", "endpoints": ["ssh://me@box3"]},
-                  {"label": "tailnet", "endpoints": ["tailnet.tail1234.ts.net"]},
-                  {"label": "paused", "endpoints": ["ssh://me@paused"], "enabled": False}])
-        # `herdr machine status --json`: this fake answers the list for any herdr call, so give status rows instead.
-        # box3's Herdr server is stopped: with Rex chosen here, a Rex host is still probed (Rex lanes need its Rex
-        # server only) and Herdr's state is a note.
-        status = [{"id": "m1", "status": "reachable"}, {"id": "m2", "status": "unreachable", "error": "timeout"},
-                  {"id": "m3", "status": "offline"}]
-        os.environ["MUX_BACKEND"] = "rex"
-        with mock.patch.object(check_machines, "herdr_states", return_value=({r["id"]: r for r in status}, None)):
-            machines, lines = check_machines.saved_machines()
-        self.assertEqual([(m.label, m.target, m.herdr, m.rex_host, m.herdr_state, m.rex_note) for m in machines],
-                         [("box3", "me@box3", False, True, "offline", False),
-                          ("box2 (Herdr machine)", "me@box2", True, False, None, False)])
-        self.assertEqual(lines, ["machine tailnet: skipped (no ssh:// endpoint to drive it over SSH "
-                                 "(endpoints: tailnet.tail1234.ts.net))",
-                                 "machine paused: disabled",
-                                 "WARNING machine down (Herdr machine): unreachable (timeout); lanes cannot run there"])
-        # The mirror with Herdr chosen here: box3 is Herdr's (box3-herdr); its Herdr being down is the warning, yet
-        # it is still probed since Rex saved it too, its Rex checks being notes.
-        os.environ["MUX_BACKEND"] = "herdr"
-        with mock.patch.object(check_machines, "herdr_states", return_value=({r["id"]: r for r in status}, None)):
-            machines, lines = check_machines.saved_machines()
-        self.assertEqual([(m.label, m.target, m.herdr, m.rex_host, m.herdr_state, m.rex_note) for m in machines],
-                         [("box2", "me@box2", True, False, None, False),
-                          ("box3-herdr", "me@box3", False, False, None, True)])
-        self.assertIn("WARNING machine box3-herdr: offline; Herdr lanes cannot run there (Rex saved it too: probed, "
-                      "its Rex checks are notes)", lines)
-        self.assertIn("WARNING machine down: unreachable (timeout); lanes cannot run there", lines)
-        # Rex hosts only: no herdr machine status call at all.
-        (self.bin / "herdr").unlink()
-        with mock.patch.object(check_machines, "herdr_states", side_effect=AssertionError("called")):
-            machines, _ = check_machines.saved_machines()
-        self.assertEqual([m.label for m in machines], ["box3 (Rex host)"])
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ Pins:
 - With the setting raised, nested coordinator lanes are covered by the `lane status` tree, `close --cascade`
   (deepest first; a working lane leaves its coordinator open), ancestor close and question escalation.
 - A remote coordinator lane starts lanes on its machine through its mirror.
-The grant's binding, capabilities, take-over and `lane remote` refusals: test_lane_coordinator_grant.py.
+The grant's binding, capabilities and `lane remote` refusals: test_lane_coordinator_grant.py.
 """
 from __future__ import annotations
 

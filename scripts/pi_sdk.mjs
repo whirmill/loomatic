@@ -3,9 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 
-// Split a shell command line into words like POSIX sh (and Python's shlex.split,
-// which check_machines.py uses on the same line): unquoted, 'single' and "double"
-// quoted parts, backslash escapes. The bootstrap shim quotes a path only when it
+// Split a shell command line into words like POSIX sh (and Python's shlex.split):
+// unquoted, 'single' and "double" quoted parts, backslash escapes. The bootstrap shim quotes a path only when it
 // needs it (shlex.quote); Homebrew's wrapper always double-quotes.
 export function shellWords(line) {
   const words = [];

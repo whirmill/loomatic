@@ -17,9 +17,6 @@ Offline, in this home ($HOME), as check_rex_runtime.py does for Rex: `herdr conf
 ~/.local/lib/mux/mux_herdr (the Herdr backends), mux_job (mux-job's core) and the Herdr library (herdr_shared.py
 and herdr_events.py, beside them) are installed and match the repository; the other shared mux/lib modules (mux_service,
 mux_lane, mux_dispatch, ...) are a warning when missing or different (check_rex_runtime.py judges mux_rex).
-
-Saved Herdr machines are reported by scripts/check_machines.py (the machine report, an ops tool
-outside the gate) against origin/main.
 """
 from __future__ import annotations
 

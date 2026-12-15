@@ -91,7 +91,7 @@ yourself. Details: `docs/orchestration.md`, "Tests and review".
 ## A coordinator out of quota
 
 A lane never becomes the coordinator. Only on the user's request, a new root they open outside every lane adopts the lanes
-(`lane status --all`, one `lane watch`, `lane close --take-over`): `docs/orchestration.md`, "Promoting a lane to coordinator".
+(`lane status --all`, one `lane watch`, `lane close`): `docs/orchestration.md`, "Promoting a lane to coordinator".
 
 ## Second opinion across harnesses
 

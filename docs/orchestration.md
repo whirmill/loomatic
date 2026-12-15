@@ -11,7 +11,7 @@ This runbook holds the rules; four topic documents hold the mechanics behind the
 
 | Document | What it covers |
 | --- | --- |
-| This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [develop flow](#gating-pull-requests-the-develop-flow), [tests and review](#tests-and-review), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) and [lane ownership](#lane-ownership), the [saved machine list](#the-saved-machine-list-rex-hosts-and-herdr-machines) |
+| This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [develop flow](#gating-pull-requests-the-develop-flow), [tests and review](#tests-and-review), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) and [who drives a lane](#who-drives-a-lane), the [saved machine list](#the-saved-machine-list-rex-hosts-and-herdr-machines) |
 | [orchestration-coordination.md](orchestration-coordination.md) | `lane start`/`send`/`wait`/`watch`/`close`/`status` in full: startup steps and workspace trust, result files, checkpoints, the event bus, many lanes, the lane engine, delivery records and acknowledgements, laneguard |
 | [orchestration-authority.md](orchestration-authority.md) | The lane authority guard: capabilities, records and their binding, the text guard and its parser, the exec-time guard, accepted gaps |
 | [orchestration-machines.md](orchestration-machines.md) | Lanes on other machines: setup, how remote lanes work, the remote call budget, mixed versions, lane directories, clones and memory |
@@ -134,16 +134,14 @@ gate runs once, where it can:
   when none runs, and says which), the runtime checks the diff since
   origin/main needs and no pytest suite; it ends with `[check_all]
   RUNTIME-ONLY passed (...)` or `[check_all] RUNTIME-ONLY FAILED at <check>`,
-  after any `[check_all] FLAKY` line, and refuses `--jobs`, `--machine-jobs`,
-  `--machine` and pytest arguments. Its `forge-task finish` closes the stage's
-  issues and runs the `[post_merge]` sync on the saved machines.
+  after any `[check_all] FLAKY` line, and refuses `--jobs` and pytest
+  arguments. Its `forge-task finish` closes the stage's issues and runs the
+  `[post_merge]` sync on the saved machines.
 - `full-gate` runs the full suite on macOS and Ubuntu nightly and on demand
   (`workflow_dispatch`).
 - After each promotion merges, the full gate runs on `main`: `python3
-  scripts/check_all.py --changed --machine <label>`, with the saved machines'
-  suites. A failure there stops the next promotion until it is fixed. The
-  machine report (`python3 scripts/check_machines.py`, warnings only) is a
-  separate ops tool, run after the post-merge installs.
+  scripts/check_all.py --changed`. A failure there stops the next promotion
+  until it is fixed.
 
 CI (generic GitHub-hosted runners, no saved machines) runs the whole suite,
 `uv run --locked python3 scripts/check_all.py` (pytest-xdist, one worker per
@@ -474,17 +472,17 @@ below the root) and never broadens authority
 - **What it may do.** From its own pane it runs `start`, `brief`, `put`,
   `send`, `wait`, `watch`, `allow`, `close`, `quota mark` and
   `prune --dry-run` like a coordinator; the contract has it drive the lanes it
-  started (the `lane_ownership` guard judges it like any caller). Each lane it
-  starts holds its depth + 1, `parent = <sub>` and its pane as `coordinator`
-  (`orchestrate` only with `--role coordinator`), on whichever multiplexer or
-  machine it runs (its `coordinator` is the sub's own pane, never one the
-  caller's variables name). `lane start` checks the depth once, before anything
-  is created: a coordinator lane at depth d starts lanes while
+  started (no code refuses another lane: [who drives a lane](#who-drives-a-lane)).
+  Each lane it starts holds its depth + 1, `parent = <sub>` and its pane as
+  `coordinator` (`orchestrate` only with `--role coordinator`), on whichever
+  multiplexer or machine it runs (its `coordinator` is the sub's own pane, never
+  one the caller's variables name). `lane start` checks the depth once, before
+  anything is created: a coordinator lane at depth d starts lanes while
   d <= `LANE_MAX_DEPTH` and a coordinator lane while d + 1 <= `LANE_MAX_DEPTH`
   (the default, 1: a root's sub starts plain lanes only, and they start none).
   It never grants a capability it does not hold itself (`start --allow`,
   `lane allow`). A
-  real `prune`, `quota clear`, `mux handoff` and the `lane remote` ops that
+  real `prune`, `quota clear` and the `lane remote` ops that
   write records or lane files (`watch` and `lanes` included: they record a result file and marker in a mirror and a
   `.remote-pid`), create a worktree or fast-forward a checkout (`worktree`, `fresh`) stay a root's.
 - **What grants it.** Its own record and the caller's process tree, never the environment: `refuse_in_lane()` lets it
@@ -507,15 +505,13 @@ below the root) and never broadens authority
   other lane, that lane only.
 - **Close.** `lane close <sub>` is refused while the sub still owns lanes, unless
   `--cascade` (closes them first, a nested sub's lanes before that sub; one that
-  does not close, a working one for example, leaves the sub open), you close
-  them yourself (a coordinator above the sub closes them as their ancestor,
-  without `--take-over`) or you take them over.
+  does not close, a working one for example, leaves the sub open) or you close
+  them yourself.
   `send`/`wait --close-on-done` on a sub that still owns lanes leaves it open
   the same way and names them; close it with `lane close <sub> --cascade`.
-- **Out of quota or crash.** At either level `--take-over` adopts: a root takes
-  over a sub (it keeps its grant and its lanes) or a sub's lane (which becomes
-  the root's own, `depth = 1`, no `parent`). A crashed sub's lanes are orphans,
-  closable by anyone.
+- **Out of quota or crash.** A root drives a sub or a sub's lane directly
+  ([who drives a lane](#who-drives-a-lane)); the records keep their tree. A
+  crashed sub's lanes are orphans.
 - **Limits.** Records are files of the same user: a sub that edits its own record defeats the grant, as with `allow`.
   `lane remote` trusts its SSH caller: the ops that write records or lane files refuse a caller whose lane variables are
   set, but a lane that drops them or SSHes to a machine reaches the peer protocol as a root would. A remote sub's lanes
@@ -568,69 +564,33 @@ Procedure (user-invoked):
 4. **Adopt.** `lane status --all` lists every lane record (without `--all`,
    the orphans of its own workspace or session). For each lane read
    `lane result <name>`, its checkpoints and `lane history <name>` (what the old
-   coordinator was told), and the brief in the lane's directory. To drive a lane
-   whose old coordinator pane is still open, add `--take-over` to the first
-   `send`, `allow`, `brief` or `put` ([lane ownership](#lane-ownership)): your
-   pane becomes its recorded coordinator.
+   coordinator was told), and the brief in the lane's directory. Drive them
+   from your pane as they are ([who drives a lane](#who-drives-a-lane)): their
+   records keep the old coordinator pane, so they stay under `lane status --all`.
 5. **Re-arm.** One `lane watch <a> <b> ...` over the working lanes: a new wait
    replaces an earlier one on the same lane, including one left by the old
    coordinator. The briefs still name the old coordinator pane, and the lane
    guard (laneguard on Herdr) addresses its coordinator notices to it, so the
    new root relies on its own waits.
-6. **Accept and close.** As usual, with `lane close <name> --take-over` while
-   the old coordinator's pane or block is still open (an orphan closes freely;
-   `--take-over` changes only who may close). A lane that should go on with
+6. **Accept and close.** As usual, with `lane close <name>`. A lane that should go on with
    coordinator work finishes its own assignment and is closed; that work
    starts again in a root, from a task-owned file.
 
-### Lane ownership
+### Who drives a lane
 
-Only a lane's coordinator (the pane that started it, `coordinator` in its start
-record) drives it. `lane send` (by name or pane ID), `allow`, `brief` and `put`
-from another pane go through the gated guard `lane_ownership`, judged as
-`lane close` judges its refusal: on the coordinator's own multiplexer (Rex or
-Herdr), on the coordinator's machine for a `--machine` lane, before anything
-reaches the lane's machine; an orphan (its coordinator pane gone) is anyone's.
-`wait` and `watch` re-arms send nothing and are not judged. The mode is
-`MUX_GUARD_LANE_OWNERSHIP` for one call, else `[guards] lane_ownership` in
-`~/.config/mux/config.toml`, else `warn`:
+A lane's start record keeps the pane that started it (`coordinator`). It decides
+what `lane status` lists without `--all` (your own lanes, and your workspace's
+orphans) and is shown for another pane's lane (a `coordinator:` line, `--json`
+`coordinator`), but it is never a refusal (#159): any root pane may `send` to,
+`allow`, `brief`, `put` into or `close` any lane, on Rex and Herdr alike, and
+none of them moves the lane to another coordinator. A coordinator lane still
+drives only the lanes it started ([sub-coordinators](#sub-coordinators-coordinator-lanes)).
 
-- `off`: silent.
-- `warn` (default): the command proceeds, prints one line naming the owner and
-  how to enforce, and logs a `guard` event in `lane history`.
-- `enforce`: refused (nothing changed) with one line naming the owner and
-  `--take-over`.
-
-`--take-over` on these commands, in any mode, records your pane as the lane's
-coordinator, says so and logs a `take-over` event (the lane moves to your
-`lane status`; a brief written then, or a `send --brief` kickoff, names your
-pane). Each command judges only once its own arguments and inputs are valid, so
-an invalid call changes no owner and logs nothing; `allow` on a `--machine`
-lane records its take-over only after that machine took the change (an
-unreachable machine leaves the coordinator as it was). Only `send` takes a pane
-ID.
-
-On a `--machine` lane's own machine only its mirror record exists: `send` there
-by name or pane ID is judged too, its coordinator always taken for another
-machine's live pane (its liveness cannot be asked there, and pane IDs may
-collide across machines). `warn` prints one line naming the coordinator and its
-host and logs the `guard` event in that machine's history of the lane;
-`enforce` refuses, `MUX_GUARD_LANE_OWNERSHIP=off` being the way through for one
-call; `--take-over` is refused there in any mode (the start record it changes
-is on the coordinator's machine). A Herdr pane's `REX_BLOCK`, inherited from
-the Rex terminal it runs in (`HERDR_ENV=1`, `MUX_BACKEND` not `rex`), is not
-taken as the caller's Rex block by this guard. `lane close` keeps its own
-refusal and `--take-over` whatever the mode. Every gated guard reads its mode
-the same way (`mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then
-`[guards] <key>`, else warn; an invalid value warns and reads as warn).
-
-### Break-glass multiplexer handoff (`mux handoff`)
-
-To vacate Rex or Herdr mid-session (moving a live coordinator between them over SSH) without a new conversation, use
-`mux handoff` (CLI-only, no focus; full reference, flags and refusals: [mux.md](mux.md#break-glass-handoff-mux-handoff)).
-Preview first (`mux handoff <block-or-pane-id> --adopt-lanes`, the default dry run), then add `--yes`: it starts exactly
-one resumed instance on the target and rewrites `coordinator` on the local lane records. From the resumed coordinator,
-run `lane status` and re-arm `lane watch`/`lane wait` on any working lanes.
+Gated guards (`lane_admission`) read their mode the same way
+(`mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then `[guards] <key>` in
+`~/.config/mux/config.toml`, else warn; an invalid value warns and reads as
+warn): `off` is silent, `warn` proceeds with one line, `enforce` refuses with the
+way through.
 
 ### Maintenance and session resume (`lane start --resume`)
 
@@ -652,8 +612,7 @@ clones, worktrees, authority and memory.
 
 ### The saved machine list: Rex hosts and Herdr machines
 
-`forge-task finish`, the machine report (`scripts/check_machines.py`) and `scripts/check_all.py --machine` read the
-saved machines afresh on every run from one list, `skills/forge-pr-workflow/scripts/forge/machine_list.py` (in the
+`forge-task finish` reads the saved machines afresh on every run from one list, `skills/forge-pr-workflow/scripts/forge/machine_list.py` (in the
 skill because forge-task is installed on its own), this machine's backend first (as `mux backend` picks it,
 [backend choice](mux.md#backend-choice); with none chosen, neither comes first and both are judged alike):
 
@@ -662,14 +621,7 @@ skill because forge-task is installed on its own), this machine's backend first 
   skipped with its endpoints. The `home` entry is where the list comes from, so it is not listed.
 - Herdr machines (`herdr machine list --json`, the rows with a target).
 - One entry per SSH target, as `ssh -G` resolves it without connecting: the entry of this machine's backend wins and
-  records the other source. A Rex host is probed directly and judged by its Rex server (a rex there, its server
-  answering `rex server status`, its API revision within the range this machine's rex speaks), each a warning with its
-  remedy. A Herdr machine must be reachable in `herdr machine status`, else it is one warning line and is not probed.
-  The backend that did not win is a note (a Herdr state other than reachable on a Rex host Herdr saved too, the Rex
-  checks on a Herdr machine Rex saved too, and that machine is still probed when its Herdr is not reachable); with no
-  backend chosen both are warnings and the machine is still probed.
-  The report also notes a machine where the mux commands are installed but no backend is chosen (`mux backend set
-  rex|herdr`).
+  records the other source.
 - Entries of the other backend name their source (`Machine  box2 (Rex host): …`); this machine's backend's keep their
   plain label; with no choice every entry names its source.
 - A missing CLI, or the rex shim's exit 127 (no Rex.app), lists nothing from that source. A failing or hung one (each
@@ -682,9 +634,6 @@ skill because forge-task is installed on its own), this machine's backend first 
 ### Borrowed network egress
 
 A remote lane uses the network access configured on its own machine. The
-herdr component's `via-mac-egress` and the machine report's SOCKS check
-support an optional, machine-local egress forward for setups that need one;
-its setup depends on the networks involved, belongs to the user and is not
-documented here. The machine report checks each reverse SOCKS forward that a
-local `herdr-service` or Rex `mux-service` keeps to a saved machine (a forward
-without `-o PermitRemoteOpen=...` is a warning). Use it only for networks that machine is authorized to reach.
+herdr component's `via-mac-egress` supports an optional, machine-local egress
+forward for setups that need one; its setup depends on the networks involved,
+belongs to the user and is not documented here. Use it only for networks that machine is authorized to reach.

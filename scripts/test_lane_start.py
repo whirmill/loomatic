@@ -475,17 +475,11 @@ class LifecycleStartTests(LifecycleTestCase):
             self.assertEqual(lane.fresh_main(str(self.cwd), []), "fresh main: pane=w1:p1")
 
     def test_origin_normalization_matches_engram_and_forge_task(self) -> None:
-        # One implementation in mux_shared (lane and the machine report import it); forge-task's
-        # and Engram's are mirrors, each installed on its own.
+        # One implementation in mux_shared (lane imports it); forge-task's and Engram's are mirrors, each
+        # installed on its own.
         lane_module("trust")
         lane = sys.modules["mux_shared"]
         self.assertIs(sys.modules["mux_lane.trust"].normalize_remote, lane.normalize_remote)
-        spec = importlib.util.spec_from_file_location("check_machines", ROOT / "scripts/check_machines.py")
-        report = importlib.util.module_from_spec(spec)
-        sys.modules["check_machines"] = report  # dataclasses resolve their module there
-        self.addCleanup(sys.modules.pop, "check_machines", None)
-        spec.loader.exec_module(report)
-        self.assertIs(report.normalize_remote, lane.normalize_remote)
         engram = Memory()
         sys.path.insert(0, str(ROOT / "skills/forge-pr-workflow/scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "skills/forge-pr-workflow/scripts"))

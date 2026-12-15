@@ -26,26 +26,26 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
                     [--model M] [--effort E] [--machine M] [--wt-branch B [--base REF] [--share-cwd]]
                     [--allow CAP[,CAP]] [--resume SESSION] [--force]
   lane send   <lane> (<text> | --file PATH | --brief) [--timeout-min N] [--foreground | --thread ID]
-                    [--until-file PATH [--close-on-done] | --new-result] [--no-wait] [--take-over]
+                    [--until-file PATH [--close-on-done] | --new-result] [--no-wait]
   lane wait   <lane>        [--timeout-min N] [--foreground | --thread ID] [--until-file PATH [--close-on-done]]
   lane watch  <lane>... [--timeout-min N] [--foreground | --thread ID]
   lane checkpoint (<text> | --file PATH)     (run by a lane, in its own pane)
-  lane close  <name>... [--wait [--timeout-min N]] [--take-over] [--stop-jobs]
+  lane close  <name>... [--wait [--timeout-min N]] [--stop-jobs]
   lane status [--all] [--json]
   lane read   <lane> [--lines N]
   lane result <lane> [--file PATH] [--lines N]
   lane history <lane> [--all] [--json] [--lines N]
-  lane put    <lane> <local-file> [--name NAME] [--take-over]
-  lane allow  <lane> +CAP|-CAP... [--take-over]
+  lane put    <lane> <local-file> [--name NAME]
+  lane allow  <lane> +CAP|-CAP...
   lane brief  <lane> --task FILE (--writes WHAT... | --read-only) [--branch B] [--skill S]... [--check C]...
-                    [--service RULE]... [--forge TEXT] [--result PATH] [--take-over]
+                    [--service RULE]... [--forge TEXT] [--result PATH]
   lane prune  [--days N] [--dry-run] [--json]
   lane quota  [list [--json] | mark ROLE|KEY [--hours N] | clear [ROLE|KEY]]
   lane whoami
   lane help   [<topic>]
 
 Each command's rules are in `lane <command> --help`; what several share is in
-`lane help <topic>`: machines, async, until-file, checkpoints, wakers, state, history, ownership. `lane help all` prints
+`lane help <topic>`: machines, async, until-file, checkpoints, wakers, state, history. `lane help all` prints
 everything (to search it).
 """
 READ_RESULT = "Read its result (lane result {lane}), else its pane (lane read {lane})."
@@ -152,23 +152,14 @@ or no such checkout: exit 3 as above.
 An agy lane gets the same rule before it starts: when it holds, the lane's
 directory is trusted for that session only (agy's --settings trustedWorkspaces,
 never saved), so agy's own trust dialog does not come; if it comes anyway it is
-answered "Yes, I trust this folder" under the rule, else exit 3. After a start
-that stopped on that dialog only, `close` removes from agy's trustedWorkspaces
-(~/.gemini/antigravity-cli/settings.json, where the lane ran) the lane's paths
-agy did not trust at the start and saved since; every other entry and key stays.
-Best effort: a failure prints "agy trust cleanup skipped" and never undoes the
-close.
+answered "Yes, I trust this folder" under the rule, else exit 3.
 
 A Codex lane the same way (Codex 0.174 shows its folder-trust dialog even under
 the bypass flags): when the rule holds, `-c 'projects={"<cwd>"={trust_level=
 "trusted"}}'` trusts the lane's directory for that session only (never saved);
 if the dialog comes anyway it is answered "1. Trust and continue" under the
-rule, else exit 3. `close` removes from Codex's config ($CODEX_HOME/config.toml,
-else ~/.codex/config.toml, where the lane ran) the [projects."<path>"] tables
-Codex added since the start for the lane's directory or its repository root
-(a worktree's main checkout, which Codex trusts on the dialog's answer), only
-tables holding trust_level alone; every other line stays. Best effort: a failure
-prints "Codex trust cleanup skipped" and never undoes the close.
+rule, else exit 3. A trust either harness saves on that answer stays: `close`
+never edits its settings.
 
 With --wt-branch B, --cwd names the repository and the lane starts in B's
 Worktrunk worktree, made on the lane's machine after fresh main (`wt -C <cwd>
@@ -213,8 +204,8 @@ Without --until-file, `send` waits on the lane's recorded result file (the last
 `send` for every prompt or relayed reply and `wait` to re-arm: after answering
 a dialog with `herdr agent send-keys`, or after a timeout you inspected.
 
-See also: `lane help until-file`, `lane help checkpoints`, `lane help wakers`, `lane help async`,
-`lane help ownership` (--take-over). `lane wait --help`: the two phases.""",
+See also: `lane help until-file`, `lane help checkpoints`, `lane help wakers`, `lane help async`.
+`lane wait --help`: the two phases.""",
     "wait": """The wait has two phases. `herdr agent wait` matches the current state at once,
 so the lane first gets up to 20 s to resume (`--until working`); a stale
 `blocked` or `idle` never ends the wait early. Then one bounded wait for `idle`,
@@ -286,12 +277,10 @@ file it names; a `wait` ignores what a closed lane left behind.
 
 See also: `lane help wakers`, `lane help async`.""",
     "close": """`close` closes only panes that `start` created and recorded, refuses a lane that
-is still working, and verifies the pane is gone; it refuses a lane whose
-coordinator pane (the one that started it) is another live pane unless
---take-over (an orphan, whose coordinator pane is gone, closes freely). The coordinator of a
-coordinator lane closes the lanes under it as their ancestor. A coordinator lane with lanes
-of its own is refused until --cascade closes them first, nested coordinator lanes with theirs
-before them (one that does not close leaves it open), you close them, or you take them over (`send <lane> --take-over`).
+is still working, and verifies the pane is gone. Any pane may close a lane: the
+coordinator pane that started it (`status --all` shows it) never blocks a close. A coordinator lane
+with lanes of its own is refused until --cascade closes them first, nested coordinator lanes with
+theirs before them (one that does not close leaves it open), or you close them.
 A normal close removes the lane's checkpoints. With --wait it first waits for
 a working lane to stop (default 10 min, then it refuses); in Claude Code run it
 as a background command. It never closes a tab: a lane tab closes with its last
@@ -361,8 +350,7 @@ so. Read-only; it runs inside a lane too.""",
     "put": """`put` copies a local file (at most 1 MB) into the lane's directory on the
 lane's machine, <state dir>/<lane>/<name> (the source's name by default; no
 directories), and prints that path: a brief or data for a remote lane without
-ssh. `send --file` submits a local file's text as the prompt itself.
-Another live coordinator's lane: `lane help ownership` (--take-over).""",
+ssh. `send --file` submits a local file's text as the prompt itself.""",
     "allow": """`allow <lane> +CAP -CAP ...` changes a running lane's capabilities (the
 names of --allow): it writes `allow` into the lane's start record and, for a
 remote lane, its mirror record there first, with a short history and a log
@@ -370,8 +358,7 @@ line; `status` shows the change. The lane authority guard (and forge-task)
 prefer that record's `allow`, once changed, over LOOMATIC_LANE_ALLOW, which the
 lane's environment keeps from the start; a record counts only when it names the
 lane's own pane (HERDR_PANE_ID). Friction against mistakes, not a security
-boundary, like the guard. Another live coordinator's lane: `lane help ownership`
-(--take-over; `-CAP` stays a change).""",
+boundary, like the guard. `-CAP` is a change, never an option.""",
     "brief": """`brief <lane>` writes the lane's assignment: your --task file (a section headed
 Objective and one headed Acceptance, plus context, evidence and constraints)
 between the fields below and the standing rules every lane gets beyond its root
@@ -388,8 +375,7 @@ it started with, else the branch of its local cwd; a writer needs one. --forge i
 authority it carries (default: commit locally only for a writer, none for a
 reader); capabilities granted with `start --allow` or `allow` are listed. --skill, --check and
 --service (a shared or rate-limited service and how this lane may use it) are
-repeatable. Another live coordinator's lane: `lane help ownership`; with --take-over
-the brief names your pane as its coordinator.""",
+repeatable.""",
     "quota": """`quota` (or `quota list`) prints this machine's quota markers: the routes whose
 provider reported its quota spent, each with its expiry. A marker is keyed by kind and model
 (`pi/google-ai-ultra/gemini-4-neon`; the kind alone for a route without a model), lives in
@@ -607,8 +593,8 @@ state directory's lock, written only by the lane process that tells you somethin
   read                                 `result` showed you a complete result
   ack                                  you acknowledged a delivered result (via
                                        result, close or send)
-  guard, take-over                     `lane help ownership`: a warned drive of another
-                                       coordinator's lane; a --take-over (owner, to)
+  guard, take-over                     (before #159, read only) a warned drive of another
+                                       coordinator's lane; a take-over (owner, to)
   ended                                a wait or watch ended telling nothing: timeout,
                                        replaced, stopped, coordinator_gone,
                                        unreachable, herdr_unresponsive, error, or
@@ -621,29 +607,6 @@ lane's machine writes none of it: there `.seen`, `.checkpoints` and the mirror
 record stay as they were. A send marker written before v2 (or by an older
 lane engine) has no delivered or last: its fresh result counts as not told, and
 history starts with the first event logged. `lane history <lane>` prints it.""",
-    "ownership": """Only a lane's coordinator (the pane that started it, recorded as `coordinator`) drives it:
-`send` (a pane ID too), `allow`, `brief` and `put` from another pane go through the gated guard
-lane_ownership, judged as `close` judges its refusal: on the coordinator's own multiplexer (Rex or
-Herdr), here on the coordinator's machine for a --machine lane, before anything reaches the lane's
-machine. An orphan (its coordinator pane gone) is anyone's; `wait`, `watch`, `read`, `result` and
-`history` send nothing and are never judged. The mode: MUX_GUARD_LANE_OWNERSHIP for one call, else
-`[guards] lane_ownership` in ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml, else warn (an invalid
-value warns and reads as warn).
-  off       silent
-  warn      proceeds, prints one line naming the owner, logs a `guard` event in `lane history`
-  enforce   refuses (exit 1, nothing changed) naming the owner and --take-over
---take-over (any mode) makes your own pane the lane's coordinator in its start record (the lane
-leaves the old pane's `status`), says so, and logs a `take-over` event; then the command runs. Each
-command judges only once its own arguments are valid: an invalid one changes no owner and logs
-nothing; `allow` on a --machine lane records its take-over only once that machine took the change.
-Only `send` takes a pane ID. On a --machine lane's own machine (its mirror record), `send` by name or
-pane ID is judged too: its coordinator is another machine's pane, taken as live (warn: one line and a
-`guard` event in that machine's history; enforce: refused, MUX_GUARD_LANE_OWNERSHIP=off the way
-through for one call); --take-over there is refused (the start record is on the coordinator's
-machine). A Herdr pane's REX_BLOCK inherited from the Rex terminal around it (HERDR_ENV=1, MUX_BACKEND
-not rex) is not your Rex block. `close` keeps its own refusal and its --take-over, which releases the
-lane, whatever this guard's mode. A coordinator lane (`start --help`, --role coordinator) is judged like any
-caller.""",
 }
 DIALOG_RULE = ("answer it only within the assignment, else it goes to the user with your question tool, quoted with "
                "its options; never a blind Enter")

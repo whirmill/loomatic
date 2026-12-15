@@ -2,8 +2,9 @@
 """Coordinator lanes' grant and the authority around them (moved unchanged from test_lane_sub_coordinator.py, #159).
 
 The sub-coordinator behaviors themselves (records, depth, tree, cascade, escalation) are in
-test_lane_sub_coordinator.py; this suite keeps what goes with the lane authority guard (stage 6) and lane
-ownership (`--take-over`): until then each stays pinned here.
+test_lane_sub_coordinator.py; this suite keeps what goes with the lane authority guard (stage 6): until then each
+stays pinned here. Lane ownership is retired (#159): another root drives and closes a sub and its
+lanes without moving them.
 
 Pins:
 - `refuse_in_lane` fail-closed grant matrix: only a coordinator record matching the caller's name, pane_id and
@@ -15,7 +16,7 @@ Pins:
   environment); an invalid or foreign LOOMATIC_LANE cannot hide children.
 - Inherited environment cannot forge depth or leak a sub's LOOMATIC_LANE* grant into its child pane.
 - Delegation never broadens capabilities (`start --allow` and `lane allow` must stay a subset of the sub's allow).
-- `--take-over` at both levels, ancestor close, `--close-on-done` on a sub with live lanes, cross-multiplexer
+- Another root driving and closing both levels, `--close-on-done` on a sub with live lanes, cross-multiplexer
   starts pinning the sub's pane, status self-warnings and admission counting, on Rex and Herdr.
 - Remote: `lane remote` write ops are refused inside any lane; a remote Rex sub's mirror grants it there.
 """
@@ -468,7 +469,6 @@ class HerdrSubTestCase(_SubCoordAssertionsMixin, LifecycleTestCase):
         self.env["FAKE_PANE_PIDS"] = str(self.pane_pids)
         self.config_home = self.base / "config"
         self.env["XDG_CONFIG_HOME"] = str(self.config_home)
-        self.env.pop("MUX_GUARD_LANE_OWNERSHIP", None)
         write_config(self.config_home, "mux/routing.toml", COORDINATOR_ROUTES)
         state = json.loads(self.state.read_text())
         state["panes"].append({
@@ -566,7 +566,7 @@ class HerdrSubTestCase(_SubCoordAssertionsMixin, LifecycleTestCase):
 
 class HerdrSubCoordinatorTests(HerdrSubTestCase):
     """Local Herdr sub-coordinator lanes: depth-2 refusals, fail-closed grant matrix, env hygiene, capabilities,
-    take-over, ancestor close, impersonation, close-on-done, status warnings, admission, probe env."""
+    another root, impersonation, close-on-done, status warnings, admission, probe env."""
 
     def test_third_level_and_depth2_orchestration_refused_fail_closed(self) -> None:
         """A sub cannot start another coordinator (max depth 2); a depth-2 lane is refused on every
@@ -762,62 +762,28 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
                 self.assert_refused_clean(res, f"broaden via allow {cap}")
                 self.assertEqual(self.record("child-ok")["allow"], ["forge-ready"])
 
-    def test_owner_take_over_of_a_sub_lane_lets_plain_close_of_the_sub(self) -> None:
-        """The owner takes a sub's lane over (from test_close_sub_refuses_with_live_children_cascade_and_owner_take_over):
-        a plain `lane close <sub>` then succeeds and leaves the adopted lane alive."""
-
-        # Owner takes over the sub's child -> plain `lane close <sub>` succeeds and leaves the adopted child alive.
-        _, sub_b_env = self.start_sub("sub-b")
-        self.start_child(sub_b_env, "child-keep")
-        taken = self.run_tool("send", "child-keep", "adopted", "--no-wait", "--take-over")
-        self.assertEqual(taken.returncode, 0, taken.stdout + taken.stderr)
-        self.assertEqual(self.record("child-keep")["coordinator"], "w1:p1")
-        closed_b = self.run_tool("close", "sub-b")
-        self.assertEqual(closed_b.returncode, 0, closed_b.stdout + closed_b.stderr)
-        self.assertFalse((self.lanes / "sub-b.lane").exists())
-        self.assertTrue((self.lanes / "child-keep.lane").exists())
-
-
-    def test_out_of_quota_take_over_and_ancestor_close_at_both_levels(self) -> None:
-        """Out-of-quota adoption (--take-over) works at both levels (root -> sub, root -> child) even under
-        lane_ownership = enforce, and an ancestor root may close its sub's child."""
-        write_config(self.config_home, "mux/config.toml", 'backend = "herdr"\n\n[guards]\nlane_ownership = "enforce"\n')
+    def test_another_root_drives_and_closes_a_sub_and_its_child(self) -> None:
+        """#159: who started a lane never blocks another root: root 2 sends to sub-a and to its child, which stay
+        where they are in the tree (their records unchanged), and closes the child, then the sub."""
         sub_rec, sub_env = self.start_sub("sub-a")
         child_rec, _ = self.start_child(sub_env, "child-a")
         other_root = {"CLAUDE_CODE_SESSION_ID": OTHER_HERDR_SESSION, "HERDR_PANE_ID": OTHER_HERDR_PANE}
-
-        # Level 1: root 2 cannot drive sub-a without --take-over, adopts it with --take-over.
-        blocked_l1 = self.run_tool("send", "sub-a", "ping", "--no-wait", **other_root)
-        self.assert_refused_clean(blocked_l1, "root 2 send sub-a without take-over")
-        adopt_l1 = self.run_tool("send", "sub-a", "adopted", "--no-wait", "--take-over", **other_root)
-        self.assertEqual(adopt_l1.returncode, 0, adopt_l1.stdout + adopt_l1.stderr)
-        sub_after = self.record("sub-a")
-        self.assertEqual(sub_after["coordinator"], OTHER_HERDR_PANE)
-        self.assertEqual((sub_after.get("role"), sub_after.get("orchestrate"), sub_after.get("depth")),
-                         ("coordinator", True, 1))
+        for target in ("sub-a", "child-a"):
+            sent = self.run_tool("send", target, "from root 2", "--no-wait", **other_root)
+            self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+            self.assertNotIn("warning", sent.stderr)
+        self.assertEqual(self.record("sub-a")["coordinator"], "w1:p1")
+        self.assertEqual((self.record("child-a")["coordinator"], self.record("child-a")["parent"]),
+                         (sub_rec["pane_id"], "sub-a"))
         # sub-a still owns child-a and can drive it.
-        self.assertEqual(self.record("child-a")["coordinator"], sub_rec["pane_id"])
         self.assertEqual(self.run_tool("send", "child-a", "still mine", "--no-wait", **sub_env).returncode, 0)
-
-        # Level 2: root 2 cannot drive child-a without --take-over, adopts it with --take-over.
-        blocked_l2 = self.run_tool("send", "child-a", "ping", "--no-wait", **other_root)
-        self.assert_refused_clean(blocked_l2, "root 2 send child-a without take-over")
-        adopt_l2 = self.run_tool("send", "child-a", "adopted", "--no-wait", "--take-over", **other_root)
-        self.assertEqual(adopt_l2.returncode, 0, adopt_l2.stdout + adopt_l2.stderr)
-        self.assertEqual(self.record("child-a")["coordinator"], OTHER_HERDR_PANE)
-        self.assertEqual(self.run_tool("close", "child-a", **other_root).returncode, 0)
+        closed = self.run_tool("close", "child-a", **other_root)
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertFalse((self.lanes / "child-a.lane").exists())
         self.assertNotEqual(child_rec["pane_id"], sub_rec["pane_id"])
-
-        # Ancestor close: root 2 (now sub-a's coordinator) can close sub-a's child directly; non-ancestor root 1 cannot.
-        self.start_child(sub_env, "child-anc")
-        self.start_child(sub_env, "child-nonanc")
-        anc_close = self.run_tool("close", "child-anc", **other_root)
-        self.assertEqual(anc_close.returncode, 0, anc_close.stdout + anc_close.stderr)
-        self.assertFalse((self.lanes / "child-anc.lane").exists())
-        non_anc = self.run_tool("close", "child-nonanc")  # root 1 is no longer sub-a's coordinator
-        self.assert_refused_clean(non_anc, "non-ancestor root plain close of child")
-        self.assertTrue((self.lanes / "child-nonanc.lane").exists())
+        closed = self.run_tool("close", "sub-a", **other_root)
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertFalse((self.lanes / "sub-a.lane").exists())
 
     def test_env_only_impersonation_refused_without_process_tree_binding(self) -> None:
         """F1: a non-coordinator lane setting HERDR_PANE_ID, LOOMATIC_LANE and LOOMATIC_LANE_GENERATION to a
@@ -905,30 +871,29 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
         self.assertFalse((self.lanes / "child-1.lane").exists())
         self.assertNotEqual(child_rec["pane_id"], sub_rec["pane_id"])
 
-    def test_sub_take_over_never_detaches_or_redepths_child_across_backends(self) -> None:
-        """F2a (Herdr sub with Rex): `--take-over` from a sub never detaches or re-depths a child,
-        whatever MUX_BACKEND says."""
+    def test_sub_drive_never_detaches_or_redepths_child_across_backends(self) -> None:
+        """F2a (Herdr sub with Rex): a sub's drive never detaches or re-depths a child, whatever MUX_BACKEND says."""
         _, _, rex_env = self.setup_fake_rex_beside_herdr()
         sub_rec, sub_env = self.start_sub("sub-a", "--allow", "merge")
         self.start_child(sub_env, "child-1")
         cross_sub_env = {**rex_env, **sub_env, "MUX_BACKEND": "rex", "REX_BLOCK": CALLER}
 
         for label, argv in (
-            ("send", ("send", "child-1", "hi", "--no-wait", "--take-over")),
-            ("allow", ("allow", "child-1", "+merge", "--take-over")),
-            ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only", "--take-over")),
-            ("put", ("put", "child-1", str(self.payload), "--name", "to.txt", "--take-over")),
+            ("send", ("send", "child-1", "hi", "--no-wait")),
+            ("allow", ("allow", "child-1", "+merge")),
+            ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only")),
+            ("put", ("put", "child-1", str(self.payload), "--name", "to.txt")),
         ):
-            with self.subTest(take_over=label):
+            with self.subTest(drive=label):
                 self.run_in_pane(sub_rec["pane_id"], *argv, **cross_sub_env)
                 after = self.record("child-1")
                 self.assertEqual(
                     (after.get("coordinator"), after.get("parent"), after.get("depth")),
                     (sub_rec["pane_id"], "sub-a", 2),
-                    f"sub {label} --take-over under MUX_BACKEND=rex detached or re-depthed child-1: {after!r}",
+                    f"sub {label} under MUX_BACKEND=rex detached or re-depthed child-1: {after!r}",
                 )
         self.assert_refused_clean(self.run_tool("close", "sub-a", **rex_env),
-                                  "plain close sub-a must still refuse after sub --take-over")
+                                  "plain close sub-a must still refuse while child-1 lives")
 
     def test_sub_cross_mux_start_pins_coordinator_and_subtree_ownership(self) -> None:
         """F2b / code-1 (Herdr sub starting Rex child via MUX_BACKEND=rex, --workspace): child records
@@ -1260,7 +1225,7 @@ class RexSubTestCase(_SubCoordAssertionsMixin, LaneRexTestCase):
         }
 
 class RexSubCoordinatorTests(RexSubTestCase):
-    """Local Rex sub-coordinator parity: records, env hygiene, refusals, status tree, cascade close, take-over."""
+    """Local Rex sub-coordinator parity: records, env hygiene, refusals, status tree, cascade close, another root."""
 
     def test_rex_sub_coordinator_records_depth_env_hygiene_and_refusals(self) -> None:
         """On Rex, sub-coordinator records depth=1/orchestrate=true, starts depth-2 child with clean
@@ -1321,11 +1286,12 @@ class RexSubCoordinatorTests(RexSubTestCase):
             "rex child impersonating sub-a",
         )
 
-    def test_rex_status_tree_cascade_close_and_take_over(self) -> None:
-        """On Rex: status tree, cascade close ordering and two-level --take-over."""
+    def test_rex_status_tree_cascade_close_and_another_root(self) -> None:
+        """On Rex: status tree, cascade close ordering, and another root driving both levels without moving
+        them (#159)."""
         with self.edit_state() as state:
             state["blocks"][OTHER_REX_BLOCK] = {"window_id": "window:99", "session": state["session"], "label": "root2"}
-        write_config(self.config_home, "mux/config.toml", 'backend = "rex"\n\n[guards]\nlane_ownership = "enforce"\n')
+        write_config(self.config_home, "mux/config.toml", 'backend = "rex"\n')
 
         self.assertEqual(self.lane("start", "sub-a", "--role", "coordinator", "--cwd", str(self.cwd), "--force",
                                    FAKE_AGENT_MODE="idle").returncode, 0)
@@ -1364,13 +1330,13 @@ class RexSubCoordinatorTests(RexSubTestCase):
         self.assertFalse((self.lanes / "child-b.lane").exists())
         self.assertFalse((self.lanes / "sub-b.lane").exists())
 
-        # Two-level --take-over by root2.
-        l1 = self.lane("send", "sub-a", "adopted", "--no-wait", "--take-over", REX_BLOCK=OTHER_REX_BLOCK)
+        # root2 drives both levels; their coordinators stay the panes that started them.
+        coordinators = (self.record("sub-a")["coordinator"], self.record("child-a")["coordinator"])
+        l1 = self.lane("send", "sub-a", "from root2", "--no-wait", REX_BLOCK=OTHER_REX_BLOCK)
         self.assertEqual(l1.returncode, 0, l1.stdout + l1.stderr)
-        self.assertEqual(self.record("sub-a")["coordinator"], OTHER_REX_BLOCK)
-        l2 = self.lane("send", "child-a", "adopted", "--no-wait", "--take-over", REX_BLOCK=OTHER_REX_BLOCK)
+        l2 = self.lane("send", "child-a", "from root2", "--no-wait", REX_BLOCK=OTHER_REX_BLOCK)
         self.assertEqual(l2.returncode, 0, l2.stdout + l2.stderr)
-        self.assertEqual(self.record("child-a")["coordinator"], OTHER_REX_BLOCK)
+        self.assertEqual((self.record("sub-a")["coordinator"], self.record("child-a")["coordinator"]), coordinators)
 
     def test_rex_env_only_impersonation_refused_without_process_tree_binding(self) -> None:
         """F1 (Rex): a plain lane setting REX_BLOCK, LOOMATIC_LANE and LOOMATIC_LANE_GENERATION to a live
@@ -1447,9 +1413,8 @@ class RexSubCoordinatorTests(RexSubTestCase):
         self.assertTrue((self.lanes / "child-real.lane").exists())
         self.assertFalse((self.lanes / "child-1.lane").exists())
 
-    def test_rex_sub_take_over_never_detaches_or_redepths_child_across_backends(self) -> None:
-        """F2a (Rex sub with Herdr): `--take-over` from a sub never detaches or re-depths a child,
-        whatever MUX_BACKEND says."""
+    def test_rex_sub_drive_never_detaches_or_redepths_child_across_backends(self) -> None:
+        """F2a (Rex sub with Herdr): a sub's drive never detaches or re-depths a child, whatever MUX_BACKEND says."""
         _, _, _, herdr_env = self.setup_stateful_herdr_beside_rex()
         self.assertEqual(self.lane("start", "sub-a", "--role", "coordinator", "--allow", "merge",
                                    "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle").returncode, 0)
@@ -1463,21 +1428,21 @@ class RexSubCoordinatorTests(RexSubTestCase):
                          "CLAUDE_CODE_SESSION_ID": "own-session"}
 
         for label, argv in (
-            ("send", ("send", "child-1", "hi", "--no-wait", "--take-over")),
-            ("allow", ("allow", "child-1", "+merge", "--take-over")),
-            ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only", "--take-over")),
-            ("put", ("put", "child-1", str(self.payload), "--name", "to.txt", "--take-over")),
+            ("send", ("send", "child-1", "hi", "--no-wait")),
+            ("allow", ("allow", "child-1", "+merge")),
+            ("brief", ("brief", "child-1", "--task", str(self.task), "--read-only")),
+            ("put", ("put", "child-1", str(self.payload), "--name", "to.txt")),
         ):
-            with self.subTest(take_over=label):
+            with self.subTest(drive=label):
                 self.lane_in_block(sub_rec["pane_id"], *argv, **cross_sub_env)
                 after = self.record("child-1")
                 self.assertEqual(
                     (after.get("coordinator"), after.get("parent"), after.get("depth")),
                     (sub_rec["pane_id"], "sub-a", 2),
-                    f"rex sub {label} --take-over under MUX_BACKEND=herdr detached or re-depthed child-1: {after!r}",
+                    f"rex sub {label} under MUX_BACKEND=herdr detached or re-depthed child-1: {after!r}",
                 )
         self.assert_refused_clean(self.lane("close", "sub-a", **herdr_env),
-                                  "plain close sub-a must still refuse after sub --take-over")
+                                  "plain close sub-a must still refuse while child-1 lives")
 
     def test_rex_sub_cross_mux_start_pins_coordinator_and_subtree_ownership(self) -> None:
         """F2b / code-1 (Rex sub starting Herdr child via MUX_BACKEND=herdr, --workspace): child records
@@ -1897,7 +1862,7 @@ class RemoteHerdrTestCase(_SubCoordAssertionsMixin, unittest.TestCase):
             "LANE_HEAVY_BIN": str(heavy),
         }
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "FAKE_SSH_DOWN", "FAKE_REMOTE_PROTOCOL",
-                    "CLAUDE_CONFIG_DIR", "MUX_GUARD_LANE_OWNERSHIP"):
+                    "CLAUDE_CONFIG_DIR"):
             self.env.pop(key, None)
         for key in [k for k in self.env if k.startswith("LANE_HEAVY_") and k != "LANE_HEAVY_BIN"]:
             del self.env[key]

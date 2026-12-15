@@ -9,7 +9,9 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -1395,6 +1397,35 @@ class SafeRunTests(unittest.TestCase):
         if "sandbox_apply" in result.stderr:
             self.skipTest("already inside a sandbox that forbids nesting")
         self.assertEqual(result.stdout.split(), ["tmp-ok", "masked"], result.stderr)
+
+    def test_a_safe_run_masks_the_secrets_and_has_no_network(self) -> None:
+        """D9 smoke test: a real safe-run (Seatbelt, or bubblewrap on Linux) cannot read a secret store under HOME nor
+        connect to a listener on this machine's loopback, which the same command reaches outside it and with
+        --network. Hermetic: a fixture secret and a local listener, nothing leaves the machine."""
+        if not (shutil.which("sandbox-exec") if sys.platform == "darwin" else shutil.which("bwrap")):
+            self.skipTest("no sandbox backend here (sandbox-exec on macOS, bwrap on Linux)")
+        (self.home / ".config/zsh/secrets.zsh").write_text("export FIXTURE_TOKEN=fixture-secret-value\n")
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        port = listener.getsockname()[1]
+        probe = (f"import socket\ntry:\n    socket.create_connection(('127.0.0.1', {port}), 2).close()\n"
+                 "    print('net-ok')\nexcept OSError:\n    print('no-network')\n")
+        script = f'cat "$HOME/.config/zsh/secrets.zsh" 2>/dev/null || echo masked; {shlex.quote(sys.executable)} -c {shlex.quote(probe)}'
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home), "TMPDIR": str(self.root / "tmp")}
+
+        def run(*options: str) -> list[str]:
+            result = subprocess.run(["bash", str(SAFE_RUN), *options, "--", "sh", "-c", script], env=env,
+                                    capture_output=True, text=True, cwd=self.root, timeout=60)
+            if "sandbox_apply" in result.stderr or "bwrap:" in result.stderr:
+                self.skipTest(f"the sandbox cannot start here: {result.stderr.strip()[:200]}")
+            return result.stdout.split()
+
+        outside = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True, timeout=60).stdout
+        self.assertEqual(outside.split(), ["export", "FIXTURE_TOKEN=fixture-secret-value", "net-ok"])
+        self.assertEqual(run(), ["masked", "no-network"])
+        self.assertEqual(run("--network"), ["masked", "net-ok"])
 
     def test_seatbelt_masks_symlinked_secret_dirs_and_files(self) -> None:
         """carbon-b F9: Seatbelt evaluates denies against kernel-resolved real paths, so symlinked secret dirs and

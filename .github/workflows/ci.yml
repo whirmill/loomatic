@@ -8,7 +8,7 @@
 #   --runtime-only` on a workstation (the installed-runtime checks).
 # - full-gate (nightly and on demand, macOS and Ubuntu): the full suite on both platforms; runner-image and
 #   upstream drift, and the macOS parity the pull request tier does not run.
-# The full `--changed --machine` gate runs on main after each promotion (docs/bootstrap.md#validation).
+# The full `--changed` gate runs on main after each promotion (docs/bootstrap.md#validation).
 name: CI
 
 on:

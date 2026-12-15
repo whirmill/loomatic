@@ -336,8 +336,7 @@ python3 scripts/bootstrap.py doctor --components herdr-app --dependencies herdr-
 ```
 
 The install writes `~/.local/state/loomatic/herdr-app.installed` (nothing with `--skip-dependency-install`),
-so `--changed-since installed` keeps the component where it is installed, and `check_machines.py` warns when
-a machine whose install record lists it lacks the app's cask (macOS) or herdr-core (Linux). Rex.app comes
+so `--changed-since installed` keeps the component where it is installed. Rex.app comes
 the same way, from its `rex-app` cask with `--adopt`, but with the default `rex` component
 ([rex.md](rex.md#install), [same result, different mechanism](mux.md#same-result-different-mechanism)).
 Hermetic tests: `scripts/test_herdr_app_bootstrap.py`.

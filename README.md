@@ -20,8 +20,7 @@ The orchestration toolkit runs on the Rex and Herdr terminal multiplexers:
   down/up notifications and optional respawn;
 - smaller helpers: `lane start --role` (a routed harness and model per role),
   `lane-heavy` (a slot limit for heavy commands),
-  `mux-layout`, `mux notify` (forward a root session's questions to ntfy) and
-  `mux handoff` (move a coordinator session between Rex and Herdr).
+  `mux-layout` and `mux notify` (forward a root session's questions to ntfy).
 
 Native subagents stay off in every harness: delegated work is always a separate
 root CLI session that the coordinating session briefs, waits on and verifies
@@ -172,7 +171,7 @@ The gate never installs dependencies, logs in or runs model inference. CI
 Feature pull requests target `develop` and run no CI (focused tests, `--changed` on the workstation and the review
 gate them); each stage's `develop -> main` promotion pull request needs `pr-gate` green on its head commit plus
 `--changed --runtime-only` on the workstation (the runtime checks, which CI
-cannot run); the full `--changed --machine <label>`
+cannot run); the full `--changed` gate
 runs on the default branch after each promotion. Details:
 [validation](docs/bootstrap.md#validation) and [CONTRIBUTING](CONTRIBUTING.md).
 

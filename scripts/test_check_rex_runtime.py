@@ -112,8 +112,8 @@ class RexRuntimeCheckTests(unittest.TestCase):
         self.assertIn("rex capture lost --unwrap", result.stderr)
 
     def test_the_env_and_keep_open_flags_of_new_blocks_are_checked(self) -> None:
-        # A lane's runner, a mux-job or mux-service record and a handoff's harness get their environment through
-        # --env on `rex new`/`rex window new`; a handoff's block stays open through --keep-open.
+        # A lane's runner and a mux-job or mux-service record get their environment through --env on
+        # `rex new`/`rex window new`.
         for command in (("new",), ("window", "new")):
             self.assertLessEqual({"--env", "--keep-open"}, set(check_rex_runtime.CLI[command]))
         for flag in ("--env", "--keep-open"):

@@ -24,7 +24,7 @@ keeps the run from installing the default toolchain too. Check it with
   managed copy satisfies the pin: a Homebrew or distro copy stays installed and
   shadowed (doctor lists it), and a different `~/.local/bin` command moves to the
   bootstrap backup.
-- Posting has no `--version`: bootstrap, doctor and the machine report read its
+- Posting has no `--version`: bootstrap and doctor read its
   version with the managed environment's Python
   (`importlib.metadata.version("posting")`).
 - macOS (arm64) and Linux (x64, arm64) resolve to wheels only, so no compiler is

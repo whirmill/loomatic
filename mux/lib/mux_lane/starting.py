@@ -38,7 +38,7 @@ from .state import (
     same_identity, sent_marker, start_record, state_path, update_record, write_json,
 )
 from .texts import DIALOG_RULE, engine
-from .trust import SAVED_TRUST, accept_trust, agy_session_settings, codex_session_override, session_trust, untrusted
+from .trust import SESSION_TRUST, accept_trust, agy_session_settings, codex_session_override, session_trust
 
 
 def read_command(name: str) -> str:
@@ -542,7 +542,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                    coordinator: str | None, coordinator_workspace: str | None) -> int:
     pane = None
     data = None
-    mirrored = verified_mirror = started = dialog = False
+    mirrored = verified_mirror = started = False
 
     def owns_record() -> bool:  # under records_locked
         return is_reservation(record, reservation) or (data is not None and same_identity(start_record(args.name), data))
@@ -593,12 +593,11 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
         # lane's own harness defaults (a lean Claude lane).
         env = {**mux_shared.lane_marks({"": args.name, "_ALLOW": ",".join(args.allow), "_GENERATION": generation}),
                **LANE_ENV.get(args.kind, {})}
-        seeded = unsaved = None
-        # agy, Codex: trust for the session under the same-origin trust rule; what the harness had not saved before
-        if args.kind in SAVED_TRUST:
+        seeded = None
+        # agy, Codex: trust for the session under the same-origin trust rule
+        if args.kind in SESSION_TRUST:
             seeded, note = session_trust(args.kind, cwd)
             print(note, flush=True)
-            unsaved = None if ctx.MACHINE else untrusted(args.kind, cwd)  # a peer notes its own when it records
         # `--resume`: the harness's own resume arguments first; every other flag from this start (never from a
         # reported command), so a resumed lane may do no more than a new one.
         resume = getattr(args, "resume", None)
@@ -633,7 +632,6 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # The role's primary it switched from and why (routed_check): shown by status, history, result.
                 **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),
                 **({"resume": resume} if resume else {}),
-                **({f"{args.kind}_untrusted": unsaved} if unsaved else {}),
                 **({"session": ctx.MACHINE["session"]} if ctx.MACHINE and mux.name == "herdr" else {}),
                 **({"backend": mux.name} if mux.name != "herdr" else {}),
                 **({} if ctx.MACHINE else {ROUTE_KEY: route})}
@@ -684,7 +682,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                                 f"with {read_command(args.name)}); never sign in for them", 3) from None
             if "agent_not_ready" not in str(error):
                 raise
-            started = dialog = True  # the root runs, on a dialog: the lane stays for the coordinator
+            started = True  # the root runs, on a dialog: the lane stays for the coordinator
             # agy, Codex: the trust dialog came despite the session's trust, or without it
             if args.kind in ("claude", "agy", "codex"):
                 trust = accept_trust(args.name, pane, cwd, args.kind)  # or exit 3 as below
@@ -718,8 +716,6 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 if not same_identity(current, data):
                     return False
                 current.pop("starting", None)
-                if dialog:  # what its harness saved may be the lane's doing (the trust a close forgets)
-                    current["startup_dialog"] = True
                 return True
 
             with contextlib.suppress(OSError):

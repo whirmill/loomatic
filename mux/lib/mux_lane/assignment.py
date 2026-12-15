@@ -13,10 +13,8 @@ from pathlib import Path
 
 from . import ctx
 from .api import screen_text
-from .backend import LocalPanes
 from .config import CAPABILITIES, LANE_NAME, PUT_MAX, PUT_NAME
 from .errors import LaneError
-from .ownership import judge
 from .remote import remote
 from .state import (
     lane_dir, log, put_local, set_machine, set_record_allow, state_path, update_record, use_lane_machine,
@@ -93,10 +91,6 @@ def brief(args: argparse.Namespace) -> int:
                                     timeout=10).stdout.strip()
     if args.writes and not branch:
         raise LaneError("a writer's brief names its branch: pass --branch")
-    # Every input is valid: the ownership guard now, and the record again (a --take-over names the new coordinator).
-    if drive := judge("brief", args.lane, take_over_lane=args.take_over, here=getattr(args, "here", None)):
-        drive.apply()
-        record = use_lane_machine(args.lane)
     result = args.result or new_result_file(args.lane)
     forge = args.forge or ("commit locally only; no push, issue, PR or merge" if args.writes
                            else "none: no commit, push, issue, PR or merge")
@@ -124,7 +118,7 @@ def brief(args: argparse.Namespace) -> int:
     return 0
 
 
-def put(lane: str, source: Path, name: str | None, *, take_over: bool = False, here: LocalPanes | None = None) -> int:
+def put(lane: str, source: Path, name: str | None) -> int:
     """`lane put`: copy a local file into the lane's directory on the lane's machine."""
     if not use_lane_machine(lane):
         raise LaneError(f"{lane}: no start record here ({ctx.TOOL} start creates it)")
@@ -133,24 +127,18 @@ def put(lane: str, source: Path, name: str | None, *, take_over: bool = False, h
     except OSError as error:
         raise LaneError(f"cannot read {source}: {error}") from None
     name = name or source.name
-    if not PUT_NAME.fullmatch(name):  # as the lane's machine judges it (put_local), before the ownership guard
+    if not PUT_NAME.fullmatch(name):  # as the lane's machine judges it (put_local)
         raise LaneError(f"put: the file name {name!r} must match {PUT_NAME.pattern} (no directories)")
     if len(data) > PUT_MAX:
         raise LaneError(f"put: {len(data)} bytes is above the {PUT_MAX}-byte bound")
-    if drive := judge("put", lane, take_over_lane=take_over, here=here):
-        drive.apply()
     target, replaced = put_data(lane, name, data)
     where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
     print(f"{target}{where}" + (" (replaced the earlier copy)" if replaced else ""))
     return 0
 
 
-def allow(lane: str, changes: list[str], *, take_over: bool = False, here: LocalPanes | None = None) -> int:
-    """`lane allow`: change a running lane's capabilities; its guard reads them from the record.
-
-    The ownership guard judges once the changes are valid (a refusal changes nothing) and its verdict (a
-    take-over, a warning) is recorded once the change is through: on a remote lane only after its machine took
-    it, so an unreachable machine leaves the coordinator as it was."""
+def allow(lane: str, changes: list[str]) -> int:
+    """`lane allow`: change a running lane's capabilities; its guard reads them from the record."""
     path = state_path(lane, ".lane")
     try:
         record = json.loads(path.read_text())
@@ -167,7 +155,6 @@ def allow(lane: str, changes: list[str], *, take_over: bool = False, here: Local
     if ctx.SUB is not None:  # a coordinator lane adds only capabilities of its own
         from .scope import check_sub_allow
         check_sub_allow(ctx.SUB, lane, [cap for cap in new if cap not in old])
-    drive = judge("allow", lane, take_over_lane=take_over, here=here)
     set_machine(record)
     if ctx.MACHINE:  # the guard there reads the mirror record: change it first, or nothing
         answer = remote("allow", "--lane", lane, "--pane", str(record.get("pane_id")), "--data", json.dumps(new),
@@ -178,8 +165,6 @@ def allow(lane: str, changes: list[str], *, take_over: bool = False, here: Local
     if not set_record_allow(path, record.get("pane_id"), new):
         raise LaneError(f"{lane}: its start record could not be updated")
     log(state_path(lane, ".log"), f"allow {','.join(old) or 'none'} -> {','.join(new) or 'none'}")
-    if drive:
-        drive.apply()
     print(f"{lane}: capabilities {','.join(old) or 'none'} -> {','.join(new) or 'none'}; its lane authority guard "
           "applies them from its next command (LOOMATIC_LANE_ALLOW in its pane keeps the start value)")
     return 0

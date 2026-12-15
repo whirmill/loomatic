@@ -24,42 +24,29 @@ origin/main, uncommitted work included; with HEAD at REF, as on main after a mer
 for: the Pi node checks, check_claude_runtime.py (the pinned claude
 only), check_worktrunk_runtime.py, check_antigravity_runtime.py (offline), check_herdr_runtime.py and
 check_rex_runtime.py (offline, never starting a Rex server). A check whose runtime is missing is reported as
-skipped (Rex too where its rex shim finds no Rex.app), and the final runtime line names what passed and what was skipped. The machine report is not part of the
-gate: run `python3 scripts/check_machines.py` for it (warnings only).
+skipped (Rex too where its rex shim finds no Rex.app), and the final runtime line names what passed and what was skipped.
 
 With --changed [REF] --runtime-only (a promotion pull request's local gate) only the runtime checks run: CI
 (.github/workflows/ci.yml, its pr-gate job: ruff and the full suite on Ubuntu) runs the pytest suite and is its
-gate on the pull request's head commit. It is refused without --changed and with --jobs, --machine-jobs, --machine
-or pytest arguments. It ends with `[check_all] RUNTIME-ONLY passed|FAILED ...`.
+gate on the pull request's head commit. It is refused without --changed and with --jobs or pytest arguments. It ends
+with `[check_all] RUNTIME-ONLY passed|FAILED ...`.
 
 With workers, pytest-xdist distributes the tests with --dist=worksteal (an idle worker takes queued tests from a busy
 one).
-
-With --machine LABEL (repeatable; `all` for every enabled saved machine: Rex hosts with an ssh:// endpoint and
-Herdr machines, this machine's backend first, one per SSH target) it also runs this gate on that machine over SSH: a snapshot of this worktree
-(tracked and untracked, not ignored) in a temporary directory there, with a temporary HOME (uv's cache and Python
-installs stay the machine's own), removed afterwards. The suites start before the local run and their lines
-follow it; each runs with --machine-jobs as its --jobs (default: the value of --jobs) and the same pytest
-arguments. Its result is a warning, never a failure: Linux parity is fixed when observed.
 """
 from __future__ import annotations
 
 import argparse
 import importlib.util
-import io
 import json
 import os
 import re
 import secrets
-import shlex
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-import threading
 from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -68,17 +55,12 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
-# The saved machines (Rex hosts and Herdr machines, this machine's backend first): forge-task's own list, shared with
-# the machine report.
-sys.path.append(str(ROOT / "skills/forge-pr-workflow/scripts"))
-# The saved machines' SSH conventions (a machine without zsh), shared with the lane tooling.
+# The lane markers the source checks drop (lane_markers.py).
 sys.path.append(str(ROOT / "mux/lib"))
 
 from check_claude_runtime import pinned_claude  # noqa: E402
 from check_rex_runtime import missing_rex_cli  # noqa: E402
-from forge import machine_list  # noqa: E402
 from lane_markers import without_lane_markers  # noqa: E402
-from mux_shared import zsh_missing, zsh_missing_message  # noqa: E402
 
 
 def repo_root() -> Path:
@@ -113,15 +95,14 @@ def hermetic_env(env: dict[str, str]) -> dict[str, str]:
     env = without_lane_markers(env)
 
     # The tests give each fixture its own HOME; an XDG base directory set by the caller (CI runners set
-    # XDG_CONFIG_HOME) would point readers such as the machine report back at the real home.
+    # XDG_CONFIG_HOME) would point readers back at the real home.
     for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
         env.pop(key, None)
 
     # No test touches the real heavy slots: a caller's LANE_HEAVY_DIR goes and LANE_HEAVY_DIR_REQUIRED=1 refuses the
     # shared default; LANE_HEAVY_CPU_SAMPLE_S=0: no test samples the machine's real CPU (lane start's admission
     # then applies the load-average rule; the CPU tests inject their sample). The caller's multiplexer pane and the
-    # harness homes go too (as on the --machine suites, REMOTE_SUITE): a test must not reach the caller's Rex or
-    # Herdr session or real config.
+    # harness homes go too: a test must not reach the caller's Rex or Herdr session or real config.
     dropped = ("LANE_HEAVY_DIR", "LANE_HEAVY_DIR_REQUIRED", "LANE_HEAVY_CPU_SAMPLE_S", *CALLER_VARIABLES)
     return {key: value for key, value in env.items() if key not in dropped} | {"LANE_HEAVY_DIR_REQUIRED": "1",
                                                                                "LANE_HEAVY_CPU_SAMPLE_S": "0"}
@@ -177,7 +158,7 @@ def run(command: list[str], *, env: dict[str, str], quiet: bool = False, retries
 
 
 def jobs_value(value: str) -> str:
-    """--jobs and --machine-jobs: `auto` (pytest-xdist's, resolved where the tests run) or a positive count."""
+    """--jobs: `auto` (pytest-xdist's, resolved where the tests run) or a positive count."""
     if value == "auto":
         return value
     try:
@@ -372,177 +353,6 @@ def runtime_summary(ref: str, passed: list[str], skipped: list[str]) -> str:
     return f"[check_all] Runtime checks for paths changed since {ref}: {ran}{rest}"
 
 
-def ssh_command(target: str, script: str, *options: str) -> list[str]:
-    """ssh argv running `script` on a saved machine in a login zsh (its PATH), never prompting (BatchMode)."""
-    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", *options, target, "zsh -lc " + shlex.quote(script)]
-
-
-# Runs on the saved machine in a login zsh: clone this repository's history from the bundle in
-# the payload, lay this worktree's files over it (deletions included) and commit them there (no
-# signing, no identity of the user's), then run the gate with a temporary HOME and no XDG or
-# harness overrides pointing into the real one; uv keeps the machine's cache and Python installs. The directory is
-# removed on exit. remote_script() ends it with the gate's own flags.
-REMOTE_SUITE = r"""
-d=$(mktemp -d "${TMPDIR:-/tmp}/loomatic-check.XXXXXX") || exit 97
-trap 'rm -rf "$d"' EXIT
-tar -xf - -C "$d" || exit 98
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-export UV_CACHE_DIR="${UV_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/uv}"
-export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/uv/python}"
-git clone -q "$d/history.bundle" "$d/repo" || exit 96
-cd "$d/repo" && git ls-files -z | xargs -0 rm -f && (cd "$d/tree" && tar -cf - .) | tar -xf - || exit 95
-git add -A && { git diff --cached --quiet || git -c user.name=check -c user.email=check@localhost \
-  -c commit.gpgsign=false commit -qm "worktree snapshot"; } || exit 94
-mkdir "$d/home" || exit 99
-env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u PI_ENGRAM_HOME -u CODEX_HOME \
-  -u CLAUDE_CONFIG_DIR -u PI_CODING_AGENT_DIR -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID \
-  -u REX_BLOCK -u REX_SESSION -u REX_SERVER -u REX_BIN_DIR -u REX_APP -u MUX_BACKEND \
-  -u LOOMATIC_LANE -u LOOMATIC_LANE_ALLOW -u LOOMATIC_LANE_SHIMS -u LOOMATIC_LANE_GENERATION -u LOOMATIC_LANE_PYTHON \
-  -u LOOMATIC_LANE_SERVICE -u DOTFILES_LANE -u DOTFILES_LANE_ALLOW -u DOTFILES_LANE_SHIMS -u DOTFILES_LANE_GENERATION \
-  -u DOTFILES_LANE_PYTHON -u DOTFILES_LANE_SERVICE HOME="$d/home" \
-  PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_all.py"""
-
-
-def remote_script(retry: bool, jobs: str = "auto", extra: list[str] | None = None) -> str:
-    """The remote suite's script: --no-retry carries over, --machine-jobs becomes its --jobs (`auto` resolves on
-    the remote machine's CPUs) and the pytest arguments follow `--`."""
-    return (REMOTE_SUITE + ("" if retry else " --no-retry") + f" --jobs {shlex.quote(jobs)}"
-            + (" -- " + shlex.join(extra) if extra else "") + "\n")
-
-
-def saved_targets(labels: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
-    """(name, ssh target) for each named saved machine (this machine's backend first; `all`: every enabled
-    one), and warnings."""
-    listing = machine_list.saved_machines()
-    warnings = [f"WARNING --machine: {error}" for error in listing.errors.values()]
-    found = []
-    for label in labels:
-        matches = [row for row in listing.machines if row.enabled] if label == "all" else \
-            [row for row in listing.machines if row.matches(label)]
-        if not matches and not listing.errors:
-            warnings.append(f"WARNING machine {label}: not a saved {listing.kinds()} ({listing.listings()})")
-        elif not matches:
-            warnings.append(f"WARNING machine {label}: not found in the saved machines that could be listed")
-        for row in matches:
-            if row.target and not row.skipped:
-                found.append((row.name, row.target))
-            else:
-                warnings.append(f"WARNING machine {row.name}: skipped ({row.skipped})")
-    return list(dict.fromkeys(found)), list(dict.fromkeys(warnings))
-
-
-def snapshot(root: Path) -> bytes:
-    """A tar of HEAD's history (history.bundle; tests read old commits) and of this worktree's tracked and
-    untracked files under tree/ (ignored ones excluded, deleted ones absent)."""
-    names = subprocess.run(["git", "-C", str(root), "ls-files", "-co", "--exclude-standard", "-z"], capture_output=True,
-                           check=True).stdout.decode().split("\0")
-    with tempfile.TemporaryDirectory(prefix="loomatic-snapshot-") as raw:
-        bundle = Path(raw) / "history.bundle"
-        subprocess.run(["git", "-C", str(root), "bundle", "create", "--quiet", str(bundle), "HEAD"], check=True,
-                       capture_output=True)
-        buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w") as archive:
-            archive.add(bundle, arcname="history.bundle")
-            for name in names:
-                path = root / name
-                if name and (path.is_file() or path.is_symlink()):
-                    archive.add(path, arcname=f"tree/{name}", recursive=False)
-        return buffer.getvalue()
-
-
-def labelled(out: str, prefix: str, end: str = "") -> str:
-    """The names a gate's output gives on its own `prefix` lines (a test's output quoting it is indented)."""
-    return ", ".join(dict.fromkeys(line.removeprefix(prefix).removesuffix(end) for line in out.splitlines()
-                                   if line.startswith(prefix) and line.endswith(end)))
-
-
-REMOTE_TIMEOUT = 1800
-
-
-def suite_line(label: str, code: int, out: str) -> str:
-    """The --machine line of a remote suite that ended with `code` and printed `out`."""
-    flaky = labelled(out, FLAKY, FLAKY_END)
-    if code == 0 and PASSED in out:
-        summary = [line.strip("= ") for line in out.splitlines() if line.startswith("=") and " in " in line]
-        return (f"machine {label}: hermetic suite passed ({summary[-1] if summary else 'pytest'}"
-                f"{'; flaky: ' + flaky if flaky else ''})")
-    if code == 255:
-        return f"WARNING machine {label}: unreachable over SSH ({' '.join(out.split())[-200:]})"
-    at = labelled(out, FAILED)
-    tail = "\n".join(f"    {line}" for line in out.strip().splitlines()[-25:])
-    return (f"WARNING machine {label}: hermetic suite failed (exit {code})"
-            f"{' at ' + at if at else ''}{'; flaky: ' + flaky if flaky else ''}\n{tail}")
-
-
-class RemoteSuites:
-    """The --machine suites, started in the background before the local run so they run alongside it: their
-    lines stay buffered until report() prints them, after the local part; cancel() (an interrupt) stops them."""
-
-    def __init__(self, root: Path, labels: list[str], *, retry: bool = True, jobs: str = "auto",
-                 extra: list[str] | None = None) -> None:
-        self.root, self.labels, self.retry, self.jobs, self.extra = root, labels, retry, jobs, extra
-        self.lines: list[str] = []
-        self.error: BaseException | None = None
-        self.cancelled = threading.Event()
-        self.processes: list[subprocess.Popen[bytes]] = []
-        self.lock = threading.Lock()
-        self.thread = threading.Thread(target=self.main, name="check_all --machine", daemon=True)
-
-    def start(self) -> None:
-        self.thread.start()
-
-    def main(self) -> None:
-        try:
-            targets, warnings = saved_targets(self.labels)
-            payload = snapshot(self.root) if targets else b""
-            with ThreadPoolExecutor(max_workers=max(1, min(4, len(targets)))) as pool:
-                self.lines = list(pool.map(lambda item: self.one(*item, payload), targets)) + warnings
-        except BaseException as error:  # raised again by report(), in the gate's thread
-            self.error = error
-
-    def one(self, label: str, target: str, payload: bytes) -> str:
-        stopped = f"WARNING machine {label}: hermetic suite stopped (the gate was interrupted)"
-        command = ssh_command(target, remote_script(self.retry, self.jobs, self.extra), "-o",
-                              "ServerAliveInterval=15")
-        with self.lock:
-            if self.cancelled.is_set():
-                return stopped
-            try:
-                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                           stderr=subprocess.PIPE)
-            except OSError as error:
-                return f"WARNING machine {label}: ssh failed ({error})"
-            self.processes.append(process)
-        try:
-            stdout, stderr = process.communicate(payload, timeout=REMOTE_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.communicate()
-            return f"WARNING machine {label}: hermetic suite timed out after {REMOTE_TIMEOUT} s"
-        if self.cancelled.is_set():
-            return stopped
-        if zsh_missing(command, process.returncode):
-            return f"WARNING machine {label}: {zsh_missing_message(label, target)}"
-        return suite_line(label, process.returncode, (stdout + stderr).decode(errors="replace"))
-
-    def report(self) -> None:
-        """Wait for the suites and print their lines (a crash of the runner, e.g. the snapshot, raises here)."""
-        self.thread.join()
-        if self.error is not None:
-            raise self.error
-        for line in self.lines:
-            print(f"[check_all] {line}", flush=True)
-
-    def cancel(self) -> None:
-        """Stop the suites (their ssh), without waiting for them."""
-        with self.lock:
-            self.cancelled.set()
-            for process in self.processes:
-                if process.poll() is None:
-                    process.terminate()
-        print("[check_all] --machine suites stopped: the gate was interrupted", flush=True)
-
-
 RUNTIME_ONLY = "[check_all] RUNTIME-ONLY "
 NOT_HERE = "the pytest suite not run here, CI is its gate"
 
@@ -551,12 +361,11 @@ def runtime_only_refusal(args: argparse.Namespace) -> str | None:
     """Why the parsed flags cannot run with --runtime-only, or None."""
     if not args.changed:
         return "--runtime-only needs --changed [REF]: it runs only the runtime checks the changes since REF need"
-    given = {"--jobs": args.jobs is not None, "--machine-jobs": args.machine_jobs is not None,
-             "--machine": bool(args.machine), "pytest arguments": bool(args.pytest_args)}
+    given = {"--jobs": args.jobs is not None, "pytest arguments": bool(args.pytest_args)}
     clashes = [flag for flag, present in given.items() if present]
     if clashes:
         return (f"--runtime-only runs no pytest suite, so it refuses {', '.join(clashes)} (CI runs the suite; the "
-                "full gate, --changed --machine LABEL, runs on the default branch)")
+                "full gate, --changed, runs on the default branch)")
     return None
 
 
@@ -586,17 +395,11 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--runtime-only", action="store_true",
                         help="with --changed: only the runtime checks, no pytest suite; for a pull request, whose "
                              "suite CI gates")
-    parser.add_argument("--machine", action="append", default=[], metavar="LABEL",
-                        help="also run this gate on a saved machine (Rex host or Herdr machine) over SSH, as a "
-                             "warning (repeatable; `all` for every enabled one)")
-    parser.add_argument("--machine-jobs", type=jobs_value, metavar="N|auto",
-                        help="the --jobs of the --machine suites (default: the value of --jobs)")
     ours, pytest_args = (argv[:argv.index("--")], argv[argv.index("--") + 1:]) if "--" in argv else (argv, [])
     args = parser.parse_args(ours)
     args.pytest_args = pytest_args
     if args.runtime_only and (refusal := runtime_only_refusal(args)):
         parser.error(refusal)
-    args.machine_jobs = args.machine_jobs or args.jobs or "auto"
     args.jobs = args.jobs or "auto"
     return args
 
@@ -617,23 +420,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise
             closing = runtime_only_summary(passed, skipped)
             return 0
-        if not args.machine:
-            return local_gate(args, retries, env)
-        remote = RemoteSuites(ROOT, args.machine, retry=retries.enabled, jobs=args.machine_jobs,
-                              extra=args.pytest_args)
-        remote.start()
-        print(f"[check_all] Started: --machine suites ({', '.join(args.machine)}; --jobs {args.machine_jobs} there) "
-              "alongside the local run; their lines follow it", flush=True)
-        try:
-            code = local_gate(args, retries, env)
-        except Exception:  # a failed runtime check raises: the remote suites are still reported
-            remote.report()
-            raise
-        except BaseException:  # an interrupt stops them
-            remote.cancel()
-            raise
-        remote.report()
-        return code
+        return local_gate(args, retries, env)
     except subprocess.CalledProcessError:  # a failed runtime check, already labelled FAILED
         return 1
     finally:  # passed or failed, the gate ends with what was flaky, then what --runtime-only ran
@@ -644,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def local_gate(args: argparse.Namespace, retries: Retries, env: dict[str, str]) -> int:
-    """This machine's part: the pytest suite and, with --changed, the runtime checks."""
+    """The pytest suite and, with --changed, the runtime checks."""
     if not pytest_suite(args.jobs, args.pytest_args, hermetic_env(env), retries):
         return 1
     print(PASSED, flush=True)
