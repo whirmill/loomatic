@@ -16,7 +16,7 @@ its public snapshot.
 | skills/exploration (documentation research) | codex/.codex/skills/docs-research-workflow | first-party | Folded into exploration; harness-native web tools |
 | skills/security-audit (method) | codex/.codex/skills/security-review-workflow | first-party | Compact threat-model method; read-only inspection allowed |
 | skills/browser-debug | codex/.codex/skills/browser-debug | first-party | playwright-cli only; helper and config copied unchanged |
-| skills/discord | new (first-party) | first-party | Drives the discord CLI (discord/bin/discord); no Codex origin |
+| skills/discord | new (first-party) | first-party | Drives the discord-bot CLI (tools/discord/bin/discord-bot); no Codex origin |
 | skills/semgrep | skills/implementation and skills/security-audit (Semgrep paragraphs) | first-party | Optional skill of the semgrep component; local rules only |
 | skills/api-probes | skills/implementation (API probes section) | first-party | Optional skill of the posting component; text moved unchanged |
 | skills/database-workflow | codex/.codex/skills/database-workflow | first-party | Routing removed; psql and Redis/Valkey guidance added |
