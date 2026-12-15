@@ -952,6 +952,13 @@ elif (group, verb) == ("pane", "close"):
     state["panes"] = [p for p in state["panes"] if p["pane_id"] != args[2]]
     out({"type": "ok"})
 elif (group, verb) == ("pane", "run"):  # no JSON answer, like herdr 0.9.5
+    # FAKE_SEND_FAIL refusals first, each sending nothing: herdr 0.9.5 refuses a line longer than the terminal's
+    # canonical-mode limit with pane_send_failed while a new shell's line editor is not up yet.
+    refusals = state.setdefault("send_refusals", int(os.environ.get("FAKE_SEND_FAIL", "0")))
+    if refusals:
+        state["send_refusals"] = refusals - 1
+        json.dump(state, open(state_file, "w"))
+        fail(os.environ.get("FAKE_SEND_CODE", "pane_send_failed"))
     pane = next(p for p in state["panes"] if p["pane_id"] == args[2])
     pane.setdefault("typed", []).append(args[3])
     # What the pane's shell had in its environment when this line reached it (the zsh direnv hook keys on it).

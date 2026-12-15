@@ -224,6 +224,26 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.calls_of("agent start")), 3)
 
+    def test_a_refused_send_to_a_new_pane_is_retried(self) -> None:
+        # A new tab's shell before its line editor is up: herdr refuses the long start line (pane_send_failed,
+        # canonical mode) and asks to retry; the start waits and types it again, once.
+        result = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), FAKE_SEND_FAIL="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.calls_of("pane run")), 2)
+        typed = next(p for p in self.panes() if p["label"] == "lane-r")["typed"]
+        self.assertEqual(len(typed), 1)
+        self.assertTrue(typed[0].startswith(" export LOOMATIC_LANE=lane-r"), typed[0])
+        self.assertEqual(len(self.calls_of("agent start")), 1)
+
+    def test_any_other_send_failure_fails_the_start_at_once(self) -> None:
+        result = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd), FAKE_SEND_FAIL="1",
+                               FAKE_SEND_CODE="pane_not_found")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("pane_not_found", result.stderr)
+        self.assertEqual(len(self.calls_of("pane run")), 1)
+        self.assertEqual(self.calls_of("agent start"), [])
+        self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
+
     def test_a_failed_start_closes_the_pane_it_created(self) -> None:
         result = self.run_tool("start", "lane-f", "--kind", "claude", "--cwd", str(self.cwd), FAKE_START="broken")
         self.assertEqual(result.returncode, 1)
