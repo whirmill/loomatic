@@ -1,4 +1,4 @@
-Execute coherent work directly, except tests. Delegate (any harness) only to separate root
+Execute coherent work directly. Delegate (any harness) only to separate root
 sessions via Rex or Herdr: with `REX_BLOCK` or `HERDR_ENV=1` load the
 orchestration skill, else report the blocker. No native subagents, agent teams,
 custom schedulers or API bridges. The coordinator owns authority, integration and

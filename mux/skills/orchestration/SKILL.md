@@ -18,7 +18,7 @@ every command on it goes there.
 - Check `REX_BLOCK` or `HERDR_ENV=1`, else stop and say so. Keep the requested harness, account and model. No fallback
   but a role's declared subscription route (`FALLBACK:`, `lane quota --help`); an unavailable or logged-out target is a
   blocker.
-- `lane start <name> --role writer|review|ops|harness-verify|test-author --cwd <worktree>` routes by the machine's table
+- `lane start <name> --role writer|review|ops|harness-verify --cwd <worktree>` routes by the machine's table
   (else `--kind agy|claude|codex|pi`, `--model`, `--effort`; explicit flags win) and prints the model line: check it
   before prompting. Exit code 3 is a startup dialog: handle it as under Questions. Full access removes prompts, not limits.
 - The name is the lane's branch slug. Each writer gets its own Worktrunk worktree on `<type>/<slug>` (`start --wt-branch`
@@ -43,15 +43,13 @@ checks run as `lane-heavy <command>`; the rest is CI's) and `--service` (shared 
 them). A new task on a kept lane gets a new brief (or `send --new-result`); a correction is a plain `send`. While a lane
 owns a worktree or an external system, you do not write to it: send the change to that lane, or close it first.
 
-## Test authoring
+## Tests and review
 
-Behavioral changes get tests from a `--role test-author` lane of another vendor (`--implementer-role writer`, `--implementer <lane>`
-or `--implementer-vendor`), never its implementer, even for your direct fix: the test author first
-in the same worktree (each `lane start --cwd <repo> --wt-branch <branch>`), then the implementer; a net-new interface
-declares a post-impl order. Brief it from the issue and public interfaces only, never the implementer's diff or
-result. Kill-check: each test fails by assertion (not import/collection error) on base or mutation, passes on
-head. The implementer never weakens, skips or deletes them; disputes come to you. Exemptions and the PR record: `docs/orchestration.md`,
-"Independent test authoring".
+A behavioral change ships a test that fails without it, written by its implementer and named in the PR's `Test:` line;
+replaced or merged tests of a kept behavior carry one recorded mutation per behavior, which the reviewer or you audit.
+No implementer weakens, skips or deletes a test to make a change pass; disputes come to you. A behavioral or risky
+change gets one read-only `--role review` lane of another vendor; you review pure deletions and mechanical moves
+yourself. Details: `docs/orchestration.md`, "Tests and review".
 
 ## Waiting
 

@@ -11,7 +11,7 @@ This runbook holds the rules; four topic documents hold the mechanics behind the
 
 | Document | What it covers |
 | --- | --- |
-| This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [merge train](#gating-pull-requests-and-the-merge-train), [test authoring](#independent-test-authoring), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) and [lane ownership](#lane-ownership), the [saved machine list](#the-saved-machine-list-rex-hosts-and-herdr-machines) |
+| This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [merge train](#gating-pull-requests-and-the-merge-train), [tests and review](#tests-and-review), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) and [lane ownership](#lane-ownership), the [saved machine list](#the-saved-machine-list-rex-hosts-and-herdr-machines) |
 | [orchestration-coordination.md](orchestration-coordination.md) | `lane start`/`send`/`wait`/`watch`/`close`/`status` in full: startup steps and workspace trust, result files, checkpoints, the event bus, many lanes, the lane engine, delivery records and acknowledgements, laneguard |
 | [orchestration-authority.md](orchestration-authority.md) | The lane authority guard: capabilities, records and their binding, the text guard and its parser, the exec-time guard, accepted gaps |
 | [orchestration-machines.md](orchestration-machines.md) | Lanes on other machines: setup, how remote lanes work, the remote call budget, mixed versions, lane directories, clones and memory |
@@ -158,49 +158,24 @@ CI (generic GitHub-hosted runners, no saved machines) runs the whole suite,
 `uv run --locked python3 scripts/check_all.py` (pytest-xdist, one worker per
 CPU).
 
-## Independent test authoring
+## Tests and review
 
-The tests of a behavioral code change are written by a `test-author` lane of another model vendor, never by
-the implementer ([principle 13](principles.md#13-independent-test-authoring)). This holds for a coordinator's
-own small direct fix too: it is the one deliberate exception to "execute coherent work directly".
+Every behavioral change ships a test that fails without the change
+([principle 13](principles.md#13-tested-changes-and-cross-vendor-review)).
 
-- **Routing.** Test first, before the implementer lane exists: `lane start tests-<slug> --role test-author
-  --implementer-role writer` takes the implementer's vendor from the routing table's `[roles.writer]`; post-impl,
-  once the implementer lane exists, `--implementer <slug>`; `--implementer-vendor <vendor>` for a direct fix. It
-  picks the first candidate of another vendor and prints the pair `VENDORS:`
-  ([test-author routing](orchestration-routing.md#test-author-routing-relative-to-the-implementers-vendor)).
-  A same-vendor test author needs the owner's approval (`--same-vendor-approved`), recorded in the PR. The
-  implementer started later on that `--wt-branch` is refused when its route (a fallback included) is of the
-  recorded test author's vendor, unless `--same-vendor-approved` there too.
-- **One worktree, one writer at a time.** The test author and the implementer share the task worktree in turn,
-  each started with `lane start --cwd <repo> --wt-branch <branch>`: with `--wt-branch`, a lane still open in
-  that worktree refuses the start (a bare `--cwd` only warns, by design for read-only lanes). The default order
-  is test author first: failing tests from the spec, committed, lane closed; then the implementer.
-- **Black-box brief.** The test author gets the issue, its acceptance criteria, the public interfaces (CLI
-  `--help`, signatures, documented config) and the test conventions; never the implementer's diff, transcript
-  or result file. Its `--writes` names test files only.
-- **Net-new interfaces.** When no interface exists to test yet, declare `post-impl`: the implementer first,
-  then the test author, which may read the code and must kill-check with a targeted mutation (revert a hunk,
-  flip a condition; never committed). Alternatively test-first, with the coordinator running that mutation
-  check at the end.
-- **Kill-check.** Each new or changed test fails on the base (or the mutation) by assertion and passes on the
-  head; an import or collection error (pytest exit 2 or 4, not 1) does not count. The test author records the
-  commands and outcomes in its result; the PR's `Kill-check:` line carries them.
-- **The implementer** writes no tests: only declared mechanical re-pins (digests, verbatim markers) or edits a
-  spec change forces, in test-only commits. It never weakens, skips or deletes a test; a disagreement goes to the
-  coordinator, who decides.
-- **A test bug found mid-way:** the implementer commits its work and closes; the test author (a new lane on the
-  same route) fixes the test and closes; the implementer resumes (`lane start --resume`, or a new lane).
-- **Acceptance.** Lanes share one git identity, so who wrote a commit is the coordinator's check: the
-  implementer's commits touch no test paths beyond their declared re-pins, the test author's only test paths,
-  and the kill-check reruns once. Then the PR's `## Test authoring` record (forge-pr-workflow): a mode, author,
-  vendor pair and kill-check, or a declared exemption (docs-only, test-only, config-or-pin, pure-refactor,
-  emergency with a follow-up issue, lone-root with an independent review before ready). A lone root is a root
-  session that cannot start a lane (no `REX_BLOCK`, no `HERDR_ENV=1`), never a coordinator that could delegate.
-- **Enforcement.** A repository whose `.agents/forge.toml` has `[tests]` (`forge-task finish --help`) gets the
-  record and what git can prove checked at `ready` and before `finish` merges: the record's shape, an
-  exemption against the changed files, and no commit mixing test paths and other files. GitLab merge requests
-  have no forge-task: there the coordinator's checks are the gate.
+- **The implementer writes the tests.** It runs the new test on the base (it fails by assertion, not an import
+  or collection error) and on the head (it passes), and names it in the PR's `Test:` line
+  (forge-pr-workflow); `Test: none (<reason>)` for docs-only, config or a pure deletion.
+- **Removing a retired feature** needs a check that no kept behavior lost its test, not a test asserting the
+  feature is absent.
+- **Replaced or merged tests of a kept behavior:** the implementer applies one mutation per behavior (revert a
+  hunk, flip a condition; never committed) and records the mutation, the command and the failing assertion in
+  the PR. The reviewer or the coordinator audits that record.
+- **Never weakened.** No implementer weakens, skips or deletes a test to make a change pass; a disagreement
+  goes to the coordinator, who decides.
+- **Review.** A behavioral or risky change gets one read-only reviewer of another vendor
+  ([cross-vendor review](orchestration-routing.md#cross-vendor-review-rule)); a pure feature deletion or a
+  mechanical move is reviewed by the coordinator. A metered or paid route needs the user's decision.
 
 ## Steering a busy harness
 

@@ -23,11 +23,14 @@ context does not imply independent errors.
 Requirements -> changed behavior -> counterexamples -> source/test evidence.
 Look for omitted preconditions, regressions, contract violations and scope creep.
 Separate demonstrated objections, hypotheses and preferences; do not invent
-criticism to appear independent. Audit tests too: each acceptance criterion
-has one; expected values come from the spec, not the head's output; the
-kill-check record shows assertion failures on the base or a named mutation (not
-import or collection errors); no implementer commit weakened, skipped or
-deleted them, and none mixes tests with code. For security claims verify version, key and
+criticism to appear independent. Audit tests too (a behavioral or risky
+change gets you as its one reviewer of another vendor): each acceptance
+criterion has one; expected values come from the spec, not the head's output;
+the PR's `Test:` line names a test that fails without the change by assertion
+(not an import or collection error); replaced or merged tests of a kept
+behavior carry a recorded mutation per behavior whose failing assertion holds;
+a removed feature left no kept behavior without its test; no commit weakened,
+skipped or deleted a test to make the change pass. For security claims verify version, key and
 consumer; a weak primitive alone is not an exploit.
 
 ## Output

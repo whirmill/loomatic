@@ -21,7 +21,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_forge_task import (  # noqa: E402
-    CONFIG, FAKE_GH, FAKE_HERDR, FAKE_REX, FAKE_SSH, FAKE_WT, PROJECT, ROOT, TOOL, load_tool,
+    CONFIG, FAKE_GH, FAKE_HERDR, FAKE_REX, FAKE_SSH, FAKE_WT, PROJECT, TOOL, load_tool,
 )
 
 TESTS_TOML = """[tests]
@@ -89,53 +89,6 @@ class PolicyAndGlobTests(unittest.TestCase):
             with self.subTest(data=data):
                 with self.assertRaises(self.core.Stop):
                     self.testing.parse_policy(data)
-
-    def test_repository_forge_toml_policy_is_valid_and_matches_expected_paths(self) -> None:
-        data = tomllib.loads((ROOT / ".agents/forge.toml").read_text())
-        policy = self.testing.parse_policy(data.get("tests"))
-        self.assertIsNotNone(policy)
-        self.assertEqual(policy.policy, "required")
-        for path in ("scripts/test_forge_task.py", "scripts/conftest.py", "scripts/fake_rex.py",
-                     "scripts/mux_fixture.py", "scripts/fake_mux_fixtures.py"):
-            self.assertTrue(self.testing.matches(path, policy.test_paths), path)
-        for path in ("docs/orchestration.md", "docs/sub/guide.md", "README.md", "AGENTS.md", "THIRD_PARTY_NOTICES.md"):
-            self.assertTrue(self.testing.matches(path, policy.doc_paths), path)
-        for path in ("scripts/bootstrap.py", "mux/lib/mux_lane/routing.py", "skills/forge-pr-workflow/SKILL.md"):
-            self.assertFalse(self.testing.matches(path, policy.test_paths), path)
-            self.assertFalse(self.testing.matches(path, policy.doc_paths), path)
-
-    def test_repository_forge_toml_matches_docs_and_test_helpers(self) -> None:
-        # carbon-a #9: root/sub-directory docs and test-only helper modules are classified by [tests] patterns.
-        data = tomllib.loads((ROOT / ".agents/forge.toml").read_text())
-        policy = self.testing.parse_policy(data.get("tests"))
-        self.assertIsNotNone(policy)
-        extra_docs = [
-            "CONTRIBUTING.md", "SECURITY.md", "LICENSE",
-            "llm-catalog/README.md", "pi/project-resources/README.md",
-            "skills/api-probes/PROVENANCE.md",
-        ]
-        for path in extra_docs:
-            with self.subTest(doc_path=path):
-                self.assertTrue(self.testing.matches(path, policy.doc_paths), f"{path} should match doc_paths")
-        try:
-            self.testing.check_files(policy, "docs-only", extra_docs)
-        except self.core.Stop as error:
-            self.fail(f"docs-only check_files rejected valid docs: {error}")
-
-        test_helpers = [
-            "scripts/lane_markers.py", "scripts/lane_markers.mjs", "scripts/bytecode_snapshot.py",
-        ]
-        for path in test_helpers:
-            with self.subTest(test_path=path):
-                self.assertTrue(self.testing.matches(path, policy.test_paths), f"{path} should match test_paths")
-        try:
-            self.testing.check_files(policy, "test-only", test_helpers)
-        except self.core.Stop as error:
-            self.fail(f"test-only check_files rejected valid test helpers: {error}")
-
-        for prod in ("scripts/bootstrap.py", "mux/lib/mux_lane/routing.py"):
-            self.assertFalse(self.testing.matches(prod, policy.doc_paths), prod)
-            self.assertFalse(self.testing.matches(prod, policy.test_paths), prod)
 
     def test_make_repo_wires_tests_policy(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ft-repo-") as tmp:

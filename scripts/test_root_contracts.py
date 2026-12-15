@@ -25,9 +25,9 @@ INVARIANTS = (
     "nests at most one coordinator level", "never broadens authority", "falls back or adds a paid run automatically",
     "except `lane start --role` to a subscription fallback", "always reported",
     "Questions go back to the coordinator", "Declined or deferred is not approval", "`RESULT: BLOCKED <reason>`",
-    # independent test authoring (principle 13)
-    "Execute coherent work directly, except tests",
-    "kill-checked tests from a test-author lane of another vendor", "never weakened by the implementer",
+    # tested changes and cross-vendor review (principle 13)
+    "Execute coherent work directly.", "a test that fails without them, named in the PR",
+    "cross-vendor read-only review", "Never weaken, skip or delete tests to pass",
     # worktrees and other writers (principle 10)
     "never raw git branch/switch/worktree", "One writer per worktree",
     "preserve unrelated edits and others' work", "no `wt merge` cleanup",

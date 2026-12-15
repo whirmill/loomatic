@@ -34,10 +34,12 @@ A principle marked as a goal there is not fully true in the code yet: do not des
   `mux_shared.py`), never a poor emulation.
 - One writer per worktree, Worktrunk only; no `&` backgrounding (use `mux-job`/`mux-service`); Engram is
   the one memory, native memories stay off.
-- Independent test authoring (goal, #28): a behavioral code change's tests come from a test-author lane of
-  another vendor (`lane start --role test-author`), kill-checked, never weakened by the implementer, who commits
-  only declared mechanical re-pins in test-only commits; exemptions are declared in the PR's
-  `## Test authoring` record, which `forge-task` checks where `.agents/forge.toml` has `[tests]` (on here).
+- Tested changes and cross-vendor review: every behavioral change ships a test that fails without it, named in
+  the PR's `Test:` line (removing a retired feature needs only a check that no kept behavior lost its test);
+  replaced or merged tests of a kept behavior get one recorded mutation per behavior. Behavioral or risky
+  changes get one read-only reviewer of another vendor; pure deletions and mechanical moves, the coordinator.
+  Implementers may write their own tests, never weaken, skip or delete one to make a change pass; disputes go
+  to the coordinator.
 - Secrets and machine-local data never enter the repository, and secrets never enter an overlay; the committed
   contracts stay neutral (no personal language, model or account), and new defaults embed no personal host,
   account or key; the shipped model defaults are the author's and documented as such.
