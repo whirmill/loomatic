@@ -9,7 +9,7 @@ Issues are welcome: bug reports, Linux or macOS breakage, unclear documentation
 and ideas. A useful report says:
 
 - the platform (macOS or Linux distribution and version) and the Python version;
-- the command you ran (for example `python3 scripts/bootstrap.py install --yes`)
+- the command you ran (for example `python3 installer/sync.py install --yes`)
   and what you expected;
 - the relevant output, with secrets, tokens, host names and paths you consider
   private removed.
@@ -31,20 +31,21 @@ releases: run them on Python 3.14 with a recent SQLite (uv's managed CPython
 has both, as in CI), with Node 24, a current Git and zsh installed:
 
 ```sh
-python3 scripts/check_all.py                  # every source check and hermetic test (pytest -n auto), in temporary homes
-uv run pytest scripts/<test_file>.py          # one focused test file (-k, ::Class::test as usual)
+uv run pytest tools/<unit> -n auto           # one unit's tests (installer, tests/dotfiles, a mux shard ...), in temporary homes
+uv run pytest <unit>/tests/<test_file>.py     # one focused test file (-k, ::Class::test as usual)
+uv run pytest tests/repo -n auto              # the repository-level tests and source checks
+node --test pi-packages/<name>/test/test_*.mjs  # a Pi package's hermetic tests
 uv run ruff check                             # lint (pyproject.toml [tool.ruff])
-python3 scripts/check_all.py --changed        # on an installed workstation: adds the runtime checks your change needs
-python3 scripts/check_all.py --changed --runtime-only  # a promotion pull request's local part: only those runtime checks
+python3 installer/sync.py verify --changed    # on an installed workstation: the runtime probes your change needs
 ```
 
-The gate never installs dependencies, logs in or calls a model. New tests are
-`scripts/test_*.py` (or `scripts/test_*.mjs` for a Pi package), hermetic (a
-temporary home, never your real one): pytest collects a `scripts/test_*.py` by itself (unittest or pytest style),
-and `scripts/test_script_checks.py` runs the `.mjs` tests.
-Feature pull requests target `develop` and run no CI: the focused tests, `check_all.py --changed` and the review
-gate them. A `develop -> main` promotion pull request (one per plan stage) runs `pr-gate` once it is ready for review
-(Ubuntu: ruff and the full suite); a draft runs no CI. The full suite also runs nightly on macOS and Linux
-(`full-gate`) ([validation](docs/bootstrap.md#validation)). Repository conventions (layout,
+The tests never install dependencies, log in or call a model. New tests go in their unit (`tools/<unit>/tests`,
+`installer/tests`, `pi-packages/<name>/test` for a Pi package's `test_*.mjs`) or under `tests/` (`tests/repo` for a
+repository-level check), hermetic (a temporary home, never your real one), unittest or pytest style.
+Feature pull requests target `develop` and run no CI: the focused tests, the tests of each unit the change reaches,
+`tests/repo` and the review gate them. A `develop -> main` promotion pull request (one per plan stage) runs `pr-gate`
+(Ubuntu: ruff, the lock checks and the repository tests) and each unit workflow its change reaches once it is ready
+for review; a draft runs no CI. Every unit also runs nightly on macOS and Linux (`nightly`)
+([validation](docs/bootstrap.md#validation)). Repository conventions (layout,
 commit messages, where changes go) are in [AGENTS.md](AGENTS.md) and
 [docs/repository-map.md](docs/repository-map.md).

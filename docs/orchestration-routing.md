@@ -11,7 +11,7 @@ name roles and never models.
 ## The routing table
 
 - **Where:** `${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml`, machine-local and never committed.
-  [`config/routing.example.toml`](../config/routing.example.toml) documents it and is a neutral starting
+  [`tools/mux/routing.example.toml`](../tools/mux/routing.example.toml) documents it and is a neutral starting
   point (every role on its harness's default model, the Pi routes with a `<provider>/<model>` placeholder, a
   fallback only as a commented example): copy it there and set your routes.
 - **Shape:** one `[roles.<role>]` table per role, with `kind` (`agy`, `claude`, `codex` or `pi`) and optional
@@ -114,7 +114,7 @@ reported in the install log and in `bootstrap.py doctor` (`billing`).
 
 The coordinator is the root the user starts directly, not a lane: its harness and model are the user's
 session, and the root contract's first paragraph names them (rendered from the machine's
-[profile](../config/profile.example.toml)).
+[profile](../contracts/profile.example.toml)).
 
 ## Commands per role
 
@@ -153,9 +153,9 @@ An `ops` lane is the coordinator's operator and observer: it runs the exact comm
 reports verifiable evidence (command, head SHA, exit code, log path, verbatim failures); it never decides and
 never changes shared state.
 
-- **Yes:** merge gates under `lane-heavy` as a mux-job (the full `check_all.py --changed` per feature pull request
-  into `develop`, `check_all.py --changed --runtime-only` on a promotion pull request, `--changed --machine` on the
-  default branch after a promotion), suite reruns,
+- **Yes:** merge gates under `lane-heavy` as a mux-job (each reached unit's tests and `tests/repo` per feature pull
+  request into `develop`, `installer/sync.py verify --changed` on a promotion pull request and on the default branch
+  after a promotion), suite reruns,
   read-only post-merge checks on every machine, benchmarks, cleanup *surveys* (candidates with evidence),
   gate-log triage (a "flake" verdict counts only after the coordinator confirms it), follow-up issue *drafts*
   in the result file (the coordinator files them).
@@ -211,7 +211,7 @@ unavailable model, or quota banner):
 A role may declare one fallback route; the user's table entry is the standing decision that lets
 `lane start --role` take it, always reported. For example a review route on Pi with a subscription
 provider, falling back to Antigravity on its own subscription (the commented example in
-[`config/routing.example.toml`](../config/routing.example.toml)):
+[`tools/mux/routing.example.toml`](../tools/mux/routing.example.toml)):
 
 ```toml
 [roles.review]

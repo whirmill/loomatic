@@ -50,7 +50,7 @@ before `agent-memory install`, in disabled repositories or on any failure.
   bare-`python3` hook groups and those on the former link, so Codex asks once
   more.
 
-Package, commands, storage and safety: [package README](../pi/.pi/agent/packages/engram-memory/README.md).
+Package, commands, storage and safety: [package README](../pi-packages/pi-engram-memory/README.md).
 Design: proactive use in every project, one memory shared across harnesses, native
 memories off. Hand-written Claude project memories were
 imported once with review; Codex's auto-generated `~/.codex/memories` archive is
@@ -181,7 +181,7 @@ Details in the package README (Rekey).
 ## Setup on a new host
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages pi,engram-memory,codex,claude,antigravity
+python3 installer/sync.py install --yes --packages pi,engram-memory,codex,claude,antigravity
 agent-memory install   # pinned Engram core, once per machine
 agent-memory status
 ```
@@ -189,14 +189,15 @@ agent-memory status
 ## Verification
 
 ```sh
-uv run pytest scripts/test_engram_bootstrap.py scripts/test_pi_engram_memory.py scripts/test_engram_sync.py
-node scripts/check_pi_engram_extension.mjs
-node scripts/check_pi_packages.mjs
+uv run pytest tools/engram/tests/test_engram_bootstrap.py tools/engram/tests/test_pi_engram_memory.py \
+  tools/engram/tests/test_engram_sync.py
+node installer/checks/check_pi_engram_extension.mjs
+node installer/checks/check_pi_packages.mjs
 ```
 
 These verify wiring and hook behavior, not recall quality or model behavior.
 
-`python3 scripts/measure_engram_recall.py --compare` measures recall latency,
+`python3 tools/engram/bench/measure_engram_recall.py --compare` measures recall latency,
 bytes read and root-lock hold time on synthetic stores (about 10, 100 and 5,000
 notes) with a copy of the installed pinned core in a temporary home, and fails
 unless recall's metadata read gives the same output as the scoped core export.

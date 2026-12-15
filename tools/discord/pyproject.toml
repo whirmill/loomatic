@@ -1,0 +1,32 @@
+# loomatic-discord: the opt-in discord-bot CLI (bin/discord-bot over the lib/discord_cli package) that drives one
+# Discord bot through the REST API v10, installed by the bootstrap's discord component. A uv workspace member, not a
+# package: nothing is built from here and the runtime stays standard-library only; its tests import discord_cli
+# through pytest's pythonpath.
+[project]
+name = "loomatic-discord"
+version = "0"
+description = "Loomatic's discord-bot CLI for a configured Discord bot (REST API v10, standard library only)"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["loomatic-testkit"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+loomatic-testkit = { workspace = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["lib"]
+testpaths = ["tests"]
+
+[tool.loomatic]
+# Runtime couplings to other Loomatic CLIs: none.
+uses = []
+# reads: the repository trees and files its suites still read in place outside the unit, declared temporary inputs of
+# its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths), each dropped by the stage-8 fixture
+# conversion that frees its last reader; with them the docs its suites compare (a test input: test_ci_paths.py finds
+# each), so a change to any other doc alone runs pr-gate only.
+reads = []

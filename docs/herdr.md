@@ -7,7 +7,7 @@ not a tmux profile.
 
 ## Managed preferences
 
-`herdr/.config/herdr/config.toml` syncs to `~/.config/herdr/config.toml` as a real
+`dotfiles/herdr/.config/herdr/config.toml` syncs to `~/.config/herdr/config.toml` as a real
 file. Conflicting files are backed up. The **whole config file** is managed;
 future local edits are overwritten on sync, so put durable preferences in the
 source after review. Remote machine profiles, sessions, logs and integration
@@ -15,7 +15,7 @@ hooks remain local. `HERDR_CONFIG_PATH` is an upstream runtime override; this
 component intentionally manages the conventional path only.
 
 The baseline is this repository's default set of Herdr preferences (change them in
-`herdr/`):
+`dotfiles/herdr/`):
 
 - Dracula theme, with automatic theme switching off.
 - Distinct static state **symbols**, not just colored dots and not animation.
@@ -36,8 +36,8 @@ not only `cd` in a tab. Change preferences in Herdr and explicitly import the
 reviewed config back into Loomatic; there is no live symlink or automatic capture.
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages herdr --dependencies none
-python3 scripts/bootstrap.py install --yes --packages herdr --skip-dependency-install
+python3 installer/sync.py install --yes --packages herdr --dependencies none
+python3 installer/sync.py install --yes --packages herdr --skip-dependency-install
 herdr config check
 herdr server reload-config
 ```
@@ -57,7 +57,7 @@ herdr notification show "Herdr test" --body "Notification and sound check" --sou
 
 ## Pane layouts on demand
 
-Herdr has no tiling engine, so `herdr/bin/herdr-layout` (installed to
+Herdr has no tiling engine, so `tools/mux/bin/herdr-layout` (installed to
 `~/.local/bin`) arranges the active tab only when the user asks. Its tree
 planner is the mux component's `mux_layout_plan` (`~/.local/lib/mux`), shared
 with `mux-layout` on Rex. The focused
@@ -112,13 +112,13 @@ See [root-session policy, migration and limits](orchestration.md). This
 adds no scheduler, implicit paid calls or automatic permission handling.
 
 The lane engine is the mux component's `lane` (in-process on Herdr and Rex;
-`mux/lib/mux_lane`, installed in `~/.local/lib/mux`). The Herdr library the
+`tools/mux/lib/mux_lane`, installed in `~/.local/lib/mux`). The Herdr library the
 engine, `herdr-service` and `herdr-job` import (`herdr_shared`, `herdr_events`) is
-the mux component's too (`mux/lib`, installed in `~/.local/lib/mux`). The former
+the mux component's too (`tools/mux/lib`, installed in `~/.local/lib/mux`). The former
 copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py`) and the former guard shim in
 `~/.local/lib/herdr` are retired by fingerprint
-(`config/retired-paths.json`): sync moves an exact copy into the bootstrap backup and
+(`installer/legacy/retired-paths.json`): sync moves an exact copy into the bootstrap backup and
 reports an edited one, which stays.
 
 The herdr component also installs two Herdr plugins: `autoname`
@@ -324,28 +324,28 @@ counter, no `hc update --from` swap of an existing copy (a working one is left a
 starts a core server; the first `hc` command does.
 
 ```sh
-python3 scripts/bootstrap.py install --yes --components herdr-app --dependencies none
-python3 scripts/bootstrap.py doctor --components herdr-app --dependencies herdr-app,herdr-core
+python3 installer/sync.py install --yes --components herdr-app --dependencies none
+python3 installer/sync.py doctor --components herdr-app --dependencies herdr-app,herdr-core
 ```
 
 The install writes `~/.local/state/loomatic/herdr-app.installed` (nothing with `--skip-dependency-install`),
 so `--changed-since installed` keeps the component where it is installed. Rex.app comes
 the same way, from its `rex-app` cask with `--adopt`, but with the default `rex` component
 ([rex.md](rex.md#install), [same result, different mechanism](mux.md#same-result-different-mechanism)).
-Hermetic tests: `scripts/test_herdr_app_bootstrap.py`.
+Hermetic tests: `installer/tests/test_herdr_app_bootstrap.py`.
 
 ## Verification
 
-Run them with `uv run --locked pytest <files>`. `scripts/test_herdr_bootstrap.py`
+Run them with `uv run --locked pytest <files>`. `installer/tests/test_herdr_bootstrap.py`
 covers preferences, key bindings, backup, dry-run and runtime preservation without
-a live server or sound; `scripts/test_herdr_layout.py` checks the templates against
-a fake server that enforces Herdr's move rules; `scripts/test_lane_core.py` and
-`scripts/test_lane_*.py` cover `lane`; `scripts/test_orchestration.py`
-the orchestration skill and the Codex lane hooks; `scripts/test_herdr_autoname.py`
-and `scripts/test_herdr_laneguard.py` the two plugins; `scripts/test_herdr_service.py`
-`herdr-service`; `scripts/test_mux_herdr_job.py` `herdr-job`; `scripts/test_herdr_agent_setup.py` the agent-integration step; and
-`scripts/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
-check. After a Herdr bump, `python3 scripts/check_herdr_runtime.py` checks the
+a live server or sound; `tools/mux/tests/tools/test_herdr_layout.py` checks the templates against
+a fake server that enforces Herdr's move rules; `tools/mux/tests/lane/test_lane_core.py` and
+`tools/mux/tests/lane/test_lane_*.py` cover `lane`; `installer/tests/test_orchestration.py`
+the orchestration skill and the Codex lane hooks; `tools/mux/tests/tools/test_herdr_autoname.py`
+and `tools/mux/tests/tools/test_herdr_laneguard.py` the two plugins; `tools/mux/tests/tools/test_herdr_service.py`
+`herdr-service`; `tools/mux/tests/tools/test_mux_herdr_job.py` `herdr-job`; `installer/tests/test_herdr_agent_setup.py` the agent-integration step; and
+`tools/mux/tests/lane/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
+check. After a Herdr bump, `python3 installer/checks/check_herdr_runtime.py` checks the
 installed CLI still has every command, flag, value and JSON field the helpers use
 (lanes, services, jobs, layouts, the plugins, agy lanes, the machine, status and
 config commands), plus herdr-layout's read-only socket methods, and that
@@ -354,7 +354,7 @@ helper modules match the repository (a drift is a warning); it mutates nothing.
 Inside Herdr it uses its own pane; outside Herdr (a Rex pane) it uses the server
 `herdr status server --json` finds running (its first pane), and with none
 running it checks the CLI help only and says so (the expected state on a
-Rex-only machine; it never starts a server). `python3 scripts/test_check_herdr_runtime.py`
+Rex-only machine; it never starts a server). `python3 installer/tests/test_check_herdr_runtime.py`
 covers the three cases with a fake herdr and socket.
 `herdr config check` checks the installed parser. Real OS notification permission, audibility and a restart/
 restore cycle require human validation; no live restart is part of setup.

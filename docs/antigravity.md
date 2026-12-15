@@ -9,7 +9,7 @@ a Google account stays the user's step. The tested CLI is **1.5.28**.
 
 The user signs in with a Google account; `agy models` lists the models that
 account offers, which depend on its plan and quota. The shipped default in
-`antigravity/.gemini/antigravity-cli/settings.json` is the author's choice (the
+`dotfiles/antigravity/.gemini/antigravity-cli/settings.json` is the author's choice (the
 [README's default models](../README.md#default-models)); set your own there, since
 a sync resets that key (`agy --model` chooses for one session).
 
@@ -27,10 +27,10 @@ Reference: <https://antigravity.google/docs/>.
 
 ```sh
 # Part of the default install; this installs and syncs only it and what it uses.
-python3 scripts/bootstrap.py install --yes --packages antigravity,engram-memory,orchestration
+python3 installer/sync.py install --yes --packages antigravity,engram-memory,orchestration
 # Configuration only; no installation, login or model call.
-python3 scripts/bootstrap.py install --yes --packages antigravity --skip-dependency-install
-python3 scripts/bootstrap.py doctor --components antigravity --dependencies antigravity-cli,worktrunk
+python3 installer/sync.py install --yes --packages antigravity --skip-dependency-install
+python3 installer/sync.py doctor --components antigravity --dependencies antigravity-cli,worktrunk
 ```
 
 The installer downloads the pinned official 1.5.28 archive (macOS and Linux
@@ -103,9 +103,9 @@ credential moves between machines.
 | Target | Contents |
 |---|---|
 | `~/.gemini/GEMINI.md` | root contract rendered from `contracts/antigravity.md` (global rule, always on) |
-| `~/.gemini/config/skills/` | the shared method skills of `skills/selection.toml` (same set as Claude Code) and `engram-memory`; Rex's `rex` stub when Rex has set itself up in this home ([Rex](rex.md#agent-skill-and-hooks)). `orchestration` comes from `~/.agents/skills` (orchestration component), which agy reads natively; an exact copy an earlier sync wrote here is retired by fingerprint (`config/retired-paths.json`), an edited one stays and is reported |
-| `~/.gemini/antigravity-cli/settings.json` | only the baseline's top-level leaves: `model`, `useG1Credits: false`, `showTips: false`, `showFeedbackSurvey: false`, `queuedMessages: "send-immediately"` ([steering](#steering-and-background-jobs)), `altScreenMode: "always"` (agy opens full screen instead of its adaptive default, which often renders inline at partial height; `"never"` forces inline); every other key stays. A key removed from the baseline goes in `antigravity/retired-settings.toml` with every value it had there; sync removes it only while it still holds one of them (the former `enableTelemetry: false` goes this way: agy 1.5.28 has no settings.json key for telemetry and rejects it as `unknown setting "enableTelemetry"`; telemetry is an account setting kept on Google's server, `Enable Telemetry` in `/config`, which stays the user's choice) |
-| `~/.gemini/config/hooks.json` | the named groups `loomatic-engram`, `loomatic-root-only`, `loomatic-root-notify` ([root notifier](notify.md)) and `loomatic-lane-session` (PreInvocation: inside a lane, the lane session hook `mux/lib/lane_session.py` writes the lane's own conversation, `conversationId`, to `<state dir>/<lane>.session` (0600), and answers `{}`; outside a lane it does nothing); the removed YOLO mode's `dotfiles-yolo` group and the five groups' former `dotfiles-*` names (a sync before the rename) are dropped, so no hook runs twice; Herdr's `herdr` group and any other group stay |
+| `~/.gemini/config/skills/` | the shared method skills of `skills/selection.toml` (same set as Claude Code) and `engram-memory`; Rex's `rex` stub when Rex has set itself up in this home ([Rex](rex.md#agent-skill-and-hooks)). `orchestration` comes from `~/.agents/skills` (orchestration component), which agy reads natively; an exact copy an earlier sync wrote here is retired by fingerprint (`installer/legacy/retired-paths.json`), an edited one stays and is reported |
+| `~/.gemini/antigravity-cli/settings.json` | only the baseline's top-level leaves: `model`, `useG1Credits: false`, `showTips: false`, `showFeedbackSurvey: false`, `queuedMessages: "send-immediately"` ([steering](#steering-and-background-jobs)), `altScreenMode: "always"` (agy opens full screen instead of its adaptive default, which often renders inline at partial height; `"never"` forces inline); every other key stays. A key removed from the baseline goes in `installer/legacy/antigravity/retired-settings.toml` with every value it had there; sync removes it only while it still holds one of them (the former `enableTelemetry: false` goes this way: agy 1.5.28 has no settings.json key for telemetry and rejects it as `unknown setting "enableTelemetry"`; telemetry is an account setting kept on Google's server, `Enable Telemetry` in `/config`, which stays the user's choice) |
+| `~/.gemini/config/hooks.json` | the named groups `loomatic-engram`, `loomatic-root-only`, `loomatic-root-notify` ([root notifier](notify.md)) and `loomatic-lane-session` (PreInvocation: inside a lane, the lane session hook `tools/mux/lib/lane_session.py` writes the lane's own conversation, `conversationId`, to `<state dir>/<lane>.session` (0600), and answers `{}`; outside a lane it does nothing); the removed YOLO mode's `dotfiles-yolo` group and the five groups' former `dotfiles-*` names (a sync before the rename) are dropped, so no hook runs twice; Herdr's `herdr` group and any other group stay |
 
 Project rules come natively from each repository's `AGENTS.md` (and
 `.agents/rules/`, `.agents/skills/`). agy 1.5.28 also loads every skill in the
@@ -177,7 +177,7 @@ agy has no setting like Claude Code's `defaultMode: bypassPermissions`: `/config
 `accept-edits`, `auto` (still prompts on irreversible actions) and `plan`, and only the
 `--dangerously-skip-permissions` flag skips every tool prompt (it still blocks agy's system command denylist).
 So the managed `~/.zshrc` defines an `agy` function in interactive shells that runs the real `agy` with that flag
-first, the same access lanes get (`mux/lib/mux_lane/config.py` `ACCESS`): `agy`, `agy --model X` and
+first, the same access lanes get (`tools/mux/lib/mux_lane/config.py` `ACCESS`): `agy`, `agy --model X` and
 `agy models` are typed as before. It adds nothing when the flag is already given, inside a lane
 (`LOOMATIC_LANE` set: the lane passes its own flags) or with `LOOMATIC_AGY_PROMPTS=1`; `command agy`
 bypasses it; non-interactive shells and scripts are unaffected (issue #76).
@@ -279,16 +279,16 @@ where this applies, and how to opt out:
 ## Checks
 
 ```sh
-python3 scripts/check_antigravity_runtime.py
-uv run --locked pytest scripts/test_antigravity_bootstrap.py scripts/test_engram_bootstrap.py \
-  scripts/test_agent_signing.py scripts/test_lane_core.py scripts/test_lane_*.py
-python3 scripts/render_contracts.py
+python3 installer/checks/check_antigravity_runtime.py
+uv run --locked pytest installer/tests/test_antigravity_bootstrap.py tools/engram/tests/test_engram_bootstrap.py \
+  tools/helpers/tests/test_agent_signing.py tools/mux/tests/lane/test_lane_core.py tools/mux/tests/lane/test_lane_*.py
+python3 installer/sync.py render-contracts
 ```
 
 `check_antigravity_runtime.py` is the installed-runtime check that
-`check_all.py --changed` adds for `antigravity/`, `skills/`, the Pi package's
-`engram-memory` skill, `scripts/antigravity_config.py`,
-`scripts/skill_selection.py` and itself (or a manifest diff naming antigravity). It is offline and read-only: no
+`installer/sync.py verify --changed` runs for `dotfiles/antigravity/`, `skills/`, the Pi package's
+`engram-memory` skill, `installer/lib/loomatic_installer/antigravity_config.py`,
+`installer/lib/loomatic_installer/skill_selection.py` and itself (or a manifest diff naming antigravity). It is offline and read-only: no
 model call, login or write. It fails unless `agy` on `PATH` is the managed copy
 reporting the pin, `~/.gemini/config/hooks.json` holds the five managed groups as
 rendered for this `$HOME` with no retired group (their order has no runtime effect

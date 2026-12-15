@@ -57,18 +57,18 @@ and shadowed by the pinned copies in `~/.local/bin`. Pins, install and check com
 
 ```sh
 cd ~/Sources/loomatic
-python3 ./scripts/bootstrap.py                                     # interactive
-python3 ./scripts/bootstrap.py install --yes                       # non-interactive
-python3 ./scripts/bootstrap.py install --yes --skip-dependency-install   # files only
+python3 ./installer/sync.py                                     # interactive
+python3 ./installer/sync.py install --yes                       # non-interactive
+python3 ./installer/sync.py install --yes --skip-dependency-install   # files only
 ```
 
 Neovim only:
 
 ```sh
-python3 scripts/bootstrap.py deps install --dependencies nvim --yes
-python3 scripts/bootstrap.py install --yes --components nvim --dependencies none
-python3 scripts/bootstrap.py doctor --components nvim --dependencies nvim
-python3 scripts/setup_nvim.py
+python3 installer/sync.py deps install --dependencies nvim --yes
+python3 installer/sync.py install --yes --components nvim --dependencies none
+python3 installer/sync.py doctor --components nvim --dependencies nvim
+python3 installer/lib/loomatic_installer/setup_nvim.py
 ```
 
 `setup_nvim.py` works in temporary HOME/XDG directories; pass `--live` only after
@@ -94,13 +94,13 @@ CI runs the hermetic gate on GitHub-hosted runners; run the workstation gate, wi
 installed-runtime checks, on the machine you bootstrapped:
 
 ```sh
-python3 scripts/check_all.py
-python3 scripts/check_all.py --changed --runtime-only   # the installed-runtime checks a change calls for
+uv run pytest tests/repo -n auto            # the source checks and the bootstrap dry run
+python3 installer/sync.py verify --changed   # the installed-runtime probes a change calls for
 ```
 
-`check_all.py` runs source validators, hermetic tests and a bootstrap dry-run in a
-temporary home. `--changed` adds the installed-runtime checks (Pi, Claude Code,
-Worktrunk, Antigravity, Herdr, Rex), which run offline against what this machine
+`tests/repo` runs the source validators, hermetic tests and a bootstrap dry-run in a
+temporary home. `installer/sync.py verify` runs the installed-runtime probes (Pi, Claude Code,
+Worktrunk, Antigravity, Herdr, Rex; `--changed`: those the change calls for), which run offline against what this machine
 has installed; the full list, to run one by hand, is in
 [validation](bootstrap.md#validation).
 Focused checks per area are listed in the harness runbooks.

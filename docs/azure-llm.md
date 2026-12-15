@@ -3,10 +3,11 @@
 `azure-llm` creates an Azure GPU VM (spot by default) in the development subscription pinned in the config,
 installs the runtime and model from a validated `vast-llm` profile, serves it with `llama-server` or
 `vllm serve`, and brings it to the local computer through an SSH tunnel, where Pi sees it as the `azure`
-provider. The kit is in [`azure-llm/`](../azure-llm/) and **reuses** the Vast kit: the model catalog
-([`llm-catalog`](../llm-catalog/catalog.json)), profiles and validation (`vast-llm/profiles.json`,
-`vast_profiles.py`), instance scripts (`vast-llm/remote/`: setup, verified download, serve, probe,
-guard), shared Bash flow (`vast-llm/lib/flow.sh`), benchmark (`vast_bench.py`), and eval (`vast-llm/eval`).
+provider. The kit is in [`tools/gpu/providers/azure/`](../tools/gpu/providers/azure/) and **reuses** the Vast kit:
+the model catalog ([`tools/gpu/catalog`](../tools/gpu/catalog/catalog.json)), profiles and validation
+(`tools/gpu/providers/vast/profiles.json`, `vast_profiles.py`), instance scripts (`tools/gpu/providers/vast/remote/`:
+setup, verified download, serve, probe, guard), shared Bash flow (`tools/gpu/lib/flow.sh`), benchmark
+(`vast_bench.py`), and eval (`tools/gpu/eval`).
 
 ```text
 pi → http://127.0.0.1:18082/v1 ──ssh -L──▶ Azure VM: llama-server / vLLM on 127.0.0.1:18081
@@ -43,17 +44,17 @@ others create nothing.
 Installation (an opt-in bootstrap component, files only: no Azure calls, login, or VM):
 
 ```bash
-python3 scripts/bootstrap.py install --yes --packages azure-llm --dependencies none --skip-dependency-install
+python3 installer/sync.py install --yes --packages azure-llm --dependencies none --skip-dependency-install
 azure-llm init-key      # dedicated SSH key in ~/.local/state/azure-llm/ssh, no network
 azure-llm profiles
 ```
 
 The component copies the launcher, profiles, instance scripts, and shared parts of vast-llm to
 `~/.local/share/azure-llm` (it also works without the `vast-llm` component), puts `azure-llm` in
-`~/.local/bin`, enables the Pi `pi-azure` package (installed with `pi-gpu-common/gpu-job.ts`, the mux-job runner
-shared with `pi-vast` and `pi-colab`), adds the `azure` provider to `models.json` without
+`~/.local/bin`, enables pi-gpu's `/azure` extension alone (`azure/index.ts` in the `./packages/pi-gpu` entry's `extensions` filter; the package comes with `gpu-job.ts`, the mux-job runner
+shared with `/vast` and `/colab`), adds the `azure` provider to `models.json` without
 touching the others, and creates the `~/.config/azure-llm/config.toml` configuration template **only if
-it is missing** (permissions 600, empty values). From the checkout, `azure-llm/azure-llm` also works (same
+it is missing** (permissions 600, empty values). From the checkout, `tools/gpu/providers/azure/azure-llm` also works (same
 commands, `pi-sync` for the provider). Manually modified installed files are not overwritten.
 
 ### The pinned subscription (required)
@@ -163,7 +164,7 @@ Other commands: `tunnel` (reopens the tunnel), `allow-ip` (moves the SSH rule to
 changed), `extend H` (H > 0; moves the deadline for the guard, backstop, and tag), `idle MIN` (0 = never
 delete for inactivity; default 30), `logs [N]`, `ssh [CMD]`, `bench [--prefill FILE...]` (the same
 benchmark as vast-llm, with reports in `~/.local/state/azure-llm/bench`), `pi-sync`. The vast-llm agentic
-evaluation works with any Pi model ID: from the checkout, `vast-llm/eval/run_eval.py --model azure/qwen4-35b-a3b-heretic-q8-1m --repeats 3` (see [agentic evaluation](vast-llm.md#agentic-evaluation-vast-llmeval)).
+evaluation works with any Pi model ID: from the checkout, `tools/gpu/eval/run_eval.py --model azure/qwen4-35b-a3b-heretic-q8-1m --repeats 3` (see [agentic evaluation](vast-llm.md#agentic-evaluation-toolsgpueval)).
 Local port: 18082 (`AZURE_LLM_PORT`), so Vast and Azure can run side by side.
 
 `down` deletes the entire resource group (`az group delete --force-deletion-types
@@ -201,8 +202,8 @@ with `mux-job status azure-llm`, `mux-job log azure-llm` or `/azure log`.
 
 The deadline (`--hours`, at most 23 h; `extend` stays within 23 h from now) is enforced at two levels:
 
-1. **VM guard** (`azure-llm/remote/azure_guard.py`, managed by the kit's supervisord): it uses the expiry
-   and inactivity logic from `vast-llm/remote/guard.py` and, at the right time, deletes the **entire resource
+1. **VM guard** (`tools/gpu/providers/azure/remote/azure_guard.py`, managed by the kit's supervisord): it uses the expiry
+   and inactivity logic from `tools/gpu/providers/vast/remote/guard.py` and, at the right time, deletes the **entire resource
    group** with an ARM call. It authenticates with the VM's **system-assigned managed identity**: a
    short-lived token is obtained for each call from the local metadata service (IMDS) and is never written
    or logged. The VM has no long-lived secret, and the identity has Contributor access **only** on the
@@ -282,7 +283,7 @@ vast-llm profiles it reads).
 ## 9. Tests
 
 ```bash
-uv run pytest scripts/test_azure_llm.py     # fake az, ssh, and scp, local fake Retail API, IMDS, and ARM; temporary HOME
-uv run pytest scripts/test_vast_llm.py      # the shared kit
-uv run pytest scripts/test_pi_gpu_common.py # the Pi job runner
+uv run pytest tools/gpu/tests/test_azure_llm.py  # fake az, ssh, and scp, local fake Retail API, IMDS, and ARM; temporary HOME
+uv run pytest tools/gpu/tests/test_vast_llm.py   # the shared kit
+uv run pytest pi-packages/pi-gpu/test            # the Pi job runner and a one-kit home
 ```

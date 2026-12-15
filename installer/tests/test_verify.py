@@ -1,0 +1,274 @@
+"""sync.py verify (installer/lib/loomatic_installer/verify.py): which installed-runtime probes a change calls for, how a
+missing runtime is skipped (never passing), the retry of a failed probe, the changed paths and the probes'
+environment. Moved with their meaning unchanged from scripts/test_check_all.py when check_all.py retired (stage 7f,
+#174); fake runtime commands, no real probe runs."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import verify
+from loomatic_testkit.environment import source_environment
+
+
+def test_the_probes_run_in_the_test_kits_source_environment() -> None:
+    # The installer stays standard-library only, so verify spells the environment itself; it must stay the one the
+    # source checks get (check_all.py passed source_environment(os.environ) to its runtime checks).
+    caller = {"PATH": "/bin", "HOME": "/home/x", "GIT_CONFIG_GLOBAL": "/home/x/.gitconfig"}
+    assert verify.probe_environment(caller) == source_environment(caller)
+
+
+def test_without_changed_every_probe_runs(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    # `sync.py verify` alone: every probe, no change listing.
+    monkeypatch.setattr(verify, "changed_paths", lambda root, ref: pytest.fail("no change listing without --changed"))
+    monkeypatch.setattr(verify.shutil, "which", lambda name: None)
+    monkeypatch.setattr(verify, "pinned_claude", lambda: (False, "claude is not installed"))
+    assert verify.runtime_checks(Path("/repo"), None, {}) == ([], list(verify.RUNTIME))
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "[verify] Runtime checks: none ran; skipped (not passing): pi, claude, worktrunk, herdr, antigravity, rex")
+
+
+def test_the_closing_lines() -> None:
+    # check_all.py --runtime-only's closing line, without its note on the pytest suite (verify runs none).
+    assert verify.summary(["rex"], ["pi"]) == ("[verify] passed (runtime checks passed: rex; skipped (not passing): pi)")
+    assert verify.summary([], []) == "[verify] passed (no runtime check selected)"
+    assert verify.summary(None, failed="check_rex_runtime.py").startswith("[verify] FAILED at check_rex_runtime.py")
+    assert verify.flaky_summary(["a.py", "a.py"]) == [f"{verify.FLAKY}a.py{verify.FLAKY_END}"]
+    assert verify.parse(["--changed"]).changed == "origin/main"
+    assert verify.parse([]).changed is None
+
+
+def test_runtime_selection() -> None:
+    assert verify.selected({"dotfiles/rex/init.lua", "docs/x.md"}, "") == ["rex"]
+    assert verify.selected({"skills/a/SKILL.md"}, "") == ["pi", "claude", "antigravity"]
+    assert verify.selected(set(), "+version = 'worktrunk 1'\n--- a/config\n") == ["worktrunk"]
+    assert verify.selected({"scripts/test_x.py"}, "") == []
+    # A shared mux module or launcher calls for both backends' checks, as a backend's own package does for its own.
+    for shared in ("tools/mux/lib/mux_dispatch/core.py", "tools/mux/lib/mux_layout_presets.py",
+                   "tools/mux/lib/mux_notify.py", "tools/mux/bin/mux", "tools/mux/lib/mux_lane/state.py"):
+        assert {"herdr", "rex"} <= set(verify.selected({shared}, "")), shared
+    assert "herdr" in verify.selected({"tools/mux/lib/mux_herdr/job.py"}, "")
+    assert "rex" in verify.selected({"tools/mux/lib/mux_rex/job.py"}, "")
+    assert verify.runtime_summary("main", [], []) == "[verify] No runtime checks selected for paths changed " \
+                                                         "since main"
+    assert verify.runtime_summary("main", ["rex"], ["pi"]).endswith("passed: rex; skipped (not passing): pi")
+
+
+def test_a_moved_helper_calls_for_the_runtime_check_of_its_component() -> None:
+    # The helper commands left their components' directories for tools/helpers/bin (#174); each still calls for the
+    # check its former directory did.
+    for path, check in (("tools/helpers/bin/rex", "rex"), ("tools/helpers/bin/rex-app-settings", "rex"),
+                        ("tools/helpers/bin/wt-hydrate", "worktrunk"), ("tools/helpers/bin/safe-run", "pi"),
+                        ("tools/helpers/bin/via-mac-egress", "herdr")):
+        assert verify.selected({path}, "") == [check], path
+    assert verify.selected({"tools/helpers/bin/agent-aware-ssh-sign"}, "") == []
+
+
+def test_the_moved_forge_scripts_call_for_the_runtime_check_of_each_harness_that_installs_them() -> None:
+    # forge-task left skills/forge-pr-workflow/scripts for tools/forge/lib (#174); it still calls for the checks of the
+    # harnesses with runtime checks that install the skill, as skills/ did.
+    for path in ("tools/forge/lib/forge_task.py", "tools/forge/lib/forge/finishing.py"):
+        assert verify.selected({path}, "") == verify.selected({"skills/forge-pr-workflow/SKILL.md"}, "") \
+            == ["pi", "claude", "antigravity"], path
+
+
+def test_a_moved_engram_source_calls_for_the_runtime_checks_that_cover_it() -> None:
+    # The memory CLI, its launchers and hook left engram/ and the Pi package for tools/engram, its skill for
+    # skills/engram-memory (#174); each still calls for the checks its former path did, the tests and bench for none.
+    for path in ("tools/engram/bin/agent-memory", "tools/engram/bin/pi-memory", "tools/engram/hooks/agent-memory-hook",
+                 "tools/engram/lib/engram_memory.py", "tools/engram/lib/engram_app/store.py"):
+        assert verify.selected({path}, "") == ["pi"], path
+    assert verify.selected({"skills/engram-memory/SKILL.md"}, "") == ["pi", "claude", "antigravity"]
+    for path in ("tools/engram/tests/test_engram_list.py", "tools/engram/bench/measure_engram_recall.py"):
+        assert verify.selected({path}, "") == [], path
+
+
+def test_a_moved_pi_package_calls_for_the_pi_runtime_checks() -> None:
+    # The Pi packages left pi/.pi/agent/packages for pi-packages/ (#174): a change to one still calls for the Pi checks.
+    for path in ("pi-packages/pi-render/index.ts", "pi-packages/pi-gpu/gpu-job.ts", "pi-packages/pi-gpu/vast/index.ts",
+                 "pi-packages/pi-loomatic-core/rex-status.ts", "pi-packages/pi-engram-memory/extensions/engram.ts"):
+        assert verify.selected({path}, "") == ["pi"], path
+
+
+def test_a_moved_mux_source_calls_for_the_runtime_checks_that_cover_it() -> None:
+    # The mux launchers, modules and Herdr plugins left mux/ and herdr/ for tools/mux, the orchestration skill for
+    # skills/orchestration (#174); each still calls for the checks its former path did, git-ff-default, the example
+    # routing table, the member's pyproject and its tests for none.
+    for path in ("tools/mux/bin/lane", "tools/mux/bin/lane-heavy", "tools/mux/bin/mux-job",
+                 "tools/mux/lib/mux_lane/state.py", "tools/mux/lib/mux_job/core.py"):
+        assert verify.selected({path}, "") == ["pi", "herdr", "rex"], path
+    for path in ("tools/mux/bin/mux", "tools/mux/bin/mux-layout", "tools/mux/bin/mux-service",
+                 "tools/mux/lib/mux_notify.py", "tools/mux/lib/mux_rex/layout.py"):
+        assert verify.selected({path}, "") == ["herdr", "rex"], path
+    assert verify.selected({"tools/mux/bin/herdr-job"}, "") == ["pi", "herdr"]
+    for path in ("tools/mux/bin/herdr-layout", "tools/mux/bin/herdr-service",
+                 "tools/mux/herdr-plugins/laneguard/laneguard.py", "tools/mux/herdr-plugins/autoname/autoname.py"):
+        assert verify.selected({path}, "") == ["herdr"], path
+    assert verify.selected({"skills/orchestration/SKILL.md"}, "") == ["pi", "claude", "herdr", "antigravity", "rex"]
+    for path in ("tools/mux/bin/git-ff-default", "tools/mux/routing.example.toml", "tools/mux/pyproject.toml",
+                 "tools/mux/tests/conftest.py", "tools/mux/tests/fakes/fake_rex_hygiene.py",
+                 "tools/mux/tests/check_lane_types.py", "tools/mux/tests/lane/test_lane_core.py"):
+        assert verify.selected({path}, "") == [], path
+
+
+def test_a_moved_dotfiles_tree_calls_for_the_runtime_checks_that_cover_it() -> None:
+    # The configuration trees left claude/, worktrunk/, herdr/, antigravity/ and rex/ for dotfiles/<tool> (#174); each
+    # still calls for the check its former path did, the trees no check covers and the moved tests for none.
+    for path, checks in (("dotfiles/claude/.claude/settings.json", ["claude"]),
+                         ("dotfiles/worktrunk/.config/worktrunk/config.toml", ["worktrunk"]),
+                         ("dotfiles/herdr/.config/herdr/config.toml", ["herdr"]),
+                         ("dotfiles/antigravity/.gemini/antigravity-cli/settings.json", ["antigravity"]),
+                         ("dotfiles/rex/.config/rex/init.lua", ["rex"])):
+        assert verify.selected({path}, "") == checks, path
+    for path in ("dotfiles/zsh/.zshrc", "dotfiles/codex/.codex/config.toml", "dotfiles/nvim/.config/nvim/init.lua",
+                 "tests/dotfiles/test_zsh_startup.py"):
+        assert verify.selected({path}, "") == [], path
+
+
+def test_the_moved_pi_configuration_calls_for_the_pi_runtime_checks() -> None:
+    # The Pi configuration left pi/ for dotfiles/pi, its provenance and project resources for skills/ (#174); each
+    # still calls for the Pi checks its former path did.
+    for path in ("dotfiles/pi/.pi/agent/settings.json", "dotfiles/pi/.pi/agent/models.json",
+                 "dotfiles/pi/.config/rpiv-ask-user-question/config.json", "installer/legacy/pi/retired-settings.toml"):
+        assert verify.selected({path}, "") == ["pi"], path
+    for path in ("skills/PROVENANCE.md", "skills/project-resources/README.md"):
+        assert "pi" in verify.selected({path}, ""), path
+
+
+def test_a_moved_installer_source_calls_for_the_runtime_checks_that_cover_it() -> None:
+    # The installer's engine left scripts/ for installer/lib/loomatic_installer, its runtime probes for installer/checks
+    # and the harnesses' retirement lists for installer/legacy (#174); each still calls for the checks its former path
+    # did, the entry point, the manifest's path alone and the moved tests for none.
+    engine = "installer/lib/loomatic_installer/"
+    for path, checks in ((f"{engine}claude_config.py", ["claude"]), (f"{engine}pi_config.py", ["pi"]),
+                         (f"{engine}worktrunk_config.py", ["worktrunk"]), (f"{engine}antigravity_config.py", ["antigravity"]),
+                         (f"{engine}rex_agents.py", ["rex"]),
+                         (f"{engine}skill_selection.py", ["pi", "claude", "antigravity"]),
+                         (f"{engine}harness_config.py", ["pi", "claude", "worktrunk", "herdr", "antigravity", "rex"]),
+                         ("installer/checks/check_claude_runtime.py", ["claude"]),
+                         ("installer/checks/check_worktrunk_runtime.py", ["worktrunk"]),
+                         ("installer/checks/check_herdr_runtime.py", ["herdr"]),
+                         ("installer/checks/check_antigravity_runtime.py", ["antigravity"]),
+                         ("installer/checks/check_rex_runtime.py", ["rex"]),
+                         ("installer/checks/check_pi_packages.mjs", ["pi"]),
+                         ("installer/legacy/claude/retired-settings.toml", ["claude"]),
+                         ("installer/legacy/pi/retired-settings.toml", ["pi"]),
+                         ("installer/legacy/antigravity/retired-settings.toml", ["antigravity"])):
+        assert verify.selected({path}, "") == checks, path
+    for path in ("installer/sync.py", "installer/tests/test_sync_entry.py", "installer/pyproject.toml"):
+        assert verify.selected({path}, "") == [], path
+
+
+def test_selected_uses_word_boundaries_for_manifest_diff() -> None:
+    # fable-b #14: substring matching must not select rex/herdr for unrelated words containing them.
+    assert verify.selected(set(), "+package = 'rexml'\n+description = 'superherdr'\n") == []
+    assert verify.selected(set(), "+[dependencies.rex]\n") == ["rex"]
+    assert verify.selected(set(), "+version = 'worktrunk 1'\n") == ["worktrunk"]
+
+
+def test_selected_includes_harness_config_runtime_checks() -> None:
+    # carbon-b F12: harness_config.py is imported by harness installers and must trigger runtime checks.
+    selected = set(verify.selected({"installer/lib/loomatic_installer/harness_config.py"}, ""))
+    assert {"claude", "antigravity", "worktrunk"} <= selected, selected
+
+
+def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(verify, "changed_paths", lambda root, ref: ({"dotfiles/rex/init.lua", "dotfiles/worktrunk/x"}, ""))
+    monkeypatch.setattr(verify.shutil, "which", lambda name: "/bin/true" if name == "wt" else None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
+    assert verify.runtime_checks(Path("/repo"), "main", {}) == (["worktrunk"], ["rex"])
+    assert [Path(command[1]).name for command in ran] == ["check_worktrunk_runtime.py"]
+    assert "rex runtime check: rex is not installed" in capsys.readouterr().out
+
+
+def test_rex_as_the_shim_without_rex_app_is_skipped(monkeypatch: pytest.MonkeyPatch,
+                                                    capsys: pytest.CaptureFixture[str]) -> None:
+    # A Mac with the rex component's shim but no Rex.app (Herdr may be its backend): skipped, never failed.
+    monkeypatch.setattr(verify, "changed_paths", lambda root, ref: ({"dotfiles/rex/init.lua"}, ""))
+    monkeypatch.setattr(verify.shutil, "which", lambda name: "/home/x/.local/bin/rex" if name == "rex" else None)
+    monkeypatch.setattr(verify, "missing_rex_cli", lambda: "the rex on PATH finds no Rex CLI")
+    ran: list[list[str]] = []
+    monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
+    assert verify.runtime_checks(Path("/repo"), "main", {}) == ([], ["rex"])
+    assert ran == []
+    assert "Skipped check_rex_runtime.py: the rex on PATH finds no Rex CLI" in capsys.readouterr().out
+    # A usable Rex runs the check.
+    monkeypatch.setattr(verify, "missing_rex_cli", lambda: None)
+    assert verify.runtime_checks(Path("/repo"), "main", {}) == (["rex"], [])
+    assert [Path(command[1]).name for command in ran] == ["check_rex_runtime.py"]
+
+
+def test_a_runtime_check_is_retried_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    counter = tmp_path / "count"
+    script = tmp_path / "check_flaky.py"
+    script.write_text(f"from pathlib import Path\np = Path({str(counter)!r})\nn = int(p.read_text() if p.exists() "
+                      "else 0) + 1\np.write_text(str(n))\nraise SystemExit(0 if n > 1 else 3)\n")
+    state = verify.Retries()
+    verify.run([sys.executable, str(script)], env={}, retries=state)
+    assert state.flaky == ["check_flaky.py"]
+    counter.write_text("-5")
+    with pytest.raises(subprocess.CalledProcessError):
+        verify.run([sys.executable, str(script)], env={}, retries=verify.Retries())
+    assert f"{verify.FAILED}check_flaky.py (exit 3)" in capsys.readouterr().out
+
+
+def _git(cwd: Path, *args: str) -> str:
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_changed_paths_preserves_paths_with_spaces(tmp_path: Path) -> None:
+    # fable-b #14 + carbon-b F12: changed_paths must not split git paths on whitespace.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("init\n")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "checkout", "-qb", "feat/spaces")
+    (repo / "docs").mkdir()
+    (repo / "docs/with space.md").write_text("tracked\n")
+    _git(repo, "add", "docs/with space.md")
+    _git(repo, "commit", "-qm", "add file with space")
+    (repo / "docs/untracked space.md").write_text("untracked\n")
+
+    paths, _ = verify.changed_paths(repo, "main")
+    assert paths == {"docs/with space.md", "docs/untracked space.md"}, paths
+
+
+def test_changed_paths_on_main_after_a_merge_selects_merge_changes(tmp_path: Path) -> None:
+    # carbon-b F12: on main right after a merge (HEAD == origin/main, clean tree), --changed still selects the merge.
+    origin = tmp_path / "origin.git"
+    repo = tmp_path / "repo"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    _git(tmp_path, "clone", "-q", str(origin), str(repo))
+    (repo / "README.md").write_text("init\n")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "push", "-q", "origin", "main")
+
+    _git(repo, "checkout", "-qb", "feat/rex")
+    (repo / "dotfiles/rex").mkdir(parents=True)
+    (repo / "dotfiles/rex/init.lua").write_text("-- rex\n")
+    _git(repo, "add", "dotfiles/rex/init.lua")
+    _git(repo, "commit", "-qm", "touch rex")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "feat/rex", "-m", "merge feat/rex")
+    _git(repo, "push", "-q", "origin", "main")
+
+    paths, manifest_diff = verify.changed_paths(repo, "origin/main")
+    assert "dotfiles/rex/init.lua" in paths, paths
+    assert "rex" in verify.selected(paths, manifest_diff)

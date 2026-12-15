@@ -1,7 +1,7 @@
 # Codex harness
 
 Codex is a default component alongside Pi, Claude Code and Antigravity. The repository keeps a
-portable baseline in `codex/.codex/`; everything Codex writes at runtime stays
+portable baseline in `dotfiles/codex/.codex/`; everything Codex writes at runtime stays
 machine-local in `~/.codex/`. The tested CLI is **0.177.1**. The repo does not
 vendor the Codex runtime, install hook or transcript-renderer overlays, or register
 third-party Codex plugins: inspect runtime behavior through the installed CLI (or a
@@ -11,10 +11,10 @@ separate runtime checkout).
 
 ```sh
 # Install the CLI and Worktrunk, then sync the Codex baseline only.
-python3 scripts/bootstrap.py install --yes --packages codex,orchestration --dependencies none
+python3 installer/sync.py install --yes --packages codex,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
-python3 scripts/bootstrap.py install --yes --packages codex,orchestration --skip-dependency-install
-python3 scripts/bootstrap.py doctor --components codex --dependencies codex-cli,worktrunk
+python3 installer/sync.py install --yes --packages codex,orchestration --skip-dependency-install
+python3 installer/sync.py doctor --components codex --dependencies codex-cli,worktrunk
 codex login status   # user-owned login; bootstrap never logs in
 ```
 
@@ -81,7 +81,7 @@ The former inactive `experimental.config.toml` profile and the
 `mcp-census.md` / `mcp-census.json` files (rendered from the retired
 `mcp-selection.toml`) are no longer installed: the sync moves an exact copy of the
 last managed version into the run's backup directory and keeps an edited one,
-logging "Preserving modified retired path ..." (`config/retired-paths.json`).
+logging "Preserving modified retired path ..." (`installer/legacy/retired-paths.json`).
 
 Auth, sessions, logs, caches, SQLite state, history, approvals, project trust,
 `config.local.toml` and `skills/.system` are never touched. Old repo-backed
@@ -90,19 +90,19 @@ the run's directory under `~/.local/state/loomatic/backups/`.
 
 ## Configuration render
 
-`scripts/render_codex_config.py` renders `~/.codex/config.toml` from
-`codex/.codex/config.toml`, keeps the managed file's `[projects]` trust table and
+`installer/lib/loomatic_installer/render_codex_config.py` renders `~/.codex/config.toml` from
+`dotfiles/codex/.codex/config.toml`, keeps the managed file's `[projects]` trust table and
 runtime-owned hook trust/TUI state, then applies `~/.codex/config.local.toml` last.
 A live `config.toml` without the managed marker is preserved untouched. To adopt
 the baseline, back up `config.toml` and `config.local.toml`, merge the keys that
 belong to this machine into `config.local.toml` (a different model or effort too,
 since it applies last; never the baseline's feature and concurrency keys), then run
-`python3 scripts/render_codex_config.py --repo-root "$PWD"` once; omitting
+`python3 installer/lib/loomatic_installer/render_codex_config.py --repo-root "$PWD"` once; omitting
 `--preserve-unmanaged` is deliberate only for this adoption.
 Shadowed bundled plugin servers are removed from the render and the overlay;
 unrelated local settings survive.
 
-Baseline highlights (`codex/.codex/config.toml` is authoritative):
+Baseline highlights (`dotfiles/codex/.codex/config.toml` is authoritative):
 
 - The model, effort, Plan mode effort and `/review` model are the author's
   choice ([README's default models](../README.md#default-models)); which models
@@ -156,7 +156,7 @@ hooks to `~/.codex/hooks.json`; Codex asks once to trust them. The
 `orchestration` component drops the retired lane authority guard's PreToolUse
 group there, in every form a sync wrote
 ([lane authority](orchestration.md#lane-authority)), keeping every other hook. It adds a
-SessionStart hook running the lane session hook (`mux/lib/lane_session.py`):
+SessionStart hook running the lane session hook (`tools/mux/lib/lane_session.py`):
 inside a lane it writes the lane's own Codex session (`session_id`, the one
 Herdr's integration reads too) to `<state dir>/<lane>.session` (0600), the
 lane's session, which Codex writes to no Rex resume record; outside
@@ -204,8 +204,9 @@ git-publish-workflow, forge-pr-workflow, modern-python), the user-invoked
 optional skills of opt-in components: discord (`discord`, [runbook](discord.md)),
 browser-debug (`browser-debug`), semgrep (`semgrep`) and api-probes (`posting`).
 `skills/selection.toml`, shared by every harness, names them (an optional skill
-only where its component is installed); bootstrap copies each one's directory
-into `~/.codex/skills/` and records it in its `.loomatic-managed.json` receipt.
+only where its component is installed); bootstrap copies each one's directory,
+with the files the selection assembles from `tools/` (forge-pr-workflow's
+`scripts/` from `tools/forge/lib`), into `~/.codex/skills/` and records it in its `.loomatic-managed.json` receipt.
 A skill a later selection drops is removed; an optional skill its component no
 longer enables is retired like in the other harnesses: an exact copy into the
 bootstrap backup, an edited copy kept (and still listed, so each sync reports it).
@@ -223,7 +224,7 @@ skills `use-railway` (in `~/.agents/skills` and `~/.codex/skills`) and
 `azure-devops-pipeline-triage` (in `~/.codex/skills`); their sources stay untouched.
 
 ```sh
-python3 scripts/codex_source_inventory.py   # runtime skills
+python3 installer/lib/loomatic_installer/codex_source_inventory.py   # runtime skills
 ```
 
 ## MCP
@@ -246,7 +247,7 @@ host-agnostic and useful on a fresh machine; keep one tied to a single project,
 port, path or incident local.
 
 ```sh
-python3 scripts/audit_codex_processes.py
+python3 tools/helpers/lib/audit_codex_processes.py
 ```
 
 It is read-only: it reports a sanitized process census and never terminates
@@ -261,13 +262,13 @@ applies, and how to opt out: [agent tool shell](bootstrap.md#shell-editor-and-te
 ## Verification
 
 ```sh
-python3 scripts/check_codex_agents.py
-python3 scripts/check_codex_skills.py
-python3 scripts/check_codex_plugins.py
-uv run pytest scripts/test_codex_config_render.py scripts/test_codex_integrity_regressions.py
+python3 tests/repo/check_codex_agents.py
+python3 tests/repo/check_codex_skills.py
+python3 tests/repo/check_codex_plugins.py
+uv run pytest installer/tests/test_codex_config_render.py installer/tests/test_codex_integrity_regressions.py
 ```
 
-All of them also run in `python3 scripts/check_all.py`, where `check_codex_skills`
+All of them also run as `tests/repo/test_gate_scripts.py` cases (pr-gate), where `check_codex_skills`
 and `check_codex_plugins` use `--source-only`. Run directly, those two also inspect
 the installed runtime (`--strict-prompt-discovery` makes missing plugin skills
 fail; with `features.plugins` off, `check_codex_plugins` requires that no plugin

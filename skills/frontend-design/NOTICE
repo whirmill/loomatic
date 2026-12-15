@@ -5,7 +5,7 @@ SKILL.md is a modified version of the frontend-skill skill of openai/skills
 Apache License 2.0 (LICENSE.txt in this directory, as shipped upstream). It was vendored by
 2026-04-29 as codex/.codex/skills/frontend-skill (upstream tree digest
 898ed8a02f5edc7281d5408adacb0c44b6e3e90a8ca26fc49738397e0b23ada2; the upstream commit
-was not recorded) and moved here on 2026-10-24 (see pi/PROVENANCE.md). The dotfiles
+was not recorded) and moved here on 2026-10-24 (see skills/PROVENANCE.md). The dotfiles
 repository changed the file: SKILL.md was rewritten into the harness-neutral design and
 accessibility skill it is now, merging in the accessibility core of
 skills/accessibility/SKILL.md of addyosmani/web-quality-skills

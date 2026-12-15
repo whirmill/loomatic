@@ -21,8 +21,8 @@ private keys, `~/.gitconfig.local`, `~/.ssh/config.local` and
 ## Signing
 
 The `git` component installs `~/.local/bin/agent-aware-ssh-sign`
-(source `git/bin/agent-aware-ssh-sign`), selected as `gpg.ssh.program` in
-`~/.gitconfig.local` (see `git/.gitconfig.local.example`).
+(source `tools/helpers/bin/agent-aware-ssh-sign`), selected as `gpg.ssh.program` in
+`~/.gitconfig.local` (see `dotfiles/git/.gitconfig.local.example`).
 
 - **Which key.** The signer walks parent processes to the nearest harness:
   `claude` (or `…/@anthropic-ai/claude-code/…`), `codex`/`codex-*`, `pi` (or
@@ -84,7 +84,7 @@ for h in codex claude pi antigravity; do
   ssh-keygen -t ed25519 -N '' -C "${h}-github-signing-$(date +%F)" -f ~/.ssh/id_ed25519_${h}_github
 done
 ssh-keygen -t ed25519 -N '' -C "herdr-github-auth-$(date +%F)" -f ~/.ssh/id_ed25519_herdr_auth
-python3 scripts/bootstrap.py install --yes --packages git,ssh --skip-dependency-install
+python3 installer/sync.py install --yes --packages git,ssh --skip-dependency-install
 ```
 
 1. In `~/.gitconfig.local` set `user.name`, `user.email`, your signing key as
@@ -153,7 +153,7 @@ connecting machine can open a shell on the target without a prompt.
 ssh -T git@github.com                                  # Hi <user>! You've successfully authenticated…
 git log -1 --format='%G? %GF %cn <%ce>'                # G, expected fingerprint, your identity
 gh api repos/<owner>/<repo>/commits/<sha> --jq '.commit.verification | "\(.verified) \(.reason)"'
-uv run pytest scripts/test_agent_signing.py           # hermetic process-tree tests
+uv run pytest tools/helpers/tests/test_agent_signing.py  # hermetic process-tree tests
 ```
 
 Expected fingerprints: `ssh-keygen -lf ~/.ssh/id_ed25519_<harness>_github.pub`.
@@ -191,7 +191,7 @@ whose `~/.ssh/config.local` and `~/.gitconfig.local` targets write them):
 
 - `~/.ssh/config.local`: after any `IdentityAgent none` host above, a final
   `Host *` block with 1Password's `IdentityAgent` socket (the commented recipe in
-  `ssh/.ssh/config.local.example`), optionally `Include ~/.ssh/1Password/config`
+  `dotfiles/ssh/.ssh/config.local.example`), optionally `Include ~/.ssh/1Password/config`
   for 1Password's SSH bookmarks, and an `IdentityFile <key>.pub` for any host
   that must use one particular 1Password key (with `IdentitiesOnly yes`, SSH
   offers only listed keys).
@@ -214,7 +214,7 @@ an agent in `~/.ssh/config.local`, keep this order:
    not the `HostName`, so `Host github.com` does not catch the alias.
 3. Last, `Host *` with the agent (the optional `Include ~/.ssh/1Password/config`
    behind its own `Host *` line, then the `IdentityAgent` socket), as in
-   `ssh/.ssh/config.local.example`.
+   `dotfiles/ssh/.ssh/config.local.example`.
 
 macOS-only options (`UseKeychain`, the macOS 1Password socket path) belong in a
 Mac's own file: in a private overlay, its `[machines.<label>.files]` table, never
@@ -223,7 +223,7 @@ identityagent` (`none` expected), and the same for each saved machine.
 
 Earlier versions seeded `~/.ssh/config.macos` with a 1Password `Host *` rule on
 macOS (an empty file on Linux) and included it. The `ssh` component now retires
-that file while it is an exact copy (`config/retired-paths.json`, into the
+that file while it is an exact copy (`installer/legacy/retired-paths.json`, into the
 bootstrap backup); an edited one stays and is reported, but `~/.ssh/config` no
 longer includes it: move what it holds into `~/.ssh/config.local` (check with
 `ssh -G <host>`).

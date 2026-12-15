@@ -28,17 +28,17 @@ current MCP policy.
 3. Keep the portable baseline conservative and put machine-specific choices in
    `~/.codex/config.local.toml`: disable the remote MCP servers you do not use
    there, and, if the snapshot dominates, `features.shell_snapshot = false`
-   (commented in `codex/.codex/config.local.example.toml`).
+   (commented in `dotfiles/codex/.codex/config.local.example.toml`).
 4. A plugin warning from the local cache (`~/.codex/.tmp/plugins/plugins`) comes
    back when the cache is refreshed from upstream, until the upstream manifest is
    fixed.
 
 ## What the repository keeps
 
-- `codex/.codex/config.toml` defines no global MCP server. Browser evidence uses
+- `dotfiles/codex/.codex/config.toml` defines no global MCP server. Browser evidence uses
   available desktop tools, then the standalone Playwright CLI
   ([browser tools](browser-tools-and-process-lifecycle.md)).
-- `codex/.codex/config.local.example.toml` documents rare machine-wide MCP
+- `dotfiles/codex/.codex/config.local.example.toml` documents rare machine-wide MCP
   overrides as full server definitions (add an explicit `tool_timeout_sec` when
   you copy one, as [Codex](codex.md) recommends), and keeps
   the `shell_snapshot` disable snippet commented so copying the file does not

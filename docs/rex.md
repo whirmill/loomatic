@@ -12,7 +12,7 @@ multiplexer of the pane they start in and, elsewhere, on the machine's choice
 
 ## Install
 
-The `rex` component is a default component on macOS and Linux (`config/bootstrap.toml`), as `herdr` is. On
+The `rex` component is a default component on macOS and Linux (`installer/manifest.toml`), as `herdr` is. On
 Linux it syncs no file: it installs the pinned `rex` server binary
 ([Linux runbook](linux-bootstrap-runbook.md#rex-server-linux-only)) and runs `rex skill setup` (below). On
 macOS its
@@ -28,16 +28,16 @@ never starts or stops the app or its server. Without Homebrew the install logs
 a warning and goes on: install Rex.app by hand from the
 [download page](https://www.superlogical.com/rex/download).
 `--skip-dependency-install` skips the app. To install only the app:
-`python3 scripts/bootstrap.py deps install --yes --dependencies rex-app`.
+`python3 installer/sync.py deps install --yes --dependencies rex-app`.
 
 On macOS the component syncs:
 
 | Source | Target |
 |---|---|
-| `rex/.config/rex/init.lua` | `~/.config/rex/init.lua` (real file, backed up) |
-| `rex/bin/rex` | `~/.local/bin/rex` (CLI shim) |
-| `rex/.config/rex/app-settings.toml` | `~/.config/rex/app-settings.toml` (app-only settings, backed up) |
-| `rex/bin/rex-app-settings` | `~/.local/bin/rex-app-settings` (applies them, only when you run it) |
+| `dotfiles/rex/.config/rex/init.lua` | `~/.config/rex/init.lua` (real file, backed up) |
+| `tools/helpers/bin/rex` | `~/.local/bin/rex` (CLI shim) |
+| `dotfiles/rex/.config/rex/app-settings.toml` | `~/.config/rex/app-settings.toml` (app-only settings, backed up) |
+| `tools/helpers/bin/rex-app-settings` | `~/.local/bin/rex-app-settings` (applies them, only when you run it) |
 
 After the sync it runs `rex skill setup` ([below](#agent-skill-and-hooks)).
 Bootstrap does not reload the server after a sync. Reload it yourself:
@@ -107,7 +107,7 @@ changes in the source.
 
 Rex keeps theme, font and notification settings in the app (Settings), not in `init.lua`. Each one
 is also a client action, `client.setting.<key>` (`rex -C CLIENT actions` lists them). The managed
-`rex/.config/rex/app-settings.toml` (synced to `~/.config/rex/app-settings.toml`) holds the ones
+`dotfiles/rex/.config/rex/app-settings.toml` (synced to `~/.config/rex/app-settings.toml`) holds the ones
 this repository sets. Its `[mac]` table applies to macOS apps, `[ios]` to iOS apps:
 
 - `terminal.typography.font` = CaskaydiaCove Nerd Font Mono and `terminal.typography.size` = 15
@@ -172,8 +172,8 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
   repo-backed `~/.codex` link would otherwise take Rex's writes into the checkout. The `codex`
   component turns that link into a real directory later in the same install, so the next install
   runs the step.
-- `LOOMATIC_REX_AGENT_SETUP=0` (any value other than unset or `1`) skips the step. `check_all.py`
-  sets it for the source checks, and so do the tests that install the default components, so no
+- `LOOMATIC_REX_AGENT_SETUP=0` (any value other than unset or `1`) skips the step. The test kit's
+  plugin sets it for the source checks, and so do the tests that install the default components, so no
   check runs the real Rex CLI.
 - `bootstrap.py install --dry-run` runs `rex skill setup --dry-run`, which writes nothing.
   `bootstrap.py preview` names the step in the component description.
@@ -181,7 +181,7 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
   `rex skill status --json` reports their state, and `rex skill remove` removes them.
 - Session naming stays off (`--session-naming=false`).
 - The other hook merges (`claude`, `engram-memory`, `worktrunk`, `orchestration`) keep
-  Rex's SessionStart group in either order. `scripts/test_rex_agent_setup.py` covers this.
+  Rex's SessionStart group in either order. `installer/tests/test_rex_agent_setup.py` covers this.
 - Codex asks once to review the new hook ("Hooks need review"). That approval belongs to the user.
   Bootstrap never approves it and uses no bypass.
 - The `antigravity` component copies the stub from `~/.agents/skills/rex/SKILL.md` only while
@@ -190,7 +190,7 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
 
 ## Runtime check
 
-`python3 scripts/check_rex_runtime.py` checks the installed Rex without starting a
+`python3 installer/checks/check_rex_runtime.py` checks the installed Rex without starting a
 server (every call passes `--autostart=false`) and changes nothing: the `rex`
 command resolves and `rex version` reports a version, the Linux pin's (another
 one fails on Linux and warns on macOS, where Rex.app updates itself: move the
@@ -198,13 +198,13 @@ pin); `rex <command> --help` still lists every flag the mux helpers pass (for
 example `--env` and `--keep-open` on `new` and `window new`); the managed
 `~/.config/rex/init.lua` passes `rex config check`; `~/.local/lib/mux/mux_rex`
 (the Rex backends and `client.py`, the Rex CLI client they share) and
-`~/.local/lib/mux/mux_job` match `mux/lib`, and the other shared `mux/lib`
+`~/.local/lib/mux/mux_job` match `tools/mux/lib`, and the other shared `tools/mux/lib`
 modules are a warning when missing or different; and `rex skill status` reports
 Rex's skill and hook for Claude Code, Codex and Pi (a warning only: approving
 Codex's hook is the user's). A drifted `init.lua`, or on macOS a drifted shim,
-is a warning. `check_all.py --changed` runs it for changes under `rex/`, `mux/`,
+is a warning. `installer/sync.py verify --changed` runs it for changes under `dotfiles/rex/`, `tools/mux/`'s launchers and modules,
 `scripts/rex_*` and the check itself, and reports it as skipped without `rex`
-on PATH. Tests: `scripts/test_check_rex_runtime.py` (a
+on PATH. Tests: `installer/tests/test_check_rex_runtime.py` (a
 fake rex).
 
 ## Agent status
@@ -226,7 +226,7 @@ Verified across the four pinned harnesses (2026-12-05, rex 1.0.1; Pi ProgramStat
 | Agent | Native OSC 7501 & title | Notes |
 |---|---|---|
 | Claude Code (2.1.332) | Root `state` (`blocked` with `kind` + `msg`, `working` with live tool `msg`, `done`, `idle`), child records (`id` + `title`) for background tasks, auto-generated OSC 0/2 session title | Full tooltip details natively |
-| Pi (1.9.1) | Built-in `ProgramStatusReporter` emits root-only `state` (`working`, `blocked` with dialog title, `done`, `error` with first line, `idle`, and `"Compacting context"`), `msg` only when `/name` is set, no child records; static OSC 0 title (`π - <cwd>` or `π - <name> - <cwd>`) | Pi's native reporter owns the root record (no live tool `msg`). The local `loomatic-core` package's `rex-status.ts` (`pi/.pi/agent/packages/loomatic-core/`) writes no root record; it adds only background `lane_wait` and `job_wait` waits as child records (`id=lane-...`, `id=lane-job-<name>`, `title`) via the `mux:lane-wait` events of the same package's `index.ts`. |
+| Pi (1.9.1) | Built-in `ProgramStatusReporter` emits root-only `state` (`working`, `blocked` with dialog title, `done`, `error` with first line, `idle`, and `"Compacting context"`), `msg` only when `/name` is set, no child records; static OSC 0 title (`π - <cwd>` or `π - <name> - <cwd>`) | Pi's native reporter owns the root record (no live tool `msg`). The local `loomatic-core` package's `rex-status.ts` (`pi-packages/pi-loomatic-core/`) writes no root record; it adds only background `lane_wait` and `job_wait` waits as child records (`id=lane-...`, `id=lane-job-<name>`, `title`) via the `mux:lane-wait` events of the same package's `index.ts`. |
 | Codex (0.175.0) | Emits `state`, `app=codex`, `kind`, and `id` only — no `msg` or `title` encoder in `codex-tui` (`terminal_program_status.rs`); updates OSC 0/2 title (`thread_title`). Its folder-trust dialog, which 0.174.0 shows even under the lane's bypass flags in a checkout it does not trust, is reported `blocked` with record id `startup/trust` ([orchestration](orchestration.md#coordination-procedure-and-limits)). | Upstream Codex limitation; cannot safely emit `msg` from hooks without racing Codex's TUI and root refreshes. |
 | Antigravity (`agy` 1.5.28) | Native OSC 7501 since 1.4.0 (`AGY_CLI_OSC7501`, `AGY_CLI_OSC7501_MESSAGES`; `state`, `kind`, `msg`, `progress`, background-task tracking) and OSC 2 titles (`/title`, `/rename`) | Supported natively; `rex skill setup` does not support Antigravity hooks (context injection only). |
 

@@ -27,17 +27,17 @@ entries.
 ## Re-measuring harness context
 
 The 2026-10-24 measurement of what each harness loads per session is applied:
-Pi's web tools load on request (`pi/.pi/agent/web-search.json`), Claude Code's
+Pi's web tools load on request (`dotfiles/pi/.pi/agent/web-search.json`), Claude Code's
 claude.ai skills are user-invocable only and its connectors off per launch
 ([lean context](claude-code.md#lean-context)), Codex runs with plugins and apps
 off (`features.plugins = false`, `features.apps = false`,
 [Codex](codex.md)), the four root contracts are rendered from `contracts/`
-under 6,400 bytes each (`BUDGET` in `scripts/test_root_contracts.py`), and the
+under 6,400 bytes each (`BUDGET` in `tests/repo/test_root_contracts.py`), and the
 skill descriptions every session loads have a budget per harness in
-`scripts/test_skill_sizes.py`. Hooks are cheap (Worktrunk and Herdr hooks about
+`tests/repo/test_skill_sizes.py`. Hooks are cheap (Worktrunk and Herdr hooks about
 50 ms per event; the Engram recall about 200 ms once per session, about 4 KB).
 
 To re-measure, compare instruction file sizes, the description sums
-(`python3 scripts/test_skill_sizes.py --report`), Pi extension tool definitions
-(loaded through the Pi SDK as `scripts/check_pi_runtime.mjs` does) and
+(`python3 tests/repo/test_skill_sizes.py --report`), Pi extension tool definitions
+(loaded through the Pi SDK as `installer/checks/check_pi_runtime.mjs` does) and
 `codex plugin list`.

@@ -9,7 +9,7 @@ sources into `$HOME` as real files: shell, editor, terminal and Git
 configuration, plus a managed baseline for the Pi, Claude Code, Codex and
 Antigravity CLIs, with one shared Engram memory per repository.
 
-The orchestration toolkit runs on the Rex and Herdr terminal multiplexers:
+The orchestration toolkit ([`tools/mux`](tools/mux/README.md)) runs on the Rex and Herdr terminal multiplexers:
 
 - **`lane`**: start, wait on, message and close delegated root sessions
   ("lanes"), each in its own pane and Worktrunk worktree, with a written brief,
@@ -75,10 +75,10 @@ system `/usr/bin/python3` is 3.9).
 ```sh
 git clone https://github.com/whirmill/loomatic.git ~/Sources/loomatic
 cd ~/Sources/loomatic
-python3 scripts/bootstrap.py preview                      # what would be installed, without touching anything
-python3 scripts/bootstrap.py                              # interactive selector in a terminal
-python3 scripts/bootstrap.py install --yes                # non-interactive, platform defaults
-python3 scripts/bootstrap.py install --yes --skip-dependency-install   # files only, no packages
+python3 installer/sync.py preview                    # what would be installed, without touching anything
+python3 installer/sync.py                            # interactive selector in a terminal
+python3 installer/sync.py install --yes              # non-interactive, platform defaults
+python3 installer/sync.py install --yes --skip-dependency-install   # files only, no packages
 ```
 
 Choose components with `--components` and dependencies with `--dependencies`
@@ -105,8 +105,8 @@ with `--overlay`:
 | `~/.gitconfig.local` | Git identity, signing and workstation options |
 | `~/.ssh/config.local` | SSH host entries and the GitHub authentication key |
 | `~/.codex/config.local.toml` | local Codex overrides |
-| `~/.config/loomatic/profile.toml` | optional: reply and lane language and each root contract's account/model phrase, rendered into the installed contracts (`config/profile.example.toml`; default English) |
-| `~/.config/mux/routing.toml` | optional: the lane routing table `lane start --role` reads (`config/routing.example.toml`) |
+| `~/.config/loomatic/profile.toml` | optional: reply and lane language and each root contract's account/model phrase, rendered into the installed contracts (`contracts/profile.example.toml`; default English) |
+| `~/.config/mux/routing.toml` | optional: the lane routing table `lane start --role` reads (`tools/mux/routing.example.toml`) |
 
 Auth, sessions, logs, caches and runtime state of every tool stay local too.
 Signing and GitHub SSH setup: [GitHub keys](docs/github-keys.md).
@@ -114,7 +114,7 @@ Signing and GitHub SSH setup: [GitHub keys](docs/github-keys.md).
 To keep these files in a repository of your own (private, outside Loomatic)
 instead of editing them by hand on every machine, list them in a
 `loomatic-overlay.toml` there and install with
-`python3 scripts/bootstrap.py install --yes --overlay <path>`: the bootstrap
+`python3 installer/sync.py install --yes --overlay <path>`: the bootstrap
 copies them over the managed baseline with the usual backups, applies a
 per-machine section with `--overlay-machine <label>`, installs the opt-in
 components and dependencies its `[selection]` names along with the defaults,
@@ -130,14 +130,14 @@ traffic is English, and each contract points to its harness's own settings for
 the model and effort. Personal values come from machine-local files that are
 never committed:
 
-- `~/.config/loomatic/profile.toml` (example: `config/profile.example.toml`):
+- `~/.config/loomatic/profile.toml` (example: `contracts/profile.example.toml`):
   the reply and lane languages and each contract's account/model phrase, which
   the bootstrap renders into the installed contracts;
-- `~/.config/mux/routing.toml` (example: `config/routing.example.toml`): the
+- `~/.config/mux/routing.toml` (example: `tools/mux/routing.example.toml`): the
   harness, model and effort each lane role gets with `lane start --role`.
 
 To change the shared contract text itself, edit `contracts/` and run
-`python3 scripts/render_contracts.py --write` (never edit the rendered files).
+`python3 installer/sync.py render-contracts --write` (never edit the rendered files).
 
 ### Default models
 
@@ -147,31 +147,31 @@ harness's managed model keys to these values.
 
 | Harness | Default model | Effort | Set in | Local override without editing the checkout |
 |---|---|---|---|---|
-| Claude Code | `opus` | high | `claude/.claude/settings.json` (`model`, `effortLevel`) | `ANTHROPIC_MODEL` in the machine's shell environment, or `claude --model` for one session |
-| Codex | `gpt-5.6-terra` (also `/review`) | high, Plan mode high | `codex/.codex/config.toml` | `model` and the effort keys in `~/.codex/config.local.toml`, applied last on every render |
-| Pi | `google-ai-ultra/gemini-4-neon` | high | `pi/.pi/agent/settings.json` (`defaultProvider`, `defaultModel`, `defaultThinkingLevel`) | none that survives a sync: `pi --model <provider>/<id>` (and `--thinking`) for one session |
-| Antigravity | `Gemini 4 Hydrogen (Medium)` | medium (part of the model name) | `antigravity/.gemini/antigravity-cli/settings.json` (`model`) | none that survives a sync: `agy --model` (and `--effort`) for one session |
+| Claude Code | `opus` | high | `dotfiles/claude/.claude/settings.json` (`model`, `effortLevel`) | `ANTHROPIC_MODEL` in the machine's shell environment, or `claude --model` for one session |
+| Codex | `gpt-5.6-terra` (also `/review`) | high, Plan mode high | `dotfiles/codex/.codex/config.toml` | `model` and the effort keys in `~/.codex/config.local.toml`, applied last on every render |
+| Pi | `google-ai-ultra/gemini-4-neon` | high | `dotfiles/pi/.pi/agent/settings.json` (`defaultProvider`, `defaultModel`, `defaultThinkingLevel`) | none that survives a sync: `pi --model <provider>/<id>` (and `--thinking`) for one session |
+| Antigravity | `Gemini 4 Hydrogen (Medium)` | medium (part of the model name) | `dotfiles/antigravity/.gemini/antigravity-cli/settings.json` (`model`) | none that survives a sync: `agy --model` (and `--effort`) for one session |
 
 Otherwise change a default in the file named above in your checkout.
 
 ## Validation
 
 ```sh
-python3 scripts/check_all.py               # the hermetic gate: the pytest suite (xdist), tests in temporary homes
-uv run pytest scripts/test_forge_task.py   # the focused tests of one area
+uv run pytest tools/forge -n auto          # one unit's tests (xdist), in temporary homes
+uv run pytest tools/forge/tests/test_forge_task.py   # the focused tests of one area
+uv run pytest tests/repo -n auto           # the repository-level tests and source checks
 uv run ruff check                          # lint
-python3 scripts/check_all.py --changed     # on a workstation: adds the installed-runtime checks the change needs
-python3 scripts/check_all.py --changed --runtime-only  # a promotion pull request's local part: only those runtime checks
+python3 installer/sync.py verify --changed # on a workstation: the installed-runtime probes the change needs
 ```
 
-The gate never installs dependencies, logs in or runs model inference. CI
-(`.github/workflows/ci.yml`) runs it on GitHub-hosted runners: `pr-gate` (Linux, ready pull requests into
-`main`; drafts run no CI) runs ruff and the full suite, `full-gate` the full suite on macOS and Linux nightly.
-Feature pull requests target `develop` and run no CI (focused tests, `--changed` on the workstation and the review
-gate them); each stage's `develop -> main` promotion pull request needs `pr-gate` green on its head commit plus
-`--changed --runtime-only` on the workstation (the runtime checks, which CI
-cannot run); the full `--changed` gate
-runs on the default branch after each promotion. Details:
+The tests never install dependencies, log in or run model inference. CI
+(`.github/workflows/`) runs on GitHub-hosted runners: `pr-gate` (Linux, every ready pull request into `main`; drafts
+run no CI) runs ruff, the lock checks and the repository tests; one `unit-<name>` workflow per unit runs its tests when
+a change reaches it; `nightly` runs every unit on macOS and Linux.
+Feature pull requests target `develop` and run no CI (focused tests, each reached unit's tests on the workstation and
+the review gate them); each stage's `develop -> main` promotion pull request needs CI green on its head commit plus
+`installer/sync.py verify --changed` on the workstation (the runtime probes, which CI cannot run), which runs again on
+the default branch after each promotion. Details:
 [validation](docs/bootstrap.md#validation) and [CONTRIBUTING](CONTRIBUTING.md).
 
 ## Documentation
@@ -198,7 +198,8 @@ runs on the default branch after each promotion. Details:
 | [discord.md](docs/discord.md) | optional Discord bot CLI and the shared discord skill: setup, intents, permissions |
 | [posting.md](docs/posting.md) | optional Posting API client (requests as YAML files): install, collections, curl/Postman/OpenAPI import, key bindings |
 | [lazydocker-harlequin.md](docs/lazydocker-harlequin.md) | optional lazydocker container TUI and Harlequin SQL TUI (PostgreSQL adapter) for the Docker-only databases on 127.0.0.1: install, connect, adapters, key bindings |
-| [llm-catalog/README.md](llm-catalog/README.md) | model catalog shared by the Colab, Vast and Azure kits |
+| [tools/gpu/catalog/README.md](tools/gpu/catalog/README.md) | model catalog shared by the Colab, Vast and Azure kits |
+| [tools/mux/README.md](tools/mux/README.md) | where `lane`, `lane-heavy`, `mux-job`, `mux-service`, `mux-layout` and `mux` live in `tools/mux` (launchers, modules, Herdr plugins, tests) |
 | [nvim-treesitter-bootstrap-notes.md](docs/nvim-treesitter-bootstrap-notes.md) | editor |
 | [backlog.md](docs/backlog.md) | initiatives to evaluate (harness weight, worktree dependencies), not decisions |
 | [codex-storage-portability-todo.md](docs/codex-storage-portability-todo.md) | deferred TODO, not current state |

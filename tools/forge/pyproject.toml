@@ -1,0 +1,33 @@
+# loomatic-forge: forge-task (lib/forge_task.py over the lib/forge package), the issue, pull request and finish
+# helper of the forge-pr-workflow skill. Not a package: the bootstrap assembles lib/ into that skill's scripts/ in
+# every harness (skills/selection.toml's external sources); runtime standard-library only. Its tests import the forge
+# package through pytest's pythonpath.
+[project]
+name = "loomatic-forge"
+version = "0"
+description = "Loomatic's forge-task: issues, pull requests and finish for the forge-pr-workflow skill"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["loomatic-testkit"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+loomatic-testkit = { workspace = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["lib"]
+testpaths = ["tests"]
+
+# Runtime CLI couplings to other members: finish fast-forwards the saved machines through git-ff-default (git/bin
+# today, tools/mux once mux moves).
+[tool.loomatic]
+uses = ["mux"]
+# reads: the repository trees and files its suites still read in place outside the unit, declared temporary inputs of
+# its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths), each dropped by the stage-8 fixture
+# conversion that frees its last reader; with them the docs its suites compare (a test input: test_ci_paths.py finds
+# each), so a change to any other doc alone runs pr-gate only.
+reads = [".agents/forge.toml", "skills/finish-pr", "skills/forge-pr-workflow"]

@@ -1,0 +1,110 @@
+# One Node unit's checks (stage 7f, #174): a Pi package (pi-packages/<name>) or the Node test kit (tests/pi-testkit),
+# called by the unit-<name>.yml pull request workflows (Ubuntu) and by nightly.yml (Ubuntu and macOS). `npm ci` installs
+# the root lock (package-lock.json, the npm workspace of package.json); a Pi package's manifest check packs it without
+# writing it; `node --test` runs its hermetic test_*.mjs (no installed Pi SDK) when `node-tests` is on, so no workflow
+# runs an empty `node --test`; `python-tests` runs a package's Python-driven tests (pi-gpu). No secret, login or model
+# call. The pull request's head commit is checked out (not the merge ref); a scheduled run checks out the default branch.
+name: _node-unit
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: "The package directory (pi-packages/<name>, tests/pi-testkit)"
+        required: true
+        type: string
+      os:
+        description: "The runner (pull request workflows: ubuntu-latest only)"
+        required: false
+        type: string
+        default: ubuntu-latest
+      node-tests:
+        description: "Run the package's test_*.mjs with node --test"
+        required: false
+        type: boolean
+        default: false
+      python:
+        description: "The pinned Python as python3 (test_pi_root_notify.mjs runs the notifier with it; python-tests)"
+        required: false
+        type: boolean
+        default: false
+      python-tests:
+        description: "Run the package's Python-driven tests (its test_*.py) with pytest, the locked dev group"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: node
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      # TypeScript type stripping needs Node >= 23.6; the version Pi is pinned to.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
+
+      # uv's managed CPython at the repository's pin (.python-version), as on the workstations.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: ${{ inputs.python || inputs.python-tests }}
+        with:
+          version: "0.13.9" # installer/manifest.toml [dependencies.uv]
+          enable-cache: false
+      - name: Install the pinned Python (.python-version) as python3
+        if: ${{ inputs.python || inputs.python-tests }}
+        run: |
+          uv python install --default
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install tools (macOS)
+        if: ${{ runner.os == 'macOS' && inputs.python-tests }}
+        # The kits' job shell targets bash 4+ and coreutils' timeout, as a workstation with Homebrew has them.
+        run: |
+          brew install bash coreutils
+          [ -e "$(brew --prefix)/bin/timeout" ] || ln -s "$(brew --prefix)/bin/gtimeout" "$(brew --prefix)/bin/timeout"
+          "$(brew --prefix)/bin/timeout" --version | head -n 1
+
+      - name: Tool versions
+        run: |
+          node --version
+          npm --version
+          if command -v python3 >/dev/null; then python3 --version; fi
+
+      - name: Install the workspace (npm ci)
+        run: npm ci --no-audit --no-fund
+
+      # A Pi package's manifest: npm reads and packs it (its files) without writing the tarball.
+      - name: Manifest
+        if: ${{ startsWith(inputs.package, 'pi-packages/') }}
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: npm pack --dry-run --workspace "$PACKAGE"
+
+      - name: Node tests
+        if: ${{ inputs.node-tests }}
+        env:
+          PACKAGE: ${{ inputs.package }}
+        # Portable to macOS's /bin/bash 3.2 (no mapfile); the test paths hold no whitespace.
+        run: |
+          find "$PACKAGE" -name 'test_*.mjs' -not -path '*/node_modules/*' | sort > "$RUNNER_TEMP/node-tests"
+          if [ ! -s "$RUNNER_TEMP/node-tests" ]; then echo "no test_*.mjs under $PACKAGE" >&2; exit 1; fi
+          tr '\n' '\0' < "$RUNNER_TEMP/node-tests" | xargs -0 node --test
+
+      - name: Install the dev group
+        if: ${{ inputs.python-tests }}
+        run: uv sync --locked
+
+      - name: Python tests
+        if: ${{ inputs.python-tests }}
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: uv run --locked pytest "$PACKAGE" -n auto -ra

@@ -1,9 +1,9 @@
 # Linux bootstrap runbook
 
-[`scripts/bootstrap.py`](../scripts/bootstrap.py) is the reproducible path for a
+[`installer/sync.py`](../installer/sync.py) is the reproducible path for a
 fresh Linux machine. Linux is the secondary tier: Linux-only issues are fixed when
-they are observed. CI's pull request gate runs on Linux (`pr-gate`), and the
-nightly `full-gate` on macOS and Linux. Run the workstation gate on the Linux machine itself after a
+they are observed. CI's pull request workflows run on Linux (`pr-gate` and the
+unit workflows), and the `nightly` one on macOS and Linux. Run the workstation gate on the Linux machine itself after a
 change made there.
 
 ## What the script does
@@ -127,28 +127,28 @@ pacman, AUR, apt or sudo; distro packages stay installed and shadowed. Pins, ins
 
 ```sh
 cd ~/Sources/loomatic
-python3 ./scripts/bootstrap.py
+python3 ./installer/sync.py
 ```
 
 On a headless host, skip GUI-oriented components:
 
 ```sh
-LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 scripts/bootstrap.py install --yes
+LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes
 ```
 
 With the toolchain already installed, skip package-manager steps (including the
 `gh` fallback) with either form:
 
 ```sh
-python3 scripts/bootstrap.py install --yes --skip-dependency-install
-SKIP_PACKAGE_INSTALL=1 python3 scripts/bootstrap.py install --yes
+python3 installer/sync.py install --yes --skip-dependency-install
+SKIP_PACKAGE_INSTALL=1 python3 installer/sync.py install --yes
 ```
 
 An unattended sync (the post-merge one `forge-task finish` runs over SSH, or one
 in a `mux-job`) cannot type the sudo password: unless sudo is passwordless (or it
 runs as root), it skips the apt, dnf, pacman and yay installs, except that neovim and
 gh get their verified user-local fallback in `~/.local`, syncs everything else and
-exits 75 with a `PENDING` line naming the packages; run `python3 scripts/bootstrap.py install --yes` in a terminal on this
+exits 75 with a `PENDING` line naming the packages; run `python3 installer/sync.py install --yes` in a terminal on this
 machine to install them ([Install behavior](bootstrap.md#install-behavior)).
 
 ## Running lanes on this machine from another one
@@ -168,10 +168,10 @@ See [Lanes on other machines](orchestration.md#lanes-on-other-machines).
 ## Neovim only
 
 ```sh
-python3 scripts/bootstrap.py deps install --dependencies nvim --yes
-python3 scripts/bootstrap.py install --yes --components nvim --dependencies none
-python3 scripts/bootstrap.py doctor --components nvim --dependencies nvim
-python3 scripts/setup_nvim.py
+python3 installer/sync.py deps install --dependencies nvim --yes
+python3 installer/sync.py install --yes --components nvim --dependencies none
+python3 installer/sync.py doctor --components nvim --dependencies nvim
+python3 installer/lib/loomatic_installer/setup_nvim.py
 ```
 
 `setup_nvim.py` runs Lazy sync, missing Mason tools, Treesitter parsers, health
@@ -210,14 +210,14 @@ see [Linux: sign in for headless use](antigravity.md#linux-sign-in-for-headless-
 ## Validation
 
 ```sh
-python3 scripts/check_all.py
-uv run pytest scripts/test_bootstrap_symlink_safety.py   # a focused area
-python3 scripts/check_all.py --changed --runtime-only    # the installed-runtime checks a change calls for
+uv run pytest tests/repo -n auto                                  # the source checks and the bootstrap dry run
+uv run pytest installer/tests/test_bootstrap_symlink_safety.py   # a focused area
+python3 installer/sync.py verify --changed                        # the installed-runtime probes a change calls for
 ```
 
-`check_all.py` validates sources and dry-runs bootstrap with a temporary home; it
+`tests/repo` validates sources and dry-runs bootstrap with a temporary home; it
 installs nothing and uses no logins, MCP servers or inference. The runtime
-checks run offline against what this machine has installed
+probes run offline against what this machine has installed
 ([validation](bootstrap.md#validation)).
 
 ## Backups

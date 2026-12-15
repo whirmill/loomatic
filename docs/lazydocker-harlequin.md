@@ -13,8 +13,8 @@ running in Docker on 127.0.0.1:
 ## Install
 
 ```sh
-python3 scripts/bootstrap.py install --yes --components lazydocker,harlequin --dependencies none
-python3 scripts/bootstrap.py doctor --components lazydocker,harlequin --dependencies lazydocker,harlequin
+python3 installer/sync.py install --yes --components lazydocker,harlequin --dependencies none
+python3 installer/sync.py doctor --components lazydocker,harlequin --dependencies lazydocker,harlequin
 ```
 
 Neither is a platform default or in a dependency alias; `--dependencies none`
@@ -38,9 +38,9 @@ config). Docker itself is not installed or configured by either component.
   command moves to the bootstrap backup. `harlequin --version` lists the
   installed adapters, and the pin holds only when it shows both harlequin
   2.18.0 and postgres 1.6.0, so a missing or different adapter is reinstalled.
-- Moving a pin is a repository change (`python3 scripts/bootstrap.py pins
+- Moving a pin is a repository change (`python3 installer/sync.py pins
   --dependencies lazydocker,harlequin` reports when one is behind upstream).
-  The adapter's pin is written twice in `config/bootstrap.toml`, in the
+  The adapter's pin is written twice in `installer/manifest.toml`, in the
   installer's `with` and in harlequin's `version_regex`: move both together.
 
 ## lazydocker
@@ -50,7 +50,7 @@ lazydocker                    # the local daemon (DOCKER_HOST, else the default 
 ```
 
 Beside it, the opt-in `dive` dependency (dive 0.13.1, an exact SHA-256-verified
-release pin, `python3 scripts/bootstrap.py deps install --dependencies dive --yes`)
+release pin, `python3 installer/sync.py deps install --dependencies dive --yes`)
 explores an image's layers and wasted space: `dive <image>`.
 
 No managed config: its colors follow the terminal's palette (Dracula in Rex
@@ -89,7 +89,7 @@ The full list is upstream's
 
 | File | Synced to | What it sets |
 |---|---|---|
-| `harlequin/.config/harlequin/config.toml` | `~/.config/harlequin/config.toml` (Linux), `~/Library/Application Support/harlequin/config.toml` (macOS) | the default profile `local`: the `postgres` adapter on host `127.0.0.1`, Textual's `dracula` theme (as in Herdr and Rex) |
+| `dotfiles/harlequin/.config/harlequin/config.toml` | `~/.config/harlequin/config.toml` (Linux), `~/Library/Application Support/harlequin/config.toml` (macOS) | the default profile `local`: the `postgres` adapter on host `127.0.0.1`, Textual's `dracula` theme (as in Herdr and Rex) |
 
 It is synced as a real file; a conflicting local config is backed up first.
 On Linux Harlequin reads `$XDG_CONFIG_HOME/harlequin/config.toml` instead when
@@ -138,7 +138,7 @@ remote `-h`: a database on another host is outside the contract.
 Installed: `postgres` (harlequin-postgres 1.6.0), plus `duckdb` and `sqlite`,
 which ship with Harlequin itself; `harlequin --version` lists them. To add one
 (for example MySQL), add its package at an exact version to the installer's
-`with` list in `config/bootstrap.toml` (`with = ["harlequin-postgres==1.6.0",
+`with` list in `installer/manifest.toml` (`with = ["harlequin-postgres==1.6.0",
 "harlequin-mysql==<version>"]`), check that it resolves with wheels under the
 same cutoff on macOS and Linux, extend the test's expected installer, and
 reinstall with `--components harlequin`. Adding an adapter only on one machine

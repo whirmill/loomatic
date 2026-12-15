@@ -16,7 +16,7 @@ This runbook holds the rules; three topic documents hold the mechanics behind th
 | [orchestration-machines.md](orchestration-machines.md) | Lanes on other machines: setup, how remote lanes work, the remote call budget, mixed versions, lane directories, clones and memory |
 | [orchestration-routing.md](orchestration-routing.md) | Routing by role, cross-vendor review, quota and failure rules |
 
-The coordinator's step-by-step procedure is the `orchestration` skill (`mux/skills/orchestration/SKILL.md`); `lane
+The coordinator's step-by-step procedure is the `orchestration` skill (`skills/orchestration/SKILL.md`); `lane
 --help` and `lane help <topic>` give each command's syntax. Each fact has one home: the skill points here, this
 runbook points at the topic documents.
 
@@ -40,7 +40,7 @@ runbook points at the topic documents.
 
 ## The skill and the root-only settings
 
-The canonical skill source is `mux/skills/orchestration/SKILL.md`. The `orchestration` bootstrap component (default)
+The canonical skill source is `skills/orchestration/SKILL.md`. The `orchestration` bootstrap component (default)
 installs identical real files at `~/.agents/skills/orchestration/SKILL.md` (Pi and Codex),
 `~/.claude/skills/orchestration/SKILL.md` (Claude Code) and, copied by the `antigravity` component itself,
 `~/.gemini/config/skills/orchestration/SKILL.md`; no duplicate per harness directory, and each global contract names
@@ -48,8 +48,8 @@ the skill. A partial sync of pi/claude/codex needs `orchestration` added explici
 delegated root or incurs inference; tab and pane naming is the herdr component's ([naming](#naming-every-root-session)).
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages orchestration --skip-dependency-install
-python3 scripts/test_orchestration.py
+python3 installer/sync.py install --yes --packages orchestration --skip-dependency-install
+python3 installer/tests/test_orchestration.py
 ```
 
 Source tests verify the materialization and the root-only settings; installed Pi discovery is checked offline by
@@ -117,34 +117,37 @@ origin/develop`). Each plan stage reaches `main` with one `develop -> main` prom
 gate runs once, where it can:
 
 - A lane runs the focused tests of the area it changed (the brief names them;
-  `uv run pytest scripts/test_<area>.py`, under `lane-heavy`).
-- A feature pull request into `develop` runs no CI (`.github/workflows/ci.yml`
-  starts only on pull requests into `main`; no push starts it). Before its
-  merge: the focused tests, the local gate on its branch, `python3
-  scripts/check_all.py --changed` under `lane-heavy` (the full suite and the
-  runtime checks its diff needs), and the review. `forge-task finish` merges it
+  `uv run pytest tools/<unit>/tests/test_<area>.py` or `installer/tests/...`,
+  under `lane-heavy`).
+- A feature pull request into `develop` runs no CI (the workflows start only on
+  pull requests into `main`; no push starts them). Before its merge: the focused
+  tests, on its branch under `lane-heavy` the tests of every unit the change
+  reaches (`uv run pytest tools/<unit> -n auto`, `installer`, `tests/dotfiles`;
+  a unit's `unit-<name>.yml` paths say which) and the repository tests (`uv run
+  pytest tests/repo -n auto`), and the review. `forge-task finish` merges it
   into `develop` with the head pinned: no check is required but a pending,
   failed or canceled one stops it, no issue closes and no machine syncs.
-- The promotion pull request runs CI's one required check, `pr-gate` (Ubuntu:
-  ruff and the full suite on its head commit; the main ruleset also requires
-  an up-to-date branch). The coordinator runs the local part on `develop`:
-  `python3 scripts/check_all.py --changed --runtime-only` (under `lane-heavy`;
-  from Rex the Herdr check uses the running Herdr server, or the CLI help only
-  when none runs, and says which), the runtime checks the diff since
-  origin/main needs and no pytest suite; it ends with `[check_all]
-  RUNTIME-ONLY passed (...)` or `[check_all] RUNTIME-ONLY FAILED at <check>`,
-  after any `[check_all] FLAKY` line, and refuses `--jobs` and pytest
-  arguments. Its `forge-task finish` closes the stage's issues and runs the
-  `[post_merge]` sync on the saved machines.
-- `full-gate` runs the full suite on macOS and Ubuntu nightly and on demand
+- The promotion pull request runs CI on its head commit: `pr-gate`, the main
+  ruleset's one required check (Ubuntu: ruff, the lock checks, the repository
+  tests and the test kits; the ruleset also requires an up-to-date branch),
+  and every unit workflow the change reaches (Ubuntu), which `forge-task
+  finish` requires through `.agents/forge.toml`'s `[[expected_jobs]]`. The
+  coordinator runs the local part on `develop`: `python3 installer/sync.py
+  verify --changed` (under `lane-heavy`; from Rex the Herdr probe uses the
+  running Herdr server, or the CLI help only when none runs, and says which),
+  the installed-runtime probes the diff since origin/main needs; it ends with
+  `[verify] passed (...)` or `[verify] FAILED at <probe>`, after any
+  `[verify] FLAKY` line. Its `forge-task finish` closes the stage's issues and
+  runs the `[post_merge]` sync on the saved machines.
+- `nightly` runs every unit on macOS and Ubuntu nightly and on demand
   (`workflow_dispatch`).
-- After each promotion merges, the full gate runs on `main`: `python3
-  scripts/check_all.py --changed`. A failure there stops the next promotion
+- After each promotion merges, the runtime probes run on `main`: `python3
+  installer/sync.py verify --changed`. A failure there stops the next promotion
   until it is fixed.
 
-CI (generic GitHub-hosted runners, no saved machines) runs the whole suite,
-`uv run --locked python3 scripts/check_all.py` (pytest-xdist, one worker per
-CPU).
+CI (generic GitHub-hosted runners, no saved machines) runs each unit's suite
+with pytest-xdist, one worker per CPU (`.github/workflows/`,
+[validation](bootstrap.md#validation)).
 
 ## Tests and review
 
@@ -351,14 +354,14 @@ turn-start or turn-end hook for activity markers).
   still asks. Worktrunk keeps its own project-command approvals
   (`approvals.toml`); never pass `--yes`.
 - The hooks call the pinned `wt` binary directly; no Worktrunk marketplace plugin is installed (those track upstream
-  `main`). After every Worktrunk bump run `python3 scripts/check_worktrunk_runtime.py` (worktree creation at the
+  `main`). After every Worktrunk bump run `python3 installer/checks/check_worktrunk_runtime.py` (worktree creation at the
   template path, the narrow `EnterWorktree` approval, Claude and Codex markers, removal).
 - Codex asks once to trust the new hooks; the approval stays with the user.
 - `wt remove` deletes a branch only when it is integrated; unmerged branches stay.
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages worktrunk --dependencies worktrunk
-python3 scripts/test_worktrunk_bootstrap.py
+python3 installer/sync.py install --yes --packages worktrunk --dependencies worktrunk
+python3 installer/tests/test_worktrunk_bootstrap.py
 wt config show
 ```
 
@@ -395,6 +398,12 @@ wt-hydrate --from main --no-install
   JavaScript lockfiles are refused before any step, other lockfiles (bun,
   poetry, Cargo...) are named and skipped. Package managers run with stdin
   closed.
+- In this repository: there is no `.worktreeinclude`, so `wt-hydrate` copies
+  nothing, neither `.venv/` nor `node_modules/` (both gitignored); the root
+  lockfiles make it run `npm ci` (`package-lock.json`, the npm workspace) and
+  `uv sync --locked` (`uv.lock`, the uv workspace with the test kit), which
+  recreate both. A `.worktreeinclude` that selects `node_modules` stays a
+  deliberate opt-in for other repositories: `wt-hydrate` copies it there.
 - One heavy slot for the whole run: outside a slot (`LANE_HEAVY_SLOT` unset)
   it re-runs itself as `lane-heavy -- wt-hydrate ...`, and without `lane-heavy`
   (mux component) it refuses (exit 69), so a bare `wt-hydrate` is limited too. Writing
@@ -406,7 +415,7 @@ wt-hydrate --from main --no-install
 
 Every agent pane inside Herdr gets a name without the model doing anything. The
 herdr component installs a Herdr plugin, `loomatic.autoname`
-(`herdr/plugins/autoname`, linked with `herdr plugin link`). On each
+(`tools/mux/herdr-plugins/autoname`, linked with `herdr plugin link`). On each
 `pane.agent_status_changed` event it names an unnamed pane after the task:
 - the task branch slug, when the pane's cwd is a worktree on a non-default
   branch (`feat/x` becomes `feat-x`);
@@ -503,7 +512,7 @@ takes over the lanes instead, and only when the user asks for it.
 What stays refused, and why:
 
 - **Starting lanes from a lane.** `lane start` is refused inside a lane that is not a coordinator lane
-  (`start_role()` in `mux/lib/mux_lane/api.py`): the caller is a lane when `LOOMATIC_LANE` is set or when its own
+  (`start_role()` in `tools/mux/lib/mux_lane/api.py`): the caller is a lane when `LOOMATIC_LANE` is set or when its own
   pane or block matches a lane's start record. `start` exports `LOOMATIC_LANE` into the lane's pane or block, so it
   stays in the harness's process environment and in a harness restarted there. Every other `lane` command works
   from any lane. The reason is the contract's: delegation nests coordinators only as deep as `LANE_MAX_DEPTH`
@@ -554,7 +563,7 @@ none of them moves the lane to another coordinator. A coordinator lane still
 drives only the lanes it started ([sub-coordinators](#sub-coordinators-coordinator-lanes)).
 
 Gated guards (`lane_admission`) read their mode the same way
-(`mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then `[guards] <key>` in
+(`tools/mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then `[guards] <key>` in
 `~/.config/mux/config.toml`, else warn; an invalid value warns and reads as
 warn): `off` is silent, `warn` proceeds with one line, `enforce` refuses with the
 way through.
@@ -579,7 +588,7 @@ clones, worktrees, authority and memory.
 
 ### The saved machine list: Rex hosts and Herdr machines
 
-`forge-task finish` reads the saved machines afresh on every run from one list, `skills/forge-pr-workflow/scripts/forge/machine_list.py` (in the
+`forge-task finish` reads the saved machines afresh on every run from one list, `tools/forge/lib/forge/machine_list.py` (installed in the
 skill because forge-task is installed on its own), this machine's backend first (as `mux backend` picks it,
 [backend choice](mux.md#backend-choice); with none chosen, neither comes first and both are judged alike):
 

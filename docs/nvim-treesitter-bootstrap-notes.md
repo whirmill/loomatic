@@ -36,7 +36,7 @@ In practice, that meant the machine had crossed a support boundary:
 
 The current repo config does not try to preserve the old module system. It now
 uses the rewrite branch and the new API. The plugin spec
-(`nvim/.config/nvim/lua/loomatic/plugins/treesitter.lua`) pins the
+(`dotfiles/nvim/.config/nvim/lua/loomatic/plugins/treesitter.lua`) pins the
 `neovim-treesitter/nvim-treesitter` fork on its `main` branch, with
 `neovim-treesitter/treesitter-parser-registry` as its parser registry:
 
@@ -78,22 +78,22 @@ nvim --version | head -n 1
 2. Confirm the versioned toolchain and repo-managed config:
 
 ```sh
-python3 ./scripts/bootstrap.py deps install --dependencies nvim --yes
-python3 ./scripts/bootstrap.py install --yes --components nvim --dependencies none
-python3 ./scripts/bootstrap.py doctor --components nvim --dependencies nvim
+python3 ./installer/sync.py deps install --dependencies nvim --yes
+python3 ./installer/sync.py install --yes --components nvim --dependencies none
+python3 ./installer/sync.py doctor --components nvim --dependencies nvim
 ```
 
 3. Refresh plugins, missing Mason tools, parsers, health, and smoke in an
    isolated XDG tree:
 
 ```sh
-python3 ./scripts/setup_nvim.py --xdg-root /tmp/loomatic-nvim-xdg
+python3 ./installer/lib/loomatic_installer/setup_nvim.py --xdg-root /tmp/loomatic-nvim-xdg
 ```
 
 4. After the isolated run succeeds, update the live Neovim runtime state:
 
 ```sh
-python3 ./scripts/setup_nvim.py --live
+python3 ./installer/lib/loomatic_installer/setup_nvim.py --live
 ```
 
 5. Only after branch/API alignment is confirmed, investigate compiler or parser

@@ -1,9 +1,9 @@
 # Colab (macOS and Linux)
 
 An **optional** component, not part of the default bootstrap. The kit is versioned
-in [`colab-llm/`](../colab-llm/): it does not depend on a download folder, on
+in [`tools/gpu/providers/colab/`](../tools/gpu/providers/colab/): it does not depend on a download folder, on
 symlinks into the checkout or on the old installer. Provenance and differences:
-[PROVENANCE.md](../colab-llm/PROVENANCE.md).
+[PROVENANCE.md](../tools/gpu/providers/colab/PROVENANCE.md).
 
 ```text
 pi → /colab → colab-llm → Google Colab CLI → remote GPU running vLLM
@@ -20,7 +20,7 @@ GPU; the start commands of section 4, however, are paid.
 - Python **3.11+** for the bootstrap (standard library only).
 - Bash (macOS's Bash 3.2 works too), an OpenSSH client with `ssh`, `scp`,
   `ssh-keygen` and ControlMaster, `curl`, `tar` and common Unix tools.
-- Pi, Node.js and npm at the repository's pins ([Pi harness](pi-harness.md), `config/bootstrap.toml`).
+- Pi, Node.js and npm at the repository's pins ([Pi harness](pi-harness.md), `installer/manifest.toml`).
 - `uv`; the Colab CLI **0.7.5** needs Python >=3.12: the command below asks uv for
   an isolated Python 3.13 environment, without changing the system Python.
 - For the extension's jobs, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
@@ -60,11 +60,11 @@ writing to the configuration during the sync**:
 # export PI_CODING_AGENT_DIR="$HOME/your-path/pi-agent"
 
 # Preview, with no writes and no dependencies.
-python3 scripts/bootstrap.py install --yes --packages colab-llm \
+python3 installer/sync.py install --yes --packages colab-llm \
   --dependencies none --skip-dependency-install --dry-run
 
 # Copy only the Colab component, not the other components, providers or preferences.
-python3 scripts/bootstrap.py install --yes --packages colab-llm \
+python3 installer/sync.py install --yes --packages colab-llm \
   --dependencies none --skip-dependency-install
 
 export PATH="$HOME/.local/bin:$PATH"
@@ -99,9 +99,9 @@ identical binary environment over time is not guaranteed.
 | `~/.local/bin/colab-llm` | A real launcher to the installed code; no symlink into a download folder or the repository |
 | `~/.config/colab-llm/profiles.json` | Personal profiles, seeded only when absent. A profile can name a catalog model (`"model": "<key>"`, see [llm-catalog](../llm-catalog/README.md)): repository, pinned revision and Pi metadata come from there, and the download uses that revision; profiles with `repo` and `pi` written out in full stay valid |
 | `~/.config/colab-llm/system-append.md[.off]` | Personal candor prompt, seeded only when absent; `.off` stays disabled across updates |
-| `<agent-dir>/packages/pi-colab/{package.json,index.ts,README.md}`, `<agent-dir>/packages/pi-gpu-common/gpu-job.ts` | Optional extension and the mux-job runner it shares with `pi-vast` and `pi-azure` (not a Pi package); `<agent-dir>` follows `PI_CODING_AGENT_DIR`, else `~/.pi/agent` |
+| `<agent-dir>/packages/pi-gpu/` | The GPU kits' Pi package, whole: this kit's extension (`colab/index.ts`), the `/vast` and `/azure` ones and `gpu-job.ts`, the mux-job runner they share (not an extension); `<agent-dir>` follows `PI_CODING_AGENT_DIR`, else `~/.pi/agent` |
 | `<agent-dir>/models.json` | An **additive merge of `providers.colab` only**; other providers and existing values are not changed |
-| `<agent-dir>/settings.json` | Additive merge: enables `./packages/pi-colab`; if `enabledModels` already exists, appends `colab/*` (when it is missing none is created, because Pi already shows every model). Existing entries and their order stay, and the install order relative to vast-llm does not change the result |
+| `<agent-dir>/settings.json` | Additive merge: enables the colab extension alone (adds `colab/index.ts` to the `./packages/pi-gpu` entry's `extensions` filter, or adds that entry when absent); if `enabledModels` already exists, appends `colab/*` (when it is missing none is created, because Pi already shows every model). Existing entries and their order stay, and the install order relative to vast-llm does not change the result |
 | `~/.local/state/colab-llm/` | Private state: the key in `ssh/id_ed25519`, SSH socket, model state, cache, logs, the job records and the jobs' environment snapshots (`env/`, removed when a job starts) |
 | `~/.config/colab-cli/` | The upstream CLI's OAuth token, sessions and state: never synced or versioned |
 | `/content/` on the VM | The vLLM environment, downloaded checkpoints, remote caches and logs, not in the checkout |
@@ -304,11 +304,10 @@ former state still holds a job record or a live SSH socket (stop the job and the
    SHA-256); a custom profile with only `repo`, or `colab-llm pull <HF_REPO>`, is
    unpinned, and vLLM's transitive dependencies are not locked.
 
-Remove **only after a verified stop**: remove the launcher, the managed code and the
-`packages/pi-colab` package (and `packages/pi-gpu-common` only if neither vast-llm nor azure-llm is installed),
-then delete by hand only the `colab` provider from
-`models.json` if it was not already yours, the `./packages/pi-colab` entry (or set
-its `extensions` back to `[]`) and the `colab/*` models of `enabledModels` in
+Remove **only after a verified stop**: remove the launcher and the managed code (the `packages/pi-gpu` package
+stays: the Pi component and the other kits install it too), then delete by hand only the `colab` provider from
+`models.json` if it was not already yours, `colab/index.ts` from the `./packages/pi-gpu` entry's `extensions`
+filter and the `colab/*` models of `enabledModels` in
 `<agent-dir>/settings.json`, and `~/.local/state/loomatic/colab-llm.installed`,
 and drop `"colab-llm"` from `components` in
 `~/.local/state/loomatic/installed.json` so `--changed-since installed` stops
@@ -322,9 +321,9 @@ files neither stops remote runtimes nor revokes credentials.
 ## Reproducible checks without a real installation
 
 ```bash
-uv run pytest scripts/test_colab_llm.py scripts/test_bootstrap_atomicity.py scripts/test_pi_bootstrap.py
-shellcheck colab-llm/colab-llm colab-llm/lib/proxy.sh colab-llm/remote/*.sh
-node scripts/check_colab_llm.mjs  # needs the pinned Pi SDK already installed
+uv run pytest tools/gpu/tests/test_colab_llm.py installer/tests/test_bootstrap_atomicity.py installer/tests/test_pi_bootstrap.py
+shellcheck tools/gpu/providers/colab/colab-llm tools/gpu/providers/colab/lib/proxy.sh tools/gpu/providers/colab/remote/*.sh
+node installer/checks/check_colab_llm.mjs  # needs the pinned Pi SDK already installed
 ```
 
 The tests use temporary homes and simulated CLIs, including paths with spaces, an
@@ -334,7 +333,7 @@ auto-creation; a fake `mux-job` that really runs the job checks the environment 
 allowlist, never an unrelated secret). The SDK check also
 covers a failed deletion and stale completions, and loads the provider and the
 extension without inference, authentication or network. **They are not end-to-end
-GPU tests**. The source-only gate runs in CI on macOS and Ubuntu
-(`.github/workflows/ci.yml`) and locally. The one live end-to-end run (the A100
+GPU tests**. The source-only gate runs in CI (`unit-gpu` on Ubuntu, `nightly` on
+macOS and Ubuntu) and locally. The one live end-to-end run (the A100
 profile, [section 4](#4-first-model-a-paid-start-manual-only)) is the only check of real Colab access and the remote GPU cycle;
 the other profiles, long conversations and tool calling remain unverified.

@@ -1,0 +1,411 @@
+{
+  "codex": {
+    "~/.codex/experimental.config.toml": "b2dad9c526321fea6e7c1976bc92e02cf59dfd3b0e29e998a16f2c49738e925f",
+    "~/.codex/mcp-census.json": [
+      "d2abea6a3a80e12531b4441bbd83d76c39e22d57c1760212705b447c719a5334",
+      "810cad328de6a384c64617ee399db517ad9608d9b6759648019d55d14d0ce42f"
+    ],
+    "~/.codex/mcp-census.md": [
+      "bf30410af6682dfd60ee20fd4b2dfef7c4185f8e59e1e92aef5bda293de22c2b",
+      "72de8cf0084fe24b77616d7553c9dcb7c93ccc2e98e79cd450d2f5526e108d9a"
+    ]
+  },
+  "herdr": {
+    "~/.local/lib/herdr/lane_authority.py": "b6c5029de8b16ede5dcdc7405b189593cb5591d97cf8a699545a106823341550"
+  },
+  "mux": {
+    "~/.local/bin/herdr-heavy": "9439c7adba7187711a8af57db154d5d3dd986ca0d629353bcc5493f4aeccd8a4",
+    "~/.local/bin/herdr-lane": [
+      "8925034d89df3875c800070b346128e2cff44dd72e8199d81d4fa4eb1b1526e1",
+      "6de15ad7a1e82326d93a1244a086c3a67975724c4fdae9620571a87379106a59"
+    ],
+    "~/.local/lib/herdr/herdr_events.py": "11cb6e329e8e2c3f54a3b229fcd3d3abf8ad4cf07ea5235ff7e050f65674b5e8",
+    "~/.local/lib/herdr/herdr_shared.py": "425df2ad8d5e7420a30d26aa92e3d394ae7a8ae8ea2bf0229f5396cd3a539538",
+    "~/.local/lib/mux/foreground_advice.py": [
+      "8aa24bbbf2874c7246bca4ab73c1e4eac6a15c088f45e68a8cddf239a4878a49",
+      "381b8f97920466213608bb11f5678fe868354a9ca6befe07a8711f8f722c661d",
+      "dc4de683ccb411976eef600cd4295e4a1e3d5a852d7f6d343245171e37ec12f7"
+    ],
+    "~/.local/lib/mux/lane_auth/__init__.py": "969e415585c58debe8257195977392921a2460552d56c0a8987cd47f87028509",
+    "~/.local/lib/mux/lane_auth/base.py": [
+      "5494c7136331c479888db0da697ca6cdece1e2cb071ed405c01b32faab383a6e",
+      "c2a1414d662d8473b23fcc9911b88b55e47ac3a434fc79bd767339f780ddb7a0"
+    ],
+    "~/.local/lib/mux/lane_auth/cli.py": [
+      "5b0a868e16b2b5b2ccb5f069d3917e64e4eab5ac68c0d181cad8d420a52a0472",
+      "89ed40ca9259370a4a5f54a3ad3822a4b7634d3c9bea51745ba4df0574094140",
+      "cf76bd2c4f915789cbf20f5b44462d318ecec25929d15b8e828c8d89bd743054",
+      "e4ca6d4fd9377f745cfc45d033592623ff8307def22c8db9c17f59e444f85635"
+    ],
+    "~/.local/lib/mux/lane_auth/exec_env.py": [
+      "245a3b711017cae1be3ff58fe86983e43feae25459c511542d40456b89db3fcb",
+      "29ec128c0214b5bff8c5aacf4287213d88e85df81edfaac7529c62e84dd8917d",
+      "8935615ddf400d43a95f59622133950cd2f85f1817e46135a03b71f8a0f31498",
+      "bd5c4430aa170454a214701e5360d041e9a36ce2d0aae83e890d6ff07c0377ae"
+    ],
+    "~/.local/lib/mux/lane_auth/forges.py": [
+      "7292e3f44b66d35e6257238cece3eda1c53cf598eafd4c6cf8199e8b387b6893",
+      "9367aa9b766ac9362639e6b00a74da689427c1dcb56d25bb358d464782a95a82"
+    ],
+    "~/.local/lib/mux/lane_auth/git_args.py": "fc03619a28809736f264b91ec95011b6e4806a3c7b01448373e81239ebbc0670",
+    "~/.local/lib/mux/lane_auth/guard.py": [
+      "5a5ec50e2868b5aa7db9b4daf1cb31d21c2e3bd7a19ca61485acf5e100164523",
+      "84ff70ca92e9121a48e65717c67bdf13c37e469c2d687cdf9474232e5274b9b3",
+      "d595548d7ff7b20b2e9693c8000f778b152894e4e09c63ca1c3c166833c8a9e1",
+      "f4726b282ffa34ca50f321ab475fd6d33dddde64470d26c540d0bd8807c6348e"
+    ],
+    "~/.local/lib/mux/lane_auth/guard_exec.py": "aafc9914e8810043ab885b2c2426b3788bfbf64cbc16c39bc4b04fb18e35c42b",
+    "~/.local/lib/mux/lane_auth/guard_git.py": [
+      "0448fb219f6e87c43967a0e579fc8d5f8aa4cbd69ed896b6221f29c72eaceeb8",
+      "267968a2c5d4c84e5ad538680c93bcbbb377f2dc08a2ebab3f11324a93437a7c",
+      "6ae57a64fba75930812796ae3a73ba1692b9da66f71c96c102ff760920e16491",
+      "9270ed7afad00a62561954300b48432b03ca8975fc412e8b9497e9b55d8df899"
+    ],
+    "~/.local/lib/mux/lane_auth/kubeconfig.py": "259138bd5afd858bff5614e1bf255f169d74b67df29f5fc8ee822462cde4d0ea",
+    "~/.local/lib/mux/lane_auth/lanes.py": [
+      "1da96eb35ce9b44d5b1ed7828c7069e4c6ff7932287203627d1231ebb2f59e51",
+      "25daa62091c6364752849198e6c15578d6034a2069e3043872b73d90320acc77",
+      "342da783e84d314aeedd3da0c3ff9521975c65da5d0216be445b29fe310b9ed4",
+      "5c2eb3c5afee8e77d9e23f9ec57cf5637ce0d55b35ca8de97a94c547e109f495",
+      "6b518991cd30dd532ae60a1852a561ad914c1c3d58757bde21bf6f9ba396cef6",
+      "8fcdb2c83be46ae06975d44860be0b10eed675773ac8584e0f701af7033a2d5c"
+    ],
+    "~/.local/lib/mux/lane_auth/lexer.py": "c4e0ce2d2c0e6dd2e5cbd9c214130f7465f8c0618639ab7a336956682b877900",
+    "~/.local/lib/mux/lane_auth/reasons.py": [
+      "a27c3dad74f83c5df49dded87103fd9ed3618efea7bed0169424b96e02f64ae6",
+      "b44ce1cae54a8560cb0623059d5952f3bba0457bbe7b6a41dd54e67484bb966f"
+    ],
+    "~/.local/lib/mux/lane_auth/words.py": "04b84434c0dc581185b2b6cc24a37f0153a246c4da3e7222d00bad94049e654d",
+    "~/.local/lib/mux/lane_auth/wrappers.py": [
+      "22a4e20b389fde50b403695a705a9204a0191890dc2f83d70faabe5a50a85f75",
+      "c268b880cb63090560e1c41c158a14cdecebc2e5025a7a3e465c42c64c3cf953"
+    ],
+    "~/.local/lib/mux/mux_dispatch/handoff.py": [
+      "4cf534caf3879ff0ecfc9e7d88018a7d53d6b6ac89f102b60994c7039592d4bc",
+      "a94a885277ce363bcd071e4bd00abbc9bfed172e46b12d36f2758c625f96abdf",
+      "724a72149b710f2d6e37b07dc0b403fd3c36e2bccc7889092ad5b16464f60ec5"
+    ],
+    "~/.local/lib/mux/mux_lane/ownership.py": [
+      "9040bcef6c81e69af795ac643f21f470d7e73b4a73d75a12080ef95447df575f",
+      "c850191d15e66ca81cacd04e8df7a3cf7ab617b330cbd25a47f8bda6abe299c5",
+      "71ae19856904cbca46f9ae3a822ddbedf1386babc860a6849e4fa28dd5b33725",
+      "aef08844f410eafaf345aa72c054f0fe9322db5261833c83b557008bc8846ece",
+      "bf7a3dd642a13c31aa757fba92caeaf9e94b41ed978602532ee7cdcbe0b500cd",
+      "c2f987d8d3867434813e0bdafdc2b0c5cab0e54f511d481700ad6ace6b02f011"
+    ],
+    "~/.local/lib/mux/mux_rex/lane_guard.py": [
+      "12cf0be075009d39c6f1e3d2f83d547b010ae012ff2fe684b1b6e89dc3f83015",
+      "7b057333a5a03fea5de9ed0404bdea881de2e34c0f4bc901a38105722e3a9be0",
+      "df35a440912bff8d22f1a054c2020783ae2ed5e1140f3e4e75efd96547a02ec1"
+    ],
+    "~/.local/state/dotfiles/lnav-jless.installed": [
+      "64270bd3853623ad5385c0199b929554e7ab00807bfec7d665190abea82a96f8",
+      "e1c564067a4ecff5bf282e7a235371b9ee656207e7570a8b37e38fadf605d0d0"
+    ],
+    "~/.local/state/loomatic/lnav-jless.installed": [
+      "64270bd3853623ad5385c0199b929554e7ab00807bfec7d665190abea82a96f8",
+      "e1c564067a4ecff5bf282e7a235371b9ee656207e7570a8b37e38fadf605d0d0"
+    ],
+    "~/.local/share/lnav/0.14.1": [
+      {
+        "lnav-0.14.1/NEWS.md": "edb52fa81e7695465731d2a08b27b144ac02e3122222163e9fa1aa3890765c49",
+        "lnav-0.14.1/README": "366af17619b94bb04cb7330f2bae8a09b749819fffdf4086f124a2e081035b7b",
+        "lnav-0.14.1/lnav": "67a1a185023c30f5e4b6e0908ed4a852084ea3aace378999644ebab2992b831a",
+        "lnav-0.14.1/lnav.1": "38d9551a0e5017d9d24e885773a2fba77dabcc3899e27b19b3c67d2d623b0578"
+      },
+      {
+        "lnav-0.14.1/NEWS.md": "edb52fa81e7695465731d2a08b27b144ac02e3122222163e9fa1aa3890765c49",
+        "lnav-0.14.1/README": "366af17619b94bb04cb7330f2bae8a09b749819fffdf4086f124a2e081035b7b",
+        "lnav-0.14.1/lnav": "b67463a8f16b74086b2d956bab2b85c52f6f9c9fe2e717bed12e2b4b20cc15e4",
+        "lnav-0.14.1/lnav.1": "38d9551a0e5017d9d24e885773a2fba77dabcc3899e27b19b3c67d2d623b0578"
+      }
+    ],
+    "~/.local/share/jless/0.9.0": [
+      {
+        "jless": "7f27cf2b698bb68ca082e6be671442d7896719691011652a61460c61c10c04f5"
+      },
+      {
+        "jless": "1d25b19fa8e88973370739aaa562b02dbfed46f7d5c71c3ba3e51a9683717d85"
+      }
+    ]
+  },
+  "pi": {
+    "~/.pi/agent/packages/herdr-lane-wait": {
+      "README.md": "dd1be471ba486ead4379f3d7e76fab20f7b3d53d21365454ad6e035d3ab786ec",
+      "activity.ts": "375d4aeee20ebb8a5f14961dbc4779550aa80f031bda951a497219900ef8252d",
+      "background.ts": "a5399ef240eb2d3425e7808e1aff9ac14cf06d6e48bc2ae6d7fae42df16607e2",
+      "blocked.ts": "d548f8e2de91fcf74d5505ea7fd0b81d8d3fa9f60d7d328b8ed5daa9c7e308f7",
+      "herdr-status.ts": "14595e38ab9e3fed05472be6ef32505c402610aba57ded7e6fd7a2e7801bc41b",
+      "index.ts": "4e2249e7d0f25a46a1e30763891565b3a828d701bb8a91bc9c71aa593574cea3",
+      "lane-authority.ts": "9f8cc02774ac6894c9389095c107b097ad62e512130c13c087afe440515edfa5",
+      "package.json": "a999885eee13c0f667fde44947b98c8c671f616b8ca1c34a18a03112be5bbd61",
+      "root-notify.ts": "d84e8986a7b474826983ba2daebca9ba3e5db9f04db3bc3a0414bd7cdca142db",
+      "sanitize-context.ts": "6b5fcd1946d0bf3a8e527a2d3af6ebcc5d33daf154a238f330b1caf27280a4e9",
+      "wake.ts": "ed2f64dc32a95f50cc0acea2b2a02ff501203440c53e9e54a0df7ef3579e833d"
+    },
+    "~/.pi/agent/packages/loomatic-core/foreground-advice.ts": "2b6bc4dce1ce4a9a09c1a334caad8b478856aeb98ad45a835c014c3c853f46b5",
+    "~/.pi/agent/packages/loomatic-core/lane-authority.ts": [
+      "0145ae4db8cfa460d10f9350a7cfd2766b71fc75eec491525a24797a1feac601",
+      "3a4941bcd6bd95806bf88665afa203e6b8d3e231af3908bf385632cbbc6fa3c3",
+      "597c0a5b001c060031dd7e103eff7c003fe546855ddfb815f8f46bc7ea3feec1",
+      "b651cda91fdf2d5a786f6009a158678d46bdb4b9f7f40defbfb232ff8133bd47"
+    ],
+    "~/.pi/agent/packages/pi-rex-status": {
+      "README.md": "2f6b1d2e340e9fa8cc0570b21986ec3464b4aec297ff0da01af538e85749edab",
+      "index.ts": "bfd69ab3fcf16cc887a35111c123c12feab99913db9593f4372e9dc1a621a7fc",
+      "package.json": "210004c872c55ebcae302fdd0e81b9711d414706d9fddd14e78407f83e640fb8"
+    },
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
+  },
+  "ssh": {
+    "~/.ssh/config.macos": [
+      "c76ea01e4c270b369ae290c96e084fc0f3efa0e4c7aeee2ca74d09a4939e2cf3",
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ]
+  },
+  "zsh": {
+    "~/.tmux.conf": "a69a3a70d44bea9b3cf132083e818d1ada366cebf107327bcff2aadd8407d88c",
+    "~/Library/Application Support/com.mitchellh.ghostty/config": "5fdb620a46dd11d7af8379b40bbfcfc3b80ae36c90c0c61d1633484725e48933",
+    "~/.config/ghostty/config": "5fdb620a46dd11d7af8379b40bbfcfc3b80ae36c90c0c61d1633484725e48933",
+    "~/.local/state/dotfiles/ghostty.installed": [
+      "9fd164a1b54426f4c06f909681117ec32bd663bff567cd754e2266db2a9f8b73",
+      "f51ca712283c03532d55d785092b8879220ee030c39271b8b7e81984174ba988"
+    ],
+    "~/.local/state/loomatic/ghostty.installed": [
+      "9fd164a1b54426f4c06f909681117ec32bd663bff567cd754e2266db2a9f8b73",
+      "f51ca712283c03532d55d785092b8879220ee030c39271b8b7e81984174ba988"
+    ],
+    "~/Library/Preferences/glow/glow.yml": "a9144fb29c1310175f2b3e13b0f551edb78743d1cbbf74349fdfd805800c4bab",
+    "~/.config/glow/glow.yml": "a9144fb29c1310175f2b3e13b0f551edb78743d1cbbf74349fdfd805800c4bab",
+    "~/.local/state/dotfiles/glow.installed": [
+      "e9ddbe1b1511a84459f3397aad41f4c04f9a59b274941c488c0890b73a34579f",
+      "f0564b1adfc722b6e5cce808a9a3d1c68e00820973960b59bed5567a6bc887ad"
+    ],
+    "~/.local/state/loomatic/glow.installed": [
+      "e9ddbe1b1511a84459f3397aad41f4c04f9a59b274941c488c0890b73a34579f",
+      "f0564b1adfc722b6e5cce808a9a3d1c68e00820973960b59bed5567a6bc887ad"
+    ],
+    "~/.local/share/glow/3.1.0": [
+      {
+        "glow_3.1.0_Darwin_arm64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Darwin_arm64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Darwin_arm64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Darwin_arm64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Darwin_arm64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Darwin_arm64/glow": "9c8cc0b6f0817fc3b92b5a4da7a9ae8fd5c0691d215e7e9a1f823397c14eacaf",
+        "glow_3.1.0_Darwin_arm64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      },
+      {
+        "glow_3.1.0_Darwin_x86_64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Darwin_x86_64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Darwin_x86_64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Darwin_x86_64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Darwin_x86_64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Darwin_x86_64/glow": "d46fb6c27bd4b5935f17b4bb8f11dd7abc958fadc27f2df9c68aa8ac2074736a",
+        "glow_3.1.0_Darwin_x86_64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      },
+      {
+        "glow_3.1.0_Linux_arm64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Linux_arm64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Linux_arm64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Linux_arm64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Linux_arm64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Linux_arm64/glow": "59ccd250d534cc004fe4a59083600f5d5378b2bcfbe2f7fc1e7fc0cb37249ffd",
+        "glow_3.1.0_Linux_arm64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      },
+      {
+        "glow_3.1.0_Linux_x86_64/LICENSE": "4e48affb643d6a920b82562a7bcb390ce19e04ee63fbeef22f3234bd0c410ef1",
+        "glow_3.1.0_Linux_x86_64/README.md": "d85aee6c1203aa364fa8d891c57253775374e455ab0293feebe7170d795ff579",
+        "glow_3.1.0_Linux_x86_64/completions/glow.bash": "789ef931e2397e3576695b88000e134f697480e25a35955b698df83e7f463d4b",
+        "glow_3.1.0_Linux_x86_64/completions/glow.fish": "d07666a92eaea92ee5ef190a812d1a7968d20860abdcbb9bd8fdd25032ccfdfb",
+        "glow_3.1.0_Linux_x86_64/completions/glow.zsh": "ee6bbf6b83f417676bbf8b21972b78cfa50ae8598d4f84c66fb6447dc6df21fc",
+        "glow_3.1.0_Linux_x86_64/glow": "023bccde16e4c18a23cf3090a712b84feb386ea519d1cac44e9d1609618eac70",
+        "glow_3.1.0_Linux_x86_64/manpages/glow.1.gz": "a21e5b8d4c92961ccb5436869366f0f8fb79e60ead8657e586d3b2b21ade35a3"
+      }
+    ]
+  },
+  "git": {
+    "~/.config/delta/gitconfig": "42e787702422a14062b3b1d1fb044c6856a253eec9ce31884d7c0dc1a3348062",
+    "~/.config/delta/lazygit.yml": "59cb31ee02854558367b37050a454f52797d1addc1d0c5601010ca98a691b813",
+    "~/.local/state/dotfiles/delta.installed": [
+      "e47e2768430dc691e75548520165f0dd43e7e4e5d0e3f586e4cf8ea641120e52",
+      "f6b7445332fedba445c40fb7a2df5f405be31b43db52fa385dc509f21407d349"
+    ],
+    "~/.local/state/loomatic/delta.installed": [
+      "e47e2768430dc691e75548520165f0dd43e7e4e5d0e3f586e4cf8ea641120e52",
+      "f6b7445332fedba445c40fb7a2df5f405be31b43db52fa385dc509f21407d349"
+    ],
+    "~/.local/share/delta/0.23.0": [
+      {
+        "delta-0.23.0-aarch64-apple-darwin/LICENSE": "3c7f629a291a54889b6be5db2fc470462f27005c315d81edc1630f1d34046fd4",
+        "delta-0.23.0-aarch64-apple-darwin/README.md": "c64d9cf005e59f2c18d25155a22daa14df777dd32110f252ba00294529183f30",
+        "delta-0.23.0-aarch64-apple-darwin/delta": "64f99b78ad4cf6a2b748e37de8d067e2c639f80f6b4812ae4584330378047574"
+      },
+      {
+        "delta-0.23.0-aarch64-unknown-linux-gnu/LICENSE": "3c7f629a291a54889b6be5db2fc470462f27005c315d81edc1630f1d34046fd4",
+        "delta-0.23.0-aarch64-unknown-linux-gnu/README.md": "c64d9cf005e59f2c18d25155a22daa14df777dd32110f252ba00294529183f30",
+        "delta-0.23.0-aarch64-unknown-linux-gnu/delta": "cae0fa5dc201cbf65a722128e7220b50d2cd83c32a5c268642a18cc0e9ddc3f5"
+      },
+      {
+        "delta-0.23.0-x86_64-unknown-linux-gnu/LICENSE": "3c7f629a291a54889b6be5db2fc470462f27005c315d81edc1630f1d34046fd4",
+        "delta-0.23.0-x86_64-unknown-linux-gnu/README.md": "c64d9cf005e59f2c18d25155a22daa14df777dd32110f252ba00294529183f30",
+        "delta-0.23.0-x86_64-unknown-linux-gnu/delta": "6c2ca1815688128cffe0c24d2158182606c85c250998a3ceb53f553cdffc02b1"
+      }
+    ],
+    "~/.config/gh-dash/config.yml": [
+      "85fd1a8d357678e694f034a6355f77e437b51ec96aaae05ff27cd630f957b18d",
+      "4ded9fb42260a560c25d48ae108fb4bbe0686db0dbe99e2cae13c9b92870cdcc"
+    ],
+    "~/.local/bin/gh-dash-diff-pager": "b0957983676fd69f5353046a230717e3a33af8d9a7509955d3749e14543277ae",
+    "~/.local/share/gh-dash/4.27.0": [
+      {
+        "gh-dash": "ed00ad658134bbdd1bbc30ab695a83c0e679c3c5576b834c43477921ed8a1e21"
+      },
+      {
+        "gh-dash": "45f9765e1870e4b81c05b4ee7e87449a8222bf589b69f354484709377275ee5f"
+      }
+    ],
+    "~/.local/state/dotfiles/gh-dash.installed": [
+      "065301c0392be99ca704fbf0de378231cd327ae0235c83955fa922b76ebbe08b",
+      "db021ea80f66ec24286f9c7ab14eb6687c2a9e2d7af8f4abc51d2a254013169d"
+    ],
+    "~/.local/state/loomatic/gh-dash.installed": [
+      "065301c0392be99ca704fbf0de378231cd327ae0235c83955fa922b76ebbe08b",
+      "db021ea80f66ec24286f9c7ab14eb6687c2a9e2d7af8f4abc51d2a254013169d"
+    ]
+  },
+  "nvim": {
+    "~/.local/share/elixir-ls/v0.31.1": {
+      "VERSION": "381b1837d3f90ff195c6783527f8b4bd0e7bf8dcf89b00da8fb0465052b1f01a",
+      "debug_adapter.bat": "e71c0f932cc73d6dfcc36f947d98ba71c42b98a7a553d897dd8e3175776f255e",
+      "debug_adapter.sh": "c23e83d4821dc3935dbbc2638dfd4cd17449a50263e7072d6108da767cb695ef",
+      "elixir_check.bat": "09ec75f4f75ef0a87645f0085acdc9a9cfcaec319ad6d2f47210c5a068cc8364",
+      "elixir_check.sh": "3f9442fae2bd360e44c8273d37493b4612c6f3f59a1c485e4ca31b4a28590182",
+      "exec.bash": "b93e3e473636543398bc94b6683e7993b8a3dffc3f1a7cef9e7a52963e78f633",
+      "exec.zsh": "f28316aad47cf57789b5eca2c0e06f8d52161e36da15fa74a9562547c873bcae",
+      "installer.exs": "b2c9b27d4a413adf08dbf8fa73f67f968097127225aa19f62fb85ed840efcb6b",
+      "language_server.bat": "92a61d5ab18ab6dbd5d135353a40579982e6a3deded1d38e326f647af1869c51",
+      "language_server.sh": "6ddb1fd4057ac54843a482e41430daab6d7e8397aca9c301a6117f8bb23175a1",
+      "launch.exs": "2a31ea2988a143201f28ec3e4abc1507a8ae27cd620c3697312749aebfa0281c",
+      "launch.fish": "e5a2ec52025a26ade6b41d0217e3851a21e273f095272a7c09e5198c3fdfbe85",
+      "launch.sh": "7d39a4a67c0e2c7843486d29458f2e19d70d0c28026e6ebbe66f33cab762a090",
+      "quiet_install.exs": "306d9c835e85eb8e2b1e0588ba9ab095779850ad0da142b69b3d1187357e848e",
+      "tcp_to_stdio_bridge.exs": "6a499227f0a9a81b23aecbdb2482aa8aac0b1ad1d4fbaabc6d340c8ab3be7850",
+      "test_installer.sh": "42829fb6eaf95730b51daa8e07fd85ca969295032e429fda519668d2f1881ff4",
+      "test_installer_all.sh": "6322c396c3c6db82aaf5d3d4c900b465d9eb2b40462b8f8c88d7ff1c016b6142"
+    },
+    "~/.config/yazi/yazi.toml": "150e494172a89afeebe10379bafddbb7da2252fc931f6ed569f9504923f59070",
+    "~/.local/share/yazi/26.9.1": [
+      {
+        "yazi-aarch64-apple-darwin/LICENSE": "e66519d3d006dc76760d00d40361d24d2b97ba80ab93438885e78bc5a70bdd9c",
+        "yazi-aarch64-apple-darwin/README.md": "4f7cadb97640ff3e461fda640405a29364c7480185e3c90681493c6a77955723",
+        "yazi-aarch64-apple-darwin/completions/_ya": "29cafdba439443a4471605d67f58f0ab22e63d0b2c8d9b60f6914948b255f465",
+        "yazi-aarch64-apple-darwin/completions/_ya.ps1": "52a46a1309ade192608adaf4c40f428ffa8084a0736994efe776e691d43a5efb",
+        "yazi-aarch64-apple-darwin/completions/_yazi": "a8015928f3067cb02782891777685f8386c4777feffa2dc5d87b7faea61a6621",
+        "yazi-aarch64-apple-darwin/completions/_yazi.ps1": "e43fe379e79426f53c1a72d0b47a274b25d759f31174683b4400ac80302574c2",
+        "yazi-aarch64-apple-darwin/completions/ya.bash": "8e95e0b68bbaad929a94dd135435424838cfa6e3969d4c76a35155b056b302b3",
+        "yazi-aarch64-apple-darwin/completions/ya.elv": "ecca39d69618a903f9d167218e5baa3c03ceb283a2bbc74ccbf7fc8477c7f243",
+        "yazi-aarch64-apple-darwin/completions/ya.fish": "aebe85f21bcfb222e1b9c98a4d608cc23825dd464c71084337013796d55f1b83",
+        "yazi-aarch64-apple-darwin/completions/ya.nu": "296a27d9d383ae59e22338015d98eea3e12e45dbefd5cb972608121f29c08b66",
+        "yazi-aarch64-apple-darwin/completions/ya.ts": "a6667fcd13c403ca174bf01513d5896f2f9c46299bea577d83d5cf49805c09cc",
+        "yazi-aarch64-apple-darwin/completions/yazi.bash": "d438ceaf6e4a0611c296af0981777941c60d7fc7e04667f0daa08fb2c3d5d154",
+        "yazi-aarch64-apple-darwin/completions/yazi.elv": "a7cc9c7df6004243a53acf3c4268d8c192ae556095deff9630d7eeed438d3367",
+        "yazi-aarch64-apple-darwin/completions/yazi.fish": "a38d422f1deec26d40fa6eb67d62f2caa79bccbf4d9841769bdbbafcbf81721c",
+        "yazi-aarch64-apple-darwin/completions/yazi.nu": "5c6edf928cc1024f3e64446f4d667031967a18f2c2cf3567ee08e853ce566cef",
+        "yazi-aarch64-apple-darwin/completions/yazi.ts": "a4c5aa31d59f1587108559876ed515d1ce526965899bea08965d687e30e4c4e6",
+        "yazi-aarch64-apple-darwin/ya": "83db0d14c96644b222ce0bcb09e941e40de82fab007f720d724e9ead80e61a0f",
+        "yazi-aarch64-apple-darwin/yazi": "696f5339bbd3cd07ab1e8c773200860f65ec7a5b52272ede6c122efddb9e23ff"
+      },
+      {
+        "yazi-x86_64-apple-darwin/LICENSE": "e66519d3d006dc76760d00d40361d24d2b97ba80ab93438885e78bc5a70bdd9c",
+        "yazi-x86_64-apple-darwin/README.md": "4f7cadb97640ff3e461fda640405a29364c7480185e3c90681493c6a77955723",
+        "yazi-x86_64-apple-darwin/completions/_ya": "29cafdba439443a4471605d67f58f0ab22e63d0b2c8d9b60f6914948b255f465",
+        "yazi-x86_64-apple-darwin/completions/_ya.ps1": "52a46a1309ade192608adaf4c40f428ffa8084a0736994efe776e691d43a5efb",
+        "yazi-x86_64-apple-darwin/completions/_yazi": "a8015928f3067cb02782891777685f8386c4777feffa2dc5d87b7faea61a6621",
+        "yazi-x86_64-apple-darwin/completions/_yazi.ps1": "e43fe379e79426f53c1a72d0b47a274b25d759f31174683b4400ac80302574c2",
+        "yazi-x86_64-apple-darwin/completions/ya.bash": "8e95e0b68bbaad929a94dd135435424838cfa6e3969d4c76a35155b056b302b3",
+        "yazi-x86_64-apple-darwin/completions/ya.elv": "ecca39d69618a903f9d167218e5baa3c03ceb283a2bbc74ccbf7fc8477c7f243",
+        "yazi-x86_64-apple-darwin/completions/ya.fish": "aebe85f21bcfb222e1b9c98a4d608cc23825dd464c71084337013796d55f1b83",
+        "yazi-x86_64-apple-darwin/completions/ya.nu": "296a27d9d383ae59e22338015d98eea3e12e45dbefd5cb972608121f29c08b66",
+        "yazi-x86_64-apple-darwin/completions/ya.ts": "a6667fcd13c403ca174bf01513d5896f2f9c46299bea577d83d5cf49805c09cc",
+        "yazi-x86_64-apple-darwin/completions/yazi.bash": "d438ceaf6e4a0611c296af0981777941c60d7fc7e04667f0daa08fb2c3d5d154",
+        "yazi-x86_64-apple-darwin/completions/yazi.elv": "a7cc9c7df6004243a53acf3c4268d8c192ae556095deff9630d7eeed438d3367",
+        "yazi-x86_64-apple-darwin/completions/yazi.fish": "a38d422f1deec26d40fa6eb67d62f2caa79bccbf4d9841769bdbbafcbf81721c",
+        "yazi-x86_64-apple-darwin/completions/yazi.nu": "5c6edf928cc1024f3e64446f4d667031967a18f2c2cf3567ee08e853ce566cef",
+        "yazi-x86_64-apple-darwin/completions/yazi.ts": "a4c5aa31d59f1587108559876ed515d1ce526965899bea08965d687e30e4c4e6",
+        "yazi-x86_64-apple-darwin/ya": "334a3a9e74d42e927f9d9b3ccbf706d872ef1b56f7516610a4053d1efc88cb05",
+        "yazi-x86_64-apple-darwin/yazi": "818985235b9ff3c7e9d06e7d746ee52251f87dc486c950a8d1b090464b6c2c68"
+      },
+      {
+        "yazi-x86_64-unknown-linux-gnu/LICENSE": "e66519d3d006dc76760d00d40361d24d2b97ba80ab93438885e78bc5a70bdd9c",
+        "yazi-x86_64-unknown-linux-gnu/README.md": "4f7cadb97640ff3e461fda640405a29364c7480185e3c90681493c6a77955723",
+        "yazi-x86_64-unknown-linux-gnu/completions/_ya": "29cafdba439443a4471605d67f58f0ab22e63d0b2c8d9b60f6914948b255f465",
+        "yazi-x86_64-unknown-linux-gnu/completions/_ya.ps1": "52a46a1309ade192608adaf4c40f428ffa8084a0736994efe776e691d43a5efb",
+        "yazi-x86_64-unknown-linux-gnu/completions/_yazi": "a8015928f3067cb02782891777685f8386c4777feffa2dc5d87b7faea61a6621",
+        "yazi-x86_64-unknown-linux-gnu/completions/_yazi.ps1": "e43fe379e79426f53c1a72d0b47a274b25d759f31174683b4400ac80302574c2",
+        "yazi-x86_64-unknown-linux-gnu/completions/ya.bash": "8e95e0b68bbaad929a94dd135435424838cfa6e3969d4c76a35155b056b302b3",
+        "yazi-x86_64-unknown-linux-gnu/completions/ya.elv": "ecca39d69618a903f9d167218e5baa3c03ceb283a2bbc74ccbf7fc8477c7f243",
+        "yazi-x86_64-unknown-linux-gnu/completions/ya.fish": "aebe85f21bcfb222e1b9c98a4d608cc23825dd464c71084337013796d55f1b83",
+        "yazi-x86_64-unknown-linux-gnu/completions/ya.nu": "296a27d9d383ae59e22338015d98eea3e12e45dbefd5cb972608121f29c08b66",
+        "yazi-x86_64-unknown-linux-gnu/completions/ya.ts": "a6667fcd13c403ca174bf01513d5896f2f9c46299bea577d83d5cf49805c09cc",
+        "yazi-x86_64-unknown-linux-gnu/completions/yazi.bash": "d438ceaf6e4a0611c296af0981777941c60d7fc7e04667f0daa08fb2c3d5d154",
+        "yazi-x86_64-unknown-linux-gnu/completions/yazi.elv": "a7cc9c7df6004243a53acf3c4268d8c192ae556095deff9630d7eeed438d3367",
+        "yazi-x86_64-unknown-linux-gnu/completions/yazi.fish": "a38d422f1deec26d40fa6eb67d62f2caa79bccbf4d9841769bdbbafcbf81721c",
+        "yazi-x86_64-unknown-linux-gnu/completions/yazi.nu": "5c6edf928cc1024f3e64446f4d667031967a18f2c2cf3567ee08e853ce566cef",
+        "yazi-x86_64-unknown-linux-gnu/completions/yazi.ts": "a4c5aa31d59f1587108559876ed515d1ce526965899bea08965d687e30e4c4e6",
+        "yazi-x86_64-unknown-linux-gnu/ya": "18b9c1660b576c37a83dc30ab34086ad7a97bb44fede20f4e66f7ab82dc3d4b0",
+        "yazi-x86_64-unknown-linux-gnu/yazi": "a225a6a5af77574652a4bbc750369da7871f1bede6f0cd3a80ba6d704b9dea27"
+      },
+      {
+        "yazi-aarch64-unknown-linux-gnu/LICENSE": "e66519d3d006dc76760d00d40361d24d2b97ba80ab93438885e78bc5a70bdd9c",
+        "yazi-aarch64-unknown-linux-gnu/README.md": "4f7cadb97640ff3e461fda640405a29364c7480185e3c90681493c6a77955723",
+        "yazi-aarch64-unknown-linux-gnu/completions/_ya": "29cafdba439443a4471605d67f58f0ab22e63d0b2c8d9b60f6914948b255f465",
+        "yazi-aarch64-unknown-linux-gnu/completions/_ya.ps1": "52a46a1309ade192608adaf4c40f428ffa8084a0736994efe776e691d43a5efb",
+        "yazi-aarch64-unknown-linux-gnu/completions/_yazi": "a8015928f3067cb02782891777685f8386c4777feffa2dc5d87b7faea61a6621",
+        "yazi-aarch64-unknown-linux-gnu/completions/_yazi.ps1": "e43fe379e79426f53c1a72d0b47a274b25d759f31174683b4400ac80302574c2",
+        "yazi-aarch64-unknown-linux-gnu/completions/ya.bash": "8e95e0b68bbaad929a94dd135435424838cfa6e3969d4c76a35155b056b302b3",
+        "yazi-aarch64-unknown-linux-gnu/completions/ya.elv": "ecca39d69618a903f9d167218e5baa3c03ceb283a2bbc74ccbf7fc8477c7f243",
+        "yazi-aarch64-unknown-linux-gnu/completions/ya.fish": "aebe85f21bcfb222e1b9c98a4d608cc23825dd464c71084337013796d55f1b83",
+        "yazi-aarch64-unknown-linux-gnu/completions/ya.nu": "296a27d9d383ae59e22338015d98eea3e12e45dbefd5cb972608121f29c08b66",
+        "yazi-aarch64-unknown-linux-gnu/completions/ya.ts": "a6667fcd13c403ca174bf01513d5896f2f9c46299bea577d83d5cf49805c09cc",
+        "yazi-aarch64-unknown-linux-gnu/completions/yazi.bash": "d438ceaf6e4a0611c296af0981777941c60d7fc7e04667f0daa08fb2c3d5d154",
+        "yazi-aarch64-unknown-linux-gnu/completions/yazi.elv": "a7cc9c7df6004243a53acf3c4268d8c192ae556095deff9630d7eeed438d3367",
+        "yazi-aarch64-unknown-linux-gnu/completions/yazi.fish": "a38d422f1deec26d40fa6eb67d62f2caa79bccbf4d9841769bdbbafcbf81721c",
+        "yazi-aarch64-unknown-linux-gnu/completions/yazi.nu": "5c6edf928cc1024f3e64446f4d667031967a18f2c2cf3567ee08e853ce566cef",
+        "yazi-aarch64-unknown-linux-gnu/completions/yazi.ts": "a4c5aa31d59f1587108559876ed515d1ce526965899bea08965d687e30e4c4e6",
+        "yazi-aarch64-unknown-linux-gnu/ya": "8c11b3ba6386ef0477c3c20ac1238e28e3c1db7a4aa36afaca2701982a69a6f8",
+        "yazi-aarch64-unknown-linux-gnu/yazi": "7bd123a028ac364c890c024d183c4cc6d81b4ead2a76876072ac14e9bda9099c"
+      }
+    ],
+    "~/.local/state/dotfiles/yazi.installed": [
+      "213b417d1e49bc868904d3bd7eeea40e994a8051503b26c63533ecb0d1f6bdac",
+      "1d07a1cb506748f0cb0eb1bd854d59e153ddecc324da8f45d88ec0225213d666"
+    ],
+    "~/.local/state/loomatic/yazi.installed": [
+      "213b417d1e49bc868904d3bd7eeea40e994a8051503b26c63533ecb0d1f6bdac",
+      "1d07a1cb506748f0cb0eb1bd854d59e153ddecc324da8f45d88ec0225213d666"
+    ]
+  },
+  "vast-llm": {
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
+  },
+  "azure-llm": {
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843"
+  },
+  "colab-llm": {
+    "~/.pi/agent/packages/pi-gpu-common/tmux-job.ts": "c6b631223ef1894236ec0031fb412d755ca5c1d435ed08539bf5c3a36c6bb843",
+    "~/.local/state/loomatic/colab-qwen.installed": "1f1cec7064a3045061d560f74b3b710dc49fa256598580b184e0865f948b0396"
+  },
+  "antigravity": {
+    "~/.gemini/config/skills/orchestration": {
+      "SKILL.md": [
+        "17d1d2d06511927886fa878555eecca47ce73e67276e1cf9db4dec54b6add2ab",
+        "6dbb942491ee6dc504db8ec27913961e855657771fa73d2081d4cb6483c359bf",
+        "a0b90d1563c22ee9f402fc520cb49a62dce2fa8c5b9d567851d6ddf7d56d3264"
+      ]
+    }
+  },
+  "discord": {
+    "~/.local/bin/discord": "997a4cc643e73ebc4102e355f41ccdc7cca653f67a0736e18730714cfcc6da7a"
+  }
+}

@@ -8,6 +8,19 @@ exclude-newer = "2026-12-01T00:00:00Z"
 [options.exclude-newer-package]
 ruff = "2026-12-11T00:00:00Z"
 
+[manifest]
+members = [
+    "loomatic",
+    "loomatic-discord",
+    "loomatic-engram",
+    "loomatic-forge",
+    "loomatic-gpu",
+    "loomatic-helpers",
+    "loomatic-installer",
+    "loomatic-mux",
+    "loomatic-testkit",
+]
+
 [[package]]
 name = "colorama"
 version = "0.4.6"
@@ -42,6 +55,8 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "loomatic-installer" },
+    { name = "loomatic-testkit" },
     { name = "pytest" },
     { name = "pytest-xdist" },
     { name = "ruff" },
@@ -51,10 +66,138 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "loomatic-installer", editable = "installer" },
+    { name = "loomatic-testkit", editable = "tests/testkit" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-xdist", specifier = "==3.8.0" },
     { name = "ruff", specifier = "==0.17.7" },
 ]
+
+[[package]]
+name = "loomatic-discord"
+version = "0"
+source = { virtual = "tools/discord" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
+
+[[package]]
+name = "loomatic-engram"
+version = "0"
+source = { virtual = "tools/engram" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-installer" },
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "loomatic-installer", editable = "installer" },
+    { name = "loomatic-testkit", editable = "tests/testkit" },
+]
+
+[[package]]
+name = "loomatic-forge"
+version = "0"
+source = { virtual = "tools/forge" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
+
+[[package]]
+name = "loomatic-gpu"
+version = "0"
+source = { virtual = "tools/gpu" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-installer" },
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "loomatic-installer", editable = "installer" },
+    { name = "loomatic-testkit", editable = "tests/testkit" },
+]
+
+[[package]]
+name = "loomatic-helpers"
+version = "0"
+source = { virtual = "tools/helpers" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-installer" },
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "loomatic-installer", editable = "installer" },
+    { name = "loomatic-testkit", editable = "tests/testkit" },
+]
+
+[[package]]
+name = "loomatic-installer"
+version = "0"
+source = { editable = "installer" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
+
+[[package]]
+name = "loomatic-mux"
+version = "0"
+source = { virtual = "tools/mux" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "loomatic-installer" },
+    { name = "loomatic-testkit" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "loomatic-installer", editable = "installer" },
+    { name = "loomatic-testkit", editable = "tests/testkit" },
+]
+
+[[package]]
+name = "loomatic-testkit"
+version = "0"
+source = { editable = "tests/testkit" }
 
 [[package]]
 name = "packaging"
