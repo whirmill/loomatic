@@ -1091,7 +1091,7 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(component["kind"], "sync_azure_llm")
         for platform in ("darwin", "linux", "default"):
             self.assertNotIn("azure-llm", MANIFEST["defaults"]["components"][platform])
-        baseline = json.loads((REPO / "pi/.pi/agent/settings.json").read_text())
+        baseline = json.loads((REPO / "dotfiles/pi/.pi/agent/settings.json").read_text())
         self.assertIn({"source": "./packages/pi-gpu", "extensions": []}, baseline["packages"])  # the kits' package (#174)
 
     def test_install_is_file_only_idempotent_and_seeds_an_empty_pin(self) -> None:

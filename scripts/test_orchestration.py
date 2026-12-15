@@ -137,7 +137,7 @@ class RootOrchestrationTests(unittest.TestCase):
             self.assertEqual(overlay.read_text(), original)
 
     def test_harness_baselines_are_root_only(self) -> None:
-        pi = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
+        pi = json.loads((ROOT / "dotfiles/pi/.pi/agent/settings.json").read_text())
         self.assertFalse(any("subagent" in str(item) for item in pi["packages"]))
         claude = json.loads((ROOT / "dotfiles/claude/.claude/settings.json").read_text())
         self.assertIn("Agent", claude["permissions"]["deny"])

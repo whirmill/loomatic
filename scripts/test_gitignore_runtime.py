@@ -15,12 +15,12 @@ IGNORED = (
     "dotfiles/claude/.claude/projects/p/session.jsonl", "dotfiles/claude/.claude/sessions/s.json", "dotfiles/claude/.claude/todos/t.json",
     "dotfiles/antigravity/.gemini/oauth_creds.json", "dotfiles/antigravity/.gemini/installation_id", "dotfiles/antigravity/.gemini/tmp/x",
     "dotfiles/antigravity/.gemini/antigravity-cli/conversations/c.pb", "dotfiles/antigravity/.gemini/antigravity-cli/history.jsonl",
-    "pi/.pi/agent/auth.json", "pi/.pi/agent/settings.local.json",
+    "dotfiles/pi/.pi/agent/auth.json", "dotfiles/pi/.pi/agent/settings.local.json",
     "dotfiles/zsh/.config/zsh/secrets.zsh", "dotfiles/git/.gitconfig.local", "dotfiles/ssh/.ssh/config.local",
 )
 VERSIONED = (
     "dotfiles/claude/.claude/settings.json", "dotfiles/claude/.claude/CLAUDE.md", "dotfiles/antigravity/.gemini/antigravity-cli/settings.json",
-    "dotfiles/codex/.codex/config.toml", "dotfiles/codex/.codex/config.local.example.toml", "pi/.pi/agent/settings.json",
+    "dotfiles/codex/.codex/config.toml", "dotfiles/codex/.codex/config.local.example.toml", "dotfiles/pi/.pi/agent/settings.json",
 )
 
 

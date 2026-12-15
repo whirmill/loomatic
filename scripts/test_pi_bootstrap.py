@@ -26,7 +26,7 @@ from pi_config import load_api_keys, load_settings, merge_settings, source_roots
 
 REPO = Path(__file__).resolve().parents[1]
 MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
-BASELINE = load_settings(REPO / "pi/.pi/agent/settings.json")
+BASELINE = load_settings(REPO / "dotfiles/pi/.pi/agent/settings.json")
 
 
 @contextlib.contextmanager
@@ -189,7 +189,7 @@ class PiBootstrapTests(unittest.TestCase):
             settings = load_settings(root / "settings.json")
             self.assertEqual(settings["theme"], "claude-dark-teal", "a managed top-level key replaces local-theme")
             theme = root / "themes/claude-dark-teal.json"
-            self.assertEqual(theme.read_bytes(), (REPO / "pi/.pi/agent/themes/claude-dark-teal.json").read_bytes())
+            self.assertEqual(theme.read_bytes(), (REPO / "dotfiles/pi/.pi/agent/themes/claude-dark-teal.json").read_bytes())
             self.assertEqual(json.loads(theme.read_text())["name"], settings["theme"], "settings select the installed theme by name")
             self.assertIs(settings["showHardwareCursor"], True, "a managed top-level key like defaultModel")
             self.assertEqual(settings["retry"], custom["retry"])
@@ -199,7 +199,7 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertIn("npm:unmanaged@3", settings["packages"])
             self.assertEqual((root / "skills/git-publish-workflow/SKILL.md").read_bytes(), (REPO / "skills/git-publish-workflow/SKILL.md").read_bytes())
             for name in ("review", "plan", "handoff"):
-                self.assertEqual((root / "prompts" / f"{name}.md").read_bytes(), (REPO / "pi/.pi/agent/prompts" / f"{name}.md").read_bytes())
+                self.assertEqual((root / "prompts" / f"{name}.md").read_bytes(), (REPO / "dotfiles/pi/.pi/agent/prompts" / f"{name}.md").read_bytes())
             before = (root / "settings.json").stat().st_mtime_ns
             self.install(self.app(home))
             self.assertEqual(load_settings(root / "settings.json"), settings)
@@ -248,7 +248,7 @@ class PiBootstrapTests(unittest.TestCase):
     def test_symlink_source_is_not_modified(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
-            shutil.copytree(REPO / "pi", repo / "pi")
+            shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
             shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
@@ -257,11 +257,11 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
             self.assertFalse((repo / "codex").exists())
             (home / ".pi").mkdir(parents=True)
-            (home / ".pi/agent").symlink_to(repo / "pi/.pi/agent", target_is_directory=True)
-            original = (repo / "pi/.pi/agent/settings.json").read_bytes()
+            (home / ".pi/agent").symlink_to(repo / "dotfiles/pi/.pi/agent", target_is_directory=True)
+            original = (repo / "dotfiles/pi/.pi/agent/settings.json").read_bytes()
             self.install(self.app(home, repo=repo))
             self.assertFalse((home / ".pi/agent").is_symlink())
-            self.assertEqual((repo / "pi/.pi/agent/settings.json").read_bytes(), original)
+            self.assertEqual((repo / "dotfiles/pi/.pi/agent/settings.json").read_bytes(), original)
             outside = Path(raw) / "outside"; outside.mkdir()
             foreign = Path(raw) / "foreign"; foreign.mkdir()
             (foreign / ".pi").symlink_to(outside, target_is_directory=True)
@@ -324,7 +324,7 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
 
     def test_web_access_defaults_merge_over_local_keys(self) -> None:
-        baseline = load_settings(REPO / "pi/.pi/agent/web-search.json")
+        baseline = load_settings(REPO / "dotfiles/pi/.pi/agent/web-search.json")
         self.assertEqual(baseline["provider"], "duckduckgo")
         self.assertEqual(baseline["webSearch"], {"allowedProviders": ["duckduckgo"]})
         self.assertIs(baseline["allowBrowserCookies"], False)
@@ -553,10 +553,10 @@ class PiBootstrapTests(unittest.TestCase):
 
     def test_retired_settings_drop_only_formerly_managed_entries(self) -> None:
         declared = pi_config.retired_settings()
-        # The former RETIRED_MODELS live in pi/retired-settings.toml, and the declared list never clashes.
+        # The former RETIRED_MODELS live in dotfiles/pi/retired-settings.toml, and the declared list never clashes.
         self.assertTrue({"openai/gpt-6.1-sol", "openai/gpt-6-astra"} <= set(declared.models))
         merge_settings({}, BASELINE, declared)
-        web = load_settings(REPO / "pi/.pi/agent/web-search.json")
+        web = load_settings(REPO / "dotfiles/pi/.pi/agent/web-search.json")
         pi_config.merge_web_access({}, web, declared)
         retired = pi_config.RetiredSettings(
             keys=((("oldKey",), ("former",)), (("changedKey",), ("former",))), models=("old/model",),
@@ -629,7 +629,7 @@ class PiBootstrapTests(unittest.TestCase):
         # sync keeps its models.json entry, its picker entries and levels and its auth.json credential, and
         # never syncs its key; the entry's own apiKey reference loads it, only where that variable is set.
         for name in ("settings.json", "models.json"):
-            self.assertNotIn("openrouter-alt", (REPO / "pi/.pi/agent" / name).read_text())
+            self.assertNotIn("openrouter-alt", (REPO / "dotfiles/pi/.pi/agent" / name).read_text())
         retired = pi_config.retired_settings()
         self.assertFalse([model for model in retired.models if model.startswith("openrouter-alt/")])
         self.assertFalse([entry for entry in retired.models_json if entry["provider"] == "openrouter-alt"])
@@ -660,7 +660,7 @@ class PiBootstrapTests(unittest.TestCase):
                 self.assertEqual(load_settings(agent / "auth.json")["openrouter-alt"], credential)
 
     def test_retired_models_json_models_drop_only_while_unchanged(self) -> None:
-        baseline = load_settings(REPO / "pi/.pi/agent/models.json")
+        baseline = load_settings(REPO / "dotfiles/pi/.pi/agent/models.json")
         declared = pi_config.retired_settings()
         pi_config.merge_models({}, baseline, declared)  # the declared list never clashes
         former = {"id": "old/model", "name": "Old", "contextWindow": 1000, "cost": {"input": 0.1}}
@@ -852,7 +852,7 @@ class PiBootstrapTests(unittest.TestCase):
     def test_local_packages_sync_only_owned_files_and_launcher_uses_local_cli(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             repo, home = Path(raw).resolve() / "repo", Path(raw).resolve() / "home"
-            shutil.copytree(REPO / "pi", repo / "pi")
+            shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
             shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
@@ -909,14 +909,14 @@ class PiBootstrapTests(unittest.TestCase):
             for failing in (False, True):
                 with self.subTest(relative=relative, failing=failing), tempfile.TemporaryDirectory() as raw:
                     repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
-                    shutil.copytree(REPO / "pi", repo / "pi")
+                    shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
                     shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
                     shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
                     shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
                     shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
                     shutil.copytree(REPO / "skills", repo / "skills")
                     shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
-                    packages = repo / "pi/.pi/agent/packages"
+                    packages = repo / "dotfiles/pi/.pi/agent/packages"
                     for name in ("pi-engram-memory",):
                         for extra in ("node_modules/fixture/index.js", "cli/__pycache__/fixture.pyc", ".npmrc"):
                             path = packages / name / extra
@@ -927,7 +927,7 @@ class PiBootstrapTests(unittest.TestCase):
                     unrelated.write_text("unrelated package")
                     link = home / relative
                     link.parent.mkdir(parents=True)
-                    link.symlink_to(repo / "pi" / relative, target_is_directory=True)
+                    link.symlink_to(repo / "dotfiles/pi" / relative, target_is_directory=True)
                     before = {str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}
                     app = self.app(home, repo=repo)
                     if failing:
@@ -958,7 +958,7 @@ class PiBootstrapTests(unittest.TestCase):
     def test_repo_backed_skills_symlink_rollback_preserves_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
-            shutil.copytree(REPO / "pi", repo / "pi")
+            shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
             shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
@@ -1022,7 +1022,7 @@ class PiBootstrapTests(unittest.TestCase):
         for modified, failing in ((False, False), (True, False), (False, True)):
             with self.subTest(modified=modified, failing=failing), tempfile.TemporaryDirectory() as raw:
                 repo, home = Path(raw) / "repo", Path(raw) / "home"
-                shutil.copytree(REPO / "pi", repo / "pi")
+                shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
                 shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
                 shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
                 shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
@@ -1062,7 +1062,8 @@ class PiBootstrapTests(unittest.TestCase):
 
     def test_pi_sources_are_independent_of_codex(self) -> None:
         forbidden = ("codex/.codex", "~/.codex", "$HOME/.codex", "CODEX_HOME", "references/shared", "shared_references")
-        sources = [path for path in (REPO / "pi").rglob("*") if path.is_file() and path.name != "PROVENANCE.md"]
+        sources = [path for path in (REPO / "dotfiles/pi").rglob("*") if path.is_file() and path.name != "PROVENANCE.md"]
+        sources.extend(path for path in (REPO / "skills/project-resources").rglob("*") if path.is_file())  # in pi/ before #174
         sources.append(REPO / "tools/helpers/bin/safe-run")  # the Pi component's helper (#174)
         # The Pi packages (#174).
         sources.extend(path for path in (REPO / "pi-packages").rglob("*") if path.is_file() and "node_modules" not in path.parts)
@@ -1075,10 +1076,10 @@ class PiBootstrapTests(unittest.TestCase):
             for needle in forbidden:
                 self.assertNotIn(needle, text, f"{path.relative_to(REPO)} references {needle}")
             self.assertFalse(path.is_symlink() and not any(path.resolve().is_relative_to((REPO / root).resolve())
-                                                           for root in ("pi", "pi-packages")), path)
+                                                           for root in ("dotfiles/pi", "pi-packages")), path)
         with tempfile.TemporaryDirectory() as raw:
             for source, _, _ in source_roots(REPO, Path(raw)):
-                self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("pi", "pi-packages", "skills", "tools/helpers/bin/safe-run",
+                self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("dotfiles/pi", "pi-packages", "skills", "tools/helpers/bin/safe-run",
                                                                          "tools/forge/lib", "tools/engram/lib", "tools/engram/bin/pi-memory")), source)
 
     def test_root_only_skill_selection(self) -> None:
@@ -1093,7 +1094,7 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertFalse((REPO / former).exists(), former)
 
     def test_project_resources_are_not_synced_globally(self) -> None:
-        resources = REPO / "pi/project-resources"
+        resources = REPO / "skills/project-resources"
         skills = sorted(path.parent.name for path in resources.glob("*/SKILL.md"))
         self.assertEqual(skills, ["azure-devops-pipeline-triage", "sentry-triage"])
         for name in skills:
@@ -1116,7 +1117,7 @@ class PiBootstrapTests(unittest.TestCase):
             roots = source_roots(REPO, Path(raw))
         self.assertFalse(any("subagent" in str(source) for source, _, _ in roots))
         self.assertEqual(len([source for source, _, _ in roots if source.parent.name == "agents"]), 0)
-        self.assertFalse((REPO / "pi/.pi/agent/pi-subagent/config.json").exists())
+        self.assertFalse((REPO / "dotfiles/pi/.pi/agent/pi-subagent/config.json").exists())
 
     def test_shell_tools_check_accepts_the_floor_or_newer(self) -> None:
         from check_agent_shell_tools import accepted_version

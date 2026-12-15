@@ -771,9 +771,9 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
   const marked = { ...theme, getThinkingBorderColor: (level) => { asked.push(level); return (text) => `\x1b[38;5;222m${text}\x1b[39m`; } };
   assert.ok(footerLines({ ...base, thinking: "xhigh" }, 80, marked, helpers)[1].endsWith("\x1b[38;5;222mxhigh\x1b[39m"), "the theme's own border mapping wins");
   assert.deepEqual(asked, ["xhigh"]);
-  // The managed theme (pi/.pi/agent/themes) defines every token the footer and the thinking border use, and its
+  // The managed theme (dotfiles/pi/.pi/agent/themes) defines every token the footer and the thinking border use, and its
   // teal accent stays apart from the success green the branch and diffs use.
-  const managedTheme = JSON.parse(readFileSync(path.join(root, "pi/.pi/agent/themes/claude-dark-teal.json"), "utf8"));
+  const managedTheme = JSON.parse(readFileSync(path.join(root, "dotfiles/pi/.pi/agent/themes/claude-dark-teal.json"), "utf8"));
   for (const token of [...Object.values(FOOTER_TOKENS), ...Object.values(THINKING_TOKENS), "error", "warning", "accent"]) assert.ok(token in managedTheme.colors, token);
   const resolveVar = (value) => managedTheme.vars[value] ?? value;
   assert.equal(resolveVar(managedTheme.colors.accent), "#2DD4BF");

@@ -64,8 +64,8 @@ class PackageManifestTests(unittest.TestCase):
     def test_no_registry_release_receipts_or_former_scope(self):
         # Local packages are never published: no release receipts in the tree,
         # and the settings baseline installs none of them from a registry.
-        self.assertFalse((ROOT / "pi/package-releases.json").exists())
-        baseline = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
+        self.assertFalse((ROOT / "dotfiles/pi/package-releases.json").exists())
+        baseline = json.loads((ROOT / "dotfiles/pi/.pi/agent/settings.json").read_text())
         local = {json.loads(path.read_text())["name"] for path in PACKAGES.glob("*/package.json")}
         self.assertTrue(local)
         for name in local:
@@ -118,7 +118,7 @@ class PackageManifestTests(unittest.TestCase):
         # Pi loads .ts directly: Node built-ins only, plus Pi's own types (erased at load).
         self.assertEqual({name for kind, name in imports if not kind and not name.startswith("node:")}, set())
         self.assertEqual({name for kind, name in imports if kind}, {"@earendil-works/pi-coding-agent"})
-        baseline = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
+        baseline = json.loads((ROOT / "dotfiles/pi/.pi/agent/settings.json").read_text())
         self.assertIn({"source": "./packages/pi-gpu", "extensions": []}, baseline["packages"])
         for kit in ("azure", "vast", "colab"):
             index = (common / kit / "index.ts").read_text()
@@ -132,7 +132,7 @@ class PackageManifestTests(unittest.TestCase):
                 self.assertIn(Path(home) / ".pi/agent/packages/pi-gpu" / name, targets)
 
     def test_native_delegation_is_off(self):
-        baseline = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
+        baseline = json.loads((ROOT / "dotfiles/pi/.pi/agent/settings.json").read_text())
         self.assertFalse(any("subagent" in str(p) for p in baseline["packages"]))
 
     def test_memory_is_skill_only_and_not_a_child_skill(self):
@@ -142,7 +142,7 @@ class PackageManifestTests(unittest.TestCase):
         self.assertNotIn("registerTool", source)
         self.assertNotIn("session_before_compact", source)
         self.assertNotIn("dependencies", info)
-        baseline = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
+        baseline = json.loads((ROOT / "dotfiles/pi/.pi/agent/settings.json").read_text())
         self.assertIn("./packages/pi-engram-memory", baseline["packages"])
         self.assertNotIn("./packages/pi-subagent-policy", baseline["packages"])
         self.assertFalse(any(source.startswith("npm:" + SCOPE) for source in package_sources(baseline)))

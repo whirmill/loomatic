@@ -3,7 +3,7 @@
 
 A home installed before the merge has both old package directories and their settings.json entries. The next sync
 must leave only loomatic-core: config/retired-paths.json archives each exact old directory into the bootstrap
-backup, pi/retired-settings.toml drops the two entries, and a directory with a user edit stays where it is.
+backup, dotfiles/pi/retired-settings.toml drops the two entries, and a directory with a user edit stays where it is.
 """
 from __future__ import annotations
 
@@ -117,13 +117,13 @@ class RetirementManifestTests(unittest.TestCase):
                 self.assertRegex(digest, r"^[0-9a-f]{64}$")
 
     def test_retired_settings_drop_both_entries_and_the_baseline_has_the_core(self) -> None:
-        retired = tomllib.loads((REPO / "pi/retired-settings.toml").read_text())
+        retired = tomllib.loads((REPO / "dotfiles/pi/retired-settings.toml").read_text())
         self.assertLessEqual(set(OLD.values()), {item for item in retired["packages"] if isinstance(item, str)})
-        baseline = sources(REPO / "pi/.pi/agent/settings.json")
+        baseline = sources(REPO / "dotfiles/pi/.pi/agent/settings.json")
         self.assertIn(CORE, baseline)
         self.assertFalse(set(OLD.values()) & set(baseline))
-        self.assertFalse((REPO / "pi/.pi/agent/packages/herdr-lane-wait").exists())
-        self.assertFalse((REPO / "pi/.pi/agent/packages/pi-rex-status").exists())
+        self.assertFalse((REPO / "dotfiles/pi/.pi/agent/packages/herdr-lane-wait").exists())
+        self.assertFalse((REPO / "dotfiles/pi/.pi/agent/packages/pi-rex-status").exists())
 
 
 class FixtureMigrationTests(unittest.TestCase):
@@ -135,7 +135,7 @@ class FixtureMigrationTests(unittest.TestCase):
             with self.subTest(edited=edited), tempfile.TemporaryDirectory() as raw:
                 repo, home = Path(raw) / "repo", Path(raw) / "home"
                 # tools/helpers/bin: safe-run; tools/forge/lib: forge-pr-workflow's scripts; tools/engram: the memory CLI (#174)
-                for tree in ("pi", "pi-packages", "skills", "contracts", "tools/helpers/bin", "tools/forge/lib",
+                for tree in ("dotfiles/pi", "pi-packages", "skills", "contracts", "tools/helpers/bin", "tools/forge/lib",
                              "tools/engram"):
                     shutil.copytree(REPO / tree, repo / tree)
                 manifest = retired_paths.load(REPO)
@@ -149,7 +149,7 @@ class FixtureMigrationTests(unittest.TestCase):
                         manifest["pi"][relative][file] = hashlib.sha256(content).hexdigest()
                 (repo / "config").mkdir()
                 (repo / retired_paths.MANIFEST).write_text(json.dumps(manifest))
-                baseline: dict[str, Any] = json.loads((REPO / "pi/.pi/agent/settings.json").read_text())
+                baseline: dict[str, Any] = json.loads((REPO / "dotfiles/pi/.pi/agent/settings.json").read_text())
                 index = baseline["packages"].index(CORE)
                 baseline["packages"][index:index + 1] = [*OLD.values(), "./packages/my-local"]
                 (home / ".pi/agent/settings.json").write_text(json.dumps(baseline, indent=2) + "\n")
