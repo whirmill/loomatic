@@ -28,7 +28,7 @@ class LifecycleStartTests(LifecycleTestCase):
 
     def test_start_places_names_and_starts_with_full_access(self) -> None:
         # A Claude lane starts lean: never the Chrome integration.
-        for kind, flags in (("claude", "--permission-mode bypassPermissions --no-chrome --model opus"),
+        for kind, flags in (("claude", "--permission-mode bypassPermissions --no-chrome --autocompact 600k --model opus"),
                             ("codex", "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust "
                                       "-m gpt-6.1-sol -c model_reasoning_effort=high")):
             with self.subTest(kind=kind):
@@ -60,6 +60,56 @@ class LifecycleStartTests(LifecycleTestCase):
                          " export LOOMATIC_LANE=lane-codex LOOMATIC_LANE_ALLOW= "
                          f"LOOMATIC_LANE_GENERATION={generation['lane-codex']}")
         self.assertIn("model: Opus 5.5", self.run_tool("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd)).stdout)
+
+    def test_opus_non_coordinator_starts_pin_autocompact_and_records_it(self) -> None:
+        cases = (
+            ("opus-default", "claude", "Opus 5.5", None, True),
+            ("opus-explicit-role", "claude", "claude-opus-5-5", "writer", True),
+            ("coordinator", "claude", "opus", "coordinator", False),
+            ("sonnet", "claude", "claude-sonnet-5-5", None, False),
+            ("haiku", "claude", "claude-haiku-5-5", None, False),
+            ("no-model", "claude", None, None, False),
+            ("codex-opus", "codex", "opus", None, False),
+            ("pi-opus", "pi", "google-ai-ultra/claude-opus-5.5", None, False),  # a subscription provider: billing admits it
+            ("agy-opus", "agy", "opus", None, False),
+        )
+        env = self.routing(self.ROUTES)
+        for name, kind, model, role, expected in cases:
+            with self.subTest(name=name):
+                args = ["start", name, "--kind", kind, "--cwd", str(self.cwd)]
+                if model is not None:
+                    args.extend(("--model", model))
+                if role is not None:
+                    args.extend(("--role", role))
+                if kind in ("codex", "pi") or role == "coordinator":
+                    args.extend(("--effort", "high"))
+                args.append("--force")
+                result = self.run_tool(*args, **(env if role == "writer" else {}))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                start = self.calls_of("agent start")[-1]
+                self.assertEqual(start.count("--autocompact"), 1 if expected else 0, start)
+                if expected:
+                    self.assertIn("--autocompact 600k", start)
+                record = json.loads((Path(self.tmp.name) / f"xdg/lane/{name}.lane").read_text())
+                self.assertEqual(record.get("autocompact"), "600k" if expected else None)
+
+    def test_start_workspace_label_resolves_to_its_id(self) -> None:
+        # `--workspace <label>`: the record keeps the workspace's ID (later calls need an ID), the tab opens there.
+        lanes = Path(self.tmp.name) / "xdg/lane"
+        started = self.run_tool("start", "lane-label", "--kind", "claude", "--cwd", str(self.cwd), "--workspace", "other")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertEqual(json.loads((lanes / "lane-label.lane").read_text())["workspace_id"], "w2")
+        self.assertIn("--workspace w2 ", self.calls_of("tab create")[-1])
+
+    def test_start_workspace_unknown_label_is_refused_before_anything_is_created(self) -> None:
+        lanes = Path(self.tmp.name) / "xdg/lane"
+        tabs = self.calls_of("tab create")
+        refused = self.run_tool("start", "lane-nowhere", "--kind", "claude", "--cwd", str(self.cwd),
+                                "--workspace", "nowhere")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn("--workspace nowhere: no Herdr workspace has that ID or label", refused.stderr)
+        self.assertEqual(self.calls_of("tab create"), tabs)
+        self.assertEqual(sorted(path.name for path in lanes.glob("lane-nowhere*")), [])
 
     def test_a_lane_tab_shell_starts_with_the_lane_marker(self) -> None:
         # The marker is in the new tab's environment from its creation (herdr tab create --env), before its shell's
@@ -93,13 +143,13 @@ class LifecycleStartTests(LifecycleTestCase):
         # An agy route without effort passes none; a pi route's model reaches the login check.
         self.assertEqual(self.run_tool("start", "lane-r", "--role", "review", "--cwd", str(self.cwd), **env).returncode, 0)
         self.assertTrue(self.calls_of("agent start")[-1].endswith("--model gemini-4-neon-high"))
-        self.assertEqual(self.run_tool("start", "lane-v", "--role", "harness-verify", "--cwd", str(self.cwd),
+        self.assertEqual(self.run_tool("start", "lane-v", "--role", "ops", "--cwd", str(self.cwd),
                                        **env).returncode, 0)
-        self.assertIn("pi auth check --model openrouter/deepseek/deepseek-v4.1-flash --json --no-refresh",
+        self.assertIn("pi auth check --model openai-codex/gpt-6.1-sol --json --no-refresh",
                       self.calls.read_text())
         # A Pi lane runs Pi's regular TUI: no one-time fullscreen intro over the lane's prompt.
         self.assertTrue(self.calls_of("agent start")[-1].endswith(
-            "-- --model openrouter/deepseek/deepseek-v4.1-flash --thinking high"))
+            "-- --model openai-codex/gpt-6.1-sol --thinking high"))
 
     def test_explicit_flags_win_over_the_role(self) -> None:
         env = self.routing(self.ROUTES)
@@ -117,16 +167,17 @@ class LifecycleStartTests(LifecycleTestCase):
         cases = (
             (self.ROUTES, ["--role", "reviewer"], "invalid choice: 'reviewer'"),
             (None, ["--role", "writer"], "--role needs a routing table"),
-            (self.ROUTES, ["--role", "ops"], "has no [roles.ops]"),
+            (writer, ["--role", "ops"], "has no [roles.ops]"),
             (writer + 'effort = "xhigh"\n', ["--role", "writer"], "effort xhigh is refused"),
             (writer + 'effort = "max"\n', ["--role", "writer"], "effort max is refused"),
             (writer + 'fallback = "sonnet"\n', ["--role", "writer"], "[roles.writer.fallback] must be a table"),
+            ('[[roles.writer]]\nkind = "claude"\n', ["--role", "writer"], "[roles.writer] must be a table"),
             (writer + 'alternative = "sonnet"\n', ["--role", "writer"], "unknown key(s) alternative"),
             ('[roles.writer]\nkind = "claude"\nmodel = ["claude-opus-5-5", "sonnet"]\n', ["--role", "writer"],
              "model must be a non-empty string (one value, never a list)"),
             ('[roles.writer]\nmodel = "opus"\n', ["--role", "writer"], "kind is required"),
             ('[roles.writer]\nkind = "gemini"\n', ["--role", "writer"], "unknown kind gemini"),
-            ('[roles.harness-verify]\nkind = "pi"\n', ["--role", "harness-verify"], "a pi route needs a model"),
+            ('[roles.review]\nkind = "pi"\n', ["--role", "review"], "a pi route needs a model"),
             (writer + '[roles.lead]\nkind = "claude"\n', ["--role", "writer"], "[roles.lead]: unknown role"),
             ('fallback = true\n' + writer, ["--role", "writer"], "unknown top-level key(s) fallback"),
             ("[roles.writer\n", ["--role", "writer"], "unreadable routing table"),
@@ -141,51 +192,46 @@ class LifecycleStartTests(LifecycleTestCase):
                 self.assertEqual(self.calls_of("tab create"), [])
                 self.assertFalse((Path(self.tmp.name) / "xdg/lane/lane-z.lane").exists())
 
+    def test_a_retired_role_section_is_refused_naming_it(self) -> None:
+        # #155: test-author and harness-verify are retired; a table that still routes them is refused, as an
+        # unknown role is, naming the retirement, and nothing is created.
+        writer = '[roles.writer]\nkind = "claude"\nmodel = "claude-opus-5-5"\n'
+        for role, section in (("test-author", '[roles.test-author]\nkind = "codex"\n'),
+                              ("test-author", '[[roles.test-author]]\nkind = "codex"\n'),
+                              ("harness-verify", '[roles.harness-verify]\nkind = "pi"\nmodel = "p/m"\n')):
+            with self.subTest(section=section):
+                result = self.run_tool("start", "lane-z", "--role", "writer", "--cwd", str(self.cwd),
+                                       **self.routing(writer + section))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"[roles.{role}]: role {role} is retired", result.stderr)
+                self.assertEqual(self.calls_of("tab create"), [])
+                self.assertFalse((Path(self.tmp.name) / "xdg/lane/lane-z.lane").exists())
+
     def test_the_example_routing_table_is_valid_and_neutral(self) -> None:
         routing = lane_module("routing")
         example = ROOT / "config/routing.example.toml"
         routes = routing.load_table(example)
         self.assertEqual(set(routes), set(routing.ROLES))
-        self.assertIsInstance(routes["test-author"], tuple)
-        flat = [route for value in routes.values() for route in (value if isinstance(value, tuple) else (value,))]
+        flat = list(routes.values())
         self.assertTrue(all(route.effort not in routing.REFUSED_EFFORTS for route in flat))
         # No account, plan or model of anyone's: the Pi routes carry the placeholder, the others no model.
-        single = {role: route for role, route in routes.items() if not isinstance(route, tuple)}
-        self.assertEqual({role: route.model for role, route in single.items()},
-                         {"writer": None, "review": "<provider>/<model>", "ops": None,
-                          "harness-verify": "<provider>/<model>", "coordinator": None})
-        self.assertEqual([(c.kind, c.model, c.effort, c.fallback) for c in routes["test-author"]],
-                         [("codex", None, "high", None), ("claude", None, "high", None)])
+        self.assertEqual({role: route.model for role, route in routes.items()},
+                         {"writer": None, "review": "<provider>/<model>", "ops": None, "coordinator": None})
         self.assertTrue(all(route.fallback is None for route in flat), "a fallback is only an example")
         settings = "\n".join(line.split("#", 1)[0] for line in example.read_text().splitlines()).lower()
         for personal in ("opus", "gpt-", "gemini", "deepseek", "openrouter", "google-ai-ultra", "openai-codex",
                          "ultra"):
             self.assertNotIn(personal, settings)
-        # The commented fallbacks (review and the third test-author candidate) are valid examples once uncommented.
+        # The commented review fallback is a valid example once uncommented.
         raw = example.read_text()
         review_block = '# [roles.review.fallback]\n# kind = "agy"\n# model = "<model>"'
         self.assertIn(review_block, raw)
         uncommented = raw.replace(review_block, '[roles.review.fallback]\nkind = "agy"\nmodel = "<model>"', 1)
-        ta_block = ('# [[roles.test-author]]\n# kind = "agy"\n# model = "gemini-<model>"\n'
-                    '# [roles.test-author.fallback]\n# kind = "pi"\n# model = "google-ai-ultra/<model>"')
-        self.assertIn(ta_block, uncommented)
-        uncommented = uncommented.replace(
-            ta_block,
-            '[[roles.test-author]]\nkind = "agy"\nmodel = "gemini-<model>"\n'
-            '[roles.test-author.fallback]\nkind = "pi"\nmodel = "google-ai-ultra/<model>"',
-            1,
-        )
         table = Path(self.tmp.name) / "routing.toml"
         table.write_text(uncommented)
         loaded = routing.load_table(table)
         fallback = loaded["review"].fallback
         self.assertEqual((fallback.kind, fallback.model, fallback.effort), ("agy", "<model>", None))
-        self.assertEqual(len(loaded["test-author"]), 3)
-        third = loaded["test-author"][2]
-        self.assertEqual((third.kind, third.model, third.effort), ("agy", "gemini-<model>", None))
-        self.assertIsNotNone(third.fallback)
-        self.assertEqual((third.fallback.kind, third.fallback.model, third.fallback.effort),
-                         ("pi", "google-ai-ultra/<model>", None))
         self.assertEqual(routing.table_path({"HOME": "/h"}), Path("/h/.config/mux/routing.toml"))
         self.assertEqual(routing.table_path({"HOME": "/h", "XDG_CONFIG_HOME": "/x"}), Path("/x/mux/routing.toml"))
 
@@ -205,7 +251,7 @@ class LifecycleStartTests(LifecycleTestCase):
 
     def test_the_model_line_survives_terminal_padding(self) -> None:
         result = self.run_tool("start", "lane-m", "--kind", "pi", "--cwd", str(self.cwd), "--model",
-                               "zai/glm-5.3-flash", FAKE_SCREEN="pi")
+                               "openai-codex/glm-5.3-flash", FAKE_SCREEN="pi")
         self.assertIn("(zai) glm-5.3-flash • high", result.stdout)
 
     def test_the_model_line_matches_a_claude_id_to_its_display_name(self) -> None:
@@ -219,14 +265,39 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertEqual(self.calls_of("tab create"), [])
 
     def test_pi_login_check_never_refreshes(self) -> None:
-        self.run_tool("start", "lane-p", "--kind", "pi", "--cwd", str(self.cwd), "--model", "zai/glm-5.3-flash")
-        self.assertIn("pi auth check --model zai/glm-5.3-flash --json --no-refresh", self.calls.read_text())
-        self.assertIn("Pi needs --model", self.run_tool("start", "lane-q", "--kind", "pi", "--cwd", str(self.cwd)).stdout)
+        self.run_tool("start", "lane-p", "--kind", "pi", "--cwd", str(self.cwd), "--model", "openai-codex/gpt-6.1-sol")
+        self.assertIn("pi auth check --model openai-codex/gpt-6.1-sol --json --no-refresh", self.calls.read_text())
+        # Without <provider>/<model> Pi would pick its own default provider: refused as ambiguous, before any login
+        # check or pane (#160).
+        refused = self.run_tool("start", "lane-q", "--kind", "pi", "--cwd", str(self.cwd))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("--model must be <provider>/<model>", refused.stderr)
+        self.assertEqual(self.calls_of("tab create")[1:], [])
 
     def test_a_busy_new_pane_is_retried(self) -> None:
         result = self.run_tool("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUSY="2")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.calls_of("agent start")), 3)
+
+    def test_a_refused_send_to_a_new_pane_is_retried(self) -> None:
+        # A new tab's shell before its line editor is up: herdr refuses the long start line (pane_send_failed,
+        # canonical mode) and asks to retry; the start waits and types it again, once.
+        result = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), FAKE_SEND_FAIL="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.calls_of("pane run")), 2)
+        typed = next(p for p in self.panes() if p["label"] == "lane-r")["typed"]
+        self.assertEqual(len(typed), 1)
+        self.assertTrue(typed[0].startswith(" export LOOMATIC_LANE=lane-r"), typed[0])
+        self.assertEqual(len(self.calls_of("agent start")), 1)
+
+    def test_any_other_send_failure_fails_the_start_at_once(self) -> None:
+        result = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd), FAKE_SEND_FAIL="1",
+                               FAKE_SEND_CODE="pane_not_found")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("pane_not_found", result.stderr)
+        self.assertEqual(len(self.calls_of("pane run")), 1)
+        self.assertEqual(self.calls_of("agent start"), [])
+        self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
 
     def test_a_failed_start_closes_the_pane_it_created(self) -> None:
         result = self.run_tool("start", "lane-f", "--kind", "claude", "--cwd", str(self.cwd), FAKE_START="broken")
@@ -315,14 +386,16 @@ class LifecycleStartTests(LifecycleTestCase):
                        "--model", "fable", "--effort", "high"],
             "codex": ["resume", "s-codex", "--dangerously-bypass-approvals-and-sandbox",
                       "--dangerously-bypass-hook-trust", "-m", "fable", "-c", "model_reasoning_effort=high"],
-            "pi": ["--session", "s-pi", "--model", "fable", "--thinking", "high"],
+            "pi": ["--session", "s-pi", "--model", "openai-codex/fable", "--thinking", "high"],
             "agy": ["--conversation", "s-agy", "--dangerously-skip-permissions", "--settings", '{"agentMode":""}',
                     "--model", "fable", "--effort", "high"],
         }
         argv_log = Path(str(self.calls) + ".argv")
         for kind, argv in expected.items():
             name = f"lane-{kind}"
-            done = self.run_tool("start", name, "--kind", kind, "--cwd", str(self.cwd), "--model", "fable",
+            # A resumed pi route names its <provider>/<model> (#160): a subscription provider here.
+            model = "openai-codex/fable" if kind == "pi" else "fable"
+            done = self.run_tool("start", name, "--kind", kind, "--cwd", str(self.cwd), "--model", model,
                                  "--effort", "high", "--resume", f"s-{kind}", "--share-cwd")
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertIn("resuming its session", done.stdout)
@@ -331,7 +404,7 @@ class LifecycleStartTests(LifecycleTestCase):
             self.assertEqual(started[:3], ["agent", "start", name])
             self.assertEqual(started[started.index("--") + 1:], argv, kind)
             record = self.record(name)
-            self.assertEqual((record["resume"], record["model"], record["effort"]), (f"s-{kind}", "fable", "high"))
+            self.assertEqual((record["resume"], record["model"], record["effort"]), (f"s-{kind}", model, "high"))
 
     def test_start_rollback_cannot_delete_a_replacement_generation_or_its_pane(self) -> None:
         result = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd),
@@ -402,17 +475,11 @@ class LifecycleStartTests(LifecycleTestCase):
             self.assertEqual(lane.fresh_main(str(self.cwd), []), "fresh main: pane=w1:p1")
 
     def test_origin_normalization_matches_engram_and_forge_task(self) -> None:
-        # One implementation in mux_shared (lane and the machine report import it); forge-task's
-        # and Engram's are mirrors, each installed on its own.
+        # One implementation in mux_shared (lane imports it); forge-task's and Engram's are mirrors, each
+        # installed on its own.
         lane_module("trust")
         lane = sys.modules["mux_shared"]
         self.assertIs(sys.modules["mux_lane.trust"].normalize_remote, lane.normalize_remote)
-        spec = importlib.util.spec_from_file_location("check_machines", ROOT / "scripts/check_machines.py")
-        report = importlib.util.module_from_spec(spec)
-        sys.modules["check_machines"] = report  # dataclasses resolve their module there
-        self.addCleanup(sys.modules.pop, "check_machines", None)
-        spec.loader.exec_module(report)
-        self.assertIs(report.normalize_remote, lane.normalize_remote)
         engram = Memory()
         sys.path.insert(0, str(ROOT / "skills/forge-pr-workflow/scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "skills/forge-pr-workflow/scripts"))
@@ -440,6 +507,21 @@ class LifecycleStartTests(LifecycleTestCase):
                      "● I'll wait for the build; the API is not available until it starts.",
                      "● The usage limit docs say 5 requests per second", "> "):
             self.assertFalse(lane.ERROR_LINE.match(line), line)
+
+    def test_agy_quota_refusal_is_a_harness_error_and_its_replies_are_not(self) -> None:
+        # Herdr reads agy's refused turn as done: only the screen's warning-signed banner says it failed.
+        lane = lane_module("config")
+        engine = lane_module("engine")
+        quota = ("⚠ Individual quota reached. Please upgrade your subscription to increase your limits. "
+                 "Resets in 58h18m25s.")
+        self.assertTrue(lane.ERROR_LINE.match(quota))
+        self.assertEqual(engine.harness_error(["> review the patch", quota, "Error ID: 7f3c2a", "> "]), quota)
+        reply = ["> review the patch", "I checked the quota handling: the individual quota reached its limit in the",
+                 "test fixture, so the refusal path is covered.", "Individual quota reached is the banner agy shows.",
+                 "Error ID: is printed below it.", "RESULT: done", "> "]
+        for line in reply:
+            self.assertFalse(lane.ERROR_LINE.match(line), line)
+        self.assertIsNone(engine.harness_error(reply))
 
     def test_a_wedged_herdr_is_a_bounded_error(self) -> None:
         slow = Path(self.tmp.name) / "slow"
@@ -513,7 +595,7 @@ class LifecycleStartTests(LifecycleTestCase):
     def test_every_harness_kind_starts_with_the_exec_time_guard(self) -> None:
         """Each kind's pane gets the lane's shims first on PATH and its pre-push hook before the root starts;
         the typed lines, run in a shell, set them up from that shell's own environment."""
-        starts = {"claude": [], "codex": [], "pi": ["--model", "zai/glm-5.3-flash"], "agy": []}
+        starts = {"claude": [], "codex": [], "pi": ["--model", "openai-codex/gpt-6.1-sol"], "agy": []}
         for kind, extra in starts.items():
             with self.subTest(kind=kind):
                 result = self.run_tool("start", f"guard-{kind}", "--kind", kind, "--cwd", str(self.cwd), *extra,
@@ -582,6 +664,49 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("1 lanes reach the budget of 1", full.stderr)
         fine = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertIn("load on this machine: 0.5 on 8 cores, 1 live lane(s) of this machine there (budget 5)", fine.stdout)
+
+    def start_lane(self, name: str, *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), *extra, **env)
+
+    def test_start_refuses_a_measured_cpu_at_or_above_the_threshold_whatever_the_load(self) -> None:
+        for busy_pct in ("95", "90"):
+            busy = self.start_lane(f"lane-c{busy_pct}", FAKE_CPU=busy_pct, FAKE_LOAD="0.5")
+            self.assertEqual(busy.returncode, 1, busy.stdout)
+            self.assertIn(f"this machine is busy: measured CPU {busy_pct}% busy is at or above 90%", busy.stderr)
+            self.assertIn(f"load on this machine: CPU {busy_pct}% busy (1 s sample), load 0.5 on 8 cores", busy.stderr)
+        self.assertEqual(self.calls_of("tab create"), [])
+        forced = self.start_lane("lane-cf", "--force", FAKE_CPU="95", FAKE_LOAD="0.5")
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        self.assertIn("over budget (measured CPU 95% busy is at or above 90%), started with --force", forced.stdout)
+
+    def test_start_refuses_a_load_above_the_cores_that_rises_over_the_five_minute_load(self) -> None:
+        rising = self.start_lane("lane-r", FAKE_CPU="40", FAKE_LOAD="12", FAKE_LOAD5="8")
+        self.assertEqual(rising.returncode, 1, rising.stdout)
+        self.assertIn("this machine is busy: load 12.0 is above 8 cores and rising (5-min 8.0, rising)", rising.stderr)
+        self.assertNotIn("measured CPU", rising.stderr)
+        # The margin is the machine's setting (load_rise_pct): a 50% rise under a 60% margin is not rising.
+        margin = self.start_lane("lane-s", FAKE_CPU="40", FAKE_LOAD="12", FAKE_LOAD5="8", FAKE_RISE="60")
+        self.assertEqual(margin.returncode, 0, margin.stderr)
+        self.assertIn("load 12.0 on 8 cores (5-min 8.0, not rising)", margin.stdout)
+
+    def test_start_admits_a_high_flat_or_falling_load_with_the_measured_cpu_under_the_threshold(self) -> None:
+        for name, five in (("lane-f", "14"), ("lane-g", "12"), ("lane-h", "11.5")):  # falling, flat, within 10%
+            fine = self.start_lane(name, FAKE_CPU="40", FAKE_LOAD="12", FAKE_LOAD5=five)
+            self.assertEqual(fine.returncode, 0, fine.stderr)
+            self.assertIn(f"load on this machine: CPU 40% busy (1 s sample), load 12.0 on 8 cores "
+                          f"(5-min {float(five):.1f}, not rising), 0 live lane(s) of this machine there", fine.stdout)
+            self.assertNotIn("over budget", fine.stdout)
+            self.run_tool("close", name)
+
+    def test_start_falls_back_to_the_load_average_rule_when_the_cpu_was_not_sampled(self) -> None:
+        busy = self.start_lane("lane-u", FAKE_CPU_NOTE="sampling failed: boom", FAKE_LOAD="9.5", FAKE_LOAD5="20")
+        self.assertEqual(busy.returncode, 1, busy.stdout)
+        self.assertIn("this machine is busy: load 9.5 is above 8 cores (", busy.stderr)  # falling, refused anyway
+        self.assertIn("; CPU not sampled (sampling failed: boom): the load-average rule", busy.stderr)
+        fine = self.start_lane("lane-v", FAKE_CPU_NOTE="sampling failed: boom", FAKE_LOAD="0.5")
+        self.assertEqual(fine.returncode, 0, fine.stderr)
+        self.assertIn("load on this machine: 0.5 on 8 cores, 0 live lane(s)", fine.stdout)
+        self.assertIn("; CPU not sampled (sampling failed: boom): the load-average rule", fine.stdout)
 
     def test_fresh_main_is_skipped_while_a_lane_works_in_the_primary_checkout(self) -> None:
         primary = git_repo(self.base / "primary", None)

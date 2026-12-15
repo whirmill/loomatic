@@ -946,7 +946,7 @@ class RexWatchBatchingTests(LaneRexTestCase):
         self.assertLess(time.monotonic() - t_r, AT_ONCE)
 
         # 5) failed lane (Pi structured harness error) wakes at once.
-        self.start("lane-fail", kind="pi")
+        self.start("lane-fail", kind="pi", model="openai-codex/gpt-6.1-sol")
         self.assertEqual(
             self.lane("send", "lane-fail", "error:insufficient balance", "--until-file", str(self.tmp / "fail.md"), "--no-wait").returncode,
             0,
@@ -993,7 +993,8 @@ class RexWatchBatchingTests(LaneRexTestCase):
         for outcome, kind, has_file, extra_env, expected_rc, expected_text in cases:
             with self.subTest(outcome=outcome):
                 lane = f"lane-rx-{outcome}"
-                rec = self.start(lane, kind=kind)
+                # A pi lane on a subscription provider: a pi start without <provider>/<model> is refused (#160).
+                rec = self.start(lane, kind=kind, model="openai-codex/gpt-6.1-sol" if kind == "pi" else None)
                 block = rec["pane_id"]
                 ps_bin = self.bin / "ps"
                 proc = None

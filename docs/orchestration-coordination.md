@@ -46,7 +46,9 @@ below and prints the model line from its screen. Every root inside Herdr also na
   person: Claude `--permission-mode bypassPermissions` (bypass warning pre-accepted by the managed settings) plus
   `--no-chrome` and, exported after the lane marker, `ENABLE_CLAUDEAI_MCP_SERVERS=false
   CLAUDE_CODE_DISABLE_ARTIFACT=1 CLAUDE_CODE_SEND_FEEDBACK=0` ([lean context](claude-code.md#lean-context),
-  [lean tools](claude-code.md#lean-tools)); Codex `--dangerously-bypass-approvals-and-sandbox
+  [lean tools](claude-code.md#lean-tools)), and on an Opus `--model` `--autocompact 600k` unless its role is
+  `coordinator` (issue #142: a coordinator keeps the full 1M window; the record keeps `autocompact`); Codex
+  `--dangerously-bypass-approvals-and-sandbox
   --dangerously-bypass-hook-trust` (embedded mode, plus the folder trust below); agy `--dangerously-skip-permissions
   --settings '{"agentMode":""}'` ([Antigravity](antigravity.md#lanes)); Pi as configured (its one-time Radius intro
   is marked shown by the managed Pi settings, [Pi harness](pi-harness.md)). Scope still comes from the assignment:
@@ -54,8 +56,7 @@ below and prints the model line from its screen. Every root inside Herdr also na
   ([routing](orchestration-routing.md)), and no trust automation beyond the rule below.
 
 `lane close` closes only panes `start` recorded (`<lane>.lane`), never the tab; it refuses a working lane (`--wait`
-waits up to 10 min for it to stop), a lane whose coordinator is another live pane (unless `--take-over`) and a lane
-that still owns a running `mux-job` (`--stop-jobs`); it deletes the lane's done jobs and files its failed, stopped
+waits up to 10 min for it to stop) and a lane that still owns a running `mux-job` (`--stop-jobs`); it deletes the lane's done jobs and files its failed, stopped
 and gone ones in `<lane>/jobs/<name>/` (0700) before the release, on the lane's machine ([mux-job](mux.md#mux-job)).
 Close local lanes from their original Herdr session.
 
@@ -132,20 +133,14 @@ lane "${args[@]}"
     Accepting writes the trust into the lane machine's Claude config, as answering by hand would.
   - **agy:** the lane's directory goes into the launch's session-only `--settings` as `trustedWorkspaces` when the rule
     holds (`agy workspace trusted for this session only: …`), so the dialog never comes and nothing is saved; if it
-    comes anyway it is answered under the same rule, else exit 3. `start` records the lane's paths agy did not trust
-    yet (on the machine the lane runs on) and whether the start stopped on a dialog; only then does `close`, after the
-    pane is gone, remove those from `trustedWorkspaces` if agy saved them (`agy no longer trusts …`), keeping every
-    other entry (atomic write, mode kept). A trust added meanwhile by hand stays. The cleanup is best effort: a failure
-    never undoes the close (`agy trust cleanup skipped (…)` names the path).
+    comes anyway it is answered under the same rule, else exit 3. What agy saves on that answer stays: `close` never
+    edits agy's settings (#159).
   - **Codex:** Codex shows its folder-trust dialog even under the bypass flags in a checkout its `~/.codex/config.toml`
     does not trust. When the rule holds, `start` adds `-c 'projects={"<cwd>"={trust_level="trusted"}}'` (the whole
     table: a dotted key splits on the path's dots and is ignored) and prints `Codex folder trusted for this session
     only: …`; if the dialog comes anyway it is answered under the rule (`1. Trust and continue`), else exit 3. When the
-    dialog was answered, Codex saves `[projects."<repository root>"] trust_level = "trusted"`; `start` records the
-    paths that had no `[projects]` entry yet and whether it stopped on a dialog, and only then does `close` remove those
-    tables if Codex added them (only a table holding solely `trust_level`, never an empty one nor another line of
-    `config.toml`; checked by parsing; atomic write,
-    mode kept; `Codex no longer trusts …`). Best effort as for agy (`Codex trust cleanup skipped (…)`).
+    dialog was answered, Codex saves `[projects."<repository root>"] trust_level = "trusted"`, which stays: `close`
+    never edits Codex's config (#159).
 
 ## Sending and waiting
 
@@ -342,7 +337,7 @@ What a coordinator was told about a lane, and what is still owed, lives on the c
   lock. Events: `start`, `send`, `send-failed`, `armed`, the outcomes told (`result`, `checkpoint`, `blocked`, `gone`,
   `failed`, `settled`, `quiet`, `job`, with the wait or watch and its pid), `read` (`result` showed it), `ack`, `ended`
   (timeout, replaced, stopped, coordinator_gone, unreachable, herdr_unresponsive, error, not_delivered) and `close`.
-  It is per lane, not per coordinator: a lane changes coordinator on `--take-over`, and the lane is the unit of start,
+  It is per lane, not per coordinator: the lane is the unit of start,
   close and prune. Lines keep `RESULT:` lines, capped checkpoint texts, states, digests, pids, panes and times, never a
   result body, a brief or a prompt. `start` begins a lane's history; `lane history <lane>` prints it (`--all`, `--json`,
   `--lines N`), also inside a lane.

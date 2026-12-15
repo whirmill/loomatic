@@ -95,7 +95,8 @@ elif cmd == "issue comment":
 elif cmd == "issue close":
     state["issues"][args[2]]["state"] = "CLOSED"; save()
 elif cmd == "pr list":
-    out([p for p in state["prs"].values() if p["headRefName"] == opt("--head") and p["state"] == "OPEN"])
+    out([p for p in state["prs"].values() if p["headRefName"] == opt("--head") and p["state"] == "OPEN"
+         and opt("--base") in (None, p["baseRefName"])])
 elif cmd == "pr create":
     number = state["next"]; state["next"] += 1
     body = open(opt("--body-file")).read()
@@ -129,11 +130,13 @@ elif cmd == "pr merge":
     if state["merge_result"] == "MERGED":
         git = ["git", "--git-dir", state["bare"]]
         tree = subprocess.run(git + ["rev-parse", pr["headRefOid"] + "^{tree}"], capture_output=True, text=True).stdout.strip()
-        commit = subprocess.run(git + ["commit-tree", tree, "-p", "refs/heads/main", "-p", pr["headRefOid"], "-m", "Merge"],
+        base_ref = "refs/heads/" + pr["baseRefName"]
+        commit = subprocess.run(git + ["commit-tree", tree, "-p", base_ref, "-p", pr["headRefOid"], "-m", "Merge"],
                                 capture_output=True, text=True, check=True).stdout.strip()
-        subprocess.run(git + ["update-ref", "refs/heads/main", commit], check=True)
+        subprocess.run(git + ["update-ref", base_ref, commit], check=True)
         pr["state"], pr["mergeCommit"] = "MERGED", {"oid": commit}
-        if state["autoclose"]:
+        # GitHub closes the linked issues only on a merge into the default branch.
+        if state["autoclose"] and pr["baseRefName"] == state["repo"]["defaultBranchRef"]["name"]:
             for issue in pr["closingIssuesReferences"]:
                 state["issues"][str(issue["number"])]["state"] = "CLOSED"
     save()
@@ -1426,6 +1429,334 @@ time.sleep(10)
         self.assertTrue(self.called("wt", "-C", str(self.main), "remove", "--foreground", "feat/x"))
         self.assertEqual(self.git("ls-remote", "origin", "refs/heads/feat/x"), "")
         self.assertIn("Branch   local deleted; remote deleted or absent", result.stdout)
+
+    def test_finish_stops_on_requested_changes_before_ready_and_merge(self) -> None:
+        state = self.state()
+        state["prs"]["9"]["reviewDecision"] = "CHANGES_REQUESTED"
+        self.save(state)
+        result = self.finish()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("review decision is CHANGES_REQUESTED", result.stderr)
+        self.assertFalse(self.called("pr", "ready"))
+        self.assertFalse(self.called("pr", "merge"))
+
+    def test_a_retired_tests_table_is_ignored_with_a_warning(self) -> None:
+        # #155: a [tests] table left in some repository's policy no longer gates ready or finish; both warn once.
+        self.config('[tests]\npolicy = "required"\ntest_paths = ["tests/**"]\n')
+        state = self.state()
+        state["prs"]["9"]["body"] = "Work, with no test-authoring section.\n"
+        self.save(state)
+        warning = "[tests] is retired and ignored; remove it"
+        ready = self.run_tool("ready", "9")
+        self.assertEqual(ready.returncode, 0, ready.stderr)
+        self.assertEqual(ready.stderr.count(warning), 1, ready.stderr)
+        self.assertFalse(self.state()["prs"]["9"]["isDraft"])
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.count(warning), 1, result.stderr)
+        self.assertEqual(self.state()["prs"]["9"]["state"], "MERGED")
+
+    # the develop branch (#155): feature PRs target it, one promotion PR per stage reaches main
+
+    def develop(self, *, worktree: bool = False, extra: str = "") -> Path | None:
+        """`develop = "develop"` in main's policy (plus extra), a develop branch on origin at main and PR #9 into it;
+        with worktree, a local develop worktree too."""
+        self.config(f'develop = "develop"\n{extra}')
+        self.git("push", "-q", "origin", "main:develop")
+        state = self.state()
+        state["prs"]["9"]["baseRefName"] = "develop"
+        self.save(state)
+        if not worktree:
+            return None
+        path = Path(self.tmp.name).resolve() / "dev"
+        self.git("fetch", "-q", "origin")
+        self.git("worktree", "add", "-q", "-b", "develop", str(path), "origin/develop")
+        return path
+
+    def test_finish_into_develop_merges_without_checks_issues_machines_or_post_merge(self) -> None:
+        # required_checks and the post_merge belong to the promotion PR into main, not to a PR into develop.
+        base = self.machines(("m1", "Sources/o/r", True))
+        dev = self.develop(worktree=True, extra='required_checks = ["pr-gate"]\n')
+        self.post_merge('touch "$HOME/post-merge-ran"')  # appended: config() rewrites the file
+        main_before = self.git("rev-parse", "refs/heads/main", cwd=self.origin)
+        self.update(checks=None)
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Checks   none reported (none required into the develop branch)\n", result.stdout)
+        self.assertTrue(self.called("pr", "ready", "9"))
+        self.assertTrue(self.called("pr", "merge", "9", "-R", "o/r", "--merge", "--match-head-commit", self.head))
+        state = self.state()
+        merged = state["prs"]["9"]["mergeCommit"]["oid"]
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop", cwd=self.origin), merged)
+        self.assertEqual(self.git("rev-parse", "refs/heads/main", cwd=self.origin), main_before)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=dev), merged)
+        self.assertEqual(self.git("rev-parse", "HEAD"), main_before, "the default worktree is not fast-forwarded")
+        self.assertIn(f"Develop  develop == origin/develop == {merged[:12]} in {dev}\n", result.stdout)
+        self.assertIn("Promote  the change reaches main with the stage's promotion PR (develop -> main)", result.stdout)
+        self.assertEqual(state["issues"]["7"]["state"], "OPEN")
+        self.assertEqual(state["status"], {})
+        self.assertNotIn("PostMerge", result.stdout)
+        self.assertNotIn("Machine", result.stdout)
+        self.assertFalse(any(call[0] in ("ssh", "herdr", "rex") for call in self.calls()), self.calls())
+        self.assertFalse((base / "post-merge-ran").exists())
+        self.assertFalse(self.feat.exists())
+
+    def test_finish_into_develop_refuses_a_failing_or_pending_check_and_keeps_the_pre_merge_stops(self) -> None:
+        self.develop()
+        for bucket in ("fail", "pending", "cancel"):
+            self.update(checks=[{"name": "gate", "state": "X", "bucket": "pass"}, {"name": "ci", "state": "X", "bucket": bucket}])
+            result = self.finish()
+            self.assertEqual(result.returncode, 1, bucket)
+            self.assertIn("into the develop branch none is required, but none may fail", result.stderr)
+            self.assertIn(f"ci: {bucket}", result.stderr)
+        self.assertFalse(self.called("pr", "merge"))
+        mismatch = self.finish(head=self.initial)
+        self.assertEqual(mismatch.returncode, 1)
+        self.assertIn("not the reviewed --head", mismatch.stderr)
+        state = self.state()
+        state["prs"]["9"]["reviewDecision"] = "CHANGES_REQUESTED"
+        self.save(state)
+        changes = self.finish()
+        self.assertEqual(changes.returncode, 1)
+        self.assertIn("review decision is CHANGES_REQUESTED", changes.stderr)
+        self.assertFalse(self.called("pr", "merge"))
+        state["prs"]["9"]["reviewDecision"] = ""
+        self.save(state)
+        self.update(checks=[{"name": "gate", "state": "X", "bucket": "pass"}, {"name": "ci", "state": "X", "bucket": "skipping"}])
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        merged = self.state()["prs"]["9"]["mergeCommit"]["oid"]
+        self.assertIn("Checks   none required into the develop branch; 1 passed, 1 skipped\n", result.stdout)
+        self.assertIn(f"Develop  origin/develop fetched at {merged[:12]}\n", result.stdout)
+
+    def test_finish_into_main_with_develop_configured_is_unchanged(self) -> None:
+        # The promotion PR (and any PR into the default branch) keeps every step: checks, issues, post_merge.
+        self.config('develop = "develop"\nrequired_checks = ["gate"]\n')
+        self.git("push", "-q", "origin", "main:develop")
+        self.post_merge('touch "$HOME/post-merge-ran"')
+        self.update(checks=None)
+        missing = self.finish()
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("gate: missing", missing.stderr)
+        self.update(checks=[{"name": "gate", "state": "SUCCESS", "bucket": "pass"}])
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = self.state()
+        merged = state["prs"]["9"]["mergeCommit"]["oid"]
+        self.assertEqual(self.git("rev-parse", "refs/heads/main", cwd=self.origin), merged)
+        self.assertEqual(self.git("rev-parse", "HEAD"), merged)
+        self.assertEqual(state["issues"]["7"]["state"], "CLOSED")
+        self.assertEqual(state["status"], {"ITEM_I_7": "opt_done"})
+        self.assertIn("PostMerge here: post-merge ok", result.stdout)
+        self.assertNotIn("Develop", result.stdout)
+        self.assertNotIn("Promote", result.stdout)
+
+    def test_finish_refuses_a_base_other_than_main_or_the_configured_develop(self) -> None:
+        state = self.state()
+        state["prs"]["9"]["baseRefName"] = "develop"
+        self.save(state)
+        without = self.finish()
+        self.assertEqual(without.returncode, 1, "without the key a PR into develop is refused as today")
+        self.assertIn("PR #9 targets develop, not the default branch main; ask the user", without.stderr)
+        self.develop()
+        state = self.state()
+        state["prs"]["9"]["baseRefName"] = "release"
+        self.save(state)
+        result = self.finish()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("PR #9 targets release, not the default branch main or the develop branch develop", result.stderr)
+        self.assertFalse(self.called("pr", "ready"))
+        self.assertFalse(self.called("pr", "merge"))
+
+    def test_open_targets_the_configured_develop_branch_unless_base_is_given(self) -> None:
+        self.config('develop = "develop"\n')
+        state = self.state()
+        del state["prs"]["9"]
+        self.save(state)
+        result = self.run_tool("open", "--issue", "7", "--title", "Change", "--body-file", self.body_file())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.state()["prs"]["20"]["baseRefName"], "develop")
+        self.assertIn("PR       draft created into develop with `Refs #7`", result.stdout)
+        state = self.state()
+        state["prs"]["20"]["state"] = "CLOSED"
+        self.save(state)
+        override = self.run_tool("open", "--issue", "7", "--title", "Change", "--body-file", self.body_file(),
+                                 "--base", "main")
+        self.assertEqual(override.returncode, 0, override.stderr)
+        self.assertEqual(self.state()["prs"]["21"]["baseRefName"], "main")
+        self.git("checkout", "-q", "-b", "develop", cwd=self.feat)
+        refused = self.run_tool("open", "--issue", "7", "--title", "Change", "--body-file", self.body_file())
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("run open from the task branch, not develop", refused.stderr)
+
+    def test_open_without_develop_targets_the_default_branch(self) -> None:
+        state = self.state()
+        del state["prs"]["9"]
+        self.save(state)
+        result = self.run_tool("open", "--issue", "7", "--title", "Change", "--body-file", self.body_file())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.state()["prs"]["20"]["baseRefName"], "main")
+
+    def test_develop_must_name_another_branch(self) -> None:
+        for value in ('"main"', '""', "3"):
+            self.config(f"develop = {value}\n")
+            result = self.run_tool("ready", "9")
+            self.assertEqual(result.returncode, 1, value)
+            self.assertIn("develop must be a branch name other than the default branch main", result.stderr)
+
+    def test_develop_refuses_whitespace_and_a_leading_dash(self) -> None:
+        for value in ('" develop"', '"develop "', '"dev elop"', '"dev\\telop"', '"-x"'):
+            self.config(f"develop = {value}\n")
+            result = self.run_tool("ready", "9")
+            self.assertEqual(result.returncode, 1, value)
+            self.assertIn("develop must be a branch name other than the default branch main "
+                          "(no whitespace, no leading -", result.stderr)
+
+    def test_open_reuses_only_an_open_pr_into_the_same_base(self) -> None:
+        # The simpler of the review's two options: `pr list --base` filters, so --base main opens its own PR.
+        self.config('develop = "develop"\n')
+        state = self.state()
+        del state["prs"]["9"]
+        self.save(state)
+        first = self.run_tool("open", "--issue", "7", "--title", "Change", "--body-file", self.body_file())
+        self.assertEqual(first.returncode, 0, first.stderr)
+        again = self.run_tool("open", "--issue", "7", "--title", "Change", "--body-file", self.body_file())
+        self.assertIn("#20 reused", again.stdout)
+        other = self.run_tool("open", "--issue", "7", "--title", "Change", "--body-file", self.body_file(),
+                              "--base", "main")
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertNotIn("reused", other.stdout)
+        self.assertIn("PR       draft created into main", other.stdout)
+        self.assertEqual(self.state()["prs"]["21"]["baseRefName"], "main")
+
+    def test_finish_into_develop_bypasses_the_merge_queue(self) -> None:
+        # merge_queue describes the default branch: a PR into develop merges directly with the configured method.
+        self.develop(extra="merge_queue = true\n")
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.called("pr", "merge", "9", "-R", "o/r", "--merge", "--match-head-commit", self.head))
+        self.assertFalse(any("mergeQueueEntry" in " ".join(call) for call in self.calls()))
+        self.assertNotIn("(merge queue)", result.stdout)
+
+    def test_finish_into_develop_stops_on_a_dirty_develop_worktree_before_merge(self) -> None:
+        dev = self.develop(worktree=True)
+        (dev / "stray.txt").write_text("stray\n")
+        result = self.finish()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"the develop worktree {dev} is not clean", result.stderr)
+        self.assertFalse(self.called("pr", "ready"))
+        self.assertFalse(self.called("pr", "merge"))
+
+    def test_finish_config_from_head_on_a_develop_pr_that_adds_the_key_merges_and_resumes(self) -> None:
+        # Bootstrap: main has no develop key and the PR into develop adds it. Once merged, its config is on
+        # develop, not on main, so a resume reads the head again instead of falling back to main's policy.
+        self.git("push", "-q", "origin", "main:develop")
+        state = self.state()
+        state["prs"]["9"]["baseRefName"] = "develop"
+        self.save(state)
+        self.config('develop = "develop"\n', on_head=True)
+        refused = self.finish()
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("PR #9 targets develop, not the default branch main; ask the user", refused.stderr)
+        result = self.finish("--config-from-head")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Config   feat/x@{self.head[:12]} (PR head, --config-from-head)\n", result.stdout)
+        merged = self.state()["prs"]["9"]["mergeCommit"]["oid"]
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop", cwd=self.origin), merged)
+        self.assertIn("Promote  the change reaches main", result.stdout)
+        resumed = self.run_tool("finish", "9", "--head", self.head, "--config-from-head", cwd=self.main)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn(f"Config   feat/x@{self.head[:12]} (PR head, --config-from-head)\n", resumed.stdout)
+        self.assertIn(f"Merged   {merged} (already merged)", resumed.stdout)
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "merge"]]), 1)
+
+    def test_finish_config_from_head_resume_into_main_keeps_the_default_branch_policy(self) -> None:
+        # A PR merged into the default branch put its config there: a resume reads main, not the head.
+        self.config('develop = "develop"\n', on_head=True)
+        result = self.finish("--config-from-head")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        resumed = self.run_tool("finish", "9", "--head", self.head, "--config-from-head", cwd=self.main)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn("(--config-from-head unused: the PR is merged, the default branch holds its config)",
+                      resumed.stdout)
+        self.assertIn("(already merged)", resumed.stdout)
+
+    # the promotion PR (develop -> main): develop outlives it
+
+    def promotion_pr(self) -> Path:
+        """A local develop worktree one pushed commit ahead of main, and PR #9 from it into main (the policy
+        must already set develop)."""
+        path = Path(self.tmp.name).resolve() / "dev"
+        self.git("worktree", "add", "-q", "-b", "develop", str(path), "main")
+        (path / "stage.txt").write_text("stage\n")
+        self.git("add", "stage.txt", cwd=path)
+        self.git("commit", "-qm", "stage", cwd=path)
+        self.git("push", "-q", "origin", "develop", cwd=path)
+        state = self.state()
+        state["prs"]["9"].update(headRefName="develop", headRefOid=self.git("rev-parse", "HEAD", cwd=path))
+        self.save(state)
+        self.head = state["prs"]["9"]["headRefOid"]
+        return path
+
+    def test_finish_promotion_pr_keeps_the_develop_worktree_and_branch_and_runs_post_merge(self) -> None:
+        self.config('develop = "develop"\n')
+        self.post_merge('touch "$HOME/post-merge-ran"')
+        dev = self.promotion_pr()
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = self.state()
+        merged = state["prs"]["9"]["mergeCommit"]["oid"]
+        self.assertEqual(self.git("rev-parse", "refs/heads/main", cwd=self.origin), merged)
+        self.assertEqual(self.git("rev-parse", "HEAD"), merged)
+        self.assertEqual(state["issues"]["7"]["state"], "CLOSED")
+        self.assertIn("PostMerge here: post-merge ok", result.stdout)
+        self.assertTrue((Path(self.tmp.name).resolve() / "post-merge-ran").exists())
+        self.assertTrue(dev.exists(), "the develop worktree is kept")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=dev), self.head)
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop"), self.head)
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop", cwd=self.origin), self.head)
+        self.assertFalse(self.called("wt"))
+        self.assertIn(f"Worktree {dev} kept: develop is the long-lived develop branch\n", result.stdout)
+        self.assertIn("Branch   develop kept, local and remote", result.stdout)
+
+    def test_finish_promotion_resume_reports_a_remote_develop_branch_deleted_elsewhere(self) -> None:
+        self.config('develop = "develop"\n')
+        self.promotion_pr()
+        self.assertEqual(self.finish().returncode, 0)
+        self.git("update-ref", "-d", "refs/heads/develop", cwd=self.origin)
+        resumed = self.finish()
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn("already merged", resumed.stdout)
+        self.assertNotIn("Branch   develop kept, local and remote", resumed.stdout)
+        self.assertIn(f"Branch   develop MISSING on origin (kept locally): restore it with `git push origin "
+                      f"{self.head}:refs/heads/develop`", resumed.stdout)
+
+    def test_finish_promotion_pr_refuses_delete_branches_before_merge(self) -> None:
+        self.config('develop = "develop"\n')
+        dev = self.promotion_pr()
+        result = self.finish("--delete-branches")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("PR #9 is the promotion PR of the long-lived develop branch, which is never deleted; "
+                      "rerun without --delete-branches", result.stderr)
+        self.assertFalse(self.called("pr", "ready"))
+        self.assertFalse(self.called("pr", "merge"))
+        self.assertTrue(dev.exists())
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop"), self.head)
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop", cwd=self.origin), self.head)
+
+    def test_finish_promotion_pr_stops_before_merge_when_the_repository_deletes_head_branches(self) -> None:
+        self.config('develop = "develop"\n')
+        dev = self.promotion_pr()
+        state = self.state()
+        state["repo"]["deleteBranchOnMerge"] = True
+        self.save(state)
+        setting = self.finish()
+        self.assertEqual(setting.returncode, 1)
+        self.assertIn("merging this promotion PR would delete the long-lived develop branch", setting.stderr)
+        self.assertFalse(self.called("pr", "ready"))
+        self.assertFalse(self.called("pr", "merge"))
+        self.assertTrue(dev.exists())
+        self.assertEqual(self.git("rev-parse", "refs/heads/develop", cwd=self.origin), self.head)
 
 
 class RemoteSupervisorTests(unittest.TestCase):

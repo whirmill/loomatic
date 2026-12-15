@@ -27,6 +27,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+import billing_config
 from engram_config import SKILL_SOURCE, hook_command
 import rex_agents
 from render_contracts import installed_contract
@@ -93,14 +94,24 @@ def retired_settings(path: Path) -> RetiredKeys:
     return load_retired(path, ("keys",), (), label="Antigravity")["keys"]
 
 
-def merge_settings(current: dict[str, Any], baseline: dict[str, Any], retired: RetiredKeys = ()) -> dict[str, Any]:
+def merge_settings(current: dict[str, Any], baseline: dict[str, Any], retired: RetiredKeys = (),
+                   billing: dict[str, Any] | None = None) -> dict[str, Any]:
     """Own the baseline's top-level leaves only and drop retired keys at a formerly managed value; everything
-    else stays as the user left it."""
+    else stays as the user left it. The machine's billing override (billing_config: its [antigravity] leaves,
+    checked) wins over the baseline."""
     if any(isinstance(value, (dict, list)) for value in baseline.values()):
         raise ValueError("Antigravity settings baseline must hold top-level leaves only")
     result = {**copy.deepcopy(current), **baseline}
+    if billing:
+        billing_config.apply_antigravity(result, billing)
     drop_retired_keys(result, baseline, retired, label="Antigravity")
     return result
+
+
+def billing_notes(repo: Path, home: Path) -> list[str]:
+    """The Antigravity billing defaults this home's billing override changes (install log, doctor)."""
+    return billing_config.harness_notes(home, "antigravity",
+                                        read_json(repo / SETTINGS_SOURCE, "Antigravity settings baseline"))
 
 
 def managed_hooks(home: Path) -> dict[str, dict[str, Any]]:
@@ -134,7 +145,8 @@ def plan(repo: Path, home: Path, *, preflight: bool = False, optional: Iterable[
         safe_target(target, home, label="Antigravity")
     current_settings = read_json(settings, "Antigravity settings.json")
     merged_settings = merge_settings(current_settings, read_json(repo / SETTINGS_SOURCE, "Antigravity settings baseline"),
-                                     retired_settings(repo / RETIRED_SETTINGS))
+                                     retired_settings(repo / RETIRED_SETTINGS),
+                                     billing_config.load_overrides(home).get("antigravity"))
     current_hooks = read_json(hooks, "Antigravity hooks.json")
     merged_hooks = merge_hooks(current_hooks, home)
     if preflight:

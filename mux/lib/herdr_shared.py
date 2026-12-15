@@ -5,7 +5,7 @@ importing them from herdr_shared (the laneguard plugin and lane-heavy, through m
 directly).
 
 Imported by the lane engine (mux_lane: the Herdr backend, remote lanes), herdr-service, the
-laneguard plugin (when the engine is installed) and scripts/check_machines.py; standard library only. Installed
+laneguard plugin (when the engine is installed); standard library only. Installed
 as ~/.local/lib/mux/herdr_shared.py (mux component), beside mux_shared in the mux library (mux/lib in the
 repository), the directory its importer put on sys.path.
 """

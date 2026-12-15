@@ -22,7 +22,7 @@ import herdr_shared
 import mux_shared
 
 from . import ctx
-from .backend import Event
+from .backend import Event, pick_workspace
 from .config import CALL_S, LANE_NAME, START_READY_S, SUBMIT_MS
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
@@ -247,15 +247,38 @@ def guard_refusal(guard: object, label: str) -> str | None:
     return (GUARD_OUTDATED if reported_guard(guard) else GUARD_UNREPORTED).format(label=label)
 
 
+def error_code(output: str) -> str | None:
+    """The error code of a herdr call's JSON answer (`{"error": {"code": ...}}`), None when it has none."""
+    with contextlib.suppress(json.JSONDecodeError, AttributeError):
+        code = (json.loads(output).get("error") or {}).get("code")
+        return code if isinstance(code, str) else None
+    return None
+
+
 def pane_run(pane: str, command: str) -> None:
-    """Type a command into the pane's shell (`herdr pane run` answers with no JSON)."""
-    try:
-        result = subprocess.run(herdr_argv(("pane", "run", pane, command)), capture_output=True, text=True,
-                                timeout=CALL_S, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise LaneError(f"herdr pane run {pane}: {error}") from None
-    if result.returncode != 0:
-        detail = " ".join((result.stderr or result.stdout).split())[-200:]
+    """Type a command into the pane's shell (`herdr pane run` answers with no JSON on success).
+
+    A new tab's shell may not have its line editor up yet: the terminal is still in canonical mode, and herdr
+    refuses a line longer than its limit (1024 bytes on macOS) with `pane_send_failed`, sending nothing, and says
+    to wait for the shell prompt and retry. That refusal is retried with a bounded backoff (START_READY_S in all);
+    any other failure, or the refusal past the bound, is a LaneError at once."""
+    deadline = time.monotonic() + START_READY_S
+    pause = 0.25
+    while True:
+        try:
+            result = subprocess.run(herdr_argv(("pane", "run", pane, command)), capture_output=True, text=True,
+                                    timeout=CALL_S, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise LaneError(f"herdr pane run {pane}: {error}") from None
+        if result.returncode == 0:
+            return
+        output = result.stderr or result.stdout
+        code = error_code(output)
+        if code == "pane_send_failed" and time.monotonic() + pause < deadline:
+            time.sleep(pause)
+            pause = min(pause * 2, 2.0)
+            continue
+        detail = (f"{code}: " if code else "") + " ".join(output.split())[-200:]
         raise LaneError(f"herdr pane run {pane} failed (exit {result.returncode}: {detail})")
 
 
@@ -333,6 +356,11 @@ class HerdrBackend:
 
     def own_pane_env(self) -> str | None:
         return os.environ.get("HERDR_PANE_ID") or None
+
+    def resolve_workspace(self, value: str) -> str:
+        """`--workspace`: the ID of the Herdr workspace with that ID or label (on the pinned machine, if any)."""
+        rows = herdr_json("workspace", "list").get("workspaces") or []
+        return pick_workspace(rows, value, "workspace_id", "Herdr workspace", "herdr workspace list")
 
     def panes(self, local: bool = False) -> list[dict]:
         return herdr_json("pane", "list", local=local).get("panes") or []

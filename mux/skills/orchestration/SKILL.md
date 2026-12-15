@@ -18,15 +18,16 @@ every command on it goes there.
 - Check `REX_BLOCK` or `HERDR_ENV=1`, else stop and say so. Keep the requested harness, account and model. No fallback
   but a role's declared subscription route (`FALLBACK:`, `lane quota --help`); an unavailable or logged-out target is a
   blocker.
-- `lane start <name> --role writer|review|ops|harness-verify --cwd <worktree>` routes by the machine's table
+- `lane start <name> --role writer|review|ops --cwd <worktree>` routes by the machine's table
   (else `--kind agy|claude|codex|pi`, `--model`, `--effort`; explicit flags win) and prints the model line: check it
   before prompting. Exit code 3 is a startup dialog: handle it as under Questions. Full access removes prompts, not limits.
 - The name is the lane's branch slug. Each writer gets its own Worktrunk worktree on `<type>/<slug>` (`start --wt-branch`
-  makes it); worktrees still share refs, databases and ports. A read-only review gets its own pinned worktree
+  makes it; add `--base origin/develop` where the repository's PRs target a develop branch); worktrees still share refs, databases and ports. A read-only review gets its own pinned worktree
   (`--wt-branch <branch> --base <sha>`: `--base` alone is ignored; a branch others wrote: at the default branch, read with `git diff`/`show`, never
   run). Never split, move or re-layout panes (`mux-layout` is the user's) or reuse a user's session.
-- `start` refuses a taken name or a machine over its load (`--force`); `--allow <caps>` grants only what the brief grants
-  (later: `lane allow`). Only a `--role coordinator` lane orchestrates, on its own lanes. `lane-heavy status` shows slots
+- `start` refuses a taken name or a machine over its measured CPU, rising load or lane budget (`--force`); `--allow <caps>` grants only what the brief grants
+  (later: `lane allow`). Only a `--role coordinator` lane orchestrates, on its own lanes, as deep as `LANE_MAX_DEPTH`
+  allows (default 1: its lanes start none). `lane-heavy status` shows slots
   and load: keep to about cores/1.5 lanes while they install or typecheck. A Spotlight warning (`lane-heavy doctor`) is the user's.
 - `--machine <label>` starts a lane on another machine when the work needs it (cores, OS, services) or the user asks. It
   sees only its logins and memory; its cwd, brief and result live there: findings go in its result file; you save them.
@@ -90,7 +91,7 @@ yourself. Details: `docs/orchestration.md`, "Tests and review".
 ## A coordinator out of quota
 
 A lane never becomes the coordinator. Only on the user's request, a new root they open outside every lane adopts the lanes
-(`lane status --all`, one `lane watch`, `lane close --take-over`): `docs/orchestration.md`, "Promoting a lane to coordinator".
+(`lane status --all`, one `lane watch`, `lane close`): `docs/orchestration.md`, "Promoting a lane to coordinator".
 
 ## Second opinion across harnesses
 

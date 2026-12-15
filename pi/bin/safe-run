@@ -21,7 +21,6 @@
 # .claude/.credentials.json .claude.json .gemini/oauth_creds.json
 # .gemini/google_accounts.json .config/vastai .vast_api_key .config/colab-cli
 # .cache/huggingface/token .cache/huggingface/stored_tokens
-# .local/state/lane/.suspend
 #
 # SCOPE: this is a WRITE + NETWORK containment boundary, not a confidentiality
 # boundary. Everything not explicitly denied stays readable. Use it to stop a
@@ -135,13 +134,13 @@ add_deny() {
 }
 if [ "$TRUST_HOME" = 0 ] && [ -n "${HOME:-}" ]; then
   # Files and directories alike; the stores this repository manages or names included (Antigravity's Google
-  # sign-in, the Vast, Colab and Hugging Face tokens, and lane suspend's snapshots). Each one as named under $HOME
+  # sign-in, the Vast, Colab and Hugging Face tokens). Each one as named under $HOME
   # and, when it is a symlink, its real target as well.
   for rel in .ssh .gnupg Library/Keychains .aws .netrc .config/gh .config/glab-cli \
              .config/zsh/secrets.zsh .kube .azure .docker/config.json .pi/agent/auth.json \
              .codex/auth.json .claude/.credentials.json .claude.json .gemini/oauth_creds.json \
              .gemini/google_accounts.json .config/vastai .vast_api_key .config/colab-cli \
-             .cache/huggingface/token .cache/huggingface/stored_tokens .local/state/lane/.suspend; do
+             .cache/huggingface/token .cache/huggingface/stored_tokens; do
     c="$(canon "$HOME/$rel" 2>/dev/null || true)"
     [ -n "$c" ] || continue
     add_deny "$c"

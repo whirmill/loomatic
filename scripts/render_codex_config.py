@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 import tomllib
 
+import billing_config
 from bootstrap_sync import atomic_write_bytes
 
 MANAGED_MARKER = "# Managed by loomatic bootstrap. Edit ~/.codex/config.local.toml for local overrides."
@@ -357,6 +358,14 @@ def render_codex_config(
     return f"Rendered {output_path}"
 
 
+def billing_notes(repo_root: Path, home: Path) -> list[str]:
+    """The billing defaults ~/.codex/config.local.toml overrides and the root-only values it cannot change
+    (billing_config.codex_notes): the install log and doctor report them."""
+    overlay_path = home / ".codex/config.local.toml"
+    overlay = load_toml(overlay_path) if overlay_path.exists() else None
+    return billing_config.codex_notes(load_toml(repo_root / "codex/.codex/config.toml"), overlay)
+
+
 def main() -> int:
     args = parse_args()
     print(
@@ -367,6 +376,8 @@ def main() -> int:
             dry_run=args.dry_run,
         )
     )
+    for note in billing_notes(args.repo_root, args.home):
+        print(note)
     return 0
 
 

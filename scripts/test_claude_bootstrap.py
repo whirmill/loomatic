@@ -88,7 +88,9 @@ class ClaudeBootstrapTests(unittest.TestCase):
 
     def test_native_contract_and_exact_whitelist(self) -> None:
         self.assertEqual(BASELINE["model"], "opus")
-        self.assertEqual(BASELINE["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "high")
+        # A starting effort a lane's --effort changes, and a cap; no CLAUDE_CODE_EFFORT_LEVEL, which outranks --effort.
+        self.assertEqual(BASELINE["effortLevel"], "high")
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", BASELINE["env"])
         self.assertEqual(BASELINE["maxEffortLevel"], "high")
         self.assertEqual(BASELINE["forceLoginMethod"], "claudeai")
         self.assertEqual(BASELINE["permissions"], {
@@ -184,8 +186,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
             notify = claude_config.notify_hooks(home)
             self.assertEqual(first, {**claude_config.merge_settings(custom, BASELINE),
                                      "hooks": {"Stop": custom["hooks"]["Stop"],
-                                               "PreToolUse": [lane_hook, notify["PreToolUse"],
-                                                              claude_config.foreground_advice_hooks(home)["PreToolUse"]],
+                                               "PreToolUse": [lane_hook, notify["PreToolUse"]],
                                                "Notification": [notify["Notification"]]}})
             # Local hooks stay; the managed groups are the lane authority guard on Bash and the root notifier's two.
             self.assertEqual(notify["PreToolUse"]["matcher"], "^AskUserQuestion$")
@@ -448,133 +449,30 @@ class ClaudeBootstrapTests(unittest.TestCase):
                     self.assertIn(f"{cask} stays installed, shadowed by {home / '.local/bin/claude'}", output.getvalue())
                     self.assertTrue((home / ".local/bin/claude").is_symlink())
 
-    def drift(self, home: Path, settings: Any = None,
-              retired: claude_config.RetiredSettings | None = None) -> dict[str, Any]:
-        """settings_drift of home's settings.json (written first unless settings is None) against the baseline."""
-        retired = claude_config.RetiredSettings() if retired is None else retired
-        if settings is not None:
-            (home / ".claude").mkdir(parents=True, exist_ok=True)
-            (home / ".claude/settings.json").write_text(settings if isinstance(settings, str) else json.dumps(settings))
-        # Through JSON, as the machine report's probe receives it.
-        spec = json.loads(json.dumps(claude_config.managed_projection(BASELINE, retired)))
-        return claude_config.settings_drift(home, spec)
-
-    CLEAN = {"file": "ok", "blockers": [], "leaves": {}, "rules": {}, "retired": [], "hooks": {}}
-
-    def test_managed_drift_ignores_local_additions_and_follows_sync(self) -> None:
-        """The machine report's view of ~/.claude/settings.json: what a sync manages, never the local rest."""
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            self.assertEqual(self.drift(home)["file"], "absent")
-            rex = {"hooks": [{"type": "command", "command": "rex-session-start"}]}
-            local = {"theme": "dark", "enabledPlugins": {"local@local": True},
-                     "permissions": {"allow": ["Bash(git status *)"], "deny": ["Read(secret)"]},
-                     "env": {"LOCAL_ONLY": "yes"}, "hooks": {"SessionStart": [rex],
-                                                            "PreToolUse": [{"matcher": "Edit", **rex}]},
-                     "pluginConfigs": {"local@local": {"options": {"on": True}}}}
-            before = self.drift(home, local)
-            self.assertEqual(before["leaves"]["model"], "missing")
-            self.assertEqual(before["rules"]["deny"], BASELINE["permissions"]["deny"])
-            self.assertEqual(before["hooks"], {"PreToolUse": "missing"})
-            self.install(self.app(home))
-            self.assertEqual(self.drift(home), self.CLEAN)  # extra rules, hooks, plugins and env: never named
-            # Whatever a machine holds, the sync's result is clean (the projection states merge_settings' rules).
-            for current in ({}, local, {"model": "sonnet", "permissions": {"deny": ["Agent"], "defaultMode": "x"}},
-                            {"env": {"ANTHROPIC_API_KEY": "opaque"}, "fallbackModel": {"x": 1}}):
-                (home / ".claude/settings.json").write_text(json.dumps(current))
-                self.install(self.app(home))
-                self.assertEqual(self.drift(home), self.CLEAN, current)
-
-    def test_managed_drift_names_changed_leaves_and_missing_rules(self) -> None:
+    def test_sync_hook_groups_follow_the_merge(self) -> None:
+        """A sync keeps the managed group's place among local groups, and makes the group exactly the managed one:
+        its hooks in their order, in one group (harness_config.merge_hooks)."""
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             self.install(self.app(home))
-            synced = claude_config.read_settings(home / ".claude/settings.json")
-            changed = json.loads(json.dumps(synced))
-            changed["model"] = "sonnet"
-            changed["fastMode"] = 0  # 0 is not false
-            del changed["skillOverrides"]["schedule"]
-            changed["permissions"]["deny"].remove("Agent")
-            drift = self.drift(home, changed)
-            self.assertEqual(drift["leaves"], {"model": "differs", "fastMode": "differs",
-                                               "skillOverrides.schedule": "missing"})
-            self.assertEqual(drift["rules"], {"deny": ["Agent"]})
-            self.assertEqual(drift["blockers"], [])
-            self.install(self.app(home))
-            self.assertEqual(self.drift(home), self.CLEAN)
-
-    def test_managed_drift_hook_order_follows_the_merge(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            self.install(self.app(home))
-            synced = claude_config.read_settings(home / ".claude/settings.json")
+            settings = home / ".claude/settings.json"
+            synced = claude_config.read_settings(settings)
             group = synced["hooks"]["PreToolUse"][0]
+            rest = synced["hooks"]["PreToolUse"][1:]
             local = {"matcher": "Edit", "hooks": [{"type": "command", "command": "local-check"}]}
             # The managed group's place among local groups is the user's: a sync keeps it.
-            moved = {**synced, "hooks": {"PreToolUse": [local, group]}}
-            self.assertEqual(self.drift(home, moved)["hooks"], {})
+            moved = {**synced, "hooks": {"PreToolUse": [local, group, *rest]}}
+            settings.write_text(json.dumps(moved))
+            self.install(self.app(home))
+            self.assertEqual(claude_config.read_settings(settings)["hooks"]["PreToolUse"], [local, group, *rest])
             # Inside the group, the hooks are exactly the managed ones, in their order, in one group.
             for groups in ([{**group, "hooks": [local["hooks"][0], *group["hooks"]]}],
                            [{**group, "hooks": [*group["hooks"], local["hooks"][0]]}],
                            [{**group, "matcher": "Bash"}], [{**group, "hooks": [{**group["hooks"][0], "timeout": 5}]}],
                            [group, group]):
-                drift = self.drift(home, {**synced, "hooks": {"PreToolUse": groups}})
-                self.assertEqual(drift["hooks"], {"PreToolUse": "changed"}, groups)
+                settings.write_text(json.dumps({**synced, "hooks": {"PreToolUse": [*groups, *rest]}}))
                 self.install(self.app(home))
-                self.assertEqual(self.drift(home), self.CLEAN, groups)
-            self.assertEqual(self.drift(home, {**synced, "hooks": {"PreToolUse": [local]}})["hooks"],
-                             {"PreToolUse": "missing"})
-            # The hook commands name the home of the machine they run on: a group naming another home is not the
-            # managed one there (a sync adds the managed group and leaves that one as a local group).
-            elsewhere = Path(raw, "elsewhere").resolve()
-            shutil.copytree(home / ".claude", elsewhere / ".claude")
-            self.assertEqual(self.drift(elsewhere)["hooks"], {"PreToolUse": "missing"})
-
-    def test_managed_drift_names_retired_settings_still_present(self) -> None:
-        retired = claude_config.RetiredSettings(keys=((("env", "OLD_FLAG"), ("1",)), (("oldMode",), (True,))),
-                                                allow=frozenset({"Bash(old *)"}), deny=frozenset({"Read(old)"}))
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            self.install(self.app(home))
-            synced = claude_config.read_settings(home / ".claude/settings.json")
-            stale = json.loads(json.dumps(synced))
-            stale["env"]["OLD_FLAG"] = "1"
-            stale["oldMode"] = "changed by the user"  # not a formerly managed value: local, never named
-            stale["permissions"]["allow"].append("Bash(old *)")
-            drift = self.drift(home, stale, retired)
-            self.assertEqual(drift["retired"], ["env.OLD_FLAG", "permissions.allow Bash(old *)"])
-            self.assertEqual((drift["leaves"], drift["hooks"]), ({}, {}))
-            with patch.object(claude_config, "retired_settings", return_value=retired):
-                self.install(self.app(home))
-            self.assertEqual(self.drift(home, None, retired), self.CLEAN)
-            with self.assertRaisesRegex(ValueError, "both managed and retired"):
-                claude_config.managed_projection(BASELINE, claude_config.RetiredSettings(keys=((("model",), ("x",)),)))
-
-    def test_managed_drift_never_discloses_a_value(self) -> None:
-        secret = "sk-ant-FIXTURE-never-disclosed"
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            self.install(self.app(home))
-            synced = claude_config.read_settings(home / ".claude/settings.json")
-            leaky = {**synced, "apiKeyHelper": f"echo {secret}",
-                     "env": {**synced["env"], "ANTHROPIC_API_KEY": secret, "LOCAL_TOKEN": secret, "BAD": 1}}
-            drift = self.drift(home, leaky)
-            self.assertNotIn(secret, json.dumps(drift))
-            self.assertEqual(drift["leaves"], {"env.ANTHROPIC_API_KEY": "differs"})  # the name only
-            self.assertEqual(drift["blockers"], ["apiKeyHelper is set", "env.BAD is not a string"])
-            # Unreadable JSON: the decoder's message would quote the file.
-            drift = self.drift(home, '{"env": {"ANTHROPIC_API_KEY": "' + secret + '"} oops')
-            self.assertEqual(drift, {**self.CLEAN, "file": "unreadable"})
-            self.assertEqual(self.drift(home, [secret])["file"], "not an object")
-            for shape, blocker in (({"permissions": [secret]}, "permissions must be an object"),
-                                   ({"env": secret}, "env must be an object"),
-                                   ({"hooks": {"PreToolUse": secret}}, "hooks.PreToolUse must be an array of objects")):
-                drift = self.drift(home, shape)
-                self.assertEqual(drift["blockers"].count(blocker), 1, drift["blockers"])
-                self.assertNotIn(secret, json.dumps(drift))
-            # A null hooks is no hooks to merge_hooks: missing, not a blocker.
-            drift = self.drift(home, {**synced, "hooks": None})
-            self.assertEqual((drift["blockers"], drift["hooks"]), ([], {"PreToolUse": "missing"}))
+                self.assertEqual(claude_config.read_settings(settings)["hooks"]["PreToolUse"], [group, *rest], groups)
 
     def test_settings_turn_background_updates_off(self) -> None:
         baseline = json.loads((REPO / "claude/.claude/settings.json").read_text())
@@ -654,11 +552,11 @@ class ClaudeBootstrapTests(unittest.TestCase):
         runtime check reads the synced names offline (the organization's sync manifest, names only) and names any
         synced skill the baseline does not cover."""
         overrides = BASELINE["skillOverrides"]
-        leaves = {tuple(path): value for path, value in claude_config.managed_projection(BASELINE)["leaves"]}
+        synced = claude_config.merge_settings({}, BASELINE)["skillOverrides"]
         for name in ("built-in-browser", "chrome-browser", "computer-use", "deep-research"):
             for key in (name, f"anthropic-skills:{name}"):
                 self.assertEqual(overrides[key], "user-invocable-only")
-                self.assertEqual(leaves[("skillOverrides", key)], "user-invocable-only")
+                self.assertEqual(synced[key], "user-invocable-only")
         with tempfile.TemporaryDirectory() as raw:
             config = Path(raw)
             self.assertEqual(check_claude_runtime.synced_skills(config, "org"), [])

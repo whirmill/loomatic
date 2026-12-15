@@ -90,9 +90,7 @@ older `notify.toml` is ignored and dropped on the next save.
 The question text leaves the machine for the server you configured, and through
 it any client subscribed to the topic. Use your own server with access control and
 a token; on a public server, treat the topic as a password. The notifier sends
-nothing else, stores no message, and `mux notify status` and the machine report
-(`check_machines.py`: `notify on (host)` or `notify off`) show the server's host
-only.
+nothing else, stores no message, and `mux notify status` shows the server's host only.
 
 ## Checks
 

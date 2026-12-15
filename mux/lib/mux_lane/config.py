@@ -20,12 +20,15 @@ JOB_NOTICE_S = lane_env_float("JOB_NOTICE_S", 1200)
 HARNESS_GRACE_S = lane_env_float("HARNESS_GRACE_S", 60)
 SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "fish"))
 # A harness error at the bottom of a settled lane's screen, by the harness's own markers only:
-# a Codex error line (■), Claude's "API Error", its usage-limit, login and model banners. A
-# lane's own words or its tools' output (403 Forbidden, "Error: ECONNREFUSED") never match.
+# a Codex error line (■), Claude's "API Error", its usage-limit, login and model banners, and Antigravity's
+# warning-signed quota refusal ("⚠ Individual quota reached. ... Resets in ..."; on Herdr agy's turn still reads
+# done, only Rex's root record says error). A lane's own words or its tools' output (403 Forbidden,
+# "Error: ECONNREFUSED") never match.
 # quota.structured relies on it: a failed lane's detail it matches is pane text, never a quota marker,
 # so a Pi error text added here would stop Rex's structured Pi error of that text from setting one.
 ERROR_LINE = re.compile(
     r"^(?:■\s*\S"
+    r"|⚠\ufe0f?\s*(?:[\w-]+ )?quota (?:reached|exceeded)\b"
     r"|(?:⎿\s*)?(?:API Error\b"
     r"|(?:Claude )?(?:usage|\d+-hour|weekly|opus) limit (?:reached|hit)\b"
     r"|You've hit your (?:usage |weekly )?limit\b"
@@ -142,16 +145,23 @@ ASYNC_REFUSAL = ("refused: this runs as `... &` inside a compound shell command 
 # Full access, plus a lean Claude lane: never the Chrome integration. agy's full access is its
 # skip-permissions flag in its Default agent mode (AGY_SESSION), Claude's bypassPermissions equivalent.
 # `lane start --role`: the roles a routing table may route (routing.py).
-ROLES = ("writer", "review", "ops", "harness-verify", "coordinator", "test-author")
-# A coordinator lane (`start --role coordinator`, from a root) is depth 1 and may orchestrate lanes of its own,
-# depth 2, which never orchestrate: delegation nests at most one coordinator level (docs/principles.md 5).
-ORCHESTRATING_DEPTH = 1
-MAX_DEPTH = 2
-# Roles whose table entry is an ordered list of candidate routes, picked by the implementer's vendor (the first
-# candidate of another vendor), never one route with alternatives tried on failure.
-CANDIDATE_ROLES = ("test-author",)
-# The model vendors a route is derived to (routing.vendor); a route of no known vendor is refused where one counts.
-VENDORS = ("anthropic", "google", "openai")
+ROLES = ("writer", "review", "ops", "coordinator")
+# Roles a routing table may no longer route, each with the issue that retired it: a table that still has one is
+# refused naming it (routing.load_table), as any unknown role is.
+RETIRED_ROLES = {"test-author": "#155", "harness-verify": "#155"}
+# How deep coordinator lanes nest (docs/principles.md 5): a root's lanes are depth 1, a coordinator lane's lanes
+# its depth + 1. A coordinator lane at depth d starts lanes when d <= LANE_MAX_DEPTH, and a coordinator lane only
+# when d + 1 <= LANE_MAX_DEPTH (a root is depth 0); the default, 1, is one level below the root: a root's coordinator
+# lanes start plain lanes only (starting.depth_refusal). A value that is not a whole number >= 0 is refused there.
+MAX_DEPTH_DEFAULT = 1
+
+
+def max_depth() -> int | None:
+    """LANE_MAX_DEPTH, read at each start; None when it is not a whole number >= 0 (a start refuses it)."""
+    value = (lane_env("MAX_DEPTH") or str(MAX_DEPTH_DEFAULT)).strip()
+    return int(value) if value.isdigit() and value.isascii() else None
+
+
 ACCESS = {
     "agy": ["--dangerously-skip-permissions"],
     "claude": ["--permission-mode", "bypassPermissions", "--no-chrome"],

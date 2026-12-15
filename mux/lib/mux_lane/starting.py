@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import mux_heavy
 import mux_shared
 
 from . import admission, ctx, ledger, quota
@@ -24,20 +25,20 @@ from .api import (
 from .backend import current, record_backend, using
 from .backend_herdr import guard_refusal
 from .checkouts import cwd_taken, lane_fresh_main, make_worktree
-from .config import ACCESS, CANDIDATE_ROLES, LANE_ARGS, LANE_ENV, MAX_DEPTH, ORCHESTRATING_DEPTH
+from .config import ACCESS, LANE_ARGS, LANE_ENV, max_depth
 from .errors import LaneError, LoginFailed
 from .guard_route import ROUTE_KEY, guard_route
 from .guards import guard_mode
 from .remote import close_capabilities, machine, remote
 from .results import lane_result
-from .routing import Route, RoutePlan, take, vendor
+from .routing import check_billing, take
 from .sessions import resume_argv
 from .state import (
-    identity_fields, lane_claim, lane_records, log, prune_state, recorded_result_file, records_locked,
-    same_identity, sent_marker, start_record, state_dir, state_path, update_record, write_json,
+    identity_fields, lane_claim, log, prune_state, recorded_result_file, records_locked,
+    same_identity, sent_marker, start_record, state_path, update_record, write_json,
 )
 from .texts import DIALOG_RULE, engine
-from .trust import SAVED_TRUST, accept_trust, agy_session_settings, codex_session_override, session_trust, untrusted
+from .trust import SESSION_TRUST, accept_trust, agy_session_settings, codex_session_override, session_trust
 
 
 def read_command(name: str) -> str:
@@ -48,9 +49,10 @@ def read_command(name: str) -> str:
     return f"herdr{on} agent read {name} --source recent-unwrapped"
 
 
-def agent_args(kind: str, model: str | None, effort: str | None, trusted: list[str] | None = None) -> list[str]:
+def agent_args(kind: str, model: str | None, effort: str | None, trusted: list[str] | None = None,
+               window: str | None = None) -> list[str]:
     """The harness's arguments: full access, the kind's lane arguments, model and effort; agy's session settings
-    with `trusted`, Codex's session-only trust of `trusted`."""
+    with `trusted`, Codex's session-only trust of `trusted`; Claude's `--autocompact window` (autocompact())."""
     args = list(ACCESS[kind]) + LANE_ARGS.get(kind, [])
     if kind == "agy":
         args += ["--settings", agy_session_settings(trusted)]
@@ -58,10 +60,23 @@ def agent_args(kind: str, model: str | None, effort: str | None, trusted: list[s
         args += (["-c", codex_session_override(trusted)] if trusted else [])
         args += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
     elif kind in ("claude", "agy"):
+        args += (["--autocompact", window] if window and kind == "claude" else [])
         args += (["--model", model] if model else []) + (["--effort", effort] if effort else [])
     else:
         args += (["--model", model] if model else []) + (["--thinking", effort] if effort else [])
     return args
+
+
+# Issue #142: a Claude lane on an Opus model compacts its context at 600K tokens unless it is a coordinator, which
+# keeps the full 1M window to hold its lanes' state; other models and harnesses keep their own default.
+AUTOCOMPACT = "600k"
+
+
+def autocompact(kind: str, model: str | None, role: str | None) -> str | None:
+    """The lane's `--autocompact` window: AUTOCOMPACT for a non-coordinator Claude lane on Opus, else None."""
+    if kind == "claude" and model and "opus" in model.lower() and role != "coordinator":
+        return AUTOCOMPACT
+    return None
 
 
 # A Rex host whose preflight's `rex` record lacks guard_checked (remote_ops.rex_paths): its lane runner predates the
@@ -137,7 +152,11 @@ def preflight(kind: str, model: str | None, *, over_ssh: bool = False) -> str:
 
 def login_check(args: argparse.Namespace) -> dict:
     """The login check of the start's route where the lane runs: {"login", "cwd"}, a remote peer's whole
-    preflight answer (its version fields, lane-heavy report and paths). LoginFailed only for a login answer."""
+    preflight answer (its version fields, lane-heavy report and paths). LoginFailed only for a login answer.
+    First the route's billing (routing.check_billing), once per attempted route: a refused one never reaches a
+    login, here or on another machine, and nothing is created."""
+    if line := check_billing(args):
+        print(line, flush=True)
     if not ctx.MACHINE:
         cwd = Path(args.cwd).expanduser()
         if not cwd.is_dir():  # before anything is checked or created, on Herdr as the Rex runner checks it
@@ -155,9 +174,8 @@ def login_check(args: argparse.Namespace) -> dict:
 def routed_check(args: argparse.Namespace) -> dict:
     """With --role (args.route_plan, routing.plan): take the primary, or its declared fallback when --fallback
     forces it, an unexpired quota marker names the primary or the primary's login check fails; print the route
-    taken once, every switch as a FALLBACK: line, and keep the switch in args.fallback_from for the records; for a
-    candidate role also its VENDORS: line, kept in args.vendor_pair. Then the login check of the route taken
-    (login_check)."""
+    taken once, every switch as a FALLBACK: line, and keep the switch in args.fallback_from for the records. Then the
+    login check of the route taken (login_check)."""
     plan = getattr(args, "route_plan", None)
     if plan is None:
         return login_check(args)
@@ -182,7 +200,6 @@ def routed_check(args: argparse.Namespace) -> dict:
             reason = f"login check failed: {' '.join(str(error).split())}"
         else:
             print(plan.line(primary), flush=True)
-            routed_vendors(args, plan, primary)
             return answer
     assert fallback is not None  # routing.plan: forced or auto only with a declared fallback
     take(args, fallback)
@@ -194,64 +211,8 @@ def routed_check(args: argparse.Namespace) -> dict:
     # Announced once the fallback's own login check passed: a failed one is the error above, with both reasons.
     print(f"FALLBACK: role {plan.role}: {primary.shown()} -> {fallback.shown()}: {reason}", flush=True)
     print(plan.line(fallback), flush=True)
-    routed_vendors(args, plan, fallback)
     args.fallback_from = {"primary": primary.fields(), "reason": " ".join(reason.split())[:300]}
     return answer
-
-
-def branch_test_author(branch: str) -> tuple[str, str] | None:
-    """(vendor, lane) of the latest test-author lane started here on `branch` (--wt-branch): its start record, else
-    its start events (a closed lane's, until pruned); None when there is none."""
-    found: tuple[float, str, str] | None = None
-
-    def consider(lane: str, row: dict, when: object) -> None:
-        nonlocal found
-        vendors = row.get("vendors")
-        if (row.get("role") in CANDIDATE_ROLES and row.get("branch") == branch and isinstance(vendors, dict)
-                and isinstance(vendors.get("author"), str)):
-            stamp = when if isinstance(when, (int, float)) else 0.0
-            if found is None or stamp >= found[0]:
-                found = (float(stamp), vendors["author"], lane)
-    for lane, record in lane_records():
-        consider(lane, record, record.get("started"))
-    for path in sorted(state_dir().glob("*.events")):
-        lane = path.name.removesuffix(".events")
-        for row in ledger.events(lane):
-            if row.get("ev") == "start":
-                consider(lane, row, row.get("started", row.get("t")))
-    return (found[1], found[2]) if found else None
-
-
-def same_vendor_branch(args: argparse.Namespace) -> None:
-    """An implementer lane on --wt-branch never shares the vendor of that branch's test author (its tests were
-    written first, by another vendor), unless --same-vendor-approved records the owner's approval. Checked on the
-    route taken (a fallback included), before anything is created; a route of no known vendor is refused too."""
-    branch = getattr(args, "wt_branch", None)
-    if not branch or getattr(args, "role", None) in CANDIDATE_ROLES or getattr(args, "same_vendor_approved", False):
-        return
-    recorded = branch_test_author(branch)
-    if recorded is None:
-        return
-    author, lane = recorded
-    own = vendor(args.kind, args.model)
-    route = " / ".join(value for value in (args.kind, args.model) if value)
-    if own is None:
-        raise LaneError(f"{args.name}: branch {branch} has test author {lane} of vendor {author}, and the vendor of "
-                        f"this lane's route {route} cannot be told: start it on a route of a known vendor, or pass "
-                        "--same-vendor-approved once the owner approved it (record it in the PR)")
-    if own == author:
-        raise LaneError(f"{args.name}: branch {branch} has test author {lane} of vendor {author}, the vendor of this "
-                        f"lane's route {route}: an implementer is of another vendor than its test author; pick "
-                        "another route, or pass --same-vendor-approved once the owner approved it (record it in "
-                        "the PR)")
-
-
-def routed_vendors(args: argparse.Namespace, plan: RoutePlan, route: Route) -> None:
-    """A candidate role's vendor pair (routing.Vendors), printed once and kept in args.vendor_pair."""
-    if plan.vendors is None:
-        return
-    print(plan.vendors.line(plan.role, route), flush=True)
-    args.vendor_pair = plan.vendors.record(route)
 
 
 def model_line(name: str, model: str | None, settle_s: float = 0) -> str:
@@ -306,8 +267,10 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
     """The target machine's lane-heavy budget, under admission.locked() when it starts a lane: refused over it
     unless --force (Admission.refused; refusal() raises it once the lock is released).
 
-    Over budget (always refused): the 1-minute load above the cores, or this machine's live lanes there (in-flight
-    starts included) at lane-heavy's lane budget (about cores/1.5). Gated by the `lane_admission` guard
+    Over budget (always refused): the load rule of lane-heavy's report (mux_heavy.load_verdict: measured CPU busy at
+    or above LANE_HEAVY_MAX_CPU_PCT, or a 1-minute load above the cores and rising; the load average alone when the
+    CPU was not sampled), or this machine's live lanes there (in-flight starts included) at lane-heavy's lane budget
+    (about cores/1.5). Gated by the `lane_admission` guard
     (guards.guard_mode; warn by default, enforce refuses, off is silent): the live count there, its lanes, their
     distinct live coordinators and the lanes mirrored there (admission.Live), at that budget. `report`: the lane
     machine's lane-heavy report its preflight already carried (no `heavy` call of its own); a peer's carries its
@@ -316,12 +279,13 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
     where = ctx.MACHINE["label"] if ctx.MACHINE else "this machine"
     if report is None:
         try:
-            report = (remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report()
+            report = (remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report(cpu=True)
         except LaneError as error:
             return Admission(f"load on {where}: not checked ({error})")
     if not report or not report.get("load") or not report.get("cores"):
         return Admission(f"load on {where}: not checked (lane-heavy status unavailable there)")
-    cores, load = int(report["cores"]), float(report["load"][0])
+    cores = int(report["cores"])
+    load_text, load_over, fallback = mux_heavy.load_verdict(report)
     budget = int(report.get("lane_budget") or max(1, round(cores / 1.5)))
     label = ctx.MACHINE["label"] if ctx.MACHINE else None
     counted: admission.Live | None
@@ -344,13 +308,13 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
         lanes = counted.lanes
     origin = report.get("lane_budget_source")
     source = f" from {origin}" if origin == "LANE_HEAVY_LANE_BUDGET" else ""
-    line = (f"load on {where}: {load:.1f} on {cores} cores, {lanes} live lane(s) of this machine there "
+    line = (f"load on {where}: {load_text}, {lanes} live lane(s) of this machine there "
             f"(budget {budget}{source}); lane-heavy slots "
             f"{sum(1 for slot in report.get('slots') or [] if slot.get('busy'))}/{report.get('max')} busy; "
             + (f"live there: {counted.text()}" if counted is not None
-               else "its coordinators and mirrored lanes not counted (its lane engine predates it)"))
-    over = [reason for reason, hit in ((f"load {load:.1f} is above {cores} cores", load > cores),
-                                       (f"{lanes} lanes reach the budget of {budget}", lanes >= budget)) if hit]
+               else "its coordinators and mirrored lanes not counted (its lane engine predates it)")
+            + (f"; {fallback}" if fallback else ""))
+    over = load_over + ([f"{lanes} lanes reach the budget of {budget}"] if lanes >= budget else [])
     mode = None
     gated = f"{counted.text()} reach the budget of {budget}" if counted and counted.total >= budget else None
     if gated and lanes < budget:  # the lanes alone at the budget: refused above, whatever the mode
@@ -406,10 +370,30 @@ def load_check(name: str, force: bool, report: dict | None = None) -> str:
 
 
 def lane_depth(role: str | None) -> dict:
-    """The new lane's depth fields: its coordinator is a coordinator lane (ctx.SUB) or a root."""
-    if ctx.SUB is not None:
-        return {"depth": MAX_DEPTH, "parent": ctx.SUB.name}
-    return {"depth": ORCHESTRATING_DEPTH, **({"orchestrate": True} if role == "coordinator" else {})}
+    """The new lane's depth fields: one deeper than its coordinator, a coordinator lane (ctx.SUB, its `parent`) or a
+    root (depth 0); `orchestrate` (the grant api.coordinator_grant reads) only with role coordinator."""
+    parent = {"depth": ctx.SUB.depth + 1, "parent": ctx.SUB.name} if ctx.SUB is not None else {"depth": 1}
+    return {**parent, **({"orchestrate": True} if role == "coordinator" else {})}
+
+
+def depth_refusal(name: str, role: str | None) -> str | None:
+    """Why this start goes deeper than LANE_MAX_DEPTH allows, or None: the caller (a root, depth 0, or the
+    coordinator lane ctx.SUB at its depth d) starts lanes when d <= LANE_MAX_DEPTH and a coordinator lane only
+    when d + 1 <= LANE_MAX_DEPTH. Checked before anything is created (cli)."""
+    limit = max_depth()
+    if limit is None:
+        return (f"{name}: LANE_MAX_DEPTH is not a whole number >= 0; nothing was started (unset it for the default, "
+                f"one level below the root)")
+    depth = ctx.SUB.depth if ctx.SUB is not None else 0
+    who = f"coordinator lane {ctx.SUB.name}" if ctx.SUB is not None else "a root"
+    if depth > limit:
+        return (f"{name}: {who} is at depth {depth}, beyond LANE_MAX_DEPTH={limit}, so it starts no lanes; "
+                f"start {name} from a root coordinator or a coordinator lane above it")
+    if role == "coordinator" and depth + 1 > limit:
+        where = "from a root coordinator, or " if ctx.SUB is not None else ""
+        return (f"{name}: a coordinator lane started by {who} would be at depth {depth + 1}, beyond "
+                f"LANE_MAX_DEPTH={limit}; start {name} {where}without --role coordinator")
+    return None
 
 
 def unrouted_grants(allow: list[str], orchestrates: bool) -> str | None:
@@ -443,7 +427,6 @@ def start(args: argparse.Namespace) -> int:
             if not isinstance(target, str) or not target:
                 raise LaneError("missing or invalid Herdr SSH target")
         answer = routed_check(args)  # the route taken: its own preflight there, so its harness's peer paths
-        same_vendor_branch(args)
         login, cwd = answer["login"], answer["cwd"]
         # A peer's preflight carries its version fields, lane-heavy's report and its herdr path.
         version = answer if "protocol" in answer else None
@@ -478,8 +461,9 @@ def start(args: argparse.Namespace) -> int:
         if own:
             coordinator, coordinator_workspace = own["pane_id"], own["workspace_id"]
     else:
+        if args.workspace:  # an ID or a label: the record keeps the ID, which every later call needs
+            args.workspace = current().resolve_workspace(args.workspace)
         answer = routed_check(args)
-        same_vendor_branch(args)
         login, cwd = answer["login"], answer["cwd"]
         if not args.workspace:
             own = own or own_pane()  # its error explains the recovery (--workspace)
@@ -492,6 +476,8 @@ def start(args: argparse.Namespace) -> int:
         coordinator = ctx.SUB.pane
         coordinator_workspace = ctx.SUB.workspace or (None if args.machine else args.workspace)
     with pinned_herdr(session, target=target) if args.machine and not rex else contextlib.nullcontext():
+        if args.machine and args.workspace:  # resolved there, before anything is created there
+            args.workspace = current().resolve_workspace(args.workspace)
         return start_on_route(args, record, cwd, login, coordinator, coordinator_workspace, heavy)
 
 
@@ -503,7 +489,7 @@ def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
     unchecked = None
     if heavy is None:  # asked before the admission lock: a start holds it only to count and reserve
         try:
-            heavy = ((remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report()) or {}
+            heavy = ((remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report(cpu=True)) or {}
         except LaneError as error:
             unchecked = f"load on {where}: not checked ({error})"
     # Atomic admission: the count (this machine's starts in flight included) and this start's in-flight entry
@@ -556,7 +542,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                    coordinator: str | None, coordinator_workspace: str | None) -> int:
     pane = None
     data = None
-    mirrored = verified_mirror = started = dialog = False
+    mirrored = verified_mirror = started = False
 
     def owns_record() -> bool:  # under records_locked
         return is_reservation(record, reservation) or (data is not None and same_identity(start_record(args.name), data))
@@ -607,17 +593,17 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
         # lane's own harness defaults (a lean Claude lane).
         env = {**mux_shared.lane_marks({"": args.name, "_ALLOW": ",".join(args.allow), "_GENERATION": generation}),
                **LANE_ENV.get(args.kind, {})}
-        seeded = unsaved = None
-        # agy, Codex: trust for the session under the same-origin trust rule; what the harness had not saved before
-        if args.kind in SAVED_TRUST:
+        seeded = None
+        # agy, Codex: trust for the session under the same-origin trust rule
+        if args.kind in SESSION_TRUST:
             seeded, note = session_trust(args.kind, cwd)
             print(note, flush=True)
-            unsaved = None if ctx.MACHINE else untrusted(args.kind, cwd)  # a peer notes its own when it records
         # `--resume`: the harness's own resume arguments first; every other flag from this start (never from a
         # reported command), so a resumed lane may do no more than a new one.
         resume = getattr(args, "resume", None)
+        window = autocompact(args.kind, args.model, getattr(args, "role", None))
         argv = [args.kind, *(resume_argv(args.kind, resume) if resume else []),
-                *agent_args(args.kind, args.model, args.effort, seeded)]
+                *agent_args(args.kind, args.model, args.effort, seeded, window)]
         created = mux.open_lane(args.name, workspace, cwd, created, moved_cwd=bool(args.wt_branch), env=env,
                                 argv=argv, generation=generation)
         pane, tab = created["root_pane"]["pane_id"], created["tab"]["tab_id"]
@@ -637,18 +623,15 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # The model and effort of the start, and the session it resumed (the only place that ID is kept:
                 # never in the log, the ledger or the output).
                 **({"model": args.model} if args.model else {}), **({"effort": args.effort} if args.effort else {}),
+                **({"autocompact": window} if window else {}),
                 **({"role": role} if (role := getattr(args, "role", None)) else {}),  # resolved already (routing.py)
-                # Delegation nests at most one coordinator level: a root's lane is depth 1 (a coordinator lane's
-                # grant to orchestrate, `orchestrate`, only with role coordinator), a coordinator lane's is depth 2,
-                # its `parent` named, and never orchestrates (api.coordinator_grant reads these, scope.py too).
+                # Its place in the tree: depth (a root's lane 1, a coordinator lane's one deeper, `parent` named)
+                # and, with role coordinator, the grant to orchestrate (api.coordinator_grant reads these, the
+                # status tree and close --cascade the `parent`; depth_refusal bounded the depth).
                 **lane_depth(role),
                 # The role's primary it switched from and why (routed_check): shown by status, history, result.
                 **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),
-                # A candidate role's vendor pair (routing.Vendors.record): `--implementer <this lane>` reads `kind`
-                # and `model` above, a test-author lane's recovery its implementer vendor.
-                **({"vendors": vendors} if (vendors := getattr(args, "vendor_pair", None)) else {}),
                 **({"resume": resume} if resume else {}),
-                **({f"{args.kind}_untrusted": unsaved} if unsaved else {}),
                 **({"session": ctx.MACHINE["session"]} if ctx.MACHINE and mux.name == "herdr" else {}),
                 **({"backend": mux.name} if mux.name != "herdr" else {}),
                 **({} if ctx.MACHINE else {ROUTE_KEY: route})}
@@ -678,12 +661,8 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 raise LaneError(f"{args.name}: start record changed; stopped without updating it")
             state_path(args.name, ".sent").unlink(missing_ok=True)
             ledger.append(args.name, "start", pane=pane, coordinator=coordinator, kind=args.kind, cwd=cwd,
-                          # the model: `--implementer <lane>` tells a closed lane's vendor from this event
                           model=args.model, machine=ctx.MACHINE["label"] if ctx.MACHINE else None, by=coordinator,
                           role=getattr(args, "role", None), fallback=getattr(args, "fallback_from", None),
-                          vendors=getattr(args, "vendor_pair", None),
-                          # the branch: a later implementer on it is checked against this test author's vendor
-                          branch=args.wt_branch,
                           **({"resumed": True} if resume else {}), **identity_fields(data))
             if event := getattr(args, "admission_event", None):  # a lane_admission warning, or --force over budget
                 ledger.append(args.name, "admission", by=coordinator, **event)
@@ -703,7 +682,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                                 f"with {read_command(args.name)}); never sign in for them", 3) from None
             if "agent_not_ready" not in str(error):
                 raise
-            started = dialog = True  # the root runs, on a dialog: the lane stays for the coordinator
+            started = True  # the root runs, on a dialog: the lane stays for the coordinator
             # agy, Codex: the trust dialog came despite the session's trust, or without it
             if args.kind in ("claude", "agy", "codex"):
                 trust = accept_trust(args.name, pane, cwd, args.kind)  # or exit 3 as below
@@ -737,8 +716,6 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 if not same_identity(current, data):
                     return False
                 current.pop("starting", None)
-                if dialog:  # what its harness saved may be the lane's doing (the trust a close forgets)
-                    current["startup_dialog"] = True
                 return True
 
             with contextlib.suppress(OSError):

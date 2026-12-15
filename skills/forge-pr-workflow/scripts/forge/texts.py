@@ -30,26 +30,25 @@ status  Move issue N to the Project status that [status].<step> maps, e.g.
 open    Open a draft PR for the current branch, which must already be pushed
         to the owning remote, with a `Refs #N` (or `Closes #N`) line, and
         comment its link on the issue. An open PR for the branch is reused.
+        The base is --base, else the configured `develop` branch, else the
+        default branch (a develop -> default promotion PR is opened by hand).
         PRs are not added to the Project.""",
     "ready": """\
 ready   Run only after the user asked for review: mark the draft PR ready,
         move every issue it closes or refers to (`Refs #N`) to the `ready`
-        status, and comment the PR link on them. With [tests] in the policy,
-        first the test-authoring check (see config), which stops before
-        anything changes.""",
+        status, and comment the PR link on them.""",
     "finish": """\
 finish  Run only after the user asked to finish this PR. In order, stopping at
         the first step that needs a human:
-          1. the PR targets the default branch and its head equals --head; the
+          1. the PR targets the default branch (or the configured `develop`
+             branch, see below) and its head equals --head; the
              default and feature worktrees are clean (untracked included);
              with --config-from-head, allowed only when the PR itself changes
              .agents/forge.toml (bootstrap of a new or changed policy), the
              policy is read from --head instead of the default branch (same
-             repo and remote required; a head without [tests] keeps the
-             default branch's [tests]); deleteBranchOnMerge stops unless
+             repo and remote required); deleteBranchOnMerge stops unless
              --delete-branches; requested changes, a required review and
-             conflicts stop; with [tests] in the policy in force, the
-             test-authoring check (see config) stops too;
+             conflicts stop;
           2. mark the PR ready if it is a draft;
           3. checks on the head. Without `required_checks`: pending, failed,
              canceled or skipped stop; no checks at all stop unless
@@ -92,7 +91,18 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              (with --delete-branches: `wt remove <branch>`, which deletes only a
              merged branch, and delete the remote branch in one push leased on
              --head, so a branch that moved past it is kept).
-        An already merged PR with the same head resumes at step 5.""",
+        An already merged PR with the same head resumes at step 5.
+        A PR into the configured `develop` branch: step 1 as above (a clean
+        develop worktree too, when one exists); step 3 needs no check and
+        ignores required_checks, but any check pending, failed or canceled
+        stops; step 4 merges directly (no merge queue); steps 5 to 7 are
+        replaced by a fast-forward of the local develop worktree (or a fetch
+        of <remote>/develop): no issue is closed and no machine or post_merge
+        runs, since the default branch has not changed. The change reaches it
+        with the stage's promotion PR (develop -> default branch), finished
+        as any PR into the default branch except that the long-lived develop
+        branch survives it: --delete-branches and deleteBranchOnMerge stop
+        before the merge, and step 8 keeps its worktree and branch.""",
     "config": """\
 Repository policy, optional: .agents/forge.toml on the owning remote's default
 branch, read with `git show` after a fetch, whichever worktree runs the command
@@ -109,6 +119,11 @@ finish --config-from-head.
                            # (not the account's primary email); unset: GitHub's
   project = "Title"        # only when the repository links several Projects
   merge_queue = false      # true when the default branch requires a merge queue
+  develop = "develop"      # opt-in: feature PRs target this long-lived branch
+                           # (open's base; finish merges them with no check
+                           # required, no issue closing and no machine sync)
+                           # and reach the default branch with one promotion
+                           # PR per batch, opened by hand
   required_checks = ["required-checks-pr"]
                            # check names finish requires on the head; then
                            # skipped checks not listed here do not block. Unset:
@@ -123,36 +138,5 @@ finish --config-from-head.
                            # further keys are steps for `status`; never `done`
   [post_merge]             # after finish's fast-forwards: run in the checkout
   command = "make sync"    # here and on each saved machine (zsh -lc
-  timeout = 900            # there), seconds per machine, at most 3600
-  [tests]                  # opt-in: independent test authoring (ready, finish)
-  policy = "required"      # the only value; remove [tests] to turn it off
-  test_paths = ["tests/**", "**/conftest.py"]
-                           # test files, fixtures, fakes (required)
-  doc_paths = ["docs/**", "README.md"]
-                           # documentation (default none)
-                           # Patterns match the whole repository-relative
-                           # path: `*` and `?` within a directory, `**`
-                           # across directories (`**/` also none).
-With [tests], ready and finish (before merging; an already merged PR resumes
-without it) refuse unless the PR body has one "## Test authoring" section:
-either `Mode: independent` or `Mode: post-impl` with `Author:` (the test-author
-lane and its harness/model), `Vendor: <implementer> -> <author>` (anthropic,
-google, openai; the same vendor twice also needs `Same-vendor-approval:`) and
-`Kill-check:` (the command: fails on the base by assertion, passes on the
-head; post-impl: the mutation it kills), and at least one changed file
-matches test_paths; or one `Exemption:` with its proof:
-docs-only (every changed file matches doc_paths), test-only (every changed
-file matches test_paths), pure-refactor (no changed file matches test_paths;
-`Tests:` the unchanged suite run), config-or-pin (`Reason:`), emergency
-(`Reason:`, `Follow-up: #N`) or lone-root (`Kill-check:`, `Review:` the
-cross-model or human review; a lone root is a root session that cannot start
-a lane, with no REX_BLOCK and no HERDR_ENV=1, never a coordinator that could
-delegate). Placeholders (pending, TBD, <...>, dashes, blank or backtick-wrapped
-blank values) do not count. In every case no commit of the PR may change both
-test_paths and other files; a merge commit counts with the files its own
-resolution changes (against git's automatic re-merge). The files come from
-`git diff` of the PR head against its merge
-base with the PR's base branch, fetched from the owning remote (never the
-API's capped list). Who wrote a commit is not checked: one git identity
-serves every lane, so that stays the coordinator's diff check.""",
+  timeout = 900            # there), seconds per machine, at most 3600""",
 }

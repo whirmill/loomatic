@@ -16,27 +16,32 @@
 #   a missing CLI, a timeout, an invalid model or a failed fallback stops the start, and a running lane is
 #   never restarted on another route.
 # - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort.
-# - `effort` is never xhigh or max here (refused); an explicit --effort on the command line stays the
-#   user's own choice.
+# - `effort` is never above [billing] max_effort (below; default high), here or on the command line.
 # - Explicit --model and --effort on the command line win over the table and pin the primary (no automatic
 #   fallback); an explicit --kind must be the role's own.
 # - A pi route needs `model` (Pi's login check needs it). agy model IDs may carry the effort, so leave
 #   `effort` out there.
 # - Without a `model`, the harness starts with the default of its own settings.
-# - test-author is the one role listed as ordered candidates, [[roles.test-author]] tables, each a route as
-#   above with at most one [roles.test-author.fallback] of its own (it follows the candidate it is under).
-#   `lane start --role test-author` needs the implementer's vendor (--implementer-role writer before the
-#   implementer lane exists, --implementer <lane> after, or --implementer-vendor anthropic|google|openai) and
-#   takes the first candidate of ANOTHER vendor, printing the pair (`VENDORS:`). Vendors: claude is anthropic,
-#   codex openai, agy by model ID or display name (gemini-*/"Gemini ..." google, claude-*/"Claude ..."
-#   anthropic; set `model` on agy candidates), pi by provider (google-ai-ultra google, openai-codex and openai openai, anthropic
-#   anthropic; openrouter/<vendor>/<model> and openrouter-alt/<vendor>/<model> by <vendor>: anthropic, google or
-#   openai); a candidate or fallback of no known vendor is refused. With no candidate of another vendor
-#   the start is refused unless --same-vendor-approved records the owner's approval; a candidate's fallback
-#   of the implementer's vendor is dropped likewise. A failed candidate is never replaced by the next one.
 #
 # The values below are a neutral starting point: every role runs on its harness's own default model, except
 # the Pi routes, which need a model. Replace <provider>/<model> with the account and model you actually use.
+
+# Billing settings (docs/orchestration-routing.md, "Billing settings"); every start passes them, with or without
+# --role, before its login check, and without this table the same defaults apply.
+# - metered: a metered route is a Pi provider outside PI_SUBSCRIPTIONS (billed per use; an aggregator such as
+#   OpenRouter always). "deny" refuses every one; "listed" allows only a [[billing.listed]] route started by its
+#   role from this table (never with an explicit --model/--effort, --resume or without --role); "allow" allows
+#   them all. A metered route never starts with --machine for now.
+# - max_effort: the highest effort a start may ask for (--effort, a table route, a Pi `:<thinking>` suffix).
+# Set a credit limit on every metered provider key you use.
+[billing]
+metered = "deny"
+max_effort = "high"
+# A listed route, e.g. a review on another vendor through an aggregator (with metered = "listed"):
+# [[billing.listed]]
+# role = "review"
+# provider = "<provider>"
+# model = "<model>"
 
 [roles.writer]   # implementation lanes
 kind = "claude"
@@ -57,30 +62,6 @@ effort = "high"
 kind = "codex"
 effort = "medium"
 
-[roles.harness-verify]   # runs that exercise the Pi harness itself
-kind = "pi"
-model = "<provider>/<model>"   # set your Pi model: a pi route without one is refused
-effort = "high"
-
 [roles.coordinator]   # coordinator lanes (sub-coordinators): one project's lanes, started from a root
 kind = "claude"
 effort = "high"
-
-# Independent tests of a behavioral change (docs/orchestration.md): the first candidate whose vendor differs
-# from the implementer's. With the writer above, the first one; for a codex implementation, the second.
-[[roles.test-author]]
-kind = "codex"
-effort = "high"
-
-[[roles.test-author]]
-kind = "claude"
-effort = "high"
-
-# A candidate with its own fallback, for example (an agy model ID carries the effort; a pi fallback names a
-# subscription provider):
-# [[roles.test-author]]
-# kind = "agy"
-# model = "gemini-<model>"
-# [roles.test-author.fallback]
-# kind = "pi"
-# model = "google-ai-ultra/<model>"

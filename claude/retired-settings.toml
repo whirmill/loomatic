@@ -8,6 +8,11 @@
 #   values = ["1"]                    # every value the baseline gave it
 #
 # allow/deny: permissions.allow/permissions.deny rules the baseline once added.
-keys = []
 allow = []
 deny = []
+
+# The effort pin: CLAUDE_CODE_EFFORT_LEVEL outranks --effort, so every lane ran at high whatever it asked for (#160).
+# maxEffortLevel caps the effort and effortLevel sets the starting value a lane's --effort changes.
+[[keys]]
+path = ["env", "CLAUDE_CODE_EFFORT_LEVEL"]
+values = ["high"]

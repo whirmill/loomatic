@@ -96,9 +96,6 @@ class MuxLaunchersTest(unittest.TestCase):
             self.assertIn(message, done.stderr)
         self.assertEqual(self.run_tool("mux", "frontend").returncode, 2)
         self.assertEqual(self.run_tool("mux", "--help").returncode, 0)
-        handoff_help = self.run_tool("mux", "handoff", "--help")
-        self.assertEqual(handoff_help.returncode, 0)
-        self.assertIn("--adopt-lanes", handoff_help.stdout)
 
     def test_backend_set_writes_this_machines_choice(self) -> None:
         config = self.home / ".config/mux/config.toml"
@@ -170,7 +167,7 @@ class MuxLaunchersTest(unittest.TestCase):
         (directory / f"{parts[-1]}.json").write_text("{}\n")
 
     def test_no_choice_stops_what_needs_a_backend(self) -> None:
-        # Issue #142: there is no built-in backend. Outside a session, without MUX_BACKEND or this machine's
+        # There is no built-in backend. Outside a session, without MUX_BACKEND or this machine's
         # config.toml (a temporary HOME has none), a command that creates something exits 2 naming the fix, and runs
         # nothing: no Herdr tool, no Rex module.
         tree = self.rex_tree()

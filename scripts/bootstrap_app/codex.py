@@ -14,7 +14,7 @@ from bootstrap_sync import atomic_write_bytes
 import skill_selection
 from loomatic_paths import RECEIPT_NAME
 from render_contracts import installed_contract
-from render_codex_config import render_codex_config
+from render_codex_config import billing_notes as codex_billing_notes, render_codex_config
 
 from .core import path_relative_to_home, unique_backup_destination
 
@@ -191,6 +191,8 @@ class CodexMixin:
             dry_run=self.runner.dry_run,
         )
         self.runner.log(message)
+        for note in codex_billing_notes(self.repo_root, self.home):
+            self.runner.log(note)
         self.seed_codex_default_rules()
         self.disable_codex_daemon_updater()
         self.pin_codex_daemon()

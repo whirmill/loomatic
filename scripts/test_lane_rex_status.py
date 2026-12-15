@@ -152,7 +152,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertTrue(rows[0]["orphaned"])
 
     def test_with_no_backend_chosen_record_keyed_commands_follow_their_records(self) -> None:
-        # Issue #142: no built-in backend. Outside any session, without MUX_BACKEND or this machine's config (HOME
+        # No built-in backend. Outside any session, without MUX_BACKEND or this machine's config (HOME
         # is a temporary one without config.toml), `lane` runs each lane's command on its record's backend, and
         # stops what needs a backend of its own (start, whoami) with exit 2 and the fix, before doing anything.
         record = self.start("lane-r")  # a Rex lane, started from its Rex coordinator's block
@@ -191,21 +191,18 @@ class LaneRexStatusTest(LaneRexTestCase):
         refused = self.lane("read", "lane-none", **none)
         self.assertEqual(refused.returncode, 2, refused.stderr)
         self.assertIn("no lane record names one", refused.stderr)
-        # close: each on its own multiplexer (a live coordinator is still respected: --take-over, as anywhere).
+        # close: each on its own multiplexer.
         for name in ("lane-r", "herdr-x"):
-            done = self.lane("close", name, "--take-over", **none)
+            done = self.lane("close", name, **none)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
         self.assertFalse((self.lanes / "herdr-x.lane").exists())
 
-    def test_close_from_rex_respects_a_live_herdr_coordinator(self) -> None:
+    def test_close_from_rex_closes_a_live_herdr_coordinators_lane(self) -> None:
+        """#159: a live Herdr coordinator never blocks a close from a Rex pane."""
         self.herdr_backend_lane_record("herdr-x", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-x",))
-        refused = self.lane("close", "herdr-x", **herdr)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn(f"started by coordinator pane {HERDR_COORDINATOR}, which is still open", refused.stdout)
-        self.assertTrue((self.lanes / "herdr-x.lane").exists())
-        done = self.lane("close", "herdr-x", "--take-over", **herdr)
+        done = self.lane("close", "herdr-x", **herdr)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("closed and released", done.stdout)
         # Its coordinator itself (a Herdr pane running `lane` on Rex) may close it.
@@ -219,16 +216,12 @@ class LaneRexStatusTest(LaneRexTestCase):
         done = self.lane("close", "herdr-z", **herdr)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
-    def test_lane_close_respects_a_live_rex_coordinator(self) -> None:
+    def test_lane_close_from_herdr_closes_a_live_rex_coordinators_lane(self) -> None:
+        """#159: a live Rex coordinator never blocks a close from a Herdr pane outside its terminal."""
         record = self.start("lane-h")
         herdr = self.with_herdr()
-        refused = self.lane("close", "lane-h", tool=HERDR_LANE, MUX_BACKEND="herdr", REX_BLOCK="", HERDR_PANE_ID=HERDR_COORDINATOR,
-                            **herdr)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn(f"started by coordinator pane {CALLER}, which is still open", refused.stdout)
-        self.assertIn(record["pane_id"], self.rex_state()["blocks"])
-        # From its Rex coordinator's terminal (Herdr running inside Rex), lane may close it.
-        done = self.lane("close", "lane-h", tool=HERDR_LANE, MUX_BACKEND="herdr", HERDR_PANE_ID=HERDR_COORDINATOR, **herdr)
+        done = self.lane("close", "lane-h", tool=HERDR_LANE, MUX_BACKEND="herdr", REX_BLOCK="", HERDR_PANE_ID=HERDR_COORDINATOR,
+                         **herdr)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
 

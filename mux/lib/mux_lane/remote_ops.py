@@ -36,7 +36,6 @@ from .state import (
     records_locked, same_identity, set_record_allow, start_record, state_dir, state_path, update_record,
     write_json,
 )
-from .trust import SAVED_TRUST, trust_release, untrusted
 from .waiting import file_wait
 from .watching import follow_here, lane_row, poll_lanes, spec_tracker
 
@@ -114,7 +113,7 @@ def remote_op(args: argparse.Namespace) -> dict:
             # here without a login shell.
             herdr_path = shutil.which("herdr")
             answer = {"ok": True, "login": preflight(args.kind, args.model, over_ssh=True), "cwd": str(cwd.resolve()),
-                      "rex": rex_paths(args.kind), **version_fields(), "heavy": heavy_report(live=True) or {},
+                      "rex": rex_paths(args.kind), **version_fields(), "heavy": heavy_report(live=True, cpu=True) or {},
                       "herdr": os.path.abspath(herdr_path) if herdr_path else None, "guard": guard_paths()}
         elif args.op == "status-batch":  # every lane of one coordinator's `status` on this machine
             answer = status_batch(json.loads(args.data or "[]"))
@@ -166,7 +165,7 @@ def remote_op(args: argparse.Namespace) -> dict:
         elif args.op == "checkpoints":  # the baseline (counts) and, past a baseline, the new texts
             answer = checkpoint_news(marker)
         elif args.op == "heavy":
-            answer = heavy_report(live=True) or {}
+            answer = heavy_report(live=True, cpu=True) or {}
         elif args.op == "read":  # this machine's Herdr: the lane runs here
             text, error = screen_text(args.lane or "", args.lines)
             answer = {"text": text} if text is not None else {"ok": False, "error": error}
@@ -370,18 +369,6 @@ def publish_mirror(lane: str, raw: str | None) -> dict:
                 if any(row.get("pane_id") == prior.get("pane_id") or row.get("label") == lane
                        and (session != prior_session or row.get("pane_id") != data["pane_id"]) for row in rows):
                     raise LaneError("the prior mirror may still have a pane; left untouched")
-        # What this machine's agy or Codex did not trust before the lane's start: close forgets it if the
-        # harness saved it by then. Noted here, before the runner or Herdr starts the harness; kept
-        # when the same lane records again.
-        for kind in SAVED_TRUST:
-            data.pop(f"{kind}_untrusted", None)
-        kind = data.get("kind")
-        if kind in SAVED_TRUST and isinstance(data.get("cwd"), str):
-            key = f"{kind}_untrusted"
-            kept = prior.get(key) if prior is not None and same_identity(prior, data) else None
-            unsaved = kept if isinstance(kept, list) else untrusted(kind, data["cwd"])
-            if unsaved:
-                data[key] = unsaved
         with records_locked():
             write_json(mirror, {**data, "lane": lane, "recorded": time.time()})
     prune_state()
@@ -516,14 +503,8 @@ def close_mirror(lane: str, pane: str | None, data: str | None, timeout_ms: int)
             # identity and route in either case; the coordinator needs both to trust the pane close.
             # Evidence only when the coordinator affirmatively attests a confirmed start ("confirmed": true);
             # an older coordinator sends no such field, so its close leaves the directory legacy here.
-            # Its agy or Codex is gone: forget the trust it saved while it ran. "agy" too for a
-            # coordinator that reads only that key.
-            # Only after a start that stopped on a dialog, which this coordinator's record attests.
-            note = trust_release({**record, "startup_dialog": spec.get("startup_dialog") is True})
             return {**remove_mirror_claimed(lane, expected, evidence=spec.get("confirmed") is True),
                     **identity_fields(expected), "closed": True, "pane": closed_pane, **route_fields(session),
-                    **({"trust": note} if note else {}),
-                    **({"agy": note} if note and record.get("kind") == "agy" else {}),
                     **({"jobs_stopped": stopped[0]} if stopped and stopped[0] else {}),
                     **({"jobs": archived} if archived else {})}
     except (LaneError, OSError) as error:

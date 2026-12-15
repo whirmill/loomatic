@@ -85,12 +85,10 @@ class LaneRexDialogTest(LaneRexTestCase):
         self.assertIn("fake agy ready", self.screen(self.record("lane-b")["pane_id"]))
         self.assertFalse(any(call[0] == "send-key" for call in self.calls()))
         self.assertFalse(self.agy_settings().exists(), "session-only trust is never saved")
-        self.assertEqual(self.record("lane-b")["agy_untrusted"], [os.path.realpath(self.cwd)])
         closed = self.lane("close", "lane-b")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertNotIn("agy no longer trusts", closed.stdout)  # nothing was saved, nothing to forget
 
-    def test_agy_dialog_is_answered_under_the_rule_and_close_forgets_only_what_agy_saved(self) -> None:
+    def test_agy_dialog_is_answered_under_the_rule_and_close_keeps_what_agy_saved(self) -> None:
         env = self.agy_rule(trusted=True)
         real = os.path.realpath(self.cwd)
         self.agy_settings().parent.mkdir(parents=True)
@@ -106,22 +104,18 @@ class LaneRexDialogTest(LaneRexTestCase):
         self.assertEqual([call for call in self.calls() if call[0] == "send-key"], [["send-key", "-b", block, "enter"]])
         self.assertIn("trusted", self.screen(block))
         self.assertIn(real, json.loads(self.agy_settings().read_text())["trustedWorkspaces"])
-        self.assertIs(self.record("lane-a")["startup_dialog"], True)  # the trust agy saves is the lane's doing
+        saved = self.agy_settings().read_text()
+        self.assertNotIn("startup_dialog", self.record("lane-a"))
         closed = self.lane("close", "lane-a")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertIn(f"agy no longer trusts {real}", closed.stdout)
-        self.assertEqual(json.loads(self.agy_settings().read_text()),
-                         {"model": "m", "permissions": {"allow": ["command(git)"]}, "trustedWorkspaces": ["/elsewhere"],
-                          "unknownKey": {"k": [1]}})
-        self.assertEqual(self.agy_settings().stat().st_mode & 0o777, 0o600)
-        self.assertEqual([path.name for path in self.agy_settings().parent.iterdir()], ["settings.json"])
+        self.assertNotIn("no longer trusts", closed.stdout)
+        self.assertEqual(self.agy_settings().read_text(), saved)  # close never edits agy's settings (#159)
 
         # Trusted before the lane: kept at close.
         self.agy_settings().write_text(json.dumps({"trustedWorkspaces": [str(self.cwd), real]}))
         done = self.lane("start", "lane-b", "--kind", "agy", "--cwd", str(self.cwd), FAKE_AGENT_MODE="agy-trust",
                          FAKE_AGY_IGNORE_SETTINGS="1", **env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertNotIn("agy_untrusted", self.record("lane-b"))
         closed = self.lane("close", "lane-b")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertNotIn("agy no longer trusts", closed.stdout)
@@ -152,27 +146,6 @@ class LaneRexDialogTest(LaneRexTestCase):
                       done.stderr)
         self.assertFalse(any(call[0] == "send-key" for call in self.calls()))
         self.assertIn("Sign in with Google", self.screen(self.record("lane-a")["pane_id"]))  # the lane stays
-
-    def test_an_agy_lane_the_session_trust_took_through_forgets_no_trust_at_close(self) -> None:
-        # No dialog at the start: agy saved nothing for the lane, so a trust the user gives by hand the main
-        # checkout the lane shares while it runs stays at close, though agy did not trust it at the lane's start.
-        env = self.agy_rule(trusted=True)
-        real = os.path.realpath(self.cwd)
-        done = self.lane("start", "lane-a", "--kind", "agy", "--cwd", str(self.cwd), "--share-cwd",
-                         FAKE_AGENT_MODE="agy-trust", **env)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence("lane-a"))
-        self.assertIn("agy workspace trusted for this session only", done.stdout)
-        self.assertFalse(any(call[0] == "send-key" for call in self.calls()))
-        self.assertEqual(self.record("lane-a")["agy_untrusted"], [real])
-        self.assertNotIn("startup_dialog", self.record("lane-a"))
-        self.agy_settings().parent.mkdir(parents=True)
-        by_hand = json.dumps({"trustedWorkspaces": ["/elsewhere", real], "other": 1})
-        self.agy_settings().write_text(by_hand)
-        closed = self.lane("close", "lane-a")
-        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertNotIn("agy no longer trusts", closed.stdout)
-        self.assertNotIn("agy trust cleanup skipped", closed.stdout)
-        self.assertEqual(self.agy_settings().read_text(), by_hand)
 
     def test_agy_dialog_without_the_rule_exits_3_unanswered(self) -> None:
         env = self.agy_rule(trusted=False)
@@ -215,19 +188,17 @@ class LaneRexDialogTest(LaneRexTestCase):
         self.assertIn("fake codex ready", self.screen(self.record("lane-b")["pane_id"]))
         self.assertFalse(any(call[0] == "send-key" for call in self.calls()))
         self.assertFalse(self.codex_config().exists(), "session-only trust is never saved")
-        self.assertEqual(self.record("lane-b")["codex_untrusted"], [os.path.realpath(self.cwd)])
         closed = self.lane("close", "lane-b")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertNotIn("Codex no longer trusts", closed.stdout)  # nothing was saved, nothing to forget
 
-    def test_codex_dialog_in_a_worktree_is_answered_under_the_rule_and_close_forgets_what_codex_saved(self) -> None:
+    def test_codex_dialog_in_a_worktree_is_answered_under_the_rule_and_close_keeps_what_codex_saved(self) -> None:
         env = self.agy_rule(trusted=True)
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(self.cwd)]
         alone = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}  # no signing, no hooks
         subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "init"], check=True, env=alone)
         worktree = self.tmp / "project.wt"
         subprocess.run([*git, "worktree", "add", "-q", "-b", "wt", str(worktree)], check=True, env=alone)
-        main, real = os.path.realpath(self.cwd), os.path.realpath(worktree)
+        main = os.path.realpath(self.cwd)
         before = ('model = "m"\n\n[projects."/elsewhere"]\ntrust_level = "trusted"\n\n'
                   '# mine\n[mcp_servers.x]\ncommand = "x"\n')
         self.codex_config().parent.mkdir(parents=True)
@@ -242,60 +213,30 @@ class LaneRexDialogTest(LaneRexTestCase):
         block = self.record("lane-a")["pane_id"]
         self.assertEqual([call for call in self.calls() if call[0] == "send-key"], [["send-key", "-b", block, "enter"]])
         self.assertIn("trusted", self.screen(block))
-        self.assertEqual(self.record("lane-a")["codex_untrusted"], [real, main])
-        self.assertIs(self.record("lane-a")["startup_dialog"], True)  # the trust Codex saves is the lane's doing
+        self.assertNotIn("startup_dialog", self.record("lane-a"))
         self.assertIn(f'[projects."{main}"]', self.codex_config().read_text())
+        saved = self.codex_config().read_text()
         closed = self.lane("close", "lane-a")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertIn(f"Codex no longer trusts {main}", closed.stdout)
-        self.assertEqual(self.codex_config().read_text(), before)
-        self.assertEqual(self.codex_config().stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("no longer trusts", closed.stdout)
+        self.assertEqual(self.codex_config().read_text(), saved)  # close never edits Codex's config (#159)
 
-        # Trusted before the lane (Codex's saved root): no dialog, nothing recorded, kept at close.
+        # Trusted before the lane (Codex's saved root): no dialog, kept at close.
         trusted = before + f'\n[projects."{main}"]\ntrust_level = "trusted"\n'
         self.codex_config().write_text(trusted)
         done = self.lane("start", "lane-b", "--kind", "codex", "--cwd", str(worktree), FAKE_AGENT_MODE="codex-folder",
                          FAKE_CODEX_IGNORE_OVERRIDE="1", **env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence("lane-b"))
-        self.assertEqual(self.record("lane-b")["codex_untrusted"], [real])
         closed = self.lane("close", "lane-b")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertNotIn("Codex no longer trusts", closed.stdout)
         self.assertEqual(self.codex_config().read_text(), trusted)
-
-    def test_a_codex_lane_the_session_trust_took_through_forgets_no_trust_at_close(self) -> None:
-        # No dialog at the start: Codex saved nothing for the lane, so a trust the user gives the shared main
-        # checkout by hand while the lane runs stays at close, though it had no entry at the lane's start.
-        env = self.agy_rule(trusted=True)
-        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(self.cwd)]
-        alone = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "init"], check=True, env=alone)
-        worktree = self.tmp / "project.wt"
-        subprocess.run([*git, "worktree", "add", "-q", "-b", "wt", str(worktree)], check=True, env=alone)
-        main, real = os.path.realpath(self.cwd), os.path.realpath(worktree)
-        done = self.lane("start", "lane-a", "--kind", "codex", "--cwd", str(worktree), FAKE_AGENT_MODE="codex-folder",
-                         **env)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence("lane-a"))
-        self.assertIn("Codex folder trusted for this session only", done.stdout)
-        self.assertFalse(any(call[0] == "send-key" for call in self.calls()))
-        self.assertEqual(self.record("lane-a")["codex_untrusted"], [real, main])
-        self.assertNotIn("startup_dialog", self.record("lane-a"))
-        self.codex_config().parent.mkdir(parents=True)
-        by_hand = f'[projects."{main}"]\ntrust_level = "trusted"\n'
-        self.codex_config().write_text(by_hand)
-        closed = self.lane("close", "lane-a")
-        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertNotIn("Codex no longer trusts", closed.stdout)
-        self.assertNotIn("Codex trust cleanup skipped", closed.stdout)
-        self.assertEqual(self.codex_config().read_text(), by_hand)
 
     def test_codex_dialog_without_the_rule_exits_3_unanswered(self) -> None:
         env = self.agy_rule(trusted=False)
         done = self.lane("start", "lane-a", "--kind", "codex", "--cwd", str(self.cwd), FAKE_AGENT_MODE="codex-folder",
                          FAKE_CODEX_IGNORE_OVERRIDE="1", **env)
         self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
-        # Answered by hand after the exit 3, its trust is the lane's doing: the close may forget it.
-        self.assertIs(self.record("lane-a")["startup_dialog"], True)
         self.assertIn("left unanswered: no checkout with origin github.com/o/r is trusted", done.stderr)
         self.assertFalse(any(call[0] == "send-key" for call in self.calls()))
         self.assertFalse(self.codex_config().exists())

@@ -16,23 +16,93 @@ name roles and never models.
   fallback only as a commented example): copy it there and set your routes.
 - **Shape:** one `[roles.<role>]` table per role, with `kind` (`agy`, `claude`, `codex` or `pi`) and optional
   `model` and `effort`, and at most one `[roles.<role>.fallback]` with the same keys
-  ([declared fallback](#declared-fallback-and-quota-markers)). The roles are `writer`, `review`, `ops`,
-  `harness-verify` and `test-author` (below); `test-author` alone is an ordered list of candidates
-  ([test-author routing](#test-author-routing-relative-to-the-implementers-vendor)).
+  ([declared fallback](#declared-fallback-and-quota-markers)). The roles are `writer`, `review` and `ops`
+  (below).
 - **Use:** `lane start <name> --role <role> --cwd <repo> --wt-branch <type>/<slug>` passes the route as
   `--kind`, `--model` and `--effort` and prints `role <role>: <kind> / <model> / <effort> (from <table>)`.
   Explicit `--model` and `--effort` win over the table and pin that route (no automatic fallback); an explicit
   `--kind` must be the role's own (its model and effort belong to that kind).
-- **Refused before anything is created:** an unknown role, a missing table or entry, a key other than `kind`,
+- **Refused before anything is created:** an unknown or retired role, a missing table or entry, a key other than `kind`,
   `model`, `effort` and one `fallback` table (an alternative, a list, a fallback of a fallback), a `pi` route
-  without a model (Pi's login check needs one) and `xhigh` or `max` effort in the table. An explicit `--effort` on the command line stays the
-  user's own decision.
+  without a model (Pi's login check needs one) and an effort above the table's `max_effort`
+  ([billing settings](#billing-settings)), in the table or on the command line.
 - **Only the declared fallback:** a role has one route and at most one fallback the user declared. Beyond the
   [fallback rules](#declared-fallback-and-quota-markers), a failed harness, login, model or quota fails the
   start as it would with the same explicit flags; nothing picks another role's route, model, provider or
   effort (see [failure](#provider-or-model-failure-stop-and-ask)).
 - Roles without a route (a researcher, a one-off) start with explicit `--kind/--model/--effort`.
 - Always check the `model:` line `lane start` prints before running `lane brief` and `lane send`.
+
+## Billing settings
+
+Every policy limit on what a lane may spend is a setting, with prudent defaults; raising one is the user's
+decision on that machine. They live in two places.
+
+**Lane routes: `[billing]` in the routing table** (the same machine-local `routing.toml`):
+
+```toml
+[billing]
+metered = "deny"      # "deny" (default), "listed" or "allow"
+max_effort = "high"   # default high
+
+[[billing.listed]]    # with metered = "listed": one approved metered route per entry
+role = "review"
+provider = "<provider>"
+model = "<model>"
+```
+
+- **Metered route:** a Pi provider outside `PI_SUBSCRIPTIONS` (`google-ai-ultra`, `openai-codex`) is billed per
+  use, an aggregator such as OpenRouter always. A `claude`, `codex` or `agy` route runs on its CLI's subscription
+  login (the harness billing defaults below).
+- **One validator** (`routing.check_billing`) checks every attempted route of `lane start` before its login check:
+  the role's route, explicit `--kind/--model/--effort`, `--resume` and a declared fallback alike, and the same
+  defaults apply without a table. Refused, with nothing created and no login run here or on another machine:
+  - a Pi `--model` without `<provider>/<model>` (Pi would pick its own default: ambiguous), and a resumed Pi
+    session without one (unresolvable);
+  - an `--effort`, a table effort or a Pi `--model <provider>/<model>:<thinking>` suffix above `max_effort`, or
+    an effort no harness knows;
+  - a metered route unless `metered` allows it: `deny` refuses every one; `listed` allows only a
+    `[[billing.listed]]` route started by that role from the table (the same provider with another role, model,
+    an explicit `--model` or `--effort`, a resume or a start without `--role` is refused); `allow` allows them
+    all, printing a `billing:` line;
+  - a metered route with `--machine`, whatever `metered` says: until remote forwarding lands, a listed review
+    route starts on the coordinator's own machine.
+- **Credit limits:** set a credit limit on every metered provider key you use (OpenRouter and other providers
+  offer one per key), so a listed or allowed route cannot spend more than you decided.
+
+**Harness billing defaults: installed, overridable.** The installer writes them into each harness's settings:
+Claude Code's effort cap (`maxEffortLevel: "high"`), fast mode off, the subscription login
+(`forceLoginMethod: "claudeai"`), no native fallback model (`fallbackModel: []`) and blanked API credential
+variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, the Bedrock, Vertex and Foundry
+switches); Antigravity's AI credits off (`useG1Credits: false`); Codex's ChatGPT login
+(`forced_login_method = "chatgpt"`). A machine that decides otherwise overrides them machine-locally:
+
+- Claude Code and Antigravity: `~/.config/loomatic/billing.local.toml` (an
+  [overlay](bootstrap.md) target), read only by the installer's mergers, never by a harness:
+
+  ```toml
+  [claude]
+  maxEffortLevel = "xhigh"   # low, medium, high, xhigh or max
+  fastMode = false
+  forceLoginMethod = "claudeai"
+  fallbackModel = []
+
+  [claude.env]               # true: blanked (default); false: left to the environment
+  ANTHROPIC_API_KEY = true
+
+  [antigravity]
+  useG1Credits = false
+  ```
+
+  Only these billing settings are taken; any other key or value (a permission, a hook, a credential value) is
+  refused before anything is written. A credential never goes in this file: `[claude.env]` only says whether
+  the installer blanks the variable.
+- Codex: `~/.codex/config.local.toml`, as before.
+
+The override wins over the baseline inside each merger; root-only orchestration does not move: Claude's
+`Agent` denial and native memories off, Codex's `multi_agent`, `multi_agent_v2` and memories off are applied
+last, and a conflicting value in `config.local.toml` is reported as not applied. Every overridden default is
+reported in the install log and in `bootstrap.py doctor` (`billing`).
 
 ## Roles
 
@@ -41,8 +111,6 @@ name roles and never models.
 | `writer` | implementation: code, docs and the tests of its change in its own worktree, within the brief's write scope ([tests and review](orchestration.md#tests-and-review)) |
 | `review` | a read-only review in its own pinned worktree (`--read-only`, `--wt-branch review/<slug> --base <sha>`; a branch someone else wrote: at the default branch, read with `git diff`/`show`) |
 | `ops` | operations and observation: gates, suite reruns, read-only checks, benchmarks, cleanup surveys, failure triage; it reports evidence and never decides |
-| `harness-verify` | runs that must exercise the Pi harness itself |
-| `test-author` | retired from the process ([principle 13](principles.md#13-tested-changes-and-cross-vendor-review)); the role stays in the routing code until its removal (#155) ([test-author routing](#test-author-routing-relative-to-the-implementers-vendor)) |
 
 The coordinator is the root the user starts directly, not a lane: its harness and model are the user's
 session, and the root contract's first paragraph names them (rendered from the machine's
@@ -66,15 +134,16 @@ lane start <slug> --role ops --cwd <repo> --wt-branch <type>/<slug>
 lane brief <slug> --task <task.md> --read-only --check "<cmd>"
 lane send <slug> --brief --timeout-min 30
 
-# Pi harness verification (the plan may name another model: an explicit --model wins)
-lane start <slug> --role harness-verify --cwd <repo> --wt-branch <type>/<slug>
+# Pi harness verification: no role, the plan names the route
+lane start <slug> --kind pi --model <provider>/<model> --effort <effort> --cwd <repo> --wt-branch <type>/<slug>
 ```
 
 Harness notes (`lane start --help`):
 
 - `--effort` translates to `--effort` (`claude`, `agy`), `-c model_reasoning_effort=` (`codex`) and
   `--thinking` (`pi`). agy model IDs can carry the effort (`agy models` lists them): leave `effort` out there.
-- `--model` is required for `--kind pi` (`pi auth check --model <MODEL> --json --no-refresh`).
+- `--model <provider>/<model>` is required for `--kind pi` (`pi auth check --model <MODEL> --json --no-refresh`;
+  [billing settings](#billing-settings)).
 - Folder trust for Codex and agy lanes follows one rule, answered or pre-empted for the session only: [workspace
   trust](orchestration-coordination.md#startup-steps).
 
@@ -84,8 +153,9 @@ An `ops` lane is the coordinator's operator and observer: it runs the exact comm
 reports verifiable evidence (command, head SHA, exit code, log path, verbatim failures); it never decides and
 never changes shared state.
 
-- **Yes:** merge gates under `lane-heavy` as a mux-job (`check_all.py --changed --runtime-only` per pull request,
-  the full `check_all.py --changed` on the default branch after a batch), suite reruns,
+- **Yes:** merge gates under `lane-heavy` as a mux-job (the full `check_all.py --changed` per feature pull request
+  into `develop`, `check_all.py --changed --runtime-only` on a promotion pull request, `--changed --machine` on the
+  default branch after a promotion), suite reruns,
   read-only post-merge checks on every machine, benchmarks, cleanup *surveys* (candidates with evidence),
   gate-log triage (a "flake" verdict counts only after the coordinator confirms it), follow-up issue *drafts*
   in the result file (the coordinator files them).
@@ -108,58 +178,6 @@ never changes shared state.
   <commit-sha>`), reading the diff, tests, and acceptance criteria, never the writer's transcript. A branch someone else
   wrote is reviewed from a default-branch worktree and read as data, never checked out or run
   ([read-only review worktrees](orchestration-coordination.md#startup-steps)).
-
-## Test-author routing: relative to the implementer's vendor
-
-The process no longer uses a `test-author` lane ([principle 13](principles.md#13-tested-changes-and-cross-vendor-review)):
-a behavioral change's tests are its implementer's. This section documents the role's routing, which stays in the
-code until its removal (#155). The role picks a route of another vendor than the implementer's, so it is an
-ordered list of candidates instead of one route:
-
-```toml
-[[roles.test-author]]          # first candidate
-kind = "agy"
-model = "gemini-<model>"
-[roles.test-author.fallback]   # this candidate's own declared fallback (optional, one)
-kind = "pi"
-model = "google-ai-ultra/<model>"
-
-[[roles.test-author]]          # second candidate
-kind = "claude"
-effort = "high"
-```
-
-- **Vendor of a route:** `claude` is anthropic and `codex` openai whatever the model; `agy` by its model ID or
-  display name (`gemini-*` or `Gemini ...` google, `claude-*` or `Claude ...` anthropic; no model: unknown, as
-  agy hosts both); `pi` by the provider of `<provider>/<model>` (`google-ai-ultra`
-  google, `openai-codex` and `openai` openai, `anthropic` anthropic;
-  `openrouter/<vendor>/<model>` or `openrouter-alt/<vendor>/<model>` by `<vendor>`: `anthropic`, `google` or `openai`, any other unknown). A candidate or a candidate's fallback of
-  no known vendor refuses the table (`routing.vendor()` in `mux/lib/mux_lane/routing.py`).
-- **The implementer's vendor:** test first, before the implementer lane exists, `--implementer-role <role>`
-  (usually `writer`) takes the vendor of that role's route in this table (its primary); a missing role, a
-  candidate role or a route of no known vendor refuses the start. Post-impl, `--implementer <lane>` reads that
-  lane's start record (`kind`, `model`), else its last `start` event (`lane history`; the event carries the
-  model since this role exists), so a closed implementer still counts; `--implementer-vendor
-  anthropic|google|openai` names it without a lane (a coordinator's own direct fix: the coordinator's vendor).
-  The three exclude each other; without one, `--role test-author` refuses.
-- **The pick:** the first candidate of another vendor. `start` prints the route line and then
-  `VENDORS: role test-author: implementer <v> (<source>) -> test-author <v>`, and keeps the pair in the start
-  record (`vendors`) and its start event.
-- **Same vendor fails closed:** when no candidate is of another vendor the start is refused, unless
-  `--same-vendor-approved` records the owner's approval (then the first candidate runs, and the `VENDORS:`
-  line says `SAME VENDOR`; record the approval in the PR's `Same-vendor-approval:` line). A chosen candidate's
-  fallback of the implementer's vendor is dropped the same way.
-- **No alternatives:** the list is a choice by vendor, not a set of routes to try. A candidate that fails
-  (login, quota) takes only its own declared fallback under the [fallback rules](#declared-fallback-and-quota-markers);
-  it is never replaced by the next candidate. `--kind` and `--model` are refused with this role (start without
-  `--role` for an explicit route, and record both vendors in the PR); `--effort` pins as for any role.
-- **The implementer after it:** the start record and event keep the test author's `--wt-branch`. A later
-  `lane start ... --wt-branch <that branch>` of any other role (or none) is refused when the route it takes,
-  the declared fallback included, is of the recorded test author's vendor or of no known vendor, unless
-  `--same-vendor-approved` records the owner's approval (record it in the PR).
-- **Quota:** `lane quota mark test-author` is refused (several routes): mark the candidate's route key. A
-  failed test-author lane's recovery line repeats its `--implementer-vendor` and `--wt-branch`, and offers
-  no fallback that the pick dropped (of the implementer's vendor, without approval).
 
 ## Accounts and quota
 

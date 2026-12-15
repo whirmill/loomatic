@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from . import ctx
-from .config import ACCESS, CAPABILITIES, ROLES, VENDORS, CHECKPOINT_KINDS, CLOSE_WAIT_MIN, PRUNE_DAYS, RESULT_LINES
+from .config import ACCESS, CAPABILITIES, ROLES, CHECKPOINT_KINDS, CLOSE_WAIT_MIN, PRUNE_DAYS, RESULT_LINES
 from .errors import LaneError
 from .texts import COMMAND_HELP, TOPICS, USAGE, tool_words
 
@@ -26,8 +26,6 @@ NEEDS_LAUNCHER_BACKEND = ("start", "whoami")
 # Removed in #138, refused for one release with a pointer to what replaces them (not parser commands: `--help` omits them).
 REMOVED_COMMANDS = {"inventory": "prune --dry-run", "suspend": "start --resume SESSION",
                     "resume": "start --resume SESSION", "ack": "result LANE"}
-TAKE_OVER_HELP = ("make your pane this lane's coordinator first (another live coordinator's lane, which the "
-                  "lane_ownership guard warns about or refuses: lane help ownership)")
 
 
 class CommandParsers:
@@ -70,23 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
                             "(${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml); explicit --model/--effort win and "
                             "pin it, an explicit --kind must be the role's (coordinator without a route: explicit "
                             "--kind, --model and --effort, all three); its declared fallback only on a failed "
-                            "login check or a quota marker, always printed (FALLBACK:); test-author: the first of "
-                            "its candidates of another vendor than the implementer's, printed (VENDORS:)")
-    implementer = begin.add_mutually_exclusive_group()
-    implementer.add_argument("--implementer", metavar="LANE",
-                             help="with --role test-author: the implementer lane whose start record (else its last "
-                                  "start event here) gives the vendor the test author must differ from")
-    implementer.add_argument("--implementer-role", metavar="ROLE",
-                             help="with --role test-author: the implementer's role, whose route in the routing "
-                                  "table gives the vendor (test-first: before the implementer lane exists)")
-    implementer.add_argument("--implementer-vendor", choices=VENDORS,
-                             help="with --role test-author: the implementer's vendor, without a lane record (a "
-                                  "coordinator's direct fix: its own vendor)")
-    begin.add_argument("--same-vendor-approved", action="store_true",
-                       help="with --role test-author: the owner approved a test author of the implementer's vendor "
-                            "(record it in the PR); taken only when no candidate of another vendor exists. With "
-                            "--wt-branch: the owner approved an implementer of the vendor of that branch's test "
-                            "author (refused otherwise)")
+                            "login check or a quota marker, always printed (FALLBACK:)")
     switch = begin.add_mutually_exclusive_group()
     switch.add_argument("--fallback", action="store_true",
                         help="with --role: start on the role's declared fallback route")
@@ -95,8 +77,10 @@ def build_parser() -> argparse.ArgumentParser:
     begin.add_argument("--cwd", required=True, help="the lane's worktree")
     begin.add_argument("--model", help="model to pass to the CLI (Pi: also needed for the login check)")
     begin.add_argument("--effort", help="reasoning effort (Codex model_reasoning_effort, Claude and agy --effort, Pi --thinking)")
-    begin.add_argument("--workspace", help="default: your own pane's workspace (with --machine: the workspace "
-                                           "there labeled like yours, created without focus when missing)")
+    begin.add_argument("--workspace", help="a workspace's (Rex: session's) ID or unique label, recorded as its ID; "
+                                           "an unknown one is refused. Default: your own pane's workspace (with "
+                                           "--machine: the workspace there labeled like yours, created without "
+                                           "focus when missing)")
     begin.add_argument("--machine", help={"rex": "a Rex host (rex hosts): start the lane on its Rex server",
                                           None: "a Rex host (rex hosts) on Rex, a saved Herdr machine (herdr "
                                                 "machine list) on Herdr: start the lane there"}.get(
@@ -106,8 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="capabilities the lane's brief grants, exported as LOOMATIC_LANE_ALLOW: "
                             + ", ".join(CAPABILITIES))
     begin.add_argument("--force", action="store_true",
-                       help="start even when the target machine is over its load or lane budget (recorded in the lane "
-                            "history)")
+                       help="start even when the target machine is over its CPU, load or lane budget (recorded in the "
+                            "lane history)")
     begin.add_argument("--wt-branch", metavar="BRANCH",
                        help="--cwd is the repository: start in BRANCH's Worktrunk worktree there, created when "
                             "missing (wt switch [--create] --no-cd --no-hooks, on the lane's machine), tracking "
@@ -125,8 +109,6 @@ def build_parser() -> argparse.ArgumentParser:
     end.add_argument("--wait", action="store_true", help="wait for a working lane to stop, then close it")
     end.add_argument("--timeout-min", type=float, default=CLOSE_WAIT_MIN,
                      help=f"bound for --wait (default {CLOSE_WAIT_MIN})")
-    end.add_argument("--take-over", action="store_true",
-                     help="close a lane another live coordinator pane started")
     end.add_argument("--stop-jobs", action="store_true",
                      help="stop the lane's running mux-jobs first (else a lane with one is refused)")
     end.add_argument("--cascade", action="store_true",
@@ -154,11 +136,9 @@ def build_parser() -> argparse.ArgumentParser:
     copier.add_argument("lane")
     copier.add_argument("source", type=Path, help="a file on this machine")
     copier.add_argument("--name", help="file name there (default: the source's)")
-    copier.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
     granter = commands.add_parser("allow", help="change a running lane's capabilities: +CAP or -CAP")
     granter.add_argument("lane")
     granter.add_argument("changes", nargs="+", metavar="+CAP|-CAP")
-    granter.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
     briefer = commands.add_parser("brief", help="write the lane's assignment: your task plus the standing lane rules")
     briefer.add_argument("lane")
     briefer.add_argument("--task", type=Path, required=True, metavar="FILE",
@@ -175,7 +155,6 @@ def build_parser() -> argparse.ArgumentParser:
     briefer.add_argument("--forge", metavar="TEXT", help="the Git and forge authority it carries")
     briefer.add_argument("--result", type=Path, metavar="PATH",
                          help="absolute result path on the lane's machine (default: a new one in its directory)")
-    briefer.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
     watcher = commands.add_parser("watch", help="wait on several lanes: the first fresh result, checkpoint, "
                                                 "blocked lane or gone pane of any of them")
     watcher.add_argument("lanes", nargs="+")
@@ -241,7 +220,6 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--new-result", action="store_true",
                                  help="allocate a new result file in the lane's directory on its machine, name it "
                                       "in the prompt and wait on it (excludes --until-file)")
-            command.add_argument("--take-over", action="store_true", help=TAKE_OVER_HELP)
         command.add_argument("--timeout-min", type=float, default=60, help="bound for the wait (default 60)")
         command.add_argument("--until-file", type=Path, metavar="PATH",
                              help="absolute path: end only at a final RESULT: line in PATH, at blocked or at the timeout"
@@ -266,19 +244,14 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command in ("start", "send", "wait", "close", "watch", "allow", "put", "brief"):
             from .api import refuse_in_lane
             from .backend import LocalPanes
-            # The caller's panes, asked once for both checks: the ownership guard (ownership.judge) runs in each
-            # driving command once its own arguments are valid.
+            # The caller's panes, asked once.
             args.here = LocalPanes()
-            # A coordinator lane (its record's grant) orchestrates its own lanes.
-            sub = refuse_in_lane(args.command, here=args.here, coordinator_ok=True)
-            if sub is not None:
-                from .scope import check_scope, check_sub_start, check_sub_take_over
-                check_sub_take_over(sub, getattr(args, "take_over", False))
-                if args.command == "start":
-                    check_sub_start(sub, args)
-                else:
-                    check_scope(sub, args.command, args.names if args.command == "close" else args.lanes
-                                if args.command == "watch" else [args.lane])
+            # A coordinator lane (its record's grant) orchestrates too.
+            refuse_in_lane(args.command, here=args.here, coordinator_ok=True)
+            if args.command == "start":  # the one depth check (LANE_MAX_DEPTH), before anything is created
+                from .starting import depth_refusal
+                if reason := depth_refusal(args.name, getattr(args, "role", None)):
+                    raise LaneError(reason)
         if args.command == "start":
             from .processes import async_list
             from .routing import plan as route_plan
@@ -346,7 +319,7 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             return show_result(args.lane, args.file, args.lines)
         if args.command == "put":
             from .assignment import put
-            return put(args.lane, args.source, args.name, take_over=args.take_over, here=args.here)
+            return put(args.lane, args.source, args.name)
         if args.command == "history":
             if args.lines <= 0:
                 parser.error("--lines must be positive")
@@ -359,7 +332,7 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             return brief(args)
         if args.command == "allow":
             from .assignment import allow
-            return allow(args.lane, args.changes, take_over=args.take_over, here=args.here)
+            return allow(args.lane, args.changes)
         if args.command == "watch":
             from .watching import watch_main
             return watch_main(args, parser)
@@ -394,9 +367,8 @@ def main() -> int:
         print(f"{ctx.TOOL} {argv[0]}: removed in #138; use `{ctx.TOOL} {REMOVED_COMMANDS[argv[0]]}`.", file=sys.stderr)
         return 2
     if argv[:1] == ["allow"] and len(argv) > 2 and "--" not in argv:
-        # `-CAP` is a change, not an option; --take-over stays one
-        rest = [word for word in argv[2:] if word != "--take-over"]
-        argv = [*argv[:2], *(["--take-over"] if len(rest) < len(argv) - 2 else []), "--", *rest]
+        # `-CAP` is a change, not an option
+        argv = [*argv[:2], "--", *argv[2:]]
     args = parser.parse_args(argv)
     if args.command == "help":
         return show_help(args.topic)

@@ -94,15 +94,6 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   plain string, so it goes even if you had also added it yourself. Antigravity and Pi keep the same kind of list
   (`antigravity/retired-settings.toml`, `pi/retired-settings.toml`; shared code in
   `scripts/harness_config.py`).
-  The machine report (`scripts/check_machines.py`) compares only this managed
-  part on every machine with what origin/main's baseline and retired list would
-  sync (`claude_config.managed_projection` and `settings_drift`): a changed
-  managed leaf or missing rule, a missing or changed lane guard group (exactly
-  the managed hooks, in their order) and a retired setting still present each
-  warn, with `bootstrap.py install --yes --skip-dependency-install --components
-  claude` as the remedy; local additions never warn, and a file a sync would
-  refuse (an `apiKeyHelper`, invalid JSON) is a note. The probe compares on the
-  machine and returns names and states only, never a value.
   Conflicting managed files are backed up; settings are private (0600).
 - `attribution: false`: no `Co-Authored-By` trailer in commits and no "Generated
   with Claude Code" line in PRs; commits show only your identity and signature.
@@ -126,17 +117,10 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   use `mux-job`, `mux-service` and `run_in_background`; outside a lane that is the only rule,
   and a command without a backgrounding `&` candidate returns at once. Friction against mistakes, not a security boundary
   ([lane authority](orchestration.md#lane-authority)).
-- Foreground advice group (`hooks.PreToolUse` on `Bash`, `~/.local/lib/mux/foreground_advice.py`, mux
-  component; issue #66): warn-only, in every session. When a command not run in the background starts, at a
-  command-word position, Docker (`docker`, `podman`), another machine (`ssh`, `scp`, `rsync`, `mosh`,
-  `rex -S`), an install (brew, npm, pnpm, yarn, `uv sync`/`uv tool install`, pip, `bootstrap.py install`), a test
-  suite (pytest beyond one test file or with `-n`, `check_all.py`) or a network fetch without a timeout (`curl`,
-  `wget`, `git clone`), it adds context telling the session to run it as a `mux-job` or with `run_in_background`.
-  Commands run by `mux-job`, `mux-service`, `herdr-service`, `lane` or `lane-heavy` are not advised, nor a
-  heredoc's body (data; the command owning it and those after its terminator line are). Codex and Pi get the same
-  classifier with their own mechanism ([Codex](codex.md), [Pi](pi-harness.md)). It never
-  refuses: no decision is printed, and an error, an unreadable payload or a missing script print nothing. A
-  shell `case` on those words skips `python3` for every other command.
+- Retired hook scripts (the foreground advice, `~/.local/lib/mux/foreground_advice.py`, #159): sync removes
+  every form of their group an earlier sync wrote (`harness_config.drop_hook_matching`: a command naming the
+  script single-quoted, beside no other path but the hooks' interpreter), keeping every other hook, matcher and
+  the order; a form you edited stays and is reported.
 - Root notifier groups (`hooks.PreToolUse` on `AskUserQuestion`, `hooks.Notification` on
   `permission_prompt`): after `mux notify on` a root session's question or permission prompt
   goes to the machine-local ntfy server; in a lane or while off they return at once
@@ -174,9 +158,12 @@ writers require separate Worktrunk worktrees. Native `claude --worktree` and
 through `wt switch --create` / `wt remove` ([Worktrunk policy](orchestration.md#worktrunk));
 `.claude/worktrees` is not used. A read-only instruction remains behavioral, not an OS sandbox.
 
-High effort is also applied with native `CLAUDE_CODE_EFFORT_LEVEL=high` because
-newer models can ignore the legacy user-level `effortLevel`. `maxEffortLevel=high` caps higher levels; fallback chain is empty and
-fast mode is off. Model aliases track upstream versions, not immutable model IDs.
+Effort: `effortLevel=high` is the starting value, which a lane's `--effort` changes, and `maxEffortLevel=high` is
+the cap Claude clamps every request to (`/effort`, `--effort`, a model default). There is no
+`CLAUDE_CODE_EFFORT_LEVEL` pin: it outranks `--effort`, so every lane ran at high whatever it asked for, and sync
+removes the `high` an earlier one wrote (`claude/retired-settings.toml`). The cap is a
+[billing setting](orchestration-routing.md#billing-settings) (`billing.local.toml`), and `lane start` refuses an
+effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off. Model aliases track upstream versions, not immutable model IDs.
 
 ## Lean context
 
@@ -279,6 +266,9 @@ Delegated lanes start lean whatever the shell says: `lane start` passes
 `--no-chrome` and exports `ENABLE_CLAUDEAI_MCP_SERVERS=false` in the lane's pane
 ([orchestration](orchestration.md)). Neither switch is
 `disableClaudeAiConnectors`, which no other scope or variable can turn back on.
+A lane on an Opus `--model` whose role is not `coordinator` also starts with
+`--autocompact 600k`, so it compacts at 600K tokens; a coordinator keeps the
+full 1M window (issue #142).
 
 ## Lean tools
 

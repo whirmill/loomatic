@@ -21,14 +21,14 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 - Shell first with bounded output; no extra tool, skill, MCP server, plugin or hook without an identified gap
   and the owner's decision; plain CLIs with JSON or noninteractive flags over MCP servers and plugins.
 - Root-only orchestration: no native subagents, agent teams, custom schedulers or API bridges; delegation
-  never broadens authority and nests at most one coordinator level (a sub-coordinator lane); the coordinator
-  owns authority and acceptance.
+  never broadens authority and nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1, one
+  level below the root: a sub-coordinator lane); the coordinator owns authority and acceptance.
 - Fail closed where a mistake is costly: never loosen a refusal (lane authority guard, routing, overlay,
   profile, hook Python) to make something pass.
 - No paid usage, `xhigh`/`max` effort or automatic model/provider fallback without the user's decision; the
   one exception is a subscription fallback the user declared for `lane start --role`, always reported, never
   moving a running lane.
-- Rex and Herdr are peers (goal, #141; no built-in default backend, #142): core orchestration
+- Rex and Herdr are peers (goal, #141; no built-in default backend): core orchestration
   changes land on both; a native extra goes in `docs/mux.md`'s capability table, and a command needing it on
   the other backend exits 69 naming the gap (in code for `mux-service closed`; the capability flags are in
   `mux_shared.py`), never a poor emulation.
@@ -49,8 +49,8 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 - `python3 scripts/bootstrap.py install --yes [--skip-dependency-install]`: install or refresh into `$HOME`.
 - `python3 scripts/bootstrap.py install --yes --changed-since installed`: sync only what changed since the last
   full install.
-- `python3 scripts/check_all.py`: the local gate, pytest around (`--changed`, `--runtime-only`, `--impacted`, `--machine`,
-  `--jobs`, `-- PYTEST-ARGS`); `uv run pytest scripts/test_<area>.py` for focused tests; `uv run ruff check` to lint.
+- `python3 scripts/check_all.py`: the local gate, pytest around (`--changed`, `--runtime-only`, `--jobs`,
+  `-- PYTEST-ARGS`); `uv run pytest scripts/test_<area>.py` for focused tests; `uv run ruff check` to lint.
 - `python3 scripts/render_contracts.py [--write]`: check or regenerate the root contracts.
 
 Flags are in each command's `--help`; components, overlays and validation in `docs/bootstrap.md`.
@@ -64,11 +64,12 @@ and through `scripts/test_script_checks.py` the `scripts/check_*.py` gates, `scr
 with `node`) and the suites that need a process of their own. Keep them hermetic: temporary homes, never real user
 state; a PATH with system directories comes from `gate_python.system_path()`.
 
-The gate is split (`docs/orchestration.md`): a lane runs only the focused tests of its area. A pull request needs
-`python3 scripts/check_all.py --changed --runtime-only` on the workstation plus CI's `pr-gate` green on its head commit
-(Ubuntu: ruff and `check_all.py --impacted`, the tests its changed paths select through `scripts/impacted_tests.toml`,
-the full suite when one is not covered); CI's `main-gate` runs the full suite on every push to main and `full-gate` on
-macOS and Linux nightly; `check_all.py --changed --machine <label>` runs on main after merges.
+The gate is split (`docs/orchestration.md`, the develop flow): a lane runs only the focused tests of its area. Feature
+pull requests target `develop` and run no CI: before their merge, the lane's focused tests, `python3
+scripts/check_all.py --changed` on the workstation and the review. Each plan stage reaches main with one `develop ->
+main` promotion pull request, which needs `check_all.py --changed --runtime-only` on the workstation plus CI's
+`pr-gate` (Ubuntu: ruff and the full suite) green on its head commit; `full-gate` runs the full suite on macOS and
+Linux nightly; `check_all.py --changed` runs on main after a promotion.
 Pending, skipped or failed CI is never passing; report a failed Linux job too. Fix Linux issues when observed.
 
 ## Commits and pull requests

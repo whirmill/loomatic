@@ -254,8 +254,8 @@ Pi's root state in Rex's tab tooltip is Pi's own report; its running waits are c
 | machine (`herdr --machine`) | host (`rex hosts`, `rex -S HOST`, `rex server install ssh://HOST`) |
 
 `rex hosts --json` lists the saved hosts (label and `endpoints`, in the order to
-try them). `forge-task finish`, the machine report and `check_all.py --machine`
-read them before the Herdr machines and drive a host over its `ssh://` endpoint
+try them). `forge-task finish` reads
+them before the Herdr machines and drive a host over its `ssh://` endpoint
 (`rex hosts add LABEL ssh://user@host`). See
 [the saved machine list](orchestration.md#the-saved-machine-list-rex-hosts-and-herdr-machines).
 

@@ -71,7 +71,7 @@ session. Concurrent manifests are unioned on rebase.
 Inside a delegated lane (`LOOMATIC_LANE`, or the lane's git shims on PATH) a
 sync pulls, imports, exports and commits in the shared clone but does not push:
 the lane's git guard refuses a push to the memory repository's `main` as a merge.
-It records `push: deferred (lane)`, which recall and the machine report treat as
+It records `push: deferred (lane)`, which recall treats as
 healthy; the next sync outside a lane pushes the commits it left. A deferred sync
 does not advance `last_ok` and does not clear a rekey's pending push.
 Other machines' repository paths never travel.
@@ -129,7 +129,7 @@ rows; incoming personal chunks are checked the same way before import. Any
 repository's session or `agent-memory sync` syncs it, a repository without a
 network origin included; a machine that never had personal notes creates the store
 on the first import, and an unused one creates nothing. A personal failure is
-recorded in `sync-state/personal.json`, named by recall and the machine report,
+recorded in `sync-state/personal.json`, named by recall,
 and never holds back the project's sync. Personal saves still need an explicit
 user request.
 

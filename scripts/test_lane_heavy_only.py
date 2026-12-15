@@ -11,8 +11,6 @@ Covers:
   LANE_BUDGET, DIR, DIR_REQUIRED, SLOT, WAIT_MIN, POLL_S, NICE, BIN, and `check_all.hermetic_env`).
 - `wt-hydrate`: outside a slot re-execs through `lane-heavy` only; with `lane-heavy` absent refuses (exit 69)
   naming `lane-heavy` and the `mux` component; ignores `HERDR_HEAVY_SLOT`.
-- `check_machines`: reports heavy slots and lane budget with no `herdr-heavy` installed and never names
-  `herdr-heavy`.
 - Texts: `lane help all`, `lane-heavy --help`, `lane-heavy` error/timeout messages, `lane status`, and
   `lane start` load-check text contain none of `herdr-heavy`, `HERDR_HEAVY_`, `/tmp/herdr-heavy`.
 """
@@ -545,95 +543,6 @@ def test_wt_hydrate_reexecs_through_lane_heavy_only_and_refuses_without_it() -> 
         assert helped.returncode == 0, helped.stderr
         for token in FORBIDDEN_HEAVY_TOKENS:
             assert token not in helped.stdout, f"{token!r} still in `wt-hydrate --help`"
-
-
-# ---------------------------------------------------------------------------
-# E. `check_machines` (PR 2)
-# ---------------------------------------------------------------------------
-
-
-def test_check_machines_reports_lane_heavy_slots_without_herdr_heavy() -> None:
-    """`check_machines` probes `lane-heavy status --json` with no `herdr-heavy` installed, reports its slots
-    and lane budget, never names `herdr-heavy`, and ignores a decoy `herdr-heavy` if present."""
-    with tempfile.TemporaryDirectory() as raw:
-        root = Path(raw).resolve()
-        home = root / "home"
-        commit = subprocess.run(
-            ["git", "-C", str(REPO), "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
-        ).stdout.strip()
-
-        def populate_home(target: Path, lane_heavy_payload: dict) -> None:
-            local_bin = target / ".local/bin"
-            write_fakes(local_bin, {
-                "lane-heavy": f"#!/bin/sh\necho '{json.dumps(lane_heavy_payload)}'\n",
-            })
-            state = target / ".local/state/loomatic"
-            state.mkdir(parents=True)
-            (state / "installed.json").write_text(json.dumps({
-                "format": 1, "commit": commit, "components": ["mux"], "dependencies": [],
-            }))
-            (target / ".config/zsh").mkdir(parents=True)
-            (target / ".config/zsh/secrets.zsh").write_text("")
-            (target / ".config/git").mkdir(parents=True)
-            (target / ".config/git/allowed_signers").write_text("me ssh-ed25519 AAAA\n")
-            for harness in ("claude", "codex", "pi", "antigravity"):
-                key = target / f".ssh/id_ed25519_{harness}_github.pub"
-                key.parent.mkdir(parents=True, exist_ok=True)
-                key.write_text("ssh-ed25519 AAAA\n")
-            (target / ".ssh/id_ed25519_herdr_auth").write_text("key\n")
-            for login in (
-                ".claude/.credentials.json", ".codex/auth.json", ".pi/agent/auth.json", ".config/gh/hosts.yml",
-            ):
-                path = target / login
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("{}\n")
-
-        populate_home(home, {"max": 4, "lane_budget": 9, "lane_budget_source": "LANE_HEAVY_LANE_BUDGET"})
-        assert not (home / ".local/bin/herdr-heavy").exists()
-
-        runner = (
-            "import importlib.util, json, sys\n"
-            "from pathlib import Path\n"
-            "sys.dont_write_bytecode = True\n"
-            f"root = Path({str(REPO)!r})\n"
-            "spec = importlib.util.spec_from_file_location('check_machines', root / 'scripts/check_machines.py')\n"
-            "check = importlib.util.module_from_spec(spec)\n"
-            "sys.modules['check_machines'] = check\n"
-            "spec.loader.exec_module(check)\n"
-            "manifest = {'defaults': {'components': {'default': ['mux']}}, "
-            "'components': {'mux': {'kind': 'sync'}}, 'dependencies': {}}\n"
-            f"ref = check.Reference('origin/main', {commit!r}, manifest, [], [], [], 'github.com/o/r')\n"
-            "machine = check.Machine('local (this machine)')\n"
-            "check.probe(machine, ref)\n"
-            "lines = check.report(machine, ref, [machine])\n"
-            "print(json.dumps({'seen': {'heavy_max': (machine.seen or {}).get('heavy_max'), "
-            "'lane_budget': (machine.seen or {}).get('lane_budget'), "
-            "'lane_budget_source': (machine.seen or {}).get('lane_budget_source')}, 'lines': lines}))\n"
-        )
-
-        # Case 1: Only lane-heavy installed (no herdr-heavy anywhere).
-        env = clean_env(home, home / ".local/bin")
-        assert shutil.which("herdr-heavy", path=env["PATH"]) is None
-        proc = subprocess.run([sys.executable, "-B", "-c", runner], env=env, capture_output=True, text=True, timeout=30)
-        assert proc.returncode == 0, f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
-        data = json.loads(proc.stdout)
-        assert data["seen"]["heavy_max"] == 4, data
-        assert data["seen"]["lane_budget"] == 9, data
-        report_text = "\n".join(data["lines"])
-        assert "lane-heavy 4 slots" in report_text, report_text
-        assert "lane budget 9 (LANE_HEAVY_LANE_BUDGET)" in report_text, report_text
-        for token in FORBIDDEN_HEAVY_TOKENS:
-            assert token not in report_text, f"{token!r} in check_machines output: {report_text!r}"
-
-        # Case 2: Decoy herdr-heavy beside lane-heavy is ignored.
-        write_fakes(home / ".local/bin", {
-            "lane-heavy": "#!/bin/sh\necho '{\"max\": 4, \"lane_budget\": 7}'\n",
-            "herdr-heavy": "#!/bin/sh\necho '{\"max\": 99, \"lane_budget\": 99}'\n",
-        })
-        proc2 = subprocess.run([sys.executable, "-B", "-c", runner], env=env, capture_output=True, text=True, timeout=30)
-        assert proc2.returncode == 0, proc2.stderr
-        data2 = json.loads(proc2.stdout)
-        assert data2["seen"]["heavy_max"] == 4 and data2["seen"]["lane_budget"] == 7, data2
 
 
 # ---------------------------------------------------------------------------

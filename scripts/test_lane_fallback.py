@@ -369,6 +369,10 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertIn("2. lane start rev-n --role review --fallback --cwd /w/tree; 3. lane send rev-n "
                       "<its prompt again> (it had no brief from lane brief).", text)
         self.assertNotIn("existing brief", text)
+        # A lane started on --wt-branch: the restart keeps its branch (moved from test_lane_test_author.py, #155).
+        self.record("rev-b", role="review", cwd="/w/wt-feat-x", branch="feat/x")
+        text, _ = quota.on_failure("rev-b", ALLOWANCE, "wait")
+        self.assertIn("2. lane start rev-b --role review --fallback --cwd /w/wt-feat-x --wt-branch feat/x;", text)
         # Already on its role's fallback: no second one, so no --fallback restart.
         self.record("rev-f", role="review", cwd="/w/tree", model="openai-codex/gpt-6.1-sol",
                     fallback={"primary": {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon"}, "reason": "x"})
@@ -784,7 +788,13 @@ class QuotaWaitRexTests(LaneRexTestCase):
         self.assertEqual(self.markers(), [])
 
     def test_a_pi_lane_without_a_model_sets_no_dead_marker(self) -> None:
-        self.start("rev-m", kind="pi")  # no --model: no route key
+        # No --model, no route key. A pi start without one is refused since #160, so this is a lane recorded
+        # without one (an older start): its record loses the model it started with.
+        self.start("rev-m", kind="pi", model="google-ai-ultra/gemini-4-neon")
+        path = self.lanes / "rev-m.lane"
+        record = json.loads(path.read_text())
+        del record["model"]
+        path.write_text(json.dumps(record))
         done = self.lane("send", "rev-m", f"error:{ALLOWANCE}", "--until-file", str(self.tmp / "result.md"),
                          "--timeout-min", "1")
         self.assertIn("QUOTA: pi reports Google AI Ultra allowance; no marker set", done.stdout, done.stderr)

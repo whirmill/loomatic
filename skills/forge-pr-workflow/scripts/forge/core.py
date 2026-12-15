@@ -39,7 +39,7 @@ class Repo:
     source: str = "defaults"      # the Config line: where the policy was read
     warning: str | None = None
     merge_author: str | None = None  # "git": the merge commit's author email is this checkout's user.email
-    tests: Any = None  # testing.TestPolicy of [tests], checked at ready and before finish merges; None: off
+    develop: str | None = None    # the long-lived branch feature PRs target (opt-in); main gets it by promotion
 
 
 def strip_gh_hint(text: str) -> str:

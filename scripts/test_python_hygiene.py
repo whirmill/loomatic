@@ -676,7 +676,8 @@ class GateTests(Base):
 
 # Hook commands exactly as a sync before the hooks' interpreter moved (commit 2a169b9) wrote them, frozen here as
 # literals for a home at /HOME (@MISSING@: its missing-interpreter line; @HARNESS@: claude or codex), never derived
-# from the production helpers, so a drift in harness_config.legacy_hook_command cannot follow them unseen.
+# from the production helpers or hook_fixtures, so a drift in hook_fixtures.legacy_hook_command cannot follow them
+# unseen.
 PRE_MOVE_MISSING = (
     "dotfiles: no Python 3.11+ recorded at /HOME/.local/lib/dotfiles/python3 (the interpreter of the managed "
     "hooks): rerun python3 scripts/bootstrap.py install --yes --skip-dependency-install from the dotfiles checkout "
@@ -760,6 +761,18 @@ def pre_move_groups(home: Path) -> dict[str, dict]:
     }
 
 
+def dropped(home: Path, group: dict, script: str) -> bool:
+    """Whether sync's managed entries rule (harness_config.drop_hook_matching) removes `group`, a matcher group a sync
+    wrote running `script` (home-relative), whole."""
+    from harness_config import drop_hook_matching
+    return drop_hook_matching({"Event": [group]}, home / script, home=home) == {}
+
+
+def in_form(group: dict, form) -> dict:
+    """`group` with each hook command as `form` (a hook_fixtures earlier form) gives it."""
+    return {**group, "hooks": [{**hook, "command": form(hook["command"])} for hook in group["hooks"]]}
+
+
 class UpgradeTests(Base):
     def test_engram_sync_replaces_the_bare_python3_hook_with_exactly_one(self) -> None:
         settings = self.home / ".claude/settings.json"
@@ -790,21 +803,16 @@ class UpgradeTests(Base):
         import contextlib
         import io
         import tomllib
-        import claude_config
         from bootstrap import BootstrapApp
-        from harness_config import lane_guard_hooks, lane_session_hooks, legacy_hooks, notify_hooks
-        from harness_config import foreground_advice_hooks
+        from harness_config import LANE_GUARD, LANE_SESSION, lane_guard_hooks, lane_session_hooks, notify_hooks
         home = self.home
         old = pre_move_groups(home)
-        # What sync matches them by is still exactly what the pre-move sync wrote (the last, oldest form of each;
-        # Engram's hooks test no lane marker, so the rename left them alone: that one form only).
-        self.assertEqual(legacy_hooks(home, lane_guard_hooks(home, "claude"))["PreToolUse"][-1], old["claude_guard"])
-        self.assertEqual(legacy_hooks(home, lane_guard_hooks(home, "codex"))["PreToolUse"][-1], old["codex_guard"])
-        self.assertEqual(legacy_hooks(home, engram_config.managed_hooks(home, "claude")),
-                         {"SessionStart": [old["claude_engram_start"]], "PostCompact": [old["claude_engram_compact"]]})
-        self.assertEqual(legacy_hooks(home, engram_config.managed_hooks(home, "codex")),
-                         {"SessionStart": [old["codex_engram"]]})
-        self.assertEqual(legacy_hooks(home, lane_session_hooks(home))["SessionStart"][-1], old["codex_session"])
+        # Exactly what the pre-move sync wrote is a managed invocation sync drops (the managed entries rule).
+        for name, script in (("claude_guard", LANE_GUARD), ("codex_guard", LANE_GUARD), ("codex_session", LANE_SESSION),
+                             ("claude_engram_start", engram_config.HOOK_TARGET),
+                             ("claude_engram_compact", engram_config.HOOK_TARGET),
+                             ("codex_engram", engram_config.HOOK_TARGET)):
+            self.assertTrue(dropped(home, old[name], script), name)
         local = {"hooks": [{"type": "command", "command": "local-hook"}]}
         settings = home / ".claude/settings.json"
         settings.parent.mkdir(parents=True)
@@ -820,11 +828,6 @@ class UpgradeTests(Base):
         self.assertIn(str(home / FORMER_HOOK_PYTHON), codex.read_text())
 
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"],
-                         {"PreToolUse": "in an earlier sync's form"})
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -840,23 +843,21 @@ class UpgradeTests(Base):
         guard = lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"]
         engram = engram_config.hook_command(home, "claude")
         self.assertEqual(commands(settings), {
-            "PreToolUse": ["local-hook", guard, notify_hooks(home)["PreToolUse"]["hooks"][0]["command"],
-                           foreground_advice_hooks(home)["PreToolUse"]["hooks"][0]["command"]],
+            "PreToolUse": ["local-hook", guard, notify_hooks(home)["PreToolUse"]["hooks"][0]["command"]],
             "Notification": [notify_hooks(home)["Notification"]["hooks"][0]["command"]],
             "SessionStart": ["local-hook", engram], "PostCompact": [engram]})
         self.assertEqual(commands(codex), {
-            "PreToolUse": ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"],
-                           foreground_advice_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
+            "PreToolUse": ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
             "SessionStart": [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"],
                              engram_config.hook_command(home, "codex")]})
         for path in (settings, codex):
             self.assertNotIn(str(home / FORMER_HOOK_PYTHON), path.read_text(), path)
             self.assertIn(str(home / HOOK_PYTHON), path.read_text(), path)
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {})
 
-    def test_drift_names_a_leftover_former_group_and_never_a_hand_mixed_one(self) -> None:
-        # Drift names only what sync drops (drop_hook: a group running the former command alone), here beside the
-        # current group; a group mixing it with a local hook is kept by sync, so drift never names it.
+    def test_sync_drops_a_leftover_former_group_and_keeps_a_hand_mixed_one(self) -> None:
+        # Sync drops a group running the former command alone, here beside the current group; from a group mixing it
+        # with a local hook it drops only that hook (drop_hook_matching), keeping the local one, the matcher and the
+        # group's place.
         from unittest import mock
         import claude_config
         from harness_config import lane_guard_hooks
@@ -864,42 +865,34 @@ class UpgradeTests(Base):
         current = lane_guard_hooks(home, "claude")["PreToolUse"]
         legacy = pre_move_groups(home)["claude_guard"]
         mixed = {"matcher": "^Bash$", "hooks": [*legacy["hooks"], {"type": "command", "command": "local-hook"}]}
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
         settings = home / ".claude/settings.json"
         settings.parent.mkdir(parents=True)
 
-        def synced(groups: list[dict]) -> tuple[dict[str, str], list[dict]]:
-            """settings_drift's hooks for PreToolUse `groups`, and the PreToolUse groups sync would write."""
+        def synced(groups: list[dict]) -> list[dict]:
+            """The PreToolUse groups sync would write for PreToolUse `groups`."""
             settings.write_text(json.dumps({"hooks": {"PreToolUse": groups}}))
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}):
                 [write] = [write for write in claude_config.plan(ROOT, home) if write.path == settings]
-            return claude_config.settings_drift(home, spec)["hooks"], json.loads(write.content)["hooks"]["PreToolUse"]
+            return json.loads(write.content)["hooks"]["PreToolUse"]
 
-        drift, kept = synced([current, legacy])
-        self.assertEqual(drift, {"PreToolUse": "in an earlier sync's form"})
+        kept = synced([current, legacy])
         self.assertNotIn(legacy, kept, "sync drops it")
         self.assertEqual(kept[0], current)
-        drift, kept = synced([current, mixed])
-        self.assertEqual(drift, {}, "a hand-mixed group is not legacy drift")
-        self.assertIn(mixed, kept, "sync keeps it")
-        self.assertEqual(kept[:2], [current, mixed])
+        kept = synced([current, mixed])
+        self.assertEqual(kept[:2], [current, {"matcher": "^Bash$", "hooks": [{"type": "command", "command": "local-hook"}]}],
+                         "sync drops only the former hook from the mixed group")
 
 
     def test_a_home_synced_before_the_lane_rename_ends_with_one_managed_group_per_event(self) -> None:
         """Review of PR #160 (codex 2, gemini S2; PR-A2 folded in): the guard, lane session and root notifier groups
         a sync before the rename wrote (lane marker DOTFILES_LANE alone, PRE_RENAME_*) are replaced by the current
         ones, never doubled, beside local groups; Engram's are untouched; a second sync changes
-        nothing, and drift names a leftover. Mutations caught: drop_legacy_hooks matching only the pre-move form
-        (earlier_forms without former_lane_command), and claude_config not dropping the notify groups."""
+        nothing. Mutations caught: claude_config not dropping the notify groups."""
         import contextlib
         import io
         import tomllib
-        import claude_config
         from bootstrap import BootstrapApp
-        from harness_config import lane_guard_hooks, lane_session_hooks, legacy_hooks, notify_hooks
-        from harness_config import foreground_advice_hooks
+        from harness_config import LANE_GUARD, LANE_SESSION, NOTIFIER, lane_guard_hooks, lane_session_hooks, notify_hooks
         home = self.home
 
         def group(command: str, timeout: int, matcher: str | None = None, **extra: str) -> dict:
@@ -910,13 +903,10 @@ class UpgradeTests(Base):
                "codex_session": group(pre_rename(PRE_MOVE_SESSION, home), 10),
                "claude_ask": group(pre_rename(PRE_RENAME_NOTIFY, home, "claude"), 10, "^AskUserQuestion$"),
                "claude_permission": group(pre_rename(PRE_RENAME_NOTIFY, home, "claude"), 10, "permission_prompt")}
-        # What sync matches them by is exactly what that sync wrote (the earlier form after the rename's and the one
-        # before the guard failed closed, for the guard and the notifier; after the rename's for the lane session).
-        self.assertEqual(legacy_hooks(home, lane_guard_hooks(home, "claude"))["PreToolUse"][2], old["claude_guard"])
-        self.assertEqual(legacy_hooks(home, lane_guard_hooks(home, "codex"))["PreToolUse"][2], old["codex_guard"])
-        self.assertEqual(legacy_hooks(home, lane_session_hooks(home))["SessionStart"][1], old["codex_session"])
-        self.assertEqual([forms[2] for forms in legacy_hooks(home, notify_hooks(home)).values()],
-                         [old["claude_ask"], old["claude_permission"]])
+        # Exactly what that sync wrote is a managed invocation sync drops (the managed entries rule).
+        for name, script in (("claude_guard", LANE_GUARD), ("codex_guard", LANE_GUARD), ("codex_session", LANE_SESSION),
+                             ("claude_ask", NOTIFIER), ("claude_permission", NOTIFIER)):
+            self.assertTrue(dropped(home, old[name], script), name)
         engram = engram_config.hook_command(home, "claude")
         engram_group = {"matcher": "^(startup|resume|clear|compact)$",
                         "hooks": [{"type": "command", "command": engram, "timeout": 30}]}
@@ -931,10 +921,6 @@ class UpgradeTests(Base):
         codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local],
                                                "SessionStart": [old["codex_session"]]}}))
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {"PreToolUse": "in an earlier sync's form"})
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -948,30 +934,26 @@ class UpgradeTests(Base):
         notify = notify_hooks(home)
         self.assertEqual(commands(settings), {
             "PreToolUse": ["local-hook", lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"],
-                           notify["PreToolUse"]["hooks"][0]["command"], foreground_advice_hooks(home)["PreToolUse"]["hooks"][0]["command"]],
+                           notify["PreToolUse"]["hooks"][0]["command"]],
             "Notification": [notify["Notification"]["hooks"][0]["command"]],
             "SessionStart": [engram, "local-hook"], "PostCompact": [engram_config.hook_command(home, "claude")]})
         self.assertEqual(commands(codex), {
-            "PreToolUse": ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"],
-                           foreground_advice_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
+            "PreToolUse": ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]],
             "SessionStart": [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"],
                              engram_config.hook_command(home, "codex")]})
         for path in (settings, codex):
             self.assertNotIn('"${DOTFILES_LANE:-}"', path.read_text(), path)
             self.assertNotIn("${DOTFILES_LANE:+L}", path.read_text(), path)
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {})
 
     def test_a_home_synced_before_the_guard_failed_closed_ends_with_one_managed_group_per_event(self) -> None:
         """The guard and notifier groups a sync before the lane guard failed closed wrote (a missing guard exits 0,
         the notifier on a bare python3: pre_fail_closed) are the newest earlier form, replaced by sync, never
-        doubled, beside local groups; a second sync changes nothing and drift is clean after it."""
+        doubled, beside local groups; a second sync changes nothing."""
         import contextlib
         import io
         import tomllib
-        import claude_config
         from bootstrap import BootstrapApp
-        from harness_config import lane_guard_hooks, legacy_hooks, notify_hooks
-        from harness_config import foreground_advice_hooks
+        from harness_config import LANE_GUARD, NOTIFIER, lane_guard_hooks, notify_hooks
         home = self.home
 
         def group(command: str, timeout: int, matcher: str, **extra: str) -> dict:
@@ -982,10 +964,9 @@ class UpgradeTests(Base):
                "claude_permission": group(pre_fail_closed(PRE_RENAME_NOTIFY, home, "claude"), 10,
                                           "permission_prompt")}
         self.assertIn(f"[ -f '{home}/.local/lib/mux/lane_authority.py' ] || exit 0;", old["claude_guard"]["hooks"][0]["command"])
-        self.assertEqual(legacy_hooks(home, lane_guard_hooks(home, "claude"))["PreToolUse"][1], old["claude_guard"])
-        self.assertEqual(legacy_hooks(home, lane_guard_hooks(home, "codex"))["PreToolUse"][1], old["codex_guard"])
-        self.assertEqual([forms[1] for forms in legacy_hooks(home, notify_hooks(home)).values()],
-                         [old["claude_ask"], old["claude_permission"]])
+        for name, script in (("claude_guard", LANE_GUARD), ("codex_guard", LANE_GUARD), ("claude_ask", NOTIFIER),
+                             ("claude_permission", NOTIFIER)):
+            self.assertTrue(dropped(home, old[name], script), name)
         local = {"hooks": [{"type": "command", "command": "local-hook"}]}
         settings = home / ".claude/settings.json"
         settings.parent.mkdir(parents=True)
@@ -996,10 +977,6 @@ class UpgradeTests(Base):
         codex.parent.mkdir(parents=True)
         codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local]}}))
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {"PreToolUse": "in an earlier sync's form"})
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -1009,18 +986,16 @@ class UpgradeTests(Base):
         claude_hooks = json.loads(settings.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in claude_hooks["PreToolUse"] for hook in group["hooks"]],
                          ["local-hook", lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"],
-                          notify["PreToolUse"]["hooks"][0]["command"], foreground_advice_hooks(home)["PreToolUse"]["hooks"][0]["command"]])
+                          notify["PreToolUse"]["hooks"][0]["command"]])
         self.assertEqual([hook["command"] for group in claude_hooks["Notification"] for hook in group["hooks"]],
                          [notify["Notification"]["hooks"][0]["command"]])
         codex_hooks = json.loads(codex.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in codex_hooks["PreToolUse"] for hook in group["hooks"]],
-                         ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"],
-                          foreground_advice_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {})
+                         ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
 
 
     # SHA-256 of each hook command a sync during the lane's rename wrote (main d94198f, either lane name), for a home
-    # at /HOME: frozen literals, never derived, so harness_config.dual_lane_command cannot drift from what every
+    # at /HOME: frozen literals, never derived, so hook_fixtures.dual_lane_command cannot drift from what every
     # machine synced before this change has installed.
     DURING_RENAME = {
         ("guard", "claude"): "2939d36576fc64382aa81b81ff214a1dbf49f3e1b9767a762d490b244b4256a6",
@@ -1036,33 +1011,31 @@ class UpgradeTests(Base):
     def test_a_home_synced_during_the_lane_rename_ends_with_one_managed_group_per_event(self) -> None:
         """The guard, lane session and root notifier groups a sync during the rename wrote (either lane name: the
         form every machine has before this change) are the newest earlier form, replaced by the current ones
-        (LOOMATIC_LANE alone), never doubled, beside local groups; a second sync changes nothing and drift is clean
-        after it. Mutations caught: earlier_forms without dual_lane_command (each such group would stay beside the
-        new one, every hook then running twice), and a dual form that is not byte for byte what that sync wrote."""
+        (LOOMATIC_LANE alone), never doubled, beside local groups; a second sync changes nothing. The dual form is
+        pinned byte for byte to what that sync wrote."""
         import contextlib
         import hashlib
         import io
         import tomllib
-        import claude_config
-        import harness_config
+        import hook_fixtures
         from bootstrap import BootstrapApp
-        from harness_config import foreground_advice_hooks
-        from harness_config import (dual_lane_command, lane_guard_command, lane_guard_hooks, lane_session_command,
-                                    lane_session_hooks, legacy_hooks, notify_command, notify_hooks)
+        from harness_config import (lane_guard_command, lane_guard_hooks, lane_session_command, lane_session_hooks,
+                                    notify_command, notify_hooks)
+        from hook_fixtures import dual_lane_command
         makers = {"guard": lane_guard_command, "notify": notify_command, "session": lane_session_command}
         for (kind, harness), digest in self.DURING_RENAME.items():
             with self.subTest(kind=kind, harness=harness):
                 written = dual_lane_command(makers[kind](Path("/HOME"), harness))
                 self.assertEqual(hashlib.sha256(written.encode()).hexdigest(), digest)
-                self.assertIn(harness_config.DUAL_LANE_SET, written)
+                self.assertIn(hook_fixtures.DUAL_LANE_SET, written)
                 self.assertNotIn("DOTFILES_LANE", makers[kind](Path("/HOME"), harness))
         home = self.home
-        old = {"claude_guard": legacy_hooks(home, lane_guard_hooks(home, "claude"))["PreToolUse"][0],
-               "codex_guard": legacy_hooks(home, lane_guard_hooks(home, "codex"))["PreToolUse"][0],
-               "codex_session": legacy_hooks(home, lane_session_hooks(home))["SessionStart"][0],
-               **{f"claude_{event}": forms[0] for event, forms in legacy_hooks(home, notify_hooks(home)).items()}}
+        old = {"claude_guard": in_form(lane_guard_hooks(home, "claude")["PreToolUse"], dual_lane_command),
+               "codex_guard": in_form(lane_guard_hooks(home, "codex")["PreToolUse"], dual_lane_command),
+               "codex_session": in_form(lane_session_hooks(home)["SessionStart"], dual_lane_command),
+               **{f"claude_{event}": in_form(group, dual_lane_command) for event, group in notify_hooks(home).items()}}
         for group in old.values():
-            self.assertIn(harness_config.DUAL_LANE_SET, group["hooks"][0]["command"])
+            self.assertIn(hook_fixtures.DUAL_LANE_SET, group["hooks"][0]["command"])
         local = {"hooks": [{"type": "command", "command": "local-hook"}]}
         settings = home / ".claude/settings.json"
         settings.parent.mkdir(parents=True)
@@ -1074,10 +1047,6 @@ class UpgradeTests(Base):
         codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local],
                                                "SessionStart": [old["codex_session"]]}}))
         manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
-        baseline = claude_config.read_settings(ROOT / "claude/.claude/settings.json")
-        spec = json.loads(json.dumps(claude_config.managed_projection(
-            baseline, claude_config.retired_settings(ROOT / claude_config.RETIRED_SETTINGS))))
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {"PreToolUse": "in an earlier sync's form"})
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -1087,18 +1056,16 @@ class UpgradeTests(Base):
         claude_hooks = json.loads(settings.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in claude_hooks["PreToolUse"] for hook in group["hooks"]],
                          ["local-hook", lane_guard_hooks(home, "claude")["PreToolUse"]["hooks"][0]["command"],
-                          notify["PreToolUse"]["hooks"][0]["command"], foreground_advice_hooks(home)["PreToolUse"]["hooks"][0]["command"]])
+                          notify["PreToolUse"]["hooks"][0]["command"]])
         self.assertEqual([hook["command"] for group in claude_hooks["Notification"] for hook in group["hooks"]],
                          [notify["Notification"]["hooks"][0]["command"]])
         codex_hooks = json.loads(codex.read_text())["hooks"]
         self.assertEqual([hook["command"] for group in codex_hooks["PreToolUse"] for hook in group["hooks"]],
-                         ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"],
-                          foreground_advice_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
+                         ["local-hook", lane_guard_hooks(home, "codex")["PreToolUse"]["hooks"][0]["command"]])
         self.assertEqual([hook["command"] for group in codex_hooks["SessionStart"] for hook in group["hooks"]],
                          [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"]])
         for path in (settings, codex):
             self.assertNotIn("DOTFILES_LANE", path.read_text(), path)
-        self.assertEqual(claude_config.settings_drift(home, spec)["hooks"], {})
 
 # A recorded interpreter that logs its tag before running the real one: which link a reader took.
 TAGGED = "#!/bin/sh\necho {tag} >> '{log}'\nexec '{real}' \"$@\"\n"

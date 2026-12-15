@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_close import detached_sleep, write_job  # noqa: E402
-from test_lane_rex import CALLER, HERDR_LANE, LaneRexTestCase  # noqa: E402
+from test_lane_rex import HERDR_LANE, LaneRexTestCase  # noqa: E402
 
 
 def _alive(pid: int) -> bool:
@@ -48,14 +48,13 @@ class LaneRexCloseTest(LaneRexTestCase):
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("not started by lane start", again.stdout)
 
-    def test_close_refuses_another_live_coordinators_lane_unless_taken_over(self) -> None:
+    def test_close_closes_another_live_coordinators_lane(self) -> None:
+        """#159: the coordinator that started a lane never blocks another pane's close."""
         record = self.start("lane-o")
         self.add_block("block:77-other")
-        refused = self.lane("close", "lane-o", REX_BLOCK="block:77-other")
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn(f"started by coordinator pane {CALLER}, which is still open", refused.stdout)
-        done = self.lane("close", "lane-o", "--take-over", REX_BLOCK="block:77-other")
+        done = self.lane("close", "lane-o", REX_BLOCK="block:77-other")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("closed and released", done.stdout)
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
 
     def test_close_an_exited_harness_and_an_already_closed_block(self) -> None:

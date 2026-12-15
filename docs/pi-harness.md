@@ -236,8 +236,7 @@ values are ignored and secrets are not logged. Keep ~/.config/zsh/secrets.zsh mo
 
 A provider of your own (another endpoint, or the same OpenRouter endpoint under a second key) is
 machine-local: add it to `~/.pi/agent/models.json` with `"apiKey": "$YOUR_VARIABLE"` (Pi reads that
-variable at request time; export it in secrets.zsh and list its name in
-`~/.config/zsh/secrets.names.local`), and its `<provider>/<model>` entries to `enabledModels` and
+variable at request time; export it in secrets.zsh), and its `<provider>/<model>` entries to `enabledModels` and
 `modelThinkingLevels` in `~/.pi/agent/settings.json`. Sync keeps all three, never syncs that key and
 never removes a provider; only a model listed in pi/retired-settings.toml goes, and only while its
 entry still equals a table the baseline once shipped. Choose it explicitly, never as a fallback.
@@ -313,18 +312,6 @@ or an unreadable answer blocks the call with the cause and the fix
 coordinator is let through in each case. The root notifier
 (`root-notify.ts`) runs on the same recorded interpreter, and sends nothing
 without it.
-
-In every session the package's `foreground-advice.ts` (issue #75) advises,
-never blocks: a `bash` call whose command holds one of the candidate words of
-the Claude Code and Codex hooks starts the mux component's classifier
-(`~/.local/lib/mux/foreground_advice.py pi`, on the recorded interpreter, else
-`python3`) asynchronously, while the command runs. When the command starts
-Docker, another machine, an install, a test suite or a network fetch without a
-timeout, the call's `tool_result` gets one appended text block telling the
-model to run it with `mux-job run` and the `job_wait` tool; the original blocks
-and `details` are kept. A missing script, a crash, a non-zero exit or a
-classifier past 5 s append nothing; a blocked or aborted call (no
-`tool_result`) drops its entry on `tool_execution_end`.
 
 Use task-owned Rex or Herdr panes with explicit IDs and --no-focus; no nested
 tmux. Shared project service sessions remain shared, not task-owned.

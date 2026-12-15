@@ -14,7 +14,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import check_machines
 import skill_selection
 from bootstrap import BootstrapApp
 from bootstrap_manifest import recorded_components, validate_manifest
@@ -98,12 +97,6 @@ class SkillSelectionTests(unittest.TestCase):
             app = self.app(home)
             self.assertTrue({"browser-debug", "semgrep"} <= set(app.installed_opt_in_components()))
             self.assertEqual(app.pending_overlay_selection(), ([], []))
-            reference = check_machines.Reference.__new__(check_machines.Reference)
-            reference.manifest = MANIFEST
-            host = check_machines.Host("darwin", "arm64")
-            self.assertTrue({"browser-debug", "semgrep"} <= reference.components_for(
-                host, {"components": [], "dependencies": ["playwright-cli", "semgrep"]}))
-            self.assertNotIn("browser-debug", reference.components_for(host, {"dependencies": ["nvm"]}))
             record(home, dependencies=["nvm"])
             self.assertEqual(skill_selection.enabled_optional(REPO, home), set())
             self.assertFalse({"browser-debug", "semgrep"} & set(self.app(home).installed_opt_in_components()))
