@@ -14,14 +14,15 @@ develop = "develop"
 # job skipped on a draft, no longer stop forge-task finish.
 required_checks = ["pr-gate"]
 
-# The unit workflows forge-task finish requires on a pull request into main, beside required_checks (stage 7f, #174):
-# for each entry whose `paths` (GitHub `paths` patterns) a changed file of the pull request matches, every one of its
-# `jobs` (as the runs' jobs API names them: the calling job's name / the reusable workflow's job) must have succeeded
-# on the head commit. Each entry equals its unit workflow's on.pull_request.paths and the closure its manifests
-# declare (tests/repo/test_ci_paths.py); the mux shards are separate jobs. A docs-only pull request matches none.
+# The unit workflows forge-task finish requires on a pull request into main, beside required_checks (stage 7f, #174;
+# tools/forge/lib/forge/jobs.py): for each entry (`workflow`, its file) whose `paths` (GitHub `paths` patterns) a
+# changed file of the pull request matches, every one of its `jobs` (as the runs' jobs API names them: the calling
+# job's name / the reusable workflow's job) must have succeeded on the head commit. Each entry equals its unit
+# workflow's on.pull_request.paths and the closure its manifests declare (tests/repo/test_ci_paths.py); the mux shards
+# are separate jobs. A docs-only pull request matches none.
 
 [[expected_jobs]]
-workflow = "unit-discord"
+workflow = ".github/workflows/unit-discord.yml"
 jobs = ["discord / pytest"]
 paths = [
     ".github/workflows/_python-unit.yml",
@@ -34,7 +35,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-dotfiles"
+workflow = ".github/workflows/unit-dotfiles.yml"
 jobs = ["dotfiles / pytest"]
 paths = [
     ".github/workflows/_python-unit.yml",
@@ -50,7 +51,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-engram"
+workflow = ".github/workflows/unit-engram.yml"
 jobs = ["engram / pytest"]
 paths = [
     ".github/workflows/_python-unit.yml",
@@ -66,7 +67,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-forge"
+workflow = ".github/workflows/unit-forge.yml"
 jobs = ["forge / pytest"]
 paths = [
     ".agents/forge.toml",
@@ -83,7 +84,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-gpu"
+workflow = ".github/workflows/unit-gpu.yml"
 jobs = ["gpu / pytest"]
 paths = [
     ".github/workflows/_python-unit.yml",
@@ -100,7 +101,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-helpers"
+workflow = ".github/workflows/unit-helpers.yml"
 jobs = ["helpers / pytest"]
 paths = [
     ".github/workflows/_python-unit.yml",
@@ -116,7 +117,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-installer"
+workflow = ".github/workflows/unit-installer.yml"
 jobs = ["installer / pytest"]
 paths = [
     ".agents/forge.toml",
@@ -137,7 +138,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-mux"
+workflow = ".github/workflows/unit-mux.yml"
 jobs = ["mux-lane / pytest", "mux-tools / pytest"]
 paths = [
     ".github/workflows/_python-unit.yml",
@@ -155,7 +156,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-pi-engram-memory"
+workflow = ".github/workflows/unit-pi-engram-memory.yml"
 jobs = ["pi-engram-memory / node"]
 paths = [
     ".github/workflows/_node-unit.yml",
@@ -166,7 +167,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-pi-gpu"
+workflow = ".github/workflows/unit-pi-gpu.yml"
 jobs = ["pi-gpu / node"]
 paths = [
     ".github/workflows/_node-unit.yml",
@@ -183,7 +184,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-pi-loomatic-core"
+workflow = ".github/workflows/unit-pi-loomatic-core.yml"
 jobs = ["pi-loomatic-core / node"]
 paths = [
     ".github/workflows/_node-unit.yml",
@@ -197,7 +198,7 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = "unit-pi-render"
+workflow = ".github/workflows/unit-pi-render.yml"
 jobs = ["pi-render / node"]
 paths = [
     ".github/workflows/_node-unit.yml",

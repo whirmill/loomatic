@@ -227,8 +227,8 @@ def test_the_unit_workflow_paths_the_closure_and_the_expected_jobs_are_equal(nam
     paths = pull_request_paths(text, file)
     assert paths == sorted(paths), f"{file}: paths not sorted"
     assert paths == closure(unit), file
-    entry = expected_jobs().get(f"unit-{name}")
-    assert entry is not None, f".agents/forge.toml has no [[expected_jobs]] entry for unit-{name}"
+    entry = expected_jobs().get(f".github/workflows/{file}")
+    assert entry is not None, f".agents/forge.toml has no [[expected_jobs]] entry for .github/workflows/{file}"
     assert entry["paths"] == paths
     assert workflow_name(text) == f"unit-{name}"
     called = reusable_job_name(PYTHON_UNIT if unit.kind == "python" else NODE_UNIT)
@@ -236,7 +236,9 @@ def test_the_unit_workflow_paths_the_closure_and_the_expected_jobs_are_equal(nam
 
 
 def test_every_expected_jobs_entry_is_a_unit_workflow() -> None:
-    assert sorted(expected_jobs()) == sorted(f"unit-{name}" for name in UNITS)
+    # forge-task's jobs.py: exactly workflow (the file under .github/workflows/), jobs and paths.
+    assert all(set(entry) == {"workflow", "jobs", "paths"} for entry in expected_jobs().values())
+    assert sorted(expected_jobs()) == sorted(f".github/workflows/unit-{name}.yml" for name in UNITS)
 
 
 @pytest.mark.parametrize("name", sorted(UNITS))
