@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Tests for pinning the Loomatic hooks' and launchers' CPython with uv (issue #96).
 
-Contract pinned here (hermetic: temporary homes, fake `uv` on PATH, no network):
+Contract pinned here (hermetic: temporary homes, fake `uv` on PATH, no network; the bootstrap installs from a
+fixture repository of each test's own, build_fixture_repo, apart from the one check of the checkout's manifest):
 - `.python-version` at the repository root holds one `3.<minor>` pin satisfying `pyproject.toml`
-  `requires-python` and `harness_config.MIN_PYTHON`, and `.github/workflows/ci.yml` reads that pin instead of
-  hardcoding a Python version in `uv python install` or `uv sync`.
+  `requires-python` and `harness_config.MIN_PYTHON`, and every workflow in `.github/workflows` reads that pin
+  instead of hardcoding a Python version in `uv python install` or `uv sync`.
 - `scripts/bootstrap.py install` installs the pin with `uv` into `~/.local/share/loomatic/python` (`--no-bin`,
   never `--default`, never touching uv's global dir or `~/.local/bin`), verifies the interpreter (runs,
   `sys.version_info[:2]` equals the pin and `>= MIN_PYTHON`), and points `~/.local/lib/loomatic/python3`
@@ -14,8 +15,10 @@ Contract pinned here (hermetic: temporary homes, fake `uv` on PATH, no network):
   on first install / when a previous link was dangling), never leaving a dangling link.
 - Rerunning with the pin already installed is idempotent (no reinstall call, `HOOK_PYTHON` unchanged).
 - Installed Python launchers in `~/.local/bin` get `#!<home>/.local/lib/loomatic/python3` (the link path, not
-  its target), while repository copies keep `#!/usr/bin/env python3` and still run from the checkout, and an
-  installed `lane --help` runs directly via its shebang without consulting `python3` on PATH.
+  its target), while repository copies keep `#!/usr/bin/env python3` and still run from the checkout, shell
+  launchers keep their own `#!` line, and an installed launcher's `--help` runs directly via its shebang on the
+  pinned Python without consulting `python3` on PATH. Every launcher the checkout's manifest installs into
+  `~/.local/bin` (enumerated from the manifest) does so, and its shell launchers that run Python name the link.
 - `--dry-run` changes nothing in a fresh or seeded home.
 - Hardening (PR #102 review findings): `uv` runs with `UV_*` stripped while keeping `--no-config`,
   `--install-dir`, `--no-bin` (and `UV_PYTHON_DOWNLOADS=never` still skips `uv`); fallback verifies an existing
@@ -48,37 +51,90 @@ sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
+import bootstrap  # noqa: E402
 import gate_python  # noqa: E402
-from bootstrap import BootstrapApp  # noqa: E402
+import skill_selection  # noqa: E402
+from bootstrap import CUSTOM_KINDS, BootstrapApp, load_manifest  # noqa: E402
 from harness_config import HOOK_PYTHON, MIN_PYTHON  # noqa: E402
 
 PIN_FILE = REPO / ".python-version"
-CI_WORKFLOW = REPO / ".github/workflows/ci.yml"
+WORKFLOWS = REPO / ".github/workflows"
 PYPROJECT = REPO / "pyproject.toml"
 LOOMATIC_PYTHON_DIR = ".local/share/loomatic/python"
 # Fallback only while `.python-version` does not exist yet on the pre-implementation base.
 DEFAULT_PIN_FALLBACK = "3.14"
+# The bootstrap command, wherever the installer lives in the checkout.
+INSTALLER_ENTRY = Path(bootstrap.__file__).resolve()
+LOCAL_BIN = "~/.local/bin/"
 
-# (component, repo_relative_source, installed_bin_name) for every Python (`#!/usr/bin/env python3`) launcher
-# installed into `~/.local/bin` by `config/bootstrap.toml`.
-PYTHON_LAUNCHERS: tuple[tuple[str, str, str], ...] = (
-    ("mux", "mux/bin/lane", "lane"),
-    ("mux", "mux/bin/lane-heavy", "lane-heavy"),
-    ("mux", "mux/bin/mux", "mux"),
-    ("mux", "mux/bin/mux-job", "mux-job"),
-    ("mux", "mux/bin/mux-service", "mux-service"),
-    ("mux", "mux/bin/mux-layout", "mux-layout"),
-    ("herdr", "herdr/bin/herdr-layout", "herdr-layout"),
-    ("herdr", "herdr/bin/herdr-service", "herdr-service"),
-    ("herdr", "herdr/bin/herdr-job", "herdr-job"),
-    ("herdr", "herdr/bin/via-mac-egress", "via-mac-egress"),
-    ("worktrunk", "worktrunk/bin/wt-hydrate", "wt-hydrate"),
-    ("git", "git/bin/git-ff-default", "git-ff-default"),
-    ("discord", "discord/bin/discord", "discord"),
-)
-DARWIN_PYTHON_LAUNCHERS: tuple[tuple[str, str, str], ...] = (
-    ("rex", "rex/bin/rex-app-settings", "rex-app-settings"),
-)
+# The fixture tree each test installs from (build_fixture_repo): one component whose launchers go into
+# ~/.local/bin, as the manifest's launcher components install theirs. The Python one prints its usage line and the
+# interpreter it runs on; the shell ones stand for the shell launchers, which keep their own `#!` line.
+FIXTURE_COMPONENT = "fixture-launchers"
+FIXTURE_SOURCE_DIR = "bin"
+FIXTURE_PYTHON_LAUNCHER = "fixture-launcher"
+FIXTURE_LAUNCHERS: dict[str, str] = {
+    FIXTURE_PYTHON_LAUNCHER: (
+        "#!/usr/bin/env python3\n"
+        '"""A Python launcher of the fixture tree."""\n'
+        "import sys\n"
+        "\n"
+        'if sys.argv[1:] == ["--help"]:\n'
+        f'    print("usage: {FIXTURE_PYTHON_LAUNCHER} [--help]")\n'
+        '    print(f"python {sys.version_info[0]}.{sys.version_info[1]}")\n'
+    ),
+    "fixture-bash": "#!/bin/bash\necho fixture-bash\n",
+    "fixture-sh": "#!/bin/sh\necho fixture-sh\n",
+}
+
+
+def fixture_manifest() -> str:
+    """The fixture repository's manifest: FIXTURE_COMPONENT installs every FIXTURE_LAUNCHERS file into ~/.local/bin."""
+    targets = json.dumps([f"{LOCAL_BIN}{name}" for name in FIXTURE_LAUNCHERS])
+    text = (f"[components.{FIXTURE_COMPONENT}]\nkind = \"sync\"\nlabel = \"Fixture launchers\"\n"
+            f"description = \"The launchers of the pin tests' fixture tree.\"\n"
+            f"targets = {targets}\nbackup_targets = {targets}\n")
+    for name in FIXTURE_LAUNCHERS:
+        text += (f"\n[[components.{FIXTURE_COMPONENT}.sync_roots]]\nsource = \"{FIXTURE_SOURCE_DIR}/{name}\"\n"
+                 f"target = \"{LOCAL_BIN}{name}\"\ntype = \"file\"\nbackup = true\n")
+    return text
+
+
+def build_fixture_repo(repo: Path) -> Path:
+    """A repository of the test's own at `repo`, and its bootstrap command: the checkout's installer (its entry
+    point copied, so the bootstrap takes `repo` for its repository root, every other entry of its directory
+    linked), the checkout's pin file, an empty skill selection, fixture_manifest() and the FIXTURE_LAUNCHERS."""
+    installer = repo / INSTALLER_ENTRY.parent.relative_to(REPO)
+    installer.mkdir(parents=True)
+    for entry in INSTALLER_ENTRY.parent.iterdir():
+        if entry == INSTALLER_ENTRY:
+            shutil.copy2(entry, installer / entry.name)
+        elif entry.name != "__pycache__":
+            (installer / entry.name).symlink_to(entry)
+    if PIN_FILE.is_file():
+        shutil.copy2(PIN_FILE, repo / PIN_FILE.name)
+    for relative, text in ((skill_selection.SELECTION, "[skills]\n"), (skill_selection.MANIFEST, fixture_manifest())):
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).write_text(text, encoding="utf-8")
+    for name, text in FIXTURE_LAUNCHERS.items():
+        source = repo / FIXTURE_SOURCE_DIR / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(text, encoding="utf-8")
+        source.chmod(0o755)
+    return installer / INSTALLER_ENTRY.name
+
+
+def repository_launcher(name: str, body: list[str]) -> Path | None:
+    """The checkout's file (tracked, or untracked and not ignored) named `name` whose lines after the first are
+    `body`: where a custom kind's installed launcher came from."""
+    listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                            capture_output=True, check=True).stdout.decode()
+    for relative in filter(None, listed.split("\0")):
+        path = REPO / relative
+        if path.name == name and path.is_file() and not path.is_symlink():
+            if path.read_text(encoding="utf-8", errors="replace").splitlines()[1:] == body:
+                return path
+    return None
 
 # Standalone wrapper executed as a fake CPython when spoofing a version (wrong-version tests, or hosts without
 # a real binary of the pinned minor). Runs on the real test interpreter while presenting `MAJOR.MINOR.0`.
@@ -726,29 +782,32 @@ class PinContractTests(unittest.TestCase):
             f".python-version {pin[0]}.{pin[1]} does not satisfy pyproject.toml requires-python={requires!r}",
         )
 
-    def test_ci_workflow_reads_python_version_pin_instead_of_hardcoding(self) -> None:
-        text = CI_WORKFLOW.read_text(encoding="utf-8")
-        install_lines: list[tuple[int, str]] = []
-        sync_lines: list[tuple[int, str]] = []
-        for lineno, raw in enumerate(text.splitlines(), start=1):
-            stripped = raw.strip()
-            if stripped.startswith("#"):
-                continue
-            code = stripped.split("#", 1)[0]
-            if re.search(r"\buv\s+python\s+install\b", code):
-                install_lines.append((lineno, code))
-            if re.search(r"\buv\s+sync\b", code):
-                sync_lines.append((lineno, code))
-        self.assertTrue(install_lines, f"Expected at least one `uv python install` step in {CI_WORKFLOW}")
-        for lineno, code in install_lines:
+    def test_ci_workflows_read_python_version_pin_instead_of_hardcoding(self) -> None:
+        # Whichever workflows exist: each `uv python install` and `uv sync` step reads the pin.
+        workflows = sorted(path for pattern in ("*.yml", "*.yaml") for path in WORKFLOWS.glob(pattern))
+        self.assertTrue(workflows, f"Expected at least one workflow in {WORKFLOWS}")
+        install_lines: list[tuple[str, int, str]] = []
+        sync_lines: list[tuple[str, int, str]] = []
+        for workflow in workflows:
+            for lineno, raw in enumerate(workflow.read_text(encoding="utf-8").splitlines(), start=1):
+                stripped = raw.strip()
+                if stripped.startswith("#"):
+                    continue
+                code = stripped.split("#", 1)[0]
+                if re.search(r"\buv\s+python\s+install\b", code):
+                    install_lines.append((workflow.name, lineno, code))
+                if re.search(r"\buv\s+sync\b", code):
+                    sync_lines.append((workflow.name, lineno, code))
+        self.assertTrue(install_lines, f"Expected at least one `uv python install` step in {WORKFLOWS}")
+        for name, lineno, code in install_lines:
             self.assertIsNone(
                 re.search(r"\b3\.\d+(?:\.\d+)?\b", code),
-                f"{CI_WORKFLOW.name}:{lineno} still hardcodes a Python version in `uv python install`: {code!r}",
+                f"{name}:{lineno} still hardcodes a Python version in `uv python install`: {code!r}",
             )
-        for lineno, code in sync_lines:
+        for name, lineno, code in sync_lines:
             self.assertIsNone(
                 re.search(r"(?:--python|-p)(?:=|\s+)3\.\d+(?:\.\d+)?\b", code),
-                f"{CI_WORKFLOW.name}:{lineno} still hardcodes a Python version in `uv sync`: {code!r}",
+                f"{name}:{lineno} still hardcodes a Python version in `uv sync`: {code!r}",
             )
 
 
@@ -769,6 +828,8 @@ class BootstrapPinBase(unittest.TestCase):
         self.uv_global_dir = self.base / "uv-global"
         self.pin = read_pin_or_fallback()
         self.loomatic_python = self.home / LOOMATIC_PYTHON_DIR
+        self.repo = self.base / "repo"
+        self.bootstrap = build_fixture_repo(self.repo)
         self._install_fake_uv()
 
     def _install_fake_uv(self) -> Path:
@@ -846,18 +907,21 @@ class BootstrapPinBase(unittest.TestCase):
         home: Path | None = None,
         home_arg: str | None = None,
         cwd: Path | None = None,
-        components: str = "mux",
+        components: str = FIXTURE_COMPONENT,
         dry_run: bool = False,
         with_uv: bool = True,
         uv_mode: str = "real",
         uv_install_fail: bool = False,
         report_version: str | None = None,
         extra_env: dict[str, str] | None = None,
+        checkout: bool = False,
     ) -> subprocess.CompletedProcess[str]:
+        """The bootstrap's install of `components` from the fixture repository, or with `checkout` from the
+        checkout itself (its manifest and sources)."""
         target_home = home or self.home
         cmd = [
             sys.executable,
-            str(REPO / "scripts/bootstrap.py"),
+            str(INSTALLER_ENTRY if checkout else self.bootstrap),
             "install",
             "--yes",
             "--skip-dependency-install",
@@ -876,7 +940,8 @@ class BootstrapPinBase(unittest.TestCase):
             report_version=report_version,
             extra=extra_env,
         )
-        return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, cwd=cwd or REPO)
+        return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180,
+                              cwd=cwd or (REPO if checkout else self.repo))
 
     def assert_warning_logged(self, result: subprocess.CompletedProcess[str], context: str) -> None:
         combined = f"{result.stdout}\n{result.stderr}"
@@ -895,7 +960,7 @@ class SuccessfulPinTests(BootstrapPinBase):
     """Happy path and rerun idempotency."""
 
     def test_bootstrap_pins_python_with_uv_into_loomatic_dir(self) -> None:
-        result = self.run_bootstrap_install(components="mux")
+        result = self.run_bootstrap_install(components=FIXTURE_COMPONENT)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
 
         calls = self.read_uv_calls()
@@ -946,7 +1011,7 @@ class SuccessfulPinTests(BootstrapPinBase):
         self.assertEqual((probe.returncode, probe.stdout.strip()), (0, self.pin), probe.stderr)
 
     def test_rerun_with_pin_already_installed_is_idempotent(self) -> None:
-        first = self.run_bootstrap_install(components="mux")
+        first = self.run_bootstrap_install(components=FIXTURE_COMPONENT)
         self.assertEqual(first.returncode, 0, first.stderr + first.stdout[-2000:])
         link = self.assert_hook_python_not_dangling()
         first_target = os.readlink(link)
@@ -958,7 +1023,7 @@ class SuccessfulPinTests(BootstrapPinBase):
         # Clear the log and make `uv python install` fail: a rerun with the pin already installed must need
         # no reinstall and must keep HOOK_PYTHON unchanged without warnings.
         self.clear_uv_log()
-        second = self.run_bootstrap_install(components="mux", uv_install_fail=True)
+        second = self.run_bootstrap_install(components=FIXTURE_COMPONENT, uv_install_fail=True)
         self.assertEqual(second.returncode, 0, second.stderr + second.stdout[-2000:])
         reinstall_calls = [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]]
         self.assertEqual(reinstall_calls, [],
@@ -973,7 +1038,7 @@ class FailureModeTests(BootstrapPinBase):
 
     def test_missing_uv_warns_and_preserves_preseeded_hook_python(self) -> None:
         preseeded = self.make_preseeded_python()
-        result = self.run_bootstrap_install(components="mux", with_uv=False)
+        result = self.run_bootstrap_install(components=FIXTURE_COMPONENT, with_uv=False)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
         self.assert_warning_logged(result, "missing uv with pre-seeded HOOK_PYTHON")
         link = self.assert_hook_python_not_dangling()
@@ -981,7 +1046,7 @@ class FailureModeTests(BootstrapPinBase):
                          "Missing uv must preserve an existing valid HOOK_PYTHON link")
 
     def test_missing_uv_on_first_install_warns_and_falls_back_to_bootstrap_python(self) -> None:
-        result = self.run_bootstrap_install(components="mux", with_uv=False)
+        result = self.run_bootstrap_install(components=FIXTURE_COMPONENT, with_uv=False)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
         self.assert_warning_logged(result, "missing uv on first install")
         link = self.assert_hook_python_not_dangling()
@@ -992,7 +1057,7 @@ class FailureModeTests(BootstrapPinBase):
         link = self.home / HOOK_PYTHON
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(self.base / "deleted-python")
-        result = self.run_bootstrap_install(components="mux", with_uv=False)
+        result = self.run_bootstrap_install(components=FIXTURE_COMPONENT, with_uv=False)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
         self.assert_warning_logged(result, "missing uv with dangling HOOK_PYTHON")
         fixed = self.assert_hook_python_not_dangling()
@@ -1002,7 +1067,7 @@ class FailureModeTests(BootstrapPinBase):
     def test_uv_install_failure_warns_and_keeps_previous_or_fallback(self) -> None:
         # Case A: pre-seeded valid link is kept unchanged.
         preseeded = self.make_preseeded_python()
-        result = self.run_bootstrap_install(components="mux", uv_install_fail=True)
+        result = self.run_bootstrap_install(components=FIXTURE_COMPONENT, uv_install_fail=True)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
         self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke `uv` before falling back")
         self.assert_warning_logged(result, "uv install failure with pre-seeded HOOK_PYTHON")
@@ -1013,7 +1078,7 @@ class FailureModeTests(BootstrapPinBase):
         # Case B: first install falls back to bootstrap's own interpreter.
         link.unlink()
         self.clear_uv_log()
-        first = self.run_bootstrap_install(components="mux", uv_install_fail=True)
+        first = self.run_bootstrap_install(components=FIXTURE_COMPONENT, uv_install_fail=True)
         self.assertEqual(first.returncode, 0, first.stderr + first.stdout[-2000:])
         self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke `uv` on first install")
         self.assert_warning_logged(first, "uv install failure on first install")
@@ -1027,7 +1092,7 @@ class FailureModeTests(BootstrapPinBase):
         # Case A: interpreter reports a wrong minor (>= MIN_PYTHON, != pin) -> rejected, pre-seeded kept.
         preseeded = self.make_preseeded_python()
         res_wrong = self.run_bootstrap_install(
-            components="mux", uv_mode="wrong-version", report_version=wrong_minor,
+            components=FIXTURE_COMPONENT, uv_mode="wrong-version", report_version=wrong_minor,
         )
         self.assertEqual(res_wrong.returncode, 0, res_wrong.stderr + res_wrong.stdout[-2000:])
         self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke `uv`")
@@ -1042,7 +1107,7 @@ class FailureModeTests(BootstrapPinBase):
         shutil.rmtree(self.loomatic_python, ignore_errors=True)
         self.clear_uv_log()
         res_old = self.run_bootstrap_install(
-            components="mux", uv_mode="wrong-version", report_version="3.9",
+            components=FIXTURE_COMPONENT, uv_mode="wrong-version", report_version="3.9",
         )
         self.assertEqual(res_old.returncode, 0, res_old.stderr + res_old.stdout[-2000:])
         self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke `uv`")
@@ -1055,7 +1120,7 @@ class FailureModeTests(BootstrapPinBase):
         shutil.rmtree(self.loomatic_python, ignore_errors=True)
         preseeded = self.make_preseeded_python("preseeded-python-broken")
         self.clear_uv_log()
-        res_broken = self.run_bootstrap_install(components="mux", uv_mode="broken")
+        res_broken = self.run_bootstrap_install(components=FIXTURE_COMPONENT, uv_mode="broken")
         self.assertEqual(res_broken.returncode, 0, res_broken.stderr + res_broken.stdout[-2000:])
         self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke `uv`")
         self.assert_warning_logged(res_broken, "broken candidate interpreter")
@@ -1068,30 +1133,29 @@ class LauncherShebangTests(BootstrapPinBase):
     """Installed Python launchers pin `#!<home>/.local/lib/loomatic/python3`; repo copies keep env python3."""
 
     def test_installed_python_launchers_use_hook_python_link_shebang_and_repo_unchanged(self) -> None:
-        launchers = list(PYTHON_LAUNCHERS)
-        components = ["mux", "herdr", "worktrunk", "git", "discord", "engram-memory"]
-        if sys.platform == "darwin":
-            launchers.extend(DARWIN_PYTHON_LAUNCHERS)
-            components.append("rex")
-
-        result = self.run_bootstrap_install(components=",".join(components))
+        result = self.run_bootstrap_install()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
 
         link = self.assert_hook_python_not_dangling()
         expected_shebang = f"#!{link}"
         link_target_shebang = f"#!{os.readlink(link)}"
 
-        for _, repo_rel, bin_name in launchers:
-            repo_path = REPO / repo_rel
-            repo_lines = repo_path.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(repo_lines[0], "#!/usr/bin/env python3",
-                             f"Repository copy {repo_rel} must keep `#!/usr/bin/env python3`")
+        for bin_name, source_text in FIXTURE_LAUNCHERS.items():
+            repo_rel = f"{FIXTURE_SOURCE_DIR}/{bin_name}"
+            repo_text = (self.repo / repo_rel).read_text(encoding="utf-8")
+            self.assertEqual(repo_text, source_text, f"The install changed the repository copy {repo_rel}")
+            repo_lines = repo_text.splitlines()
 
             installed = self.home / ".local/bin" / bin_name
             self.assertTrue(installed.is_file() and not installed.is_symlink(),
                             f"Expected installed regular file at {installed}")
             self.assertTrue(os.access(installed, os.X_OK), f"Installed launcher {installed} is not executable")
             installed_lines = installed.read_text(encoding="utf-8").splitlines()
+            if repo_lines[0] != "#!/usr/bin/env python3":
+                # Non-Python shell launchers keep their shell shebangs (and every other byte).
+                self.assertEqual(installed.read_bytes(), (self.repo / repo_rel).read_bytes(),
+                                 f"Installed shell launcher {bin_name} differs from repository copy {repo_rel}")
+                continue
             self.assertEqual(
                 installed_lines[0],
                 expected_shebang,
@@ -1103,38 +1167,20 @@ class LauncherShebangTests(BootstrapPinBase):
             self.assertEqual(installed_lines[1:], repo_lines[1:],
                              f"Installed {bin_name} body differs from repository copy {repo_rel}")
 
-        # Non-Python shell launchers must keep their shell shebangs.
-        ssh_sign = self.home / ".local/bin/agent-aware-ssh-sign"
-        self.assertEqual(ssh_sign.read_text(encoding="utf-8").splitlines()[0], "#!/bin/bash")
-        if sys.platform == "darwin":
-            rex_shim = self.home / ".local/bin/rex"
-            self.assertEqual(rex_shim.read_text(encoding="utf-8").splitlines()[0], "#!/bin/sh")
-
-        # Engram's `agent-memory` launcher runs through HOOK_PYTHON (shell wrapper referencing HOOK_PYTHON, or
-        # Python launcher with `#!<HOOK_PYTHON>` shebang; never bare `#!/usr/bin/env python3`).
-        agent_memory = self.home / ".local/bin/agent-memory"
-        self.assertTrue(agent_memory.is_file() and os.access(agent_memory, os.X_OK))
-        am_text = agent_memory.read_text(encoding="utf-8")
-        am_first = am_text.splitlines()[0]
-        self.assertTrue(
-            am_first == expected_shebang or (am_first == "#!/bin/sh" and HOOK_PYTHON in am_text),
-            f"Installed agent-memory must run on HOOK_PYTHON, got shebang {am_first!r}",
-        )
-
         # Repository copy still runs directly from the checkout.
         repo_run = subprocess.run(
-            [str(REPO / "mux/bin/lane"), "--help"],
+            [str(self.repo / FIXTURE_SOURCE_DIR / FIXTURE_PYTHON_LAUNCHER), "--help"],
             capture_output=True, text=True, timeout=30,
             env=self.install_env(with_uv=False),
         )
         self.assertEqual(repo_run.returncode, 0, repo_run.stderr)
-        self.assertIn("usage: lane", repo_run.stdout)
+        self.assertIn(f"usage: {FIXTURE_PYTHON_LAUNCHER}", repo_run.stdout)
 
-    def test_installed_lane_help_runs_directly_on_pinned_python_without_path_python3(self) -> None:
+    def test_installed_launcher_help_runs_directly_on_pinned_python_without_path_python3(self) -> None:
         if find_real_python_binary(self.pin) is None:
             self.skipTest(f"no real Python {self.pin} binary on this host to execute `#!` shebang directly")
 
-        install = self.run_bootstrap_install(components="mux")
+        install = self.run_bootstrap_install()
         self.assertEqual(install.returncode, 0, install.stderr + install.stdout[-2000:])
         link = self.assert_hook_python_not_dangling()
         self.assertTrue(
@@ -1142,7 +1188,7 @@ class LauncherShebangTests(BootstrapPinBase):
             f"HOOK_PYTHON ({os.readlink(link)}) must point inside {self.loomatic_python}",
         )
 
-        # Place a failing decoy `python3` first on PATH: direct execution of `~/.local/bin/lane` must use its
+        # Place a failing decoy `python3` first on PATH: direct execution of the installed launcher must use its
         # `#!<home>/.local/lib/loomatic/python3` shebang and never invoke PATH's `python3`.
         decoy_bin = self.base / "decoy-bin"
         decoy_bin.mkdir()
@@ -1152,13 +1198,109 @@ class LauncherShebangTests(BootstrapPinBase):
 
         run_env = self.install_env(with_uv=False)
         run_env["PATH"] = gate_python.system_path(decoy_bin)
-        lane_run = subprocess.run(
-            [str(self.home / ".local/bin/lane"), "--help"],
+        launcher_run = subprocess.run(
+            [str(self.home / ".local/bin" / FIXTURE_PYTHON_LAUNCHER), "--help"],
             capture_output=True, text=True, timeout=30, env=run_env, cwd=self.base,
         )
-        self.assertEqual(lane_run.returncode, 0, f"installed lane --help failed: {lane_run.stderr}")
-        self.assertIn("usage: lane", lane_run.stdout)
-        self.assertEqual(lane_run.stderr, "")
+        self.assertEqual(launcher_run.returncode, 0,
+                         f"installed {FIXTURE_PYTHON_LAUNCHER} --help failed: {launcher_run.stderr}")
+        self.assertIn(f"usage: {FIXTURE_PYTHON_LAUNCHER}", launcher_run.stdout)
+        self.assertIn(f"python {self.pin}", launcher_run.stdout)
+        self.assertEqual(launcher_run.stderr, "")
+
+
+class ManifestLauncherTests(BootstrapPinBase):
+    """The checkout's own tree, read from its manifest: every launcher it installs into ~/.local/bin runs on the
+    hooks' Python."""
+
+    def manifest_launchers(self) -> tuple[list[str], dict[str, Path | None]]:
+        """The components installing a launcher into ~/.local/bin on this platform, and each launcher's name with
+        its repository source (None for a custom kind's, whose source the manifest does not name)."""
+        manifest = load_manifest(REPO / skill_selection.MANIFEST)
+        app = BootstrapApp(repo_root=REPO, home=self.home, manifest=manifest, dry_run=True)
+        components: list[str] = []
+        launchers: dict[str, Path | None] = {}
+        for name, config in manifest["components"].items():
+            if config.get("kind") == "sync":
+                roots = [root for root in app.sync_roots_for_platform(config)
+                         if root["target"].startswith(LOCAL_BIN)]
+                for root in roots:
+                    self.assertEqual(root.get("type"), "file", f"{name}: a launcher root that is no file: {root}")
+                    launchers[root["target"][len(LOCAL_BIN):]] = REPO / root["source"]
+            elif config.get("kind") in CUSTOM_KINDS:
+                roots = [target for target in config.get("targets", []) if target.startswith(LOCAL_BIN)]
+                launchers.update((target[len(LOCAL_BIN):], None) for target in roots)
+            else:
+                continue  # dependencies: downloaded releases, not repository launchers
+            if roots:
+                components.append(name)
+        return components, launchers
+
+    def test_every_launcher_the_manifest_installs_into_local_bin_runs_on_hook_python(self) -> None:
+        components, launchers = self.manifest_launchers()
+        result = self.run_bootstrap_install(checkout=True, components=",".join(components))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
+
+        link = self.assert_hook_python_not_dangling()
+        expected_shebang = f"#!{link}"
+        link_target_shebang = f"#!{os.readlink(link)}"
+        # With a real binary of the pin behind the link, each installed Python launcher is also run directly, with a
+        # failing decoy `python3` first on PATH (as LauncherShebangTests does for the fixture's).
+        decoy_env: dict[str, str] | None = None
+        if find_real_python_binary(self.pin) is not None:
+            decoy_bin = self.base / "decoy-bin"
+            decoy_bin.mkdir()
+            (decoy_bin / "python3").write_text("#!/bin/sh\necho 'decoy python3 must not run' >&2\nexit 99\n",
+                                               encoding="utf-8")
+            (decoy_bin / "python3").chmod(0o755)
+            decoy_env = {**self.install_env(with_uv=False), "PATH": gate_python.system_path(decoy_bin)}
+        python_launchers: list[str] = []
+        for bin_name, source in sorted(launchers.items()):
+            with self.subTest(launcher=bin_name):
+                installed = self.home / ".local/bin" / bin_name
+                self.assertTrue(installed.is_file() and not installed.is_symlink(),
+                                f"Expected installed regular file at {installed}")
+                self.assertTrue(os.access(installed, os.X_OK), f"Installed launcher {installed} is not executable")
+                installed_lines = installed.read_text(encoding="utf-8").splitlines()
+                if "python" not in installed_lines[0]:
+                    # A shell launcher keeps its shebang and every other byte of its repository copy, and when it
+                    # runs Python, it names the hooks' Python (never bare `python3` alone).
+                    if source is not None:
+                        self.assertEqual(installed.read_bytes(), source.read_bytes(),
+                                         f"Installed shell launcher {bin_name} differs from {source}")
+                    code = "\n".join(line for line in installed_lines[1:] if not line.lstrip().startswith("#"))
+                    if "python" in code:
+                        self.assertIn(HOOK_PYTHON, code, f"Installed {bin_name} must run on HOOK_PYTHON")
+                    continue
+                python_launchers.append(bin_name)
+                self.assertEqual(
+                    installed_lines[0],
+                    expected_shebang,
+                    f"Installed {bin_name} shebang must be the HOOK_PYTHON link {expected_shebang!r}, "
+                    f"got {installed_lines[0]!r}",
+                )
+                self.assertNotEqual(installed_lines[0], link_target_shebang,
+                                    f"Installed {bin_name} must point at HOOK_PYTHON link, not its resolved target")
+                repo_path = source or repository_launcher(bin_name, installed_lines[1:])
+                self.assertIsNotNone(repo_path, f"No repository copy of installed {bin_name} with the same body")
+                assert repo_path is not None
+                repo_lines = repo_path.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(repo_lines[0], "#!/usr/bin/env python3",
+                                 f"Repository copy {repo_path} must keep `#!/usr/bin/env python3`")
+                self.assertEqual(installed_lines[1:], repo_lines[1:],
+                                 f"Installed {bin_name} body differs from repository copy {repo_path}")
+                # The repository copy still runs directly from the checkout.
+                repo_run = subprocess.run([str(repo_path), "--help"], capture_output=True, text=True, timeout=30,
+                                          env=self.install_env(with_uv=False), cwd=self.base)
+                self.assertEqual(repo_run.returncode, 0, repo_run.stderr)
+                if decoy_env is not None:
+                    # The installed copy runs directly on the pinned Python, never on PATH's `python3`.
+                    installed_run = subprocess.run([str(installed), "--help"], capture_output=True, text=True,
+                                                   timeout=30, env=decoy_env, cwd=self.base)
+                    self.assertEqual(installed_run.returncode, 0,
+                                     f"installed {bin_name} --help failed: {installed_run.stderr}")
+                    self.assertNotIn("decoy python3 must not run", installed_run.stderr)
+        self.assertTrue(python_launchers, f"No Python launcher among {sorted(launchers)}")
 
 
 class DryRunTests(BootstrapPinBase):
@@ -1166,7 +1308,7 @@ class DryRunTests(BootstrapPinBase):
 
     def test_dry_run_changes_nothing_in_fresh_or_seeded_home(self) -> None:
         # Fresh empty home: nothing created, no `uv python install`, planned pin logged.
-        fresh = self.run_bootstrap_install(components="mux", dry_run=True)
+        fresh = self.run_bootstrap_install(components=FIXTURE_COMPONENT, dry_run=True)
         self.assertEqual(fresh.returncode, 0, fresh.stderr + fresh.stdout[-2000:])
         self.assertEqual(list(self.home.iterdir()), [],
                          f"Dry run mutated empty home: {list(self.home.iterdir())!r}")
@@ -1183,14 +1325,14 @@ class DryRunTests(BootstrapPinBase):
 
         # Seeded home: pre-seeded HOOK_PYTHON and existing launcher bytes stay untouched.
         preseeded = self.make_preseeded_python()
-        lane = self.home / ".local/bin/lane"
-        lane.parent.mkdir(parents=True, exist_ok=True)
+        launcher = self.home / ".local/bin" / FIXTURE_PYTHON_LAUNCHER
+        launcher.parent.mkdir(parents=True, exist_ok=True)
         sentinel = b"#!/usr/bin/env python3\n# sentinel unchanged by dry-run\n"
-        lane.write_bytes(sentinel)
-        lane.chmod(0o755)
+        launcher.write_bytes(sentinel)
+        launcher.chmod(0o755)
         self.clear_uv_log()
 
-        seeded = self.run_bootstrap_install(components="mux", dry_run=True)
+        seeded = self.run_bootstrap_install(components=FIXTURE_COMPONENT, dry_run=True)
         self.assertEqual(seeded.returncode, 0, seeded.stderr + seeded.stdout[-2000:])
         self.assertEqual(
             [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]],
@@ -1200,7 +1342,7 @@ class DryRunTests(BootstrapPinBase):
         self.assertFalse(self.loomatic_python.exists(), "Dry run created ~/.local/share/loomatic/python")
         self.assertEqual(os.readlink(self.home / HOOK_PYTHON), str(preseeded),
                          "Dry run changed HOOK_PYTHON")
-        self.assertEqual(lane.read_bytes(), sentinel, "Dry run changed ~/.local/bin/lane")
+        self.assertEqual(launcher.read_bytes(), sentinel, f"Dry run changed ~/.local/bin/{FIXTURE_PYTHON_LAUNCHER}")
         seeded_out = f"{seeded.stdout}\n{seeded.stderr}"
         self.assertTrue(
             LOOMATIC_PYTHON_DIR in seeded_out
@@ -1266,7 +1408,7 @@ class PinHardeningTests(BootstrapPinBase):
             "UV_OFFLINE": "1",
         }
         with self.subTest("strips-uv-env"):
-            result = self.run_bootstrap_install(components="mux", extra_env=poisoned)
+            result = self.run_bootstrap_install(components=FIXTURE_COMPONENT, extra_env=poisoned)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
 
             install_calls = [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]]
@@ -1297,7 +1439,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.clear_uv_log()
             never_res = self.run_bootstrap_install(
                 home=home_never,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 extra_env={**poisoned, "UV_PYTHON_DOWNLOADS": "never"},
             )
             self.assertEqual(never_res.returncode, 0, never_res.stderr + never_res.stdout[-2000:])
@@ -1321,7 +1463,7 @@ class PinHardeningTests(BootstrapPinBase):
             link_a.parent.mkdir(parents=True, exist_ok=True)
             link_a.symlink_to(non_python)
 
-            res_a = self.run_bootstrap_install(home=home_nonpy, components="mux", with_uv=False)
+            res_a = self.run_bootstrap_install(home=home_nonpy, components=FIXTURE_COMPONENT, with_uv=False)
             self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
             self.assert_warning_logged(res_a, "fallback with non-Python HOOK_PYTHON")
             fixed_a = self.assert_hook_python_not_dangling(home_nonpy)
@@ -1339,7 +1481,7 @@ class PinHardeningTests(BootstrapPinBase):
             link_b.parent.mkdir(parents=True, exist_ok=True)
             link_b.symlink_to(old_python)
 
-            res_b = self.run_bootstrap_install(home=home_old, components="mux", with_uv=False)
+            res_b = self.run_bootstrap_install(home=home_old, components=FIXTURE_COMPONENT, with_uv=False)
             self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
             self.assert_warning_logged(res_b, "fallback with Python < 3.11 HOOK_PYTHON")
             fixed_b = self.assert_hook_python_not_dangling(home_old)
@@ -1360,7 +1502,7 @@ class PinHardeningTests(BootstrapPinBase):
             link_c.parent.mkdir(parents=True, exist_ok=True)
             link_c.symlink_to(broken_pin)
 
-            res_c = self.run_bootstrap_install(home=home_broken, components="mux", with_uv=False)
+            res_c = self.run_bootstrap_install(home=home_broken, components=FIXTURE_COMPONENT, with_uv=False)
             self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
             self.assert_warning_logged(res_c, "fallback with broken pinned HOOK_PYTHON")
             fixed_c = self.assert_hook_python_not_dangling(home_broken)
@@ -1377,7 +1519,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.loomatic_python.parent.mkdir(parents=True, exist_ok=True)
             self.loomatic_python.symlink_to(outside_py)
 
-            res_dir = self.run_bootstrap_install(components="mux", with_uv=True)
+            res_dir = self.run_bootstrap_install(components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_dir.returncode, 0, res_dir.stderr + res_dir.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [],
                              f"uv must never run when {LOOMATIC_PYTHON_DIR} is a symlink: {self.read_uv_calls()!r}")
@@ -1397,7 +1539,7 @@ class PinHardeningTests(BootstrapPinBase):
             (home_anc / ".local/share/loomatic").symlink_to(outside_anc)
             self.clear_uv_log()
 
-            res_anc = self.run_bootstrap_install(home=home_anc, components="mux", with_uv=True)
+            res_anc = self.run_bootstrap_install(home=home_anc, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_anc.returncode, 0, res_anc.stderr + res_anc.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [],
                              f"uv must never run when ~/.local/share/loomatic is a symlink: {self.read_uv_calls()!r}")
@@ -1419,7 +1561,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.loomatic_python.mkdir(parents=True, exist_ok=True)
             (self.loomatic_python / f"cpython-{self.pin}-escape").symlink_to(outside_dir)
 
-            res_escape = self.run_bootstrap_install(components="mux", with_uv=False)
+            res_escape = self.run_bootstrap_install(components=FIXTURE_COMPONENT, with_uv=False)
             self.assertEqual(res_escape.returncode, 0, res_escape.stderr + res_escape.stdout[-2000:])
             self.assertFalse(escape_marker.exists(),
                              "Candidate symlink resolving outside install_dir must never be executed")
@@ -1440,7 +1582,7 @@ class PinHardeningTests(BootstrapPinBase):
             minor_link.symlink_to(patch_dir.name)
             self.clear_uv_log()
 
-            res_internal = self.run_bootstrap_install(home=home_internal, components="mux", uv_install_fail=True)
+            res_internal = self.run_bootstrap_install(home=home_internal, components=FIXTURE_COMPONENT, uv_install_fail=True)
             self.assertEqual(res_internal.returncode, 0, res_internal.stderr + res_internal.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [],
                              f"Valid internal uv link should be reused without calling uv: {self.read_uv_calls()!r}")
@@ -1455,7 +1597,7 @@ class PinHardeningTests(BootstrapPinBase):
 
     def test_uv_zero_exit_unverified_candidate_removes_created_dir(self) -> None:
         self.assertFalse(os.path.lexists(self.loomatic_python))
-        result = self.run_bootstrap_install(components="mux", uv_mode="broken")
+        result = self.run_bootstrap_install(components=FIXTURE_COMPONENT, uv_mode="broken")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
         self.assertTrue(self.read_uv_calls(), "Expected uv to run on fresh home")
         self.assert_warning_logged(result, "uv exit 0 with unverified interpreter")
@@ -1471,7 +1613,7 @@ class PinHardeningTests(BootstrapPinBase):
         self.assertTrue(os.path.samefile(fallback, sys.executable))
 
     def test_post_install_selects_working_candidate_when_broken_sorts_first(self) -> None:
-        result = self.run_bootstrap_install(components="mux", uv_mode="broken-and-good")
+        result = self.run_bootstrap_install(components=FIXTURE_COMPONENT, uv_mode="broken-and-good")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
         install_calls = [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]]
         self.assertTrue(install_calls, f"Expected uv python install call; calls were: {self.read_uv_calls()!r}")
@@ -1497,7 +1639,7 @@ class PinHardeningTests(BootstrapPinBase):
 
         self.addCleanup(_restore_mode, self.loomatic_python)
 
-        result = self.run_bootstrap_install(components="mux", with_uv=True)
+        result = self.run_bootstrap_install(components=FIXTURE_COMPONENT, with_uv=True)
         self.assertEqual(
             result.returncode,
             0,
@@ -1516,11 +1658,11 @@ class PinHardeningTests(BootstrapPinBase):
                 home=rel_home,
                 home_arg="relhome",
                 cwd=self.base,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 extra_env={"UV_PYTHON_DOWNLOADS": "never"},
             )
             self.assertEqual(res_rel.returncode, 0, res_rel.stderr + res_rel.stdout[-2000:])
-            lane_rel = rel_home / ".local/bin/lane"
+            lane_rel = rel_home / ".local/bin" / FIXTURE_PYTHON_LAUNCHER
             self.assertTrue(lane_rel.is_file(), f"Expected installed launcher at {lane_rel}")
             first_rel = lane_rel.read_bytes().split(b"\n", 1)[0]
             expected_abs = b"#!" + os.fsencode(rel_home / HOOK_PYTHON)
@@ -1543,11 +1685,11 @@ class PinHardeningTests(BootstrapPinBase):
                 )
                 res_ws = self.run_bootstrap_install(
                     home=weird_home,
-                    components="mux",
+                    components=FIXTURE_COMPONENT,
                     extra_env={"UV_PYTHON_DOWNLOADS": "never"},
                 )
                 self.assertEqual(res_ws.returncode, 0, f"{label}: {res_ws.stderr}\n{res_ws.stdout[-2000:]}")
-                first_ws = (weird_home / ".local/bin/lane").read_bytes().split(b"\n", 1)[0]
+                first_ws = (weird_home / ".local/bin" / FIXTURE_PYTHON_LAUNCHER).read_bytes().split(b"\n", 1)[0]
                 self.assertEqual(
                     first_ws,
                     b"#!/usr/bin/env python3",
@@ -1563,7 +1705,7 @@ class PinHardeningTests(BootstrapPinBase):
             local_uv.write_text(f"#!/bin/sh\nprintf called > '{marker_file}'\nexit 1\n", encoding="utf-8")
             local_uv.chmod(0o755)
 
-            res_file = self.run_bootstrap_install(components="mux", with_uv=True)
+            res_file = self.run_bootstrap_install(components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_file.returncode, 0, res_file.stderr + res_file.stdout[-2000:])
             self.assertFalse(marker_file.exists(), "Unmanaged ~/.local/bin/uv regular file must not be preferred over PATH uv")
             install_calls = [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]]
@@ -1583,7 +1725,7 @@ class PinHardeningTests(BootstrapPinBase):
             (home_link / ".local/bin/uv").symlink_to(outside_uv)
             self.clear_uv_log()
 
-            res_link = self.run_bootstrap_install(home=home_link, components="mux", with_uv=True)
+            res_link = self.run_bootstrap_install(home=home_link, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_link.returncode, 0, res_link.stderr + res_link.stdout[-2000:])
             self.assertFalse(marker_link.exists(), "Unmanaged ~/.local/bin/uv symlink must not be preferred over PATH uv")
             install_calls_b = [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]]
@@ -1594,7 +1736,7 @@ class PinHardeningTests(BootstrapPinBase):
     def test_verification_rejects_spoofed_or_noisy_output_and_passes_isolated_no_bytecode(self) -> None:
         # Case A: shell script merely echoing `<pin>` is rejected.
         with self.subTest("echo-only-shell-script"):
-            res_echo = self.run_bootstrap_install(components="mux", uv_mode="echo-only")
+            res_echo = self.run_bootstrap_install(components=FIXTURE_COMPONENT, uv_mode="echo-only")
             self.assertEqual(res_echo.returncode, 0, res_echo.stderr + res_echo.stdout[-2000:])
             self.assert_warning_logged(res_echo, "shell script echoing static pin version")
             fallback_a = self.assert_hook_python_not_dangling()
@@ -1608,7 +1750,7 @@ class PinHardeningTests(BootstrapPinBase):
         with self.subTest("noisy-stdout-candidate"):
             home_noisy = self.base / "home-noisy-python"
             home_noisy.mkdir()
-            res_noisy = self.run_bootstrap_install(home=home_noisy, components="mux", uv_mode="noisy")
+            res_noisy = self.run_bootstrap_install(home=home_noisy, components=FIXTURE_COMPONENT, uv_mode="noisy")
             self.assertEqual(res_noisy.returncode, 0, res_noisy.stderr + res_noisy.stdout[-2000:])
             self.assert_warning_logged(res_noisy, "candidate with extra stdout lines")
             fallback_b = self.assert_hook_python_not_dangling(home_noisy)
@@ -1632,7 +1774,7 @@ class PinHardeningTests(BootstrapPinBase):
                     f"        _h.write(json.dumps(sys.argv[1:]) + '\\n')\n"
                 ),
             )
-            res_flags = self.run_bootstrap_install(home=home_flags, components="mux", uv_install_fail=True)
+            res_flags = self.run_bootstrap_install(home=home_flags, components=FIXTURE_COMPONENT, uv_install_fail=True)
             self.assertEqual(res_flags.returncode, 0, res_flags.stderr + res_flags.stdout[-2000:])
             self.assertTrue(argv_log.is_file(), "Expected verification to invoke the candidate interpreter")
             invocations = [json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -1653,7 +1795,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.clear_uv_log()
             res_a = self.run_bootstrap_install(
                 home=home_a,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 uv_install_fail=True,
                 extra_env={
                     "FAKE_UV_PARTIAL_DIR": "1",
@@ -1687,7 +1829,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.clear_uv_log()
             res_b = self.run_bootstrap_install(
                 home=home_b,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 uv_mode="broken",
                 extra_env={"FAKE_UV_TOUCH_FILE": str(other_b)},
             )
@@ -1727,16 +1869,16 @@ class PinHardeningTests(BootstrapPinBase):
             )
             driver = (
                 "import sys; "
-                f"sys.path.insert(0, {str(REPO / 'scripts')!r}); "
+                f"sys.path.insert(0, {str(self.bootstrap.parent)!r}); "
                 "import bootstrap_app.python_pin as pp; "
                 "pp.UV_INSTALL_TIMEOUT_S = 1.5; "
                 "import bootstrap; "
                 f"sys.exit(bootstrap.main(['install', '--yes', '--skip-dependency-install', "
-                f"'--home', {str(home_c)!r}, '--components', 'mux']))"
+                f"'--home', {str(home_c)!r}, '--components', {FIXTURE_COMPONENT!r}]))"
             )
             res_c = subprocess.run(
                 [sys.executable, "-c", driver],
-                capture_output=True, text=True, env=env_c, timeout=60, cwd=REPO,
+                capture_output=True, text=True, env=env_c, timeout=60, cwd=self.repo,
             )
             self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
             self.assertTrue(self.read_uv_calls(), "Expected bootstrap to invoke fake uv before timeout")
@@ -1764,7 +1906,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.clear_uv_log()
             res_d = self.run_bootstrap_install(
                 home=home_d,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 uv_install_fail=True,
                 extra_env={"FAKE_UV_PARTIAL_DIR": "1"},
             )
@@ -1782,7 +1924,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.clear_uv_log()
             res_e = self.run_bootstrap_install(
                 home=home_e,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 uv_install_fail=True,
                 extra_env={"FAKE_UV_PARTIAL_DIR": "1"},
             )
@@ -1810,7 +1952,7 @@ class PinHardeningTests(BootstrapPinBase):
 
             res_a = self.run_bootstrap_install(
                 home=home_a,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 uv_install_fail=True,
                 extra_env={
                     "FAKE_UV_SWAP_PATH": str(home_a / ".local/share/loomatic"),
@@ -1847,7 +1989,7 @@ class PinHardeningTests(BootstrapPinBase):
 
             res_b = self.run_bootstrap_install(
                 home=home_b,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 uv_mode="noop",
                 extra_env={
                     "FAKE_UV_SWAP_PATH": str(home_b / ".local/share/loomatic"),
@@ -1885,7 +2027,7 @@ class PinHardeningTests(BootstrapPinBase):
             hook_a.symlink_to(py_dir_a / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}")
             self.clear_uv_log()
 
-            res_a = self.run_bootstrap_install(home=home_a, components="mux", with_uv=True)
+            res_a = self.run_bootstrap_install(home=home_a, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
             self.assert_warning_logged(res_a, "HOOK_PYTHON through symlinked install dir")
@@ -1918,7 +2060,7 @@ class PinHardeningTests(BootstrapPinBase):
             hook_b.symlink_to(py_dir_b / f"cpython-{self.pin}-moved" / "bin" / f"python{self.pin}")
             self.clear_uv_log()
 
-            res_b = self.run_bootstrap_install(home=home_b, components="mux", with_uv=True)
+            res_b = self.run_bootstrap_install(home=home_b, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [], "uv must not run when ancestor is a symlink")
             self.assert_warning_logged(res_b, "HOOK_PYTHON through symlinked ancestor")
@@ -1951,7 +2093,7 @@ class PinHardeningTests(BootstrapPinBase):
             hook_c.symlink_to(esc_entry / "bin" / f"python{self.pin}")
             self.clear_uv_log()
 
-            res_c = self.run_bootstrap_install(home=home_c, components="mux", uv_install_fail=True)
+            res_c = self.run_bootstrap_install(home=home_c, components=FIXTURE_COMPONENT, uv_install_fail=True)
             self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
             self.assert_warning_logged(res_c, "HOOK_PYTHON through escaping candidate dir symlink")
             self.assertFalse(
@@ -1986,7 +2128,7 @@ class PinHardeningTests(BootstrapPinBase):
 
             res_d = self.run_bootstrap_install(
                 home=home_d,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 extra_env={"UV_PYTHON_DOWNLOADS": "never"},
             )
             self.assertEqual(res_d.returncode, 0, res_d.stderr + res_d.stdout[-2000:])
@@ -2031,7 +2173,7 @@ class PinHardeningTests(BootstrapPinBase):
             hook_a.parent.mkdir(parents=True, exist_ok=True)
             hook_a.symlink_to(dotdot_a)
             self.clear_uv_log()
-            res_a = self.run_bootstrap_install(home=home_a, components="mux", with_uv=True)
+            res_a = self.run_bootstrap_install(home=home_a, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
             self.assert_warning_logged(res_a, "dotdot HOOK_PYTHON through symlinked install dir")
@@ -2069,7 +2211,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.clear_uv_log()
             res_b = self.run_bootstrap_install(
                 home=home_b,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 extra_env={"UV_PYTHON_DOWNLOADS": "never"},
             )
             self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
@@ -2107,7 +2249,7 @@ class PinHardeningTests(BootstrapPinBase):
             hook_c.parent.mkdir(parents=True, exist_ok=True)
             hook_c.symlink_to(resolved_target_c)
             self.clear_uv_log()
-            res_c = self.run_bootstrap_install(home=alias_home_c, components="mux", with_uv=True)
+            res_c = self.run_bootstrap_install(home=alias_home_c, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
             self.assert_warning_logged(res_c, "resolved-home HOOK_PYTHON through symlinked install dir")
@@ -2148,7 +2290,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.clear_uv_log()
             res_d = self.run_bootstrap_install(
                 home=alias_home_d,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 extra_env={"UV_PYTHON_DOWNLOADS": "never"},
             )
             self.assertEqual(res_d.returncode, 0, res_d.stderr + res_d.stdout[-2000:])
@@ -2218,7 +2360,7 @@ class PinHardeningTests(BootstrapPinBase):
             hook_a.parent.mkdir(parents=True, exist_ok=True)
             hook_a.symlink_to(target_a)
             self.clear_uv_log()
-            res_a = self.run_bootstrap_install(home=home_a, components="mux", with_uv=True)
+            res_a = self.run_bootstrap_install(home=home_a, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
             self.assert_warning_logged(res_a, "trailing-dotdot HOOK_PYTHON through symlinked install dir")
@@ -2258,7 +2400,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.clear_uv_log()
             res_b = self.run_bootstrap_install(
                 home=home_b,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 extra_env={"UV_PYTHON_DOWNLOADS": "never"},
             )
             self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
@@ -2297,7 +2439,7 @@ class PinHardeningTests(BootstrapPinBase):
             hook_c.parent.mkdir(parents=True, exist_ok=True)
             hook_c.symlink_to(target_c)
             self.clear_uv_log()
-            res_c = self.run_bootstrap_install(home=home_c, components="mux", with_uv=True)
+            res_c = self.run_bootstrap_install(home=home_c, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir ancestor is a symlink")
             self.assert_warning_logged(res_c, "trailing-dotdot HOOK_PYTHON through symlinked ancestor dir")
@@ -2359,7 +2501,7 @@ class PinHardeningTests(BootstrapPinBase):
             hook_d.parent.mkdir(parents=True, exist_ok=True)
             hook_d.symlink_to(target_d)
             self.clear_uv_log()
-            res_d = self.run_bootstrap_install(home=alias_home_d, components="mux", with_uv=True)
+            res_d = self.run_bootstrap_install(home=alias_home_d, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_d.returncode, 0, res_d.stderr + res_d.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
             self.assert_warning_logged(res_d, "leading+trailing-dotdot HOOK_PYTHON through symlinked install dir")
@@ -2430,7 +2572,7 @@ class PinHardeningTests(BootstrapPinBase):
             hook_a.parent.mkdir(parents=True, exist_ok=True)
             hook_a.symlink_to(double_a)
             self.clear_uv_log()
-            res_a = self.run_bootstrap_install(home=home_a, components="mux", with_uv=True)
+            res_a = self.run_bootstrap_install(home=home_a, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_a.returncode, 0, res_a.stderr + res_a.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
             self.assert_warning_logged(res_a, "double-slash HOOK_PYTHON through symlinked install dir")
@@ -2471,7 +2613,7 @@ class PinHardeningTests(BootstrapPinBase):
             self.clear_uv_log()
             res_b = self.run_bootstrap_install(
                 home=home_b,
-                components="mux",
+                components=FIXTURE_COMPONENT,
                 extra_env={"UV_PYTHON_DOWNLOADS": "never"},
             )
             self.assertEqual(res_b.returncode, 0, res_b.stderr + res_b.stdout[-2000:])
@@ -2513,7 +2655,7 @@ class PinHardeningTests(BootstrapPinBase):
             hook_c.parent.mkdir(parents=True, exist_ok=True)
             hook_c.symlink_to(double_c)
             self.clear_uv_log()
-            res_c = self.run_bootstrap_install(home=alias_home_c, components="mux", with_uv=True)
+            res_c = self.run_bootstrap_install(home=alias_home_c, components=FIXTURE_COMPONENT, with_uv=True)
             self.assertEqual(res_c.returncode, 0, res_c.stderr + res_c.stdout[-2000:])
             self.assertEqual(self.read_uv_calls(), [], "uv must not run when install dir is a symlink")
             self.assert_warning_logged(res_c, "double-slash + dotdot HOOK_PYTHON through symlinked install dir")
