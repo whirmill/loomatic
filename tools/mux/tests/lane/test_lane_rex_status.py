@@ -9,7 +9,6 @@ import subprocess
 import sys
 import time
 import unittest
-from pathlib import Path
 
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
