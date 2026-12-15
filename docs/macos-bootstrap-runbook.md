@@ -57,18 +57,18 @@ and shadowed by the pinned copies in `~/.local/bin`. Pins, install and check com
 
 ```sh
 cd ~/Sources/loomatic
-python3 ./scripts/bootstrap.py                                     # interactive
-python3 ./scripts/bootstrap.py install --yes                       # non-interactive
-python3 ./scripts/bootstrap.py install --yes --skip-dependency-install   # files only
+python3 ./installer/sync.py                                     # interactive
+python3 ./installer/sync.py install --yes                       # non-interactive
+python3 ./installer/sync.py install --yes --skip-dependency-install   # files only
 ```
 
 Neovim only:
 
 ```sh
-python3 scripts/bootstrap.py deps install --dependencies nvim --yes
-python3 scripts/bootstrap.py install --yes --components nvim --dependencies none
-python3 scripts/bootstrap.py doctor --components nvim --dependencies nvim
-python3 scripts/setup_nvim.py
+python3 installer/sync.py deps install --dependencies nvim --yes
+python3 installer/sync.py install --yes --components nvim --dependencies none
+python3 installer/sync.py doctor --components nvim --dependencies nvim
+python3 installer/lib/loomatic_installer/setup_nvim.py
 ```
 
 `setup_nvim.py` works in temporary HOME/XDG directories; pass `--live` only after

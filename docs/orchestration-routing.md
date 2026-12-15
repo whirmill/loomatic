@@ -114,7 +114,7 @@ reported in the install log and in `bootstrap.py doctor` (`billing`).
 
 The coordinator is the root the user starts directly, not a lane: its harness and model are the user's
 session, and the root contract's first paragraph names them (rendered from the machine's
-[profile](../config/profile.example.toml)).
+[profile](../contracts/profile.example.toml)).
 
 ## Commands per role
 

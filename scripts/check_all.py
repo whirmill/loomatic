@@ -56,6 +56,8 @@ sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tools/mux/lib"))
+# The runtime probes (installer/checks, #174): pinned_claude and missing_rex_cli below.
+sys.path.append(str(ROOT / "installer/checks"))
 # The test kit's environment helpers (tests/testkit), importable whether or not this interpreter is the workspace's.
 sys.path.append(str(ROOT / "tests/testkit/src"))
 
@@ -218,31 +220,36 @@ MUX_JOB = ("tools/mux/bin/mux-job", "tools/mux/lib/mux_dispatch/", "tools/mux/li
 # mux* launchers, the modules and the orchestration skill; not git-ff-default, the example routing table or the tests.
 MUX = ("tools/mux/bin/lane", "tools/mux/bin/mux", "tools/mux/lib/", "skills/orchestration/")
 # runtime check -> path prefixes that call for it (a bootstrap.toml change counts
-# when its diff names the tool as a whole word). scripts/harness_config.py is imported by every harness's
-# installer, so it calls for each of their checks.
-HARNESS_CONFIG = "scripts/harness_config.py"
+# when its diff names the tool as a whole word). The installer's engine (ENGINE) and its runtime probes (CHECKS) by
+# repository path (#174); ENGINE's harness_config.py is imported by every harness's installer, so it calls for each of
+# their checks; each harness's retirement list (installer/legacy/<harness>/) calls for its check, as it did beside the
+# harness's configuration tree.
+ENGINE = "installer/lib/loomatic_installer/"
+CHECKS = "installer/checks/"
+HARNESS_CONFIG = f"{ENGINE}harness_config.py"
 RUNTIME = {
     "pi": (("dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/bin/", "tools/engram/hooks/", "tools/engram/lib/",
             "tools/mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
-            "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "tests/pi-testkit/pi_sdk.mjs",
+            f"{CHECKS}check_pi_", f"{ENGINE}pi_config.py", f"{ENGINE}skill_selection.py", "installer/legacy/pi/", "tests/pi-testkit/pi_sdk.mjs",
             "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run", "tools/forge/lib/", HARNESS_CONFIG),
            "pi-coding-agent"),
-    "claude": (("dotfiles/claude/", "skills/", "contracts/", "scripts/claude_config.py", "scripts/skill_selection.py",
-                "tools/forge/lib/", "scripts/check_claude_runtime.py", HARNESS_CONFIG),
+    "claude": (("dotfiles/claude/", "skills/", "contracts/", f"{ENGINE}claude_config.py", f"{ENGINE}skill_selection.py",
+                "tools/forge/lib/", f"{CHECKS}check_claude_runtime.py", "installer/legacy/claude/", HARNESS_CONFIG),
                "claude-code"),
-    "worktrunk": (("dotfiles/worktrunk/", "scripts/worktrunk_config.py", "scripts/check_worktrunk_runtime.py",
+    "worktrunk": (("dotfiles/worktrunk/", f"{ENGINE}worktrunk_config.py", f"{CHECKS}check_worktrunk_runtime.py",
                    "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate", HARNESS_CONFIG), "worktrunk"),
     # Both backends' checks cover all of MUX: their own packages, and the shared modules' installed copies; Herdr's
     # also covers its launchers and plugins (herdr/bin and herdr/plugins before #174).
     "herdr": (("dotfiles/herdr/", *MUX, "tools/mux/bin/herdr-", "tools/mux/herdr-plugins/", "tools/helpers/bin/via-mac-egress",
-               "scripts/check_herdr_runtime.py", HARNESS_CONFIG),
+               f"{CHECKS}check_herdr_runtime.py", HARNESS_CONFIG),
               "herdr"),
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
     "antigravity": (("dotfiles/antigravity/", "skills/",
-                     "scripts/antigravity_config.py", "scripts/skill_selection.py", "tools/forge/lib/",
-                     "scripts/check_antigravity_runtime.py", HARNESS_CONFIG),
+                     f"{ENGINE}antigravity_config.py", f"{ENGINE}skill_selection.py", "tools/forge/lib/",
+                     f"{CHECKS}check_antigravity_runtime.py", "installer/legacy/antigravity/", HARNESS_CONFIG),
                     "antigravity"),
-    "rex": (("dotfiles/rex/", *MUX, "tools/helpers/bin/rex", "scripts/rex_", "scripts/check_rex_runtime.py", HARNESS_CONFIG),
+    "rex": (("dotfiles/rex/", *MUX, "tools/helpers/bin/rex", f"{ENGINE}rex_", f"{CHECKS}check_rex_runtime.py",
+            HARNESS_CONFIG),
             "rex"),
 }
 # runtime check -> the command it needs on PATH, when not named after the check
@@ -268,7 +275,7 @@ def changed_paths(root: Path, ref: str) -> tuple[set[str], str]:
     names = set()
     for args in (("diff", "--name-only", "-z", base), ("ls-files", "-z", "--others", "--exclude-standard")):
         names |= {name for name in out(*args).split("\0") if name}
-    return names, out("diff", base, "--", "config/bootstrap.toml")
+    return names, out("diff", base, "--", "installer/manifest.toml")
 
 
 def selected(paths: set[str], manifest_diff: str) -> list[str]:
@@ -292,7 +299,7 @@ def runtime_checks(root: Path, ref: str, env: dict[str, str],
                 skipped.append(name)
                 continue
             for check in PI_CHECKS:
-                run(["node", str(root / "scripts" / check)], env=env, quiet=True, retries=retries)
+                run(["node", str(root / CHECKS / check)], env=env, quiet=True, retries=retries)
         elif name == "claude" and not (claude := pinned_claude())[0]:
             print(f"[check_all] Skipped check_claude_runtime.py: {claude[1]}")
             skipped.append(name)
@@ -307,7 +314,7 @@ def runtime_checks(root: Path, ref: str, env: dict[str, str],
             skipped.append(name)
             continue
         else:
-            run([sys.executable, str(root / "scripts" / f"check_{name}_runtime.py")], env=env, retries=retries)
+            run([sys.executable, str(root / CHECKS / f"check_{name}_runtime.py")], env=env, retries=retries)
         passed.append(name)
     print(runtime_summary(ref, passed, skipped))
     return passed, skipped

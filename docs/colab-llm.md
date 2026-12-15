@@ -20,7 +20,7 @@ GPU; the start commands of section 4, however, are paid.
 - Python **3.11+** for the bootstrap (standard library only).
 - Bash (macOS's Bash 3.2 works too), an OpenSSH client with `ssh`, `scp`,
   `ssh-keygen` and ControlMaster, `curl`, `tar` and common Unix tools.
-- Pi, Node.js and npm at the repository's pins ([Pi harness](pi-harness.md), `config/bootstrap.toml`).
+- Pi, Node.js and npm at the repository's pins ([Pi harness](pi-harness.md), `installer/manifest.toml`).
 - `uv`; the Colab CLI **0.7.5** needs Python >=3.12: the command below asks uv for
   an isolated Python 3.13 environment, without changing the system Python.
 - For the extension's jobs, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
@@ -60,11 +60,11 @@ writing to the configuration during the sync**:
 # export PI_CODING_AGENT_DIR="$HOME/your-path/pi-agent"
 
 # Preview, with no writes and no dependencies.
-python3 scripts/bootstrap.py install --yes --packages colab-llm \
+python3 installer/sync.py install --yes --packages colab-llm \
   --dependencies none --skip-dependency-install --dry-run
 
 # Copy only the Colab component, not the other components, providers or preferences.
-python3 scripts/bootstrap.py install --yes --packages colab-llm \
+python3 installer/sync.py install --yes --packages colab-llm \
   --dependencies none --skip-dependency-install
 
 export PATH="$HOME/.local/bin:$PATH"
@@ -321,9 +321,9 @@ files neither stops remote runtimes nor revokes credentials.
 ## Reproducible checks without a real installation
 
 ```bash
-uv run pytest tools/gpu/tests/test_colab_llm.py scripts/test_bootstrap_atomicity.py scripts/test_pi_bootstrap.py
+uv run pytest tools/gpu/tests/test_colab_llm.py installer/tests/test_bootstrap_atomicity.py installer/tests/test_pi_bootstrap.py
 shellcheck tools/gpu/providers/colab/colab-llm tools/gpu/providers/colab/lib/proxy.sh tools/gpu/providers/colab/remote/*.sh
-node scripts/check_colab_llm.mjs  # needs the pinned Pi SDK already installed
+node installer/checks/check_colab_llm.mjs  # needs the pinned Pi SDK already installed
 ```
 
 The tests use temporary homes and simulated CLIs, including paths with spaces, an

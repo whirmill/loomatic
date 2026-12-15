@@ -28,6 +28,13 @@ def test_the_moved_configuration_tests_are_scanned() -> None:
     assert tests <= set(check_gate_python.scanned()), sorted(path.name for path in tests)
 
 
+def test_the_moved_installer_tests_are_scanned() -> None:
+    # The installer's suites left scripts/ for installer/tests (#174): still scanned there.
+    tests = set((ROOT / "installer/tests").glob("test_*.py"))
+    assert ROOT / "installer/tests/test_bootstrap_manifest.py" in tests
+    assert tests <= set(check_gate_python.scanned()), sorted(path.name for path in tests)
+
+
 def test_the_shared_helpers_are_scanned_where_they_are() -> None:
     # SHARED skips a path that does not exist: a moved helper must be listed at its new path, never dropped silently.
     missing = [name for name in check_gate_python.SHARED if not (ROOT / name).is_file()]

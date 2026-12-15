@@ -3,9 +3,9 @@
 # their modules (lib/: the lane engine mux_lane, the dispatcher, the Rex and Herdr backends, the shared service, job and
 # layout cores, the notifier and the lane session hook), the Herdr plugins (herdr-plugins/autoname, laneguard) and the
 # example routing table (routing.example.toml). Not a package: nothing is built from here; the installer copies bin/
-# into ~/.local/bin, lib/ into ~/.local/lib/mux and links the plugins (config/bootstrap.toml); runtime standard-library
+# into ~/.local/bin, lib/ into ~/.local/lib/mux and links the plugins (installer/manifest.toml); runtime standard-library
 # only. Its tests (tests/lane and tests/tools, the CI shards) import the modules, the fakes (tests/fakes) and each
-# other's helpers through `pythonpath`; until the installer moves (7e) they also reach the bootstrap in scripts/.
+# other's helpers through `pythonpath`, and the installer's engine (installer/lib/loomatic_installer).
 [project]
 name = "loomatic-mux"
 version = "0"
@@ -14,20 +14,22 @@ requires-python = ">=3.11"
 dependencies = []
 
 [dependency-groups]
-dev = ["loomatic-testkit"]
+dev = ["loomatic-installer", "loomatic-testkit"]
 
 [tool.uv]
 package = false
 
 [tool.uv.sources]
 loomatic-testkit = { workspace = true }
+loomatic-installer = { workspace = true }
 
 [tool.pytest.ini_options]
 # tests: check_lane_types (imported by the conformance contracts); tests/lane and tests/tools: the shards import each
-# other's helpers (test_lane_core, test_herdr_events, ...). ../../scripts: the suites that install through the
-# bootstrap or read its modules (`from bootstrap import ...`, harness_config, check_all) until 7e makes the installer
-# a workspace member (loomatic-installer) this dev group can depend on.
-pythonpath = ["lib", "tests", "tests/fakes", "tests/lane", "tests/tools", "../../scripts"]
+# other's helpers (test_lane_core, test_herdr_events, ...). ../../installer/lib/loomatic_installer: the suites
+# that install through the engine or read its modules (`from bootstrap import ...`, harness_config), before
+# ../../scripts (check_all, bytecode_snapshot until 7f), whose forwarding stub bootstrap.py must not shadow it.
+pythonpath = ["lib", "tests", "tests/fakes", "tests/lane", "tests/tools", "../../installer/lib/loomatic_installer",
+              "../../scripts"]
 testpaths = ["tests"]
 
 [tool.loomatic]

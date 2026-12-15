@@ -9,7 +9,7 @@ Issues are welcome: bug reports, Linux or macOS breakage, unclear documentation
 and ideas. A useful report says:
 
 - the platform (macOS or Linux distribution and version) and the Python version;
-- the command you ran (for example `python3 scripts/bootstrap.py install --yes`)
+- the command you ran (for example `python3 installer/sync.py install --yes`)
   and what you expected;
 - the relevant output, with secrets, tokens, host names and paths you consider
   private removed.

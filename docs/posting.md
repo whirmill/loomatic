@@ -10,12 +10,12 @@ a request file, with secrets only as variables.
 ## Install
 
 ```sh
-python3 scripts/bootstrap.py install --yes --components posting --dependencies none
+python3 installer/sync.py install --yes --components posting --dependencies none
 ```
 
 The component brings its dependency (and uv, if missing); `--dependencies none`
 keeps the run from installing the default toolchain too. Check it with
-`python3 scripts/bootstrap.py doctor --components posting --dependencies posting`.
+`python3 installer/sync.py doctor --components posting --dependencies posting`.
 
 - It is `uv tool install posting==<pin>` on Python 3.13 with
   `--exclude-newer 2026-12-01T00:00:00Z`, so every machine resolves the same
@@ -30,7 +30,7 @@ keeps the run from installing the default toolchain too. Check it with
 - macOS (arm64) and Linux (x64, arm64) resolve to wheels only, so no compiler is
   needed. It runs over SSH on a Linux machine.
 - Moving a pin is a repository change: the version and, when the dependencies
-  should move too, the cutoff (`python3 scripts/bootstrap.py pins` reports when a pin
+  should move too, the cutoff (`python3 installer/sync.py pins` reports when a pin
   is behind PyPI).
 
 ### Managed config

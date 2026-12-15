@@ -25,7 +25,7 @@ from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
 KIT = REPO / "tools/gpu/providers/azure"
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 sys.dont_write_bytecode = True  # importing the shared source profiles below must not dirty their checkouts
 import azure_profiles  # noqa: E402
 import azure_llm  # noqa: E402

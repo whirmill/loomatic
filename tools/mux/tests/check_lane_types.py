@@ -13,7 +13,7 @@ interface, both backends and the calls through it (MODULES), and fails on any di
 It proves its own reach on every run: a probe module beside them branches on each enum with one member
 left out, hands a class lacking LaneBackend's members out as one, and hands both real backends out as
 LaneBackend; the check fails unless basedpyright reports exactly the marked probes (one per enum, one for
-the partial backend) and nothing else. basedpyright comes from the lsp-python dependency (config/bootstrap.toml, npm), opt-in through the nvim
+the partial backend) and nothing else. basedpyright comes from the lsp-python dependency (installer/manifest.toml, npm), opt-in through the nvim
 component (CI installs the same pin); the gate names the pinned version and, as the bootstrap keeps an installed
 copy of any version, runs the one it finds, saying so when it differs from the pin. Without basedpyright on PATH
 it skips with one SKIP line (exit 0) on a workstation, and fails in CI (CI or GITHUB_ACTIONS set), where a skip
@@ -90,8 +90,8 @@ PROBE_NAME = "lane_types_probe.py"
 
 
 def pinned() -> str:
-    """The basedpyright version config/bootstrap.toml pins (the lsp-python dependency)."""
-    manifest = tomllib.loads((ROOT / "config/bootstrap.toml").read_text())
+    """The basedpyright version installer/manifest.toml pins (the lsp-python dependency)."""
+    manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
     package = manifest["dependencies"]["lsp-python"]["installers"]["default"]["package"]
     return package.rpartition("@")[2]
 
@@ -135,7 +135,7 @@ def main() -> int:
             return 1
         # A workstation (or a stripped PATH) without it skips with one note, never failing the local gate.
         print(f"[check_lane_types] SKIP: {missing}; it comes with the opt-in lsp-python dependency "
-              f"(basedpyright@{pin}, npm), installed with the nvim component or `python3 scripts/bootstrap.py deps install --dependencies "
+              f"(basedpyright@{pin}, npm), installed with the nvim component or `python3 installer/sync.py deps install --dependencies "
               "lsp-python` of the Loomatic bootstrap")
         return 0
     version = subprocess.run([basedpyright, "--version"], capture_output=True, text=True, timeout=60).stdout.split()

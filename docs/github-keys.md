@@ -84,7 +84,7 @@ for h in codex claude pi antigravity; do
   ssh-keygen -t ed25519 -N '' -C "${h}-github-signing-$(date +%F)" -f ~/.ssh/id_ed25519_${h}_github
 done
 ssh-keygen -t ed25519 -N '' -C "herdr-github-auth-$(date +%F)" -f ~/.ssh/id_ed25519_herdr_auth
-python3 scripts/bootstrap.py install --yes --packages git,ssh --skip-dependency-install
+python3 installer/sync.py install --yes --packages git,ssh --skip-dependency-install
 ```
 
 1. In `~/.gitconfig.local` set `user.name`, `user.email`, your signing key as
@@ -223,7 +223,7 @@ identityagent` (`none` expected), and the same for each saved machine.
 
 Earlier versions seeded `~/.ssh/config.macos` with a 1Password `Host *` rule on
 macOS (an empty file on Linux) and included it. The `ssh` component now retires
-that file while it is an exact copy (`config/retired-paths.json`, into the
+that file while it is an exact copy (`installer/legacy/retired-paths.json`, into the
 bootstrap backup); an edited one stays and is reported, but `~/.ssh/config` no
 longer includes it: move what it holds into `~/.ssh/config.local` (check with
 `ssh -G <host>`).

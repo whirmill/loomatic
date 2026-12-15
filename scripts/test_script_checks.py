@@ -41,7 +41,7 @@ def test_gate_script(command: tuple[str, ...]) -> None:
 def test_bootstrap_dry_run() -> None:
     with tempfile.TemporaryDirectory(prefix="loomatic-check-all-") as raw:
         home = Path(raw) / "home"
-        run([sys.executable, str(SCRIPTS / "bootstrap.py"), "install", "--yes", "--skip-dependency-install",
+        run([sys.executable, str(ROOT / "installer/sync.py"), "install", "--yes", "--skip-dependency-install",
              "--dry-run", "--home", str(home)], env=os.environ | {"HOME": str(home)})
 
 

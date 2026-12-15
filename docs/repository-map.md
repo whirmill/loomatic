@@ -9,25 +9,26 @@ rendered or left machine-local.
 
 | Path | Contents |
 |---|---|
-| `config/bootstrap.toml` | components, dependencies, aliases and platform defaults |
-| `config/profile.example.toml` | the documented user profile (reply and lane language, each contract's account/model phrase); the real one is machine-local in `~/.config/loomatic/profile.toml` |
-| `config/retired-paths.json` | fingerprints of formerly managed files, per component (see [Retiring managed files](#retiring-managed-files)) |
-| `scripts/` | bootstrap engine (`bootstrap.py`, the command line over `bootstrap_app/`: `core.py` with the `CUSTOM_KINDS` registry of custom component kinds, `selection.py`, `components.py`, `dependencies.py`, `install.py`, `local.py`, `overlay.py`, `probes.py` and the per-harness `codex.py`, `pi.py`, `npm.py`; `bootstrap_manifest.py`, `bootstrap_pins.py`, `bootstrap_downloads.py` and `bootstrap_preview.py` for the manifest, pins, verified downloads and preview, `bootstrap_journal.py` runner and rollback journal, `bootstrap_backups.py` per-run backup directory and retention, `loomatic_paths.py` the state paths, receipt and stamp names, managed shim header and `LOOMATIC_*` operator knobs, `bootstrap_tui.py` selector, `bootstrap_platforms/`, `bootstrap_sync.py`), per-harness config helpers (`pi_config.py`, `harness_config.py` shared by the harness installers, `billing_config.py` the harness billing overrides, `claude_config.py`, `antigravity_config.py`, `engram_config.py`, `worktrunk_config.py`, `orchestration_config.py`, `render_codex_config.py`), the agent-integration steps of the multiplexers (`rex_agents.py`, `herdr_agents.py`), `retired_paths.py`, Codex skill tools, `check_*.py`/`check_*.mjs` validators and `test_*.py`/`test_*.mjs` regressions |
+| `installer/manifest.toml` | components, dependencies, aliases and platform defaults |
+| `contracts/profile.example.toml` | the documented user profile (reply and lane language, each contract's account/model phrase); the real one is machine-local in `~/.config/loomatic/profile.toml` |
+| `installer/legacy/retired-paths.json` | fingerprints of formerly managed files, per component (see [Retiring managed files](#retiring-managed-files)) |
+| `installer/` | the installer (workspace member `loomatic-installer`, #174): `sync.py`, the entry point (install, preview, doctor, list, pins, deps, `render-contracts`; `verify` reserved for 7f; standard library only, it finds its own `lib/`); `lib/loomatic_installer/`, the engine (`bootstrap.py`, the command line over `bootstrap_app/`: `core.py` with the `CUSTOM_KINDS` registry of custom component kinds, `selection.py`, `components.py`, `dependencies.py`, `install.py`, `local.py`, `overlay.py`, `probes.py` and the per-harness `codex.py`, `pi.py`, `npm.py`; `bootstrap_manifest.py`, `bootstrap_pins.py`, `bootstrap_downloads.py` and `bootstrap_preview.py` for the manifest, pins, verified downloads and preview, `bootstrap_journal.py` runner and rollback journal, `bootstrap_backups.py` per-run backup directory and retention, `loomatic_paths.py` the state paths, receipt and stamp names, managed shim header and `LOOMATIC_*` operator knobs, `bootstrap_tui.py` selector, `bootstrap_platforms/`, `bootstrap_sync.py`), per-harness config helpers (`pi_config.py`, `harness_config.py` shared by the harness installers, `billing_config.py` the harness billing overrides, `claude_config.py`, `antigravity_config.py`, `engram_config.py`, `worktrunk_config.py`, `orchestration_config.py`, `render_codex_config.py`), the agent-integration steps of the multiplexers (`rex_agents.py`, `herdr_agents.py`), `retired_paths.py`, `codex_source_inventory.py`, `render_contracts.py`, `setup_nvim.py`); `manifest.toml`; `legacy/` (the retirement lists until stage 8c: `retired-paths.json`, `<harness>/retired-settings.toml`); `checks/` (the runtime probes `check_*_runtime.py`, `check_agent_shell_tools.py` and the Pi SDK probes `check_*.mjs`); `tests/` (the installer suites) |
+| `scripts/` | the gate (`check_all.py`, `script_checks.py`), the source validators (`check_codex_*.py`, `check_third_party.py`, `check_external_model_policy.py`), Codex skill tools, `compare_staged_homes.py`, the repository-level `test_*.py` until 7f, and for one release the forwarding stubs `bootstrap.py` and `render_contracts.py` (to `installer/sync.py`) |
 | `dotfiles/zsh/`, `dotfiles/nvim/` | shell and editor sources |
 | `dotfiles/git/` | base `.gitconfig`, `.gitconfig.local.example` (the component also installs `git-ff-default` from `tools/mux/bin/` and `agent-aware-ssh-sign` from `tools/helpers/bin/`) |
 | `dotfiles/ssh/` | base `config` plus `config.local.example` |
 | `dotfiles/codex/.codex/` | Codex baseline: `AGENTS.md` (rendered from `contracts/`), `config.toml`, rule seed |
 | `skills/` | shared, harness-neutral method skills installed into Pi, Claude Code, Codex and Antigravity, selected by `skills/selection.toml` (provenance in `skills/PROVENANCE.md`) |
-| `dotfiles/pi/` | Pi instructions, prompts and settings (`.pi/agent/`), the question tool's managed prompt text (`.config/rpiv-ask-user-question/`), `retired-settings.toml`; project-scoped resources in `skills/project-resources/` |
+| `dotfiles/pi/` | Pi instructions, prompts and settings (`.pi/agent/`), the question tool's managed prompt text (`.config/rpiv-ask-user-question/`); project-scoped resources in `skills/project-resources/` |
 | `pi-packages/` | the local Pi packages (npm workspaces of the root `package.json`), each with its hermetic tests in `test/`: `pi-engram-memory` (its `cli/` and skill assembled at install from `tools/engram/lib` and `skills/engram-memory`), `pi-loomatic-core` (`lane_wait`, `job_wait`, Herdr status and Rex OSC 7501 status), `pi-render` tool rows, and `pi-gpu`: the opt-in `/colab`, `/vast` and `/azure` kits with their shared mux-job runner `gpu-job.ts`, each kit enabled alone through the package entry's `extensions` filter |
 | `dotfiles/claude/` | Claude Code `CLAUDE.md` (rendered from `contracts/`) and settings baseline (shared skills come from `skills/`) |
-| `dotfiles/antigravity/` | Antigravity CLI contract (`.gemini/GEMINI.md`, rendered from `contracts/`), settings baseline; shared skills come from `skills/`; hooks are generated by `scripts/antigravity_config.py` |
-| `contracts/` | Root contracts as shared fragments (`common/`) plus one template per harness, rendered by `scripts/render_contracts.py` into the committed Claude, Codex, Pi and Antigravity contracts (the render without a profile) and, at install time, into the installed ones with the machine's `~/.config/loomatic/profile.toml` |
+| `dotfiles/antigravity/` | Antigravity CLI contract (`.gemini/GEMINI.md`, rendered from `contracts/`), settings baseline; shared skills come from `skills/`; hooks are generated by `installer/lib/loomatic_installer/antigravity_config.py` |
+| `contracts/` | Root contracts as shared fragments (`common/`) plus one template per harness, rendered by `installer/sync.py render-contracts` into the committed Claude, Codex, Pi and Antigravity contracts (the render without a profile) and, at install time, into the installed ones with the machine's `~/.config/loomatic/profile.toml` |
 | `dotfiles/rex/` | Rex `init.lua` key bindings, the app-only settings (`.config/rex/app-settings.toml`, applied by `tools/helpers/bin/rex-app-settings`) and the `rex` CLI shim (`tools/helpers/bin/rex`), see [Rex](rex.md) |
 | `dotfiles/herdr/` | Herdr preferences; the component also installs the `herdr-layout` pane arranger, `herdr-service` and `herdr-job` (mux-job's Herdr backend, a launcher over `tools/mux/lib/mux_herdr`) from `tools/mux/bin/`, `via-mac-egress` from `tools/helpers/bin/` and the autoname and laneguard plugins from `tools/mux/herdr-plugins/`; their library (the event-bus client `herdr_events`, `herdr_shared`: saved Herdr machines, workspaces) is the mux component's, in `tools/mux/lib/` |
 | `tools/mux/` | the `loomatic-mux` workspace member: multiplexer-neutral launchers `lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux` (`bin/`, one file) and their dispatcher (`lib/mux_dispatch`); and their Rex backends (`lib/mux_rex`: `layout` (over the planner `lib/mux_layout_plan.py`, shared with `herdr-layout`), `service` (over the core `lib/mux_service`, shared with `herdr-service`), `job` (one-shot background jobs; its core is `lib/mux_job` and its Herdr backend `lib/mux_herdr`, run by `bin/herdr-job`), `lane` with `lane_runner`, `client` (the one Rex CLI client)); the heavy-command slot limiter `lane-heavy` (`lib/mux_heavy.py`, shared by both backends); the lane engine `lane` runs on both backends (`lib/mux_lane`, with the backend seam `backend.py`, the `LaneBackend` Protocol that `backend_herdr.py` and `backend_rex.py` implement), its neutral helpers (`lib/mux_shared.py`, with the backends' capabilities and each tool's seams), the retired lane authority guard's always-allow stub (`lib/lane_authority.py`, one release) and the lane session hook (`lib/lane_session.py`), the root notifier (`lib/mux_notify.py`, `mux notify`, see [notify](notify.md)) and the `mux-layout` presets review and ops (`lib/mux_layout_presets.py`), see [mux](mux.md); the Herdr backends' launchers `bin/herdr-layout`, `bin/herdr-service`, `bin/herdr-job` and plugins `herdr-plugins/autoname`, `herdr-plugins/laneguard` (herdr component), `bin/git-ff-default` (fast-forward a default branch, only when safe; git component), the documented lane routing table `routing.example.toml` (`lane start --role`; the real one is machine-local in `~/.config/mux/routing.toml`) and the tests (`tests/lane` and `tests/tools`, the CI shards; the fakes in `tests/fakes`, the fake-rex run id and orphan check in `tests/conftest.py`, the gate `tests/check_lane_types.py`); the root-session `orchestration` skill (`skills/orchestration`, installed by the `orchestration` component) |
 | `tools/engram/` | the shared Engram memory (workspace member `loomatic-engram`): the memory CLI (`lib/engram_memory.py` over `lib/engram_app`, installed into `~/.local/share/agent-memory` and as the Pi `engram-memory` package's `cli/`), the `agent-memory` and `pi-memory` launchers (`bin/`), the session hook (`hooks/`), the recall benchmark (`bench/measure_engram_recall.py`) and their tests (`tests/`); the one `engram-memory` skill, copied to every harness, lives in `skills/engram-memory` (installed by this component, not by `skills/selection.toml`) |
-| `dotfiles/worktrunk/` | shared Worktrunk user config (hooks are generated by `scripts/worktrunk_config.py`, which also installs `tools/helpers/bin/wt-hydrate`) |
+| `dotfiles/worktrunk/` | shared Worktrunk user config (hooks are generated by `installer/lib/loomatic_installer/worktrunk_config.py`, which also installs `tools/helpers/bin/wt-hydrate`) |
 | `tools/helpers/` | the `loomatic-helpers` workspace member: standalone helper commands (`bin/`: `agent-aware-ssh-sign` (git component), `wt-hydrate` (worktrunk, explicit worktree dependency hydration), `safe-run` (pi), the `rex` CLI shim and `rex-app-settings` (rex), `via-mac-egress` (herdr)), the uninstalled process census `lib/audit_codex_processes.py`, and their tests (`tests/`) |
 | `tools/gpu/` | the optional GPU kits (workspace member `loomatic-gpu`): Colab, Vast.ai and Azure under `providers/{colab,vast,azure}` (launcher, profiles, instance scripts; `/colab`, `/vast` and `/azure` live in `pi-packages/pi-gpu/{colab,vast,azure}`; the Vast profiles, instance scripts and bench are shared with azure-llm), the shared Bash flow (`lib/flow.sh`), the model catalog shared by the three kits (`catalog/`: pinned checkpoints and Pi metadata, defined once), the agentic eval (`eval/`), the bootstrap planners that install the kits (`install/`) and their tests (`tests/`) |
 | `tools/forge/` | `forge-task` (`lib/forge_task.py` over the `lib/forge` package; workspace member `loomatic-forge`, tests in `tests/`), the issue, pull request and finish helper the bootstrap assembles into the `forge-pr-workflow` skill's `scripts/` in every harness (`skills/selection.toml`'s external sources) |
@@ -38,19 +39,19 @@ rendered or left machine-local.
 | `.agents/forge.toml` | this repository's forge settings for `forge-task` (owning remote, required checks, the `[post_merge]` command) |
 | `pyproject.toml`, `uv.lock` | the uv workspace root (members `installer`, `tools/*`, `tests/testkit`; stage 7 layout) and the Python test and lint environment (`uv sync --locked`, `uv run --locked pytest`, `uv run ruff check`) |
 | `package.json`, `package-lock.json` | the npm workspace root (private; workspaces `pi-packages/*` and `tests/pi-testkit`), installed by `npm ci` |
-| `tests/` | the repository tests (`tests/repo`: `test_origin_normalization.py`), the configuration behavior tests (`tests/dotfiles`: the zsh suites, `test_config_precedence.py`, the Neovim suite and `nvim_runtime_smoke.lua`, which `scripts/setup_nvim.py` runs) and the test kits: `tests/testkit` (`loomatic-testkit`: the pytest plugin, the gate's hermetic environment, `gate_python`, `lane_markers`, `history_fixtures`, `check_gate_python.py`) and `tests/pi-testkit` (`pi_sdk.mjs`, `lane_markers.mjs` and their tests) |
+| `tests/` | the repository tests (`tests/repo`: `test_origin_normalization.py`), the configuration behavior tests (`tests/dotfiles`: the zsh suites, `test_config_precedence.py`, the Neovim suite and `nvim_runtime_smoke.lua`, which `installer/lib/loomatic_installer/setup_nvim.py` runs) and the test kits: `tests/testkit` (`loomatic-testkit`: the pytest plugin, the gate's hermetic environment, `gate_python`, `lane_markers`, `history_fixtures`, `check_gate_python.py`) and `tests/pi-testkit` (`pi_sdk.mjs`, `lane_markers.mjs` and their tests) |
 | `.github/workflows/ci.yml` | CI: the hermetic gate on GitHub-hosted runners, in two tiers (`pr-gate` on the `develop -> main` promotion pull request, `full-gate` nightly; see [validation](bootstrap.md#validation)) |
 | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` | overview and docs index, contribution and vulnerability-reporting policy, MIT licence, third-party licences |
 | `AGENTS.md` | the repository guidelines agents read in this checkout |
 
 Some components sync no files and have no directory: `herdr-app`, `lazydocker` ([lazydocker-harlequin](lazydocker-harlequin.md))
 and `kubernetes-azure` only install pinned dependencies; each is defined in
-`config/bootstrap.toml`.
+`installer/manifest.toml`.
 
 ## Bootstrap flow
 
-1. `scripts/bootstrap.py` reads the manifest and detects the platform and package
-   managers through `scripts/bootstrap_platforms/`.
+1. `installer/sync.py` reads the manifest and detects the platform and package
+   managers through `installer/lib/loomatic_installer/bootstrap_platforms/`.
 2. Selections come from platform defaults unless overridden by flags or
    `LOOMATIC_PACKAGES` / `LOOMATIC_DEPENDENCIES`. Harness components add their
    required CLIs (`pi-coding-agent`, `claude-code`, `codex-cli`,
@@ -67,7 +68,7 @@ and `kubernetes-azure` only install pinned dependencies; each is defined in
    `config.local.toml` last), `sync_pi`, `sync_claude`, `sync_antigravity`,
    `sync_engram`, `sync_worktrunk`, `sync_orchestration`, `sync_colab_llm`,
    `sync_vast_llm` and `sync_azure_llm` (`CUSTOM_KINDS` in
-   `scripts/bootstrap_app/core.py`).
+   `installer/lib/loomatic_installer/bootstrap_app/core.py`).
 5. Configuration failures roll back the managed surface; package installs are
    external effects outside that rollback. SIGTERM and SIGHUP roll back too
    (exit 128 + signal), and a per-home lock
@@ -77,7 +78,7 @@ and `kubernetes-azure` only install pinned dependencies; each is defined in
 ## Retiring managed files
 
 When a rename or removal leaves a formerly managed file behind, list it in
-`config/retired-paths.json` under its component (`claude`, `codex`, `pi`, ...):
+`installer/legacy/retired-paths.json` under its component (`claude`, `codex`, `pi`, ...):
 `"~/path/to/file": "<sha256>"` (or a list of every former revision), or
 `"~/path/to/dir": {"relative/file": "<sha256>"}` for a directory (or a list of such maps, one per former file
 set: a pinned release directory under `~/.local/share` lists one per platform archive, and takes along the
@@ -94,28 +95,28 @@ migration code.
 |---|---|
 | Root-only orchestration | `skills/orchestration/SKILL.md`, harness instructions, [policy](orchestration.md), [lane commands](orchestration-coordination.md), [machines](orchestration-machines.md), [routing](orchestration-routing.md) |
 | Codex model, features, plugins | `dotfiles/codex/.codex/config.toml` |
-| Method skills | `skills/`, selected for every harness by `skills/selection.toml` (`scripts/skill_selection.py`; a file may come from a tool's sources under `tools/`, as `forge-pr-workflow`'s scripts from `tools/forge/lib`; an optional skill follows its component: `discord`, `browser-debug`, `semgrep`, `api-probes` with `posting`) |
+| Method skills | `skills/`, selected for every harness by `skills/selection.toml` (`installer/lib/loomatic_installer/skill_selection.py`; a file may come from a tool's sources under `tools/`, as `forge-pr-workflow`'s scripts from `tools/forge/lib`; an optional skill follows its component: `discord`, `browser-debug`, `semgrep`, `api-probes` with `posting`) |
 | Third-party licences | `THIRD_PARTY_NOTICES.md`, checked by `scripts/check_third_party.py` |
 | Pi packages | `dotfiles/pi/.pi/agent/settings.json`; `pi-packages/`; tool rendering in `pi-packages/pi-render`; Rex OSC 7501 status in `pi-packages/pi-loomatic-core/rex-status.ts` |
 | Claude settings | `dotfiles/claude/.claude/settings.json` |
 | Memory | `tools/engram/`, `skills/engram-memory/`, the Pi package `pi-packages/pi-engram-memory` |
-| Worktrees | `dotfiles/worktrunk/`, `scripts/worktrunk_config.py`, [policy](orchestration.md#worktrunk) |
+| Worktrees | `dotfiles/worktrunk/`, `installer/lib/loomatic_installer/worktrunk_config.py`, [policy](orchestration.md#worktrunk) |
 | Commit signing | `tools/helpers/bin/agent-aware-ssh-sign`, [GitHub keys](github-keys.md) |
 
-List the shared skills Codex gets (skills/selection.toml) with `python3 scripts/codex_source_inventory.py`.
+List the shared skills Codex gets (skills/selection.toml) with `python3 installer/lib/loomatic_installer/codex_source_inventory.py`.
 
 ## Validation
 
 `python3 scripts/check_all.py` is the gate, run locally and in CI
 (`.github/workflows/ci.yml`; a promotion pull request into main runs the full
-suite): pytest over `scripts/` and the test kits under `tests/`
+suite): pytest over `scripts/`, `installer/tests` and the test kits under `tests/`
 (`pyproject.toml`, the test kit's plugin in `tests/testkit`, `tools/mux/tests/conftest.py`; pytest-xdist, `--jobs N|auto`) with
 the source validators, hermetic tests with temporary homes and a bootstrap
 dry-run; `uv run ruff check` lints. Focused
 checks per area are listed in the harness runbooks. A real sync:
 
 ```sh
-python3 scripts/bootstrap.py install --yes --skip-dependency-install
+python3 installer/sync.py install --yes --skip-dependency-install
 ```
 
 `tools/engram/bench/measure_engram_recall.py` measures Engram's recall on larger stores ([Engram memory](pi-engram-memory.md)).

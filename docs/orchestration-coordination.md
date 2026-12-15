@@ -290,7 +290,7 @@ All of these work the same for local and remote lanes.
 - Language: coordinator-lane traffic (assignment, prompts, addenda, questions, result files and summaries) is in the
   profile's lane language, and a coordinator or root the user talks to alone answers in the profile's user language;
   the user's language appears in lane output only as quoted copy. Both come from `~/.config/loomatic/profile.toml`
-  (`[language]`, default English for both; `config/profile.example.toml`); the root contracts carry the rule, so a lane
+  (`[language]`, default English for both; `contracts/profile.example.toml`); the root contracts carry the rule, so a lane
   follows it without the skill.
 
 ## One engine, an event-driven watch and the job notice

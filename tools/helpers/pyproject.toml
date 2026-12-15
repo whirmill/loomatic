@@ -1,6 +1,6 @@
 # loomatic-helpers: the standalone helper commands (tools/helpers/bin: agent-aware-ssh-sign, wt-hydrate, safe-run, the
 # rex CLI shim, rex-app-settings, via-mac-egress) and the uninstalled process census (lib/audit_codex_processes.py,
-# docs/codex.md). Not a package: the installer copies bin/ commands into ~/.local/bin (config/bootstrap.toml, the Pi and
+# docs/codex.md). Not a package: the installer copies bin/ commands into ~/.local/bin (installer/manifest.toml, the Pi and
 # Worktrunk installers); runtime standard-library only.
 [project]
 name = "loomatic-helpers"
@@ -10,18 +10,19 @@ requires-python = ">=3.11"
 dependencies = []
 
 [dependency-groups]
-dev = ["loomatic-testkit"]
+dev = ["loomatic-installer", "loomatic-testkit"]
 
 [tool.uv]
 package = false
 
 [tool.uv.sources]
 loomatic-testkit = { workspace = true }
+loomatic-installer = { workspace = true }
 
 [tool.pytest.ini_options]
-# ../../scripts: test_agent_signing.py installs the signer through the bootstrap (`from bootstrap import ...`) until
-# 7e makes the installer a workspace member (loomatic-installer) this dev group can depend on.
-pythonpath = ["lib", "../../scripts"]
+# ../../installer/lib/loomatic_installer: test_agent_signing.py installs the signer through the installer's engine
+# (`from bootstrap import ...`; the dev group's loomatic-installer).
+pythonpath = ["lib", "../../installer/lib/loomatic_installer"]
 
 # Runtime CLI couplings to other members: wt-hydrate re-runs itself through lane-heavy (tools/mux once moved).
 [tool.loomatic]

@@ -226,7 +226,7 @@ class AgentSigningTests(unittest.TestCase):
         self.assertEqual(self.op_calls(), 0)
 
     def test_bootstrap_installs_the_signer_as_an_executable(self) -> None:
-        manifest = load_manifest(REPO / "config/bootstrap.toml")
+        manifest = load_manifest(REPO / "installer/manifest.toml")
         app = BootstrapApp(repo_root=REPO, home=self.home, manifest=manifest, dry_run=False)
         with contextlib.redirect_stdout(io.StringIO()):
             app.apply_install(components=["git"], dependencies=[], skip_dependency_install=True, deps_only=False)

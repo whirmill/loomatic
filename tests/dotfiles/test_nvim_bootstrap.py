@@ -196,7 +196,7 @@ end
         ensure((config_root / "lua/loomatic/init.lua").is_file(), "the lua/loomatic namespace is missing")
 
         leftovers = []
-        sources = sorted(config_root.rglob("*")) + [root / "scripts/setup_nvim.py", root / "tests/dotfiles/nvim_runtime_smoke.lua"]
+        sources = sorted(config_root.rglob("*")) + [root / "installer/lib/loomatic_installer/setup_nvim.py", root / "tests/dotfiles/nvim_runtime_smoke.lua"]
         for path in sources:
             if not path.is_file() or path.name == "lazy-lock.json":
                 continue
@@ -210,7 +210,7 @@ end
 
     def test_sync_removes_an_installed_dotfiles_namespace(self) -> None:
         root = Path(__file__).resolve().parents[2]
-        manifest = load_manifest(root / "config/bootstrap.toml")
+        manifest = load_manifest(root / "installer/manifest.toml")
         [sync_root] = [item for item in manifest["components"]["nvim"]["sync_roots"] if item["target"] == "~/.config/nvim"]
         ensure(sync_root["type"] == "dir", "the nvim sync root is no longer a directory sync")
         with tempfile.TemporaryDirectory(prefix="nvim-namespace-sync-") as raw:
@@ -369,7 +369,7 @@ vim.cmd 'qall!'
 
     def test_repository_manifest_neovim_contract(self) -> None:
         root = Path(__file__).resolve().parents[2]
-        manifest = load_manifest(root / "config/bootstrap.toml")
+        manifest = load_manifest(root / "installer/manifest.toml")
         dependencies = manifest["dependencies"]
         ensure(dependencies["neovim"]["minimum_version"] == "0.12.0", "Neovim minimum drifted")
         ensure(dependencies["tree-sitter"]["minimum_version"] == "0.26.1", "tree-sitter minimum drifted")

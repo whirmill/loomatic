@@ -420,7 +420,7 @@ def start(args: argparse.Namespace) -> int:
             # Only a peer that keeps Rex mirrors closes the lane's block there (an older one would use Herdr).
             if (version or remote("version", timeout=60)).get("rex_mirror") is not True:
                 raise LaneError(f"{ctx.MACHINE['label']}: its {engine(its=True)} predates lanes on Rex hosts: sync the mux "
-                                "component there (bootstrap.py install --yes --skip-dependency-install)")
+                                "component there (installer/sync.py install --yes --skip-dependency-install)")
             peer = answer.get("rex") or {}
             if not peer.get("runner"):
                 raise LaneError(f"{ctx.MACHINE['label']}: no lane runner there: sync the mux component there")

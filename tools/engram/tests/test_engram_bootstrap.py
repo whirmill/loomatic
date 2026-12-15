@@ -18,7 +18,7 @@ import harness_config
 from bootstrap import BootstrapApp, BootstrapError
 
 REPO = Path(__file__).resolve().parents[3]
-MANIFEST = tomllib.loads((REPO / "config/bootstrap.toml").read_text())
+MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 HOOK = REPO / "tools/engram/hooks/agent-memory-hook"
 HERDR = {"type": "command", "command": "bash '/fixture/herdr-agent-state.sh' session", "timeout": 10}
 
