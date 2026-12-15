@@ -6,16 +6,20 @@ Every managed hook command and extension runs on the interpreter the bootstrap r
 harness_config.FORMER_HOOK_PYTHON, which a sync removes) and fails closed with one line naming the fix when it is
 unusable; a Python launcher started on an interpreter older than 3.11 (a fake python3 reporting
 3.9 first on PATH stands for macOS's /usr/bin/python3) runs again on the recorded one, or stops with one
-line. Hermetic: temporary homes only.
+line. Hermetic: temporary homes only. The launchers run here are fixture launchers (fixture_launchers: the
+version check the checked components' launchers share, then a body of their own); the checkout's launchers, Herdr
+plugins and shell launchers are found through the manifest and the installer's tables, never by repository path.
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -24,6 +28,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import engram_config  # noqa: E402
+import pi_config  # noqa: E402
+import skill_selection  # noqa: E402
 from harness_config import (  # noqa: E402
     FORMER_HOOK_PYTHON, HOOK_PYTHON, hook_python_missing, hook_python_problem,
     record_hook_python, retire_former_hook_python,
@@ -40,7 +46,78 @@ runpy.run_path(sys.argv[0], run_name="__main__")' "$@"
 """
 # The interpreter an install records, as a separate file: a launcher re-running on it is seen to run anew.
 RECORDED = "#!/bin/sh\nexec '{real}' \"$@\"\n"
-LAUNCHERS = ("mux/bin/lane", "herdr/bin/herdr-service")
+# The components whose Python launchers and Herdr plugins carry the version check (docs/mux.md), by manifest name.
+CHECKED_COMPONENTS = ("mux", "herdr")
+LOCAL_BIN = "~/.local/bin/"
+PLUGIN_MANIFEST = "herdr-plugin.toml"
+# The fixture launchers (fixture_launchers): two plain ones, and one that execs FIXTURE_SERVICE beside it, as
+# mux-service and mux-layout exec herdr-service and herdr-layout on the Herdr backend.
+FIXTURE_LANE = "fixture-lane"
+FIXTURE_SERVICE = "fixture-service"
+FIXTURE_CHAIN = "fixture-mux-service"
+LAUNCHERS = (FIXTURE_LANE, FIXTURE_SERVICE)
+
+
+def manifest_components() -> dict[str, dict]:
+    return tomllib.loads((ROOT / skill_selection.MANIFEST).read_text())["components"]
+
+
+def checked_launchers() -> dict[str, Path]:
+    """Installed name -> repository source of every launcher CHECKED_COMPONENTS install into ~/.local/bin."""
+    components = manifest_components()
+    return {root["target"][len(LOCAL_BIN):]: ROOT / root["source"]
+            for name in CHECKED_COMPONENTS for root in components[name].get("sync_roots", [])
+            if root["target"].startswith(LOCAL_BIN)}
+
+
+def plugin_dirs() -> list[Path]:
+    """The repository directories of the Herdr plugins CHECKED_COMPONENTS install (each with its PLUGIN_MANIFEST)."""
+    components = manifest_components()
+    return sorted(ROOT / root["source"] for name in CHECKED_COMPONENTS
+                  for root in components[name].get("sync_roots", [])
+                  if (ROOT / root["source"] / PLUGIN_MANIFEST).is_file())
+
+
+def shell_launchers(home: Path) -> dict[str, Path]:
+    """Installed name -> repository source of each shell launcher the installer puts into ~/.local/bin (Engram's
+    and Pi's tables) that runs Python: a line that is no comment names python."""
+    roots = [(ROOT / source, home / target) for source, target, _ in engram_config.FILES]
+    roots += [(source, target) for source, target, _ in pi_config.source_roots(ROOT, home, ())]
+    found = {}
+    for source, target in roots:
+        if target.parent != home / ".local/bin":
+            continue
+        lines = source.read_text().splitlines()
+        if "python" not in lines[0] and any("python" in line for line in lines[1:] if not line.lstrip().startswith("#")):
+            found[target.name] = source
+    return found
+
+
+def version_check() -> str:
+    """The checked launchers' version check as a launcher starts it (from __future__, import sys, the check): the
+    lines of the first one's source from its first statement after the docstring to the check's end."""
+    text = sorted(checked_launchers().values())[0].read_text()
+    body = [node for node in ast.parse(text).body
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
+    return "".join(text.splitlines(keepends=True)[body[0].lineno - 1:body[2].end_lineno])
+
+
+def fixture_launchers(directory: Path) -> dict[str, Path]:
+    """LAUNCHERS and FIXTURE_CHAIN in `directory`: each `#!/usr/bin/env python3`, version_check(), then its body
+    (under __main__, as the launchers': `--help` prints its usage line; FIXTURE_CHAIN execs FIXTURE_SERVICE)."""
+    plain = ("import argparse\nimport os\n\nif __name__ == \"__main__\":\n"
+             "    argparse.ArgumentParser(prog=os.path.basename(__file__)).parse_args()\n")
+    chain = ("import os\n\nif __name__ == \"__main__\":\n"
+             f"    target = os.path.join(os.path.dirname(os.path.abspath(__file__)), {FIXTURE_SERVICE!r})\n"
+             "    os.execv(target, [target, *sys.argv[1:]])\n")
+    check, made = version_check(), {}
+    for name, body in ((FIXTURE_LANE, plain), (FIXTURE_SERVICE, plain), (FIXTURE_CHAIN, chain)):
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'#!/usr/bin/env python3\n"""Fixture launcher {name}."""\n{check}\n{body}')
+        path.chmod(0o755)
+        made[name] = path
+    return made
 
 
 def clean_env(**extra: str) -> dict[str, str]:
@@ -66,6 +143,7 @@ class Base(unittest.TestCase):
         self.bin = self.base / "old-bin"
         self.bin.mkdir()
         self.write(self.bin / "python3", FAKE_OLD.format(real=sys.executable))
+        self.launchers = fixture_launchers(self.base / "launchers")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -97,7 +175,7 @@ class Base(unittest.TestCase):
 class LauncherTests(Base):
     def run_launcher(self, launcher: str, **extra: str) -> subprocess.CompletedProcess[str]:
         # Through PATH's python3, as the launcher's `#!/usr/bin/env python3` line runs it.
-        return subprocess.run(["python3", str(ROOT / launcher), "--help"], capture_output=True, text=True,
+        return subprocess.run(["python3", str(self.launchers[launcher]), "--help"], capture_output=True, text=True,
                               env=self.old_env(**extra), timeout=60, cwd=self.base)
 
     def test_the_fake_is_an_old_python(self) -> None:
@@ -115,8 +193,7 @@ class LauncherTests(Base):
             self.assertEqual(result.stdout, "")
             lines = result.stderr.splitlines()
             self.assertEqual(len(lines), 1, result.stderr)
-            name = Path(launcher).name
-            self.assertTrue(lines[0].startswith(f"{name}: needs Python 3.11+, not 3.9.6 ("), lines[0])
+            self.assertTrue(lines[0].startswith(f"{launcher}: needs Python 3.11+, not 3.9.6 ("), lines[0])
             self.assertIn(f"none is recorded at {self.home / HOOK_PYTHON}: rerun the Loomatic bootstrap", lines[0])
 
     def test_an_old_python_runs_the_launcher_again_on_the_recorded_one(self) -> None:
@@ -124,15 +201,14 @@ class LauncherTests(Base):
         for launcher in LAUNCHERS:
             result = self.run_launcher(launcher)
             self.assertEqual(result.returncode, 0, (launcher, result.stderr))
-            # Each launcher names itself: `lane` with no backend chosen (its help needs none; there is no built-in
-            # one), `herdr-service` as such.
-            self.assertIn(f"usage: {Path(launcher).name}", result.stdout)
+            # Each launcher names itself.
+            self.assertIn(f"usage: {launcher}", result.stdout)
             self.assertEqual(result.stderr, "", launcher)
         self.assertFalse((self.home / ".config/mux/config.toml").exists())
 
     def test_a_recorded_python_that_is_old_too_stops_instead_of_looping(self) -> None:
         self.record(self.bin / "python3")  # the recorded file is the old python itself
-        result = subprocess.run([str(self.home / HOOK_PYTHON), str(ROOT / LAUNCHERS[0]), "--help"],
+        result = subprocess.run([str(self.home / HOOK_PYTHON), str(self.launchers[LAUNCHERS[0]]), "--help"],
                                 capture_output=True, text=True, env=self.old_env(), timeout=60)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("needs Python 3.11+, not 3.9.6", result.stderr)
@@ -155,23 +231,19 @@ class LauncherTests(Base):
             self.assertIn("is not 3.11+ either", result.stderr)
 
     def test_a_mux_launcher_on_the_herdr_backend_chains_into_a_herdr_launcher(self) -> None:
-        # mux/bin/mux-service runs again on the recorded python, then execs herdr-service, whose
+        # A launcher that execs another (mux-service -> herdr-service on the Herdr backend, which
+        # test_mux_launchers.py covers) runs again on the recorded python, then execs the other, whose
         # `#!/usr/bin/env python3` line starts the old python once more (same pid): it must run again too.
         self.record()
-        herdr_bin = str(ROOT / "herdr/bin")
-        for backend in ({"MUX_BACKEND": "herdr"}, {"HERDR_ENV": "1"}):
-            env = self.old_env(**backend)
-            env["PATH"] = f"{self.bin}{os.pathsep}{herdr_bin}{os.pathsep}{env['PATH']}"
-            result = subprocess.run(["python3", str(ROOT / "mux/bin/mux-service"), "--help"], capture_output=True,
-                                    text=True, env=env, timeout=60, cwd=self.base)
-            self.assertEqual(result.returncode, 0, (backend, result.stderr))
-            self.assertIn("usage: herdr-service", result.stdout)
+        result = self.run_launcher(FIXTURE_CHAIN)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"usage: {FIXTURE_SERVICE}", result.stdout)
         # The marker never outlives the re-run: a 3.11+ launcher clears it for whatever it starts.
         probe = self.write(self.base / "env-probe", "#!/bin/sh\nprintf '%s' \"${LOOMATIC_PYTHON_REEXEC-unset}\"\n")
         shown = subprocess.run([sys.executable, "-c", (
             "import os, runpy, sys\nos.environ['LOOMATIC_PYTHON_REEXEC'] = '1'\n"
             "runpy.run_path(sys.argv[1], run_name='not-main')\nos.execv(sys.argv[2], [sys.argv[2]])"),
-            str(ROOT / "mux/bin/lane"), str(probe)],
+            str(self.launchers[FIXTURE_LANE]), str(probe)],
             capture_output=True, text=True, env=clean_env(HOME=str(self.home)), timeout=60)
         self.assertEqual(shown.stdout, "unset", shown.stderr)
 
@@ -190,8 +262,8 @@ class LauncherTests(Base):
                 self.assertEqual(result.returncode, 1, (make, launcher, result.stderr))
                 self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                 self.assertIn(f"none is recorded at {link}", result.stderr)
-            for launcher, name in (("engram/bin/agent-memory", "agent-memory"), ("pi/bin/pi-memory", "pi-memory")):
-                refused = subprocess.run([str(ROOT / launcher), "status"], capture_output=True, text=True,
+            for name, launcher in shell_launchers(self.home).items():
+                refused = subprocess.run([str(launcher), "status"], capture_output=True, text=True,
                                          env=self.old_env(), timeout=30)
                 self.assertEqual(refused.returncode, 2, (make, launcher, refused.stderr))
                 self.assertTrue(refused.stderr.startswith(f"{name}: no Python 3.11+ recorded at "), refused.stderr)
@@ -204,10 +276,17 @@ class LauncherTests(Base):
         import ast
         # The bootstrap's own check runs before any import an old python cannot read.
         ast.parse((ROOT / "scripts/bootstrap.py").read_text(), feature_version=(3, 9))
-        sources = [*sorted((ROOT / "mux/bin").iterdir()),
-                   *(ROOT / "herdr/bin" / name for name in ("herdr-job", "herdr-layout",
-                                                             "herdr-service", "via-mac-egress")),
-                   ROOT / "herdr/plugins/laneguard/laneguard.py", ROOT / "herdr/plugins/autoname/autoname.py"]
+        # Every launcher the checked components install into ~/.local/bin, and every Herdr plugin's script.
+        launchers = checked_launchers()
+        components = manifest_components()
+        self.assertEqual(sorted(launchers), sorted(target[len(LOCAL_BIN):] for name in CHECKED_COMPONENTS
+                                                   for target in components[name]["targets"]
+                                                   if target.startswith(LOCAL_BIN)))
+        plugins = {directory: sorted(directory.glob("*.py")) for directory in plugin_dirs()}
+        self.assertTrue(plugins, "no Herdr plugin found in the checked components")
+        for directory, scripts in plugins.items():
+            self.assertTrue(scripts, f"no plugin script in {directory}")
+        sources = [*sorted(launchers.values()), *(script for scripts in plugins.values() for script in scripts)]
         checks: set[str] = set()
         for path in sources:
             text = path.read_text()
@@ -227,7 +306,6 @@ class LauncherTests(Base):
             self.assertIn("os.environ.pop('LOOMATIC_PYTHON_REEXEC', None)", ast.unparse(body[2].orelse[-1]), path)
             checks.add(ast.dump(body[2]))
         # One block, kept equal in every file: each is installed on its own, so none can import it.
-        self.assertEqual(len(sources), 12)
         self.assertEqual(len(checks), 1, "the version check differs between launchers or plugins")
 
     def test_the_bootstrap_names_the_fix_on_an_old_python(self) -> None:
@@ -238,16 +316,19 @@ class LauncherTests(Base):
         self.assertIn("bootstrap: needs Python 3.11+ (tomllib), not 3.9.6", result.stderr)
 
     def test_plugins_and_shell_launchers_name_the_recorded_python(self) -> None:
-        import tomllib
-        for plugin in ("laneguard", "autoname"):
-            manifest = tomllib.loads((ROOT / f"herdr/plugins/{plugin}/herdr-plugin.toml").read_text())
+        directories = plugin_dirs()
+        self.assertTrue(directories, "no Herdr plugin found in the checked components")
+        for directory in directories:
+            manifest = tomllib.loads((directory / PLUGIN_MANIFEST).read_text())
             for event in manifest["events"]:
                 command = event["command"][2]
                 self.assertIn(f'"$HOME/{HOOK_PYTHON}"', command)
                 self.assertNotIn(FORMER_HOOK_PYTHON, command)
                 self.assertIn("|| py=python3;", command)
-        for launcher, name in (("engram/bin/agent-memory", "agent-memory"), ("pi/bin/pi-memory", "pi-memory")):
-            missing = subprocess.run([str(ROOT / launcher), "status"], capture_output=True, text=True,
+        launchers = shell_launchers(self.home)
+        self.assertTrue(launchers, "no shell launcher that runs Python")
+        for name, launcher in launchers.items():
+            missing = subprocess.run([str(launcher), "status"], capture_output=True, text=True,
                                      env=self.old_env(), timeout=30)
             self.assertEqual(missing.returncode, 2, missing.stderr)
             self.assertEqual(missing.stderr.strip(), f"{name}: no Python 3.11+ recorded at {self.home / HOOK_PYTHON}: "
@@ -960,8 +1041,9 @@ class RecordedLinkTests(Base):
         super().setUp()
         self.log = self.base / "used.log"
         self.plugin_root = self.base / "plugin"
-        for name in ("laneguard", "autoname"):
-            self.write(self.plugin_root / f"{name}.py", "import sys\nprint('ran', sys.version_info[:2] >= (3, 11))\n")
+        # A stand-in for each plugin's script, under its name: the event commands run it from HERDR_PLUGIN_ROOT.
+        for script in (script for directory in plugin_dirs() for script in directory.glob("*.py")):
+            self.write(self.plugin_root / script.name, "import sys\nprint('ran', sys.version_info[:2] >= (3, 11))\n")
 
     def link(self, *relatives: str) -> None:
         """Only `relatives` linked, each to a wrapper logging its own tag (the link's directory name)."""
@@ -982,16 +1064,16 @@ class RecordedLinkTests(Base):
         """Each reader once, through the fake 3.9 python3 first on PATH: the tags it ran on."""
         seen: dict[str, list[str]] = {}
         for launcher in LAUNCHERS:
-            result = subprocess.run(["python3", str(ROOT / launcher), "--help"], capture_output=True, text=True,
-                                    env=self.old_env(), timeout=60, cwd=self.base)
+            result = subprocess.run(["python3", str(self.launchers[launcher]), "--help"], capture_output=True,
+                                    text=True, env=self.old_env(), timeout=60, cwd=self.base)
             self.assertEqual(result.returncode, 0, (launcher, result.stderr))
             seen[launcher] = self.used()
-        for launcher in ("engram/bin/agent-memory", "pi/bin/pi-memory"):
+        for name, launcher in shell_launchers(self.home).items():
             # The CLI is not installed in this home: the interpreter it ran on still says which link it took.
-            result = subprocess.run([str(ROOT / launcher), "status"], capture_output=True, text=True,
+            result = subprocess.run([str(launcher), "status"], capture_output=True, text=True,
                                     env=self.old_env(), timeout=30)
             self.assertNotIn("no Python 3.11+ recorded", result.stderr)
-            seen[launcher] = self.used()
+            seen[name] = self.used()
         for name, command in self.plugin_events():
             ran = subprocess.run(command, capture_output=True, text=True, timeout=30,
                                  env={**self.old_env(), "HERDR_PLUGIN_ROOT": str(self.plugin_root)})
@@ -1002,17 +1084,16 @@ class RecordedLinkTests(Base):
 
     @staticmethod
     def plugin_events() -> list[tuple[str, list[str]]]:
-        """(plugin:<id>:<event>, command) of every event of both Herdr plugin manifests."""
-        import tomllib
+        """(plugin:<id>:<event>, command) of every event of the Herdr plugin manifests."""
         events = []
-        for plugin in ("laneguard", "autoname"):
-            manifest = tomllib.loads((ROOT / f"herdr/plugins/{plugin}/herdr-plugin.toml").read_text())
-            events += [(f"plugin:{plugin}:{event['on']}", event["command"]) for event in manifest["events"]]
+        for directory in plugin_dirs():
+            manifest = tomllib.loads((directory / PLUGIN_MANIFEST).read_text())
+            events += [(f"plugin:{directory.name}:{event['on']}", event["command"]) for event in manifest["events"]]
         return events
 
     def expected(self, tag: str) -> dict[str, list[str]]:
         """Every reader, each plugin event included, ran exactly once on the wrapper tagged `tag`."""
-        readers = [*LAUNCHERS, "engram/bin/agent-memory", "pi/bin/pi-memory"]
+        readers = [*LAUNCHERS, *shell_launchers(self.home)]
         return {name: [tag] for name in [*readers, *(name for name, _ in self.plugin_events())]}
 
     def test_the_recorded_link_serves_every_reader_whatever_the_former_one_is(self) -> None:
@@ -1023,12 +1104,14 @@ class RecordedLinkTests(Base):
         """Mutation caught: a reader falling back to the former link again."""
         self.link(FORMER_HOOK_PYTHON)
         for launcher in LAUNCHERS:
-            result = subprocess.run(["python3", str(ROOT / launcher), "--help"], capture_output=True, text=True,
-                                    env=self.old_env(), timeout=60, cwd=self.base)
+            result = subprocess.run(["python3", str(self.launchers[launcher]), "--help"], capture_output=True,
+                                    text=True, env=self.old_env(), timeout=60, cwd=self.base)
             self.assertEqual(result.returncode, 1, (launcher, result.stderr))
             self.assertIn(f"none is recorded at {self.home / HOOK_PYTHON}", result.stderr)
-        for launcher in ("engram/bin/agent-memory", "pi/bin/pi-memory"):
-            result = subprocess.run([str(ROOT / launcher), "status"], capture_output=True, text=True,
+        launchers = shell_launchers(self.home)
+        self.assertTrue(launchers, "no shell launcher that runs Python")
+        for launcher in launchers.values():
+            result = subprocess.run([str(launcher), "status"], capture_output=True, text=True,
                                     env=self.old_env(), timeout=30)
             self.assertEqual(result.returncode, 2, result.stderr)
         for name, command in self.plugin_events():  # python3 on PATH (the fake 3.9), never the former link
