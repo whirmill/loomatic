@@ -130,7 +130,8 @@ def open_pr(repo: Repo, args: argparse.Namespace) -> list[str]:
     remote_head = run("git", "ls-remote", repo.remote, f"refs/heads/{branch}").stdout.split()
     if not remote_head or remote_head[0] != head:
         raise Stop(f"{repo.remote}/{branch} is not at HEAD {head[:12]}; push the branch first (git-publish-workflow)")
-    existing = gh_json("pr", "list", "-R", repo.slug, "--head", branch, "--state", "open", "--json", "number,url,isDraft")
+    existing = gh_json("pr", "list", "-R", repo.slug, "--head", branch, "--base", base, "--state", "open",
+                       "--json", "number,url,isDraft")
     if existing:
         pr = existing[0]
         return [f"PR       #{pr['number']} reused ({'draft' if pr['isDraft'] else 'ready'}): {pr['url']}",

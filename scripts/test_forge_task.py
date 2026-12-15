@@ -95,7 +95,8 @@ elif cmd == "issue comment":
 elif cmd == "issue close":
     state["issues"][args[2]]["state"] = "CLOSED"; save()
 elif cmd == "pr list":
-    out([p for p in state["prs"].values() if p["headRefName"] == opt("--head") and p["state"] == "OPEN"])
+    out([p for p in state["prs"].values() if p["headRefName"] == opt("--head") and p["state"] == "OPEN"
+         and opt("--base") in (None, p["baseRefName"])])
 elif cmd == "pr create":
     number = state["next"]; state["next"] += 1
     body = open(opt("--body-file")).read()
@@ -1610,6 +1611,23 @@ time.sleep(10)
             self.assertEqual(result.returncode, 1, value)
             self.assertIn("develop must be a branch name other than the default branch main "
                           "(no whitespace, no leading -", result.stderr)
+
+    def test_open_reuses_only_an_open_pr_into_the_same_base(self) -> None:
+        # The simpler of the review's two options: `pr list --base` filters, so --base main opens its own PR.
+        self.config('develop = "develop"\n')
+        state = self.state()
+        del state["prs"]["9"]
+        self.save(state)
+        first = self.run_tool("open", "--issue", "7", "--title", "Change", "--body-file", self.body_file())
+        self.assertEqual(first.returncode, 0, first.stderr)
+        again = self.run_tool("open", "--issue", "7", "--title", "Change", "--body-file", self.body_file())
+        self.assertIn("#20 reused", again.stdout)
+        other = self.run_tool("open", "--issue", "7", "--title", "Change", "--body-file", self.body_file(),
+                              "--base", "main")
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertNotIn("reused", other.stdout)
+        self.assertIn("PR       draft created into main", other.stdout)
+        self.assertEqual(self.state()["prs"]["21"]["baseRefName"], "main")
 
     def test_finish_into_develop_bypasses_the_merge_queue(self) -> None:
         # merge_queue describes the default branch: a PR into develop merges directly with the configured method.
