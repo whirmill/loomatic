@@ -40,7 +40,10 @@ writeFileSync(path.join(bin, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); //
 copyFileSync(path.join(root, "tools/mux/lib/mux_notify.py"), path.join(home, ".local/lib/mux/mux_notify.py"));
 const config = path.join(home, ".config/mux/notify.toml");
 mkdirSync(path.dirname(config), { recursive: true });
-const env = (extra = {}) => ({ HOME: home, XDG_STATE_HOME: state, PATH: `${bin}:${process.env.PATH}`, LANG: "C.UTF-8",
+// XDG_CONFIG_HOME too: a CI runner (GitHub's Ubuntu image) exports its own, which would point the notifier at the
+// runner's config instead of this temporary HOME once the extension reads process.env.
+const env = (extra = {}) => ({ HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), XDG_STATE_HOME: state,
+	PATH: `${bin}:${process.env.PATH}`, LANG: "C.UTF-8",
 	MUX_NOTIFY_SYNC: "1", ...extra });
 const ask = { questions: [{ question: "Merge the release branch?", header: "Release",
 	options: [{ label: "Merge", description: "HIDDEN" }, { label: "Wait", description: "HIDDEN" }] }] };
