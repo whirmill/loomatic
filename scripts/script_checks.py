@@ -22,10 +22,11 @@ GATE_SCRIPTS = (
     ("tests/testkit/src/loomatic_testkit/check_gate_python.py",),
 )
 
-# The directories whose test_*.mjs the legacy Node runner discovers.
-NODE_TEST_DIRS = ("scripts", "tests/pi-testkit")
+# The directories whose test_*.mjs the legacy Node runner discovers (globs; pi-packages/*/test: the Pi packages'
+# hermetic tests, #174).
+NODE_TEST_DIRS = ("scripts", "tests/pi-testkit", "pi-packages/*/test")
 
 
 def node_tests() -> list[str]:
     return sorted(path.relative_to(ROOT).as_posix() for directory in NODE_TEST_DIRS
-                  for path in (ROOT / directory).glob("test_*.mjs"))
+                  for path in ROOT.glob(f"{directory}/test_*.mjs"))
