@@ -167,7 +167,7 @@ class MuxLaunchersTest(unittest.TestCase):
         (directory / f"{parts[-1]}.json").write_text("{}\n")
 
     def test_no_choice_stops_what_needs_a_backend(self) -> None:
-        # Issue #142: there is no built-in backend. Outside a session, without MUX_BACKEND or this machine's
+        # There is no built-in backend. Outside a session, without MUX_BACKEND or this machine's
         # config.toml (a temporary HOME has none), a command that creates something exits 2 naming the fix, and runs
         # nothing: no Herdr tool, no Rex module.
         tree = self.rex_tree()

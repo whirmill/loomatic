@@ -46,7 +46,9 @@ below and prints the model line from its screen. Every root inside Herdr also na
   person: Claude `--permission-mode bypassPermissions` (bypass warning pre-accepted by the managed settings) plus
   `--no-chrome` and, exported after the lane marker, `ENABLE_CLAUDEAI_MCP_SERVERS=false
   CLAUDE_CODE_DISABLE_ARTIFACT=1 CLAUDE_CODE_SEND_FEEDBACK=0` ([lean context](claude-code.md#lean-context),
-  [lean tools](claude-code.md#lean-tools)); Codex `--dangerously-bypass-approvals-and-sandbox
+  [lean tools](claude-code.md#lean-tools)), and on an Opus `--model` `--autocompact 600k` unless its role is
+  `coordinator` (issue #142: a coordinator keeps the full 1M window; the record keeps `autocompact`); Codex
+  `--dangerously-bypass-approvals-and-sandbox
   --dangerously-bypass-hook-trust` (embedded mode, plus the folder trust below); agy `--dangerously-skip-permissions
   --settings '{"agentMode":""}'` ([Antigravity](antigravity.md#lanes)); Pi as configured (its one-time Radius intro
   is marked shown by the managed Pi settings, [Pi harness](pi-harness.md)). Scope still comes from the assignment:

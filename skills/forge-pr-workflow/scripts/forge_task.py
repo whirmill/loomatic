@@ -4,7 +4,7 @@
   forge-task start  [--issue N | --title T --body-file F]
   forge-task track  [--issue N | --title T --body-file F] [--milestone M]
   forge-task status <issue> <step> [--comment TEXT]
-  forge-task open   --issue N --title T --body-file F [--closes]
+  forge-task open   --issue N --title T --body-file F [--closes] [--base BRANCH]
   forge-task ready  <pr>
   forge-task finish <pr> --head <sha> [--delete-branches] [--allow-no-checks] [--config-from-head]
 
@@ -65,6 +65,8 @@ def main() -> int:
     p.add_argument("--title", required=True)
     p.add_argument("--body-file", type=Path, required=True)
     p.add_argument("--closes", action="store_true", help="Closes #N instead of Refs #N")
+    p.add_argument("--base", metavar="BRANCH", help="the PR's base (default: the configured develop branch, "
+                                                     "else the default branch)")
     p = command("ready", "mark the PR ready; its issues to the `ready` status, with a comment")
     p.add_argument("pr", type=int)
     p = command("finish", "verified merge, issue `merged` status, fast-forward here and on the saved machines, "

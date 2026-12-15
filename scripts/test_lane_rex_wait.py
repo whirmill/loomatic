@@ -51,14 +51,16 @@ class LaneRexWaitTest(LaneRexTestCase):
                        "--model", "fable", "--effort", "high"],
             "codex": ["resume", "s-codex", "--dangerously-bypass-approvals-and-sandbox",
                       "--dangerously-bypass-hook-trust", "-m", "fable", "-c", "model_reasoning_effort=high"],
-            "pi": ["--session", "s-pi", "--model", "fable", "--thinking", "high"],
+            "pi": ["--session", "s-pi", "--model", "openai-codex/fable", "--thinking", "high"],
             "agy": ["--conversation", "s-agy", "--dangerously-skip-permissions", "--settings", '{"agentMode":""}',
                     "--model", "fable", "--effort", "high"],
         }
         outputs = []
         for kind, argv in expected.items():
             name = f"lane-{kind}"
-            done = self.lane("start", name, "--kind", kind, "--cwd", str(self.cwd), "--model", "fable",
+            # A resumed pi route names its <provider>/<model> (#160): a subscription provider here.
+            model = "openai-codex/fable" if kind == "pi" else "fable"
+            done = self.lane("start", name, "--kind", kind, "--cwd", str(self.cwd), "--model", model,
                              "--effort", "high", "--resume", f"s-{kind}",
                              FAKE_AGENT_MODE="silent" if kind == "codex" else "idle")
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence(name))
@@ -68,7 +70,7 @@ class LaneRexWaitTest(LaneRexTestCase):
             self.assertEqual(seen["argv"], argv, kind)
             self.assertEqual(seen["LOOMATIC_LANE"], name)
             self.assertEqual((record["resume"], record["model"], record["effort"]),
-                             (f"s-{kind}", "fable", "high"))
+                             (f"s-{kind}", model, "high"))
             outputs.append(done.stdout + done.stderr)
         for path in self.lanes.rglob("*"):
             if path.is_file() and path.suffix != ".lane":
@@ -132,7 +134,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.assertIn("Allow rm -rf build?", refused.stdout + refused.stderr)
 
     def test_a_harness_error_ends_the_wait_as_failed(self) -> None:
-        self.start("lane-p", kind="pi")
+        self.start("lane-p", kind="pi", model="openai-codex/gpt-6.1-sol")
         result = self.tmp / "result.md"
         done = self.lane("send", "lane-p", "error:insufficient balance", "--until-file", str(result),
                          "--timeout-min", "1")

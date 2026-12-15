@@ -11,6 +11,11 @@ Explicit --model and --effort win over the table and pin the primary (no automat
 --kind must be the role's own. A role missing from the table is refused, except an EXPLICIT_ROLES one
 (coordinator: the role is the record's grant, not a harness), which then starts on explicit --kind, --model and
 --effort, all three, with no fallback (explicit_plan).
+
+The same table's [billing] table holds the billing settings (Billing, issue #160): `metered` ("deny", the
+default; "listed", only the [[billing.listed]] role/provider/model routes; "allow"), `max_effort` (default
+"high") and the listed routes. check_billing() is the one validator every attempted route of a start passes at
+the login boundary (starting.login_check): the role's route, explicit flags, a resume and a declared fallback.
 """
 from __future__ import annotations
 
@@ -25,7 +30,16 @@ from .errors import LaneError
 
 FIELDS = ("kind", "model", "effort")
 FALLBACK = "fallback"
-REFUSED_EFFORTS = ("xhigh", "max")
+BILLING = "billing"
+# Effort levels, lowest first, as the harnesses name them (Pi --thinking off..xhigh, Codex none..xhigh, Claude
+# low..max); an effort outside them is refused, so a typo cannot slip past max_effort.
+EFFORT_RANK = {"off": 0, "none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6}
+METERED_MODES = ("deny", "listed", "allow")
+DEFAULT_METERED = "deny"
+DEFAULT_MAX_EFFORT = "high"
+# The efforts the default max_effort refuses.
+REFUSED_EFFORTS = tuple(level for level, rank in EFFORT_RANK.items() if rank > EFFORT_RANK[DEFAULT_MAX_EFFORT])
+LISTED_KEYS = ("role", "provider", "model")
 # The only Pi providers a fallback may name: subscriptions (docs/pi-harness.md). Every other provider, a pay-per-use
 # API (OpenRouter, Anthropic, OpenAI, Google's Gemini API, Bedrock, ...) or one of models.json, is refused.
 PI_SUBSCRIPTIONS = ("google-ai-ultra", "openai-codex")
@@ -33,6 +47,26 @@ EXAMPLE = "config/routing.example.toml"
 # Roles whose grant is the role itself, not a harness: without [roles.<role>] in the table they start on the
 # explicit --kind, --model and --effort (issue #128); every other role refuses a missing route.
 EXPLICIT_ROLES = ("coordinator",)
+
+
+@dataclass(frozen=True)
+class Listed:
+    """One [[billing.listed]] route: a metered Pi provider and model approved for one role."""
+    role: str
+    provider: str
+    model: str
+
+
+@dataclass(frozen=True)
+class Billing:
+    """The table's [billing] settings; the defaults without a table or a [billing] table."""
+    metered: str = DEFAULT_METERED
+    max_effort: str = DEFAULT_MAX_EFFORT
+    listed: tuple[Listed, ...] = ()
+    path: Path | None = None  # the table they come from, None: the defaults (no table)
+
+    def source(self) -> str:
+        return f"[billing] in {self.path}" if self.path else "the default billing settings (no routing table)"
 
 
 @dataclass(frozen=True)
@@ -84,8 +118,14 @@ def table_path(env: dict[str, str] | None = None) -> Path:
     return Path(base) / "mux/routing.toml"
 
 
-def checked_route(where: str, role: str, entry: dict, keys: tuple[str, ...]) -> Route:
-    """One route's keys and values, each checked as a route (a primary or its fallback)."""
+def effort_rank(effort: str) -> int | None:
+    return EFFORT_RANK.get(effort.strip().lower())
+
+
+def checked_route(where: str, role: str, entry: dict, keys: tuple[str, ...],
+                  max_effort: str = DEFAULT_MAX_EFFORT) -> Route:
+    """One route's keys and values, each checked as a route (a primary or its fallback); an effort above the
+    table's max_effort is refused."""
     unknown = sorted(set(entry) - set(keys))
     if unknown:
         raise LaneError(f"{where}: unknown key(s) {', '.join(unknown)}; a role has one route (kind, model, "
@@ -103,18 +143,22 @@ def checked_route(where: str, role: str, entry: dict, keys: tuple[str, ...]) -> 
         raise LaneError(f"{where}: unknown kind {kind} (known: {', '.join(sorted(ACCESS))})")
     if kind == "pi" and model is None:
         raise LaneError(f"{where}: a pi route needs a model (Pi's login check needs it)")
-    if effort is not None and effort.lower() in REFUSED_EFFORTS:
-        raise LaneError(f"{where}: effort {effort} is refused (never xhigh or max from a table; an explicit "
-                        "--effort is the user's own choice)")
+    if effort is not None:
+        rank = effort_rank(effort)
+        if rank is None:
+            raise LaneError(f"{where}: unknown effort {effort} (known: {', '.join(EFFORT_RANK)})")
+        if rank > EFFORT_RANK[max_effort]:
+            raise LaneError(f"{where}: effort {effort} is refused: above max_effort {max_effort} ([billing] in the "
+                            "table; raising it there is the user's decision)")
     return Route(role, kind, model, effort)
 
 
-def checked_fallback(where: str, primary: Route, entry: object) -> Route:
+def checked_fallback(where: str, primary: Route, entry: object, max_effort: str = DEFAULT_MAX_EFFORT) -> Route:
     """[roles.<role>.fallback]: a route like the primary, one level only, never the primary itself; a Pi one
     names a subscription provider (PI_SUBSCRIPTIONS) as `<provider>/<model>`, never a provider billed per use."""
     if not isinstance(entry, dict):
         raise LaneError(f"{where} must be a table, [roles.<role>.fallback] (one route, never a list)")
-    route = checked_route(where, primary.role, entry, FIELDS)
+    route = checked_route(where, primary.role, entry, FIELDS, max_effort)
     if route.same(primary):
         raise LaneError(f"{where} is identical to the role's own route: a fallback is another route")
     if route.kind == "pi":
@@ -129,20 +173,51 @@ def checked_fallback(where: str, primary: Route, entry: object) -> Route:
     return route
 
 
-def checked_entry(where: str, role: str, entry: object) -> Route:
+def checked_entry(where: str, role: str, entry: object, max_effort: str = DEFAULT_MAX_EFFORT) -> Route:
     """One [roles.<role>] table: its route, with its fallback when declared."""
     if not isinstance(entry, dict):
         raise LaneError(f"{where} must be a table")
-    route = checked_route(where, role, entry, (*FIELDS, FALLBACK))
+    route = checked_route(where, role, entry, (*FIELDS, FALLBACK), max_effort)
     if FALLBACK in entry:
-        fallback = checked_fallback(f"{where[:-1]}.fallback]", route, entry[FALLBACK])
+        fallback = checked_fallback(f"{where[:-1]}.fallback]", route, entry[FALLBACK], max_effort)
         route = Route(role, route.kind, route.model, route.effort, fallback)
     return route
 
 
-def load_table(path: Path) -> dict[str, Route]:
-    """Every route of the table, each checked: a bad entry anywhere refuses the table, so a typo cannot hide.
-    A retired role (RETIRED_ROLES) is refused like an unknown one, naming its retirement."""
+def checked_billing(path: Path, entry: object) -> Billing:
+    """[billing]: `metered` (METERED_MODES), `max_effort` (EFFORT_RANK) and [[billing.listed]] routes, each a
+    role, a Pi provider and a model; any other key or value refuses the table."""
+    where = f"{path}: [billing]"
+    if not isinstance(entry, dict):
+        raise LaneError(f"{where} must be a table")
+    unknown = sorted(set(entry) - {"metered", "max_effort", "listed"})
+    if unknown:
+        raise LaneError(f"{where}: unknown key(s) {', '.join(unknown)} (known: metered, max_effort, listed)")
+    metered = entry.get("metered", DEFAULT_METERED)
+    if metered not in METERED_MODES:
+        raise LaneError(f"{where}: metered must be one of {', '.join(METERED_MODES)}, not {metered!r}")
+    max_effort = entry.get("max_effort", DEFAULT_MAX_EFFORT)
+    if not isinstance(max_effort, str) or effort_rank(max_effort) is None:
+        raise LaneError(f"{where}: max_effort must be one of {', '.join(EFFORT_RANK)}, not {max_effort!r}")
+    listed = entry.get("listed", [])
+    if not isinstance(listed, list):
+        raise LaneError(f"{where}: listed must be an array of tables, [[billing.listed]]")
+    routes = []
+    for item in listed:
+        if not isinstance(item, dict) or sorted(item) != sorted(LISTED_KEYS) or any(
+                not isinstance(item[key], str) or not item[key].strip() or any(c.isspace() for c in item[key])
+                for key in LISTED_KEYS):
+            raise LaneError(f"{where}: each [[billing.listed]] has exactly role, provider and model, non-empty "
+                            "strings without spaces")
+        if item["role"] not in ROLES:
+            raise LaneError(f"{where}: listed role {item['role']} is unknown (known: {', '.join(ROLES)})")
+        routes.append(Listed(item["role"], item["provider"], item["model"]))
+    return Billing(metered, max_effort.strip().lower(), tuple(routes), path)
+
+
+def read_table(path: Path) -> tuple[dict[str, Route], Billing]:
+    """Every route of the table and its billing settings, each checked: a bad entry anywhere refuses the table, so
+    a typo cannot hide. A retired role (RETIRED_ROLES) is refused like an unknown one, naming its retirement."""
     if not path.is_file():
         raise LaneError(f"--role needs a routing table and {path} does not exist: copy {EXAMPLE} from the Loomatic "
                         "repository there and set your routes, or pass --kind/--model/--effort")
@@ -150,9 +225,11 @@ def load_table(path: Path) -> dict[str, Route]:
         data = tomllib.loads(path.read_text())
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise LaneError(f"{path}: unreadable routing table ({error})") from None
-    extra = sorted(set(data) - {"roles"})
+    extra = sorted(set(data) - {"roles", BILLING})
     if extra:
-        raise LaneError(f"{path}: unknown top-level key(s) {', '.join(extra)}; routes go in [roles.<role>]")
+        raise LaneError(f"{path}: unknown top-level key(s) {', '.join(extra)}; routes go in [roles.<role>], the "
+                        "billing settings in [billing]")
+    billing = checked_billing(path, data.get(BILLING, {}))
     roles = data.get("roles", {})
     if not isinstance(roles, dict):
         raise LaneError(f"{path}: `roles` must be tables, [roles.<role>]")
@@ -165,8 +242,18 @@ def load_table(path: Path) -> dict[str, Route]:
                             f"{', '.join(ROLES)})")
         if role not in ROLES:
             raise LaneError(f"{where}: unknown role (known: {', '.join(ROLES)})")
-        routes[role] = checked_entry(where, role, entry)
-    return routes
+        routes[role] = checked_entry(where, role, entry, billing.max_effort)
+    return routes, billing
+
+
+def load_table(path: Path) -> dict[str, Route]:
+    """Every route of the table, each checked (read_table)."""
+    return read_table(path)[0]
+
+
+def load_billing(path: Path) -> Billing:
+    """The billing settings of the table at path, the whole table checked; the defaults when there is no table."""
+    return read_table(path)[1] if path.is_file() else Billing()
 
 
 def text_flag(args: argparse.Namespace, name: str) -> str | None:
@@ -240,3 +327,85 @@ def take(args: argparse.Namespace, route: Route) -> None:
     """Start on `route`: its kind, model and effort become the start's."""
     args.kind, args.model, args.effort = route.kind, route.model, route.effort
 
+
+
+@dataclass(frozen=True)
+class PiRoute:
+    provider: str
+    model: str  # without the thinking suffix
+    thinking: str | None  # Pi's `<provider>/<model>:<thinking>` suffix, an EFFORT_RANK level
+
+
+def pi_route(model: str | None) -> PiRoute | None:
+    """A Pi --model as provider, model and thinking suffix; None when it names no provider (ambiguous: Pi would
+    pick one from its own settings, so its billing cannot be checked)."""
+    if not model or any(char.isspace() for char in model):
+        return None
+    provider, slash, name = model.partition("/")
+    if not slash or not provider or not name:
+        return None
+    base, colon, suffix = name.rpartition(":")
+    if colon and base and effort_rank(suffix) is not None:  # a colon in a model ID (`...:free`) is no thinking level
+        return PiRoute(provider, base, suffix.lower())
+    return PiRoute(provider, name, None)
+
+
+def metered(kind: str, pi: PiRoute | None) -> bool:
+    """A Pi provider outside PI_SUBSCRIPTIONS is billed per use, an aggregator (OpenRouter and the like) always; a
+    claude, codex or agy route runs on its CLI's subscription login (the installer's billing settings)."""
+    return kind == "pi" and (pi is None or pi.provider.lower() not in PI_SUBSCRIPTIONS)
+
+
+def check_billing(args: argparse.Namespace, billing: Billing | None = None) -> str | None:
+    """The one billing validator, run once per attempted route (args.kind, args.model, args.effort as start took
+    them) before its login check, so a refused start creates nothing and never reaches a remote login.
+    Refused: a Pi route without <provider>/<model> (ambiguous; a resumed one is unresolvable), an effort or Pi
+    thinking suffix above max_effort or unknown, a metered route under `metered = "deny"`, one not listed for this
+    role under "listed" (an explicit --model/--effort, a resume or a start without --role never is), and any
+    metered route with --machine (remote forwarding comes later: start it on this machine). Returns the line to
+    print for an allowed metered route, else None."""
+    plan = getattr(args, "route_plan", None)
+    if billing is None:
+        billing = load_billing(plan.path if plan is not None else table_path())
+    kind, model, effort = args.kind, args.model, args.effort
+    resume = getattr(args, "resume", None)
+    shown = " / ".join(value for value in (kind, model, effort) if value)
+    pi = pi_route(model) if kind == "pi" else None
+    if kind == "pi" and pi is None:
+        if resume is not None:
+            raise LaneError("--resume on pi needs --model <provider>/<model> (the provider and model the session ran "
+                            "on): an unresolvable resumed route is refused, its billing cannot be checked")
+        raise LaneError(f"pi route {shown}: --model must be <provider>/<model> (no space), so its billing can be "
+                        "checked: Pi's own default provider is refused as ambiguous")
+    for what, level in (("effort", effort), ("pi thinking suffix", pi.thinking if pi else None)):
+        if level is None:
+            continue
+        rank = effort_rank(level)
+        if rank is None:
+            raise LaneError(f"route {shown}: unknown {what} {level} (known: {', '.join(EFFORT_RANK)})")
+        if rank > EFFORT_RANK[billing.max_effort]:
+            raise LaneError(f"route {shown}: {what} {level} is above max_effort {billing.max_effort} "
+                            f"({billing.source()}): raising it there is the user's decision")
+    if not metered(kind, pi):
+        return None
+    assert pi is not None
+    what = f"metered route pi {pi.provider}/{pi.model} (provider {pi.provider} is no subscription: billed per use)"
+    if billing.metered == "deny":
+        raise LaneError(f"{what} is refused: metered = \"deny\" ({billing.source()})")
+    if billing.metered == "listed":
+        role = getattr(args, "role", None)
+        explicit = () if plan is None else plan.explicit if plan.routed else FIELDS
+        why = ("it was started without --role" if plan is None
+               else f"role {role} has no table route (explicit --kind, --model, --effort)" if not plan.routed
+               else "--resume is never a listed route" if resume is not None
+               else f"explicit --{', --'.join(explicit)} override the role's route" if explicit
+               else None)
+        listed = Listed(role or "", pi.provider, pi.model) in billing.listed
+        if why is None and not listed:
+            why = f"no [[billing.listed]] has role {role}, provider {pi.provider}, model {pi.model}"
+        if why is not None:
+            raise LaneError(f"{what} is refused: metered = \"listed\" and {why} ({billing.source()})")
+    if getattr(args, "machine", None):
+        raise LaneError(f"{what} is refused with --machine {args.machine}: a metered route starts only on this "
+                        "machine for now (its routing table and keys are here): drop --machine")
+    return f"billing: {what} allowed (metered = \"{billing.metered}\", {billing.source()})"

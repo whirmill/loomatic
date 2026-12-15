@@ -15,6 +15,7 @@ from bootstrap_journal import RunResult
 from bootstrap_manifest import validate_manifest
 from harness_config import hook_python_problem
 from loomatic_paths import is_managed_shim
+from render_codex_config import billing_notes as codex_billing_notes
 
 from .core import CUSTOM_KINDS, expand_user_path, version_at_least
 
@@ -84,9 +85,27 @@ class ProbesMixin:
                     pin["daemon"] = self.codex_daemon_state()
             checks["dependencies"][name] = dependency_checks
 
+        checks["billing"] = self.billing_report(selected_components)
         checks["issues"] = issues
         checks["ok"] = not issues
         return checks
+
+    def billing_report(self, selected_components: set[str]) -> list[str]:
+        """The harness billing defaults this home overrides (billing_config), for the selected harness components.
+        Informational: an override is the machine's decision; an invalid one is its component's issue above."""
+        notes: list[str] = []
+        for name, config in self.components.items():
+            custom = CUSTOM_KINDS.get(config.get("kind")) if name in selected_components else None
+            if custom is None:
+                continue
+            try:
+                if custom.style == "codex":
+                    notes += codex_billing_notes(self.repo_root, self.home)
+                elif report := getattr(custom.module, "billing_notes", None):
+                    notes += report(self.repo_root, self.home)
+            except (ValueError, OSError):
+                continue
+        return notes
 
     def is_dependency_present(self, name: str, config: dict[str, Any]) -> bool:
         cached = self._dependency_probe_cache.get(name)

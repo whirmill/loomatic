@@ -42,8 +42,7 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
   and `mux_shared.require_capability`, the exit-69 refusal. Today `mux-service closed` (the hook a pane's state
   change runs, Herdr's laneguard plugin) needs `pane-state-hook`: on Rex it exits 69 naming the gap.
 - **No backend is preferred.** Rex-first or Herdr-first wording, ordering or defaults are bugs. There is no
-  built-in default backend ([#142](https://github.com/whirmill/loomatic/issues/142); see
-  [Backend choice](#backend-choice)).
+  built-in default backend (see [Backend choice](#backend-choice)).
 
 Known gaps against this rule are tracked in [#141](https://github.com/whirmill/loomatic/issues/141); they are bugs
 to fix, not capabilities.
@@ -121,7 +120,7 @@ The same file holds the modes of gated guards, `[guards] <key> = "off" | "warn" 
 `MUX_GUARD_<KEY>` overrides it for one call), for example `lane_admission`
 ([orchestration](orchestration.md#who-drives-a-lane)).
 
-Nothing else: there is no built-in default backend ([#142](https://github.com/whirmill/loomatic/issues/142)), and
+Nothing else: there is no built-in default backend, and
 both backends stay installed. With no choice (outside a session, no `MUX_BACKEND`, no config):
 
 - `mux backend` prints `none (...)` and exits 0 (`--json`: `"backend": null`).
@@ -157,6 +156,12 @@ A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read
 the wait polls instead), `LANE_REX_NO_EVENTS_POLL_S` (1: that poll's interval), `LANE_REX_RUNNER`,
 `LANE_START_READY_S`), Herdr laneguard's `LANE_GUARD_SETTLE_S` and `LANE_ASYNC_OK`. `lane help` names them by
 these names on either backend.
+
+`LANE_MAX_DEPTH` (default 1) bounds how deep coordinator lanes nest, read by each `lane start`: a root's lanes
+are depth 1 and a coordinator lane's lanes one deeper; a coordinator lane at depth d starts lanes when
+d <= `LANE_MAX_DEPTH`, and a `--role coordinator` lane only when d + 1 <= `LANE_MAX_DEPTH` (a root is depth 0).
+The default is one level below the root: a root's coordinator lanes start plain lanes only. A deeper start, or a
+value that is not a whole number >= 0, is refused before anything is created.
 
 The bound of one multiplexer call (default 60 s for the lane engine) is one
 setting under two names, the first one set winning: `LANE_CALL_S`, then `MUX_CALL_S`: with
@@ -660,7 +665,8 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   and a call that names no recorded lane use the launcher's backend. `--machine HOST` runs the lane on
   a Rex host (below).
 - **Start.** `lane start` opens a window labeled after the lane in your session (the one holding
-  `$REX_BLOCK`; else `--workspace SESSION`), without focus, labels its block the same, and passes the
+  `$REX_BLOCK`; else `--workspace SESSION`, a session's ID or unique label, recorded as its ID; an unknown one
+  is refused before anything is created), without focus, labels its block the same, and passes the
   lane's environment with `rex window new --env`: `LOOMATIC_LANE`, `LOOMATIC_LANE_ALLOW`,
   `LOOMATIC_LANE_GENERATION` and the harness defaults (a lean Claude lane). The window runs
   `mux_rex/lane_runner.py` through your interactive login shell. The runner waits for the lane's start

@@ -354,6 +354,18 @@ class MachineLaneTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
+    def test_remote_non_coordinator_opus_start_pins_autocompact_and_record(self) -> None:
+        result = self.run_tool(
+            "start", "opus-remote", "--kind", "claude", "--model", "claude-opus-5-5",
+            "--cwd", str(self.worktree), "--machine", "box2",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        starts = [line for line in self.lines() if "box2: herdr agent start" in line]
+        self.assertEqual(len(starts), 1, self.lines())
+        self.assertEqual(starts[0].count("--autocompact"), 1, starts[0])
+        self.assertIn("--autocompact 600k", starts[0])
+        self.assertEqual(self.record("opus-remote").get("autocompact"), "600k")
+
     def test_start_checks_there_places_there_and_records_the_machine(self) -> None:
         result = self.start()
         self.assertIn("started fix-x: tab w1:t2, pane w1:p2 on box2", result.stdout)

@@ -58,7 +58,8 @@ Codex `--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trus
 Antigravity (`agy`) `--dangerously-skip-permissions` in its Default agent mode, `--settings
 '{"agentMode":""}'`, never `auto`; Pi as configured, its one-time
 Radius intro marked shown by the managed settings) and prints the model line from its screen to check. A start that stops
-on a dialog exits 3: read the dialog in full.
+on a dialog exits 3: read the dialog in full. A Claude lane on an Opus --model whose role is not coordinator also
+gets `--autocompact 600k` (its record keeps `autocompact`); a coordinator keeps the full window.
 
 `--role writer|review|ops|coordinator` takes the kind, model and effort from that
 role's route in the machine's routing table, ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml
@@ -69,12 +70,20 @@ a pi route without a model and an xhigh or max effort in the table are refused b
 anything is created; only `--role coordinator` without [roles.coordinator] (or without a
 table) starts instead on explicit --kind, --model and --effort, all three, with no fallback.
 
-`--role coordinator`, from a root coordinator only, starts a coordinator lane (a
-sub-coordinator): its record holds orchestrate=true and depth 1, so it may start, brief, send
-to, wait on, watch, allow and close lanes of its own (depth 2, `parent` its name, its pane
-their coordinator), and only those. Delegation nests at most one
-coordinator level: its lanes never orchestrate, and it never starts another coordinator lane.
-It never grants its lanes a capability it does not hold itself (--allow, `allow`). Only its own
+Every start, with or without --role, passes the table's [billing] settings (the defaults
+without a table) before its login check: an effort or Pi `:<thinking>` suffix above
+max_effort (default high), a pi --model without <provider>/<model>, and a metered route (a Pi
+provider billed per use) unless `metered` allows it ("deny" by default, "listed", "allow")
+are refused before anything is created; a metered route never starts with --machine.
+
+`--role coordinator` starts a coordinator lane (a sub-coordinator): its record holds
+orchestrate=true and its depth (a root's lane 1), so it may start, brief, send to, wait on,
+watch, allow and close lanes of its own (one deeper, `parent` its name, its pane their
+coordinator). Delegation nests coordinators only as deep as LANE_MAX_DEPTH allows (default 1,
+one level below the root): a coordinator lane at depth d starts lanes when d <= LANE_MAX_DEPTH
+and a coordinator lane only when d + 1 <= LANE_MAX_DEPTH; a deeper start is refused before
+anything is created, and a lane started without the role never starts lanes. A coordinator lane
+never grants its lanes a capability it does not hold itself (--allow, `allow`). Only its own
 record (its pane, its LOOMATIC_LANE_GENERATION) grants it, never the environment; a real prune
 and quota clear stay a root's.
 
@@ -109,9 +118,14 @@ checkpoint stay available.
 
 Before it creates anything, `start` reads the target machine's lane-heavy
 report (here, or `lane remote heavy` there) and prints its load line; it
-refuses when the 1-minute load is above the cores or this machine's live lanes
-there (starts in flight included) reach lane-heavy's lane budget (about
-cores/1.5), unless --force. The check and the start's reservation hold one
+refuses, unless --force, when that machine's measured CPU use (a 1 s sample)
+is at or above LANE_HEAVY_MAX_CPU_PCT (default 90), when its 1-minute load is
+above the cores and rising over the 5-minute load by more than
+LANE_HEAVY_LOAD_RISE_PCT (default 10%), or when this machine's live lanes there
+(starts in flight included) reach lane-heavy's lane budget (about cores/1.5).
+The load line names the signal that refused. Without a CPU sample (sampling
+failed or off, an older lane-heavy) it applies the load-average rule: the
+1-minute load above the cores. The check and the start's reservation hold one
 lock, so concurrent starts cannot all pass. The live count there (its lanes,
 their distinct live coordinators and the lanes mirrored there from other
 machines, shown in the load line and by lane-heavy status) reaching the budget
@@ -265,8 +279,8 @@ See also: `lane help wakers`, `lane help async`.""",
     "close": """`close` closes only panes that `start` created and recorded, refuses a lane that
 is still working, and verifies the pane is gone. Any pane may close a lane: the
 coordinator pane that started it (`status --all` shows it) never blocks a close. A coordinator lane
-with lanes of its own is refused until --cascade closes them first (one that does not close leaves
-it open) or you close them.
+with lanes of its own is refused until --cascade closes them first, nested coordinator lanes with
+theirs before them (one that does not close leaves it open), or you close them.
 A normal close removes the lane's checkpoints. With --wait it first waits for
 a working lane to stop (default 10 min, then it refuses); in Claude Code run it
 as a background command. It never closes a tab: a lane tab closes with its last
@@ -283,8 +297,8 @@ whose --keep-open window is open stays. A remote peer before this closes as
 before and the close says its jobs were left.""",
     "status": """`status` lists your lanes: those whose coordinator is your pane, plus the
 orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
-every record; inside a lane, that lane only; inside a coordinator lane, it and its own
-lanes), each coordinator lane's lanes listed under it (a "parent:" line, --json "depth" and
+every record; inside a lane, that lane only; inside a coordinator lane, it and the lanes
+under it), each coordinator lane's lanes listed under it, nested ones too (a "parent:" line, --json "depth" and
 "parent"): pane, kind, Herdr state, whether a
 wait is armed, the last line of the result file its last --until-file named
 ("result unread" when it is fresh, no wait is armed and no wait, watch or
@@ -597,7 +611,7 @@ history starts with the first event logged. `lane history <lane>` prints it.""",
 DIALOG_RULE = ("answer it only within the assignment, else it goes to the user with your question tool, quoted with "
                "its options; never a blind Enter")
 # What a delegated root needs beyond its root contract, which already states English with the coordinator,
-# delegation nesting at most one coordinator level, never reverting others' work, one writer, secrets handling,
+# delegation nesting only as deep as LANE_MAX_DEPTH allows, never reverting others' work, one writer, secrets handling,
 # the report's content and the RESULT: line (a lane never loads the orchestration skill; a coordinator lane does,
 # COORDINATOR_RULE).
 STANDING_RULES = """\
@@ -618,8 +632,8 @@ STANDING_RULES = """\
   nothing after it. A result that is only in your last message is not delivered."""
 # A coordinator lane's (role coordinator, orchestrate) extra rule, after the standing rules.
 COORDINATOR_RULE = """- You are a coordinator lane: load the orchestration skill and run lanes of your
-  own with `lane` (start, brief, send, watch, close), one level only: they never
-  start lanes, and you never start another coordinator lane, drive a lane you did
-  not start or grant one a capability you do not hold. Answer their questions
-  within this assignment; send the rest up with `lane checkpoint --kind question`.
-  Close your lanes before your result."""
+  own with `lane` (start, brief, send, watch, close), as deep as LANE_MAX_DEPTH
+  allows (by default they never start lanes and you start no coordinator lane);
+  drive only the lanes you started and never grant one a capability you do not
+  hold. Answer their questions within this assignment; send the rest up with
+  `lane checkpoint --kind question`. Close your lanes before your result."""

@@ -523,6 +523,7 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
 | `~/.config/mux/routing.toml` | 0644 | TOML; installed under `$XDG_CONFIG_HOME/mux/` when that is set (it must be inside the home) |
 | `~/.config/mux/config.toml` | 0644 | TOML with `backend = "rex"` or `"herdr"`: the machine's multiplexer outside a Rex or Herdr session ([backend choice](mux.md#backend-choice)); under `$XDG_CONFIG_HOME/mux/` when set |
 | `~/.codex/config.local.toml` | 0600 | TOML |
+| `~/.config/loomatic/billing.local.toml` | 0644 | the billing overrides of Claude Code and Antigravity (`scripts/billing_config.py`): one table per harness, only their billing settings ([billing settings](orchestration-routing.md#billing-settings)) |
 | `~/.ssh/config.local` | 0600 | text (a new `~/.ssh` is created 0700) |
 | `~/.gitconfig.local` | 0644 | text |
 | `~/.config/direnv/direnvrc` | 0644 | text; under `$XDG_CONFIG_HOME/direnv/` when set. Your direnv helper functions, for example one that exports a per-project tool config directory, called by a one-line `.envrc`: paths only, no secrets |
@@ -556,7 +557,8 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
 - **Dependents follow.** When the overlay changes the profile, the installed
   harness components rendering a root contract (claude, codex, pi, antigravity:
   those whose contract is in the home) are synced in the same run even if not
-  selected, and a changed `config.local.toml` syncs codex, so
+  selected, a changed `config.local.toml` syncs codex and a changed `billing.local.toml` syncs claude and
+  antigravity, so
   `python3 scripts/render_contracts.py --installed` agrees afterwards.
 - **Remembered.** A successful run stores the overlay's path (and the
   `--overlay-machine` label) in `~/.local/state/loomatic/installed.json`; every
@@ -980,27 +982,19 @@ line. Passing then, they are flaky: the gate passes and ends with one
 FAILED <tests>`.
 
 CI (`.github/workflows/ci.yml`) runs `uv sync --locked`, `uv run --locked ruff
-check` and the gate in three tiers on GitHub-hosted runners:
+check` and the gate in two tiers on GitHub-hosted runners:
 
-- `pr-gate` (`ubuntu-latest`, ready pull requests; drafts run no CI; the check
-  the main ruleset and `.agents/forge.toml` require):
-  `check_all.py --impacted origin/<base>`.
-- `main-gate` (`ubuntu-latest`, every push to `main`): the full suite.
+- `pr-gate` (`ubuntu-latest`, ready pull requests into `main`; drafts run no
+  CI; the check the main ruleset and `.agents/forge.toml` require): the full
+  suite, with the whole history (`fetch-depth: 0`) for the history-backed
+  retirement tests. Feature pull requests target `develop` and run no CI;
+  each plan stage reaches `main` with one `develop -> main` promotion pull
+  request, the one `pr-gate` checks
+  ([the develop flow](orchestration.md#gating-pull-requests-the-develop-flow)).
 - `full-gate` (`macos-latest` and `ubuntu-latest`, nightly and on
   `workflow_dispatch`): the full suite on both platforms.
 
-`--impacted [REF]` (default origin/main, uncommitted work included) runs only
-the test files the paths changed since REF select through the declared map
-`scripts/impacted_tests.toml` (component prefixes, the tests importing a changed
-module of a `[modules]` root or a module that imports it, the tests naming a
-changed path's directory or script), plus an always-on fast core. It fails
-closed: a path the map does not cover, an infrastructure path (its `full` list:
-`pyproject.toml`, `uv.lock`, `.github/`, `scripts/conftest.py`,
-`scripts/check_all.py`, `scripts/gate_python.py`, `config/`, the map itself) or
-a diff that cannot be read runs the full suite. It prints each changed path
-with its reason and the files it selected (`[check_all] IMPACTED ...`); it is
-refused with `--runtime-only`. With workers, pytest-xdist distributes with
-`--dist=worksteal`. The workflow
+With workers, pytest-xdist distributes with `--dist=worksteal`. The workflow
 has read-only repository permissions, runs no secrets and no
 `pull_request_target`, and pins every action by commit SHA. It installs only
 what the suite needs:
@@ -1027,16 +1021,17 @@ those of HEAD's last commit, a merge's whole branch, not none. They need an inst
 failed one is retried once too. Retirement tests that rebuild formerly installed
 files from pre-snapshot Git history skip in a clone without it, saying so.
 
-`--changed [REF] --runtime-only` is a pull request's local gate: it runs only
-what CI cannot, the runtime checks the changes need; CI's `pr-gate` runs the
-impacted pytest selection and is its gate on the head commit. The last line is
+`--changed [REF] --runtime-only` is a promotion pull request's local gate: it
+runs only what CI cannot, the runtime checks the changes need; CI's `pr-gate`
+runs the full suite and is its gate on the head commit. A feature pull request
+into `develop`, which runs no CI, takes the full `--changed` instead. The last line is
 `[check_all] RUNTIME-ONLY passed (...)`, naming the runtime checks that passed
 and those skipped (never passing), or `[check_all] RUNTIME-ONLY FAILED at
-<check>`. It is refused without `--changed` and with `--jobs`, `--impacted`
-or pytest arguments. The
-[merge train](orchestration.md#gating-pull-requests-and-the-merge-train) gates
-pull requests this way, with CI green on the head commit, and runs the full
-gate on the default branch between batches.
+<check>`. It is refused without `--changed` and with `--jobs` or pytest
+arguments. The
+[develop flow](orchestration.md#gating-pull-requests-the-develop-flow) gates
+promotion pull requests this way, with CI green on the head commit, and runs
+the full gate on the default branch after each promotion.
 
 ## Shell, editor and terminal notes
 

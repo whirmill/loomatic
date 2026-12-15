@@ -4,7 +4,7 @@
 Pins:
 - With a routing table lacking [roles.coordinator], `lane start <name> --role coordinator --kind K --model M
   --effort E` starts a coordinator lane whose record carries role=coordinator, orchestrate=true, depth=1 and the
-  explicit kind/model/effort (on both Herdr and Rex), and grants live sub-coordinator orchestration.
+  explicit kind/model/effort (on both Herdr and Rex); what the grant lets it do is test_lane_sub_coordinator.py's.
 - With [roles.coordinator] present in routing.toml, existing behavior is unchanged: the route is used, matching
   --kind with explicit --model/--effort pins the primary, and an explicit --kind differing from the route is still
   refused even when --model and --effort are also passed.
@@ -25,15 +25,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_lane_core import TOOL, LifecycleTestCase, lane_events, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, lane_events, lane_module, no_auto_prune  # noqa: E402
+from test_lane_coordinator_grant import COORDINATOR_ROUTES, clean_lane_env  # noqa: E402
 from test_lane_rex import CALLER, LaneRexTestCase  # noqa: E402
-from test_lane_sub_coordinator import (  # noqa: E402
-    COORDINATOR_ROUTES,
-    clean_lane_env,
-    herdr_pane_pid_wrapper,
-    run_in_herdr_pane,
-    wrap_executable,
-)
 
 REVIEW_ONLY_ROUTES = """[roles.review]
 kind = "agy"
@@ -231,62 +225,6 @@ class ExplicitPlanWhitespaceTests(unittest.TestCase):
                         assert_missing_coordinator_route_error(self, msg)
 
 
-class HerdrExplicitCoordinatorGrantTests(LifecycleTestCase):
-    """A coordinator lane started with explicit flags (no [roles.coordinator] route) holds the real sub grant."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        clean_lane_env(self.env)
-        self.pane_pids = self.base / "pane-pids.json"
-        self.pane_pids.write_text("{}")
-        wrap_executable(self.bin_dir, "herdr", "herdr-real", herdr_pane_pid_wrapper(self.pane_pids))
-        self.env["FAKE_PANE_PIDS"] = str(self.pane_pids)
-
-    def test_coordinator_started_with_explicit_flags_can_orchestrate_child_and_not_nest(self) -> None:
-        env = self.routing(self.ROUTES)
-        started = self.run_tool(
-            "start", "sub-live", "--role", "coordinator", "--kind", "claude", "--model", "claude-opus-5-5",
-            "--effort", "high", "--cwd", str(self.cwd), "--force", **env,
-        )
-        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        sub_rec = self.record("sub-live")
-        self.assertEqual((sub_rec.get("role"), sub_rec.get("orchestrate"), sub_rec.get("depth"),
-                          sub_rec.get("kind"), sub_rec.get("model"), sub_rec.get("effort")),
-                         ("coordinator", True, 1, "claude", "claude-opus-5-5", "high"), sub_rec)
-
-        sub_env = {
-            **self.env,
-            **env,
-            "CLAUDE_CODE_SESSION_ID": "",
-            "HERDR_PANE_ID": str(sub_rec["pane_id"]),
-            "LOOMATIC_LANE": "sub-live",
-            "LOOMATIC_LANE_GENERATION": str(sub_rec["generation"]),
-            "LOOMATIC_LANE_ALLOW": "",
-            "LOOMATIC_LANE_DEPTH": "1",
-        }
-        child = run_in_herdr_pane(
-            self.pane_pids, str(sub_rec["pane_id"]), TOOL,
-            ("start", "child-1", "--kind", "claude", "--cwd", str(self.cwd), "--force"),
-            sub_env,
-        )
-        self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
-        child_rec = self.record("child-1")
-        self.assertEqual((child_rec.get("depth"), child_rec.get("parent"), child_rec.get("coordinator")),
-                         (2, "sub-live", sub_rec["pane_id"]), child_rec)
-        self.assertFalse(child_rec.get("orchestrate"), child_rec)
-
-        # Third level stays refused even with explicit flags and no [roles.coordinator].
-        nested = run_in_herdr_pane(
-            self.pane_pids, str(sub_rec["pane_id"]), TOOL,
-            ("start", "sub-nested", "--role", "coordinator", "--kind", "claude", "--model", "claude-opus-5-5",
-             "--effort", "high", "--cwd", str(self.cwd), "--force"),
-            sub_env,
-        )
-        self.assertNotEqual(nested.returncode, 0, nested.stdout + nested.stderr)
-        self.assertRegex(nested.stdout + nested.stderr, r"(?i)\broot\b")
-        self.assertFalse((self.base / "xdg/lane/sub-nested.lane").exists())
-
-
 class RexCoordinatorExplicitRouteTests(LaneRexTestCase):
     """Rex parity for coordinator explicit-flag routing (issue #128)."""
 
@@ -346,61 +284,6 @@ class RexCoordinatorExplicitRouteTests(LaneRexTestCase):
                 for flag in expected_flags:
                     self.assertIn(flag, refused.stderr, (label, refused.stderr))
                 self.assertFalse((self.lanes / f"{name}.lane").exists(), label)
-
-    def test_rex_local_coordinator_without_guard_route_warns_even_without_allow(self) -> None:
-        """Issue #130 AC6 (Rex local): starting --role coordinator with no --allow when guard_route('rex') is
-        None warns that the lane cannot orchestrate; a non-coordinator lane with no --allow stays silent."""
-        empty_cfg = self.tmp / "empty-cfg-route"
-        empty_cfg.mkdir()
-        # Wrap fake rex so `whoami --json` omits `endpoint`, making guard_route("rex") return None.
-        wrap_executable(
-            self.bin, "rex", "rex-real",
-            "#!/bin/sh\n"
-            'skip=0\n'
-            'sub=""\n'
-            'has_json=0\n'
-            'for arg in "$@"; do\n'
-            '  if [ "$skip" = "1" ]; then\n'
-            '    skip=0\n'
-            '    continue\n'
-            '  fi\n'
-            '  case "$arg" in\n'
-            '    -S|--server|--timeout) skip=1; continue ;;\n'
-            '    --json) has_json=1; continue ;;\n'
-            '    -*) continue ;;\n'
-            '  esac\n'
-            '  if [ -z "$sub" ]; then\n'
-            '    sub="$arg"\n'
-            '  fi\n'
-            'done\n'
-            'if [ "$sub" = "whoami" ] && [ "$has_json" = "1" ]; then\n'
-            '  printf "{}\\n"\n'
-            "  exit 0\n"
-            "fi\n"
-            'exec "${0%/*}/rex-real" "$@"\n',
-        )
-
-        sub = self.lane(
-            "start", "sub-rex-noroute", "--role", "coordinator", "--kind", "claude",
-            "--model", "claude-opus-5-5", "--effort", "high", "--cwd", str(self.cwd),
-            FAKE_AGENT_MODE="idle", XDG_CONFIG_HOME=str(empty_cfg),
-        )
-        self.assertEqual(sub.returncode, 0, sub.stdout + sub.stderr + self.start_evidence("sub-rex-noroute"))
-        self.assertIsNone(self.record("sub-rex-noroute")["multiplexer"])
-        sub_out = sub.stdout + sub.stderr
-        self.assertRegex(sub_out, r"(?i)warning:", sub_out)
-        self.assertRegex(sub_out, r"(?i)orchestrat", sub_out)
-        self.assertIn("sub-rex-noroute", sub_out)
-
-        plain = self.lane(
-            "start", "plain-rex-noroute", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-            FAKE_AGENT_MODE="idle", XDG_CONFIG_HOME=str(empty_cfg),
-        )
-        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr + self.start_evidence("plain-rex-noroute"))
-        self.assertIsNone(self.record("plain-rex-noroute")["multiplexer"])
-        plain_out = (plain.stdout + plain.stderr).lower()
-        self.assertNotIn("cannot find", plain_out)
-        self.assertNotIn("orchestrat", plain_out)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

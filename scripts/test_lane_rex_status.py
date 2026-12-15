@@ -152,7 +152,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertTrue(rows[0]["orphaned"])
 
     def test_with_no_backend_chosen_record_keyed_commands_follow_their_records(self) -> None:
-        # Issue #142: no built-in backend. Outside any session, without MUX_BACKEND or this machine's config (HOME
+        # No built-in backend. Outside any session, without MUX_BACKEND or this machine's config (HOME
         # is a temporary one without config.toml), `lane` runs each lane's command on its record's backend, and
         # stops what needs a backend of its own (start, whoami) with exit 2 and the fix, before doing anything.
         record = self.start("lane-r")  # a Rex lane, started from its Rex coordinator's block

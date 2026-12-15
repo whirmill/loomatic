@@ -241,6 +241,9 @@ class ComponentsMixin:
                         # A copy: the live file stays until atomic_write_bytes replaces it in one rename.
                         self.backup_before_replace(item.path)
                     atomic_write_bytes(item.path, item.content, mode=item.mode)
+            if notes := getattr(custom.module, "billing_notes", None):
+                for note in notes(self.repo_root, self.home):  # an overridden billing default (billing_config)
+                    self.runner.log(note)
         else:
             kit = custom.module
             writes = kit.plan(self.repo_root, self.home)

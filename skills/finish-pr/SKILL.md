@@ -50,6 +50,11 @@ the user wants that new policy to finish it. The policy otherwise comes from
 the default branch, wherever it runs; leave the feature worktree first only so
 it can be removed (Claude Code: `ExitWorktree`; Pi: `/wt`).
 
+A PR into the policy's `develop` branch merges there only: no check is
+required (a pending or failed one still stops), no issue closes and no machine
+fast-forward or `[post_merge]` runs; the change reaches the default branch with
+the promotion PR.
+
 On a stop, report it and ask; never work around it (no stash, reset, force,
 setting change). Rerunning with the same head resumes an already merged PR,
 also after a "queued" stop once the merge queue has merged it.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`install --mux-backend rex|herdr` and the TUI's choice: this machine's backend outside a Rex or Herdr session,
 written only when asked (journaled, backed up, other keys kept), never breaking --yes or --changed-since
-(issue #142, phase 1; temporary homes)."""
+(temporary homes)."""
 from __future__ import annotations
 
 import contextlib

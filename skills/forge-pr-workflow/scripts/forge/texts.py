@@ -30,6 +30,8 @@ status  Move issue N to the Project status that [status].<step> maps, e.g.
 open    Open a draft PR for the current branch, which must already be pushed
         to the owning remote, with a `Refs #N` (or `Closes #N`) line, and
         comment its link on the issue. An open PR for the branch is reused.
+        The base is --base, else the configured `develop` branch, else the
+        default branch (a develop -> default promotion PR is opened by hand).
         PRs are not added to the Project.""",
     "ready": """\
 ready   Run only after the user asked for review: mark the draft PR ready,
@@ -38,7 +40,8 @@ ready   Run only after the user asked for review: mark the draft PR ready,
     "finish": """\
 finish  Run only after the user asked to finish this PR. In order, stopping at
         the first step that needs a human:
-          1. the PR targets the default branch and its head equals --head; the
+          1. the PR targets the default branch (or the configured `develop`
+             branch, see below) and its head equals --head; the
              default and feature worktrees are clean (untracked included);
              with --config-from-head, allowed only when the PR itself changes
              .agents/forge.toml (bootstrap of a new or changed policy), the
@@ -88,7 +91,18 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              (with --delete-branches: `wt remove <branch>`, which deletes only a
              merged branch, and delete the remote branch in one push leased on
              --head, so a branch that moved past it is kept).
-        An already merged PR with the same head resumes at step 5.""",
+        An already merged PR with the same head resumes at step 5.
+        A PR into the configured `develop` branch: step 1 as above (a clean
+        develop worktree too, when one exists); step 3 needs no check and
+        ignores required_checks, but any check pending, failed or canceled
+        stops; step 4 merges directly (no merge queue); steps 5 to 7 are
+        replaced by a fast-forward of the local develop worktree (or a fetch
+        of <remote>/develop): no issue is closed and no machine or post_merge
+        runs, since the default branch has not changed. The change reaches it
+        with the stage's promotion PR (develop -> default branch), finished
+        as any PR into the default branch except that the long-lived develop
+        branch survives it: --delete-branches and deleteBranchOnMerge stop
+        before the merge, and step 8 keeps its worktree and branch.""",
     "config": """\
 Repository policy, optional: .agents/forge.toml on the owning remote's default
 branch, read with `git show` after a fetch, whichever worktree runs the command
@@ -105,6 +119,11 @@ finish --config-from-head.
                            # (not the account's primary email); unset: GitHub's
   project = "Title"        # only when the repository links several Projects
   merge_queue = false      # true when the default branch requires a merge queue
+  develop = "develop"      # opt-in: feature PRs target this long-lived branch
+                           # (open's base; finish merges them with no check
+                           # required, no issue closing and no machine sync)
+                           # and reach the default branch with one promotion
+                           # PR per batch, opened by hand
   required_checks = ["required-checks-pr"]
                            # check names finish requires on the head; then
                            # skipped checks not listed here do not block. Unset:

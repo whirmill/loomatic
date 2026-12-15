@@ -282,12 +282,17 @@ def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released
     return True, f"{name}: pane {pane}{where} closed and released{note}"
 
 
-def cascade(name: str, snapshot: dict | None, args: argparse.Namespace) -> tuple[bool, str] | None:
-    """A coordinator lane's own lanes before it: None when it has none; with --cascade each is closed first, a
-    refusal otherwise. (False, why) stops its close."""
+def cascade(name: str, snapshot: dict | None, args: argparse.Namespace,
+            above: frozenset[str] = frozenset()) -> tuple[bool, str] | None:
+    """A coordinator lane's own lanes before it: None when it has none; with --cascade each is closed first (a
+    coordinator lane among them with its own lanes first, down the tree), a refusal otherwise. (False, why) stops
+    its close. `above`: the lanes being cascaded above this one; records naming one of them again (a loop) are
+    refused, never followed."""
     if not snapshot or snapshot.get("machine"):
         return None
     lanes = children(name, snapshot.get("pane_id"))
+    if any(lane in above or lane == name for lane, _ in lanes):
+        return False, f"{name}: its records' parent links loop back to {name} or above it; left open"
     if not lanes:
         return None
     names = ", ".join(lane for lane, _ in lanes)
@@ -297,8 +302,9 @@ def cascade(name: str, snapshot: dict | None, args: argparse.Namespace) -> tuple
     failed = []
     for lane, record in lanes:
         try:
-            closed, message = close_lane(lane, record, args.timeout_min if args.wait else 0,
-                                         jobs="stop" if getattr(args, "stop_jobs", False) else "close")
+            closed, message = cascade(lane, record, args, above | {name}) or close_lane(
+                lane, record, args.timeout_min if args.wait else 0,
+                jobs="stop" if getattr(args, "stop_jobs", False) else "close")
         except (LaneError, OSError) as error:
             closed, message = False, f"{lane}: {error}"
         print(message, flush=True)

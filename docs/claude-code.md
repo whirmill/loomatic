@@ -158,9 +158,12 @@ writers require separate Worktrunk worktrees. Native `claude --worktree` and
 through `wt switch --create` / `wt remove` ([Worktrunk policy](orchestration.md#worktrunk));
 `.claude/worktrees` is not used. A read-only instruction remains behavioral, not an OS sandbox.
 
-High effort is also applied with native `CLAUDE_CODE_EFFORT_LEVEL=high` because
-newer models can ignore the legacy user-level `effortLevel`. `maxEffortLevel=high` caps higher levels; fallback chain is empty and
-fast mode is off. Model aliases track upstream versions, not immutable model IDs.
+Effort: `effortLevel=high` is the starting value, which a lane's `--effort` changes, and `maxEffortLevel=high` is
+the cap Claude clamps every request to (`/effort`, `--effort`, a model default). There is no
+`CLAUDE_CODE_EFFORT_LEVEL` pin: it outranks `--effort`, so every lane ran at high whatever it asked for, and sync
+removes the `high` an earlier one wrote (`claude/retired-settings.toml`). The cap is a
+[billing setting](orchestration-routing.md#billing-settings) (`billing.local.toml`), and `lane start` refuses an
+effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off. Model aliases track upstream versions, not immutable model IDs.
 
 ## Lean context
 
@@ -263,6 +266,9 @@ Delegated lanes start lean whatever the shell says: `lane start` passes
 `--no-chrome` and exports `ENABLE_CLAUDEAI_MCP_SERVERS=false` in the lane's pane
 ([orchestration](orchestration.md)). Neither switch is
 `disableClaudeAiConnectors`, which no other scope or variable can turn back on.
+A lane on an Opus `--model` whose role is not `coordinator` also starts with
+`--autocompact 600k`, so it compacts at 600K tokens; a coordinator keeps the
+full 1M window (issue #142).
 
 ## Lean tools
 

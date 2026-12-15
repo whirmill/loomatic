@@ -88,7 +88,9 @@ class ClaudeBootstrapTests(unittest.TestCase):
 
     def test_native_contract_and_exact_whitelist(self) -> None:
         self.assertEqual(BASELINE["model"], "opus")
-        self.assertEqual(BASELINE["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "high")
+        # A starting effort a lane's --effort changes, and a cap; no CLAUDE_CODE_EFFORT_LEVEL, which outranks --effort.
+        self.assertEqual(BASELINE["effortLevel"], "high")
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", BASELINE["env"])
         self.assertEqual(BASELINE["maxEffortLevel"], "high")
         self.assertEqual(BASELINE["forceLoginMethod"], "claudeai")
         self.assertEqual(BASELINE["permissions"], {

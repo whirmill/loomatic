@@ -170,12 +170,14 @@ os.execv(str(real), [str(real), *args])
 
 # Runs the real `lane-heavy status --json` in a subprocess (so real breakdown logic executes against the
 # target machine's XDG_STATE_HOME and fake multiplexer), then pins `load` and `cores` so the test
-# workstation's real load average never causes flakes.
+# workstation's real load average never causes flakes; it never samples the real CPU (LANE_HEAVY_CPU_SAMPLE_S=0:
+# the load-average rule on the pinned load).
 PINNED_REAL_HEAVY = f"""#!/usr/bin/env python3
 import json, os, subprocess, sys
 
 env = dict(os.environ)
 env.pop("LANE_HEAVY_BIN", None)
+env["LANE_HEAVY_CPU_SAMPLE_S"] = "0"
 done = subprocess.run([sys.executable, {str(HEAVY_TOOL)!r}, "status", "--json"],
                       env=env, capture_output=True, text=True, timeout=30)
 if done.returncode != 0:
