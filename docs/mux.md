@@ -772,7 +772,7 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   Rex starts a terminal in the home directory when `-c` names no directory). A host that does not answer
   is rex's exit 4 within the timeout (`rex_host_unreachable`; rex never falls back to another server);
   SSH down is `unreachable`, as for a Herdr machine; neither releases the record. The host's Rex is the
-  Linux `rex` pin (`config/bootstrap.toml`).
+  Linux `rex` pin (`installer/manifest.toml`).
 
 The tuning variables are `LANE_*` ("Lane settings" above):
 `LANE_REX` names the `rex` CLI (default: `MUX_SERVICE_REX`, then `rex` on PATH, then the one in Rex.app). Every rex call runs
@@ -894,7 +894,7 @@ Tests:
 lane engine imports (`herdr_shared`, `herdr_events`) is this component's (`tools/mux/lib`, in `~/.local/lib/mux`), so
 `import mux_lane.api` works without the herdr component: a Rex-only machine needs only this component, and
 `lane` runs the engine in-process on Herdr too (the former Herdr-named launcher in `~/.local/bin` is retired by
-fingerprint, `config/retired-paths.json`).
+fingerprint, `installer/legacy/retired-paths.json`).
 
 The engine's closed sets of states are enums in `tools/mux/lib/mux_lane/kinds.py`: `Outcome` (the verdict
 `engine.judge` gives one observation of a lane), `Submitted` (what a send's submission showed) and `Delivery`
@@ -912,7 +912,7 @@ Formerly the engine was a package in the herdr component's `~/.local/lib/herdr/`
 library `~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py` (retired by fingerprint by this component, with no fallback import from there). A leftover copy of
 the former package shadows nothing (no code imports it) and can be deleted by hand. The shim that later stood at
-the old guard path is retired by fingerprint (`config/retired-paths.json`): sync moves an exact copy into the
+the old guard path is retired by fingerprint (`installer/legacy/retired-paths.json`): sync moves an exact copy into the
 bootstrap backup and reports an edited one, which stays. Remote protocol 6 calls a peer as `lane remote ...`, with
 the coordinator's `--backend`, and keeps lane state in `~/.local/state/lane/`; a peer speaking another protocol
 refuses every op and names the machine to sync. There is no migration: lanes are closed before the cutover, and

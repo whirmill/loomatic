@@ -5,9 +5,10 @@
 Dotfiles managed by a Python bootstrap engine; configuration trees sit in `dotfiles/<tool>/` and
 `docs/repository-map.md` maps every directory and concern. Shared method skills: `skills/` (selected for every
 harness by `skills/selection.toml`). Root contracts: edit `contracts/`, then
-`python3 scripts/render_contracts.py --write`; never edit the rendered `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
-copies. Bootstrap logic and checks: `scripts/`; manifest: `config/bootstrap.toml`;
-runbooks: `docs/`. The Codex runtime is not vendored.
+`python3 installer/sync.py render-contracts --write`; never edit the rendered `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
+copies. Installer: `installer/` (entry point `installer/sync.py`, engine `installer/lib/loomatic_installer`,
+manifest `installer/manifest.toml`, runtime probes `installer/checks`); gate scripts: `scripts/`; runbooks: `docs/`.
+The Codex runtime is not vendored.
 
 ## Principles
 
@@ -47,12 +48,13 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 
 ## Commands
 
-- `python3 scripts/bootstrap.py install --yes [--skip-dependency-install]`: install or refresh into `$HOME`.
-- `python3 scripts/bootstrap.py install --yes --changed-since installed`: sync only what changed since the last
+- `python3 installer/sync.py install --yes [--skip-dependency-install]`: install or refresh into `$HOME`.
+- `python3 installer/sync.py install --yes --changed-since installed`: sync only what changed since the last
   full install.
 - `python3 scripts/check_all.py`: the local gate, pytest around (`--changed`, `--runtime-only`, `--jobs`,
-  `-- PYTEST-ARGS`); `uv run pytest scripts/test_<area>.py` for focused tests; `uv run ruff check` to lint.
-- `python3 scripts/render_contracts.py [--write]`: check or regenerate the root contracts.
+  `-- PYTEST-ARGS`); `uv run pytest installer/tests/test_<area>.py` (or the unit's tests) for focused tests;
+  `uv run ruff check` to lint.
+- `python3 installer/sync.py render-contracts [--write]`: check or regenerate the root contracts.
 
 Flags are in each command's `--help`; components, overlays and validation in `docs/bootstrap.md`.
 

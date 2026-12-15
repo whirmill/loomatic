@@ -15,7 +15,7 @@ Test: `tools/discord/tests/test_discord_cli.py` (hermetic, fake HTTP).
 1. Install the opt-in component on the machine that drives the bot:
 
    ```sh
-   python3 scripts/bootstrap.py install --yes --skip-dependency-install --components discord,pi,claude,codex,antigravity
+   python3 installer/sync.py install --yes --skip-dependency-install --components discord,pi,claude,codex,antigravity
    ```
 
    It installs `~/.local/bin/discord-bot` (not `discord`: the Linux Discord client installs a `discord` executable;

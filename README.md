@@ -75,10 +75,10 @@ system `/usr/bin/python3` is 3.9).
 ```sh
 git clone https://github.com/whirmill/loomatic.git ~/Sources/loomatic
 cd ~/Sources/loomatic
-python3 scripts/bootstrap.py preview                      # what would be installed, without touching anything
-python3 scripts/bootstrap.py                              # interactive selector in a terminal
-python3 scripts/bootstrap.py install --yes                # non-interactive, platform defaults
-python3 scripts/bootstrap.py install --yes --skip-dependency-install   # files only, no packages
+python3 installer/sync.py preview                    # what would be installed, without touching anything
+python3 installer/sync.py                            # interactive selector in a terminal
+python3 installer/sync.py install --yes              # non-interactive, platform defaults
+python3 installer/sync.py install --yes --skip-dependency-install   # files only, no packages
 ```
 
 Choose components with `--components` and dependencies with `--dependencies`
@@ -105,7 +105,7 @@ with `--overlay`:
 | `~/.gitconfig.local` | Git identity, signing and workstation options |
 | `~/.ssh/config.local` | SSH host entries and the GitHub authentication key |
 | `~/.codex/config.local.toml` | local Codex overrides |
-| `~/.config/loomatic/profile.toml` | optional: reply and lane language and each root contract's account/model phrase, rendered into the installed contracts (`config/profile.example.toml`; default English) |
+| `~/.config/loomatic/profile.toml` | optional: reply and lane language and each root contract's account/model phrase, rendered into the installed contracts (`contracts/profile.example.toml`; default English) |
 | `~/.config/mux/routing.toml` | optional: the lane routing table `lane start --role` reads (`tools/mux/routing.example.toml`) |
 
 Auth, sessions, logs, caches and runtime state of every tool stay local too.
@@ -114,7 +114,7 @@ Signing and GitHub SSH setup: [GitHub keys](docs/github-keys.md).
 To keep these files in a repository of your own (private, outside Loomatic)
 instead of editing them by hand on every machine, list them in a
 `loomatic-overlay.toml` there and install with
-`python3 scripts/bootstrap.py install --yes --overlay <path>`: the bootstrap
+`python3 installer/sync.py install --yes --overlay <path>`: the bootstrap
 copies them over the managed baseline with the usual backups, applies a
 per-machine section with `--overlay-machine <label>`, installs the opt-in
 components and dependencies its `[selection]` names along with the defaults,
@@ -130,14 +130,14 @@ traffic is English, and each contract points to its harness's own settings for
 the model and effort. Personal values come from machine-local files that are
 never committed:
 
-- `~/.config/loomatic/profile.toml` (example: `config/profile.example.toml`):
+- `~/.config/loomatic/profile.toml` (example: `contracts/profile.example.toml`):
   the reply and lane languages and each contract's account/model phrase, which
   the bootstrap renders into the installed contracts;
 - `~/.config/mux/routing.toml` (example: `tools/mux/routing.example.toml`): the
   harness, model and effort each lane role gets with `lane start --role`.
 
 To change the shared contract text itself, edit `contracts/` and run
-`python3 scripts/render_contracts.py --write` (never edit the rendered files).
+`python3 installer/sync.py render-contracts --write` (never edit the rendered files).
 
 ### Default models
 

@@ -44,7 +44,7 @@ others create nothing.
 Installation (an opt-in bootstrap component, files only: no Azure calls, login, or VM):
 
 ```bash
-python3 scripts/bootstrap.py install --yes --packages azure-llm --dependencies none --skip-dependency-install
+python3 installer/sync.py install --yes --packages azure-llm --dependencies none --skip-dependency-install
 azure-llm init-key      # dedicated SSH key in ~/.local/state/azure-llm/ssh, no network
 azure-llm profiles
 ```

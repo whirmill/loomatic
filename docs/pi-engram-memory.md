@@ -181,7 +181,7 @@ Details in the package README (Rekey).
 ## Setup on a new host
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages pi,engram-memory,codex,claude,antigravity
+python3 installer/sync.py install --yes --packages pi,engram-memory,codex,claude,antigravity
 agent-memory install   # pinned Engram core, once per machine
 agent-memory status
 ```
@@ -191,8 +191,8 @@ agent-memory status
 ```sh
 uv run pytest tools/engram/tests/test_engram_bootstrap.py tools/engram/tests/test_pi_engram_memory.py \
   tools/engram/tests/test_engram_sync.py
-node scripts/check_pi_engram_extension.mjs
-node scripts/check_pi_packages.mjs
+node installer/checks/check_pi_engram_extension.mjs
+node installer/checks/check_pi_packages.mjs
 ```
 
 These verify wiring and hook behavior, not recall quality or model behavior.

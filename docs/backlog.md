@@ -39,5 +39,5 @@ skill descriptions every session loads have a budget per harness in
 
 To re-measure, compare instruction file sizes, the description sums
 (`python3 scripts/test_skill_sizes.py --report`), Pi extension tool definitions
-(loaded through the Pi SDK as `scripts/check_pi_runtime.mjs` does) and
+(loaded through the Pi SDK as `installer/checks/check_pi_runtime.mjs` does) and
 `codex plugin list`.

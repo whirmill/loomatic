@@ -11,10 +11,10 @@ separate runtime checkout).
 
 ```sh
 # Install the CLI and Worktrunk, then sync the Codex baseline only.
-python3 scripts/bootstrap.py install --yes --packages codex,orchestration --dependencies none
+python3 installer/sync.py install --yes --packages codex,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
-python3 scripts/bootstrap.py install --yes --packages codex,orchestration --skip-dependency-install
-python3 scripts/bootstrap.py doctor --components codex --dependencies codex-cli,worktrunk
+python3 installer/sync.py install --yes --packages codex,orchestration --skip-dependency-install
+python3 installer/sync.py doctor --components codex --dependencies codex-cli,worktrunk
 codex login status   # user-owned login; bootstrap never logs in
 ```
 
@@ -81,7 +81,7 @@ The former inactive `experimental.config.toml` profile and the
 `mcp-census.md` / `mcp-census.json` files (rendered from the retired
 `mcp-selection.toml`) are no longer installed: the sync moves an exact copy of the
 last managed version into the run's backup directory and keeps an edited one,
-logging "Preserving modified retired path ..." (`config/retired-paths.json`).
+logging "Preserving modified retired path ..." (`installer/legacy/retired-paths.json`).
 
 Auth, sessions, logs, caches, SQLite state, history, approvals, project trust,
 `config.local.toml` and `skills/.system` are never touched. Old repo-backed
@@ -90,14 +90,14 @@ the run's directory under `~/.local/state/loomatic/backups/`.
 
 ## Configuration render
 
-`scripts/render_codex_config.py` renders `~/.codex/config.toml` from
+`installer/lib/loomatic_installer/render_codex_config.py` renders `~/.codex/config.toml` from
 `dotfiles/codex/.codex/config.toml`, keeps the managed file's `[projects]` trust table and
 runtime-owned hook trust/TUI state, then applies `~/.codex/config.local.toml` last.
 A live `config.toml` without the managed marker is preserved untouched. To adopt
 the baseline, back up `config.toml` and `config.local.toml`, merge the keys that
 belong to this machine into `config.local.toml` (a different model or effort too,
 since it applies last; never the baseline's feature and concurrency keys), then run
-`python3 scripts/render_codex_config.py --repo-root "$PWD"` once; omitting
+`python3 installer/lib/loomatic_installer/render_codex_config.py --repo-root "$PWD"` once; omitting
 `--preserve-unmanaged` is deliberate only for this adoption.
 Shadowed bundled plugin servers are removed from the render and the overlay;
 unrelated local settings survive.
@@ -224,7 +224,7 @@ skills `use-railway` (in `~/.agents/skills` and `~/.codex/skills`) and
 `azure-devops-pipeline-triage` (in `~/.codex/skills`); their sources stay untouched.
 
 ```sh
-python3 scripts/codex_source_inventory.py   # runtime skills
+python3 installer/lib/loomatic_installer/codex_source_inventory.py   # runtime skills
 ```
 
 ## MCP
@@ -265,7 +265,7 @@ applies, and how to opt out: [agent tool shell](bootstrap.md#shell-editor-and-te
 python3 scripts/check_codex_agents.py
 python3 scripts/check_codex_skills.py
 python3 scripts/check_codex_plugins.py
-uv run pytest scripts/test_codex_config_render.py scripts/test_codex_integrity_regressions.py
+uv run pytest installer/tests/test_codex_config_render.py installer/tests/test_codex_integrity_regressions.py
 ```
 
 All of them also run in `python3 scripts/check_all.py`, where `check_codex_skills`
