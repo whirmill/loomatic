@@ -70,14 +70,11 @@ jobs:
         name: Install basedpyright
         run: npm install --global basedpyright@1.39.9 --before 2026-06-28T00:00:00Z
 
-      # A current Git (the lane guard's config-based hooks) and zsh; gh is preinstalled on both images.
+      # Git (the image's: Worktrunk needs 2.43+, Ubuntu 24.04's) and zsh; gh is preinstalled on both images.
       - &tools-linux
         name: Install tools (Linux)
         if: runner.os == 'Linux'
         run: |
-          # Launchpad's API answers 504 now and then: retry before failing.
-          for attempt in 1 2 3; do sudo add-apt-repository -y ppa:git-core/ppa && break
-            [ "$attempt" = 3 ] && exit 1; sleep 30; done
           sudo apt-get update -q
           sudo apt-get install -y -q git zsh
           # The runner image leaves some zsh function directories group-writable, so
