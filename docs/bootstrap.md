@@ -504,8 +504,8 @@ format = 1
 "~/.gitconfig.local" = "box2/gitconfig.local"   # wins over [files] for this target
 
 [selection]                                # every machine: opt-in items to install with the defaults
-components = ["posting", "discord"]
-dependencies = ["kubernetes-azure"]        # dependency names or aliases (here the kubectl/helm/... toolchain)
+components = ["posting", "discord", "kubernetes-azure"]
+dependencies = ["toolkit"]                 # dependency names or aliases (here the people tools)
 
 [machines.box2.selection]                  # only with --overlay-machine box2; added to [selection]
 components = ["lazydocker", "harlequin"]
@@ -533,7 +533,13 @@ from a `--components` list typed by hand:
   (such as `yazi`) stops it too, saying so and naming its "Retired" section
   above, so drop it from the selection. A component the manifest
   renamed (`renamed_from`) is accepted by its former name and installed under
-  its current one. A label matching no `[machines.<label>]` table, whether it
+  its current one. A dependency name or alias that moved to the package lists
+  (`[retired.dependencies]` in `installer/manifest.toml`, such as `kubectl` or
+  the former `kubernetes-azure` alias) is accepted in `dependencies`, and in
+  `--dependencies`, with one `Deprecated:` line on stderr each: it selects the
+  component that carries it now (`kubernetes-azure`), or nothing when it became
+  a manual step (`az-log-analytics`); name the component in `components`
+  instead. A label matching no `[machines.<label>]` table, whether it
   holds `files`, `selection` or both, is refused as for the files.
 - **When a selection change lands.** The remembered overlay is reread on every
   install without `--components` and `--dependencies`: the configuration-only
@@ -828,37 +834,35 @@ dependencies = ["lsp-extra", "pandoc", "act", "psql", "redis-cli", "hadolint", "
 
 ### Kubernetes on Azure (opt-in)
 
-`kubernetes-azure` syncs no files: it installs the AKS toolchain at exact pins, the same on macOS and
-Linux (x64/ARM64), without a package manager or sudo: kubectl 1.37.4 (dl.k8s.io), helm 4.3.3
-(get.helm.sh), kubelogin 0.2.22, k9s 0.60.0 (the cluster TUI), stern 1.35.0 (multi-pod log tailing)
-and the Argo CD CLI `argocd` 3.6.6 from their official darwin-arm64/x64 and linux-amd64/arm64
-artifacts (SHA-256 verified against each release's checksums file, under
-`~/.local/share/<tool>/<version>`, linked from `~/.local/bin`), and
-azure-cli 2.94.1 as a uv tool (`uv tool install azure-cli==2.94.1`) on Python 3.13 resolved with
-`--exclude-newer 2026-12-09T00:00:00Z`. Only those managed copies satisfy the pins, and
-`~/.local/bin` must come first on `PATH`. Other copies are neither used nor removed, even at the same
-version: Homebrew's `kubernetes-cli`, `helm`, `k9s`, `stern`, `argocd` and `azure-cli` (and Docker Desktop's kubectl) on macOS,
-distro packages on Linux (Manjaro's `helm`, the AUR `kubelogin`, `kubectl`, `azure-cli`; no pacman,
-AUR, apt or sudo) stay shadowed by `~/.local/bin`, and doctor lists them under "Pinned versions"; an
-unmanaged `~/.local/bin/kubelogin` moves to the bootstrap backup. Homebrew or distro upgrades of those
-packages no longer change what runs.
-A Homebrew `k9s` already on the machine keeps working where `~/.local/bin` is not first on `PATH`, and is
-listed by doctor as shadowed; `brew uninstall k9s` once the pinned one is in use. k9s, stern and argocd write
-no config here: k9s skins and `~/.config/argocd` contexts stay user-owned, and `argocd login` is yours to run.
-kubelogin 0.2.22 is Azure/kubelogin (the AKS credential plugin; its
-`--login azurecli` uses az), never int128's OIDC plugin of the same name.
-The az extension log-analytics 1.0.0b3 (for `az monitor log-analytics
-query`) is pinned the same way: the official wheel from the Azure CLI extension
-index, SHA-256 verified, added with `az extension add --source` (which runs pip in az's environment, so
-azure-cli is installed `--with pip`); another
-installed version is removed first, other extensions stay user-owned.
-Nothing logs in or touches a kubeconfig: `az login`, `~/.azure` and
-`~/.kube` stay user-owned, and `az upgrade` is not used, since moving a pin is a
-repository change followed by a bootstrap on every machine.
+`kubernetes-azure` syncs no files: it installs the AKS toolchain at exact pins, the same on macOS and Linux
+(x64/ARM64), from the package lists ([package sources](#package-sources), rows 10-17) on an explicit install only:
+
+- kubectl 1.37.4, helm 4.3.3, kubelogin 0.2.22 (`aqua:Azure/kubelogin`), k9s 0.60.0 (the cluster TUI), stern 1.35.0
+  (multi-pod log tailing) and the Argo CD CLI `argocd` 3.6.6 are `installer/mise.toml` keys, installed with `mise
+  install --locked`: their official release artifacts, checked against the sha256 `installer/mise.lock` records for
+  macOS arm64/x64 and Linux x64/arm64 (the same digests the former archive installs verified), linked from
+  `~/.local/bin`. mise itself comes from `installer/Brewfile` on macOS; on Linux a missing mise is reported with
+  `sudo pacman -S --needed mise` and the run exits 75.
+- azure-cli 2.94.1 is the `installer/uv-tools.toml` entry: `uv tool install --python 3.13 --exclude-newer
+  2026-12-09T00:00:00Z --with pip==26.3 azure-cli==2.94.1`, linked from `~/.local/bin/az` (pip, because `az extension
+  add` runs it in az's environment). `az upgrade` is not used.
+- The log-analytics extension 1.0.0b3 (for `az monitor log-analytics query`) is a manual step: the
+  [az-log-analytics](#az-log-analytics) wheel, checked against its sha256, then `az extension add --source`.
+
+kubelogin is Azure/kubelogin (the AKS credential plugin; its `--login azurecli` uses az), never int128's OIDC plugin
+of the same name, which is what a bare `kubelogin` names in mise's registry, Homebrew core and the AUR (F11, pinned by
+`installer/tests/test_package_lists.py`). `~/.local/bin` must come first on `PATH`: a Homebrew or distro copy of a
+tool stays installed and shadowed, and a different `~/.local/bin/<command>` moves to the run's backup (a former
+archive install's link included; its `~/.local/share/<tool>/<version>` directory stays, unused: remove it by hand). k9s,
+stern and argocd write no config here: k9s skins and `~/.config/argocd` contexts stay user-owned, and `argocd login`
+is yours to run. Nothing logs in or touches a kubeconfig: `az login`, `~/.azure` and `~/.kube` stay user-owned.
+Moving a pin is a repository change: a mise key's in `installer/mise.toml`, then `mise lock` with the oldest mise in use
+(never `--upgrade`); azure-cli's in `installer/uv-tools.toml`. An overlay or `--dependencies` that still names the
+former dependencies (`kubectl`, `helm`, `kubelogin`, `k9s`, `stern`, `argocd`, `azure-cli`, `az-log-analytics`) or the
+former `kubernetes-azure` alias selects this component instead, with a deprecation line.
 
 ```sh
-python3 installer/sync.py install --yes --packages kubernetes-azure --dependencies none
-python3 installer/sync.py doctor --components kubernetes-azure --dependencies kubernetes-azure
+python3 installer/sync.py install --yes --components kubernetes-azure --dependencies none
 ```
 
 ## AI harnesses
@@ -934,7 +938,8 @@ Moving a pin is a repository change followed by a bootstrap on every machine.
 ## Package sources
 
 **Status: the stage 8 target (#171), partly the installer's behavior.** The package lists and the steps that read
-them exist; the first 8a pull request moved rows 6, 7 and 9 (posting, lazydocker, harlequin). Until each other 8a
+them exist; the first 8a pull request moved rows 6, 7 and 9 (posting, lazydocker, harlequin), the AKS one rows 10-17
+(the kubernetes-azure toolchain, az-log-analytics to a manual step). Until each other 8a
 pull request moves its group, `installer/manifest.toml` installs the rest as the sections above describe. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and

@@ -94,19 +94,24 @@ def fake_package_tools(directory: Path, calls: Path) -> str:
 def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, object]:
     """A home an earlier Loomatic installed, its package artifacts missing (no pinned CPython, no antigen, no Pi
     node_modules): a pinned selection (zsh, git, pi), a remembered overlay, installed opt-ins (ssh; semgrep of the
-    dependencies kind; posting and lazydocker, whose packages come from the package lists, lazydocker of the
-    dependencies kind) and the hooks' Python recorded on this interpreter. Returns the install record."""
+    dependencies kind; posting, lazydocker and kubernetes-azure, whose packages come from the package lists, the
+    last two of the dependencies kind; the AKS toolchain's former dependency names still in the record and in the
+    overlay's [selection], as an earlier Loomatic took them) and the hooks' Python recorded on this interpreter.
+    Returns the install record."""
     overlay.mkdir()
-    (overlay / "loomatic-overlay.toml").write_text('format = 1\n[files]\n"~/.gitconfig.local" = "gitconfig.local"\n')
+    (overlay / "loomatic-overlay.toml").write_text('format = 1\n[files]\n"~/.gitconfig.local" = "gitconfig.local"\n'
+                                                   '[selection]\ndependencies = ["kubernetes-azure", "kubectl"]\n')
     (overlay / "gitconfig.local").write_text("[user]\n\tname = Overlay Fixture\n")
     record: dict[str, object] = {
-        "format": 1, "repo": str(ROOT), "components": ["git", "lazydocker", "pi", "posting", "semgrep", "ssh", "zsh"],
-        "dependencies": ["git", "semgrep", "zsh"], "pinned_components": ["zsh", "git", "pi"],
+        "format": 1, "repo": str(ROOT),
+        "components": ["git", "kubernetes-azure", "lazydocker", "pi", "posting", "semgrep", "ssh", "zsh"],
+        "dependencies": ["argocd", "az-log-analytics", "azure-cli", "git", "helm", "k9s", "kubectl", "kubelogin",
+                         "semgrep", "stern", "zsh"], "pinned_components": ["zsh", "git", "pi"],
         "overlay": {"path": str(overlay)}, **({"commit": head} if head else {}),
     }
     (home / INSTALL_RECORD).parent.mkdir(parents=True, exist_ok=True)
     (home / INSTALL_RECORD).write_text(json.dumps(record))
-    for name in ("ssh", "semgrep", "posting", "lazydocker"):
+    for name in ("ssh", "semgrep", "posting", "lazydocker", "kubernetes-azure"):
         (home / f".local/state/loomatic/{name}.installed").write_text(f"{name} installed by loomatic bootstrap\n")
     (home / RECORDED).parent.mkdir(parents=True, exist_ok=True)
     (home / RECORDED).symlink_to(sys.executable)
@@ -266,9 +271,20 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertEqual(os.readlink(home / RECORDED), sys.executable)
                 # The record keeps the machine's selection.
                 kept = json.loads((home / INSTALL_RECORD).read_text())
-                for key in ("components", "dependencies", "pinned_components", "overlay"):
+                for key in ("components", "pinned_components", "overlay"):
                     self.assertEqual(kept.get(key), record.get(key), key)
+                # but not the AKS toolchain's former dependency names: the manifest no longer has them.
+                self.assertEqual(kept["dependencies"], ["git", "semgrep", "zsh"])
                 self.assertTrue((home / ".config/posting/config.yaml").is_file())
+                # The overlay's former AKS dependency names select the kubernetes-azure component instead, each with
+                # one deprecation line (docs/bootstrap.md, "Package sources").
+                for former in ("kubernetes-azure", "kubectl"):
+                    self.assertEqual(done.stderr.count(f"[bootstrap] Deprecated: overlay: [selection] dependencies: "
+                                                       f"{former!r} is no longer a dependency"), 1, done.stderr)
+                # The component (installed here) is synced and its package-list entries are skipped, not installed.
+                self.assertIn("[bootstrap] kubernetes-azure syncs no files", done.stdout)
+                self.assertIn("aqua:Azure/kubelogin", "".join(line for line in done.stdout.splitlines()
+                                                             if "package lists skipped" in line))
                 # One line per skipped effect, naming the explicit command; the package lists' steps (brew bundle,
                 # the distro-package check, mise install, uv tool install) are one effect.
                 skipped = [line for line in done.stdout.splitlines() if line.startswith("[bootstrap] Configuration only: ")]

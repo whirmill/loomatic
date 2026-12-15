@@ -45,7 +45,7 @@ rendered or left machine-local.
 | `AGENTS.md` | the repository guidelines agents read in this checkout |
 
 Some components sync no files and have no directory: `herdr-app`, `lazydocker` ([lazydocker-harlequin](lazydocker-harlequin.md))
-and `kubernetes-azure` only install pinned dependencies; each is defined in
+and `kubernetes-azure` only install packages (pinned dependencies or package-list entries); each is defined in
 `installer/manifest.toml`.
 
 ## Bootstrap flow
