@@ -1,1 +1,1 @@
-"""The discord CLI's modules; discord/bin/discord runs cli.main."""
+"""The discord-bot CLI's modules; tools/discord/bin/discord-bot runs cli.main."""

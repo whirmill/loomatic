@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""discord CLI (tools/discord/bin/discord) against a fake Discord: no network, no real sleeps.
+"""discord-bot CLI (tools/discord/bin/discord-bot) against a fake Discord: no network, no real sleeps.
 
 Covers token masking and the secrets.zsh fallback (fake HOME), --yes gating, --dry-run,
 ambiguous and emoji-prefixed channel names, 429 retries and rate-limit buckets, wait (timeout
@@ -33,7 +33,7 @@ from typing import Any, Callable
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-CLI = ROOT / "tools/discord/bin/discord"
+CLI = ROOT / "tools/discord/bin/discord-bot"
 TOKEN = "MTIz.fake-token.SECRET-value-42"
 
 
@@ -1132,7 +1132,7 @@ class InstalledLayoutTests(unittest.TestCase):
     def test_the_launcher_finds_its_package_or_names_the_remedy(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw)
-            tool = home / ".local/bin/discord"
+            tool = home / ".local/bin/discord-bot"
             tool.parent.mkdir(parents=True)
             tool.write_bytes(CLI.read_bytes())
             run = lambda: subprocess.run([sys.executable, str(tool), "--version"], capture_output=True, text=True, timeout=30)  # noqa: E731

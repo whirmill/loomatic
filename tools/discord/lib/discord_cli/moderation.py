@@ -66,7 +66,7 @@ class Moderation(AppBase):
         if result is not None:
             hook = hide_webhook_secret(result, self.args.show_url)
             self.emit(hook, [f"created webhook {hook['id']} {hook.get('name')!r} in {channel_label(channel)}"]
-                      + ([f"url: {hook['url']}"] if hook.get("url") else ["url hidden; discord webhooks --show-url prints it"]))
+                      + ([f"url: {hook['url']}"] if hook.get("url") else ["url hidden; discord-bot webhooks --show-url prints it"]))
 
     def cmd_webhook_delete(self) -> None:
         hook = self.webhook(self.args.webhook)

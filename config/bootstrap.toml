@@ -575,14 +575,14 @@ group = "ai"
 label = "Discord bot CLI"
 # Opt-in: its install writes this state file, so --changed-since keeps it current where installed.
 installed_marker = "~/.local/state/loomatic/discord.installed"
-description = "Opt-in discord CLI that agent sessions use to drive the user's Discord bot over the REST API v10 (standard library Python, no gateway or daemon); pairs with the shared discord skill."
-consequences = ["Installs ~/.local/bin/discord as a managed real file (a conflicting copy is backed up); it reads the token from DISCORD_BOT_TOKEN or a literal export line of secrets.zsh at run time and never stores, prints or logs it.", "Enables the shared discord skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy.", "Contacts Discord only when a command runs: destructive commands need --yes, --dry-run sends nothing, and attachments download only from Discord's CDN into a new or empty --out (docs/discord.md)."]
-targets = ["~/.local/bin/discord", "~/.local/lib/discord/discord_cli"]
-backup_targets = ["~/.local/bin/discord", "~/.local/lib/discord/discord_cli"]
+description = "Opt-in discord-bot CLI that agent sessions use to drive the user's Discord bot over the REST API v10 (standard library Python, no gateway or daemon); pairs with the shared discord skill."
+consequences = ["Installs ~/.local/bin/discord-bot as a managed real file (a conflicting copy is backed up; an unedited ~/.local/bin/discord of the former name is retired); it reads the token from DISCORD_BOT_TOKEN or a literal export line of secrets.zsh at run time and never stores, prints or logs it.", "Enables the shared discord skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy.", "Contacts Discord only when a command runs: destructive commands need --yes, --dry-run sends nothing, and attachments download only from Discord's CDN into a new or empty --out (docs/discord.md)."]
+targets = ["~/.local/bin/discord-bot", "~/.local/lib/discord/discord_cli"]
+backup_targets = ["~/.local/bin/discord-bot", "~/.local/lib/discord/discord_cli"]
 
 [[components.discord.sync_roots]]
-source = "tools/discord/bin/discord"
-target = "~/.local/bin/discord"
+source = "tools/discord/bin/discord-bot"
+target = "~/.local/bin/discord-bot"
 type = "file"
 backup = true
 

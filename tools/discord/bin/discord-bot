@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""discord: drive one Discord bot through the REST API v10 (no gateway, no daemon).
+"""discord-bot: drive one Discord bot through the REST API v10 (no gateway, no daemon).
 
 Managed by loomatic (discord component); local edits are overwritten on sync.
 Auth comes from DISCORD_BOT_TOKEN, or else from a literal export line of
@@ -25,10 +25,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True  # no __pycache__ in the repository or the installed copy
-# discord/lib (repository) or ~/.local/lib/discord (installed).
+# tools/discord/lib (repository) or ~/.local/lib/discord (installed).
 LIB = next((lib for lib in (HERE.parent / "lib" / "discord", HERE.parent / "lib") if (lib / "discord_cli").is_dir()), None)
 if LIB is None:
-    sys.exit("discord: its discord_cli package is missing: sync the discord component (Loomatic bootstrap)")
+    sys.exit("discord-bot: its discord_cli package is missing: sync the discord component (Loomatic bootstrap)")
 sys.path.insert(0, str(LIB))
 
 from discord_cli.cli import main  # noqa: E402

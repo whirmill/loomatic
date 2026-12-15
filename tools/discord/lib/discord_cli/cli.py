@@ -43,11 +43,11 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument("--reason", default=default(None), help="audit-log reason (X-Audit-Log-Reason)")
         return parser
 
-    parser = argparse.ArgumentParser(prog="discord", parents=[common(True)],
+    parser = argparse.ArgumentParser(prog="discord-bot", parents=[common(True)],
                                      description="Drive the Discord bot through the REST API v10 (token: $DISCORD_BOT_TOKEN).",
                                      epilog="Destructive commands need --yes; --dry-run sends no change. "
                                             "Exit codes: 1 error, 2 usage/token, 3 wait timeout, 4 needs --yes.")
-    parser.add_argument("--version", action="version", version=f"discord {VERSION}")
+    parser.add_argument("--version", action="version", version=f"discord-bot {VERSION}")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     shared = [common(False)]
 
@@ -153,7 +153,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="replace its permission overwrites with its category's (needs --yes)")
     add("layout", "print the --guild's layout as JSON: categories in order with their channels (layout-apply's input)")
     p = add("layout-apply", "rearrange categories and channels as a layout file says (needs --yes)")
-    p.add_argument("file", help="JSON from 'discord layout' with the order changed (- for stdin)")
+    p.add_argument("file", help="JSON from 'discord-bot layout' with the order changed (- for stdin)")
     p = add("channel-delete", "delete a channel (needs --yes)")
     p.add_argument("channel")
     p = add("channel-perms", "show a channel's permission overwrites (--show), or set a role's or member's "
@@ -258,28 +258,28 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
                              "add one there. If it is already there, this shell predates it (an inherited "
                              "ZSH_SECRETS_CONFIG_LOADED makes secrets.zsh return early): open a new shell (docs/discord.md)")
         client = Client(token, transport or urllib_transport, sleep, clock)
-        client.on_note = lambda text: print(f"discord: {redact(text)}", file=err)
+        client.on_note = lambda text: print(f"discord-bot: {redact(text)}", file=err)
         COMMANDS[args.command](App(args, client, out, stdin or sys.stdin, fetch or urllib_fetch))
         return 0
     except SystemExit as exit_:
         if isinstance(exit_.code, tuple):
             code, message = exit_.code
-            print(f"discord: {message}", file=err)
+            print(f"discord-bot: {message}", file=err)
             return code
         return exit_.code if isinstance(exit_.code, int) else EXIT_USAGE  # argparse usage/help
     except UsageError as error:
-        print(f"discord: {redact(str(error))}", file=err)
+        print(f"discord-bot: {redact(str(error))}", file=err)
         return EXIT_USAGE
     except ConfirmationRequired:
         return EXIT_CONFIRM
     except WaitTimeout as error:
-        print(f"discord: {redact(str(error))}", file=err)
+        print(f"discord-bot: {redact(str(error))}", file=err)
         return EXIT_TIMEOUT
     except DiscordError as error:
-        print(f"discord: error: {redact(str(error))}", file=err)
+        print(f"discord-bot: error: {redact(str(error))}", file=err)
         return EXIT_ERROR
     except KeyboardInterrupt:
         return 130
     except Exception as error:  # no traceback: it could carry request state
-        print(f"discord: unexpected {type(error).__name__}: {redact(str(error))}", file=err)
+        print(f"discord-bot: unexpected {type(error).__name__}: {redact(str(error))}", file=err)
         return EXIT_ERROR
