@@ -885,6 +885,52 @@ class PackageStepTests(unittest.TestCase):
                                                 "no-such-tool"])
         self.assertEqual((code, output.strip()), (1, "bootstrap error: Unknown selection item: no-such-tool"))
 
+    def test_a_kept_alias_on_the_command_line_keeps_its_members_and_says_so(self) -> None:
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            code, output = self.main(self.linux(), ["install", "--yes", "--dry-run", "--home", str(self.home),
+                                                    "--components", "git", "--dependencies", "base"])
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(errors.getvalue().splitlines(), [
+            "[bootstrap] Deprecated: --dependencies: 'base' is still a dependency alias, but part of it is no longer a "
+            "dependency: the package lists install that part with the component toolkit (docs/bootstrap.md, "
+            "\"Package sources\"), selected alongside the alias's remaining members; name toolkit in --components too "
+            "and keep 'base' for its remaining members"])
+        self.assertIn("Retired dependency names: also installing toolkit", output)
+
+    def test_modes_that_add_no_component_name_the_install_command_for_retired_names(self) -> None:
+        # deps install, install --deps-only, doctor and deps doctor select no component for a retired dependency name
+        # ([retired.dependencies]): the deprecation line says so and names the install command, never "selected
+        # instead" or "also installing".
+        home = str(self.home)
+        modes = {
+            "deps install installs no component": ["deps", "install", "--dry-run", "--home", home],
+            "install --deps-only installs no component": ["install", "--yes", "--deps-only", "--dry-run", "--home",
+                                                          home],
+            "doctor checks no component for a --dependencies name": ["doctor", "--home", home, "--components", "git"],
+            "deps doctor checks no component": ["deps", "doctor", "--home", home],
+        }
+        for phrase, argv in modes.items():
+            for name, carrier, alias in (("kubectl", "kubernetes-azure", False), ("base", "toolkit", True)):
+                with self.subTest(mode=phrase, name=name):
+                    self.log.write_text("")
+                    errors = io.StringIO()
+                    with contextlib.redirect_stderr(errors):
+                        code, output = self.main(self.linux(), [*argv, "--dependencies", name])
+                    self.assertEqual(code, 0, errors.getvalue() + output[-3000:])
+                    moved = ("is still a dependency alias, but part of it is no longer a dependency: the package "
+                             "lists install that part" if alias else
+                             "is no longer a dependency: the package lists install it")
+                    selected = ("so only the alias's remaining members are selected; install that part with" if alias
+                                else "so nothing is selected for it; install it with")
+                    self.assertEqual(errors.getvalue().splitlines(), [
+                        f"[bootstrap] Deprecated: --dependencies: {name!r} {moved} with the component {carrier} "
+                        f"(docs/bootstrap.md, \"Package sources\"); {phrase}, {selected} installer/sync.py install "
+                        f"--yes --components {carrier}"])
+                    self.assertNotIn("also installing", output)
+                    self.assertNotIn(carrier, output + " ".join(self.calls()))
+                    self.assertFalse((self.home / f".local/state/loomatic/{carrier}.installed").exists())
+
     def test_the_configuration_only_sync_runs_no_package_step(self) -> None:
         code, output = self.install(self.linux(), "lazydocker,posting,harlequin,kubernetes-azure,nvim,lsp-extra",
                                     extra=("--skip-dependency-install",))
@@ -951,9 +997,14 @@ class RetiredDependencyNameTests(unittest.TestCase):
             # One deprecation line per former name, on stderr, naming the new spelling.
             notices = errors.getvalue().splitlines()
             self.assertEqual([line.split("'")[1] for line in notices], self.FORMER, notices)
-            self.assertIn("[bootstrap] Deprecated: overlay: [selection] dependencies: 'full' is no longer a dependency: "
-                          "the package lists install it with the component toolkit", notices[0])
-            self.assertIn("name toolkit in [selection] components and drop 'full'", notices[0])
+            # full is still an alias: the line says part of it moved, selected alongside its remaining members, and
+            # never to drop it (that would drop those members).
+            self.assertEqual(notices[0], "[bootstrap] Deprecated: overlay: [selection] dependencies: 'full' is still a "
+                             "dependency alias, but part of it is no longer a dependency: the package lists install "
+                             "that part with the component toolkit (docs/bootstrap.md, \"Package sources\"), selected "
+                             "alongside the alias's remaining members; name toolkit in [selection] components too and "
+                             "keep 'full' for its remaining members")
+            self.assertIn("name pandoc in [selection] components and drop 'pandoc'", notices[1])
 
     def test_an_unknown_or_removed_name_still_fails_closed(self) -> None:
         manifest = load_manifest(INSTALLER / "manifest.toml")

@@ -90,14 +90,31 @@ def retired_dependencies(manifest: Mapping[str, Any]) -> dict[str, tuple[str, ..
             for name, carriers in table.items() if isinstance(carriers, list)}
 
 
-def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, instead: str) -> str:
-    """The deprecation line for retired dependency name used in where (--dependencies, an overlay selection)."""
+def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, instead: str, *,
+                              alias: bool = False, no_components: str | None = None) -> str:
+    """The deprecation line for retired dependency name used in where (--dependencies, an overlay selection).
+    alias: name is still a dependency alias (full, base) whose other members it keeps selecting, so the line never
+    says to drop it. no_components: the run selects no component for it (deps install, install --deps-only, doctor),
+    said in that phrase ("deps install installs no component"); the line names the install command instead of
+    claiming the carriers were selected."""
     if not carriers:
         return (f"{where}: {name!r} is no longer a dependency: it is a documented manual step now (docs/bootstrap.md, "
                 f"\"Package sources\"), so nothing is selected for it; drop it")
-    return (f"{where}: {name!r} is no longer a dependency: the package lists install it with the component "
-            f"{', '.join(carriers)} (docs/bootstrap.md, \"Package sources\"), selected instead; name "
-            f"{', '.join(carriers)} in {instead} and drop {name!r}")
+    listed = ", ".join(carriers)
+    command = f"installer/sync.py install --yes --components {','.join(carriers)}"
+    if alias:
+        moved = (f"{where}: {name!r} is still a dependency alias, but part of it is no longer a dependency: the package "
+                 f"lists install that part with the component {listed} (docs/bootstrap.md, \"Package sources\")")
+        if no_components:
+            return (f"{moved}; {no_components}, so only the alias's remaining members are selected; install that part "
+                    f"with {command}")
+        return (f"{moved}, selected alongside the alias's remaining members; name {listed} in {instead} too and keep "
+                f"{name!r} for its remaining members")
+    moved = (f"{where}: {name!r} is no longer a dependency: the package lists install it with the component {listed} "
+             f"(docs/bootstrap.md, \"Package sources\")")
+    if no_components:
+        return f"{moved}; {no_components}, so nothing is selected for it; install it with {command}"
+    return f"{moved}, selected instead; name {listed} in {instead} and drop {name!r}"
 
 
 def warn_deprecated(message: str) -> None:

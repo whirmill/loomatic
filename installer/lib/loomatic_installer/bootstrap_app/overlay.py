@@ -322,8 +322,8 @@ def selection_table(value: object, section: str, catalog: SelectionCatalog | Non
             carriers = tuple(component for name in moved for component in retired[name])
             chosen["components"] = tuple(dict.fromkeys((*chosen["components"], *carriers)))
             chosen["deprecations"] = tuple(retired_dependency_notice(
-                name, retired[name], f"overlay: [{section}] dependencies", f"[{section}] components")
-                for name in moved)
+                name, retired[name], f"overlay: [{section}] dependencies", f"[{section}] components",
+                alias=name in known) for name in moved)
             names = [name for name in names if name not in moved or name in known]
         missing = [name for name in names if name not in known]
         if removed := removed_names(kind, missing):

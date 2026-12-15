@@ -850,9 +850,18 @@ naming the new spelling, for example:
 ```
 
 A name that is still an alias keeps its key only with carriers, and keeps its other members (`full` and `base` select
-their remaining dependencies and the `toolkit` component). Move the names from `dependencies` to `components` in your overlay when convenient; a name
-that is neither a dependency, an alias nor a retired name still fails closed. `deps install` installs no component:
-it names the `install --components` command instead. A home whose install record lists every former dependency a
+their remaining dependencies and the `toolkit` component); its line says that part moved and to keep the alias:
+
+```text
+[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the component toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name toolkit in --components too and keep 'full' for its remaining members
+```
+
+Move the names from `dependencies` to `components` in your overlay when convenient; a name that is neither a
+dependency, an alias nor a retired name still fails closed. `preview` shows the components a retired name selects.
+`deps install`, `install --deps-only`, `doctor` and `deps doctor` select no component: for a retired name they install
+or check nothing (only an alias's remaining members), and the line names the install command instead, for example
+`...; deps install installs no component, so nothing is selected for it; install it with installer/sync.py install
+--yes --components kubernetes-azure`. A home whose install record lists every former dependency a
 component adopts (`adopts_dependencies`) counts as having that component, so its selection carries over.
 
 | Former name | Now selects |

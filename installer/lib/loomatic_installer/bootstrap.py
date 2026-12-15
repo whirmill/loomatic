@@ -299,7 +299,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=False)
         components = None if args.components is None else app.resolve_components(args.components)
-        dependencies = None if args.dependencies is None else app.resolve_dependencies(args.dependencies)
+        dependencies = None if args.dependencies is None else app.resolve_dependencies(
+            args.dependencies, no_components="doctor checks no component for a --dependencies name")
         if args.format == "json":
             with contextlib.redirect_stdout(sys.stderr):
                 report = app.doctor(components=components, dependencies=dependencies)
@@ -310,7 +311,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "deps" and args.deps_command == "doctor":
         app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=False)
-        dependencies = None if args.dependencies is None else app.resolve_dependencies(args.dependencies)
+        dependencies = None if args.dependencies is None else app.resolve_dependencies(
+            args.dependencies, no_components="deps doctor checks no component")
         if args.format == "json":
             with contextlib.redirect_stdout(sys.stderr):
                 report = app.doctor(components=[], dependencies=dependencies)
@@ -326,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "deps" and args.deps_command == "install":
         app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
         dependency_raw = args.dependencies or knob_value("DEPENDENCIES")
-        dependencies = app.resolve_dependencies(dependency_raw)
+        dependencies = app.resolve_dependencies(dependency_raw, no_components="deps install installs no component")
         app.apply_install(
             components=[],
             dependencies=dependencies,
@@ -342,7 +344,8 @@ def main(argv: list[str] | None = None) -> int:
     select_pinning(app, args, packages_raw)
     pinned = app.pinned_selection()  # fails closed on a recorded name the manifest does not have
     components = app.resolve_components(packages_raw)
-    dependencies = app.resolve_dependencies(dependencies_raw)
+    dependencies = app.resolve_dependencies(
+        dependencies_raw, no_components="install --deps-only installs no component" if args.deps_only else None)
     if split_selector(dependencies_raw or ""):
         app.explicit_dependencies = ",".join(split_selector(dependencies_raw))  # a pending rerun keeps it
     if pinned is not None and not split_selector(packages_raw or ""):
@@ -360,8 +363,10 @@ def main(argv: list[str] | None = None) -> int:
         if installed := [name for name in app.installed_opt_in_components() if name not in components]:
             app.runner.log(f"Installed opt-in components: also syncing {', '.join(installed)}")
             components = [*components, *installed]
-    # A retired dependency name in --dependencies selects the components that carry it now ([retired.dependencies]).
-    if carriers := [name for name in app.retired_dependency_components if name not in components]:
+    # A retired dependency name in --dependencies selects the components that carry it now ([retired.dependencies]);
+    # --deps-only installs no component (its deprecation line names the install command instead).
+    if not args.deps_only and (carriers := [name for name in app.retired_dependency_components
+                                            if name not in components]):
         app.runner.log(f"Retired dependency names: also installing {', '.join(carriers)}")
         components = [*components, *carriers]
     # The overlay's [selection] (and this machine's) adds to the platform defaults, unless a list is given.

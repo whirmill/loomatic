@@ -313,15 +313,19 @@ class SelectionMixin:
             kind="components",
         )
 
-    def resolve_dependencies(self, raw: str | None) -> list[str]:
+    def resolve_dependencies(self, raw: str | None, *, no_components: str | None = None) -> list[str]:
         """The dependencies raw selects. A retired name ([retired.dependencies]) selects none: it is dropped with a
-        deprecation line, and the components carrying it go to retired_dependency_components (install adds them)."""
+        deprecation line, and the components carrying it go to retired_dependency_components (install and preview
+        add them). no_components: the mode adds no component (deps install, install --deps-only, doctor), said in
+        that phrase; the deprecation line then names the install command for the carriers instead."""
         retired = retired_dependencies(self.manifest)
         tokens = split_selector(raw or "")
         # A retired alias (full) also keeps selecting its remaining members.
         moved = [token for token in tokens if token in retired and token not in self.dependencies]
         for token in moved:
-            warn_deprecated(retired_dependency_notice(token, retired[token], "--dependencies", "--components"))
+            warn_deprecated(retired_dependency_notice(token, retired[token], "--dependencies", "--components",
+                                                      alias=token in self.dependency_aliases(),
+                                                      no_components=no_components))
             self.retired_dependency_components = dedupe([*self.retired_dependency_components, *retired[token]])
         if moved:
             kept = [token for token in tokens if token not in moved or token in self.dependency_aliases()]
