@@ -222,7 +222,7 @@ MUX = ("tools/mux/bin/lane", "tools/mux/bin/mux", "tools/mux/lib/", "skills/orch
 # installer, so it calls for each of their checks.
 HARNESS_CONFIG = "scripts/harness_config.py"
 RUNTIME = {
-    "pi": (("pi/", "skills/", "contracts/", "tools/engram/bin/", "tools/engram/hooks/", "tools/engram/lib/",
+    "pi": (("pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/bin/", "tools/engram/hooks/", "tools/engram/lib/",
             "tools/mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
             "scripts/check_pi_", "scripts/pi_config.py", "scripts/skill_selection.py", "tests/pi-testkit/pi_sdk.mjs",
             "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run", "tools/forge/lib/", HARNESS_CONFIG),

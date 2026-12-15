@@ -14,9 +14,9 @@ pi-memory install          # pinned Engram core, once per machine (only network 
 pi-memory status
 ```
 
-Loomatic's bootstrap loads `./packages/engram-memory` relative to the Pi agent directory and
+Loomatic's bootstrap loads `./packages/pi-engram-memory` relative to the Pi agent directory and
 copies an explicit list of source files (no node_modules or caches). `private: true`
-blocks npm publication. Standalone: `pi install /absolute/path/to/engram-memory`.
+blocks npm publication. Standalone: `pi install /absolute/path/to/pi-engram-memory`.
 The extension and skill resolve the CLI relative to the package, not through PATH.
 Edit sources in the Loomatic checkout, run configuration-only bootstrap, then `/reload` Pi.
 If Python.org Python lacks a CA bundle on macOS, use `SSL_CERT_FILE=/etc/ssl/cert.pem`
@@ -240,7 +240,7 @@ pi-memory export-obsidian [--scope personal] # one-way mirror under private stor
 
 ## Verification and removal
 
-`python3 scripts/test_pi_engram_memory.py` (fixture core, disposable repos),
+`uv run pytest tools/engram/tests/test_pi_engram_memory.py` (fixture core, disposable repos),
 `node scripts/check_pi_engram_extension.mjs` (real Pi loader and pinned core,
 disposable home) and `node scripts/check_pi_packages.mjs` run offline. They verify
 wiring, not recall quality or model behavior. Uninstalling the package removes the

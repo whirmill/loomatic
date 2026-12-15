@@ -34,6 +34,17 @@ try {
   execFileSync('python3', [path.join(repo, 'scripts/bootstrap.py'), 'install', '--yes',
     '--home', home, '--packages', 'colab-llm', '--dependencies', 'none', '--skip-dependency-install'],
   {env: {...process.env, COLAB_LLM_PORT: '18000', UV_PYTHON_DOWNLOADS: 'never'}, stdio: ['ignore', 'pipe', 'pipe']});
+  // Installing the component enables its extension alone: Pi's loader, on these settings, loads only /colab (and
+  // /candor, its alias).
+  const settings = JSON.parse(fs.readFileSync(path.join(process.env.PI_CODING_AGENT_DIR, 'settings.json'), 'utf8'));
+  assert.deepEqual(settings.packages.filter(p => (p.source ?? p) === './packages/pi-gpu'),
+    [{source: './packages/pi-gpu', extensions: ['colab/index.ts']}]);
+  const kitLoader = new sdk.DefaultResourceLoader({cwd: home, agentDir: process.env.PI_CODING_AGENT_DIR, noSkills: true,
+    noThemes: true, settingsManager: sdk.SettingsManager.inMemory({packages: settings.packages}, {projectTrusted: false})});
+  kitLoader.packageManager.installParsedSource = async () => {throw new Error('No installs');};
+  await kitLoader.reload({projectTrusted: false});
+  assert.deepEqual(kitLoader.getExtensions().errors, []);
+  assert.deepEqual(kitLoader.getExtensions().extensions.flatMap(e => [...e.commands.keys()]).sort(), ['candor', 'colab']);
   const {ReadOnlyAuthStorage} = await import(pathToFileURL(path.join(sdkPath, 'dist/core/auth-storage.js')));
   const runtime = await sdk.ModelRuntime.create({
     credentials: new ReadOnlyAuthStorage(path.join(home, 'absent-auth.json')),
@@ -72,9 +83,9 @@ try {
   const jiti = createJiti(import.meta.url, {moduleCache: false, fsCache: false});
   // The installed copy, as Pi loads it: the component also installs the shared runner its index.ts imports.
   const installed = path.join(process.env.PI_CODING_AGENT_DIR, 'packages');
-  assert.deepEqual(fs.readFileSync(path.join(installed, 'pi-gpu-common/gpu-job.ts')),
-    fs.readFileSync(path.join(repo, 'pi/.pi/agent/packages/pi-gpu-common/gpu-job.ts')));
-  const {default: extension, completions} = await jiti.import(path.join(installed, 'pi-colab/index.ts'));
+  assert.deepEqual(fs.readFileSync(path.join(installed, 'pi-gpu/gpu-job.ts')),
+    fs.readFileSync(path.join(repo, 'pi-packages/pi-gpu/gpu-job.ts')));
+  const {default: extension, completions} = await jiti.import(path.join(installed, 'pi-gpu/colab/index.ts'));
   let switched = 0;
   extension({on: (event, handler) => hooks.set(event, handler),
     registerCommand: (name, definition) => commands.set(name, definition),

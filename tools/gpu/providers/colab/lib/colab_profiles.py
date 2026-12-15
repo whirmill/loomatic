@@ -146,26 +146,6 @@ def merge_models(current: dict[str, Any], desired: dict[str, Any], name: str = "
     return result
 
 
-def enable_package(settings: dict[str, Any], source: str) -> dict[str, Any]:
-    """Return settings with Pi package SOURCE enabled, keeping its position.
-
-    An entry for SOURCE (a resource-filtered object, such as the inactive baseline one) becomes the plain
-    enabled source where it stands, duplicates are dropped, and an absent source is appended. Never moving an
-    existing entry keeps the colab-llm and vast-llm components idempotent when installed together."""
-    packages = settings.get("packages", [])
-    if not isinstance(packages, list):
-        raise ValueError("Pi packages must be an array")
-    result, seen = [], False
-    for item in packages:
-        if (item if isinstance(item, str) else item.get("source") if isinstance(item, dict) else None) == source:
-            if not seen:
-                result.append(source)
-            seen = True
-        else:
-            result.append(item)
-    return {**settings, "packages": result if seen else result + [source]}
-
-
 def allow_models(settings: dict[str, Any], pattern: str) -> dict[str, Any]:
     """Return settings whose existing enabledModels scope also matches PATTERN (a Pi glob like `vast/*`).
 

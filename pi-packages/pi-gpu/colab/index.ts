@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { complete, ENV, exec, gpuJob, HOME, text } from "../pi-gpu-common/gpu-job.ts";
+import { complete, ENV, exec, gpuJob, HOME, text } from "../gpu-job.ts";
 
 const CLI = `${HOME}/.local/bin/colab-llm`;
 const CONFIG = `${HOME}/.config/colab-llm`;

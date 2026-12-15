@@ -7,10 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pi_config import package_identity, source_roots
+from pi_config import PACKAGE_FILES, package_identity, source_roots
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ROOT / "pi/.pi/agent/packages"
+PACKAGES = ROOT / "pi-packages"
 SCOPE = "@whirmill/"
 
 
@@ -20,11 +20,11 @@ def package_sources(baseline: dict) -> list[str]:
 
 
 def present(folder: str, item: str) -> bool:
-    """A package path exists in the package as installed. engram-memory's cli/ and skills/ are assembled at install
+    """A package path exists in the package as installed. pi-engram-memory's cli/ and skills/ are assembled at install
     from tools/engram/lib and skills/engram-memory (#174, pi_config.source_roots): its paths are checked there (each
     installed file's source exists); the other packages' inside the repository package."""
     package = PACKAGES / folder
-    if folder != "engram-memory":
+    if folder != "pi-engram-memory":
         return (package / item).exists()
     home = Path("/temporary/home")
     target = home / ".pi/agent/packages" / folder
@@ -42,8 +42,8 @@ def npm_name(source: str) -> str:
 
 class PackageManifestTests(unittest.TestCase):
     def test_local_packages_are_not_publishable(self):
-        for folder, name in (("engram-memory", "pi-engram-memory"), ("pi-colab", "pi-colab"), ("pi-vast", "pi-vast"), ("pi-azure", "pi-azure"),
-                             ("loomatic-core", "pi-loomatic-core"), ("pi-render", "pi-render")):
+        for folder, name in (("pi-engram-memory", "pi-engram-memory"), ("pi-gpu", "pi-gpu"),
+                             ("pi-loomatic-core", "pi-loomatic-core"), ("pi-render", "pi-render")):
             package = PACKAGES / folder
             info = json.loads((package / "package.json").read_text())
             self.assertEqual(info["name"], SCOPE + name)
@@ -98,48 +98,52 @@ class PackageManifestTests(unittest.TestCase):
 
     def test_core_registers_both_former_packages_entry_points_in_load_order(self):
         # herdr-lane-wait's entry points, then pi-rex-status's index.ts (now rex-status.ts), as the two loaded.
-        info = json.loads((PACKAGES / "loomatic-core/package.json").read_text())
+        info = json.loads((PACKAGES / "pi-loomatic-core/package.json").read_text())
         self.assertEqual(info["pi"], {"extensions": ["./index.ts", "./blocked.ts", "./root-notify.ts",
                                                      "./herdr-status.ts", "./background.ts", "./sanitize-context.ts",
                                                      "./rex-status.ts"]})
-        sources = {path.name for path in (PACKAGES / "loomatic-core").iterdir()}
-        self.assertEqual(set(info["files"]), sources - {"package.json"})
+        sources = {path.name for path in (PACKAGES / "pi-loomatic-core").iterdir()}
+        self.assertEqual(set(info["files"]), sources - {"package.json", "test"})  # test/: its hermetic tests
 
     def test_gpu_kits_share_one_unpackaged_dependency_free_runner(self):
-        common = PACKAGES / "pi-gpu-common"
-        self.assertEqual({path.name for path in common.iterdir()}, {"gpu-job.ts"})
+        common = PACKAGES / "pi-gpu"
+        # One package: the three kits' extensions and the runner, which is not an extension; every file is installed.
+        info = json.loads((common / "package.json").read_text())
+        self.assertEqual(info["pi"], {"extensions": ["./colab/index.ts", "./vast/index.ts", "./azure/index.ts"]})
+        self.assertEqual({path.relative_to(common).as_posix() for path in common.rglob("*")
+                          if path.is_file() and path.relative_to(common).parts[0] != "test"},
+                         set(PACKAGE_FILES["pi-gpu"]))
         source = (common / "gpu-job.ts").read_text()
         imports = re.findall(r'^import (type )?.* from "([^"]+)";$', source, re.MULTILINE)
         # Pi loads .ts directly: Node built-ins only, plus Pi's own types (erased at load).
         self.assertEqual({name for kind, name in imports if not kind and not name.startswith("node:")}, set())
         self.assertEqual({name for kind, name in imports if kind}, {"@earendil-works/pi-coding-agent"})
         baseline = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
-        self.assertNotIn("./packages/pi-gpu-common", package_sources(baseline))
-        for kit in ("pi-azure", "pi-vast", "pi-colab"):
-            index = (PACKAGES / kit / "index.ts").read_text()
-            self.assertIn('from "../pi-gpu-common/gpu-job.ts";', index, kit)
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": []}, baseline["packages"])
+        for kit in ("azure", "vast", "colab"):
+            index = (common / kit / "index.ts").read_text()
+            self.assertIn('from "../gpu-job.ts";', index, kit)
             for moved in ("setInterval", '"mux-job"', "env -i", "MUX_BACKEND", "function active(", "tmux"):
                 self.assertNotIn(moved, index, f"{kit} duplicates the shared runner's {moved}")
         # The Pi baseline syncs the runner with the kits it serves.
         with tempfile.TemporaryDirectory() as home:
             targets = {target for _, target, _ in source_roots(ROOT, Path(home), optional=())}
-            for kit in ("pi-azure", "pi-vast", "pi-colab", "pi-gpu-common"):
-                for path in (PACKAGES / kit).iterdir():
-                    self.assertIn(Path(home) / ".pi/agent/packages" / kit / path.name, targets)
+            for name in PACKAGE_FILES["pi-gpu"]:
+                self.assertIn(Path(home) / ".pi/agent/packages/pi-gpu" / name, targets)
 
     def test_native_delegation_is_off(self):
         baseline = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
         self.assertFalse(any("subagent" in str(p) for p in baseline["packages"]))
 
     def test_memory_is_skill_only_and_not_a_child_skill(self):
-        info = json.loads((PACKAGES / "engram-memory/package.json").read_text())
+        info = json.loads((PACKAGES / "pi-engram-memory/package.json").read_text())
         self.assertEqual(info["pi"], {"extensions": ["./extensions/engram.ts"], "skills": ["./skills"]})
-        source = (PACKAGES / "engram-memory/extensions/engram.ts").read_text()
+        source = (PACKAGES / "pi-engram-memory/extensions/engram.ts").read_text()
         self.assertNotIn("registerTool", source)
         self.assertNotIn("session_before_compact", source)
         self.assertNotIn("dependencies", info)
         baseline = json.loads((ROOT / "pi/.pi/agent/settings.json").read_text())
-        self.assertIn("./packages/engram-memory", baseline["packages"])
+        self.assertIn("./packages/pi-engram-memory", baseline["packages"])
         self.assertNotIn("./packages/pi-subagent-policy", baseline["packages"])
         self.assertFalse(any(source.startswith("npm:" + SCOPE) for source in package_sources(baseline)))
         self.assertNotIn("engram-memory", (ROOT / "skills/selection.toml").read_text())

@@ -22,7 +22,7 @@ python3 scripts/bootstrap.py install --yes --packages pi,orchestration --skip-de
 uv run pytest scripts/test_pi_bootstrap.py scripts/test_pi_package_manifests.py scripts/test_orchestration.py \
   tools/engram/tests/test_pi_engram_memory.py scripts/test_pi_browser_helper.py
 python3 scripts/check_agent_shell_tools.py
-node scripts/test_pi_rex_status.mjs        # one of the scripts/test_pi_*.mjs package tests
+node pi-packages/pi-loomatic-core/test/test_pi_rex_status.mjs  # one of the pi-packages/*/test/*.mjs package tests
 node scripts/check_pi_runtime.mjs
 node scripts/check_pi_packages.mjs
 node scripts/check_pi_engram_extension.mjs
@@ -107,7 +107,7 @@ clipboard as before.
   that `google-ai-ultra` (`google-interactions`) rejects with HTTP 400 (`Missing text in content of
   type text.`), `loomatic-core`'s `sanitize-context.ts` strips empty `text` blocks from `custom`
   and `user` messages on Pi's `context` hook while keeping the TUI transition card intact
-  (`scripts/test_pi_sanitize_context.mjs`).
+  (`pi-packages/pi-loomatic-core/test/test_pi_sanitize_context.mjs`).
 - rpiv-ask-user-question 2.16.0: native root question tool. Its prompt text is
   managed: sync merges `pi/.config/rpiv-ask-user-question/config.json` into
   `~/.config/rpiv-ask-user-question/config.json`, whose `guidance` (`description`,
@@ -128,7 +128,7 @@ clipboard as before.
   level in its input-border colour). Rendering only: it
   registers one tool renderer and handlers for four notification events (`session_start`,
   `agent_start`, `agent_settled`, `session_shutdown`), nothing that reaches the model (guarded by
-  `scripts/test_pi_render.mjs`). The managed `settings.json` sets `"showHardwareCursor": true`, so Pi
+  `pi-packages/pi-render/test/test_pi_render.mjs`). The managed `settings.json` sets `"showHardwareCursor": true`, so Pi
   shows the terminal's own (blinking) cursor instead of a reverse-video cell. Its Shiki
   4.6.0 dependencies come from its `package-lock.json`: the pi component runs Pi's Node `npm ci
   --omit=dev --omit=peer --ignore-scripts --before <components.pi.npm_before>` in
@@ -161,16 +161,17 @@ clipboard as before.
   (`mux:lane-wait` events from the same package's `index.ts`) as child records (`id=lane-...`,
   `id=lane-job-<name>`, `title`) that stay visible across turns, and clears them when the wait
   ends, on a new session and on shutdown. Zero model tools, commands or prompt context
-  (`scripts/test_pi_rex_status.mjs`).
-- Local GPU kits `pi-colab` (`/colab`, `/candor`), `pi-vast` (`/vast`) and `pi-azure`
-  (`/azure`), with their shared job runner `pi-gpu-common` ([GPU kit jobs](#gpu-kit-jobs)): listed in
-  `settings.json` but inactive (no extensions loaded) until their opt-in component is installed
+  (`pi-packages/pi-loomatic-core/test/test_pi_rex_status.mjs`).
+- Local GPU kits in one package, `pi-gpu`: `/colab` (and `/candor`), `/vast` and `/azure`, with their shared
+  job runner `gpu-job.ts` ([GPU kit jobs](#gpu-kit-jobs)): listed in `settings.json` but inactive
+  (`"extensions": []`) until a kit's opt-in component is installed, which adds that kit's extension alone
+  (`colab/index.ts`, `vast/index.ts`, `azure/index.ts`) to the entry's filter; a Pi sync keeps the filter
   ([Colab](colab-llm.md), [Vast](vast-llm.md), [Azure](azure-llm.md)).
 
 ### GPU kit jobs
 
 `/colab`, `/vast` and `/azure` run their long launcher commands (a VM start, a model load, a bench, Azure's
-`down`) through `pi-gpu-common/gpu-job.ts` as a [`mux-job`](mux.md#mux-job) (Rex window or Herdr tab
+`down`) through pi-gpu's `gpu-job.ts` as a [`mux-job`](mux.md#mux-job) (Rex window or Herdr tab
 `job-<name>`), so a job survives closing Pi and the terminal:
 
 - **Name:** one per kit, `vast-llm`, `azure-llm` and `colab-<session>` (`colab-llm` by default; a session that
@@ -295,7 +296,7 @@ session does. Use `mux-job` for anything that must outlive Pi. A line above the 
 lists running jobs (these and this pane's or lane's `mux-job` jobs) while there are any;
 `/jobs` shows a job's last lines, focuses a `mux-job` job's own pane (its Rex block or
 Herdr tab), or stops a job
-(`/jobs tail|focus|stop <name>`). `scripts/test_pi_background.mjs` tests it on a stub SDK;
+(`/jobs tail|focus|stop <name>`). `pi-packages/pi-loomatic-core/test/test_pi_background.mjs` tests it on a stub SDK;
 `scripts/check_pi_background.mjs` (a Pi runtime check) runs it on the pinned Pi's real `bash`.
 
 The lane authority guard's `lane-authority.ts` is retired (#167;

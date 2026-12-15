@@ -35,21 +35,13 @@
   ],
   "packages": [
     "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
-    "./packages/engram-memory",
-    "./packages/loomatic-core",
+    "./packages/pi-engram-memory",
+    "./packages/pi-loomatic-core",
     "npm:pi-worktrunk@0.13.2",
     "./packages/pi-render",
     "npm:pi-web-access@0.48.0",
     {
-      "source": "./packages/pi-colab",
-      "extensions": []
-    },
-    {
-      "source": "./packages/pi-vast",
-      "extensions": []
-    },
-    {
-      "source": "./packages/pi-azure",
+      "source": "./packages/pi-gpu",
       "extensions": []
     }
   ],

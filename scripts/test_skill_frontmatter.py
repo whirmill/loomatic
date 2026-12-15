@@ -12,7 +12,7 @@ import skill_selection
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_GLOBS = (
     "skills/*/SKILL.md",
-    "pi/.pi/agent/packages/*/skills/*/SKILL.md",
+    "pi-packages/*/skills/*/SKILL.md",
 )
 FIELD_RE = re.compile(r"^([A-Za-z0-9_-]+):(?:[ \t]+(.*)|[ \t]*)$")
 INLINE_COMMENT_RE = re.compile(r"[ \t]#")

@@ -309,6 +309,14 @@ serves a checkout:
   `dotfiles-yolo` hook group): a YOLO hook group in `~/.claude/settings.json` or
   `~/.codex/hooks.json` (it names `~/.local/lib/herdr/unattended.py`), that file,
   `~/.claude/skills/yolo`, Pi's `unattended.ts` and `~/.local/state/unattended/`.
+- The Pi packages' former directories (under `~/.pi/agent/packages/`, or `$PI_CODING_AGENT_DIR/packages/`):
+  `loomatic-core`, `engram-memory`, `pi-colab`, `pi-vast`, `pi-azure` and `pi-gpu-common`. Since the packages moved
+  to `pi-packages/` (#174) they install as `pi-loomatic-core`, `pi-engram-memory` and `pi-gpu` (one package for the
+  three GPU kits); the first sync after it migrated their exact `settings.json` entries (`pi/retired-settings.toml`;
+  a kit that was active stays active, alone, in `pi-gpu`'s `extensions` filter), and Pi loads only listed packages, so
+  the old directories are inert unless a registration you wrote yourself still names one (e.g. `{"source":
+  "./packages/pi-colab", "extensions": ["+index.ts"]}`, which the sync keeps as yours): remove or update such an entry
+  before removing its directory, or the kit loads twice once its new filter is active.
 
 ### Retired: Ghostty and the tmux profile
 

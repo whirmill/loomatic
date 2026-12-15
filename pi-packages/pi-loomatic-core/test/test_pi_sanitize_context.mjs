@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const mod = await import(`${root}/pi/.pi/agent/packages/loomatic-core/sanitize-context.ts`);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const mod = await import(`${root}/pi-packages/pi-loomatic-core/sanitize-context.ts`);
 const { default: register, sanitizeContextMessages } = mod;
 
 // 1. Clean transcript: returns undefined (no-op).

@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolvePiSdk } from "../tests/pi-testkit/pi_sdk.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pkg = path.join(root, "pi/.pi/agent/packages/loomatic-core");
+const pkg = path.join(root, "pi-packages/pi-loomatic-core");
 const sdk = resolvePiSdk();
 const sdkParent = pathToFileURL(path.join(sdk, "package.json")).href;
 // The package imports Pi's modules by name, as Pi's loader provides them; resolve them from the pinned SDK.

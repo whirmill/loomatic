@@ -115,6 +115,20 @@ class ChangedSinceTests(unittest.TestCase):
                 self.commit(source)
                 self.assertEqual(set(self.picked(base)), components)
 
+    def test_moved_pi_packages_pick_the_components_that_install_them(self) -> None:
+        # The Pi packages live in pi-packages/ (#174): the pi component installs each, and every GPU kit installs pi-gpu.
+        for kit in ("colab-llm", "vast-llm", "azure-llm"):
+            self.mark(kit)
+        for source, components in (("pi-packages/pi-render/index.ts", {"pi"}),
+                                   ("pi-packages/pi-loomatic-core/index.ts", {"pi"}),
+                                   ("pi-packages/pi-engram-memory/extensions/engram.ts", {"pi"}),
+                                   ("pi-packages/pi-gpu/vast/index.ts", {"pi", "colab-llm", "vast-llm", "azure-llm"})):
+            with self.subTest(source=source):
+                base = self.git("rev-parse", "HEAD")
+                self.write(source, f"// {base}\n")
+                self.commit(source)
+                self.assertEqual(set(self.picked(base)), components)
+
     def test_moved_mux_sources_pick_the_components_that_install_them(self) -> None:
         # The mux launchers, modules and Herdr plugins live in tools/mux, git-ff-default in tools/mux/bin and the
         # orchestration skill in skills/orchestration (#174): a change to one still syncs each component that installs
@@ -328,10 +342,10 @@ class ChangedSinceTests(unittest.TestCase):
         # The pi component's install step runs npm ci for local lockfiles: a new lockfile or cutoff re-runs it.
         text = (REPO / "config/bootstrap.toml").read_text()
         self.write("config/bootstrap.toml", text)
-        self.write("pi/.pi/agent/packages/pi-render/package-lock.json", "{}\n")
+        self.write("pi-packages/pi-render/package-lock.json", "{}\n")
         base = self.commit("manifest and lockfile")
         self.assertEqual(self.picked(base), [])
-        self.write("pi/.pi/agent/packages/pi-render/package-lock.json", '{"lockfileVersion": 3}\n')
+        self.write("pi-packages/pi-render/package-lock.json", '{"lockfileVersion": 3}\n')
         lockfile = self.commit("lockfile")
         self.assertEqual(self.picked(base), ["pi"])
         cutoff = MANIFEST["components"]["pi"]["npm_before"]
@@ -467,7 +481,7 @@ class ChangedSinceTests(unittest.TestCase):
 
     def test_nothing_brings_tmux_any_more(self) -> None:
         # The managed tmux profile and Ghostty are gone, and the GPU kits, tmux's last users, run their Pi jobs with
-        # mux-job (pi-gpu-common/gpu-job.ts): no component, default, alias or kit names tmux.
+        # mux-job (pi-gpu/gpu-job.ts): no component, default, alias or kit names tmux.
         retired = {"tmux", "ghostty", "ghostty-font"}
         self.assertFalse(retired & set(MANIFEST["components"]))
         self.assertFalse(retired & set(MANIFEST["dependencies"]))

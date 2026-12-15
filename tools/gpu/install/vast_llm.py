@@ -12,10 +12,10 @@ from pathlib import Path
 # The same receipts, link checks, atomic writes and additive Pi merge as colab-llm.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "providers/colab/lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "providers/vast/lib"))
-from colab_profiles import allow_models, enable_package, fingerprint, merge_models, read_object, safe_target  # noqa: E402
+from colab_profiles import allow_models, fingerprint, merge_models, read_object, safe_target  # noqa: E402
 from colab_llm import PACKAGE, Write, agent_dir, apply, package_files, package_targets, read_receipt, receipt_paths, receipt_writes  # noqa: E402,F401  (apply and PACKAGE are part of this module's interface)
 import vast_profiles  # noqa: E402
-from pi_config import load_secrets  # noqa: E402
+from pi_config import enable_gpu_kit, load_secrets  # noqa: E402
 
 SOURCES = ("vast-llm", "lib/flow.sh", "lib/vast_profiles.py", "lib/vast_bench.py", "profiles.json", "remote/setup.sh",
            "remote/fetch.py", "remote/serve.sh", "remote/sv.sh", "remote/probe.sh", "remote/guard.py", "remote/arm-guard.sh")
@@ -38,7 +38,7 @@ def paths(repo: Path, home: Path) -> list[Path]:
     agent = agent_dir(home)
     return [*(code / name for name in SOURCES), code / "lib/colab_profiles.py", code / "catalog.json", *receipt_paths(code),
             home / ".local/bin/vast-llm", agent / "models.json", agent / "settings.json",
-            *package_targets(agent, "pi-vast"), key_path(home)]
+            *package_targets(agent), key_path(home)]
 
 
 def plan(repo: Path, home: Path) -> list[Write]:
@@ -60,7 +60,7 @@ def plan(repo: Path, home: Path) -> list[Write]:
     desired["code/catalog.json"] = (code / "catalog.json", catalog.read_bytes(), 0o644)
     launcher = f'#!/usr/bin/env bash\n# Managed vast-llm launcher by loomatic.\nexec {shlex.quote(str(code / "vast-llm"))} "$@"\n'
     desired["launcher"] = (home / ".local/bin/vast-llm", launcher.encode(), 0o755)
-    desired.update(package_files(repo, agent, "pi-vast"))
+    desired.update(package_files(repo, agent))
     writes: list[Write] = []
     new_hashes = {}
     for name, (target, content, mode) in desired.items():
@@ -73,11 +73,11 @@ def plan(repo: Path, home: Path) -> list[Write]:
             if current != hashes.get(name):
                 raise ValueError(f"Preserving modified/unmanaged vast-llm file; reconcile manually: {target}")
         writes.append(Write(target, content, mode))
-    # Installing the component is the explicit opt-in: enable the package (the Pi baseline lists it inactive).
+    # Installing the component is the explicit opt-in: enable its extension of pi-gpu (the Pi baseline lists it inactive).
     settings = agent / "settings.json"
     current_settings = read_object(settings)
     # A scoped model picker (enabledModels) must also find the vast models, or `/model vast/...` matches nothing.
-    merged_settings = allow_models(enable_package(current_settings, "./packages/pi-vast"), "vast/*")
+    merged_settings = allow_models(enable_gpu_kit(current_settings, "vast"), "vast/*")
     if merged_settings != current_settings:
         writes.append(Write(settings, (json.dumps(merged_settings, indent=2) + "\n").encode()))
     models = agent / "models.json"

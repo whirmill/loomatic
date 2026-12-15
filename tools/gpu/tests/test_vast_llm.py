@@ -1581,7 +1581,7 @@ class ComponentTests(unittest.TestCase):
         for platform in ("darwin", "linux", "default"):
             self.assertNotIn("vast-llm", MANIFEST["defaults"]["components"][platform])
         baseline = json.loads((REPO / "pi/.pi/agent/settings.json").read_text())
-        self.assertIn({"source": "./packages/pi-vast", "extensions": []}, baseline["packages"])
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": []}, baseline["packages"])  # the kits' package (#174)
 
     def test_install_is_file_only_idempotent_and_enables_pi(self) -> None:
         agent = self.home / ".pi/agent"
@@ -1594,12 +1594,13 @@ class ComponentTests(unittest.TestCase):
             self.assertEqual(bool((code / name).stat().st_mode & 0o111), name in vast_llm.EXECUTABLE, name)
         self.assertTrue((code / "lib/colab_profiles.py").is_file())
         for name in vast_llm.PACKAGE:
-            self.assertEqual((agent / "packages/pi-vast" / name).read_bytes(),
-                             (REPO / "pi/.pi/agent/packages/pi-vast" / name).read_bytes())
-        # The shared runner its index.ts imports comes with the kit (scripts/test_pi_gpu_common.py loads it).
-        self.assertEqual((agent / "packages/pi-gpu-common/gpu-job.ts").read_bytes(),
-                         (REPO / "pi/.pi/agent/packages/pi-gpu-common/gpu-job.ts").read_bytes())
-        self.assertIn("./packages/pi-vast", json.loads((agent / "settings.json").read_text())["packages"])
+            self.assertEqual((agent / "packages/pi-gpu" / name).read_bytes(),
+                             (REPO / "pi-packages/pi-gpu" / name).read_bytes())
+        # The shared runner its index.ts imports comes with the kit (pi-packages/pi-gpu/test/test_one_kit_home.py loads it).
+        self.assertEqual((agent / "packages/pi-gpu/gpu-job.ts").read_bytes(),
+                         (REPO / "pi-packages/pi-gpu/gpu-job.ts").read_bytes())
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]},
+                      json.loads((agent / "settings.json").read_text())["packages"])
         models = json.loads((agent / "models.json").read_text())["providers"]
         self.assertEqual(models["zai"], {"apiKey": "keep-me"})
         self.assertEqual(models["vast"]["baseUrl"], "http://127.0.0.1:18081/v1")
@@ -1624,11 +1625,10 @@ class ComponentTests(unittest.TestCase):
 
     def test_both_kits_installed_together_are_idempotent(self) -> None:
         import colab_llm
-        from colab_profiles import enable_package
+        from pi_config import enable_gpu_kit
         agent = self.home / ".pi/agent"
         agent.mkdir(parents=True)
-        baseline = ["npm:first@1", {"source": "./packages/pi-colab", "extensions": []},
-                    {"source": "./packages/pi-vast", "extensions": []}, "npm:last@1"]
+        baseline = ["npm:first@1", {"source": "./packages/pi-gpu", "extensions": []}, "npm:last@1"]
         (agent / "settings.json").write_text(json.dumps({"theme": "keep", "packages": baseline}))
         app = BootstrapApp(repo_root=REPO, home=self.home, manifest=MANIFEST, dry_run=False)
         with contextlib.redirect_stdout(io.StringIO()), \
@@ -1637,13 +1637,15 @@ class ComponentTests(unittest.TestCase):
             for _ in range(2):
                 app.apply_install(components=["colab-llm", "vast-llm"], dependencies=[], skip_dependency_install=True, deps_only=False)
         settings = json.loads((agent / "settings.json").read_text())
-        self.assertEqual(settings["packages"], ["npm:first@1", "./packages/pi-colab", "./packages/pi-vast", "npm:last@1"])
+        self.assertEqual(settings["packages"], ["npm:first@1", {"source": "./packages/pi-gpu", "extensions": ["colab/index.ts", "vast/index.ts"]},
+                                                "npm:last@1"])
         self.assertEqual(settings["theme"], "keep")
         self.assertEqual(colab_llm.plan(REPO, self.home), [])
         self.assertEqual(vast_llm.plan(REPO, self.home), [])
-        # The helper: in place, deduplicated, appended only when absent.
-        self.assertEqual(enable_package({"packages": ["a", "./x", {"source": "./x"}]}, "./x")["packages"], ["a", "./x"])
-        self.assertEqual(enable_package({}, "./x")["packages"], ["./x"])
+        # The helper: in place, deduplicated, appended only when absent (loading that kit alone).
+        self.assertEqual(enable_gpu_kit({"packages": ["a", {"source": "./packages/pi-gpu", "extensions": []}, {"source": "./packages/pi-gpu"}]}, "vast")["packages"],
+                         ["a", {"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]}])
+        self.assertEqual(enable_gpu_kit({}, "vast")["packages"], [{"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]}])
 
     def install_into(self, home: Path, components: tuple[str, ...]) -> None:
         app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False)
@@ -1729,8 +1731,8 @@ class ComponentTests(unittest.TestCase):
         custom = self.home / "custom agent"
         os.environ["PI_CODING_AGENT_DIR"] = str(custom)
         self.install()
-        self.assertTrue((custom / "packages/pi-vast/index.ts").is_file())
-        self.assertTrue((custom / "packages/pi-gpu-common/gpu-job.ts").is_file())
+        self.assertTrue((custom / "packages/pi-gpu/vast/index.ts").is_file())
+        self.assertTrue((custom / "packages/pi-gpu/gpu-job.ts").is_file())
         self.assertIn("vast", json.loads((custom / "models.json").read_text())["providers"])
         self.assertFalse((self.home / ".pi/agent/packages").exists())
 
@@ -1864,7 +1866,7 @@ class GuardTests(unittest.TestCase):
         self.assertIn('"reads_this_instance": false', result.stdout)
 
 
-PI_VAST_INDEX = REPO / "pi/.pi/agent/packages/pi-vast/index.ts"
+PI_VAST_INDEX = REPO / "pi-packages/pi-gpu/vast/index.ts"
 # mux backend --json answers rex; mux-job's `run` runs the job in the foreground (as the real one, from its own
 # environment: the job sees only what the runner's allowlist passes), `status` answers from the recorded state.
 FAKE_MUX = r"""#!/usr/bin/env bash

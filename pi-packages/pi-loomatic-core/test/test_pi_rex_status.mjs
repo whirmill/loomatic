@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pkg = path.join(root, "pi/.pi/agent/packages/loomatic-core");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const pkg = path.join(root, "pi-packages/pi-loomatic-core");
 
 const {
 	LANE_WAIT_EVENT,

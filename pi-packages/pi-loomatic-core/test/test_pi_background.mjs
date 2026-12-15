@@ -12,8 +12,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pkg = path.join(root, "pi/.pi/agent/packages/loomatic-core");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const pkg = path.join(root, "pi-packages/pi-loomatic-core");
 
 // Pi's bash tool, reduced to the contract background.ts relies on; every chunk Pi's own buffer receives is
 // counted in globalThis.piBuffer.

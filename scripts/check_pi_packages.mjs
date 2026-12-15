@@ -31,8 +31,8 @@ try {
  const env={...process.env,HOME:home,PI_CODING_AGENT_DIR:agent,OPENROUTER_API_KEY:'',ANTHROPIC_API_KEY:'',ZAI_API_KEY:'',PYTHONDONTWRITEBYTECODE:'1',LOOMATIC_HERDR_AGENT_SETUP:'0',UV_PYTHON_DOWNLOADS:'never'}; // never the real Herdr CLI's integrations, never a CPython download
  execFileSync('python3',[path.join(repo,'scripts/bootstrap.py'),'install','--yes','--packages','pi,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
  // No host npm cache/dependency is needed: --skip-dependency-install syncs pi-render's files, not its node_modules.
- const memory=path.join(agent,'packages/engram-memory');
- for(const name of ['engram-memory','loomatic-core','pi-render']){
+ const memory=path.join(agent,'packages/pi-engram-memory');
+ for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render']){
   const metadata=JSON.parse(fs.readFileSync(path.join(agent,'packages',name,'package.json')));
   assert.equal(metadata.private,true);assert(!metadata.publishConfig);
   assert(!fs.existsSync(path.join(agent,'packages',name,'node_modules')));
@@ -64,7 +64,7 @@ esac
  const {SettingsManager,DefaultResourceLoader,createEventBus}=await import(pathToFileURL(path.join(sdk,'dist/index.js')));
  const settings=JSON.parse(fs.readFileSync(path.join(agent,'settings.json')));
  const packages=settings.packages.filter(p=>typeof p==='string'&&p.startsWith('./packages/'));
- assert.deepEqual(packages,['./packages/engram-memory','./packages/loomatic-core','./packages/pi-render']);
+ assert.deepEqual(packages,['./packages/pi-engram-memory','./packages/pi-loomatic-core','./packages/pi-render']);
  assert(!settings.packages.some(p=>JSON.stringify(p).includes('subagent')));
  const bus=createEventBus();
  const loader=new DefaultResourceLoader({cwd,agentDir:agent,noThemes:true,eventBus:bus,settingsManager:SettingsManager.inMemory({packages},{projectTrusted:false})});
@@ -103,14 +103,14 @@ esac
   assert.equal(read.renderCall({path:'a.ts'},theme,context).render(40)[0].replace(/\x1b\[[0-9;]*m/g,'').trimEnd(),' ⏺ Read(a.ts)');
  }
  // loomatic-core's rex-status.ts reports background lane/job waits as OSC 7501 child records only (Pi 1.9.1 owns root status); no tools, commands, flags, shortcuts or root lifecycle hooks.
- const rexStatus=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/rex-status.ts'));
+ const rexStatus=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/rex-status.ts'));
  assert(rexStatus,'rex-status.ts must load from local sources');
  for(const kind of ['tools','commands','flags','shortcuts','messageRenderers','entryRenderers'])assert.equal(rexStatus[kind].size,0,`rex-status.ts registered ${kind}`);
  assert(!rexStatus.handlers.has('session_before_compact')&&!rexStatus.handlers.has('context_with_system'),'rex-status.ts must not replace compaction or system context');
  for(const forbidden of ['agent_start','turn_start','tool_execution_start','tool_execution_end','turn_end','agent_end','agent_settled'])assert(!rexStatus.handlers.has(forbidden),`rex-status.ts must leave root status to Pi (registered ${forbidden})`);
  assert.deepEqual([...rexStatus.handlers.keys()].sort(),['session_shutdown','session_start'],'rex-status.ts registers only session_start and session_shutdown');
  // The coordinator waker adds job_wait and lane_wait, the lost-wake guard's two hooks, and runs nothing at startup.
- const waker=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/index.ts'));
+ const waker=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/index.ts'));
  assert(waker,'Herdr lane waker must load from local sources');
  assert.deepEqual([...waker.tools.keys()],['job_wait','lane_wait']);
  assert.equal(tools.filter(n=>n==='lane_wait').length,1);
@@ -119,7 +119,7 @@ esac
  assert(!waker.handlers.has('before_agent_start'),'naming is the Herdr autoname plugin, not a Pi hook');
  // The dialog bridge turns Pi's blocking prompts into herdr:blocked for Herdr's Pi integration:
  // one active:true per open prompt, one active:false per close, never below zero.
- const bridge=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/blocked.ts'));
+ const bridge=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/blocked.ts'));
  assert(bridge,'Herdr dialog bridge must load from local sources');
  assert.equal(bridge.tools.size,0);
  const blocked=[];bus.on('herdr:blocked',data=>blocked.push(data));
@@ -133,17 +133,17 @@ esac
  await fire('ui_prompt_end',{type:'ui_prompt_end',reason:'ui_prompt',kind:'custom'});
  assert.deepEqual(blocked,[{active:true,label:'Pick a color'},{active:true,label:'Pi confirm prompt'},{active:false},{active:false}]);
  // The Herdr status reporter (herdr-status.ts) adds no tool; inside a Herdr pane it follows Pi's run and waits.
- const herdrStatus=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/herdr-status.ts'));
+ const herdrStatus=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/herdr-status.ts'));
  assert(herdrStatus,'Herdr status reporter must load from local sources');
  assert.equal(herdrStatus.tools.size,0);
  // The root notifier bridge adds no tool; it only watches the question tool's calls.
- const notifier=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/root-notify.ts'));
+ const notifier=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/root-notify.ts'));
  assert(notifier,'Root notifier bridge must load from local sources');
  assert.equal(notifier.tools.size,0);
  assert.deepEqual([...notifier.handlers.keys()],['tool_call'],'the root notifier registers only tool_call');
  // The context sanitizer drops display-only empty custom/user messages (such as pi-worktrunk transition cards)
  // before convertToLlm so google-interactions never receives `{ type: "text", text: "" }`.
- const sanitizer=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/loomatic-core/sanitize-context.ts'));
+ const sanitizer=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/sanitize-context.ts'));
  assert(sanitizer,'Context sanitizer must load from local sources');
  for(const kind of ['tools','commands','flags','shortcuts','messageRenderers','entryRenderers'])assert.equal(sanitizer[kind].size,0,`sanitize-context registered ${kind}`);
  assert.deepEqual([...sanitizer.handlers.keys()],['context'],'sanitize-context registers only context');
@@ -344,19 +344,25 @@ esac
  const storage=path.join(base,'memory-data');
  const status=JSON.parse(execFileSync(path.join(home,'.local/bin/pi-memory'),['status'],{cwd,encoding:'utf8',env:{...env,PI_ENGRAM_HOME:storage}}));
  assert.equal(status.enabled,false);assert.equal(status.installed,false);assert(!fs.existsSync(storage));
- // Optional Colab, Vast and Azure packages are discoverable when explicitly enabled; they add
- // no model-callable tool.
- for(const source of ['./packages/pi-colab','./packages/pi-vast','./packages/pi-azure'])
-  assert.deepEqual(settings.packages.find(p=>p.source===source),{source,extensions:[]});
- const integrations=new DefaultResourceLoader({cwd,agentDir:agent,noSkills:true,noThemes:true,
-  settingsManager:SettingsManager.inMemory({packages:['./packages/pi-colab','./packages/pi-vast','./packages/pi-azure']},{projectTrusted:false})});
- integrations.packageManager.installParsedSource=async()=>{throw new Error('No installs')};
- await integrations.reload({projectTrusted:false});
- assert.deepEqual(integrations.getExtensions().errors,[]);
- const loaded=integrations.getExtensions().extensions;
+ // The optional Colab, Vast and Azure kits are one package, pi-gpu, inactive in the baseline: enabled whole, or one
+ // kit through the entry's extensions filter (as a kit's component enables it), they add no model-callable tool.
+ assert.deepEqual(settings.packages.find(p=>p.source==='./packages/pi-gpu'),{source:'./packages/pi-gpu',extensions:[]});
+ const gpu=async entry=>{
+  const integrations=new DefaultResourceLoader({cwd,agentDir:agent,noSkills:true,noThemes:true,
+   settingsManager:SettingsManager.inMemory({packages:[entry]},{projectTrusted:false})});
+  integrations.packageManager.installParsedSource=async()=>{throw new Error('No installs')};
+  await integrations.reload({projectTrusted:false});
+  assert.deepEqual(integrations.getExtensions().errors,[]);
+  return integrations.getExtensions().extensions;
+ };
+ const loaded=await gpu('./packages/pi-gpu');
  for(const command of ['colab','candor','vast','azure'])
   assert.equal(loaded.filter(e=>e.commands.has(command)).length,1,`${command} loads exactly once`);
  assert(loaded.every(e=>e.tools.size===0),'UI packages must not add model tools');
+ assert.deepEqual(await gpu({source:'./packages/pi-gpu',extensions:[]}),[],'the inactive entry loads no kit');
+ for(const [kit,commands] of [['colab',['candor','colab']],['vast',['vast']],['azure',['azure']]])
+  assert.deepEqual((await gpu({source:'./packages/pi-gpu',extensions:[`${kit}/index.ts`]})).flatMap(e=>[...e.commands.keys()]).sort(),
+   commands,`${kit}'s filter loads exactly its command`);
  // A delegated lane (LOOMATIC_LANE, exported by lane start before Pi runs) gets lane_wait too (any lane may send
  // to and wait on lanes, #167), and the dialog bridge stays active there.
  process.env.LOOMATIC_LANE='lane-probe';
@@ -367,7 +373,7 @@ esac
   await lane.reload({projectTrusted:false});
   assert.deepEqual(lane.getExtensions().errors,[]);
   const laneExtensions=lane.getExtensions().extensions;
-  const extensionAt=file=>laneExtensions.find(e=>e.path===path.join(agent,'packages/loomatic-core',file));
+  const extensionAt=file=>laneExtensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core',file));
   const laneWaker=extensionAt('index.ts');
   assert(laneWaker,'Herdr lane waker must still load in a lane');
   assert.deepEqual([...laneWaker.tools.keys()],['job_wait','lane_wait'],'A delegated lane waits on its own mux-job jobs and on lanes');

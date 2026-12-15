@@ -302,8 +302,7 @@ class ColabTests(unittest.TestCase):
         repo = self.root / "updated-repo"
         shutil.copytree(REPO / "tools/gpu/providers/colab", repo / "tools/gpu/providers/colab")
         shutil.copytree(REPO / "tools/gpu/catalog", repo / "tools/gpu/catalog")
-        for package in ("pi-colab", "pi-gpu-common"):
-            shutil.copytree(REPO / "pi/.pi/agent/packages" / package, repo / "pi/.pi/agent/packages" / package)
+        shutil.copytree(REPO / "pi-packages/pi-gpu", repo / "pi-packages/pi-gpu")  # the kits' Pi package (#174)
         launcher = repo / "tools/gpu/providers/colab/colab-llm"
         launcher.write_text(launcher.read_text() + "\n# new managed revision\n")
         self.install(app=self.app(repo=repo))

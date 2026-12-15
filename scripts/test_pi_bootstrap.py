@@ -88,7 +88,7 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertEqual(BASELINE["modelThinkingLevels"][model], "high")
         self.assertFalse([model for model in BASELINE["enabledModels"] if model.startswith("zai/") or model == "openai/gpt-6-luna"])
         self.assertIn("./packages/pi-render", BASELINE["packages"])
-        self.assertIn("./packages/loomatic-core", BASELINE["packages"])
+        self.assertIn("./packages/pi-loomatic-core", BASELINE["packages"])
         for retired in ("./packages/herdr-lane-wait", "./packages/pi-rex-status"):
             self.assertNotIn(retired, BASELINE["packages"])
         self.assertEqual(BASELINE["modelThinkingLevels"]["openai-codex/gpt-6-luna"], "high")
@@ -101,7 +101,7 @@ class PiBootstrapTests(unittest.TestCase):
             home = Path(raw).resolve()
             settings = home / ".pi/agent/settings.json"
             settings.parent.mkdir(parents=True)
-            entry = {"source": "./packages/pi-colab", "extensions": ["+index.ts"], "skills": []}
+            entry = {"source": "./packages/pi-gpu", "extensions": ["colab/index.ts"], "skills": []}
             settings.write_text(json.dumps({"packages": [entry]}))
             self.install(self.app(home))
             self.assertIn(entry, load_settings(settings)["packages"])
@@ -113,11 +113,12 @@ class PiBootstrapTests(unittest.TestCase):
             home = Path(raw).resolve()
             settings = home / ".pi/agent/settings.json"
             settings.parent.mkdir(parents=True)
-            settings.write_text(json.dumps({"packages": ["./packages/pi-vast"]}))  # as the vast-llm component writes it
+            enabled = {"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]}  # as the vast-llm component writes it
+            settings.write_text(json.dumps({"packages": [enabled]}))
             self.install(self.app(home))
             packages = load_settings(settings)["packages"]
-            self.assertIn("./packages/pi-vast", packages)
-            self.assertNotIn({"source": "./packages/pi-vast", "extensions": []}, packages)
+            self.assertIn(enabled, packages)
+            self.assertNotIn({"source": "./packages/pi-gpu", "extensions": []}, packages)
 
     def test_combined_sync_rollback_restores_pi_owned_colab_paths(self) -> None:
         for colab_first in (False, True):
@@ -129,9 +130,9 @@ class PiBootstrapTests(unittest.TestCase):
                 settings.write_text('{"theme":"local","packages":["npm:local@1"]}')
                 # Include an existing package file to verify restoration, plus absent
                 # files to verify cleanup of partially installed package resources.
-                package = root / "packages/pi-colab"
-                package.mkdir(parents=True)
-                (package / "README.md").write_bytes((REPO / "pi/.pi/agent/packages/pi-colab/README.md").read_bytes())
+                package = root / "packages/pi-gpu"
+                (package / "colab").mkdir(parents=True)
+                (package / "colab/README.md").write_bytes((REPO / "pi-packages/pi-gpu/colab/README.md").read_bytes())
                 before = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}
                 app = self.app(home)
                 components = ["colab-llm", "pi"] if colab_first else ["pi", "colab-llm"]
@@ -174,7 +175,7 @@ class PiBootstrapTests(unittest.TestCase):
             root.mkdir(parents=True)
             custom = {"theme": "local-theme", "retry": {"enabled": False}, "defaultModel": "old", "showHardwareCursor": False, "modelThinkingLevels": {"custom/model": "low"}, "enabledModels": ["custom/model"], "packages": [{"source": "npm:pi-worktrunk", "extensions": ["only-me"]}, "npm:unmanaged@3"]}
             (root / "settings.json").write_text(json.dumps(custom))
-            protected = {"prompts/custom.md": b"local prompt", "extensions/custom.ts": b"// local extension", "auth.json": b"opaque-fixture", "trust.json": b"local-trust", "sessions/session.jsonl": b"local-session", "skills/custom/SKILL.md": b"local-skill", "cache/local": b"local-cache", "pi-subagent/parent/worker.json": b"local-worker-state", "notify.json": b"opaque-local-notifications", "packages/pi-subagent-policy/local-note": b"preserve local addition", "packages/engram-memory/local-note": b"preserve local memory addition", "themes/dracula.json": b"local theme"}
+            protected = {"prompts/custom.md": b"local prompt", "extensions/custom.ts": b"// local extension", "auth.json": b"opaque-fixture", "trust.json": b"local-trust", "sessions/session.jsonl": b"local-session", "skills/custom/SKILL.md": b"local-skill", "cache/local": b"local-cache", "pi-subagent/parent/worker.json": b"local-worker-state", "notify.json": b"opaque-local-notifications", "packages/pi-subagent-policy/local-note": b"preserve local addition", "packages/pi-engram-memory/local-note": b"preserve local memory addition", "themes/dracula.json": b"local theme"}
             for name, body in protected.items():
                 p = root / name; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(body)
             models = {"providers": {"openrouter": {"apiKey": "opaque-local-credential", "headers": {"X-Local": "local"}, "models": [{"id": "local/model", "name": "Local"}]}, "local": {"models": [{"id": "only-local"}]}}}
@@ -208,7 +209,7 @@ class PiBootstrapTests(unittest.TestCase):
                 self.assertEqual((root / name).read_bytes(), body)
             for name in ("safe-run", "pi-memory"):
                 self.assertTrue((home / ".local/bin" / name).stat().st_mode & 0o111)
-            for package, filename in (("engram-memory", "cli/engram_memory.py"),):
+            for package, filename in (("pi-engram-memory", "cli/engram_memory.py"),):
                 self.assertIn(f"./packages/{package}", settings["packages"])
                 self.assertEqual((root / "packages" / package / filename).read_bytes(),
                                  (REPO / "tools/engram/lib/engram_memory.py").read_bytes())
@@ -248,6 +249,7 @@ class PiBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
             shutil.copytree(REPO / "pi", repo / "pi")
+            shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
@@ -409,7 +411,7 @@ class PiBootstrapTests(unittest.TestCase):
     def test_local_package_lockfiles_install_with_npm_ci_once_per_lockfile_and_cutoff(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
-            lockfile = REPO / "pi/.pi/agent/packages/pi-render/package-lock.json"
+            lockfile = REPO / "pi-packages/pi-render/package-lock.json"
             cutoff = MANIFEST["components"]["pi"]["npm_before"]
 
             def run(manifest: dict[str, Any] = MANIFEST) -> tuple[list[tuple[list[str], Path | None]], list[str]]:
@@ -836,13 +838,13 @@ class PiBootstrapTests(unittest.TestCase):
             merge_settings({"skills": "invalid"}, BASELINE)
 
     def test_local_package_entries_are_deduplicated_and_keep_filters(self) -> None:
-        current = {"packages": [{"source": "./packages/engram-memory", "skills": ["./skills"]},
-                                 "./packages/engram-memory", "npm:unrelated@7"]}
+        current = {"packages": [{"source": "./packages/pi-engram-memory", "skills": ["./skills"]},
+                                 "./packages/pi-engram-memory", "npm:unrelated@7"]}
         before = json.dumps(current, sort_keys=True)
         result = merge_settings(current, BASELINE)
         values = [v if isinstance(v, str) else v["source"] for v in result["packages"]]
-        self.assertEqual(values.count("./packages/engram-memory"), 1)
-        self.assertIn({"source": "./packages/engram-memory", "skills": ["./skills"]}, result["packages"])
+        self.assertEqual(values.count("./packages/pi-engram-memory"), 1)
+        self.assertIn({"source": "./packages/pi-engram-memory", "skills": ["./skills"]}, result["packages"])
         self.assertIn("npm:unrelated@7", values)
         self.assertEqual(json.dumps(current, sort_keys=True), before)
         self.assertEqual(merge_settings(result, BASELINE), result)
@@ -851,19 +853,20 @@ class PiBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             repo, home = Path(raw).resolve() / "repo", Path(raw).resolve() / "home"
             shutil.copytree(REPO / "pi", repo / "pi")
+            shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
-            package = repo / "pi/.pi/agent/packages/engram-memory"
+            package = repo / "pi-packages/pi-engram-memory"
             for name in ("node_modules/fake/index.js", "cli/__pycache__/fake.pyc", ".npmrc", "repositories.json"):
                 # cli/ is assembled from tools/engram/lib (#174): its unlisted checkout content lives there.
                 path = (repo / "tools/engram/lib" / name.removeprefix("cli/")) if name.startswith("cli/") else package / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("not a managed source")
             self.install(self.app(home, repo=repo))
-            target = home / ".pi/agent/packages/engram-memory"
+            target = home / ".pi/agent/packages/pi-engram-memory"
             self.assertEqual({str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()},
                              {"package.json", "README.md", "cli/engram_memory.py", "extensions/engram.ts", "skills/engram-memory/SKILL.md",
                               *(f"cli/engram_app/{name}" for name in engram_config.APP_MODULES)})
@@ -892,7 +895,7 @@ class PiBootstrapTests(unittest.TestCase):
             app = self.app(home, repo=repo)
             self.install(app)
             self.assertEqual(cli.read_bytes(), (repo / "tools/engram/lib/engram_memory.py").read_bytes())
-            backups = list(app.backup_dir.glob(".pi/agent/packages/engram-memory/cli/engram_memory.py*"))
+            backups = list(app.backup_dir.glob(".pi/agent/packages/pi-engram-memory/cli/engram_memory.py*"))
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(), "local runtime edit")
             self.assertIn("stale registry CLI selected", stale.read_text())
@@ -901,19 +904,20 @@ class PiBootstrapTests(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), b"opaque-user-state")
 
     def test_repo_backed_package_symlinks_obey_allowlist_and_rollback(self) -> None:
-        for relative in (".pi", ".pi/agent", ".pi/agent/packages", ".pi/agent/packages/engram-memory",
-                         ".pi/agent/packages/engram-memory/cli"):
+        for relative in (".pi", ".pi/agent", ".pi/agent/packages", ".pi/agent/packages/pi-engram-memory",
+                         ".pi/agent/packages/pi-engram-memory/cli"):
             for failing in (False, True):
                 with self.subTest(relative=relative, failing=failing), tempfile.TemporaryDirectory() as raw:
                     repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
                     shutil.copytree(REPO / "pi", repo / "pi")
+                    shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
                     shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
                     shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
                     shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
                     shutil.copytree(REPO / "skills", repo / "skills")
                     shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
                     packages = repo / "pi/.pi/agent/packages"
-                    for name in ("engram-memory",):
+                    for name in ("pi-engram-memory",):
                         for extra in ("node_modules/fixture/index.js", "cli/__pycache__/fixture.pyc", ".npmrc"):
                             path = packages / name / extra
                             path.parent.mkdir(parents=True, exist_ok=True)
@@ -941,7 +945,7 @@ class PiBootstrapTests(unittest.TestCase):
                     else:
                         self.install(app)
                         self.assertFalse(link.is_symlink())
-                        for name in ("engram-memory",):
+                        for name in ("pi-engram-memory",):
                             target = home / ".pi/agent/packages" / name
                             self.assertTrue((target / "package.json").is_file())
                             self.assertFalse((target / "node_modules").exists())
@@ -955,6 +959,7 @@ class PiBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
             shutil.copytree(REPO / "pi", repo / "pi")
+            shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
             shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
@@ -983,7 +988,7 @@ class PiBootstrapTests(unittest.TestCase):
             home = Path(raw) / "home"
             outside = Path(raw) / "foreign-cli.py"
             outside.write_text("private local source")
-            cli = home / ".pi/agent/packages/engram-memory/cli/engram_memory.py"
+            cli = home / ".pi/agent/packages/pi-engram-memory/cli/engram_memory.py"
             cli.parent.mkdir(parents=True)
             cli.symlink_to(outside)
             with self.assertRaises(BootstrapError):
@@ -1011,13 +1016,14 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertEqual((package / "index.ts").read_text(), "local modified source")
             self.assertEqual((package / "local-note").read_text(), "preserve this")
             self.assertFalse((package / "policy.ts").exists())
-            self.assertFalse((home / ".pi/agent/packages/engram-memory/cli/engram_memory.py").exists())
+            self.assertFalse((home / ".pi/agent/packages/pi-engram-memory/cli/engram_memory.py").exists())
 
     def test_retirement_fingerprint_preservation_and_rollback(self) -> None:
         for modified, failing in ((False, False), (True, False), (False, True)):
             with self.subTest(modified=modified, failing=failing), tempfile.TemporaryDirectory() as raw:
                 repo, home = Path(raw) / "repo", Path(raw) / "home"
                 shutil.copytree(REPO / "pi", repo / "pi")
+                shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
                 shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
                 shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
                 shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
@@ -1058,6 +1064,8 @@ class PiBootstrapTests(unittest.TestCase):
         forbidden = ("codex/.codex", "~/.codex", "$HOME/.codex", "CODEX_HOME", "references/shared", "shared_references")
         sources = [path for path in (REPO / "pi").rglob("*") if path.is_file() and path.name != "PROVENANCE.md"]
         sources.append(REPO / "tools/helpers/bin/safe-run")  # the Pi component's helper (#174)
+        # The Pi packages (#174).
+        sources.extend(path for path in (REPO / "pi-packages").rglob("*") if path.is_file() and "node_modules" not in path.parts)
         # The engram-memory package's assembled cli/ and skill, and pi-memory (#174).
         sources.extend(path for path in (REPO / "tools/engram/lib").rglob("*.py") if "__pycache__" not in path.parts)
         sources.extend((REPO / "tools/engram/bin/pi-memory", REPO / "skills/engram-memory/SKILL.md"))
@@ -1066,15 +1074,16 @@ class PiBootstrapTests(unittest.TestCase):
             text = path.read_text(errors="ignore")
             for needle in forbidden:
                 self.assertNotIn(needle, text, f"{path.relative_to(REPO)} references {needle}")
-            self.assertFalse(path.is_symlink() and not path.resolve().is_relative_to((REPO / "pi").resolve()), path)
+            self.assertFalse(path.is_symlink() and not any(path.resolve().is_relative_to((REPO / root).resolve())
+                                                           for root in ("pi", "pi-packages")), path)
         with tempfile.TemporaryDirectory() as raw:
             for source, _, _ in source_roots(REPO, Path(raw)):
-                self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("pi", "skills", "tools/helpers/bin/safe-run",
+                self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("pi", "pi-packages", "skills", "tools/helpers/bin/safe-run",
                                                                          "tools/forge/lib", "tools/engram/lib", "tools/engram/bin/pi-memory")), source)
 
     def test_root_only_skill_selection(self) -> None:
         selection = skill_selection.load(REPO)
-        self.assertFalse((REPO / "pi/.pi/agent/packages/pi-subagent-policy").exists())
+        self.assertFalse((REPO / "pi-packages/pi-subagent-policy").exists())
         self.assertFalse(any("subagent" in str(item) for item in BASELINE["packages"]))
         for name in selection.every():
             self.assertTrue((REPO / "skills" / name / "SKILL.md").is_file(), name)

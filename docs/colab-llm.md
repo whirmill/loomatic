@@ -99,9 +99,9 @@ identical binary environment over time is not guaranteed.
 | `~/.local/bin/colab-llm` | A real launcher to the installed code; no symlink into a download folder or the repository |
 | `~/.config/colab-llm/profiles.json` | Personal profiles, seeded only when absent. A profile can name a catalog model (`"model": "<key>"`, see [llm-catalog](../llm-catalog/README.md)): repository, pinned revision and Pi metadata come from there, and the download uses that revision; profiles with `repo` and `pi` written out in full stay valid |
 | `~/.config/colab-llm/system-append.md[.off]` | Personal candor prompt, seeded only when absent; `.off` stays disabled across updates |
-| `<agent-dir>/packages/pi-colab/{package.json,index.ts,README.md}`, `<agent-dir>/packages/pi-gpu-common/gpu-job.ts` | Optional extension and the mux-job runner it shares with `pi-vast` and `pi-azure` (not a Pi package); `<agent-dir>` follows `PI_CODING_AGENT_DIR`, else `~/.pi/agent` |
+| `<agent-dir>/packages/pi-gpu/` | The GPU kits' Pi package, whole: this kit's extension (`colab/index.ts`), the `/vast` and `/azure` ones and `gpu-job.ts`, the mux-job runner they share (not an extension); `<agent-dir>` follows `PI_CODING_AGENT_DIR`, else `~/.pi/agent` |
 | `<agent-dir>/models.json` | An **additive merge of `providers.colab` only**; other providers and existing values are not changed |
-| `<agent-dir>/settings.json` | Additive merge: enables `./packages/pi-colab`; if `enabledModels` already exists, appends `colab/*` (when it is missing none is created, because Pi already shows every model). Existing entries and their order stay, and the install order relative to vast-llm does not change the result |
+| `<agent-dir>/settings.json` | Additive merge: enables the colab extension alone (adds `colab/index.ts` to the `./packages/pi-gpu` entry's `extensions` filter, or adds that entry when absent); if `enabledModels` already exists, appends `colab/*` (when it is missing none is created, because Pi already shows every model). Existing entries and their order stay, and the install order relative to vast-llm does not change the result |
 | `~/.local/state/colab-llm/` | Private state: the key in `ssh/id_ed25519`, SSH socket, model state, cache, logs, the job records and the jobs' environment snapshots (`env/`, removed when a job starts) |
 | `~/.config/colab-cli/` | The upstream CLI's OAuth token, sessions and state: never synced or versioned |
 | `/content/` on the VM | The vLLM environment, downloaded checkpoints, remote caches and logs, not in the checkout |
@@ -304,11 +304,10 @@ former state still holds a job record or a live SSH socket (stop the job and the
    SHA-256); a custom profile with only `repo`, or `colab-llm pull <HF_REPO>`, is
    unpinned, and vLLM's transitive dependencies are not locked.
 
-Remove **only after a verified stop**: remove the launcher, the managed code and the
-`packages/pi-colab` package (and `packages/pi-gpu-common` only if neither vast-llm nor azure-llm is installed),
-then delete by hand only the `colab` provider from
-`models.json` if it was not already yours, the `./packages/pi-colab` entry (or set
-its `extensions` back to `[]`) and the `colab/*` models of `enabledModels` in
+Remove **only after a verified stop**: remove the launcher and the managed code (the `packages/pi-gpu` package
+stays: the Pi component and the other kits install it too), then delete by hand only the `colab` provider from
+`models.json` if it was not already yours, `colab/index.ts` from the `./packages/pi-gpu` entry's `extensions`
+filter and the `colab/*` models of `enabledModels` in
 `<agent-dir>/settings.json`, and `~/.local/state/loomatic/colab-llm.installed`,
 and drop `"colab-llm"` from `components` in
 `~/.local/state/loomatic/installed.json` so `--changed-since installed` stops

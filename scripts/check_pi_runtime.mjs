@@ -106,11 +106,11 @@ assert.equal(settings.compaction,undefined,'No managed compaction override: Pi d
 assert(!loader.getExtensions().extensions.some(e=>e.handlers.has('context_with_system')||e.handlers.has('session_before_compact')),'No extension may replace or cancel native context compaction');
 const skillNames=loader.getSkills().skills.map(s=>s.name).sort();
 assert(!settings.packages.some(p=>JSON.stringify(p).includes('subagent')),'Native subagent packages must be inactive');
-for(const source of ['./packages/engram-memory','./packages/loomatic-core','./packages/pi-render']) assert.equal(settings.packages.filter(p=>(typeof p==='string'?p:p.source)===source).length,1);
-for(const name of ['engram-memory','loomatic-core','pi-render']) assert.equal(read(path.join(root,'packages',name,'package.json')).private,true);
+for(const source of ['./packages/pi-engram-memory','./packages/pi-loomatic-core','./packages/pi-render']) assert.equal(settings.packages.filter(p=>(typeof p==='string'?p:p.source)===source).length,1);
+for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render']) assert.equal(read(path.join(root,'packages',name,'package.json')).private,true);
 assert(!loader.getExtensions().extensions.some(e=>e.path.includes('pi-subagent')),'No native subagent extension may load');
 assert(skillNames.includes('orchestration'),'Shared orchestration skill must be natively discovered');
-assert.equal(loader.getSkills().skills.find(s=>s.name==='engram-memory')?.filePath,path.join(root,'packages/engram-memory/skills/engram-memory/SKILL.md'));
+assert.equal(loader.getSkills().skills.find(s=>s.name==='engram-memory')?.filePath,path.join(root,'packages/pi-engram-memory/skills/engram-memory/SKILL.md'));
 // The shared skills skills/selection.toml selects for this home (an optional one only where its component is installed).
 const whitelist=JSON.parse(execFileSync('python3',['-B','-c',
  'import json,sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]+"/scripts");import skill_selection;'+
