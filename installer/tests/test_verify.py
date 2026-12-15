@@ -272,3 +272,34 @@ def test_changed_paths_on_main_after_a_merge_selects_merge_changes(tmp_path: Pat
     paths, manifest_diff = verify.changed_paths(repo, "origin/main")
     assert "dotfiles/rex/init.lua" in paths, paths
     assert "rex" in verify.selected(paths, manifest_diff)
+
+
+def test_a_pin_bump_in_mise_toml_calls_for_the_runtime_check_of_its_tool(tmp_path: Path) -> None:
+    # The herdr and rex pins live in installer/mise.toml (#171): bumping them there calls for their probes, as a
+    # manifest pin bump did; the file's other keys call for none.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    mise = repo / "installer/mise.toml"
+    mise.parent.mkdir()
+    rex_url = "https://blob.superlogical.com/download/rex/stable/{commit}/rex-linux-amd64.tar.gz"
+    old_url, new_url = rex_url.format(commit="a" * 40), rex_url.format(commit="b" * 40)
+    mise.write_text('[tools]\n"aqua:nektos/act" = "0.2.99"\n"github:herdrdev/herdr" = "0.9.5"\n\n'
+                    '[tools."http:rex"]\nversion = "1.0.1"\n'
+                    f'platforms = {{ linux-x64 = {{ url = "{old_url}" }} }}\n')
+    _git(repo, "add", "installer/mise.toml")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "checkout", "-qb", "feat/bump")
+    # Each bump on top of the previous ones: act's names no probe, herdr's its own, rex's (version and URL) rex's.
+    for edits, probes in (([('"aqua:nektos/act" = "0.2.99"', '"aqua:nektos/act" = "0.3.0"')], []),
+                          ([('herdr" = "0.9.5"', 'herdr" = "0.9.6"')], ["herdr"]),
+                          ([('version = "1.0.1"', 'version = "1.0.2"'), (old_url, new_url)], ["herdr", "rex"])):
+        text = mise.read_text()
+        for old, new in edits:
+            text = text.replace(old, new)
+        mise.write_text(text)
+        paths, diff = verify.changed_paths(repo, "main")
+        assert paths == {"installer/mise.toml"}, paths
+        # Only the pins' lines name a tool: the file's path alone calls for no probe.
+        assert verify.selected(paths, diff) == probes, (edits, diff)
+

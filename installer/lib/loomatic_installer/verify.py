@@ -99,7 +99,8 @@ MUX_JOB = ("tools/mux/bin/mux-job", "tools/mux/lib/mux_dispatch/", "tools/mux/li
 # The mux component's sources (tools/mux, #174) that both backends' checks cover, as mux/ did: the lane, lane-heavy and
 # mux* launchers, the modules and the orchestration skill; not git-ff-default, the example routing table or the tests.
 MUX = ("tools/mux/bin/lane", "tools/mux/bin/mux", "tools/mux/lib/", "skills/orchestration/")
-# probe -> path prefixes that call for it (a manifest change counts when its diff names the tool as a whole word).
+# probe -> path prefixes that call for it (a change to the manifest or installer/mise.toml counts when its diff names
+# the tool as a whole word).
 # The installer's engine (ENGINE) and its runtime probes (CHECKS) by repository path (#174); ENGINE's harness_config.py
 # is imported by every harness's installer, so it calls for each of their probes; each harness's retirement list
 # (installer/legacy/<harness>/) calls for its probe, as it did beside the harness's configuration tree.
@@ -139,8 +140,8 @@ PI_CHECKS = ("check_pi_runtime.mjs", "check_pi_packages.mjs", "check_pi_engram_e
 
 
 def changed_paths(root: Path, ref: str) -> tuple[set[str], str]:
-    """The paths changed since the merge base of REF and HEAD (uncommitted and untracked included) and the
-    manifest's diff. When HEAD is that merge base (the default branch right after a merge or a pull, HEAD at
+    """The paths changed since the merge base of REF and HEAD (uncommitted and untracked included) and the diff of
+    the files that hold pins: the manifest and installer/mise.toml (a pin moved to the package lists, #171). When HEAD is that merge base (the default branch right after a merge or a pull, HEAD at
     REF), the base is HEAD's first parent instead: the last commit's changes, a merge's whole branch."""
     git = ["git", "-C", str(root), "-c", "core.quotePath=false"]
 
@@ -155,7 +156,7 @@ def changed_paths(root: Path, ref: str) -> tuple[set[str], str]:
     names = set()
     for args in (("diff", "--name-only", "-z", base), ("ls-files", "-z", "--others", "--exclude-standard")):
         names |= {name for name in out(*args).split("\0") if name}
-    return names, out("diff", base, "--", "installer/manifest.toml")
+    return names, out("diff", base, "--", "installer/manifest.toml", "installer/mise.toml")
 
 
 def selected(paths: set[str], manifest_diff: str) -> list[str]:
