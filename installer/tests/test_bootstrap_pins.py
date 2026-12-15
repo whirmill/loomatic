@@ -60,7 +60,7 @@ class FakeHTTP:
 
 
 def fixtures(manifest: dict[str, object]) -> dict[str, object]:
-    """Upstream answers: some pins current, some behind, one ahead, one rate limited."""
+    """Upstream answers: some pins current, some behind, one ahead, some malformed (a rate limit: rate_limited)."""
     deps = manifest["dependencies"]  # type: ignore[index]
     pin = {name: deps[name]["pinned_version"] for name in EXPECTED_SOURCES}  # type: ignore[index]
     url = {name: upstream_source(name, deps[name]).url for name in EXPECTED_SOURCES}  # type: ignore[index]
@@ -70,7 +70,7 @@ def fixtures(manifest: dict[str, object]) -> dict[str, object]:
         url["pi-coding-agent"]: {"latest": "0.0.1"},
         url["herdr"]: b"not json",
         url["worktrunk"]: {"name": "no tag"},
-        url["rex"]: http_error(str(url["rex"]), 403, {"X-RateLimit-Remaining": "0"}),
+        url["rex"]: {"product": "rex", "channel": "stable", "version": pin["rex"]},  # Rex's release index
         url["ruff"]: {"info": {"version": pin["ruff"]}},
         url["yamllint"]: {"info": {"version": "999.0.0"}},
     }
@@ -118,12 +118,13 @@ class BootstrapPinsTests(unittest.TestCase):
             reports = {report.name: report for report in build_report(manifest, opener=fake)}
         ensure(len(fake.calls) == len(set(fake.calls)) == len(EXPECTED_SOURCES) - 1, f"requests: {fake.calls}")
         expected = {"codex-cli": "behind", "claude-code": "current", "antigravity-cli": "unknown",
-                    "pi-coding-agent": "ahead", "herdr": "unknown", "worktrunk": "unknown", "rex": "unknown",
+                    "pi-coding-agent": "ahead", "herdr": "unknown", "worktrunk": "unknown", "rex": "current",
                     "ruff": "current", "yamllint": "behind"}
         ensure({name: report.status for name, report in reports.items()} == expected,
                f"statuses: {({name: report.status for name, report in reports.items()})}")
         ensure(reports["codex-cli"].latest == "999.0.0" and reports["yamllint"].latest == "999.0.0", "latest")
-        ensure(reports["rex"].error == "HTTP 403 (rate limited)", f"rate limit: {reports['rex'].error}")
+        rex = manifest["dependencies"]["rex"]["pinned_version"]
+        ensure(reports["rex"].latest == rex and reports["rex"].error is None, f"superlogical: {reports['rex']}")
         ensure("JSONDecodeError" in str(reports["herdr"].error), f"bad json: {reports['herdr'].error}")
         ensure("tag_name" in str(reports["worktrunk"].error), f"missing field: {reports['worktrunk'].error}")
         ensure("no public release index" in str(reports["antigravity-cli"].error), "antigravity reason")
@@ -138,7 +139,13 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
         ensure(f"uv --exclude-newer {yamllint}" in text and "2 of 9 pins behind upstream" in text, text)
-        ensure("rex: HTTP 403 (rate limited)" in text, text)
+        # A rate-limited GitHub answer is reported, not raised.
+        worktrunk = upstream_source("worktrunk", manifest["dependencies"]["worktrunk"]).url
+        limited = build_report(manifest, names=["worktrunk"], opener=FakeHTTP(
+            {worktrunk: http_error(str(worktrunk), 403, {"X-RateLimit-Remaining": "0"})}))
+        ensure([(report.status, report.error) for report in limited] == [("unknown", "HTTP 403 (rate limited)")],
+               f"rate limit: {limited}")
+        ensure("worktrunk: HTTP 403 (rate limited)" in render_text(limited), render_text(limited))
 
     def test_dependency_filter_and_unknown_names(self) -> None:
         manifest = bootstrap.load_manifest(MANIFEST_PATH)
