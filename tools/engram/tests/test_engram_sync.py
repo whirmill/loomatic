@@ -28,8 +28,8 @@ from unittest.mock import MagicMock, patch
 
 from engram_fixture import Memory
 
-REPO = Path(__file__).resolve().parents[1]
-CLI = REPO / "pi/.pi/agent/packages/engram-memory/cli/engram_memory.py"
+REPO = Path(__file__).resolve().parents[3]
+CLI = REPO / "tools/engram/lib/engram_memory.py"
 memory = Memory()
 
 # Chunks are gzip JSON objects of sessions, observations, prompts and mutations (the core's own format);

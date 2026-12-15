@@ -24,7 +24,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from engram_fixture import Memory
+# The CLI's modules as one namespace, from the test fixture beside this bench (tools/engram/tests).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from engram_fixture import Memory  # noqa: E402
 
 memory = Memory()
 SIZES = {"small": 10, "100": 100, "5000": 5000}
