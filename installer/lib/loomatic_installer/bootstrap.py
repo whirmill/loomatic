@@ -347,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         return PENDING_EXIT if app.pending_sudo else 0
 
     app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
-    if args.changed_since:
+    if args.changed_since is not None:  # even an empty REF: never fall through to an install with package effects
         # forge-task finish runs the post-merge command of the policy as it was before the merge: the former one
         # (--changed-since installed) is the configuration-only sync for one release (#171, 8.1; 8b removes it).
         app.runner.log(f"--changed-since is retired: this run is the configuration-only sync of the recorded "

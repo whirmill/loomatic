@@ -621,6 +621,33 @@ class ChangedSinceTests(unittest.TestCase):
             f"from {base[:12]} to {record['commit'][:12]} (head {head[:12]}), losing its update to --changed-since installed",
         )
 
+    def test_an_empty_changed_since_is_still_the_configuration_only_sync(self) -> None:
+        # Fail closed (#171, 8.1): an empty REF is the retired alias too, never an install with package effects.
+        # Regression (fable-b #6): `--changed-since <REF>` where REF is newer than the recorded commit must not
+        # advance installed.json["commit"] over unsynced commits. Since 8.1 (#171) the flag is a one-release alias of
+        # the configuration-only sync: REF is ignored, every component of the selection is synced (herdr's change
+        # included, no longer only REF..HEAD) and the record keeps its commit.
+        self.write("installer/manifest.toml", (REPO / "installer/manifest.toml").read_text())
+        self.write("skills/selection.toml", (REPO / "skills/selection.toml").read_text())
+        # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
+        for source in sorted({s for mapping in skill_selection.load(REPO).sources.values() for s in mapping.values()}):
+            self.write(source, (REPO / source).read_text(encoding="utf-8"))
+        c1 = self.commit("base manifest")
+        home = self.root / "home"
+        record_path = home / ".local/state/loomatic/installed.json"
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        record_path.write_text(json.dumps({
+            "format": 1, "commit": c1, "components": self.app().default_components(), "dependencies": [],
+        }))
+        self.write("tools/mux/bin/herdr-service", "#!/bin/sh\necho missed\n")
+        self.commit("change herdr")
+        self.write("dotfiles/git/.gitconfig", "[user]\n\tname = t\n")
+        self.commit("change git")
+
+        code, _, output = self.run_cli_install_stubbed("--changed-since", "")
+        self.assertEqual(code, 0, output)
+        self.assertIn("--changed-since is retired: this run is the configuration-only sync", output)
+
     def test_changed_since_newer_ref_does_not_advance_install_record(self) -> None:
         # Regression (fable-b #6): `--changed-since <REF>` where REF is newer than the recorded commit must not
         # advance installed.json["commit"] over unsynced commits. Since 8.1 (#171) the flag is a one-release alias of
