@@ -95,11 +95,11 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertTrue(self.calls_of("agent start")[-1].endswith("--model gemini-4-neon-high"))
         self.assertEqual(self.run_tool("start", "lane-v", "--role", "ops", "--cwd", str(self.cwd),
                                        **env).returncode, 0)
-        self.assertIn("pi auth check --model openrouter/deepseek/deepseek-v4.1-flash --json --no-refresh",
+        self.assertIn("pi auth check --model openai-codex/gpt-6.1-sol --json --no-refresh",
                       self.calls.read_text())
         # A Pi lane runs Pi's regular TUI: no one-time fullscreen intro over the lane's prompt.
         self.assertTrue(self.calls_of("agent start")[-1].endswith(
-            "-- --model openrouter/deepseek/deepseek-v4.1-flash --thinking high"))
+            "-- --model openai-codex/gpt-6.1-sol --thinking high"))
 
     def test_explicit_flags_win_over_the_role(self) -> None:
         env = self.routing(self.ROUTES)
@@ -201,7 +201,7 @@ class LifecycleStartTests(LifecycleTestCase):
 
     def test_the_model_line_survives_terminal_padding(self) -> None:
         result = self.run_tool("start", "lane-m", "--kind", "pi", "--cwd", str(self.cwd), "--model",
-                               "zai/glm-5.3-flash", FAKE_SCREEN="pi")
+                               "openai-codex/glm-5.3-flash", FAKE_SCREEN="pi")
         self.assertIn("(zai) glm-5.3-flash • high", result.stdout)
 
     def test_the_model_line_matches_a_claude_id_to_its_display_name(self) -> None:
@@ -215,9 +215,14 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertEqual(self.calls_of("tab create"), [])
 
     def test_pi_login_check_never_refreshes(self) -> None:
-        self.run_tool("start", "lane-p", "--kind", "pi", "--cwd", str(self.cwd), "--model", "zai/glm-5.3-flash")
-        self.assertIn("pi auth check --model zai/glm-5.3-flash --json --no-refresh", self.calls.read_text())
-        self.assertIn("Pi needs --model", self.run_tool("start", "lane-q", "--kind", "pi", "--cwd", str(self.cwd)).stdout)
+        self.run_tool("start", "lane-p", "--kind", "pi", "--cwd", str(self.cwd), "--model", "openai-codex/gpt-6.1-sol")
+        self.assertIn("pi auth check --model openai-codex/gpt-6.1-sol --json --no-refresh", self.calls.read_text())
+        # Without <provider>/<model> Pi would pick its own default provider: refused as ambiguous, before any login
+        # check or pane (#160).
+        refused = self.run_tool("start", "lane-q", "--kind", "pi", "--cwd", str(self.cwd))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("--model must be <provider>/<model>", refused.stderr)
+        self.assertEqual(self.calls_of("tab create")[1:], [])
 
     def test_a_busy_new_pane_is_retried(self) -> None:
         result = self.run_tool("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUSY="2")
@@ -311,14 +316,16 @@ class LifecycleStartTests(LifecycleTestCase):
                        "--model", "fable", "--effort", "high"],
             "codex": ["resume", "s-codex", "--dangerously-bypass-approvals-and-sandbox",
                       "--dangerously-bypass-hook-trust", "-m", "fable", "-c", "model_reasoning_effort=high"],
-            "pi": ["--session", "s-pi", "--model", "fable", "--thinking", "high"],
+            "pi": ["--session", "s-pi", "--model", "openai-codex/fable", "--thinking", "high"],
             "agy": ["--conversation", "s-agy", "--dangerously-skip-permissions", "--settings", '{"agentMode":""}',
                     "--model", "fable", "--effort", "high"],
         }
         argv_log = Path(str(self.calls) + ".argv")
         for kind, argv in expected.items():
             name = f"lane-{kind}"
-            done = self.run_tool("start", name, "--kind", kind, "--cwd", str(self.cwd), "--model", "fable",
+            # A resumed pi route names its <provider>/<model> (#160): a subscription provider here.
+            model = "openai-codex/fable" if kind == "pi" else "fable"
+            done = self.run_tool("start", name, "--kind", kind, "--cwd", str(self.cwd), "--model", model,
                                  "--effort", "high", "--resume", f"s-{kind}", "--share-cwd")
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertIn("resuming its session", done.stdout)
@@ -327,7 +334,7 @@ class LifecycleStartTests(LifecycleTestCase):
             self.assertEqual(started[:3], ["agent", "start", name])
             self.assertEqual(started[started.index("--") + 1:], argv, kind)
             record = self.record(name)
-            self.assertEqual((record["resume"], record["model"], record["effort"]), (f"s-{kind}", "fable", "high"))
+            self.assertEqual((record["resume"], record["model"], record["effort"]), (f"s-{kind}", model, "high"))
 
     def test_start_rollback_cannot_delete_a_replacement_generation_or_its_pane(self) -> None:
         result = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd),
@@ -509,7 +516,7 @@ class LifecycleStartTests(LifecycleTestCase):
     def test_every_harness_kind_starts_with_the_exec_time_guard(self) -> None:
         """Each kind's pane gets the lane's shims first on PATH and its pre-push hook before the root starts;
         the typed lines, run in a shell, set them up from that shell's own environment."""
-        starts = {"claude": [], "codex": [], "pi": ["--model", "zai/glm-5.3-flash"], "agy": []}
+        starts = {"claude": [], "codex": [], "pi": ["--model", "openai-codex/gpt-6.1-sol"], "agy": []}
         for kind, extra in starts.items():
             with self.subTest(kind=kind):
                 result = self.run_tool("start", f"guard-{kind}", "--kind", kind, "--cwd", str(self.cwd), *extra,

@@ -825,7 +825,7 @@ model = "gemini-4-neon-high"
 
 [roles.ops]
 kind = "pi"
-model = "openrouter/deepseek/deepseek-v4.1-flash"
+model = "openai-codex/gpt-6.1-sol"
 effort = "high"
 """
 

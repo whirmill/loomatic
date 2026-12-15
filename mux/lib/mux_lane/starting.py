@@ -30,7 +30,7 @@ from .guard_route import ROUTE_KEY, guard_route
 from .guards import guard_mode
 from .remote import close_capabilities, machine, remote
 from .results import lane_result
-from .routing import take
+from .routing import check_billing, take
 from .sessions import resume_argv
 from .state import (
     identity_fields, lane_claim, log, prune_state, recorded_result_file, records_locked,
@@ -137,7 +137,11 @@ def preflight(kind: str, model: str | None, *, over_ssh: bool = False) -> str:
 
 def login_check(args: argparse.Namespace) -> dict:
     """The login check of the start's route where the lane runs: {"login", "cwd"}, a remote peer's whole
-    preflight answer (its version fields, lane-heavy report and paths). LoginFailed only for a login answer."""
+    preflight answer (its version fields, lane-heavy report and paths). LoginFailed only for a login answer.
+    First the route's billing (routing.check_billing), once per attempted route: a refused one never reaches a
+    login, here or on another machine, and nothing is created."""
+    if line := check_billing(args):
+        print(line, flush=True)
     if not ctx.MACHINE:
         cwd = Path(args.cwd).expanduser()
         if not cwd.is_dir():  # before anything is checked or created, on Herdr as the Rex runner checks it

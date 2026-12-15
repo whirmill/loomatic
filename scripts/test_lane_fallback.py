@@ -788,7 +788,13 @@ class QuotaWaitRexTests(LaneRexTestCase):
         self.assertEqual(self.markers(), [])
 
     def test_a_pi_lane_without_a_model_sets_no_dead_marker(self) -> None:
-        self.start("rev-m", kind="pi")  # no --model: no route key
+        # No --model, no route key. A pi start without one is refused since #160, so this is a lane recorded
+        # without one (an older start): its record loses the model it started with.
+        self.start("rev-m", kind="pi", model="google-ai-ultra/gemini-4-neon")
+        path = self.lanes / "rev-m.lane"
+        record = json.loads(path.read_text())
+        del record["model"]
+        path.write_text(json.dumps(record))
         done = self.lane("send", "rev-m", f"error:{ALLOWANCE}", "--until-file", str(self.tmp / "result.md"),
                          "--timeout-min", "1")
         self.assertIn("QUOTA: pi reports Google AI Ultra allowance; no marker set", done.stdout, done.stderr)

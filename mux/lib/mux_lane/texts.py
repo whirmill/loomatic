@@ -69,6 +69,12 @@ a pi route without a model and an xhigh or max effort in the table are refused b
 anything is created; only `--role coordinator` without [roles.coordinator] (or without a
 table) starts instead on explicit --kind, --model and --effort, all three, with no fallback.
 
+Every start, with or without --role, passes the table's [billing] settings (the defaults
+without a table) before its login check: an effort or Pi `:<thinking>` suffix above
+max_effort (default high), a pi --model without <provider>/<model>, and a metered route (a Pi
+provider billed per use) unless `metered` allows it ("deny" by default, "listed", "allow")
+are refused before anything is created; a metered route never starts with --machine.
+
 `--role coordinator`, from a root coordinator only, starts a coordinator lane (a
 sub-coordinator): its record holds orchestrate=true and depth 1, so it may start, brief, send
 to, wait on, watch, allow and close lanes of its own (depth 2, `parent` its name, its pane
