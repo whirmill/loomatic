@@ -74,6 +74,19 @@ class InstallRecordTests(unittest.TestCase):
         self.assertEqual((written["components"], written["dependencies"]),
                          (["herdr", "vast-llm", "zsh"], ["git", "jq"]))
 
+    def test_a_component_adopted_from_retired_dependencies_stays_recorded(self) -> None:
+        # dive and the toolkit's tools were dependencies (#171, 8a): a record listing them shows their components
+        # installed (adopts_dependencies), and a component-scoped write that drops the retired names keeps the
+        # components by name, so the next install still has them.
+        toolkit = MANIFEST["components"]["toolkit"]["adopts_dependencies"]
+        self.write_record({"format": 1, "components": ["zsh"], "dependencies": ["dive", "jq", *toolkit]})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.app().write_install_record(components=["git"], dependencies=[])
+        written = json.loads(self.record.read_text())
+        self.assertEqual((written["components"], written["dependencies"]),
+                         (["dive", "git", "toolkit", "zsh"], ["jq"]))
+        self.assertTrue({"dive", "toolkit"} <= set(self.app().installed_opt_in_components()))
+
     def test_a_record_an_earlier_loomatic_wrote_is_migrated_in_place(self) -> None:
         # The first configuration-only run on a home an earlier Loomatic installed keeps the machine's selection, read
         # as before, and drops the commit of the retired partial sync (#171, 8b).

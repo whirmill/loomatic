@@ -224,8 +224,10 @@ class SelectionMixin:
             "time": datetime.now().astimezone().isoformat(timespec="seconds"),
             "repo": str(self.repo_root),
             # A renamed component's former name becomes its current one (renamed_from), before unknown names drop.
-            "components": sorted({self.renamed_components(self.manifest).get(name, name)
-                                  for name in previous.get("components") or []} & set(self.components) | set(components)),
+            # A component the previous record shows by its former dependencies (adopts_dependencies, retired names
+            # among them) is written by name: those dependencies drop from the record below.
+            "components": sorted(recorded_components(self.manifest, previous) & set(self.components)
+                                 | set(components)),
             "dependencies": sorted(set(previous.get("dependencies") or []) & set(self.dependencies)
                                    | set(dependencies)),
         }
