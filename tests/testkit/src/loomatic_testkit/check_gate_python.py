@@ -6,8 +6,9 @@ A test that spells a system directory itself (`f"{bin}:/usr/bin:/bin"`, `Path("/
 Python 3.9, which can crash at start on a busy gate machine and show a "Python quit unexpectedly" dialog. Such a
 PATH comes from gate_python.system_path(), which puts the gate's interpreter ahead of the system directories.
 
-Scanned: every test_*.py of scripts/ and of the stage 7 test roots (TEST_ROOTS), and the helper modules the suites
-share (SHARED, by repository path; history_fixtures.py is the test kit's). Flagged: a string literal, or a
+Scanned: every test_*.py of scripts/ and of the stage 7 test roots (TEST_ROOTS, and every workspace member's tests,
+MEMBER_TESTS), and the helper modules the suites share (SHARED, by repository path; history_fixtures.py is the test
+kit's). Flagged: a string literal, or a
 literal part of an f-string, holding /usr/bin as a whole directory (not a file under it such as /usr/bin/true). A
 line of the literal carrying `# gate-python: <reason>` exempts it: a string that is never a PATH (a command line
 under test) or a directory whose python3 the test replaces itself.
@@ -25,9 +26,10 @@ from pathlib import Path
 # tests/testkit/src/loomatic_testkit/: the editable test kit runs from the repository.
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPTS = ROOT / "scripts"
-TEST_ROOTS = ("tests/testkit", "tests/pi-testkit", "tools/engram/tests")
-SHARED = ("scripts/fake_rex_hygiene.py", "scripts/fake_mux_fixtures.py", "tools/engram/tests/engram_fixture.py",
-          "tests/testkit/src/history_fixtures.py")
+TEST_ROOTS = ("tests/testkit", "tests/pi-testkit", "tests/repo")
+MEMBER_TESTS = "tools/*/tests"  # each member's, as it moves in (#174)
+SHARED = ("tools/mux/tests/fakes/fake_rex_hygiene.py", "tools/mux/tests/fakes/fake_mux_fixtures.py",
+          "tools/engram/tests/engram_fixture.py", "tests/testkit/src/history_fixtures.py")
 SYSTEM_DIR = re.compile(r"/usr/bin(?![\w./-])")
 EXEMPT = re.compile(r"#\s*gate-python:\s*\S")
 PROBE = '''import os
@@ -59,7 +61,8 @@ def findings(source: str, name: str) -> list[tuple[int, str]]:
 
 
 def scanned() -> list[Path]:
-    tests = [*SCRIPTS.glob("test_*.py"), *(path for root in TEST_ROOTS for path in (ROOT / root).rglob("test_*.py"))]
+    roots = [*(ROOT / root for root in TEST_ROOTS), *sorted(ROOT.glob(MEMBER_TESTS))]
+    tests = [*SCRIPTS.glob("test_*.py"), *(path for root in roots for path in root.rglob("test_*.py"))]
     return sorted(tests) + [ROOT / name for name in SHARED if (ROOT / name).exists()]
 
 
