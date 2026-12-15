@@ -73,6 +73,10 @@ PACKAGES = {
     "ty": {"uv": ["ty"]},
     "bash": {"brew": ["bash"]},
     "1password-cli": {"brew": ["1password-cli"]},
+    # The harness CLIs, rows 1, 4 and 5: default components' CLIs from mise (pi-coding-agent, row 18, moves with Node).
+    "codex": {"mise": ["aqua:openai/codex"], **MISE_ENTRY},
+    "claude": {"mise": ["aqua:anthropics/claude-code"], **MISE_ENTRY},
+    "antigravity": {"mise": ["http:antigravity-cli"], **MISE_ENTRY},
 }
 # The lists' entries, exactly.
 BREW = {"installer/Brewfile": ['brew "mise"'],
@@ -102,6 +106,8 @@ MISE = {
     "aqua:derailed/k9s": "0.60.0",
     "aqua:stern/stern": "1.35.0",
     "aqua:argoproj/argo-cd": "3.6.6",
+    "aqua:anthropics/claude-code": "2.1.341",
+    "aqua:openai/codex": "0.177.1",
     "npm:vscode-langservers-extracted": npm("4.10.0", "2024-05-09T00:00:00Z"),
     "npm:typescript": npm("7.0.2", "2026-07-09T00:00:00Z"),
     "npm:typescript-language-server": npm("5.3.0", "2026-07-09T00:00:00Z"),
@@ -121,12 +127,28 @@ MISE = {
         "linux-x64": {"checksum": "sha256:8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156"},
         "macos-arm64": {"checksum": "sha256:713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d"},
         "macos-x64": {"checksum": "sha256:898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2"}}},
+    # agy (F4): no release index, so its vendor archives' url and sha256 (the former manifest's) per platform.
+    "http:antigravity-cli": {"version": "1.5.28", "rename_exe": "agy", "platforms": {
+        platform: {"url": f"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/"
+                          f"{directory}/cli_{asset}.tar.gz", "checksum": f"sha256:{digest}"}
+        for platform, directory, asset, digest in (
+            ("linux-arm64", "linux-arm", "linux_arm64", "5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479"),
+            ("linux-x64", "linux-x64", "linux_x64", "b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613"),
+            ("macos-arm64", "darwin-arm", "mac_arm64", "ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca"),
+            ("macos-x64", "darwin-x64", "mac_x64", "ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271"))}},
 }
+
+
+def version(value: str | dict[str, Any]) -> str:
+    """A mise.toml key's exact version (a plain string, or a table's version)."""
+    return value["version"] if isinstance(value, dict) else value
+
 # The executable the fake mise installs for a key, as its release does; any other key gets one named after its last
 # segment.
 EXECUTABLES = {"aqua:jesseduffield/lazydocker": "lazydocker", "aqua:kubernetes/kubernetes/kubectl": "kubectl",
                "aqua:helm/helm": "helm", "aqua:Azure/kubelogin": "kubelogin", "aqua:derailed/k9s": "k9s",
-               "aqua:stern/stern": "stern", "aqua:argoproj/argo-cd": "argocd"}
+               "aqua:stern/stern": "stern", "aqua:argoproj/argo-cd": "argocd",
+               "aqua:anthropics/claude-code": "claude", "aqua:openai/codex": "codex", "http:antigravity-cli": "agy"}
 # Each release-backed mise key's locked downloads are its upstream's own release assets: Azure/kubelogin's, never
 # int128's (F11).
 MISE_URLS = {
@@ -148,6 +170,11 @@ MISE_URLS = {
     "aqua:hashicorp/terraform-ls": "https://releases.hashicorp.com/terraform-ls/0.39.1/",
     "github:supabase-community/postgres-language-server":
         "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/",
+    # Claude Code's GitHub release tarballs (each holds the very binary the former downloads.claude.ai pin named,
+    # CLAUDE_BINARY_SHA256), Codex's whole codex-package archives, agy's vendor archives.
+    "aqua:anthropics/claude-code": "https://github.com/anthropics/claude-code/releases/download/v2.1.341/claude-",
+    "aqua:openai/codex": "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-",
+    "http:antigravity-cli": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/",
 }
 # The sha256 the former manifest pinned for each release download: mise.lock holds exactly the same artifacts.
 FORMER_SHA256 = {
@@ -168,6 +195,22 @@ FORMER_SHA256 = {
         "linux-x64": "82ff82e39be65824378afa5d02626a1b42e8d8e48f97cb4938e4d477c8a9be52",
         "linux-arm64": "7be7de3660df047fd712f8fca4d6c42ecf1515daad952715eb02e29053ce256c"},
 }
+FORMER_SHA256.update({
+    "aqua:openai/codex": {
+        "macos-arm64": "1a293515c27c7208504829f27ccdbdff2d67061c4d9af88f848455e9d3648d02",
+        "macos-x64": "4a0fde4cb6eba874cf718fccb4900c7648001ad51a618ba9c5e9282ea349591e",
+        "linux-x64": "adddda54e486a41e38b700771d4bb0da1a1d51cc77a2b57dbd0ebfb08f06abf3",
+        "linux-arm64": "0524f51c4a8a70af7d34b233fe637fb766283b6aa9803f73d4d9bbf0d8cde305"},
+    "http:antigravity-cli": MISE["http:antigravity-cli"]["platforms"],  # type: ignore[index]
+})
+# The sha256 of the claude binary inside each locked tarball, checked by hand at the move (docs/bootstrap.md,
+# "Package sources"): the former manifest's downloads.claude.ai pins, so the same 2.1.341 build.
+CLAUDE_BINARY_SHA256 = {
+    "macos-arm64": "d8764aa714ef64a5b11dfc56015586a1c93f9d013444c721a86d9bc8b1fbebcd",
+    "macos-x64": "d2977486f82fc6ae92767a0858195e8cac62b68f21d83824f79ede195cd22f33",
+    "linux-x64": "7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa",
+    "linux-arm64": "b406fb810df10643416b6699bcab0c64a4bb6c7a766b5c09a591ae0f7d3f6b91",
+}
 # Keys locked without a per-platform download: npm: through an aube sidecar beside mise.lock (its whole graph, an
 # sha512 per tarball), go: built from source with the host's Go and its checksum database.
 NPM_SIDECARS = {key: f".mise/locks/npm-{key[4:].lstrip('@').replace('/', '-')}/{value['version']}"
@@ -180,7 +223,8 @@ COMPONENT_DEPENDENCIES = {"posting": ["uv"], "harlequin": ["uv"], "lazydocker": 
                           "nvim": ["neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "curl", "ripgrep",
                                    "fd", "ruff", "nvm"],
                           "toolkit": None, "dive": None, "tfswitch": None, "pandoc": None, "act": None, "psql": None,
-                          "redis-cli": None, "hadolint": None, "ty": ["uv"], "bash": None, "1password-cli": None}
+                          "redis-cli": None, "hadolint": None, "ty": ["uv"], "bash": None, "1password-cli": None,
+                          "codex": None, "claude": None, "antigravity": None}
 # Former dependency names and aliases -> the components now carrying them ([retired.dependencies]; [] = a manual step,
 # docs/bootstrap.md "az-log-analytics" and "Bootstrap order"; "Retired dependency names").
 RETIRED = {
@@ -196,6 +240,7 @@ RETIRED = {
     "lsp-markdown": ["nvim"], "lsp-python": ["nvim"], "lsp-rust": [], "lsp-sql": ["lsp-extra"],
     "lsp-tailwind": ["lsp-extra"], "lsp-terraform": ["lsp-extra"], "lsp-toml": ["nvim"], "lsp-web": ["nvim"],
     "lsp-yaml": ["nvim"], "stern": ["kubernetes-azure"], "stylua": ["nvim"],
+    "antigravity-cli": ["antigravity"], "claude-code": ["claude"], "codex-cli": ["codex"],
 }
 # Former dependency aliases: what they named moved, the names themselves were no dependency. full and base stay
 # aliases of their remaining members (a retired alias key needs carriers).
@@ -235,7 +280,7 @@ FAKE_MISE = FAKE + """printf 'mise-env %s %s %s %s\\n' "$MISE_GLOBAL_CONFIG_FILE
 installs="$MISE_DATA_DIR/installs"
 tool() {
   case "$1" in
-""" + "".join(f"    {key}) echo {name} {MISE[key]} ;;\n" for key, name in EXECUTABLES.items()) + """    *) name="${1##*/}"; echo "${name#*:}" "$(printf %s "$1" | tr ':/@' '___')" ;;
+""" + "".join(f"    {key}) echo {name} {version(MISE[key])} ;;\n" for key, name in EXECUTABLES.items()) + """    *) name="${1##*/}"; echo "${name#*:}" "$(printf %s "$1" | tr ':/@' '___')" ;;
   esac
 }
 case "$1" in
@@ -327,8 +372,8 @@ class PackageListTableTests(unittest.TestCase):
         self.assertEqual(set(MISE_URLS) | set(NPM_SIDECARS) | set(GO_KEYS), set(MISE))
         for key, value in MISE.items():
             self.assertIn(key, lock["tools"], "installer/mise.lock does not lock it")
-            version = value["version"] if isinstance(value, dict) else value
-            locked = [entry for entry in lock["tools"][key] if entry["version"] == version]
+            pinned = version(value)
+            locked = [entry for entry in lock["tools"][key] if entry["version"] == pinned]
             self.assertEqual(len(locked), 1, key)
             if key in NPM_SIDECARS:
                 # The aube sidecar: the package's exact pin and its whole graph, committed beside mise.lock.
@@ -336,10 +381,10 @@ class PackageListTableTests(unittest.TestCase):
                 self.assertRegex(locked[0]["aube"]["digest"], r"^sha256:[0-9a-f]{64}$", key)
                 sidecar = INSTALLER / NPM_SIDECARS[key]
                 self.assertEqual(json.loads((sidecar / "package.json").read_text())["dependencies"],
-                                 {key[4:]: version}, key)
+                                 {key[4:]: pinned}, key)
                 # The graph's root entry, as aube writes it (a scoped name quoted).
                 self.assertRegex((sidecar / "aube-lock.yaml").read_text(),
-                                 rf"(?m)^  '?{re.escape(key[4:])}@{re.escape(version)}'?:$", key)
+                                 rf"(?m)^  '?{re.escape(key[4:])}@{re.escape(pinned)}'?:$", key)
                 continue
             if key in GO_KEYS:
                 self.assertNotIn("platforms.linux-x64", locked[0], key)  # Go's checksum database, not a download
@@ -352,6 +397,12 @@ class PackageListTableTests(unittest.TestCase):
                     former = FORMER_SHA256[key][platform]
                     former = former["checksum"] if isinstance(former, dict) else f"sha256:{former}"
                     self.assertEqual(entry["checksum"], former, f"{key} {platform}")
+            if key.startswith("http:"):
+                # F4: the lock holds mise.toml's own url per platform, and the rename (agy) it installs under.
+                self.assertEqual(locked[0].get("options"), {"rename_exe": value["rename_exe"]}, key)
+                for platform in LOCK_PLATFORMS:
+                    self.assertEqual(locked[0][f"platforms.{platform}"]["url"], value["platforms"][platform]["url"],
+                                     f"{key} {platform}")
         # Every committed sidecar belongs to a key.
         self.assertEqual(sorted(str(path.relative_to(INSTALLER)) for path in (INSTALLER / ".mise/locks").glob("*/*")),
                          sorted(NPM_SIDECARS.values()))
@@ -551,6 +602,47 @@ class PackageStepTests(unittest.TestCase):
                 self.assertTrue((self.home / ".local/state/loomatic/kubernetes-azure.installed").is_file())
                 self.assertIn("kubernetes-azure", self.record()["components"])
                 self.assertNotIn("Backing up", output)  # the repeat run replaces nothing
+
+    def test_the_harness_clis_install_from_mise_and_replace_their_former_archive_links(self) -> None:
+        # Rows 1, 4 and 5: the claude, codex and antigravity components' CLIs, by component name; their other
+        # dependencies (Worktrunk, the toolbelt) still come from the manifest.
+        keys = ["http:antigravity-cli", "aqua:anthropics/claude-code", "aqua:openai/codex"]
+        links = {}
+        for name, former in (("claude", ".local/share/claude-code/2.1.341/claude"),
+                             ("codex", ".local/share/codex/0.177.1/bin/codex"),
+                             ("agy", ".local/share/antigravity/1.5.28/antigravity")):
+            target = self.home / former
+            target.parent.mkdir(parents=True)
+            target.write_text("#!/bin/sh\n")
+            target.chmod(0o755)
+            links[name] = self.home / ".local/bin" / name
+            links[name].parent.mkdir(parents=True, exist_ok=True)
+            links[name].symlink_to(target)
+        for run in ("first", "repeat"):
+            with self.subTest(run), mock.patch.object(BootstrapApp, "install_dependency") as dependencies:
+                self.log.write_text("")
+                code, output = self.install(self.linux(), "antigravity,claude,codex")
+                self.assertEqual(code, 0, output[-3000:])
+                self.assertEqual(self.calls("pacman") + self.calls("sudo") + self.calls("brew"), [])
+                self.assertEqual(self.calls("mise "), [f"mise install --locked {' '.join(keys)}",
+                                                       *(f"mise bin-paths {key}" for key in keys)])
+                for key in keys:
+                    name = EXECUTABLES[key]
+                    self.assertEqual(os.readlink(links[name]), str(self.installs / name / version(MISE[key]) / name),
+                                     key)
+                self.assertIn("worktrunk", [call.args[0] for call in dependencies.call_args_list])
+                if run == "first":
+                    # The former archive installs' links move to the run's backup; their directories stay.
+                    for link in links.values():
+                        self.assertIn(f"Backing up {link} to ", output)
+                    self.assertEqual(sorted(os.readlink(path) for name in links for path in self.backups(name)),
+                                     sorted(str(self.home / former) for former in (
+                                         ".local/share/antigravity/1.5.28/antigravity",
+                                         ".local/share/claude-code/2.1.341/claude",
+                                         ".local/share/codex/0.177.1/bin/codex")))
+                else:
+                    self.assertNotIn("Backing up", output)  # the repeat run replaces nothing
+        self.assertTrue({"antigravity", "claude", "codex"} <= set(self.record()["components"]))
 
     def test_a_former_archive_link_moves_to_the_backup(self) -> None:
         former = self.home / ".local/share/lazydocker/0.25.2/lazydocker"

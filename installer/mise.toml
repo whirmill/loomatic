@@ -18,6 +18,11 @@
 "aqua:stern/stern" = "1.35.0"
 "aqua:argoproj/argo-cd" = "3.6.6"
 
+# The harness CLIs (the claude and codex components): each release's own archive, checked against mise.lock. Codex's is
+# the whole codex-package (bin/codex with its bundled rg and helpers), which pins the app-server daemon too.
+"aqua:anthropics/claude-code" = "2.1.341"
+"aqua:openai/codex" = "0.177.1"
+
 # The language servers (nvim's defaults, the lsp-extra component's opt-ins). Each npm: key is locked through aube
 # (the .mise/locks sidecars beside mise.lock); its minimum_release_age is the former `npm install --before` cutoff,
 # the day after its publish (typescript's: the later of the two js-ts packages), and gates the whole transitive graph
@@ -41,3 +46,10 @@
 [tools."github:tamasfe/taplo"]
 version = "0.10.0"
 platforms = { linux-arm64 = { checksum = "sha256:033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07bccdcc3" }, linux-x64 = { checksum = "sha256:8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156" }, macos-arm64 = { checksum = "sha256:713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d" }, macos-x64 = { checksum = "sha256:898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2" } }
+
+# Antigravity CLI (the antigravity component; F4): no release index, so its vendor archives are named here, url and
+# sha256 per platform, kept by hand at each pin bump; mise renames the archive's antigravity executable to agy.
+[tools."http:antigravity-cli"]
+version = "1.5.28"
+rename_exe = "agy"
+platforms = { linux-arm64 = { url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz", checksum = "sha256:5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479" }, linux-x64 = { url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz", checksum = "sha256:b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613" }, macos-arm64 = { url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz", checksum = "sha256:ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca" }, macos-x64 = { url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz", checksum = "sha256:ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271" } }
