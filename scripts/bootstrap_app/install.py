@@ -438,7 +438,7 @@ class InstallMixin:
         self.report_retired_elixir()
         self.report_retired_packages()
         # A dependency left for an interactive run (pending_sudo) is not recorded as installed, and the commit stays
-        # where it was: the next --changed-since install (and check_machines) still sees what this run did not bring.
+        # where it was: the next --changed-since install still sees what this run did not bring.
         # A dependencies-kind component is nothing but its dependencies: a run that skips them does not record it.
         self.write_install_record(components=[] if deps_only else self.effective_components(components,
                                                                                             skip_dependency_install),

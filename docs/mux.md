@@ -139,8 +139,6 @@ both backends stay installed. With no choice (outside a session, no `MUX_BACKEND
   with records under both), the command exits 2 with the fix. A listing with nothing recorded answers empty.
 - `--help` works: `lane --help` is the engine's own help, and the other tools name each backend's.
 
-The machine report notes each machine with the mux commands and no choice.
-
 ## Herdr backend
 
 The launcher execs the Herdr tool next to it in `~/.local/bin` (otherwise the one on `PATH`), with
@@ -780,7 +778,7 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   Rex starts a terminal in the home directory when `-c` names no directory). A host that does not answer
   is rex's exit 4 within the timeout (`rex_host_unreachable`; rex never falls back to another server);
   SSH down is `unreachable`, as for a Herdr machine; neither releases the record. The host's Rex is the
-  Linux `rex` pin (`config/bootstrap.toml`); the machine report names a drift.
+  Linux `rex` pin (`config/bootstrap.toml`).
 
 The tuning variables are `LANE_*` ("Lane settings" above):
 `LANE_REX` names the `rex` CLI (default: `MUX_SERVICE_REX`, then `rex` on PATH, then the one in Rex.app). Every rex call runs
@@ -810,8 +808,7 @@ Every SSH call of the lane tooling to a saved machine (a Herdr machine or a Rex 
   user, mode 0700; with neither the calls run without multiplexing.
 - **Not multiplexed:** `forge-task finish` pins a connection of its own too (`ControlMaster=no`,
   `ControlPath=none`: two short calls per machine, in parallel across machines, then the long post-merge
-  command); the machine report and `check_all.py --machine` (one call per machine) keep their SSH options
-  as they were. A master would save at most one handshake per machine per run.
+  command). A master would save at most one handshake per machine per run.
 
 A master is an ordinary `ssh: <path> [mux]` process: `ssh -o ControlPath=<dir>/%C -O check <target>` shows
 it, `-O exit` ends it (sessions on it end too). To debug a call, add `-v -E <file>`: with `-v` alone the

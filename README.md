@@ -172,7 +172,7 @@ run no CI) runs the tests the changed paths select (`check_all.py --impacted`), 
 every push to `main`, `full-gate` the full suite on macOS and Linux nightly. A pull request needs `pr-gate`
 green on its head commit plus
 `--changed --runtime-only` on the workstation (the runtime checks, which CI
-cannot run); the full `--changed --machine <label>`
+cannot run); the full `--changed` gate
 runs on the default branch after each batch of merges. Details:
 [validation](docs/bootstrap.md#validation) and [CONTRIBUTING](CONTRIBUTING.md).
 

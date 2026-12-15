@@ -1,9 +1,8 @@
 """The saved machines, whichever multiplexer saved them: Rex hosts and Herdr machines, this machine's backend first
 (when it has one).
 
-One list for forge-task finish (forge/machines.py), the machine report (scripts/check_machines.py) and
-`scripts/check_all.py --machine`. It lives in this skill because forge-task is installed on its own and
-must stay self-contained; the repository scripts import it from here. Standard library only, and no
+The list forge-task finish (forge/machines.py) runs on. It lives in this skill because forge-task is installed
+on its own and must stay self-contained. Standard library only, and no
 import from the rest of forge.
 
 - Rex hosts: `rex hosts --json --autostart=false` (never starts a Rex server). Only an `ssh://` endpoint
@@ -15,9 +14,8 @@ import from the rest of forge.
   named by their label alone; the other source's entries name it. With no choice (there is no built-in backend)
   neither source comes first by preference: every entry names its source.
 - Both: one entry per SSH target (resolved with `ssh -G`, which never connects); the entry of this machine's
-  backend wins and records the other source (`also`, and the Herdr id when Herdr saved it): the machine report
-  judges it by the winning backend and notes the other one. With no choice the entry is kept in BACKENDS order
-  and the machine report judges it by both backends alike (`local` None).
+  backend wins and records the other source (`also`, and the Herdr id when Herdr saved it). With no choice the
+  entry is kept in BACKENDS order (`local` None).
 - A missing CLI (or the rex shim's exit 127: no Rex.app) lists nothing from that source, silently; a
   failing one is an error for that source and the other source is still listed.
 - Bounded: both listings run in parallel (LIST_TIMEOUT_S each), then the ssh -G lookups (RESOLVE_TIMEOUT_S).

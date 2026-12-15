@@ -37,7 +37,7 @@ def version_at_least(current: str, minimum: str) -> bool:
 
 HERDR_PLUGINS = (".local/share/herdr/plugins/autoname", ".local/share/herdr/plugins/laneguard")
 # What the last install brought this home to: {format, commit, time, repo, components, dependencies}.
-# `--changed-since installed` diffs from its commit; the machine report reads it.
+# `--changed-since installed` diffs from its commit.
 INSTALL_RECORD = loomatic_paths.INSTALL_RECORD
 
 

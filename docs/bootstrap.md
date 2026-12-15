@@ -92,7 +92,7 @@ paths are neither removed nor backed up. A
 run that backs nothing up creates none, and after a successful run only the 10
 most recent run directories are kept (the run names what it removed). Older
 `~/.dotfiles-prestow-*` and `~/.dotfiles-backups` directories in the home root
-are left alone; the machine report names them for removal by hand. Old
+are left alone: remove them by hand. Old
 repo-backed symlinks inside managed targets are expanded into real files first,
 so machine-local files never land in this checkout. Generated zsh caches
 (`~/.zcompdump`) are cleared after sync. Antigen does not rebuild its bundle
@@ -143,7 +143,7 @@ the package commands and the command to run in a terminal (`cd <checkout> &&
 python3 scripts/bootstrap.py install --yes`). The install then exits 75 (pending,
 which `forge-task finish` reports as a warning), the install record does not list
 the skipped dependencies and its commit does not advance, so the next
-`--changed-since installed` and `check_machines.py` still see them. An interactive
+`--changed-since installed` still sees them. An interactive
 install prompts for sudo as before; Homebrew needs no sudo (and runs with
 `HOMEBREW_NO_ASK=1`).
 
@@ -190,8 +190,7 @@ the manifest no longer has (removed, retired or unknown) stops every install
 before anything is written, as in `--components`, except one that pins a valid
 list again or passes `--unpin-selection`. `--pin-selection` needs `--components` and
 refuses `--changed-since` and `--deps-only`; it and `--unpin-selection` exclude
-each other. The machine report judges a pinned machine against its selection
-only (see `docs/orchestration-machines.md`).
+each other.
 
 State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup
 runs, install lock). The files that record what the bootstrap owns are the
@@ -268,7 +267,7 @@ path cannot be a `#!` line (whitespace or a control character, over 127 bytes) k
 env line, and `--home` is made absolute first, so no launcher gets a relative `#!` line. Shell
 wrappers (`agent-memory`, `pi-memory`, the `rex` shim) are copied as they are and name
 the link themselves. The comparisons with the repository (a repeat install's backup
-decision, the machine report's digests, retired fingerprints) read an installed launcher
+decision, retired fingerprints) read an installed launcher
 with that first line as its source form. A launcher (or a Herdr plugin) started on a
 Python older than 3.11 anyway runs again on the link once, or stops with one line.
 
@@ -504,10 +503,6 @@ from a `--components` list typed by hand:
   `--skip-dependency-install` the selected dependencies are not installed).
   Once installed it is in the install record, and later `--changed-since`
   runs keep it current. Removing a name from the selection uninstalls nothing.
-- **Reported.** `python3 scripts/check_machines.py` (and `check_all.py
-  --machine`) reads each machine's remembered overlay there and warns about a
-  selected component that machine has neither as a default nor in its install
-  record, with the install command as the remedy.
 
 Allowed targets (any other is refused; `ALLOWED_TARGETS` in
 `scripts/bootstrap_app/overlay.py` is the list):
@@ -930,7 +925,6 @@ python3 scripts/check_herdr_runtime.py       # when Herdr is installed
 python3 scripts/check_claude_runtime.py      # when Claude Code is installed
 node scripts/check_pi_render.mjs             # Pi's tool rows, when Pi is installed
 node scripts/check_pi_background.mjs         # Pi's background jobs, when Pi is installed
-python3 scripts/check_machines.py            # the machine report (ops tool, warnings only)
 ```
 
 The suite is pytest's, configured in the root `pyproject.toml` (a non-packaged
@@ -1021,31 +1015,18 @@ word; a missing runtime is reported as skipped, never as passing). On the
 default branch right after a merge or a pull (HEAD at REF) the changes are
 those of HEAD's last commit, a merge's whole branch, not none. They need an installed workstation and do not run in CI; a
 failed one is retried once too. Retirement tests that rebuild formerly installed
-files from pre-snapshot Git history skip in a clone without it, saying so. The
-machine report (`scripts/check_machines.py`: this machine and every saved one
-against origin/main, warnings only) is an ops tool, no longer part of the gate:
-run it after an install or a merge batch.
+files from pre-snapshot Git history skip in a clone without it, saying so.
 
 `--changed [REF] --runtime-only` is a pull request's local gate: it runs only
 what CI cannot, the runtime checks the changes need; CI's `pr-gate` runs the
 impacted pytest selection and is its gate on the head commit. The last line is
 `[check_all] RUNTIME-ONLY passed (...)`, naming the runtime checks that passed
 and those skipped (never passing), or `[check_all] RUNTIME-ONLY FAILED at
-<check>`. It is refused without `--changed` and with `--jobs`,
-`--machine-jobs`, `--machine` or pytest arguments. The
+<check>`. It is refused without `--changed` and with `--jobs`, `--impacted`
+or pytest arguments. The
 [merge train](orchestration.md#gating-pull-requests-and-the-merge-train) gates
 pull requests this way, with CI green on the head commit, and runs the full
 gate on the default branch between batches.
-
-`--machine LABEL` (repeatable; `all`: every enabled saved machine) also runs the
-gate on a saved machine over SSH: a snapshot of this worktree in a temporary
-directory with a temporary HOME (uv keeps that machine's cache and Python
-installs; the first run there downloads the dev group) and without the caller's
-XDG, harness, multiplexer and lane variables, with `--machine-jobs
-N|auto` as its `--jobs` (default: the value of `--jobs`) and the same pytest
-arguments. The suites start before the local run; their output stays buffered,
-one line per machine after the local part, also when it failed (a warning, never
-a failure); an interrupt stops them.
 
 ## Shell, editor and terminal notes
 

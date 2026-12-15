@@ -236,8 +236,7 @@ values are ignored and secrets are not logged. Keep ~/.config/zsh/secrets.zsh mo
 
 A provider of your own (another endpoint, or the same OpenRouter endpoint under a second key) is
 machine-local: add it to `~/.pi/agent/models.json` with `"apiKey": "$YOUR_VARIABLE"` (Pi reads that
-variable at request time; export it in secrets.zsh and list its name in
-`~/.config/zsh/secrets.names.local`), and its `<provider>/<model>` entries to `enabledModels` and
+variable at request time; export it in secrets.zsh), and its `<provider>/<model>` entries to `enabledModels` and
 `modelThinkingLevels` in `~/.pi/agent/settings.json`. Sync keeps all three, never syncs that key and
 never removes a provider; only a model listed in pi/retired-settings.toml goes, and only while its
 entry still equals a table the baseline once shipped. Choose it explicitly, never as a fallback.

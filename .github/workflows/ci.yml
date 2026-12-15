@@ -8,7 +8,7 @@
 # - main-gate (every push to main, Ubuntu): the full suite, so whatever the impacted selection missed shows on main.
 # - full-gate (nightly and on demand, macOS and Ubuntu): the full suite on both platforms; runner-image and
 #   upstream drift, and the macOS parity the pull request tier no longer runs.
-# The full `--changed --machine` gate runs on main after each batch (docs/bootstrap.md#validation).
+# The full `--changed` gate runs on main after each batch (docs/bootstrap.md#validation).
 name: CI
 
 on:

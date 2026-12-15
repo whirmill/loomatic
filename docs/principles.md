@@ -381,7 +381,7 @@ is a default dependency).
   no machine choice from `mux backend set`, `bootstrap.py install --mux-backend` or the overlay), the commands
   that create something (`lane start`, `mux-job run`, `mux-service start`, `mux-layout`) exit 2 naming
   `mux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
-  backend, and the machine report notes the missing choice;
+  backend;
 - the capabilities are declared in that table and in code (`mux_shared.CAPABILITIES`, matching the table's Flag,
   Rex and Herdr columns); `mux_shared.require_capability` is the exit-69 refusal of a command that needs one, used
   so far by `mux-service closed` (pane-state-hook, absent on Rex); exit 69 from `not_implemented` in

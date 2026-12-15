@@ -1,4 +1,4 @@
-"""Loomatic's home paths, file names and operator knobs, shared by the bootstrap, its checks and the machine report.
+"""Loomatic's home paths, file names and operator knobs, shared by the bootstrap and its checks.
 
 State lives in ~/.local/state/loomatic (STATE): the install record, the opt-in markers (<component>.installed), the
 backup runs and the install lock. Ownership receipts are named RECEIPT_NAME and the Pi lock stamp LOCK_STAMP_NAME.

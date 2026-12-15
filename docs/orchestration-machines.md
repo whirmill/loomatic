@@ -33,27 +33,7 @@ differences (the lane's block lives on that host's Rex server, reached with
    component (`herdr-service`, `herdr-layout`, `herdr-job` and
    both plugins) and, on a Linux Rex host, the pinned `rex` binary match the
    coordinator's checkout; the bootstrap links the Herdr plugins when the remote
-   server runs. `python3 scripts/check_machines.py`
-   (the machine report, an ops tool outside the gate) reports every saved
-   machine against origin/main: reachability, every pin for its platform and
-   arch and Pi's Node, the installed commit, whether the files origin/main's own
-   manifest installs on its platform match origin/main (sync roots, helpers,
-   agent-memory, skills and contracts; an opt-in component's files and signing
-   key, such as `~/.gemini/GEMINI.md`, only where its install record lists it;
-   a machine with a pinned selection, `bootstrap.py install --pin-selection` in
-   docs/bootstrap.md, against that selection and its record only: no default
-   it did not select, no pin of a tool its record does not list, no login or
-   signing key of a harness it did not select, and it is never another
-   machine's peer for the pinned tools comparison),
-   the managed part of `~/.claude/settings.json` (names and states only;
-   docs/claude-code.md), names-only secrets and keys (the names
-   `secrets.zsh` exports against `zsh/.config/zsh/secrets.zsh.example` plus that
-   machine's optional, untracked `~/.config/zsh/secrets.names.local`: one NAME
-   per line, `#` comments, never a value, for names only that machine needs,
-   such as a project's database URI), old
-   bootstrap backups left in the home root (`~/.dotfiles-prestow-*`,
-   `~/.dotfiles-backups`, by name), and its lane-heavy slots and lane budget. A missing,
-   offline or stale machine is a warning with its remedy, never a failure.
+   server runs.
 5. Per-machine load: `export LANE_HEAVY_MAX=<n>` and
    `LANE_HEAVY_LANE_BUDGET=<n>` in that machine's
    `~/.config/zsh/secrets.zsh` (machine-local, sourced by every shell, Herdr
@@ -129,7 +109,7 @@ machine whose preflight reports no herdr path (an older copy) gets every call in
 
 Every saved machine therefore needs zsh; nothing falls back to another shell. Where SSH works but zsh is missing
 (umbrelOS drops it on every OS update), the login shell's exit 127 triggers one plain `sh -c 'command -v zsh'` probe, and
-`lane --machine`, `mux-service`/`herdr-service --machine`, `check_all.py --machine` and the machine report say "zsh is
+`lane --machine` and `mux-service`/`herdr-service --machine` say "zsh is
 not installed" with the fix (install zsh there; on umbrelOS after every OS update: `sudo apt-get install -y zsh`); an
 SSH failure (255) stays "not reachable over SSH".
 

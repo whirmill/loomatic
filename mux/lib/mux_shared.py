@@ -5,8 +5,7 @@ them (the end of this file): their capabilities (Capability, CAPABILITIES, requi
 table) and each tool's seams (SEAMS, seam_env).
 
 Imported by the lane engine (mux_lane), the lane authority guard's callers, the laneguard plugin, mux_heavy (which
-lane-heavy runs), herdr_shared (which re-exports these names for herdr-service),
-scripts/check_machines.py and scripts/check_all.py; standard library only. Installed as ~/.local/lib/mux/mux_shared.py (mux component).
+lane-heavy runs) and herdr_shared (which re-exports these names for herdr-service); standard library only. Installed as ~/.local/lib/mux/mux_shared.py (mux component).
 """
 from __future__ import annotations
 

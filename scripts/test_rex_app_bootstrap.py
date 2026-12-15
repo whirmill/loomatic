@@ -11,7 +11,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import check_machines
 from bootstrap import BootstrapApp, load_manifest
 from bootstrap_journal import BootstrapError, RunResult
 from bootstrap_manifest import validate_manifest
@@ -149,17 +148,22 @@ class RexAppCaskTests(unittest.TestCase):
 
 
 class RexAppRemedyTests(unittest.TestCase):
-    def test_a_mac_without_rex_is_told_to_install_the_cask(self) -> None:
-        darwin = check_machines.rex_host_problems({}, {}, check_machines.Host("darwin", "arm64"), "there",
-                                                  "in its checkout")
-        self.assertEqual(len(darwin), 1)
-        self.assertIn("Remedy there, in its checkout: python3 scripts/bootstrap.py deps install --yes "
-                      f"--dependencies rex-app (Rex.app from its cask; without Homebrew from {DOWNLOAD}), "
-                      "then open Rex.app", darwin[0])
-        linux = check_machines.rex_host_problems({}, {}, check_machines.Host("linux", "x64"), "there",
-                                                 "in its checkout")
-        self.assertIn("--dependencies rex, then start its Rex server", linux[0])
-        self.assertNotIn("rex-app", linux[0])
+    def test_a_host_without_rex_installs_the_cask_on_macos_and_the_server_on_linux(self) -> None:
+        """The remedy for a host without rex (docs/rex.md): `deps install --dependencies rex-app` on a Mac, which
+        names the download page when Homebrew is missing, and `--dependencies rex` on Linux."""
+        for platform, dependency in (("darwin", "rex-app"), ("linux", "rex")):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as raw:
+                app = app_for(Path(raw), platform, dry_run=True)
+                installs: list[str] = []
+                app.platform.available_installers = lambda: []
+                app.is_dependency_present = lambda name, config: False
+                app.install_dependency = lambda name: installs.append(name)
+                app.print_next_steps = lambda selected: None
+                app.apply_install(components=[], dependencies=[dependency], skip_dependency_install=False,
+                                  deps_only=True)
+                self.assertEqual(installs, [dependency])
+        hint = manifest()["dependencies"]["rex-app"]["installers"]["darwin"]["without_homebrew"]
+        self.assertIn(DOWNLOAD, hint)
 
 
 if __name__ == "__main__":

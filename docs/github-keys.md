@@ -125,7 +125,7 @@ upload: the authentication key is registered by hand).
 If you use more than one machine with remote lanes, the machines reach each other
 with the herdr auth key, never through an interactive agent: Rex's and Herdr's
 links to a saved machine, `lane` remote lanes, `forge-task finish`'s
-fast-forward and post-merge steps, the machine report and `mux-service`
+fast-forward and post-merge steps and `mux-service`
 forwards all connect unattended, and an
 agent prompt would stall them (a respawned forward would wait for approval
 while nobody looks). For each saved machine (each Rex host in `rex hosts`
@@ -144,9 +144,7 @@ Host <address> <label>
 ```
 
 The other direction uses that machine's own herdr auth key the same way, only
-when it is needed (a machine that accepts no SSH needs nothing).
-`scripts/check_machines.py` warns about any saved machine whose SSH still goes
-through an agent. The trade-off is explicit: any process of this user on the
+when it is needed (a machine that accepts no SSH needs nothing). The trade-off is explicit: any process of this user on the
 connecting machine can open a shell on the target without a prompt.
 
 ## Verification
@@ -208,7 +206,7 @@ an agent in `~/.ssh/config.local`, keep this order:
 
 1. Unattended hosts: `Host github.com` and each saved machine (`Host <address>
    <label>`), with the herdr auth key and `IdentityAgent none` (blocks above).
-   Lanes, `forge-task finish`, the machine report and `mux-service` forwards
+   Lanes, `forge-task finish` and `mux-service` forwards
    use them with nobody watching.
 2. Aliases that use the agent on purpose, such as a work GitHub account
    (`Host <alias>` with `HostName github.com`, `User git` and that key's public
@@ -221,9 +219,7 @@ an agent in `~/.ssh/config.local`, keep this order:
 macOS-only options (`UseKeychain`, the macOS 1Password socket path) belong in a
 Mac's own file: in a private overlay, its `[machines.<label>.files]` table, never
 the common `[files]`. Check the order with `ssh -G github.com | grep -i
-identityagent` (`none` expected) and `python3 scripts/check_machines.py`, which
-warns about each host this file marks `IdentityAgent none` that still resolves
-through an agent, and about each saved machine that does.
+identityagent` (`none` expected), and the same for each saved machine.
 
 Earlier versions seeded `~/.ssh/config.macos` with a 1Password `Host *` rule on
 macOS (an empty file on Linux) and included it. The `ssh` component now retires

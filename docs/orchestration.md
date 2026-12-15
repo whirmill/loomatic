@@ -137,11 +137,9 @@ Each part of the gate runs once, where it can:
   the diff since origin/main needs and no pytest suite (CI is its gate); it
   ends with `[check_all] RUNTIME-ONLY passed (...)` or `[check_all]
   RUNTIME-ONLY FAILED at <check>`, after any `[check_all] FLAKY` line. It
-  refuses `--jobs`, `--machine-jobs`, `--machine` and pytest arguments.
-- The full gate, with the whole suite and the saved machines' suites, runs on
-  the default branch after each batch of merges; the machine report
-  (`python3 scripts/check_machines.py`, warnings only) is a separate ops tool,
-  run after the post-merge installs.
+  refuses `--jobs`, `--impacted` and pytest arguments.
+- The full gate, with the whole suite, runs on the default branch after each
+  batch of merges.
 
 The merge train:
 
@@ -150,7 +148,7 @@ The merge train:
    branch.
 2. Merge a batch of pull requests gated that way.
 3. On the default branch after each batch (or nightly), before the next batch:
-   the full gate, `python3 scripts/check_all.py --changed --machine <label>`.
+   the full gate, `python3 scripts/check_all.py --changed`.
    It catches what a per-PR run cannot, such as two pull requests that break
    only together. A failure there stops the train until it is fixed.
 
@@ -636,8 +634,7 @@ clones, worktrees, authority and memory.
 
 ### The saved machine list: Rex hosts and Herdr machines
 
-`forge-task finish`, the machine report (`scripts/check_machines.py`) and `scripts/check_all.py --machine` read the
-saved machines afresh on every run from one list, `skills/forge-pr-workflow/scripts/forge/machine_list.py` (in the
+`forge-task finish` reads the saved machines afresh on every run from one list, `skills/forge-pr-workflow/scripts/forge/machine_list.py` (in the
 skill because forge-task is installed on its own), this machine's backend first (as `mux backend` picks it,
 [backend choice](mux.md#backend-choice); with none chosen, neither comes first and both are judged alike):
 
@@ -646,14 +643,7 @@ skill because forge-task is installed on its own), this machine's backend first 
   skipped with its endpoints. The `home` entry is where the list comes from, so it is not listed.
 - Herdr machines (`herdr machine list --json`, the rows with a target).
 - One entry per SSH target, as `ssh -G` resolves it without connecting: the entry of this machine's backend wins and
-  records the other source. A Rex host is probed directly and judged by its Rex server (a rex there, its server
-  answering `rex server status`, its API revision within the range this machine's rex speaks), each a warning with its
-  remedy. A Herdr machine must be reachable in `herdr machine status`, else it is one warning line and is not probed.
-  The backend that did not win is a note (a Herdr state other than reachable on a Rex host Herdr saved too, the Rex
-  checks on a Herdr machine Rex saved too, and that machine is still probed when its Herdr is not reachable); with no
-  backend chosen both are warnings and the machine is still probed.
-  The report also notes a machine where the mux commands are installed but no backend is chosen (`mux backend set
-  rex|herdr`).
+  records the other source.
 - Entries of the other backend name their source (`Machine  box2 (Rex host): …`); this machine's backend's keep their
   plain label; with no choice every entry names its source.
 - A missing CLI, or the rex shim's exit 127 (no Rex.app), lists nothing from that source. A failing or hung one (each
@@ -666,9 +656,6 @@ skill because forge-task is installed on its own), this machine's backend first 
 ### Borrowed network egress
 
 A remote lane uses the network access configured on its own machine. The
-herdr component's `via-mac-egress` and the machine report's SOCKS check
-support an optional, machine-local egress forward for setups that need one;
-its setup depends on the networks involved, belongs to the user and is not
-documented here. The machine report checks each reverse SOCKS forward that a
-local `herdr-service` or Rex `mux-service` keeps to a saved machine (a forward
-without `-o PermitRemoteOpen=...` is a warning). Use it only for networks that machine is authorized to reach.
+herdr component's `via-mac-egress` supports an optional, machine-local egress
+forward for setups that need one; its setup depends on the networks involved,
+belongs to the user and is not documented here. Use it only for networks that machine is authorized to reach.
