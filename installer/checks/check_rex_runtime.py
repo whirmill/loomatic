@@ -38,9 +38,10 @@ MUX_LIB_SOURCE = ROOT / "tools/mux/lib"
 INIT = ".config/rex/init.lua"
 SHIM = ".local/bin/rex"
 MUX_LIB = ".local/lib/mux"
-# The tools/mux/lib packages this check fails on when stale (the Rex backends and the mux-job core they import); every
-# other tools/mux/lib entry but the other backend's is shared, and a stale one is a warning.
-OWN = ("mux_rex", "mux_job")
+# The tools/mux/lib entries this check fails on when missing or stale (the Rex backends, the mux-job core and the
+# provider interface they import); every other tools/mux/lib entry but the other backend's is shared, and a stale one
+# is a warning.
+OWN = ("mux_rex", "mux_job", "mux_provider.py")
 OTHER_BACKEND = ("mux_herdr",)
 
 
@@ -211,10 +212,11 @@ def check_mux_rex(home: Path, warnings: list[str]) -> str:
     count = 0
     for package in OWN:
         installed = home / MUX_LIB / package
-        if not installed.is_dir():
+        target = installed_files(installed)
+        if target is None:
             raise CheckError(f"{installed} is missing: install the mux component ({SYNC})")
-        source, target = python_files(MUX_LIB_SOURCE / package), python_files(installed)
-        stale = sorted(name for name in source.keys() | target.keys() if source.get(name) != target.get(name))
+        source = installed_files(MUX_LIB_SOURCE / package) or {}
+        stale = sorted(name or package for name in source.keys() | target.keys() if source.get(name) != target.get(name))
         if stale:
             raise CheckError(f"{installed} differs from tools/mux/lib/{package} in {', '.join(stale)}; "
                              f"sync it ({SYNC})")
