@@ -94,7 +94,7 @@ def describe(marker: dict) -> str:
 def start_refusal(forwarded_from: str | None, *, fallback: bool = False) -> str | None:
     """Why a remote start is refused here now, or None. `forwarded_from`: the caller's machine of a start forwarded
     here (the target side); None for a `start --machine` on this machine (the coordinator side). `fallback`: asked
-    again before a role's fallback route is forwarded (a pause since the primary's attempt)."""
+    again before a later entry of a role's chain is forwarded (a pause since the first attempt)."""
     if (marker := paused()) is None:
         return None
     if forwarded_from is None:

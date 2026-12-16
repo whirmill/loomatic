@@ -1,26 +1,30 @@
 """`lane start --role`: a role's harness, model and effort from the machine's routing table.
 
 The table is ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml (machine-local; tools/mux/routing.example.toml in
-the Loomatic repository documents it): one [roles.<role>] table per role with `kind` and optionally `model` and
-`effort`, and at most one [roles.<role>.fallback] with the same three keys (one level: no fallback of a
-fallback, no list, no alternative). The fallback is the user's declared second route: `start` takes it only
-when the primary's login check fails or an unexpired quota marker names the primary (quota.py), or with
---fallback, and always says so. It is never identical to the primary, and a Pi fallback names one of
-PI_SUBSCRIPTIONS as its provider.
-Explicit --model and --effort win over the table and pin the primary (no automatic switch); an explicit
---kind must be the role's own. A role missing from the table is refused, except an EXPLICIT_ROLES one
-(coordinator: the role is the record's grant, not a harness), which then starts on explicit --kind, --model and
---effort, all three, with no fallback (explicit_plan).
+the Loomatic repository documents it). A role holds an ordered route chain, [[roles.<role>.routes]] (issue #221):
+entry 1 is its primary, the others the fallbacks the user declared, at most MAX_CHAIN entries, never two
+identical, each a route of `kind` and optionally `model` and `effort`. A single [roles.<role>] table with those
+keys is the chain of one route (sugar). The former [roles.<role>] with one [roles.<role>.fallback] is read for one
+release as a chain of two, with a deprecation warning; a table mixing both shapes is refused. `start` walks the
+chain (starting.routed_check): it skips an entry an unexpired quota marker names (quota.py) or whose login check
+answers "logged out", stops on any other error (a billing refusal among them), and always says which it took.
+A fallback entry (2 and later) on a metered route must be in [[billing.listed]] for its role, whatever `metered`
+says: the listing is the user's consent to that route being taken automatically; an unlisted one refuses the table.
+Explicit --model and --effort win over the table and pin entry 1 (no walk); so do --no-fallback and --resume;
+--route N starts entry N as it is; an explicit --kind must be the role's own. A role missing from the table is
+refused, except an EXPLICIT_ROLES one (coordinator: the role is the record's grant, not a harness), which then
+starts on explicit --kind, --model and --effort, all three, with no chain (explicit_plan).
 
 The same table's [billing] table holds the billing settings (Billing, issue #160): `metered` ("deny", the
 default; "listed", only the [[billing.listed]] role/provider/model routes; "allow"), `max_effort` (default
 "high") and the listed routes. check_billing() is the one validator every attempted route of a start passes at
-the login boundary (starting.login_check): the role's route, explicit flags, a resume and a declared fallback.
+the login boundary (starting.login_check): each chain entry the walk reaches, explicit flags and a resume.
 """
 from __future__ import annotations
 
 import argparse
 import os
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +33,9 @@ from .config import ACCESS, RETIRED_ROLES, ROLES
 from .errors import LaneError
 
 FIELDS = ("kind", "model", "effort")
-FALLBACK = "fallback"
+FALLBACK = "fallback"  # the deprecated single fallback, [roles.<role>.fallback] (read for one release)
+ROUTES = "routes"  # the route chain, [[roles.<role>.routes]]
+MAX_CHAIN = 6  # a primary and up to five declared fallbacks
 BILLING = "billing"
 # Effort levels, lowest first, as the harnesses name them (Pi --thinking off..xhigh, Codex none..xhigh, Claude
 # low..max); an effort outside them is refused, so a typo cannot slip past max_effort.
@@ -40,8 +46,8 @@ DEFAULT_MAX_EFFORT = "high"
 # The efforts the default max_effort refuses.
 REFUSED_EFFORTS = tuple(level for level, rank in EFFORT_RANK.items() if rank > EFFORT_RANK[DEFAULT_MAX_EFFORT])
 LISTED_KEYS = ("role", "provider", "model")
-# The only Pi providers a fallback may name: subscriptions (docs/pi-harness.md). Every other provider, a pay-per-use
-# API (OpenRouter, Anthropic, OpenAI, Google's Gemini API, Bedrock, ...) or one of models.json, is refused.
+# Pi's subscription providers (docs/pi-harness.md). Every other provider, a pay-per-use API (OpenRouter, Anthropic,
+# OpenAI, Google's Gemini API, Bedrock, ...) or one of models.json, is metered (metered()).
 PI_SUBSCRIPTIONS = ("google-ai-ultra", "openai-codex")
 EXAMPLE = "tools/mux/routing.example.toml"
 # Roles whose grant is the role itself, not a harness: without [roles.<role>] in the table they start on the
@@ -75,7 +81,6 @@ class Route:
     kind: str
     model: str | None
     effort: str | None
-    fallback: Route | None = None
 
     def same(self, other: Route) -> bool:
         return (self.kind, self.model, self.effort) == (other.kind, other.model, other.effort)
@@ -90,24 +95,29 @@ class Route:
 
 @dataclass(frozen=True)
 class RoutePlan:
-    """What --role resolved to, before anything is checked: the primary with the explicit flags applied, the
-    declared fallback, which flags were explicit and what --fallback/--no-fallback/--resume allow."""
+    """What --role resolved to, before anything is checked: the role's chain with the explicit flags applied to
+    entry 1, which flags were explicit and how start may walk it."""
     role: str
-    primary: Route
-    fallback: Route | None
+    routes: tuple[Route, ...]  # the chain, entry 1 first (never empty)
     explicit: tuple[str, ...]
     path: Path
-    mode: str  # "auto" (switch on a login failure or quota marker), "forced" (--fallback) or "off"
-    off_reason: str | None = None  # why mode is off: --no-fallback, --resume, explicit flags, none declared
+    mode: str  # "auto" (walk the chain), "pinned" (--route N) or "off" (entry 1 only)
+    off_reason: str | None = None  # why it does not walk: --no-fallback, --resume, explicit flags, none declared
     routed: bool = True  # False: no [roles.<role>] in path, the harness is the explicit flags' (EXPLICIT_ROLES)
+    pinned: int = 0  # the entry (0-based) --route N or an off plan starts
 
-    def line(self, route: Route) -> str:
-        """The route line `start` prints once, for the route it took."""
+    @property
+    def primary(self) -> Route:
+        return self.routes[0]
+
+    def line(self, index: int) -> str:
+        """The route line `start` prints once, for the entry (0-based) it took."""
+        route = self.routes[index]
         if not self.routed:
             return (f"role {self.role}: {route.shown()} (explicit --kind, --model, --effort; no [roles.{self.role}] "
                     f"route in {self.path})")
-        pinned = f"; explicit --{', --'.join(self.explicit)}" if self.explicit and route is self.primary else ""
-        which = " fallback" if route is self.fallback else ""
+        pinned = f"; explicit --{', --'.join(self.explicit)}" if self.explicit and index == 0 else ""
+        which = f" route {index + 1}/{len(self.routes)}" if index else ""
         return f"role {self.role}{which}: {route.shown()} (from {self.path}{pinned})"
 
 
@@ -124,13 +134,13 @@ def effort_rank(effort: str) -> int | None:
 
 def checked_route(where: str, role: str, entry: dict, keys: tuple[str, ...],
                   max_effort: str = DEFAULT_MAX_EFFORT) -> Route:
-    """One route's keys and values, each checked as a route (a primary or its fallback); an effort above the
-    table's max_effort is refused."""
+    """One route's keys and values, each checked as a route (any entry of a chain); an effort above the table's
+    max_effort is refused."""
     unknown = sorted(set(entry) - set(keys))
     if unknown:
-        raise LaneError(f"{where}: unknown key(s) {', '.join(unknown)}; a role has one route (kind, model, "
-                        "effort) and at most one [roles.<role>.fallback] with the same keys, never a list, an "
-                        "alternative or a fallback of a fallback")
+        raise LaneError(f"{where}: unknown key(s) {', '.join(unknown)}; a route has kind, model and effort, a "
+                        "role's fallbacks are further entries of its chain, [[roles.<role>.routes]], never an "
+                        "alternative or a nested route")
     for key, value in entry.items():
         if key == FALLBACK:
             continue
@@ -154,34 +164,81 @@ def checked_route(where: str, role: str, entry: dict, keys: tuple[str, ...],
 
 
 def checked_fallback(where: str, primary: Route, entry: object, max_effort: str = DEFAULT_MAX_EFFORT) -> Route:
-    """[roles.<role>.fallback]: a route like the primary, one level only, never the primary itself; a Pi one
-    names a subscription provider (PI_SUBSCRIPTIONS) as `<provider>/<model>`, never a provider billed per use."""
+    """The deprecated [roles.<role>.fallback]: one route table (never a list), read as the chain's entry 2."""
     if not isinstance(entry, dict):
-        raise LaneError(f"{where} must be a table, [roles.<role>.fallback] (one route, never a list)")
-    route = checked_route(where, primary.role, entry, FIELDS, max_effort)
-    if route.same(primary):
-        raise LaneError(f"{where} is identical to the role's own route: a fallback is another route")
-    if route.kind == "pi":
-        model = route.model or ""
-        provider, slash, name = model.partition("/")
-        if not slash or not provider or not name or any(char.isspace() for char in model):
-            raise LaneError(f"{where}: a pi fallback is <provider>/<model> (no space), so its billing can be checked: "
-                            f"{model!r}")
-        if provider.lower() not in PI_SUBSCRIPTIONS:
-            raise LaneError(f"{where}: pi provider {provider} is no subscription: a fallback is only a subscription "
-                            f"route (pi providers allowed: {', '.join(PI_SUBSCRIPTIONS)})")
-    return route
+        raise LaneError(f"{where} must be a table, [roles.<role>.fallback] (one route, never a list; a chain is "
+                        "[[roles.<role>.routes]])")
+    return checked_route(where, primary.role, entry, FIELDS, max_effort)
 
 
-def checked_entry(where: str, role: str, entry: object, max_effort: str = DEFAULT_MAX_EFFORT) -> Route:
-    """One [roles.<role>] table: its route, with its fallback when declared."""
+# The (path, role) pairs whose deprecated shape was already warned about in this process.
+WARNED: set[tuple[str, str]] = set()
+
+
+def deprecated(where: str, path: Path, role: str) -> None:
+    """Warn once per process that [roles.<role>.fallback] is read as a chain of two for this release only."""
+    if (str(path), role) in WARNED:
+        return
+    WARNED.add((str(path), role))
+    print(f"warning: {where}: [roles.{role}.fallback] is deprecated and read as a chain of two routes for this "
+          f"release only: move both routes to [[roles.{role}.routes]] (the primary first; {EXAMPLE})",
+          file=sys.stderr, flush=True)
+
+
+def checked_entry(where: str, role: str, entry: object, max_effort: str = DEFAULT_MAX_EFFORT) -> tuple[Route, ...]:
+    """One role's chain: [[roles.<role>.routes]], 1..MAX_CHAIN routes, never two identical; else the single route
+    of [roles.<role>] (sugar), with the deprecated [roles.<role>.fallback] as its entry 2 (read_table warns about
+    it once the whole chain passed). Both shapes in one role are refused."""
     if not isinstance(entry, dict):
         raise LaneError(f"{where} must be a table")
+    if ROUTES in entry:
+        mixed = sorted(set(entry) - {ROUTES})
+        if mixed:
+            raise LaneError(f"{where}: mixes [[roles.{role}.routes]] with {', '.join(mixed)}: a role is either one "
+                            f"route (kind, model, effort) or a chain, [[roles.{role}.routes]], never both")
+        items = entry[ROUTES]
+        if not isinstance(items, list) or not items or not all(isinstance(item, dict) for item in items):
+            raise LaneError(f"{where}: routes must be a non-empty array of route tables, [[roles.{role}.routes]]")
+        if len(items) > MAX_CHAIN:
+            raise LaneError(f"{where}: {len(items)} routes: a chain has at most {MAX_CHAIN}")
+        chain: list[Route] = []
+        for number, item in enumerate(items, 1):
+            route = checked_route(f"{where[:-1]}.routes] entry {number}", role, item, FIELDS, max_effort)
+            for earlier, other in enumerate(chain, 1):
+                if route.same(other):
+                    raise LaneError(f"{where[:-1]}.routes] entry {number} is identical to entry {earlier}: each "
+                                    "entry of a chain is another route")
+            chain.append(route)
+        return tuple(chain)
     route = checked_route(where, role, entry, (*FIELDS, FALLBACK), max_effort)
-    if FALLBACK in entry:
-        fallback = checked_fallback(f"{where[:-1]}.fallback]", route, entry[FALLBACK], max_effort)
-        route = Route(role, route.kind, route.model, route.effort, fallback)
-    return route
+    if FALLBACK not in entry:
+        return (route,)
+    fallback = checked_fallback(f"{where[:-1]}.fallback]", route, entry[FALLBACK], max_effort)
+    if fallback.same(route):
+        raise LaneError(f"{where[:-1]}.fallback] is identical to the role's own route: a fallback is another route")
+    return (route, fallback)
+
+
+def checked_fallbacks(where: str, role: str, chain: tuple[Route, ...], billing: Billing,
+                      legacy: bool = False) -> None:
+    """A chain's fallback entries (2 and later), which a start may take by itself: a Pi one names
+    <provider>/<model> (no space), so its billing can be checked; a metered one is in [[billing.listed]] for this
+    role, whatever `metered` says (the listing is the user's consent; `metered = "deny"` still refuses it when a
+    start reaches it). `where` is the role's section; a legacy chain's entry 2 is named [roles.<role>.fallback]."""
+    for number, route in enumerate(chain[1:], 2):
+        if route.kind != "pi":
+            continue
+        model = route.model or ""
+        pi = pi_route(model)
+        at = f"{where[:-1]}.fallback]" if legacy else f"{where[:-1]}.routes] entry {number}"
+        if pi is None:
+            raise LaneError(f"{at}: a pi fallback is <provider>/<model> (no space), so its billing "
+                            f"can be checked: {model!r}")
+        if metered(route.kind, pi) and Listed(role, pi.provider, pi.model) not in billing.listed:
+            raise LaneError(f"{at}: metered route pi {pi.provider}/{pi.model} (provider "
+                            f"{pi.provider} is no subscription: billed per use) is a fallback a start would take by "
+                            f"itself, so it needs a [[billing.listed]] with role {role}, provider {pi.provider}, "
+                            f"model {pi.model} (the listing is your consent; {billing.source()})")
 
 
 def checked_billing(path: Path, entry: object) -> Billing:
@@ -215,9 +272,10 @@ def checked_billing(path: Path, entry: object) -> Billing:
     return Billing(metered, max_effort.strip().lower(), tuple(routes), path)
 
 
-def read_table(path: Path) -> tuple[dict[str, Route], Billing]:
-    """Every route of the table and its billing settings, each checked: a bad entry anywhere refuses the table, so
-    a typo cannot hide. A retired role (RETIRED_ROLES) is refused like an unknown one, naming its retirement."""
+def read_table(path: Path) -> tuple[dict[str, tuple[Route, ...]], Billing]:
+    """Every role's chain in the table and its billing settings, each checked: a bad entry anywhere refuses the
+    table, so a typo cannot hide. A retired role (RETIRED_ROLES) is refused like an unknown one, naming its
+    retirement; an unlisted metered fallback entry refuses it too (checked_fallbacks)."""
     if not path.is_file():
         raise LaneError(f"--role needs a routing table and {path} does not exist: copy {EXAMPLE} from the Loomatic "
                         "repository there and set your routes, or pass --kind/--model/--effort")
@@ -233,7 +291,7 @@ def read_table(path: Path) -> tuple[dict[str, Route], Billing]:
     roles = data.get("roles", {})
     if not isinstance(roles, dict):
         raise LaneError(f"{path}: `roles` must be tables, [roles.<role>]")
-    routes = {}
+    chains = {}
     for role, entry in roles.items():
         where = f"{path}: [roles.{role}]"
         if role in RETIRED_ROLES:
@@ -242,12 +300,16 @@ def read_table(path: Path) -> tuple[dict[str, Route], Billing]:
                             f"{', '.join(ROLES)})")
         if role not in ROLES:
             raise LaneError(f"{where}: unknown role (known: {', '.join(ROLES)})")
-        routes[role] = checked_entry(where, role, entry, billing.max_effort)
-    return routes, billing
+        chains[role] = checked_entry(where, role, entry, billing.max_effort)
+        legacy = isinstance(entry, dict) and ROUTES not in entry and FALLBACK in entry
+        checked_fallbacks(where, role, chains[role], billing, legacy)
+        if legacy:  # warned only about a table that loads: a refused one names its error alone
+            deprecated(where, path, role)
+    return chains, billing
 
 
-def load_table(path: Path) -> dict[str, Route]:
-    """Every route of the table, each checked (read_table)."""
+def load_table(path: Path) -> dict[str, tuple[Route, ...]]:
+    """Every role's chain in the table, each checked (read_table)."""
     return read_table(path)[0]
 
 
@@ -262,52 +324,60 @@ def text_flag(args: argparse.Namespace, name: str) -> str | None:
 
 
 def plan(args: argparse.Namespace, path: Path | None = None) -> RoutePlan | None:
-    """args.role's plan, explicit flags applied to the primary; None without --role. Never changes args and
-    prints nothing: `start` takes a route from it (take()). Refuses a missing table or entry, a --kind other
-    than the role's, and --fallback where it cannot apply."""
+    """args.role's plan, explicit flags applied to entry 1; None without --role. Never changes args and prints
+    nothing: `start` takes a route from it (take()). Refuses a missing table or entry, a --kind other than the
+    role's, the retired --fallback, and --route or --no-fallback where they cannot apply."""
     role = getattr(args, "role", None)
-    forced, forbidden = bool(getattr(args, "fallback", False)), bool(getattr(args, "no_fallback", False))
+    if getattr(args, "fallback", False) is True:
+        raise LaneError("--fallback is retired (#221): `start --role` walks the role's route chain by itself, and "
+                        "--route N starts its entry N as it is (--route 2: the former declared fallback)")
+    number = getattr(args, "route", None)
+    number = number if isinstance(number, int) and not isinstance(number, bool) else None
+    forbidden = getattr(args, "no_fallback", False) is True
     resume = getattr(args, "resume", None)
     if role is None:
-        if forced or forbidden:
-            raise LaneError("--fallback and --no-fallback need --role (the fallback is the role's, in its table)")
+        if number is not None or forbidden:
+            raise LaneError("--route and --no-fallback need --role (the chain is the role's, in its table)")
         return None
-    if forced and forbidden:
-        raise LaneError("--fallback and --no-fallback exclude each other")
-    if resume is not None and (forced or forbidden):
-        raise LaneError("--fallback and --no-fallback are refused with --resume: a resumed session keeps its own "
+    if number is not None and forbidden:
+        raise LaneError("--route and --no-fallback exclude each other")
+    if resume is not None and (number is not None or forbidden):
+        raise LaneError("--route and --no-fallback are refused with --resume: a resumed session keeps its own "
                         "harness (pass the --kind/--model it ran on)")
     path = path or table_path()
     # An EXPLICIT_ROLES role needs no table at all: without one it starts on the explicit flags (explicit_plan).
-    routes = {} if role in EXPLICIT_ROLES and not path.is_file() else load_table(path)
-    route = routes.get(role)
-    if route is None and role in EXPLICIT_ROLES:
-        return explicit_plan(args, role, path, forced, forbidden, resume)
-    if route is None:
+    chains = {} if role in EXPLICIT_ROLES and not path.is_file() else load_table(path)
+    chain = chains.get(role)
+    if chain is None and role in EXPLICIT_ROLES:
+        return explicit_plan(args, role, path, number, forbidden, resume)
+    if chain is None:
         raise LaneError(f"{path} has no [roles.{role}]: add it or pass --kind/--model/--effort (never another role's "
                         "route instead)")
-    if args.kind is not None and args.kind != route.kind:
-        raise LaneError(f"--kind {args.kind} differs from role {role}'s kind {route.kind} in {path}: its model and "
-                        "effort belong to that kind; drop --role and pass --kind/--model/--effort instead")
     explicit = tuple(name for name in ("model", "effort") if getattr(args, name) is not None)
-    if forced:
-        if route.fallback is None:
-            raise LaneError(f"--fallback: {path} declares no [roles.{role}.fallback]")
+    if number is not None:
         if explicit or args.kind is not None:
-            raise LaneError("--fallback takes the declared fallback route as it is: drop --kind, --model and --effort")
-    primary = Route(role, route.kind, args.model if args.model is not None else route.model,
-                    args.effort if args.effort is not None else route.effort)
-    off = ("none declared" if route.fallback is None else "--no-fallback" if forbidden
+            raise LaneError(f"--route {number} takes entry {number} of the chain as it is: drop --kind, --model and "
+                            "--effort")
+        if not 1 <= number <= len(chain):
+            raise LaneError(f"--route {number}: role {role}'s chain in {path} has {len(chain)} route(s) (1.."
+                            f"{len(chain)})")
+        return RoutePlan(role, chain, (), path, "pinned", f"--route {number}", pinned=number - 1)
+    first = chain[0]
+    if args.kind is not None and args.kind != first.kind:
+        raise LaneError(f"--kind {args.kind} differs from role {role}'s kind {first.kind} in {path}: its model and "
+                        "effort belong to that kind; drop --role and pass --kind/--model/--effort instead")
+    primary = Route(role, first.kind, args.model if args.model is not None else first.model,
+                    args.effort if args.effort is not None else first.effort)
+    off = ("none declared" if len(chain) == 1 else "--no-fallback" if forbidden
            else "--resume keeps its harness" if resume is not None
-           else f"explicit --{', --'.join(explicit)} pin the primary" if explicit else None)
-    mode = "forced" if forced else "off" if off else "auto"
-    return RoutePlan(role, primary, route.fallback, explicit, path, mode, off)
+           else f"explicit --{', --'.join(explicit)} pin route 1" if explicit else None)
+    return RoutePlan(role, (primary, *chain[1:]), explicit, path, "off" if off else "auto", off)
 
 
-def explicit_plan(args: argparse.Namespace, role: str, path: Path, forced: bool, forbidden: bool,
+def explicit_plan(args: argparse.Namespace, role: str, path: Path, number: int | None, forbidden: bool,
                   resume: str | None) -> RoutePlan:
     """An EXPLICIT_ROLES role without [roles.<role>] in `path`: the role is a capability (its record's grant), the
-    harness the caller's --kind, --model and --effort, all three; no fallback. Refused without them, naming both
+    harness the caller's --kind, --model and --effort, all three; no chain. Refused without them, naming both
     ways: an empty or whitespace-only flag counts as missing, never a silent harness default."""
     missing = [f"--{name}" for name in FIELDS if not (text_flag(args, name) or "").strip()]
     lacks = f"{path} has no [roles.{role}]" if path.is_file() else f"{path} does not exist (no [roles.{role}])"
@@ -315,18 +385,17 @@ def explicit_plan(args: argparse.Namespace, role: str, path: Path, forced: bool,
         raise LaneError(f"{lacks} and {', '.join(missing)} {'was' if len(missing) == 1 else 'were'} "
                         f"not passed (or blank): add [roles.{role}] to it, or pass --kind, --model and --effort with "
                         f"--role {role} (never another role's route instead)")
-    if forced:
-        raise LaneError(f"--fallback: {lacks}, so no fallback is declared: drop --fallback")
+    if number is not None:
+        raise LaneError(f"--route {number}: {lacks}, so no route chain is declared: drop --route")
     off = ("--no-fallback" if forbidden else "--resume keeps its harness" if resume is not None
            else f"no [roles.{role}]: explicit --kind, --model, --effort")
     primary = Route(role, args.kind, args.model, args.effort)
-    return RoutePlan(role, primary, None, FIELDS, path, "off", off, routed=False)
+    return RoutePlan(role, (primary,), FIELDS, path, "off", off, routed=False)
 
 
 def take(args: argparse.Namespace, route: Route) -> None:
     """Start on `route`: its kind, model and effort become the start's."""
     args.kind, args.model, args.effort = route.kind, route.model, route.effort
-
 
 
 @dataclass(frozen=True)
@@ -407,3 +476,86 @@ def check_billing(args: argparse.Namespace, billing: Billing | None = None) -> s
         if why is not None:
             raise LaneError(f"{what} is refused: metered = \"listed\" and {why} ({billing.source()})")
     return f"billing: {what} allowed (metered = \"{billing.metered}\", {billing.source()})"
+
+
+def verdict(role: str, route: Route, billing: Billing, path: Path) -> dict:
+    """`lane route`'s billing verdict of one chain entry, as check_billing would give it at a start by that role
+    from the table (no flags): {"metered", "verdict" ("subscription", "allowed" or "refused"), "detail"}."""
+    args = argparse.Namespace(kind=route.kind, model=route.model, effort=route.effort, role=role, resume=None,
+                              route_plan=argparse.Namespace(path=path, explicit=(), routed=True))
+    pi = pi_route(route.model) if route.kind == "pi" else None
+    try:
+        line = check_billing(args, billing)
+    except LaneError as error:
+        return {"metered": metered(route.kind, pi), "verdict": "refused", "detail": str(error)}
+    return {"metered": line is not None, "verdict": "allowed" if line else "subscription", "detail": line}
+
+
+def survey(role: str, chain: tuple[Route, ...], billing: Billing, path: Path) -> dict:
+    """One role's chain as `lane route` shows it: each entry's billing verdict, active quota marker and whether a
+    start now could take it, and the entry `start --role` would take now (login not checked: that needs the
+    harness) or why it would stop."""
+    from . import quota
+    rows, take_now, stops = [], None, None
+    walk = len(chain) > 1
+    for index, route in enumerate(chain):
+        marker = quota.active(route.kind, route.model)
+        bill = verdict(role, route, billing, path)
+        if marker and walk:
+            why = f"skipped: quota marker until {quota.until_text(marker['until'])}"
+        elif bill["verdict"] == "refused":
+            why = "stops the start: billing refused"
+        elif marker:
+            why = "marked, but the role's only route: a start takes it anyway, with a warning"
+        else:
+            why = "eligible"
+        rows.append({"index": index + 1, **route.fields(), "billing": bill,
+                     "marker": None if marker is None else {key: marker.get(key) for key in (
+                         "key", "until", "source", "origin", "cls", "how") if key in marker},
+                     "eligible": why == "eligible" or why.startswith("marked"), "why": why})
+        if take_now is None and stops is None and not (marker and walk):
+            if bill["verdict"] == "refused":
+                stops = f"entry {index + 1} is refused by billing: {bill['detail']}"
+            else:
+                take_now = index + 1
+    if take_now is None and stops is None:
+        stops = "every entry is skipped by a quota marker"
+    return {"role": role, "path": str(path), "metered": billing.metered, "routes": rows, "next": take_now,
+            "stops": stops}
+
+
+def route_main(args: argparse.Namespace) -> int:
+    """`lane route [role] [--json]`: read-only; each role's chain in this machine's table (or the one named), each
+    entry's billing verdict, active quota marker and eligibility, and the entry a start would take now."""
+    import json
+    path = table_path()
+    if not path.is_file():  # read_table's own error is about --role
+        raise LaneError(f"no routing table on this machine to show: {path} does not exist: copy "
+                        f"{EXAMPLE} from the Loomatic repository there and set your routes (with none, every lane "
+                        "starts on explicit --kind, --model and --effort)")
+    chains, billing = read_table(path)
+    roles = [args.role] if args.role else [role for role in ROLES if role in chains]
+    if args.role and args.role not in chains:
+        if args.role in EXPLICIT_ROLES:
+            raise LaneError(f"{path} has no [roles.{args.role}]: role {args.role} starts on explicit --kind, --model "
+                            "and --effort, with no chain")
+        raise LaneError(f"{path} has no [roles.{args.role}]")
+    views = [survey(role, chains[role], billing, path) for role in roles]
+    if args.json:
+        print(json.dumps(views, indent=2))
+        return 0
+    if not views:
+        print(f"no roles in {path}")
+    for view in views:
+        print(f"role {view['role']} ({view['path']}; metered = \"{view['metered']}\"):")
+        for row in view["routes"]:
+            shown = " / ".join(str(row[key]) for key in FIELDS if row.get(key))
+            bill = row["billing"]
+            billed = ("subscription" if bill["verdict"] == "subscription"
+                      else "metered, allowed" if bill["verdict"] == "allowed"
+                      else f"{'metered, ' if bill['metered'] else ''}refused: {bill['detail']}")
+            mark = " <- next" if row["index"] == view["next"] else ""
+            print(f"  {row['index']}. {shown}  [{billed}]  {row['why']}{mark}")
+        print(f"  a start --role {view['role']} now takes entry {view['next']} (its login checked then)"
+              if view["next"] else f"  a start --role {view['role']} now stops: {view['stops']}")
+    return 0

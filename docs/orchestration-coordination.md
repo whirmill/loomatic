@@ -48,7 +48,7 @@ below and prints the model line from its screen. Every root inside Herdr also na
   --dangerously-bypass-hook-trust` (embedded mode, plus the folder trust below); agy `--dangerously-skip-permissions
   --settings '{"agentMode":""}'` ([Antigravity](antigravity.md#lanes)); Pi as configured (its one-time Radius intro
   is marked shown by the managed Pi settings, [Pi harness](pi-harness.md)). Scope still comes from the assignment:
-  no paid smoke prompts, login automation or fallback route beyond a role's declared one
+  no paid smoke prompts, login automation or fallback route beyond a role's declared chain
   ([routing](orchestration-routing.md)), and no trust automation beyond the rule below.
 
 `lane close` closes only panes `start` recorded (`<lane>.lane`), never the tab; it refuses a working lane (`--wait`

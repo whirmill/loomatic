@@ -2,8 +2,8 @@
 
 Root default: the model and thinking level in settings.json. Preserve explicit user model/provider
 choices. Never use xhigh/max or automatic model/provider fallback. For the same
-model the original provider comes first; OpenRouter is an explicit alternative,
-never a fallback. Missing pricing is not free usage.
+model the original provider comes first; OpenRouter only explicitly or as a
+listed route. Missing pricing is not free usage.
 
 ## Root-only orchestration
 
@@ -14,10 +14,11 @@ custom schedulers or API bridges. The coordinator owns authority, integration,
 acceptance; delegation never broadens authority, nests coordinators only as deep
 as `LANE_MAX_DEPTH` allows (default 1); nothing changes model/provider, falls
 back or adds a paid run automatically, except `lane start --role` to a
-subscription fallback the user declared, always reported. Questions go back
+fallback route the user declared, metered only when listed, always reported.
+Questions go back
 to the coordinator, which answers in scope or asks the user via its
 question tool; never expect the user to watch another pane. Declined or
-deferred is not approval. A delegated root ends its assignment's result file
+deferred is not approval. A delegated root ends its result file
 with `RESULT: done` or `RESULT: BLOCKED <reason>`. Close a lane once its
 result is accepted. A remote lane has only its machine's logins.
 Answer the user in English in any session they talk to directly.

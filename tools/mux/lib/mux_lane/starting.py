@@ -27,7 +27,7 @@ from .forwarded import forwarded, parent_fields
 from .ledger import coordinator_pane
 from .guards import guard_mode
 from .results import lane_result
-from .routing import check_billing, take
+from .routing import Route, check_billing, take
 from .sessions import resume_argv
 from .state import (
     cwd_claim, identity_fields, lane_claim, log, prune_state, recorded_result_file, records_locked,
@@ -98,7 +98,7 @@ def json_answer(stdout: str) -> dict | None:
 
 
 def logged_out(kind: str, code: int, stdout: str, text: str) -> bool:
-    """Whether a login check's answer is a positive "logged out", the one failure a role's fallback may follow.
+    """Whether a login check's answer is a positive "logged out", the one failure a role's chain walk skips.
     Pi 1.9.1: exit 1 with its JSON status not_ready; claude: "loggedIn": false or "Not logged in"; codex: "Not
     logged in"; agy: "You are not logged into Antigravity", or no model at all. Only exit 0 or 1 (a usage error,
     a signal, a shim that found no program are never one), and never a crash, a network error or an older CLI."""
@@ -140,67 +140,97 @@ def preflight(kind: str, model: str | None, *, over_ssh: bool = False) -> str:
 
 
 def login_check(args: argparse.Namespace) -> dict:
-    """The login check of the start's route, here where the lane runs: {"login", "cwd"}. LoginFailed only for a
-    login answer. First the route's billing (routing.check_billing), once per attempted route: a refused one never
-    reaches a login, and nothing is created. A start forwarded here runs both here, under this machine's settings."""
-    if line := check_billing(args):
-        print(line, flush=True)
+    """The login check of the start's route, here where the lane runs: {"login", "cwd", "billing"}. LoginFailed
+    only for a login answer. First the route's billing (routing.check_billing), once per attempted route: a refused
+    one never reaches a login, and nothing is created; "billing" is the line an allowed metered route prints
+    (routed_check prints it, after its FALLBACK: line). A start forwarded here runs both here, under this machine's
+    settings."""
+    line = check_billing(args)
     cwd = Path(args.cwd).expanduser()
     if not cwd.is_dir():  # before anything is checked or created, on Herdr as the Rex runner checks it
         raise LaneError(f"{args.cwd} is not a directory on this machine")
-    return {"login": preflight(args.kind, args.model, over_ssh=forwarded() is not None), "cwd": str(cwd.resolve())}
+    return {"login": preflight(args.kind, args.model, over_ssh=forwarded() is not None), "cwd": str(cwd.resolve()),
+            "billing": line}
+
+
+def marker_text(marker: dict) -> str:
+    """Why a quota marker skips a route, as FALLBACK: lines and refusals say it."""
+    return (f"quota marker {marker['key']} until {quota.until_text(marker['until'])} "
+            f"({ctx.TOOL} quota clear {marker['key']} lifts it)")
+
+
+def skipped_text(skipped: list[tuple[Route, str]]) -> str:
+    return "; ".join(f"{route.shown()} ({why})" for route, why in skipped)
+
+
+def taken_record(plan, index: int, skipped: list[tuple[Route, str]]) -> dict | None:
+    """The record's `route` (start record, start event, status, history, result): the entry taken (1-based), the
+    chain's length and every entry skipped with its reason, or how it was pinned; None for entry 1 unskipped."""
+    if index == 0 and not skipped:
+        return None
+    return {"index": index + 1, "of": len(plan.routes),
+            "skipped": [{"route": route.fields(), "reason": " ".join(why.split())[:300]} for route, why in skipped],
+            **({"by": plan.off_reason} if plan.mode == "pinned" else {})}
+
+
+def announce(plan, index: int, skipped: list[tuple[Route, str]], answer: dict) -> None:
+    """What a start on `index` prints once its check passed: one FALLBACK: line naming every skip and the route
+    taken (any entry but 1), the billing: line of a metered route, then the route line."""
+    if index:
+        why = f"skipped {skipped_text(skipped)}" if skipped else str(plan.off_reason)
+        print(f"FALLBACK: role {plan.role}: {plan.primary.shown()} -> route {index + 1}/{len(plan.routes)} "
+              f"{plan.routes[index].shown()}: {why}", flush=True)
+    if answer.get("billing"):
+        print(answer["billing"], flush=True)
+    print(plan.line(index), flush=True)
 
 
 def routed_check(args: argparse.Namespace, check=login_check) -> dict:
-    """With --role (args.route_plan, routing.plan): take the primary, or its declared fallback when --fallback
-    forces it, an unexpired quota marker names the primary or the primary's login check fails; print the route
-    taken once, every switch as a FALLBACK: line, and keep the switch in args.fallback_from for the records. Then the
-    login check of the route taken (`check`: login_check here; a forwarded start's whole attempt on its machine,
-    forward_start)."""
+    """With --role (args.route_plan, routing.plan): walk the role's chain (an auto plan) from entry 1, skipping an
+    entry an unexpired quota marker names or whose login check answers "logged out" (LoginFailed); any other error,
+    a billing refusal among them, stops the start (fail closed). A pinned or off plan starts its one entry, a marker
+    only warned about. Print the route taken once (announce), every switch on one FALLBACK: line, and keep it in
+    args.route_taken for the records. `check`: login_check here; a forwarded start's whole attempt on its machine
+    (forward_start)."""
     plan = getattr(args, "route_plan", None)
     if plan is None:
-        return check(args)
-    primary, fallback = plan.primary, plan.fallback
-    marker = quota.active(primary.kind, primary.model)
-    reason = None
-    if plan.mode == "forced":
-        reason = "--fallback"
-    elif marker and plan.mode == "auto":
-        reason = (f"quota marker {marker['key']} until {quota.until_text(marker['until'])} "
-                  f"({ctx.TOOL} quota clear {marker['key']} lifts it)")
-    elif marker:
-        print(f"warning: quota marker {marker['key']} until {quota.until_text(marker['until'])} names this route; "
-              f"starting it anyway ({plan.off_reason})", flush=True)
-    if reason is None:
-        take(args, primary)
+        answer = check(args)
+        if answer.get("billing"):
+            print(answer["billing"], flush=True)
+        return answer
+    if plan.mode != "auto":
+        index = plan.pinned
+        route = plan.routes[index]
+        if marker := quota.active(route.kind, route.model):
+            print(f"warning: quota marker {marker['key']} until {quota.until_text(marker['until'])} names this "
+                  f"route; starting it anyway ({plan.off_reason})", flush=True)
+        take(args, route)
+        args.route_taken = taken_record(plan, index, [])
+        answer = check(args)
+        announce(plan, index, [], answer)
+        return answer
+    skipped: list[tuple[Route, str]] = []
+    for index, route in enumerate(plan.routes):
+        if marker := quota.active(route.kind, route.model):
+            skipped.append((route, marker_text(marker)))
+            continue
+        take(args, route)
+        args.route_taken = taken_record(plan, index, skipped)
         try:
             answer = check(args)
         except LoginFailed as error:
-            if plan.mode != "auto" or fallback is None:
+            skipped.append((route, f"login check failed: {' '.join(str(error).split())}"))
+            continue
+        except LaneError as error:
+            if not skipped:
                 raise
-            reason = f"login check failed: {' '.join(str(error).split())}"
-        else:
-            print(plan.line(primary), flush=True)
-            return answer
-    assert fallback is not None  # routing.plan: forced or auto only with a declared fallback
-    if held := quota.active(fallback.kind, fallback.model):  # the fallback's own marker (#221): skipped too
-        held_text = (f"quota marker {held['key']} until {quota.until_text(held['until'])} "
-                     f"({ctx.TOOL} quota clear {held['key']} lifts it)")
-        if plan.mode == "auto":
-            raise LaneError(f"role {plan.role}: the primary {primary.shown()} was skipped ({reason}) and the "
-                            f"fallback {fallback.shown()} is skipped too: {held_text}; nothing was started")
-        print(f"warning: {held_text} names the fallback; starting it anyway (--fallback)", flush=True)
-    take(args, fallback)
-    args.fallback_from = {"primary": primary.fields(), "reason": " ".join(reason.split())[:300]}
-    try:
-        answer = check(args)
-    except LaneError as error:
-        raise LaneError(f"role {plan.role}: the primary {primary.shown()} was skipped ({reason}) and the fallback "
-                        f"{fallback.shown()} fails too: {error}", error.code) from None
-    # Announced once the fallback's own login check passed: a failed one is the error above, with both reasons.
-    print(f"FALLBACK: role {plan.role}: {primary.shown()} -> {fallback.shown()}: {reason}", flush=True)
-    print(plan.line(fallback), flush=True)
-    return answer
+            raise LaneError(f"role {plan.role}: skipped {skipped_text(skipped)}, and route {index + 1}/"
+                            f"{len(plan.routes)} {route.shown()} fails: {error}", error.code) from None
+        announce(plan, index, skipped, answer)
+        return answer
+    args.route_taken = None
+    raise LaneError(f"role {plan.role}: every route of its chain is skipped: {skipped_text(skipped)}; nothing was "
+                    "started")
 
 
 def model_line(name: str, model: str | None, settle_s: float = 0) -> str:
@@ -548,8 +578,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # and, with role coordinator, the role to orchestrate (api.coordinator_lane reads these, the
                 # status tree and close --cascade the `parent`; depth_refusal bounded the depth).
                 **lane_depth(role),
-                # The role's primary it switched from and why (routed_check): shown by status, history, result.
-                **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),
+                # The chain entry it took when not entry 1, with every skip and why (routed_check): shown by
+                # status, history, result.
+                **({"route": taken} if (taken := getattr(args, "route_taken", None)) else {}),
                 **({"resume": resume} if resume else {}),
                 # A start forwarded from another machine: its coordinator pane is on that machine (never judged here),
                 # and so is its parent lane, when a coordinator lane started it (D3).
@@ -570,15 +601,17 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             state_path(args.name, ".sent").unlink(missing_ok=True)
             ledger.append(args.name, "start", pane=pane, coordinator=coordinator, kind=args.kind, cwd=cwd,
                           model=args.model, by=coordinator,
-                          role=getattr(args, "role", None), fallback=getattr(args, "fallback_from", None),
+                          role=getattr(args, "role", None), route=getattr(args, "route_taken", None),
                           **({"resumed": True} if resume else {}), **identity_fields(data))
             if event := getattr(args, "admission_event", None):  # a lane_admission warning, or --force over budget
                 ledger.append(args.name, "admission", by=coordinator, **event)
         log(state_path(args.name, ".log"), f"started tab={tab} pane={pane} kind={args.kind}"
                                            + (f" for {envelope.machine}" if envelope is not None else "")
                                            + (" resumed its session" if resume else "")
-                                           + (f" fallback from {'/'.join(fallback['primary'].values())}"
-                                              if (fallback := getattr(args, "fallback_from", None)) else ""))
+                                           + (f" on route {taken['index']}/{taken['of']} of role {args.role}"
+                                              + "".join(f", skipped {'/'.join(item['route'].values())}"
+                                                        for item in taken["skipped"])
+                                              if (taken := getattr(args, "route_taken", None)) else ""))
         try:
             mux.start_agent(args.name, args.kind, pane, env, argv)
             started = True
@@ -636,10 +669,10 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
 
 
 def forward_start(args: argparse.Namespace) -> int:
-    """`start --machine M`: the role resolved here (routing.plan, the quota markers, the declared fallback:
+    """`start --machine M`: the role resolved here (routing.plan, the quota markers, the route chain:
     starting.routed_check), each attempted route forwarded with its role label and the coordinator's trust decision;
     the target checks its billing and login there and refuses before creating anything. A login refusal there moves
-    an auto plan to its fallback, as a local start's. The pointer is written once the lane runs there."""
+    an auto plan to its next entry, as a local start's. The pointer is written once the lane runs there."""
     if (reason := existing_lane(args.name)) and (start_record(args.name) is not None or forwarding.pointer(args.name)):
         raise LaneError(reason)
     target = forwarding.resolve(args.machine)
@@ -651,16 +684,18 @@ def forward_start(args: argparse.Namespace) -> int:
     plan = getattr(args, "route_plan", None)
     origins: dict[str, str] | None = None  # the coordinator's trust decision, read once for a kind with a dialog
     started: dict = {}
+    attempts = 0
 
     def attempt(_args: argparse.Namespace) -> dict:
-        nonlocal origins
-        if getattr(args, "fallback_from", None) is not None:
-            # A fallback attempt: this machine's remote pause asked again (cli asked it before the primary's), so a
-            # pause made since never sends the fallback over SSH.
+        nonlocal origins, attempts
+        attempts += 1
+        if attempts > 1:
+            # A later entry's attempt: this machine's remote pause asked again (cli asked it before the first), so
+            # a pause made since never sends the next route over SSH.
             from .pausing import start_refusal
             if reason := start_refusal(None, fallback=True):
                 raise LaneError(reason)
-        # Per attempt: a fallback (Pi -> Claude) gets the trust decision its own kind needs, never the primary's.
+        # Per attempt: a later entry (Pi -> Claude) gets the trust decision its own kind needs, never entry 1's.
         trust: dict[str, str] = {}
         if args.kind in ("claude", "agy", "codex"):
             if origins is None:
@@ -673,7 +708,7 @@ def forward_start(args: argparse.Namespace) -> int:
                 argv += [flag, value]
         argv += [flag for flag, given in (("--force", args.force), ("--share-cwd", args.share_cwd)) if given]
         route = {"role": getattr(args, "role", None), "trust": trust, **parent_route(),
-                 "fallback_from": getattr(args, "fallback_from", None),
+                 "taken": getattr(args, "route_taken", None),
                  "routed": bool(plan.routed) if plan is not None else None,
                  "explicit": list(plan.explicit) if plan is not None else []}
         command = forwarding.Command(argv, lanes=[args.name], start=route, caller={"session": session} if session else {})

@@ -2,8 +2,8 @@
 
 Root default: {{runtime.pi}}. Preserve explicit user model/provider
 choices. Never use xhigh/max or automatic model/provider fallback. For the same
-model the original provider comes first; OpenRouter is an explicit alternative,
-never a fallback. Missing pricing is not free usage.
+model the original provider comes first; OpenRouter only explicitly or as a
+listed route. Missing pricing is not free usage.
 
 ## Root-only orchestration
 

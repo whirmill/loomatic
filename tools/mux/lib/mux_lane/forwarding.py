@@ -5,7 +5,7 @@
   launcher's backend's first), reached through the shared SSH runner's policy (mux_shared.ssh_argv) as
   `lane forwarded --interface N`, its envelope one JSON line on stdin: argv never passes through a shell
   unquoted, and a local file argument (`brief --task`, `send --file`, `put`'s source) travels in it.
-- `start --machine M` resolves the role here (routing.plan, the quota markers, the declared fallback) and forwards
+- `start --machine M` resolves the role here (routing.plan, the quota markers, the route chain) and forwards
   the route it took with its label; the target checks billing and login there (its own settings), never resolves a
   role, and records the coordinator from the envelope (this machine and its pane), never from a pane variable. A
   started lane leaves a pointer here (`<lane>.forward`: its machine and its block's identity); every later command
@@ -555,7 +555,7 @@ def status_rows(coordinators: set[str] | None) -> tuple[list[dict], list[str]]:
                                 "the pointer)" if not failed else f"unknown: {label} not answering",
                        "marks": [], "warnings": [], "result": None, "result_file": None, "owed": [], "told": None,
                        "jobs": None, "heavy": [], "depth": record.get("depth") or 1, "parent": record.get("parent"),
-                       "role": record.get("role"), "fallback": None, "branch": record.get("branch"),
+                       "role": record.get("role"), "route": None, "branch": record.get("branch"),
                        "coordinator": record.get("coordinator"), "orphaned": False, "own_job": None,
                        "situation": None, "last_event": ""}
             armed = running_wait(state_path(lane, ".pid"), lane) or running_wait(state_path(lane, ".watch"), lane)

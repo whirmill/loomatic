@@ -5,20 +5,23 @@
 # --kind, --model and --effort and prints the route it used.
 #
 # Rules:
-# - One route per role: `kind` (agy, claude, codex or pi), optional `model` and `effort`. Any other key
-#   (an alternative, a list) is refused.
-# - At most one fallback per role, [roles.<role>.fallback], with the same keys and checks. It is never the
-#   role's own route, never has a fallback of its own, and a pi fallback is <provider>/<model> with a
-#   subscription provider (PI_SUBSCRIPTIONS in tools/mux/lib/mux_lane/routing.py); any other provider is refused.
-#   `lane start --role R` takes it only when the primary's login check says it is not logged in, or an
-#   unexpired quota marker names the primary (`lane quota --help`), or with --fallback; it always prints a
-#   `FALLBACK:` line with the reason and records it. --no-fallback forbids it. Nothing else is substituted:
-#   a missing CLI, a timeout, an invalid model or a failed fallback stops the start, and a running lane is
-#   never restarted on another route.
+# - A role is one route, [roles.<role>] with `kind` (agy, claude, codex or pi), optional `model` and `effort`, or
+#   an ordered route chain, [[roles.<role>.routes]] (the same keys per entry; below): entry 1 is its primary, the
+#   others its declared fallbacks, at most 6 entries, never two identical. A role is never both; any other key
+#   (an alternative, a nested route) is refused.
+# - `lane start --role R` walks the chain: it skips an entry an unexpired quota marker names (`lane quota --help`)
+#   or whose login check says it is not logged in, takes the first that passes and, for any entry but 1, prints one
+#   `FALLBACK:` line naming every skip and records it. Anything else (a billing refusal, a missing CLI, a timeout,
+#   an invalid model) stops the start, and a running lane is never restarted on another route. --route N takes
+#   entry N as it is; --no-fallback, explicit --model/--effort and --resume pin entry 1. `lane route` shows it.
+# - A fallback entry (2 and later) on pi is <provider>/<model>; a metered one (a Pi provider outside
+#   PI_SUBSCRIPTIONS in tools/mux/lib/mux_lane/routing.py) must be in [[billing.listed]] for its role, else the
+#   table is refused: the listing is your consent to that route being taken by itself.
+# - The former single fallback, [roles.<role>.fallback], is read for one release as entry 2, with a warning.
 # - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort.
 # - `effort` is never above [billing] max_effort (below; default high), here or on the command line.
-# - Explicit --model and --effort on the command line win over the table and pin the primary (no automatic
-#   fallback); an explicit --kind must be the role's own.
+# - Explicit --model and --effort on the command line win over the table and pin entry 1 (no walk); an explicit
+#   --kind must be the role's own.
 # - A pi route needs `model` (Pi's login check needs it). agy model IDs may carry the effort, so leave
 #   `effort` out there.
 # - Without a `model`, the harness starts with the default of its own settings.
@@ -31,7 +34,8 @@
 # - metered: a metered route is a Pi provider outside PI_SUBSCRIPTIONS (billed per use; an aggregator such as
 #   OpenRouter always). "deny" refuses every one; "listed" allows only a [[billing.listed]] route started by its
 #   role from this table (never with an explicit --model/--effort, --resume or without --role); "allow" allows
-#   them all. A metered route never starts with --machine for now.
+#   them all. With --machine the machine the lane runs on checks its own settings. A metered fallback entry of a
+#   chain must be listed whatever `metered` says ("deny" still refuses it when a start reaches it).
 # - max_effort: the highest effort a start may ask for (--effort, a table route, a Pi `:<thinking>` suffix).
 # Set a credit limit on every metered provider key you use.
 [billing]
@@ -52,9 +56,15 @@ kind = "pi"
 model = "<provider>/<model>"   # set your Pi model: a pi route without one is refused
 effort = "high"
 
-# Optional: one declared fallback, taken only as the rules above say and always reported. For example
-# another harness on your own subscription (an agy model ID carries the effort):
-# [roles.review.fallback]
+# Optional: a route chain instead of the single route above (replace the whole [roles.review] table with it),
+# walked only as the rules above say and always reported. For example another harness on your own
+# subscription after the Pi route (an agy model ID carries the effort):
+# [[roles.review.routes]]
+# kind = "pi"
+# model = "<provider>/<model>"
+# effort = "high"
+#
+# [[roles.review.routes]]
 # kind = "agy"
 # model = "<model>"
 

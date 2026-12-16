@@ -16,8 +16,8 @@ every command on it goes there.
 ## Start
 
 - Check `REX_BLOCK` or `HERDR_ENV=1`, else stop and say so. Keep the requested harness, account and model. No fallback
-  but a role's declared subscription route (`FALLBACK:`, `lane quota --help`); an unavailable or logged-out target is a
-  blocker.
+  but a later entry of a role's declared route chain (metered only when listed; `FALLBACK:`, `lane route`); an
+  unavailable or logged-out target is a blocker.
 - `lane start <name> --role writer|review|ops --cwd <worktree>` routes by the machine's table
   (else `--kind agy|claude|codex|pi`, `--model`, `--effort`; explicit flags win) and prints the model line: check it
   before prompting. Exit code 3 is a startup dialog: handle it as under Questions. Full access removes prompts, not limits.

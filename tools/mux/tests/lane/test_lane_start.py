@@ -158,7 +158,7 @@ class LifecycleStartTests(LifecycleTestCase):
 
     def test_role_refusals_create_nothing(self) -> None:
         # Unknown role, no table, no entry, xhigh/max, a fallback that is no table, a list, another kind: refused, no
-        # substitute (the fallback table's own rules: test_lane_fallback.py).
+        # substitute (the chain's own rules: test_lane_fallback.py).
         writer = '[roles.writer]\nkind = "claude"\nmodel = "claude-opus-5-5"\n'
         cases = (
             (self.ROUTES, ["--role", "reviewer"], "invalid choice: 'reviewer'"),
@@ -213,28 +213,34 @@ class LifecycleStartTests(LifecycleTestCase):
     def test_the_example_routing_table_is_valid_and_neutral(self) -> None:
         routing = lane_module("routing")
         example = ROOT / "tools/mux/routing.example.toml"
-        routes = routing.load_table(example)
-        self.assertEqual(set(routes), set(routing.ROLES))
-        flat = list(routes.values())
+        chains = routing.load_table(example)
+        self.assertEqual(set(chains), set(routing.ROLES))
+        flat = [route for chain in chains.values() for route in chain]
         self.assertTrue(all(route.effort not in routing.REFUSED_EFFORTS for route in flat))
         # No account, plan or model of anyone's: the Pi routes carry the placeholder, the others no model.
-        self.assertEqual({role: route.model for role, route in routes.items()},
-                         {"writer": None, "review": "<provider>/<model>", "ops": None, "coordinator": None})
-        self.assertTrue(all(route.fallback is None for route in flat), "a fallback is only an example")
+        self.assertEqual({role: [route.model for route in chain] for role, chain in chains.items()},
+                         {"writer": [None], "review": ["<provider>/<model>"], "ops": [None], "coordinator": [None]})
+        self.assertTrue(all(len(chain) == 1 for chain in chains.values()), "a chain is only an example")
         settings = "\n".join(line.split("#", 1)[0] for line in example.read_text().splitlines()).lower()
         for personal in ("opus", "gpt-", "gemini", "deepseek", "openrouter", "google-ai-ultra", "openai-codex",
                          "ultra"):
             self.assertNotIn(personal, settings)
-        # The commented review fallback is a valid example once uncommented.
+        # The commented review chain is a valid example once uncommented in place of the single review route.
         raw = example.read_text()
-        review_block = '# [roles.review.fallback]\n# kind = "agy"\n# model = "<model>"'
-        self.assertIn(review_block, raw)
-        uncommented = raw.replace(review_block, '[roles.review.fallback]\nkind = "agy"\nmodel = "<model>"', 1)
+        single = ('[roles.review]   # read-only reviews (prefer another vendor than the writer\'s)\nkind = "pi"\n'
+                  'model = "<provider>/<model>"   # set your Pi model: a pi route without one is refused\n'
+                  'effort = "high"\n')
+        chain_block = ('# [[roles.review.routes]]\n# kind = "pi"\n# model = "<provider>/<model>"\n# effort = "high"\n#\n'
+                       '# [[roles.review.routes]]\n# kind = "agy"\n# model = "<model>"\n')
+        self.assertIn(single, raw)
+        self.assertIn(chain_block, raw)
+        uncommented = raw.replace(single, "", 1).replace(
+            chain_block, "\n".join(line[2:] for line in chain_block.splitlines()) + "\n", 1)
         table = Path(self.tmp.name) / "routing.toml"
         table.write_text(uncommented)
         loaded = routing.load_table(table)
-        fallback = loaded["review"].fallback
-        self.assertEqual((fallback.kind, fallback.model, fallback.effort), ("agy", "<model>", None))
+        self.assertEqual([(route.kind, route.model, route.effort) for route in loaded["review"]],
+                         [("pi", "<provider>/<model>", "high"), ("agy", "<model>", None)])
         self.assertEqual(routing.table_path({"HOME": "/h"}), Path("/h/.config/mux/routing.toml"))
         self.assertEqual(routing.table_path({"HOME": "/h", "XDG_CONFIG_HOME": "/x"}), Path("/x/mux/routing.toml"))
 

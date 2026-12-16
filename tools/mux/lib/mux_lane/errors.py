@@ -23,4 +23,4 @@ class StateLockBusy(LaneError):
 
 class LoginFailed(LaneError):
     """The harness's own login check ran and reported no usable login (not a missing CLI, a timeout, an invalid
-    model or a missing cwd): the one preflight failure a role's declared fallback may follow."""
+    model or a missing cwd): the one preflight failure a role's chain walk skips (and a quota marker)."""

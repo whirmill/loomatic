@@ -323,7 +323,7 @@ def cleanup(scratch: Path, lanes: list[str]) -> None:
 
 
 def forwarded_route(args, envelope: Envelope) -> None:
-    """A forwarded start's route as the coordinator resolved it: its role label and fallback for the record, and what
+    """A forwarded start's route as the coordinator resolved it: its role label and chain entry for the record, and what
     this machine's billing check needs (its own table, whether the role had a table route, the explicit flags)."""
     from .config import ROLES
     from .errors import LaneError
@@ -336,8 +336,11 @@ def forwarded_route(args, envelope: Envelope) -> None:
     args.route_plan = None
     if (parent := forwarded_parent(envelope)) is not None:
         ctx.SUB = parent
-    if isinstance(route.get("fallback_from"), dict):
-        args.fallback_from = route["fallback_from"]
+    if isinstance(route.get("taken"), dict):  # the chain entry the coordinator took, for this record
+        args.route_taken = route["taken"]
+    elif isinstance(route.get("fallback_from"), dict):  # a coordinator from before the route chains (#221)
+        from .results import route_of
+        args.route_taken = route_of({"fallback": route["fallback_from"]})
     if args.role is not None:
         explicit = tuple(str(item) for item in route.get("explicit") or [])
         # Fails closed: only a coordinator that says the role had a table route makes it a routed one (a listed
