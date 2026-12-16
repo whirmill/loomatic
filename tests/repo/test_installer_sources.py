@@ -31,6 +31,7 @@ REPO = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO / ".github/workflows"
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 BASELINE = load_settings(REPO / "dotfiles/pi/.pi/agent/settings.json")
+
 # The installer suites' harnesses, for the checks moved out of them that install the checkout's real trees.
 sys.path.insert(0, str(REPO / "installer/tests"))
 from test_bootstrap_python_pin import (  # noqa: E402
@@ -91,6 +92,52 @@ class SshSourcesTests(unittest.TestCase):
                 values = dict(line.split(" ", 1) for line in output.splitlines() if " " in line)
                 self.assertNotIn("identityagent", values)
                 self.assertEqual(values.get("hostname"), host)
+
+
+class ManagedConfigSourcesTests(unittest.TestCase):
+    """From installer/tests/test_install_selection.py (test_the_managed_configs_keep_their_guards): the opt-in Posting
+    and Harlequin configs keep their secret and privacy guards. A security guard runs on the real files: the installer's
+    unit installs from a fixture copy of them and no longer runs on a dotfiles change."""
+
+    POSTING = "dotfiles/posting/.config/posting/config.yaml"
+    HARLEQUIN = "dotfiles/harlequin/.config/harlequin/config.toml"
+
+    def check_guards(self, repo: Path) -> None:
+        posting = (repo / self.POSTING).read_text()
+        for line in ("theme: dracula", "use_host_environment: false", "hide_secrets_in_value_preview: true"):
+            self.assertIn(line, posting)
+        text = (repo / self.HARLEQUIN).read_text()
+        self.assertEqual(tomllib.loads(text), {"default_profile": "local", "profiles": {
+            "local": {"adapter": "postgres", "host": "127.0.0.1", "theme": "dracula"}}})
+        # The exact table above admits no user, password, passfile or conn_str key; no URL hides in a comment either.
+        self.assertNotIn("://", text)
+
+    def test_the_managed_configs_keep_their_guards(self) -> None:
+        self.check_guards(REPO)
+
+    def test_a_planted_leak_in_a_copy_of_the_real_configs_fails_the_guards(self) -> None:
+        # The guard bites on the real files' content: each leak planted in a scratch copy of them fails it.
+        plants = {
+            "posting secret preview": (self.POSTING, "hide_secrets_in_value_preview: true",
+                                       "hide_secrets_in_value_preview: false"),
+            "posting host environment": (self.POSTING, "use_host_environment: false", "use_host_environment: true"),
+            "harlequin password": (self.HARLEQUIN, 'host = "127.0.0.1"', 'host = "127.0.0.1"\npassword = "hunter2"'),
+            "harlequin URL comment": (self.HARLEQUIN, 'host = "127.0.0.1"',
+                                      'host = "127.0.0.1"\n# postgres://user:secret@db.example/app'),
+        }
+        with tempfile.TemporaryDirectory() as raw:
+            copy = Path(raw)
+            for relative in (self.POSTING, self.HARLEQUIN):
+                (copy / relative).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(REPO / relative, copy / relative)
+            self.check_guards(copy)  # the unchanged copy passes
+            for name, (relative, line, planted) in plants.items():
+                original = (copy / relative).read_text()
+                self.assertIn(line, original, name)
+                (copy / relative).write_text(original.replace(line, planted, 1))
+                with self.subTest(name), self.assertRaises(AssertionError):
+                    self.check_guards(copy)
+                (copy / relative).write_text(original)
 
 
 class RetiredSurfacesTests(unittest.TestCase):
