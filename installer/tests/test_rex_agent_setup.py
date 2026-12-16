@@ -261,12 +261,13 @@ class RexAgentSetupTests(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_a_linux_rex_host_runs_the_setup_and_syncs_no_macos_file(self) -> None:
-        # On Linux the rex component is a default and pulls the pinned server binary, not the macOS cask; its sync
-        # roots are macOS files, so it copies none and only runs rex skill setup (against ~/.local/bin/rex there).
+        # On Linux the rex component is a default and pulls the pinned server binary (its package step, installer/
+        # mise.toml's http:rex), not the macOS cask; its sync roots are macOS files, so it copies none and only runs
+        # rex skill setup (against ~/.local/bin/rex there).
         app = self.app()
         app.platform = LinuxPlatform(key="linux")  # as detect_platform sets it
         self.assertIn("rex", app.default_components())
-        self.assertIn("rex", app.component_dependencies(["rex"]))
+        self.assertEqual(app.package_selection(["rex"])["mise"], ["http:rex"])
         self.assertNotIn("rex-app", app.component_dependencies(["rex"]))
         self.assertEqual(app.sync_roots_for_platform(MANIFEST["components"]["rex"]), [])
         output = io.StringIO()

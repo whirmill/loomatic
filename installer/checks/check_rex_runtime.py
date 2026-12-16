@@ -3,7 +3,7 @@
 
 It checks, in this home ($HOME):
 - the `rex` command resolves (the rex component's ~/.local/bin/rex shim, or $REX_BIN_DIR/rex inside Rex)
-  and `rex version --json` reports a version, the Linux pin's ([dependencies.rex]): a different one fails on
+  and `rex version --json` reports a version, the Linux pin's (installer/mise.toml's http:rex): a different one fails on
   Linux (the pinned binary drifted) and warns on macOS (Rex.app updated itself: move the pin);
 - `rex <command> --help` still lists every flag the mux helpers pass (CLI below), offline;
 - the managed ~/.config/rex/init.lua passes `rex config check` (this rex binary loads the file; no server);
@@ -42,7 +42,17 @@ MUX_LIB = ".local/lib/mux"
 # other tools/mux/lib entry but the other backend's is shared, and a stale one is a warning.
 OWN = ("mux_rex", "mux_job")
 OTHER_BACKEND = ("mux_herdr",)
-PIN = tomllib.loads((ROOT / "installer/manifest.toml").read_text())["dependencies"]["rex"]["pinned_version"]
+
+
+def mise_pin(key: str, repo: Path = ROOT) -> str:
+    """key's version in repo's installer/mise.toml: a plain "x.y.z" entry, or a table's version (a key with options,
+    such as http: or github: ones), as the installer reads it (package_lists)."""
+    entry = tomllib.loads((repo / "installer/mise.toml").read_text())["tools"][key]
+    return str(entry["version"] if isinstance(entry, dict) else entry)
+
+
+# The Linux pin: the rex component installs installer/mise.toml's http:rex there (macOS has Rex.app).
+PIN = mise_pin("http:rex")
 # command -> flags the mux helpers (mux_rex, the Rex lane backend, rex_agents) pass; each must stay in its --help.
 CLI = {
     ("ls",): ("--json", "--short"),
@@ -132,7 +142,7 @@ def check_version(binary: str, warnings: list[str], platform: str = sys.platform
     if version != PIN:
         if platform.startswith("linux"):
             raise CheckError(f"rex {version} is not the pinned rex {PIN}: reinstall the pin (python3 installer/sync.py "
-                             "deps install --yes --dependencies rex)")
+                             "install --yes --components rex)")
         warnings.append(f"Rex.app reports rex {version}, the Linux pin is {PIN}: move the pin with it (docs/rex.md)")
     return version
 

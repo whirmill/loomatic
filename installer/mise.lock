@@ -31,6 +31,35 @@ checksum_source = "mise-versions"
 url = "https://github.com/Azure/kubelogin/releases/download/v0.2.22/kubelogin-darwin-amd64.zip"
 url_api = "https://api.github.com/repos/Azure/kubelogin/releases/assets/673072096"
 
+[[tools."aqua:anthropics/claude-code"]]
+version = "2.1.341"
+backend = "aqua:anthropics/claude-code"
+specifiers = ["2.1.341"]
+
+[tools."aqua:anthropics/claude-code"."platforms.linux-arm64"]
+checksum = "sha256:8fd849094d117f317b5ccff24bc397edce7dc82f3bfda440c2b33045d2e7193d"
+checksum_source = "mise-versions"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.341/claude-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/856634956"
+
+[tools."aqua:anthropics/claude-code"."platforms.linux-x64"]
+checksum = "sha256:524fc7cbeff59b7a862634f3aabe953f3597c8c381fab92e1ffaf06e149c483f"
+checksum_source = "mise-versions"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.341/claude-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/856635621"
+
+[tools."aqua:anthropics/claude-code"."platforms.macos-arm64"]
+checksum = "sha256:9a5058c7230d88e2fcfa19626412f52a3b678d59d8fbeff67a7b0984739544ee"
+checksum_source = "mise-versions"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.341/claude-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/856634957"
+
+[tools."aqua:anthropics/claude-code"."platforms.macos-x64"]
+checksum = "sha256:1765e36a90c770114ea359c1f1a3a90e6796ffe57e00b11653494c3e6393b8ac"
+checksum_source = "mise-versions"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.341/claude-darwin-x64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/856634961"
+
 [[tools."aqua:argoproj/argo-cd"]]
 version = "3.6.6"
 backend = "aqua:argoproj/argo-cd"
@@ -268,6 +297,35 @@ checksum_source = "mise-versions"
 url = "https://github.com/nektos/act/releases/download/v0.2.99/act_Darwin_x86_64.tar.gz"
 url_api = "https://api.github.com/repos/nektos/act/releases/assets/802523671"
 
+[[tools."aqua:openai/codex"]]
+version = "0.177.1"
+backend = "aqua:openai/codex"
+specifiers = ["0.177.1"]
+
+[tools."aqua:openai/codex"."platforms.linux-arm64"]
+checksum = "sha256:0524f51c4a8a70af7d34b233fe637fb766283b6aa9803f73d4d9bbf0d8cde305"
+checksum_source = "mise-versions"
+url = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-aarch64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/openai/codex/releases/assets/863936796"
+
+[tools."aqua:openai/codex"."platforms.linux-x64"]
+checksum = "sha256:adddda54e486a41e38b700771d4bb0da1a1d51cc77a2b57dbd0ebfb08f06abf3"
+checksum_source = "mise-versions"
+url = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/openai/codex/releases/assets/863942944"
+
+[tools."aqua:openai/codex"."platforms.macos-arm64"]
+checksum = "sha256:1a293515c27c7208504829f27ccdbdff2d67061c4d9af88f848455e9d3648d02"
+checksum_source = "mise-versions"
+url = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/openai/codex/releases/assets/863933627"
+
+[tools."aqua:openai/codex"."platforms.macos-x64"]
+checksum = "sha256:4a0fde4cb6eba874cf718fccb4900c7648001ad51a618ba9c5e9282ea349591e"
+checksum_source = "mise-versions"
+url = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/openai/codex/releases/assets/863939473"
+
 [[tools."aqua:stern/stern"]]
 version = "1.35.0"
 backend = "aqua:stern/stern"
@@ -349,6 +407,35 @@ provenance = "github-attestations"
 checksum = "sha256:90779aa873837b2dff8eb3361bd27950303914c24265a59cae0a0d0629d71585"
 url = "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-x86_64.zip"
 url_api = "https://api.github.com/repos/JohnnyMorganz/StyLua/releases/assets/628184646"
+provenance = "github-attestations"
+
+[[tools."github:herdrdev/herdr"]]
+version = "0.9.5"
+backend = "github:herdrdev/herdr"
+specifiers = ["0.9.5"]
+
+[tools."github:herdrdev/herdr"."platforms.linux-arm64"]
+checksum = "sha256:17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64"
+url_api = "https://api.github.com/repos/herdrdev/herdr/releases/assets/640898231"
+provenance = "github-attestations"
+
+[tools."github:herdrdev/herdr"."platforms.linux-x64"]
+checksum = "sha256:14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64"
+url_api = "https://api.github.com/repos/herdrdev/herdr/releases/assets/640898235"
+provenance = "github-attestations"
+
+[tools."github:herdrdev/herdr"."platforms.macos-arm64"]
+checksum = "sha256:fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-aarch64"
+url_api = "https://api.github.com/repos/herdrdev/herdr/releases/assets/640898230"
+provenance = "github-attestations"
+
+[tools."github:herdrdev/herdr"."platforms.macos-x64"]
+checksum = "sha256:5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-x86_64"
+url_api = "https://api.github.com/repos/herdrdev/herdr/releases/assets/640898229"
 provenance = "github-attestations"
 
 [[tools."github:supabase-community/postgres-language-server"]]
@@ -438,6 +525,43 @@ url_api = "https://api.github.com/repos/warrensbox/terraform-switcher/releases/a
 version = "0.25.0"
 backend = "go:golang.org/x/tools/gopls"
 specifiers = ["0.25.0"]
+
+[[tools."http:antigravity-cli"]]
+version = "1.5.28"
+backend = "http:antigravity-cli"
+specifiers = ["1.5.28"]
+
+[tools."http:antigravity-cli".options]
+rename_exe = "agy"
+
+[tools."http:antigravity-cli"."platforms.linux-arm64"]
+checksum = "sha256:5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479"
+url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz"
+
+[tools."http:antigravity-cli"."platforms.linux-x64"]
+checksum = "sha256:b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613"
+url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz"
+
+[tools."http:antigravity-cli"."platforms.macos-arm64"]
+checksum = "sha256:ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca"
+url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz"
+
+[tools."http:antigravity-cli"."platforms.macos-x64"]
+checksum = "sha256:ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271"
+url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz"
+
+[[tools."http:rex"]]
+version = "1.0.1"
+backend = "http:rex"
+specifiers = ["1.0.1"]
+
+[tools."http:rex"."platforms.linux-arm64"]
+checksum = "sha256:8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea"
+url = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-arm64.tar.gz"
+
+[tools."http:rex"."platforms.linux-x64"]
+checksum = "sha256:5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac"
+url = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz"
 
 [[tools."npm:@microsoft/compose-language-service"]]
 version = "1.0.0"

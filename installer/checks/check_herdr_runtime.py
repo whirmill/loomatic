@@ -31,7 +31,17 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
+
+
+def mise_pin(key: str, repo: Path = ROOT) -> str:
+    """key's version in repo's installer/mise.toml: a plain "x.y.z" entry, or a table's version (a key with options,
+    such as http: or github: ones), as the installer reads it (package_lists)."""
+    entry = tomllib.loads((repo / "installer/mise.toml").read_text())["tools"][key]
+    return str(entry["version"] if isinstance(entry, dict) else entry)
+
+
+# The herdr pin: the herdr component installs installer/mise.toml's github:herdrdev/herdr.
+PINNED = mise_pin("github:herdrdev/herdr")
 
 # command -> flags the helpers pass
 CLI = {
@@ -193,8 +203,8 @@ def check_config(home: Path, warnings: list[str]) -> str:
 
 def main() -> int:
     if not shutil.which("herdr"):
-        fail("herdr is not on PATH; install the herdr dependency first")
-    pinned = MANIFEST["dependencies"]["herdr"]["pinned_version"]
+        fail("herdr is not on PATH; install the herdr component first (python3 installer/sync.py install --yes --components herdr)")
+    pinned = PINNED
     version = run("--version").strip()
     if version != f"herdr {pinned}":
         fail(f"installed {version!r} differs from the pinned herdr {pinned}; update the pin and this check together")

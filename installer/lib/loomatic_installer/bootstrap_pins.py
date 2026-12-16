@@ -1,8 +1,8 @@
 """Pin freshness: each pinned_version in the manifest against the latest upstream release.
 
 A maintenance report, never part of the gate: it reads the manifest, makes at most one
-unauthenticated request per upstream source (GitHub releases, the npm registry, PyPI,
-Rex's release index), and changes nothing. Moving a pin stays a repository change,
+unauthenticated request per upstream source (GitHub releases, the npm registry, PyPI),
+and changes nothing. Moving a pin stays a repository change,
 together with its URLs, digests and resolution cutoff (uv --exclude-newer, npm --before),
 which the report shows as they are.
 """
@@ -20,12 +20,9 @@ from typing import Any
 TIMEOUT = 15
 USER_AGENT = "loomatic-pin-freshness"
 GITHUB_RELEASE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/releases/download/")
-# Pins whose upstream the default installer does not name (vendor download hosts).
-UPSTREAM_OVERRIDES: dict[str, tuple[str, str]] = {
-    "claude-code": ("npm", "@anthropic-ai/claude-code"),
-    "antigravity-cli": ("none", "no public release index for its storage.googleapis.com archives"),
-    "rex": ("superlogical", "rex/stable"),  # its artifacts are addressed by commit; the index names the version
-}
+# Pins whose upstream the default installer does not name (vendor download hosts). The harness CLIs left with their move
+# to installer/mise.toml (#171), as did rex: `mise outdated` reports those.
+UPSTREAM_OVERRIDES: dict[str, tuple[str, str]] = {}
 VERSION = re.compile(r"([0-9]+(?:\.[0-9]+)*)(?:[-.]?(a|alpha|b|beta|rc)\.?([0-9]+))?$")
 PRE_ORDER = {"a": 0, "alpha": 0, "b": 1, "beta": 1, "rc": 2}
 
@@ -34,7 +31,7 @@ Opener = Callable[[str], bytes]
 
 @dataclass(frozen=True)
 class Source:
-    kind: str  # github, npm, pypi, superlogical or none
+    kind: str  # github, npm, pypi or none
     ident: str
     url: str | None
 
@@ -81,7 +78,6 @@ def upstream_source(name: str, config: dict[str, Any]) -> Source:
         "github": f"https://api.github.com/repos/{ident}/releases/latest",
         "npm": f"https://registry.npmjs.org/-/package/{urllib.parse.quote(ident, safe='@')}/dist-tags",
         "pypi": f"https://pypi.org/pypi/{ident}/json",
-        "superlogical": f"https://blob.superlogical.com/api/releases/{ident}",
     }.get(kind)
     return Source(kind=kind, ident=ident, url=url)
 
@@ -119,8 +115,6 @@ def latest_version(source: Source, payload: Any) -> str:
         return str(payload["latest"])
     if source.kind == "pypi":
         return str(payload["info"]["version"])
-    if source.kind == "superlogical":
-        return str(payload["version"])
     raise ValueError(f"no upstream lookup for source kind {source.kind}")
 
 

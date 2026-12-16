@@ -70,6 +70,9 @@ class ProbesMixin:
                 if problems:
                     component_checks["ok"] = False
                     component_checks["missing"].extend(problems)
+            if config.get("kind") == "sync_codex":
+                # Informational: the app-server daemon serves its own package copy, which the codex component pins.
+                component_checks["daemon"] = self.codex_daemon_state()
             checks["components"][name] = component_checks
             if not component_checks["ok"]:
                 issues.extend(component_checks["missing"])
@@ -85,9 +88,6 @@ class ProbesMixin:
             if pin:
                 # Informational: a wrong version is replaced by install, not a preflight failure.
                 dependency_checks["pin"] = pin
-                if name == "codex-cli":
-                    # The app-server daemon serves its own package copy (codex component pins it).
-                    pin["daemon"] = self.codex_daemon_state()
             checks["dependencies"][name] = dependency_checks
 
         checks["billing"] = self.billing_report(selected_components)

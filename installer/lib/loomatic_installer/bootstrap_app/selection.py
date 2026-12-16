@@ -252,21 +252,21 @@ class SelectionMixin:
         toolbelt = [*aliases.get("agent-search", []), *aliases.get("agent-shell", []), *aliases.get("agent-checks", [])]
         implied = {
             "pi": ["pi-coding-agent", "worktrunk", *toolbelt],
-            "herdr": ["herdr"],
             "worktrunk": ["worktrunk"],
-            "claude": ["claude-code", "worktrunk", *toolbelt],
-            "antigravity": ["antigravity-cli", "worktrunk", *toolbelt],
-            "codex": ["codex-cli", "worktrunk", *toolbelt],
+            # Their CLIs come from the package lists (the components' `packages`), not from a dependency.
+            "claude": ["worktrunk", *toolbelt],
+            "antigravity": ["worktrunk", *toolbelt],
+            "codex": ["worktrunk", *toolbelt],
         }
         selected = set(components)
         required: list[str] = []
-        for component in ("pi", "herdr", "worktrunk", "claude", "antigravity", "codex"):
+        for component in ("pi", "worktrunk", "claude", "antigravity", "codex"):
             if component in selected:
                 required.extend(implied.get(component, []))
         dependencies = manifest.get("dependencies", {})
         for component in sorted(selected):
             # Components such as posting (uv) name the dependencies they install; one limited to some
-            # platforms (`platforms`, herdr-app's cask or herdr-core) only there.
+            # platforms (`platforms`, rex-app's cask) only there.
             required.extend(name for name in manifest.get("components", {}).get(component, {}).get("dependencies", [])
                             if self.platform.key in dependencies.get(name, {}).get("platforms", [self.platform.key]))
         return dedupe(required)
@@ -320,8 +320,10 @@ class SelectionMixin:
         that phrase; the deprecation line then names the install command for the carriers instead."""
         retired = retired_dependencies(self.manifest)
         tokens = split_selector(raw or "")
-        # A retired alias (full) also keeps selecting its remaining members.
-        moved = [token for token in tokens if token in retired and token not in self.dependencies]
+        # A retired alias (full) also keeps selecting its remaining members; a name given twice is one retired name,
+        # and none selects nothing (no component either), as it does for every other name it is given with.
+        moved = [] if "none" in tokens else list(dict.fromkeys(
+            token for token in tokens if token in retired and token not in self.dependencies))
         for token in moved:
             warn_deprecated(retired_dependency_notice(token, retired[token], "--dependencies", "--components",
                                                       alias=token in self.dependency_aliases(),

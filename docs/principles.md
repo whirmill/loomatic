@@ -72,7 +72,8 @@ the component is (Semgrep: the `semgrep` component and skill; Playwright CLI: `b
 Every harness component installs the same toolbelt, in three groups defined in `installer/manifest.toml`:
 `agent-search` (ripgrep, fd, jq, fzf, gh), `agent-shell` (uv, yq, shellcheck, shfmt, actionlint, ast-grep,
 glab) and `agent-checks` (timeout, yamllint: the implementation skill's focused checks). The default
-dependencies stay minimal (git, zsh, herdr; rex on Linux): tools for people alone are opt-in (the `nvim`
+dependencies stay minimal (git, zsh; the default herdr component brings the Herdr TUI, and on Linux the rex
+component the Rex server, from the package lists): tools for people alone are opt-in (the `nvim`
 and `toolkit` components, the `full` alias).
 
 **Why.** These tools work the same in every harness and need no server, index or account, and the agent's
@@ -100,7 +101,7 @@ work instead of for scrolling.
   budget with every optional skill installed.
 - `installer/lib/loomatic_installer/bootstrap_app/selection.py` (`component_dependencies`): the claude, codex, pi and antigravity
   components pull the toolbelt groups; `installer/tests/test_claude_bootstrap.py`,
-  `installer/tests/test_codex_cli_dependency.py`, `installer/tests/test_antigravity_bootstrap.py` and
+  `installer/tests/test_minimal_defaults_bootstrap.py`, `installer/tests/test_antigravity_bootstrap.py` and
   `installer/tests/test_pi_bootstrap.py` check it.
 - `installer/checks/check_agent_shell_tools.py`: an offline smoke of every `agent-search` and `agent-shell` tool on
   fixtures, with version floors from the manifest.

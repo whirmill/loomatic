@@ -76,7 +76,7 @@ installs: moving a pin stays a manifest change (version, URLs, SHA-256, cutoff).
 
 ```sh
 LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes   # headless host
-python3 installer/sync.py doctor --components claude --dependencies claude-code,worktrunk
+python3 installer/sync.py doctor --components claude --dependencies worktrunk
 ```
 
 ### Preview a selection
@@ -169,7 +169,7 @@ finish` post-merge sync over SSH, a `mux-job`, a script) only when `sudo -n true
 succeeds (passwordless sudo); the bootstrap never passes a password. As root
 (a container) they run without sudo. pacman and yay refresh with a full upgrade
 (`-Syu`): Arch supports no partial upgrade. A dependency with a verified
-user-local Linux fallback (`neovim`'s upstream archive, `gh`'s release binary in
+user-local Linux fallback (`gh`'s release binary in
 `~/.local/bin`) installs that instead when its package step needs sudo the run
 cannot use, or when its package manager fails. Otherwise the steps
 are skipped, with the dependencies that require them, and the rest of the install
@@ -538,7 +538,8 @@ from a `--components` list typed by hand:
   the former `kubernetes-azure` alias) is accepted in `dependencies`, and in
   `--dependencies`, with one `Deprecated:` line on stderr each: it selects the
   component that carries it now (`kubernetes-azure`), or nothing when it became
-  a manual step (`az-log-analytics`); name the component in `components`
+  a manual step (`az-log-analytics`), unless `--components` or `--dependencies`
+  chooses the run's selection; name the component in `components`
   instead. A label matching no `[machines.<label>]` table, whether it
   holds `files`, `selection` or both, is refused as for the files.
 - **When a selection change lands.** The remembered overlay is reread on every
@@ -633,13 +634,13 @@ overlay's `[selection]` or `--components`.
 
 | Component | Source | Installs to |
 |---|---|---|
-| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`, and its dependencies: the Neovim toolchain (`neovim tree-sitter c-compiler make unzip tar curl ripgrep fd`), `ruff` and `nvm`; `lazygit`, the default language servers and StyLua from the package lists ([Language servers](#language-servers)) |
+| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`, and its dependencies `ripgrep fd uv nvm`; from the package lists ([Package sources](#package-sources)), the Neovim toolchain (Neovim, the tree-sitter CLI, the C compiler, `make unzip tar curl`), `lazygit`, the default language servers, StyLua and `ruff` ([Language servers](#language-servers)) |
 | `ssh` | `dotfiles/ssh/` | `~/.ssh/config` |
 
 Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
 ([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits' Pi
 packages run each launcher job with `mux-job`, from the default `mux` component: [GPU kit jobs](pi-harness.md#gpu-kit-jobs)),
-`kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS, herdr-core on Linux](herdr.md#herdr-app-and-herdr-core)),
+`kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS; herdr-core on Linux is a manual step](herdr.md#herdr-app-and-herdr-core)),
 `discord` ([Discord bot CLI](discord.md)),
 `browser-debug` ([Playwright CLI](browser-tools-and-process-lifecycle.md)), `semgrep` (Semgrep with local rules),
 `posting` ([API client](posting.md)),
@@ -679,26 +680,28 @@ local rules only).
 To have opt-in items on every machine of yours without typing them, list them
 in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
-Default dependencies are minimal: `git zsh herdr`; Linux adds `rex`, the pinned Rex server and CLI binary, so a
-Linux machine can be a Rex host. Loomatic installs what its defaults and the agents need, and nothing for people
+Default dependencies are minimal: `git zsh`. The default `herdr` component brings the Herdr TUI and, on Linux, the
+default `rex` component the pinned Rex server and CLI binary, so a Linux machine can be a Rex host, both from the
+[package lists](#package-sources). Loomatic installs what its defaults and the agents need, and nothing for people
 alone; everything else is opt-in, through the overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own), `--components` or `--dependencies`:
-- the `nvim` component brings the editor's toolchain, `ruff` and, from the package lists, `lazygit`, the default
-  language servers and StyLua ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
+- the `nvim` component brings, from the package lists, the editor's toolchain, `lazygit`, the default language
+  servers, StyLua and `ruff` ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
 - the `toolkit` component is the people tools (`bat btop watch direnv tree pv lazygit`, and `gitleaks` from mise),
   from the [package lists](#package-sources);
-- the `full` alias is every former default still a dependency (the `base` toolchain `git zsh curl neovim tree-sitter
-  c-compiler make unzip tar ripgrep fd fzf jq timeout nvm gh herdr`, `yamllint`, the `agent-shell` tools and `ruff`)
-  plus `playwright-cli`, which otherwise comes with the opt-in `browser-debug` component; naming `full` (or `base`)
-  also selects the `toolkit` component ([Retired dependency names](#retired-dependency-names));
+- the `full` alias is every former default still a dependency (the `base` set `git zsh curl ripgrep fd fzf jq timeout
+  nvm gh`, `yamllint` and the `agent-shell` tools) plus `playwright-cli`, which otherwise comes with the opt-in
+  `browser-debug` component; naming `full` (or `base`) also selects the `herdr`, `nvim` and `toolkit` components, which
+  carry its former Herdr TUI, editor toolchain, `ruff` and people tools
+  ([Retired dependency names](#retired-dependency-names));
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
 components and dependencies, so `nvim` and `ssh` stay synced; the recorded dependencies are updated by an explicit
 install that selects them (`deps install --dependencies <names>`); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
 `components = ["nvim", "ssh", "toolkit"]`, `dependencies = ["full"]` restores the former default set).
-Harness components also pull their own CLIs (`claude-code`, `codex-cli`,
-`pi-coding-agent`, `antigravity-cli`, `worktrunk`) and the agent toolbelt every root contract names:
+Harness components also pull their own CLIs (`pi-coding-agent` and `worktrunk` as dependencies; Claude Code, Codex
+and agy from `installer/mise.toml`, [package sources](#package-sources)) and the agent toolbelt every root contract names:
 `agent-search` (`ripgrep fd jq fzf gh`) and `agent-shell`, plus `agent-checks` (`timeout yamllint`, the
 implementation skill's focused checks). The contracts send
 agents shell-first with bounded output (`rg -l/-c/-m`, `| head`), `fd | fzf
@@ -732,15 +735,15 @@ manager. Notable install paths:
   the Homebrew copy (the version directory is left for manual removal). The
   archive `ast-grep` is linked without its `sg` alias, which collides with the
   Linux `sg` command; Homebrew links `sg` on macOS, where nothing collides.
-- `ruff` is an exact pin, never Homebrew: `uv tool install ruff==<pin>` on
-  Python 3.13 with `--exclude-newer`, in `~/.local/share/uv/tools/ruff` and
-  linked from `~/.local/bin/ruff`; only that managed copy satisfies the pin
-  (`bootstrap.py pins --dependencies ruff` reports a newer release). The
+- `ruff` comes with the `nvim` component from `installer/uv-tools.toml` (row 71): `uv tool install ruff==0.17.7` on
+  Python 3.13 with `--exclude-newer`, in `~/.local/share/uv/tools/ruff` and linked from `~/.local/bin/ruff`. The
   bootstrap installs the CLI only and configures no project for it.
 - `yamllint` 1.38.0 (the YAML linter the implementation skill's focused checks run) is an exact
-  uv tool like `ruff` (`--exclude-newer 2026-01-14T00:00:00Z`), linked from `~/.local/bin/yamllint`.
-- The `nvim` alias guarantees Neovim `0.12+` and tree-sitter CLI `0.26.1+`; on
-  Linux an older distro Neovim is shadowed by a checksum-verified `0.12.6` archive.
+  uv tool (`--exclude-newer 2026-01-14T00:00:00Z`), linked from `~/.local/bin/yamllint`.
+- The `nvim` component's Neovim and tree-sitter CLI are unpinned (rows 23 and 24: `Brewfile.optional`, the distro);
+  the Neovim config's health check and `setup_nvim.py` require Neovim `0.12+` and tree-sitter CLI `0.26.1+`. The
+  checksum-verified Linux archive fallbacks retired (F9): where the distribution ships older ones, see [apt and dnf
+  hosts](#apt-and-dnf-hosts).
 - On Linux, as on macOS, Claude Code, Codex, agy, Worktrunk and `herdr` always
   install their pinned, checksum-verified artifacts under `~/.local` (Pi its
   pinned npm package); without a usable package, `gh` installs its pinned,
@@ -759,7 +762,7 @@ on the `node` on `PATH` (nvm's, which `nvim` and `lsp-extra` bring, until Node m
 | Neovim server(s) | Source and pin | Selection |
 |---|---|---|
 | `basedpyright` (types, hover) | mise `npm:basedpyright` 1.39.9 | `nvim` |
-| `ruff` (lint, format, imports) | uv tool `ruff==0.17.7` (a dependency) | `nvim` |
+| `ruff` (lint, format, imports) | uv `ruff==0.17.7` (`installer/uv-tools.toml`) | `nvim` |
 | `lua_ls` | `Brewfile.optional` / distro `lua-language-server` | `nvim` |
 | `marksman` | `Brewfile.optional` / distro `marksman` | `nvim` |
 | `ts_ls` | mise `npm:typescript` 7.0.2 and `npm:typescript-language-server` 5.3.0 | `nvim` |
@@ -850,10 +853,11 @@ naming the new spelling, for example:
 ```
 
 A name that is still an alias keeps its key only with carriers, and keeps its other members (`full` and `base` select
-their remaining dependencies and the `toolkit` component); its line says that part moved and to keep the alias:
+their remaining dependencies and the `herdr`, `nvim` and `toolkit` components); its line says that part moved and to keep the
+alias:
 
 ```text
-[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the component toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name toolkit in --components too and keep 'full' for its remaining members
+[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the components herdr, nvim, toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name herdr, nvim, toolkit in --components too and keep 'full' for its remaining members
 ```
 
 Move the names from `dependencies` to `components` in your overlay when convenient; a name that is neither a
@@ -861,19 +865,27 @@ dependency, an alias nor a retired name still fails closed. `preview` shows the 
 `deps install`, `install --deps-only`, `doctor` and `deps doctor` select no component: for a retired name they install
 or check nothing (only an alias's remaining members), and the line names the install command instead, for example
 `...; deps install installs no component, so nothing is selected for it; install it with installer/sync.py install
---yes --components kubernetes-azure`. A home whose install record lists every former dependency a
+--yes --components kubernetes-azure`. The command line wins over an overlay as everywhere else: with `--components` or
+`--dependencies` (or their environment knobs) given, the components an overlay's retired names select are not added,
+and their lines say so (`...; --dependencies (or LOOMATIC_DEPENDENCIES) chooses this run's dependencies, so this run
+adds none of them for it; ...`). A name given twice is one name (one line), and `none` among `--dependencies` selects
+nothing, a retired name's components included. A home whose install record lists every former dependency a
 component adopts (`adopts_dependencies`) counts as having that component, so its selection carries over.
 
 | Former name | Now selects |
 |---|---|
 | `toolkit`, `bat`, `btop`, `watch`, `direnv`, `tree`, `pv`, `gitleaks`, `lazygit` | the `toolkit` component |
-| `full`, `base` (still aliases) | their remaining members and the `toolkit` component |
+| `full`, `base` (still aliases) | their remaining members and the `herdr`, `nvim` and `toolkit` components |
 | `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli`, `dive` | the component of the same name |
 | `kubernetes-azure`, `kubectl`, `helm`, `kubelogin`, `k9s`, `stern`, `argocd`, `azure-cli` | the `kubernetes-azure` component |
 | `az-log-analytics` | nothing: a manual step ([az-log-analytics](#az-log-analytics)) |
 | `lsp`, `lsp-markdown`, `lsp-web`, `lsp-js-ts`, `lsp-lua`, `lsp-python`, `lsp-bash`, `lsp-docker`, `lsp-compose`, `lsp-yaml`, `lsp-toml`, `stylua` | the `nvim` component |
+| `nvim` (the former alias), `neovim`, `tree-sitter`, `c-compiler`, `make`, `unzip`, `tar`, `ruff` | the `nvim` component |
 | `lsp-extra`, `lsp-go`, `lsp-terraform`, `lsp-sql`, `lsp-tailwind` | the `lsp-extra` component |
 | `lsp-rust` | nothing: a manual step ([Language servers](#language-servers)) |
+| `claude-code`, `codex-cli`, `antigravity-cli` | the `claude`, `codex` and `antigravity` components (default harnesses whose CLIs come from `installer/mise.toml`) |
+| `herdr`, `rex`, `herdr-app` | the component of the same name (`rex`: its server binary on Linux only) |
+| `herdr-core` | nothing: a manual step on Linux ([Full profile, Arch-family Linux](#full-profile-arch-family-linux)) |
 
 Each group's pull request adds its own former names to the table (one line per key, sorted).
 
@@ -947,11 +959,16 @@ logins stay user-owned.
 ### Pinned harnesses
 
 Pins exist so every machine runs the same versions. Claude Code 2.1.341, Codex
-0.177.1, Pi 1.9.1, Antigravity CLI (agy) 1.5.28, herdr 0.9.5 and Worktrunk 0.84.0
-are exact on macOS and Linux alike, always from the pinned official artifacts: a
-pin is met only by the bootstrap-managed copy, `~/.local/bin/<command>` (first on
-`PATH`) linking into the managed install and reporting the pinned version. Every
-artifact except Pi is the official release for that version, SHA-256 verified and
+0.177.1, Pi 1.9.1, Antigravity CLI (agy) 1.5.28 and Worktrunk 0.84.0
+are exact on macOS and Linux alike, always from the pinned official artifacts.
+Claude Code, Codex and agy come from `installer/mise.toml` ([package sources](#package-sources)):
+an explicit install runs `mise install --locked`, each archive checked against `installer/mise.lock`'s
+sha256, and links their executables from `~/.local/bin` (a different `~/.local/bin/<command>`
+moves to the run's backup); `check_claude_runtime.py` and `check_antigravity_runtime.py` check
+the pinned version (agy's also that `~/.local/bin/agy` links into mise's install). For
+Worktrunk and Pi a pin is met only by the bootstrap-managed copy, `~/.local/bin/<command>` (first on
+`PATH`) linking into the managed install and reporting the pinned version. Worktrunk's
+artifacts are the official release for that version, SHA-256 verified and
 unpacked under `~/.local/share/<tool>/<version>`. Pi is the pinned npm package,
 `npm install -g --prefix ~/.local --before 2026-12-11T00:00:00Z @earendil-works/pi-coding-agent@1.9.1`
 into `~/.local/lib/node_modules/@earendil-works/pi-coding-agent`, run by the npm of
@@ -964,11 +981,13 @@ Any other copy is not trusted, even at the pinned version: an older, newer or
 unmanaged one is reported and replaced, and a different `~/.local/bin/<command>`
 moves into the run's backup directory under
 `~/.local/state/loomatic/backups/`, never deleted in place. Package-manager and
-self-installer copies (Homebrew casks and formulae such as `herdr` and
+self-installer copies (Homebrew casks and formulae such as
 `pi-coding-agent` on macOS, distro or AUR packages on Linux, Codex's standalone
-package, Claude Code's native-installer versions) are not uninstalled; they stay
+package, Claude Code's native-installer versions, the former `~/.local/share/claude-code`,
+`codex` and `antigravity` archive installs) are not uninstalled; they stay
 shadowed, so a package upgrade or an updater never decides what runs, and `bootstrap.py doctor` lists each pin with
-the managed path and the shadowed copies under "Pinned versions".
+the managed path and the shadowed copies under "Pinned versions". herdr 0.9.5 is no longer such a pin: it is the
+`herdr` component's `installer/mise.toml` entry, linked from `~/.local/bin/herdr` ([Package sources](#package-sources)).
 
 Self-updaters are off through each tool's own documented setting: Claude Code
 `env.DISABLE_AUTOUPDATER` in `~/.claude/settings.json`, Codex
@@ -986,8 +1005,13 @@ Moving a pin is a repository change followed by a bootstrap on every machine.
 them exist; the first 8a pull requests moved rows 6, 7 and 9 (posting, lazydocker, harlequin), rows 10-17 (the
 kubernetes-azure toolchain, az-log-analytics to a manual step), the language servers, rows 47-61 and 63 (row 51,
 lsp-rust, became a manual step), and the optional toolkit, rows 8, 31, 35, 36, 43 to 46, 62, 72 and 75 to 82 (the
-`toolkit` component and the opt-in tools; lazygit for `nvim` too). Until each other 8a pull request moves its group,
-`installer/manifest.toml` installs the rest as the sections above describe. This section
+`toolkit` component and the opt-in tools; lazygit for `nvim` too), the Rex and Herdr binaries, rows 2, 3, 40
+and 42 (the Herdr TUI with the `herdr` component, the Rex Linux server with the `rex` component, the Herdr app cask
+with `herdr-app`; row 3, herdr-core on Linux, became a manual step), and the editor tooling, rows 22-28 and 71 (with
+the `nvim` component; row 25 on macOS, the Xcode Command Line Tools, a manual step; the `curl` dependency stays while
+nvm requires it). Until each other 8a pull request moves its group,
+`installer/manifest.toml` installs the rest as the sections above describe. The harness CLIs, rows 1, 4 and 5
+(codex-cli, claude-code, antigravity-cli), moved too; Pi and playwright-cli (rows 18 and 19) move with Node. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's

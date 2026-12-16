@@ -73,7 +73,11 @@ def run(command: list[str], home: Path, path: str, cwd: Path = ROOT,
     # reaches the user's ~/.local/share/mise either.
     mise = {"MISE_DATA_DIR": str(home / ".local/share/mise"), "MISE_CACHE_DIR": str(home / ".cache/mise"),
             "MISE_STATE_DIR": str(home / ".local/state/mise"), "MISE_CONFIG_DIR": str(home / ".config/mise")}
-    env = {"HOME": str(home), "PATH": path, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", **mise, **(extra or {})}
+    # The Rex and Herdr agent setups off: on macOS the rex component syncs the rex shim, which would run the host's
+    # Rex.app CLI.
+    agents = {"LOOMATIC_REX_AGENT_SETUP": "0", "LOOMATIC_HERDR_AGENT_SETUP": "0"}
+    env = {"HOME": str(home), "PATH": path, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", **mise, **agents,
+           **(extra or {})}
     return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=300)
 
 
@@ -93,31 +97,36 @@ def fake_package_tools(directory: Path, calls: Path) -> str:
 
 def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, object]:
     """A home an earlier Loomatic installed, its package artifacts missing (no pinned CPython, no antigen, no Pi
-    node_modules): a pinned selection (zsh, git, pi), a remembered overlay whose [selection] still names retired
-    dependency names (the AKS toolchain's, the language servers', full and the former opt-in tools, which select
-    components now), installed opt-ins (ssh; semgrep of the dependencies kind; posting, lazydocker, kubernetes-azure,
-    nvim, lsp-extra and toolkit, whose packages come from the package lists, lazydocker, kubernetes-azure, lsp-extra
-    and toolkit of the dependencies kind; the AKS toolchain's and the language servers' former dependency names
-    still in the record, as an earlier Loomatic took them) and the hooks' Python recorded on this interpreter.
+    node_modules): a pinned selection (zsh, git, pi, the claude, codex and antigravity harnesses, herdr and rex, whose
+    CLIs, Herdr TUI and Rex Linux server come from the package lists), a remembered overlay whose [selection] still
+    names retired dependency names (the AKS toolchain's, the language servers', the editor toolchain's, full, the
+    former opt-in tools, a harness CLI's, herdr and herdr-core, which select components now), installed opt-ins (ssh;
+    semgrep of the dependencies kind; posting, lazydocker, kubernetes-azure, nvim, lsp-extra, toolkit and herdr-app,
+    whose packages come from the package lists, lazydocker, kubernetes-azure, lsp-extra, toolkit and herdr-app of the
+    dependencies kind; the AKS toolchain's, the language servers', the editor toolchain's, the harness CLIs' and the
+    former herdr and rex dependency names still in the record, as an earlier Loomatic took them) and the hooks' Python
+    recorded on this interpreter.
     Returns the install record."""
     overlay.mkdir()
     (overlay / "loomatic-overlay.toml").write_text(
         'format = 1\n[files]\n"~/.gitconfig.local" = "gitconfig.local"\n[selection]\ndependencies = ["kubernetes-azure", '
         '"kubectl", "lsp", "lsp-go", "lsp-rust", "full", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", '
-        '"bash", "tfswitch", "1password-cli", "dive"]\n')
+        '"bash", "tfswitch", "1password-cli", "dive", "codex-cli", "herdr", "herdr-core", "neovim", "ruff"]\n')
     (overlay / "gitconfig.local").write_text("[user]\n\tname = Overlay Fixture\n")
     record: dict[str, object] = {
         "format": 1, "repo": str(ROOT),
-        "components": ["git", "kubernetes-azure", "lazydocker", "lsp-extra", "nvim", "pi", "posting", "semgrep",
-                       "ssh", "toolkit", "zsh"],
-        "dependencies": ["argocd", "az-log-analytics", "azure-cli", "git", "helm", "k9s", "kubectl", "kubelogin",
-                         "lsp-go", "lsp-rust", "lsp-web", "semgrep", "stern", "stylua", "zsh"],
-        "pinned_components": ["zsh", "git", "pi"],
+        "components": ["antigravity", "claude", "codex", "git", "herdr", "herdr-app", "kubernetes-azure", "lazydocker",
+                       "lsp-extra", "nvim", "pi", "posting", "rex", "semgrep", "ssh", "toolkit", "zsh"],
+        "dependencies": ["antigravity-cli", "argocd", "az-log-analytics", "azure-cli", "c-compiler", "claude-code",
+                         "codex-cli", "git", "helm", "herdr", "k9s", "kubectl", "kubelogin", "lsp-go", "lsp-rust",
+                         "lsp-web", "neovim", "rex", "ruff", "semgrep", "stern", "stylua", "tree-sitter", "zsh"],
+        "pinned_components": ["zsh", "git", "pi", "claude", "codex", "antigravity", "herdr", "rex"],
         "overlay": {"path": str(overlay)}, **({"commit": head} if head else {}),
     }
     (home / INSTALL_RECORD).parent.mkdir(parents=True, exist_ok=True)
     (home / INSTALL_RECORD).write_text(json.dumps(record))
-    for name in ("ssh", "semgrep", "posting", "lazydocker", "kubernetes-azure", "nvim", "lsp-extra", "toolkit"):
+    for name in ("ssh", "semgrep", "posting", "lazydocker", "kubernetes-azure", "nvim", "lsp-extra", "toolkit",
+                 "herdr-app"):
         (home / f".local/state/loomatic/{name}.installed").write_text(f"{name} installed by loomatic bootstrap\n")
     (home / RECORDED).parent.mkdir(parents=True, exist_ok=True)
     (home / RECORDED).symlink_to(sys.executable)
@@ -279,8 +288,8 @@ class SyncEntryTests(unittest.TestCase):
                 kept = json.loads((home / INSTALL_RECORD).read_text())
                 for key in ("components", "pinned_components", "overlay"):
                     self.assertEqual(kept.get(key), record.get(key), key)
-                # but not the AKS toolchain's or the language servers' former dependency names: the manifest no
-                # longer has them.
+                # but not the AKS toolchain's, the language servers', the editor toolchain's, the harness CLIs' or
+                # herdr's and rex's former dependency names: the manifest no longer has them.
                 self.assertEqual(kept["dependencies"], ["git", "semgrep", "zsh"])
                 self.assertTrue((home / ".config/posting/config.yaml").is_file())
                 # The overlay's former AKS dependency names select the kubernetes-azure component instead, each with
@@ -299,9 +308,36 @@ class SyncEntryTests(unittest.TestCase):
                     self.assertEqual(done.stderr.count(f"[bootstrap] Deprecated: overlay: [selection] dependencies: "
                                                        f"{former!r} is no longer a dependency"), 1, done.stderr)
                 self.assertIn("'lsp-rust' is no longer a dependency: it is a documented manual step", done.stderr)
+                self.assertIn("'herdr-core' is no longer a dependency: it is a documented manual step", done.stderr)
+                # The Herdr TUI and the Rex Linux server are package-list entries now: the herdr component's
+                # configuration syncs, the binaries are skipped (no ~/.local/bin link, no mise), and the herdr-app
+                # component stays installed (its marker) with nothing to install.
+                self.assertEqual(done.stderr.count("[bootstrap] Deprecated: overlay: [selection] dependencies: 'herdr' "
+                                                   "is no longer a dependency"), 1, done.stderr)
+                self.assertTrue((home / ".config/herdr/config.toml").is_file())
+                for name in ("herdr", "herdr-core", "hc"):
+                    self.assertFalse(os.path.lexists(home / ".local/bin" / name), name)
+                # rex: on Linux the server binary, skipped (no link); on macOS the rex component's shim (a synced
+                # file, never a link into mise) in front of Rex.app's CLI.
+                rex = home / ".local/bin/rex"
+                if sys.platform == "darwin":
+                    self.assertFalse(rex.is_symlink())
+                    self.assertEqual(rex.read_bytes(), (ROOT / "tools/helpers/bin/rex").read_bytes())
+                else:
+                    self.assertFalse(os.path.lexists(rex))
+                # The agent setups stayed off (the test's environment): no host Rex.app or Herdr is run.
+                self.assertIn("Rex agent setup skipped: LOOMATIC_REX_AGENT_SETUP=0", done.stdout)
+                self.assertIn("Herdr agent setup skipped: LOOMATIC_HERDR_AGENT_SETUP=0", done.stdout)
+                self.assertTrue((home / ".local/state/loomatic/herdr-app.installed").is_file())
+                self.assertIn("herdr-app", kept["components"])
                 # The overlay's retired dependency names load: one deprecation line each, naming the new spelling.
                 retired = [line for line in done.stderr.splitlines() if line.startswith("[bootstrap] Deprecated: ")]
-                self.assertEqual(len(retired), 16, retired)
+                self.assertEqual(len(retired), 21, retired)
+                self.assertIn("'codex-cli' is no longer a dependency: the package lists install it with the component "
+                              "codex", done.stderr)
+                for former in ("neovim", "ruff"):
+                    self.assertIn(f"[bootstrap] Deprecated: overlay: [selection] dependencies: {former!r} is no longer "
+                                  "a dependency: the package lists install it with the component nvim", done.stderr)
                 # One line per skipped effect, naming the explicit command; the package lists' steps (brew bundle,
                 # the distro-package check, mise install, uv tool install) are one effect.
                 skipped = [line for line in done.stdout.splitlines() if line.startswith("[bootstrap] Configuration only: ")]
@@ -312,8 +348,22 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertEqual(len(skipped), 5, skipped)
                 # The language servers' package-list entries are among the skipped ones.
                 lists = next(line for line in skipped if "package lists" in line)
-                for entry in ("npm:basedpyright", "github:tamasfe/taplo", "go:golang.org/x/tools/gopls", "marksman"):
+                for entry in ("npm:basedpyright", "github:tamasfe/taplo", "go:golang.org/x/tools/gopls", "marksman",
+                              "github:herdrdev/herdr"):
                     self.assertIn(entry, lists)
+                # So are the harness CLIs' (rows 1, 4 and 5), while their harnesses' configuration syncs.
+                for entry in ("aqua:anthropics/claude-code", "aqua:openai/codex", "http:antigravity-cli"):
+                    self.assertIn(entry, lists)
+                for relative in (".claude/settings.json", ".codex/config.toml", ".gemini/GEMINI.md"):
+                    self.assertTrue((home / relative).is_file(), relative)
+                # The Rex server's entry is Linux's only (macOS has Rex.app).
+                self.assertEqual("http:rex" in lists, sys.platform.startswith("linux"), lists)
+                # So are the editor toolchain's and ruff (nvim's, from Brewfile.optional or the distro list, and
+                # uv-tools.toml): the C compiler is base-devel on Linux, a manual step on macOS (whose tar is gnu-tar).
+                platform_only = ("gnu-tar", "base-devel") if sys.platform == "darwin" else ("base-devel", "gnu-tar")
+                for entry in ("neovim", "tree-sitter-cli", platform_only[0], "ruff"):
+                    self.assertIn(f" {entry},", lists)
+                self.assertNotIn(f" {platform_only[1]},", lists)
                 # Without a recorded Python the PATH python3 (3.9) runs it: one line naming the fix, nothing else.
                 (home / RECORDED).unlink()
                 refused = run(["zsh", "-f", "-c", shell_command], home, path, extra=NO_NETWORK)

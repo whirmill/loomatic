@@ -4,11 +4,12 @@ linux = ["zsh", "rex", "mux", "codex", "pi", "claude", "antigravity", "engram-me
 default = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git"]
 
 # Minimal: the harnesses bring their own CLIs and toolbelt; people tools are opt-in (the toolkit and nvim components,
-# the full alias). herdr and rex (Linux) are also default components; listed here as principle 8 states.
+# the full alias). The Herdr TUI and the Rex Linux server come from the package lists with the default herdr and rex
+# components (#171).
 [defaults.dependencies]
-darwin = ["git", "zsh", "herdr"]
-linux = ["git", "zsh", "herdr", "rex"]
-default = ["git", "zsh", "herdr"]
+darwin = ["git", "zsh"]
+linux = ["git", "zsh"]
+default = ["git", "zsh"]
 
 [aliases.dependencies]
 # The agent toolbelt every harness component (pi, claude, codex) requires: pinned,
@@ -18,11 +19,11 @@ agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
 # The focused checks every harness's implementation skill runs (timeout for bounded waits, yamllint for YAML);
 # kept out of agent-shell, whose members check_agent_shell_tools version-probes.
 agent-checks = ["timeout", "yamllint"]
-base = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr"]
-nvim = ["curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd"]
+base = ["git", "zsh", "curl", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh"]
 # Everything that was a default before the minimal defaults, plus playwright-cli; the toolkit's tools left it for the
-# toolkit component ([retired.dependencies]).
-full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab"]
+# toolkit component, the editor toolchain and ruff for the nvim component, herdr for the herdr component
+# ([retired.dependencies]).
+full = ["git", "zsh", "curl", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
 
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
 # manual step, docs/bootstrap.md "Package sources"). A --dependencies or overlay [selection] dependencies entry naming
@@ -30,19 +31,26 @@ full = ["git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "un
 [retired.dependencies]
 1password-cli = ["1password-cli"]
 act = ["act"]
+antigravity-cli = ["antigravity"]
 argocd = ["kubernetes-azure"]
 az-log-analytics = []
 azure-cli = ["kubernetes-azure"]
-base = ["toolkit"]
+base = ["herdr", "nvim", "toolkit"]
 bash = ["bash"]
 bat = ["toolkit"]
 btop = ["toolkit"]
+c-compiler = ["nvim"]
+claude-code = ["claude"]
+codex-cli = ["codex"]
 direnv = ["toolkit"]
 dive = ["dive"]
-full = ["toolkit"]
+full = ["herdr", "nvim", "toolkit"]
 gitleaks = ["toolkit"]
 hadolint = ["hadolint"]
 helm = ["kubernetes-azure"]
+herdr = ["herdr"]
+herdr-app = ["herdr-app"]
+herdr-core = []
 k9s = ["kubernetes-azure"]
 kubectl = ["kubernetes-azure"]
 kubelogin = ["kubernetes-azure"]
@@ -65,16 +73,24 @@ lsp-terraform = ["lsp-extra"]
 lsp-toml = ["nvim"]
 lsp-web = ["nvim"]
 lsp-yaml = ["nvim"]
+make = ["nvim"]
+neovim = ["nvim"]
+nvim = ["nvim"]
 pandoc = ["pandoc"]
 psql = ["psql"]
 pv = ["toolkit"]
 redis-cli = ["redis-cli"]
+rex = ["rex"]
+ruff = ["nvim"]
 stern = ["kubernetes-azure"]
 stylua = ["nvim"]
+tar = ["nvim"]
 tfswitch = ["tfswitch"]
 toolkit = ["toolkit"]
 tree = ["toolkit"]
+tree-sitter = ["nvim"]
 ty = ["ty"]
+unzip = ["nvim"]
 watch = ["toolkit"]
 
 [components.zsh]
@@ -131,11 +147,13 @@ backup = true
 kind = "sync"
 group = "terminal"
 label = "Rex"
-description = "Rex (superlogical) terminal and multiplexer: on macOS Rex.app from its Homebrew cask rex-app (an existing app is adopted), managed init.lua key bindings and a rex CLI shim on PATH; on Linux the pinned rex server binary; then on both rex skill setup for Claude Code, Codex and Pi when Rex is installed."
-# Per platform: rex-app (the cask) on macOS, rex (the pinned server binary, ~/.local/bin/rex) on Linux, where the
-# sync roots below install nothing and the component only runs rex skill setup, as on a Mac.
-dependencies = ["rex-app", "rex"]
-consequences = ["Backs up and replaces only ~/.config/rex/init.lua (managed real file); sessions, hosts, pairing, Tailscale state and Rex.app settings stay local. Installs the ~/.local/bin/rex shim (the Rex terminal's binary, else Rex.app's server copy or bundled CLI; exit 127 without Rex.app) and ~/.local/bin/rex-app-settings with ~/.config/rex/app-settings.toml, applied only when run by hand.", "After the sync runs rex skill setup --agent claude --agent codex --agent pi --session-naming=false --json --autostart=false against the bootstrap home (--dry-run on a dry run): Rex writes its rex skill stub and a SessionStart hook for Claude Code and Codex, keeping other hooks; these are Rex's own writes, which the install's backups do not hold. A missing CLI or a Rex error is a skip or a warning, never a failed install.", "Installs Rex.app with brew install --cask --adopt rex-app, only while Homebrew has neither rex-app nor rex-app@snapshot (the casks conflict); an existing /Applications/Rex.app is adopted, not reinstalled, and the cask links $HOMEBREW_PREFIX/bin/rex to the app's server binary. No version pin and no upgrade: Rex.app updates itself (Sparkle). Without Homebrew a warning says how to install Rex.app by hand, never a failed install; nothing with --skip-dependency-install.", "On Linux it syncs no file (the files above are macOS only): it installs the pinned rex server binary ([dependencies.rex]) and runs the same rex skill setup with that ~/.local/bin/rex.", "Never starts, stops or reloads Rex or its server (run rex config check and rex config reload explicitly); Herdr is unchanged."]
+description = "Rex (superlogical) terminal and multiplexer: on macOS Rex.app from its Homebrew cask rex-app (an existing app is adopted), managed init.lua key bindings and a rex CLI shim on PATH; on Linux the pinned rex server binary from installer/mise.toml; then on both rex skill setup for Claude Code, Codex and Pi when Rex is installed."
+# Per platform: rex-app (the cask) on macOS; on Linux the rex server binary, the http:rex key of installer/mise.toml
+# (os = ["linux"], locked in mise.lock), with mise from the distro. There the sync roots below install nothing and the
+# component only runs rex skill setup, as on a Mac.
+dependencies = ["rex-app"]
+packages = { mise = ["http:rex"], distro = ["mise"] }
+consequences = ["Backs up and replaces only ~/.config/rex/init.lua (managed real file); sessions, hosts, pairing, Tailscale state and Rex.app settings stay local. Installs the ~/.local/bin/rex shim (the Rex terminal's binary, else Rex.app's server copy or bundled CLI; exit 127 without Rex.app) and ~/.local/bin/rex-app-settings with ~/.config/rex/app-settings.toml, applied only when run by hand.", "After the sync runs rex skill setup --agent claude --agent codex --agent pi --session-naming=false --json --autostart=false against the bootstrap home (--dry-run on a dry run): Rex writes its rex skill stub and a SessionStart hook for Claude Code and Codex, keeping other hooks; these are Rex's own writes, which the install's backups do not hold. A missing CLI or a Rex error is a skip or a warning, never a failed install.", "Installs Rex.app with brew install --cask --adopt rex-app, only while Homebrew has neither rex-app nor rex-app@snapshot (the casks conflict); an existing /Applications/Rex.app is adopted, not reinstalled, and the cask links $HOMEBREW_PREFIX/bin/rex to the app's server binary. No version pin and no upgrade: Rex.app updates itself (Sparkle). Without Homebrew a warning says how to install Rex.app by hand, never a failed install; nothing with --skip-dependency-install.", "On Linux it syncs no file (the files above are macOS only): an explicit install installs rex 1.0.1 (stable build fd6318a2) with mise install --locked, the official tarball checked against the sha256 in installer/mise.toml and mise.lock, linked from ~/.local/bin/rex (a different ~/.local/bin/rex, such as the copy rex server install wrote, moves to the bootstrap backup), then runs the same rex skill setup with that ~/.local/bin/rex. A missing distro mise is reported with its sudo command (exit 75); the configuration-only sync installs nothing.", "Never writes, enables, starts or restarts the systemd units rex server install owns: a running server keeps its version until the user restarts it.", "Never starts, stops or reloads Rex or its server (run rex config check and rex config reload explicitly); Herdr is unchanged."]
 targets = ["/Applications/Rex.app", "~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings"]
 backup_targets = ["~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings"]
 
@@ -173,13 +191,16 @@ group = "editor"
 # Opt-in since the minimal defaults; former_default keeps it synced where a home already has it.
 installed_marker = "~/.local/state/loomatic/nvim.installed"
 former_default = true
-dependencies = ["neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "curl", "ripgrep", "fd", "ruff", "nvm"]
-# lazygit, the default language servers and StyLua: lazygit, marksman and lua-language-server from Brewfile.optional
-# (macOS) or the distro (Linux), the rest from installer/mise.toml (npm: through aube, locked; they run on nvm's Node,
-# hence nvm).
-packages = { brew = ["lazygit", "lua-language-server", "marksman", "mise"], distro = ["lazygit", "lua-language-server", "marksman", "mise"], mise = ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs", "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo", "github:JohnnyMorganz/StyLua"] }
+# ripgrep and fd (agent-search's tools), uv (it runs installer/uv-tools.toml until it moves) and nvm (the npm language
+# servers run on nvm's Node) stay dependencies.
+dependencies = ["ripgrep", "fd", "uv", "nvm"]
+# The editor toolchain (Neovim, the tree-sitter CLI, make, unzip, tar, curl; the C compiler on Linux, the Xcode Command
+# Line Tools a manual step on macOS), lazygit, marksman and lua-language-server from Brewfile.optional (macOS) or the
+# distro (Linux); the other language servers and StyLua from installer/mise.toml (npm: through aube, locked); ruff from
+# installer/uv-tools.toml. Homebrew's tree-sitter is the parsing library: the CLI is tree-sitter-cli.
+packages = { brew = ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server", "marksman", "mise"], distro = ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit", "lua-language-server", "marksman", "mise"], mise = ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs", "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo", "github:JohnnyMorganz/StyLua"], uv = ["ruff"] }
 description = "Opt-in Neovim config snapshot, plugin spec, and editor defaults under ~/.config/nvim, with the editor's toolchain."
-consequences = ["Installs Neovim, its build toolchain, ripgrep, fd, ruff and nvm (the Node its npm language servers run on) unless dependency installation is skipped; on an explicit install, lazygit, the ten default language servers and StyLua from the package lists: lazygit, marksman and lua-language-server with brew bundle (macOS) or the distro-package check (Linux, a missing one reported with its sudo command, exit 75), the others with mise install --locked from installer/mise.toml, linked from ~/.local/bin. The configuration-only sync installs none of them.", "Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
+consequences = ["Installs ripgrep, fd, uv and nvm (the Node its npm language servers run on) unless dependency installation is skipped; on an explicit install, the editor toolchain, lazygit, the ten default language servers, StyLua and ruff from the package lists: Neovim, the tree-sitter CLI, make, unzip, tar, curl, lazygit, marksman and lua-language-server with brew bundle --no-upgrade (macOS; the C compiler is the Xcode Command Line Tools, a manual step) or the distro-package check (Linux, with base-devel for the C compiler; a missing one reported with its sudo command, exit 75), the other servers and StyLua with mise install --locked from installer/mise.toml, ruff 0.17.7 with uv tool install from installer/uv-tools.toml, linked from ~/.local/bin. The configuration-only sync installs none of them.", "Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
 targets = ["~/.config/nvim"]
 backup_targets = []
 
@@ -207,40 +228,12 @@ backup_targets = []
 kind = "sync_codex"
 group = "ai"
 description = "Managed Codex root-only baseline: Rex or Herdr orchestration, native multi-agent flags off, retired native agent catalog and selected skills."
-consequences = ["Installs exactly Codex CLI 0.177.1 and Worktrunk 0.84.0 (only the bootstrap-managed copies count) and the agent toolbelt unless dependency installation is skipped; update checks and the app-server daemon's auto-update are off, and an existing daemon on another package is backed up and re-pinned to 0.177.1 (never started).", "Syncs the rendered AGENTS.md (contracts/ with ~/.config/loomatic/profile.toml), selected skills (skills/selection.toml) as real files, and renders ~/.codex/config.toml (notify runs the mux root notifier) keeping an unmanaged local config and workspace trust entries.", "Retires formerly managed files only on an exact fingerprint match (installer/legacy/retired-paths.json) and skill-catalog entries only through their receipt; auth, cache, sessions, approvals, logs and ~/.codex/rules/default.rules (seeded only when missing) stay machine-local."]
+# Codex CLI comes from installer/mise.toml (locked in mise.lock); mise from the Brewfile on macOS and the distro on Linux.
+packages = { mise = ["aqua:openai/codex"], brew = ["mise"], distro = ["mise"] }
+consequences = ["On an explicit install, Codex CLI 0.177.1 with mise install --locked (the official codex-package release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), its executables linked from ~/.local/bin (a different ~/.local/bin/codex moves to the run's backup), plus Worktrunk 0.84.0 (only the bootstrap-managed copy counts) and the agent toolbelt; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. Update checks and the app-server daemon's auto-update are off, and an existing daemon on another package is backed up and re-pinned to 0.177.1 (never started).", "Syncs the rendered AGENTS.md (contracts/ with ~/.config/loomatic/profile.toml), selected skills (skills/selection.toml) as real files, and renders ~/.codex/config.toml (notify runs the mux root notifier) keeping an unmanaged local config and workspace trust entries.", "Retires formerly managed files only on an exact fingerprint match (installer/legacy/retired-paths.json) and skill-catalog entries only through their receipt; auth, cache, sessions, approvals, logs and ~/.codex/rules/default.rules (seeded only when missing) stay machine-local."]
 targets = ["~/.codex"]
 backup_targets = ["~/.codex/AGENTS.md", "~/.codex/config.toml", "~/.codex/config.local.example.toml"]
 managed_sections = ["agents_doc", "config", "rules", "skills"]
-
-[dependencies.codex-cli]
-group = "ai"
-label = "Codex CLI"
-description = "OpenAI Codex CLI with user-owned ChatGPT login."
-detect_commands = ["codex"]
-version_command = ["codex", "--version"]
-version_regex = 'codex-cli ([0-9]+\.[0-9]+\.[0-9]+)'
-pinned_version = "0.177.1"
-managed_only = true
-consequences = ["Exactly Codex CLI 0.177.1, and only the bootstrap-managed copy: the SHA-256-verified official codex-package under ~/.local/share/codex/0.177.1, linked from ~/.local/bin/codex; any other copy is reported and replaced, and a different ~/.local/bin/codex moves to the bootstrap backup.", "A Homebrew cask or the standalone package under ~/.codex/packages stays installed, shadowed and listed by bootstrap doctor; update checks are off (codex component). Never logs in or invokes a model."]
-
-[dependencies.codex-cli.installers.default]
-method = "archive-release"
-name = "codex"
-version = "0.177.1"
-command = "codex"
-binary_path = "bin/codex"
-
-[dependencies.codex-cli.installers.default.urls]
-darwin-arm64 = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-aarch64-apple-darwin.tar.gz"
-darwin-x64 = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-apple-darwin.tar.gz"
-linux-x64 = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-unknown-linux-musl.tar.gz"
-linux-arm64 = "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-aarch64-unknown-linux-musl.tar.gz"
-
-[dependencies.codex-cli.installers.default.sha256]
-"https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-aarch64-apple-darwin.tar.gz" = "1a293515c27c7208504829f27ccdbdff2d67061c4d9af88f848455e9d3648d02"
-"https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-apple-darwin.tar.gz" = "4a0fde4cb6eba874cf718fccb4900c7648001ad51a618ba9c5e9282ea349591e"
-"https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-unknown-linux-musl.tar.gz" = "adddda54e486a41e38b700771d4bb0da1a1d51cc77a2b57dbd0ebfb08f06abf3"
-"https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-aarch64-unknown-linux-musl.tar.gz" = "0524f51c4a8a70af7d34b233fe637fb766283b6aa9803f73d4d9bbf0d8cde305"
 
 [components.pi]
 kind = "sync_pi"
@@ -430,8 +423,11 @@ backup_targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", 
 kind = "sync"
 group = "shell"
 label = "Herdr"
-description = "User-imported Herdr preferences (Dracula theme, status symbols, in-app notifications) and on-demand pane layouts."
-consequences = ["Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Installs herdr-layout, herdr-service, herdr-job and via-mac-egress into ~/.local/bin (the Herdr library they import, herdr_shared and herdr_events, is the mux component's, in ~/.local/lib/mux); the lane engine is the mux component's lane. The former guard shim ~/.local/lib/herdr/lane_authority.py is retired by fingerprint: an exact copy moves into the bootstrap backup, an edited one stays and is reported.", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install."]
+description = "The Herdr TUI 0.9.5 from installer/mise.toml, user-imported Herdr preferences (Dracula theme, status symbols, in-app notifications) and on-demand pane layouts."
+# The herdr TUI comes from installer/mise.toml (github:herdrdev/herdr, locked in mise.lock); mise from the Brewfile on
+# macOS and the distro on Linux.
+packages = { mise = ["github:herdrdev/herdr"], brew = ["mise"], distro = ["mise"] }
+consequences = ["Installs herdr 0.9.5 with mise install --locked on an explicit install (the official release binary, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/herdr; a different ~/.local/bin/herdr (the former ~/.local/share/herdr/0.9.5 link included) moves to the bootstrap backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing; an update is a pin bump in the repository.", "Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Installs herdr-layout, herdr-service, herdr-job and via-mac-egress into ~/.local/bin (the Herdr library they import, herdr_shared and herdr_events, is the mux component's, in ~/.local/lib/mux); the lane engine is the mux component's lane. The former guard shim ~/.local/lib/herdr/lane_authority.py is retired by fingerprint: an exact copy moves into the bootstrap backup, an edited one stays and is reported.", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install."]
 targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-layout", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
 backup_targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-layout", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
 
@@ -481,121 +477,40 @@ delete = true
 kind = "dependencies"
 group = "shell"
 label = "Herdr app and herdr-core"
-description = "Opt-in Herdr desktop app on macOS (Homebrew cask herdr-app, which brings herdr-core) or herdr-core alone on Linux; herdr-core is a separate program from the herdr TUI and sees no Rex or Herdr TUI lanes. See docs/herdr.md#herdr-app-and-herdr-core."
-# macOS installs only the herdr-app dependency, Linux only herdr-core (each dependency's `platforms`).
-dependencies = ["herdr-app", "herdr-core"]
-# It syncs no files: a dependency install writes this marker, so the configuration-only sync keeps it where installed.
+description = "Opt-in Herdr desktop app on macOS (Homebrew cask herdr-app, which brings herdr-core); on Linux herdr-core is a documented manual step. herdr-core is a separate program from the herdr TUI and sees no Rex or Herdr TUI lanes. See docs/herdr.md#herdr-app-and-herdr-core."
+# macOS: the herdr-app cask of installer/Brewfile.optional. Linux: nothing; herdr-core is a manual step (F3,
+# docs/bootstrap.md "Bootstrap order").
+packages = { brew = ["herdr-app"] }
+# It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/herdr-app.installed"
-consequences = ["macOS: brew install --cask --adopt herdr-app, only while Homebrew has no herdr-app cask; an existing /Applications/Herdr.app is adopted, not reinstalled. The app installs herdr-core itself (~/.local/share/herdr-core, ~/.local/bin/herdr-core and hc) and updates itself and the core: the bootstrap neither touches herdr-core there nor upgrades either.", "Linux: herdr-core only, as releases.herdr.dev/core/install.sh installs it but never piped to sh: the build latest.json names for this architecture, SHA-256-verified against it, into ~/.local/bin/herdr-core, with hc linked beside it only when no hc exists; only while no working herdr-core is found, so hc update owns every update. No core server is started.", "Separate from the herdr component (the TUI, pinned, default): nothing here changes it, Rex or the lanes. Writes the component install marker under ~/.local/state/loomatic; nothing with --skip-dependency-install."]
-targets = ["/Applications/Herdr.app", "~/.local/bin/herdr-core", "~/.local/bin/hc", "~/.local/state/loomatic/herdr-app.installed"]
+consequences = ["macOS: brew bundle --no-upgrade with the herdr-app cask of installer/Brewfile.optional (brew bundle adopts an existing /Applications/Herdr.app); nothing when Homebrew already has the cask. The app installs herdr-core itself (~/.local/share/herdr-core, ~/.local/bin/herdr-core and hc) and updates itself and the core: the bootstrap neither touches herdr-core there nor upgrades either.", "Linux: installs nothing. herdr-core is a manual step (docs/bootstrap.md, \"Bootstrap order\"): Herdr's documented install, checked against the sha256 releases.herdr.dev/core/latest.json lists, then hc update owns every update.", "Separate from the herdr component (the TUI, pinned, default): nothing here changes it, Rex or the lanes. Writes the component install marker under ~/.local/state/loomatic; nothing with --skip-dependency-install."]
+targets = ["/Applications/Herdr.app", "~/.local/state/loomatic/herdr-app.installed"]
 backup_targets = []
-
-[dependencies.herdr-app]
-group = "shell"
-label = "Herdr app (macOS)"
-description = "Herdr's desktop app from its Homebrew cask (auto_updates: the app updates itself), for the herdr-app component."
-platforms = ["darwin"]
-# Present once Homebrew has the cask (a hand-installed app is not: the install adopts it); never brew is run to probe.
-detect_paths = ["/opt/homebrew/Caskroom/herdr-app", "/usr/local/Caskroom/herdr-app"]
-consequences = ["macOS only: brew install --cask --adopt herdr-app, which takes over an existing /Applications/Herdr.app; nothing when Homebrew already has the cask. No version pin and no upgrade: the app updates itself and herdr-core."]
-
-[dependencies.herdr-app.installers.darwin]
-method = "brew-cask"
-package = "herdr-app"
-adopt = true
-
-[dependencies.herdr-core]
-group = "shell"
-label = "herdr-core (Linux)"
-description = "herdr-core (hc), the core behind Herdr's desktop and mobile apps, on Linux, for the herdr-app component; a separate program from the herdr TUI."
-platforms = ["linux"]
-detect_commands = ["herdr-core"]
-verify_command = ["herdr-core", "--version"]
-consequences = ["Linux x86_64/aarch64 only, while no working herdr-core is on PATH or in ~/.local/bin: the build https://releases.herdr.dev/core/latest.json names, refused unless its SHA-256 matches the manifest and it is served over https from releases.herdr.dev, written to ~/.local/bin/herdr-core in one rename (a broken copy there moves to the bootstrap backup).", "Links ~/.local/bin/hc -> herdr-core only when no hc exists (some window managers ship one). No version pin: hc update updates it, and no core server is started."]
-
-[dependencies.herdr-core.installers.linux]
-method = "herdr-core-release"
-manifest_url = "https://releases.herdr.dev/core/latest.json"
 
 [components.claude]
 kind = "sync_claude"
 group = "ai"
 label = "Claude Code"
 description = "Native Claude Code subscription baseline: managed settings (shipped with Opus/high), global instructions, selected skills and root-only orchestration (Rex or Herdr); Agent denied."
-consequences = ["Installs exactly Claude Code 2.1.341 (the SHA-256-pinned official binary linked from ~/.local/bin; other copies stay shadowed; DISABLE_AUTOUPDATER=1), Worktrunk 0.84.0 and the agent toolbelt unless dependency installation is skipped.", "Syncs whitelisted instruction and skill files as real files and merges owned settings leaves (bypassPermissions default, Agent denied, account login only, auto-memory off) plus the root notifier hooks (the retired lane authority guard's and foreground advice's groups are dropped); conflicts are backed up, installer/legacy/claude/retired-settings.toml keys and rules go only while they hold a formerly managed value, and exact former files go by fingerprint (installer/legacy/retired-paths.json).", "Keeps auth, sessions, trust, native project memory and local permission rules, hooks, plugins and MCPs untouched; refuses symlinked targets and a conflicting apiKeyHelper. Bash(gh pr merge *) is allowed only to avoid the classifier block and grants no merge authority."]
+# Claude Code comes from installer/mise.toml (locked in mise.lock); mise from the Brewfile on macOS and the distro on Linux.
+packages = { mise = ["aqua:anthropics/claude-code"], brew = ["mise"], distro = ["mise"] }
+consequences = ["On an explicit install, Claude Code 2.1.341 with mise install --locked (the official GitHub release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/claude (a different ~/.local/bin/claude moves to the run's backup; other copies stay where they are; DISABLE_AUTOUPDATER=1), plus Worktrunk 0.84.0 and the agent toolbelt; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs whitelisted instruction and skill files as real files and merges owned settings leaves (bypassPermissions default, Agent denied, account login only, auto-memory off) plus the root notifier hooks (the retired lane authority guard's and foreground advice's groups are dropped); conflicts are backed up, installer/legacy/claude/retired-settings.toml keys and rules go only while they hold a formerly managed value, and exact former files go by fingerprint (installer/legacy/retired-paths.json).", "Keeps auth, sessions, trust, native project memory and local permission rules, hooks, plugins and MCPs untouched; refuses symlinked targets and a conflicting apiKeyHelper. Bash(gh pr merge *) is allowed only to avoid the classifier block and grants no merge authority."]
 targets = ["~/.claude"]
 backup_targets = ["~/.claude/CLAUDE.md", "~/.claude/settings.json", "~/.claude/skills"]
 managed_sections = ["instructions", "settings", "skills"]
-
-[dependencies.claude-code]
-label = "Claude Code CLI"
-description = "Native Anthropic coding CLI with interactive Claude subscription login."
-detect_commands = ["claude"]
-version_command = ["claude", "--version"]
-version_regex = '([0-9]+\.[0-9]+\.[0-9]+)'
-pinned_version = "2.1.341"
-managed_only = true
-consequences = ["Exactly Claude Code 2.1.341, and only the bootstrap-managed copy: the SHA-256-verified official binary under ~/.local/share/claude-code/2.1.341, linked from ~/.local/bin/claude; any other copy is reported and replaced, and a different ~/.local/bin/claude moves to the bootstrap backup.", "A Homebrew cask or the native installer's versions stay installed, shadowed and listed by bootstrap doctor; self-update is off through DISABLE_AUTOUPDATER=1 (claude component). Never logs in or invokes a model."]
-
-[dependencies.claude-code.installers.default]
-method = "archive-release"
-raw_binary = true
-name = "claude-code"
-version = "2.1.341"
-command = "claude"
-binary_path = "claude"
-
-[dependencies.claude-code.installers.default.urls]
-darwin-arm64 = "https://downloads.claude.ai/claude-code-releases/2.1.341/darwin-arm64/claude"
-darwin-x64 = "https://downloads.claude.ai/claude-code-releases/2.1.341/darwin-x64/claude"
-linux-x64 = "https://downloads.claude.ai/claude-code-releases/2.1.341/linux-x64/claude"
-linux-arm64 = "https://downloads.claude.ai/claude-code-releases/2.1.341/linux-arm64/claude"
-
-[dependencies.claude-code.installers.default.sha256]
-"https://downloads.claude.ai/claude-code-releases/2.1.341/darwin-arm64/claude" = "d8764aa714ef64a5b11dfc56015586a1c93f9d013444c721a86d9bc8b1fbebcd"
-"https://downloads.claude.ai/claude-code-releases/2.1.341/darwin-x64/claude" = "d2977486f82fc6ae92767a0858195e8cac62b68f21d83824f79ede195cd22f33"
-"https://downloads.claude.ai/claude-code-releases/2.1.341/linux-x64/claude" = "7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa"
-"https://downloads.claude.ai/claude-code-releases/2.1.341/linux-arm64/claude" = "b406fb810df10643416b6699bcab0c64a4bb6c7a766b5c09a591ae0f7d3f6b91"
 
 [components.antigravity]
 kind = "sync_antigravity"
 group = "ai"
 label = "Antigravity CLI"
 description = "Antigravity CLI (agy) root harness on the user's Google account, a default harness beside Pi, Claude Code and Codex: Gemini 4 Hydrogen (Medium), root contract, selected skills, Engram recall and root-only orchestration (Rex or Herdr); native subagents denied."
-consequences = ["Installs exactly Antigravity CLI 1.5.28 and Worktrunk 0.84.0 (only the bootstrap-managed copies count) and the agent toolbelt unless dependency installation is skipped; agy's self-update is off through AGY_CLI_DISABLE_AUTO_UPDATE=true (zsh component).", "Writes ~/.gemini/GEMINI.md (the rendered root contract) and the whitelisted skills (plus Rex's rex stub once Rex set itself up) as real files (orchestration comes from ~/.agents/skills, which agy reads natively; an exact former copy under ~/.gemini/config/skills is retired by fingerprint), merges only its leaves into antigravity-cli/settings.json, and owns five named loomatic-* groups in ~/.gemini/config/hooks.json (Engram recall, root-only, root notify, lane session), removing their former dotfiles-* names, dotfiles-yolo and the retired lane authority group and keeping other groups.", "Never logs in, connects a Google Cloud project, enables paid credits or invokes a model; refuses symlinked targets and invalid JSON before the first write and backs up conflicting files."]
+# agy comes from installer/mise.toml (an http: key, its vendor archive's url and sha256 per platform, F4); mise from the
+# Brewfile on macOS and the distro on Linux.
+packages = { mise = ["http:antigravity-cli"], brew = ["mise"], distro = ["mise"] }
+consequences = ["On an explicit install, Antigravity CLI 1.5.28 with mise install --locked (the official archive, checked against the sha256 in installer/mise.toml and mise.lock for macOS arm64/x64 and Linux x64/arm64, its antigravity executable renamed agy), linked from ~/.local/bin/agy (a different ~/.local/bin/agy moves to the run's backup), plus Worktrunk 0.84.0 (only the bootstrap-managed copy counts) and the agent toolbelt; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. agy's self-update is off through AGY_CLI_DISABLE_AUTO_UPDATE=true (zsh component).", "Writes ~/.gemini/GEMINI.md (the rendered root contract) and the whitelisted skills (plus Rex's rex stub once Rex set itself up) as real files (orchestration comes from ~/.agents/skills, which agy reads natively; an exact former copy under ~/.gemini/config/skills is retired by fingerprint), merges only its leaves into antigravity-cli/settings.json, and owns five named loomatic-* groups in ~/.gemini/config/hooks.json (Engram recall, root-only, root notify, lane session), removing their former dotfiles-* names, dotfiles-yolo and the retired lane authority group and keeping other groups.", "Never logs in, connects a Google Cloud project, enables paid credits or invokes a model; refuses symlinked targets and invalid JSON before the first write and backs up conflicting files."]
 targets = ["~/.gemini/GEMINI.md", "~/.gemini/config/skills", "~/.gemini/antigravity-cli/settings.json", "~/.gemini/config/hooks.json"]
 backup_targets = ["~/.gemini/GEMINI.md", "~/.gemini/config/skills", "~/.gemini/antigravity-cli/settings.json", "~/.gemini/config/hooks.json"]
 managed_sections = ["instructions", "settings", "hooks", "skills"]
-
-[dependencies.antigravity-cli]
-group = "ai"
-label = "Antigravity CLI"
-description = "Google Antigravity CLI (agy) with user-owned Google sign-in."
-detect_commands = ["agy"]
-version_command = ["agy", "--version"]
-version_regex = '([0-9]+\.[0-9]+\.[0-9]+)'
-pinned_version = "1.5.28"
-managed_only = true
-consequences = ["Exactly agy 1.5.28, and only the bootstrap-managed copy: the SHA-256-verified official archive under ~/.local/share/antigravity/1.5.28, linked from ~/.local/bin/agy; any other copy is reported and replaced, a different ~/.local/bin/agy moves to the bootstrap backup, and a pinned directory a self-update rewrote is reinstalled.", "Skips the upstream installer's shell setup; self-update is off through AGY_CLI_DISABLE_AUTO_UPDATE=true (zsh component). Never logs in or invokes a model."]
-
-[dependencies.antigravity-cli.installers.default]
-method = "archive-release"
-name = "antigravity"
-version = "1.5.28"
-command = "agy"
-binary_path = "antigravity"
-
-[dependencies.antigravity-cli.installers.default.urls]
-darwin-arm64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz"
-darwin-x64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz"
-linux-x64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz"
-linux-arm64 = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz"
-
-[dependencies.antigravity-cli.installers.default.sha256]
-"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz" = "ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca"
-"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz" = "ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271"
-"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz" = "b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613"
-"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz" = "5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479"
 
 [components.colab-llm]
 kind = "sync_colab_llm"
@@ -1077,186 +992,6 @@ package = "curl"
 method = "package"
 package = "curl"
 
-[dependencies.neovim]
-group = "editor"
-description = "Neovim 0.12+ runtime for the versioned ~/.config/nvim tree."
-detect_commands = ["nvim"]
-version_command = ["nvim", "--version"]
-version_regex = 'NVIM v([0-9]+\.[0-9]+\.[0-9]+)'
-minimum_version = "0.12.0"
-fallback_installer = { linux = "linux-upstream" }
-skip_with_package_flag = true
-consequences = ["Uses the native package manager first and repeats the version probe after installation.", "Falls back on Linux to immutable Neovim 0.12.6 upstream archives when the distribution package is too old.", "Installs a fallback under ~/.local/share/neovim and links ~/.local/bin/nvim without deleting system packages or runtime state."]
-
-[dependencies.neovim.installers.brew]
-method = "package"
-package = "neovim"
-
-[dependencies.neovim.installers.apt-get]
-method = "package"
-package = "neovim"
-
-[dependencies.neovim.installers.dnf]
-method = "package"
-package = "neovim"
-
-[dependencies.neovim.installers.yay]
-method = "package"
-package = "neovim"
-
-[dependencies.neovim.installers.pacman]
-method = "package"
-package = "neovim"
-
-[dependencies.neovim.installers.linux-upstream]
-method = "archive-release"
-name = "neovim"
-version = "0.12.6"
-command = "nvim"
-ignore_detected_command = true
-
-[dependencies.neovim.installers.linux-upstream.urls]
-linux-x64 = "https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-x86_64.tar.gz"
-linux-arm64 = "https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-arm64.tar.gz"
-
-[dependencies.neovim.installers.linux-upstream.binary_paths]
-linux-x64 = "nvim-linux-x86_64/bin/nvim"
-linux-arm64 = "nvim-linux-arm64/bin/nvim"
-
-[dependencies.neovim.installers.linux-upstream.sha256]
-"https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-x86_64.tar.gz" = "474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87"
-"https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-arm64.tar.gz" = "8f1f64a0bdb97247034038c3823c6cbad5bdf9ecd5751b85494b71c3ee04c815"
-
-[dependencies.tree-sitter]
-group = "editor"
-description = "tree-sitter CLI required by the maintained nvim-treesitter main branch."
-detect_commands = ["tree-sitter"]
-version_command = ["tree-sitter", "--version"]
-version_regex = 'tree-sitter ([0-9]+\.[0-9]+\.[0-9]+)'
-minimum_version = "0.26.1"
-consequences = ["Requires tree-sitter CLI 0.26.1 or newer.", "Uses Homebrew on macOS and verified upstream 0.27.2 archives elsewhere."]
-
-[dependencies.tree-sitter.installers.brew]
-method = "package"
-package = "tree-sitter"
-
-[dependencies.tree-sitter.installers.default]
-method = "archive-release"
-name = "tree-sitter"
-version = "0.27.2"
-command = "tree-sitter"
-binary_path = "tree-sitter"
-ignore_detected_command = true
-
-[dependencies.tree-sitter.installers.default.urls]
-linux-x64 = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-linux-x64.zip"
-linux-arm64 = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-linux-arm64.zip"
-darwin-x64 = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-macos-x64.zip"
-darwin-arm64 = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-macos-arm64.zip"
-
-[dependencies.tree-sitter.installers.default.sha256]
-"https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-linux-x64.zip" = "b4233ecc4f0e648d6d8ccc4bac96c00c712ca1a5eb1e0ca7197d29b750bffa6d"
-"https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-linux-arm64.zip" = "4598875d129dfef384b3d78da329b766f151c2f827404fb5f3363a135935d0d3"
-"https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-macos-x64.zip" = "7a44003e536a9074fca2693d83af4d6e9a746b47049f9a6971e3bd91d55e2313"
-"https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.2/tree-sitter-cli-macos-arm64.zip" = "2f5645377a5f99ce0b019a316a9a2f17457a53d6f494eff437433db69b6fc363"
-
-[dependencies.c-compiler]
-group = "editor"
-description = "C compiler used to build Treesitter parsers."
-detect_commands = ["cc", "clang", "gcc"]
-consequences = ["Uses the native Linux build-tool package.", "On macOS, install Command Line Tools with xcode-select --install when no compiler is present."]
-
-[dependencies.c-compiler.installers.apt-get]
-method = "package"
-package = "build-essential"
-
-[dependencies.c-compiler.installers.dnf]
-method = "package"
-package = "gcc"
-
-[dependencies.c-compiler.installers.yay]
-method = "package"
-package = "base-devel"
-
-[dependencies.c-compiler.installers.pacman]
-method = "package"
-package = "base-devel"
-
-[dependencies.make]
-group = "editor"
-description = "make used by native Neovim plugin build steps."
-detect_commands = ["make"]
-
-[dependencies.make.installers.brew]
-method = "package"
-package = "make"
-
-[dependencies.make.installers.apt-get]
-method = "package"
-package = "make"
-
-[dependencies.make.installers.dnf]
-method = "package"
-package = "make"
-
-[dependencies.make.installers.yay]
-method = "package"
-package = "make"
-
-[dependencies.make.installers.pacman]
-method = "package"
-package = "make"
-
-[dependencies.unzip]
-group = "editor"
-description = "ZIP extractor used by plugin and tool installers."
-detect_commands = ["unzip"]
-
-[dependencies.unzip.installers.brew]
-method = "package"
-package = "unzip"
-
-[dependencies.unzip.installers.apt-get]
-method = "package"
-package = "unzip"
-
-[dependencies.unzip.installers.dnf]
-method = "package"
-package = "unzip"
-
-[dependencies.unzip.installers.yay]
-method = "package"
-package = "unzip"
-
-[dependencies.unzip.installers.pacman]
-method = "package"
-package = "unzip"
-
-[dependencies.tar]
-group = "editor"
-description = "Tar archive extractor used by plugin and tool installers."
-detect_commands = ["tar"]
-
-[dependencies.tar.installers.brew]
-method = "package"
-package = "gnu-tar"
-
-[dependencies.tar.installers.apt-get]
-method = "package"
-package = "tar"
-
-[dependencies.tar.installers.dnf]
-method = "package"
-package = "tar"
-
-[dependencies.tar.installers.yay]
-method = "package"
-package = "tar"
-
-[dependencies.tar.installers.pacman]
-method = "package"
-package = "tar"
-
 [dependencies.ripgrep]
 group = "editor"
 description = "ripgrep for fast text search in editor and shell workflows."
@@ -1460,37 +1195,6 @@ linux-arm64 = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_
 "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_amd64.tar.gz" = "79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f"
 "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_arm64.tar.gz" = "b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02"
 
-[dependencies.herdr]
-group = "shell"
-description = "Terminal agent multiplexer for persistent workspaces and coding-agent sessions."
-detect_commands = ["herdr"]
-version_command = ["herdr", "--version"]
-version_regex = '^herdr ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-pinned_version = "0.9.5"
-managed_only = true
-skip_with_package_flag = true
-consequences = ["Exactly herdr 0.9.5, and only the bootstrap-managed copy: the SHA-256-verified official binary under ~/.local/share/herdr/0.9.5, linked from ~/.local/bin/herdr; any other copy is reported and replaced, and a different ~/.local/bin/herdr moves to the bootstrap backup.", "A Homebrew formula stays installed, shadowed and listed by bootstrap doctor; an update needs an explicit herdr update. Never starts, stops or reloads a server or changes shell configuration."]
-
-[dependencies.herdr.installers.default]
-method = "archive-release"
-raw_binary = true
-name = "herdr"
-version = "0.9.5"
-command = "herdr"
-binary_path = "herdr"
-
-[dependencies.herdr.installers.default.urls]
-darwin-arm64 = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-aarch64"
-darwin-x64 = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-x86_64"
-linux-x64 = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64"
-linux-arm64 = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64"
-
-[dependencies.herdr.installers.default.sha256]
-"https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-aarch64" = "fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2"
-"https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-x86_64" = "5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369"
-"https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64" = "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d"
-"https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64" = "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c"
-
 [dependencies.rex-app]
 group = "terminal"
 label = "Rex.app (macOS)"
@@ -1507,37 +1211,6 @@ package = "rex-app"
 adopt = true
 # A Mac without Homebrew gets this hint instead of a failed install (Rex is a default component there).
 without_homebrew = "install Rex.app by hand from https://www.superlogical.com/rex/download (it updates itself)"
-
-[dependencies.rex]
-group = "terminal"
-label = "Rex (Linux server)"
-platforms = ["linux"]
-description = "Rex's rex binary (server and CLI) on Linux, pinned to the same version as the macOS Rex.app, so a Linux machine can be a Rex host for lanes."
-detect_commands = ["rex"]
-version_command = ["rex", "version"]
-version_regex = '(?m)^rex ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-pinned_version = "1.0.1"
-managed_only = true
-consequences = ["Linux (glibc x64/ARM64) only: exactly rex 1.0.1 (stable build fd6318a2), the SHA-256-verified official tarball under ~/.local/share/rex/1.0.1, linked from ~/.local/bin/rex; a different ~/.local/bin/rex moves to the bootstrap backup. On macOS ~/.local/bin/rex is the rex component's shim.", "Never writes, enables, starts or restarts the systemd units rex server install owns; a running server keeps its version until the user restarts it.", "Moving the pin is a repository change: the version, release commit and both SHA-256 from the stable release API."]
-
-[dependencies.rex.installers.default]
-method = "archive-release"
-name = "rex"
-version = "1.0.1"
-release_commit = "fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0"
-command = "rex"
-
-[dependencies.rex.installers.default.binary_paths]
-linux-x64 = "rex"
-linux-arm64 = "rex"
-
-[dependencies.rex.installers.default.urls]
-linux-x64 = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz"
-linux-arm64 = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-arm64.tar.gz"
-
-[dependencies.rex.installers.default.sha256]
-"https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz" = "5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac"
-"https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-arm64.tar.gz" = "8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea"
 
 [dependencies.worktrunk]
 group = "ai"
@@ -1804,25 +1477,6 @@ linux-x64 = "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x
 "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-apple-darwin.zip" = "af04ed50179e51316a0139b8bb39502a3841d6c8e9fd9a4bac40987a8c7c3acd"
 "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-unknown-linux-gnu.zip" = "5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08"
 "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-unknown-linux-gnu.zip" = "22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47"
-
-[dependencies.ruff]
-group = "shell"
-label = "Ruff"
-description = "Ruff Python linter and formatter CLI, pinned."
-detect_commands = ["ruff"]
-requires = ["uv"]
-version_command = ["ruff", "--version"]
-version_regex = '^ruff ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
-pinned_version = "0.17.7"
-managed_only = true
-consequences = ["Exactly ruff 0.17.7 as a uv tool on Python 3.13, resolved with --exclude-newer 2026-12-11T00:00:00Z, linked from ~/.local/bin/ruff; other installs stay shadowed, and a different ~/.local/bin/ruff moves to the bootstrap backup.", "Installs only the CLI: no [tool.ruff] configuration is written and nothing is linted or formatted by the bootstrap; moving the pin is a repository change."]
-
-[dependencies.ruff.installers.default]
-method = "uv-tool"
-package = "ruff==0.17.7"
-python = "3.13"
-# The day after 0.17.7 reached PyPI (2026-12-10T16:21Z); ruff has no runtime dependencies.
-exclude_newer = "2026-12-11T00:00:00Z"
 
 [dependencies.yamllint]
 group = "shell"

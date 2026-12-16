@@ -253,8 +253,11 @@ exec(code, {'__name__': '__main__', '__file__': script})
                    "preview did not expand the named dependency alias")
             ensure(not dependencies["uv"]["selected"] and dependencies["yamllint"]["requires"] == ["uv"],
                    "preview did not distinguish selected dependencies from prerequisites")
-            ensure({"pi-coding-agent", "claude-code", "worktrunk", "nvm"} <= dependencies.keys(),
+            ensure({"pi-coding-agent", "worktrunk", "nvm"} <= dependencies.keys(),
                    "preview omitted harness dependencies or their prerequisites")
+            # Claude Code's CLI comes from the package lists (#171): the preview names its mise.toml key.
+            ensure(components["claude"]["packages"].get("mise") == ["aqua:anthropics/claude-code"],
+                   f"preview omitted the harness CLI's package-list entry: {components['claude']['packages']}")
             ensure(secrets.read_text() == trap and auth.read_text() == (outside / "settings.json").read_text() == private,
                    "preview modified its private fixtures")
             ensure(not (home / "preview-was-sourced").exists() and not (root / "cache").exists(),
@@ -293,10 +296,13 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # the components carrying it, as install does, with one deprecation line on stderr (#171, 8a).
         manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[3] / "installer/manifest.toml")
         full = set(manifest["aliases"]["dependencies"]["full"])
-        cases = {"kubectl": ("kubernetes-azure", set()), "full": ("toolkit", full)}
+        # The carriers and their kinds: full also named herdr, now the herdr component's, and its editor toolchain moved
+        # to the nvim component, both sync ones.
+        cases = {"kubectl": ({"kubernetes-azure": "dependencies"}, set()),
+                 "full": ({"herdr": "sync", "nvim": "sync", "toolkit": "dependencies"}, full)}
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
-            for name, (carrier, members) in cases.items():
+            for name, (carriers, members) in cases.items():
                 for output_format in ("json", "text"):
                     with self.subTest(name=name, format=output_format):
                         output, errors = io.StringIO(), io.StringIO()
@@ -311,12 +317,13 @@ exec(code, {'__name__': '__main__', '__file__': script})
                         self.assertIn(f"[bootstrap] Deprecated: --dependencies: {name!r} ", errors.getvalue())
                         if output_format == "json":
                             report = json.loads(output.getvalue())
-                            self.assertEqual(list(report["components"]), [carrier])
+                            self.assertEqual(list(report["components"]), list(carriers))
                             self.assertEqual({dep for dep, config in report["dependencies"].items()
                                               if config["selected"]}, members)
                         else:
                             text = output.getvalue()
-                            self.assertIn(f"\n  {carrier} [dependencies]: ", text)
+                            for carrier, kind in carriers.items():
+                                self.assertIn(f"\n  {carrier} [{kind}]: ", text)
                             for member in members:
                                 self.assertRegex(text, rf"\n  {re.escape(member)}( = [^ ]+| >= [^ ]+)? \(selected")
             self.assertFalse(home.exists(), "preview created a missing HOME")

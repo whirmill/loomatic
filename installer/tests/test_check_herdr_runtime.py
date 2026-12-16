@@ -24,7 +24,7 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("check_herdr_runtime", CHECK)
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
-PIN = check.MANIFEST["dependencies"]["herdr"]["pinned_version"]
+PIN = check.PINNED
 VALUES = ", ".join(sorted({value for values in check.VALUES.values() for value in values}))
 # Every --help lists every flag the helpers pass, each with every value the check looks for.
 HELP = "".join(f"{flag} <X>\n  possible values: {VALUES}\n\n"

@@ -11,26 +11,26 @@ CLI is **2.1.341**; actual model/account availability is verified after user log
 python3 installer/sync.py install --yes --packages claude,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
 python3 installer/sync.py install --yes --packages claude,orchestration --skip-dependency-install
-python3 installer/sync.py doctor --components claude --dependencies claude-code,worktrunk
+python3 installer/sync.py doctor --components claude --dependencies worktrunk
 ```
 
 Use `--dry-run` to preview or `--home <temporary-directory>` to rehearse.
 
-The pin is exact and identical on every machine. macOS (arm64/x64) and Linux glibc
-(x86_64/ARM64) download the same official 2.1.341 binary
-(`downloads.claude.ai/claude-code-releases/2.1.341/<platform>/claude`), verify its
-SHA-256 from that release's manifest, install it as
-`~/.local/share/claude-code/2.1.341/claude` and link `~/.local/bin/claude` to it; no
-Homebrew cask and no remote shell installer. Other Linux architectures/libcs are not
-covered. Only that managed copy satisfies the pin: `~/.local/bin/claude` (first on
-`PATH`) must link into `~/.local/share/claude-code/2.1.341` and report exactly
-2.1.341. Any other `claude` is replaced, even at 2.1.341: an older, newer or
-unmanaged one is reported, and a different `~/.local/bin/claude` (a
-native-installer link into `~/.local/share/claude/versions`, an earlier plain
-binary) moves to the bootstrap backup. A Homebrew `claude-code` cask and the
-native installer's versions are never removed; they stay shadowed, and
-`bootstrap.py doctor` lists them under "Pinned versions" (remove them yourself,
-for example with `brew uninstall --cask claude-code`, if unwanted).
+The pin is exact and identical on every machine. The CLI comes from the package lists
+([package sources](bootstrap.md#package-sources)): `installer/mise.toml` names
+`aqua:anthropics/claude-code` 2.1.341, and an explicit install runs `mise install --locked`,
+which downloads the official GitHub release tarball for macOS (arm64/x64) or Linux
+(x86_64/ARM64), checks it against the sha256 `installer/mise.lock` records (each tarball
+holds the very binary the 2.1.341 manifest at `downloads.claude.ai` names, checked when the
+pin moved to mise), installs it under mise's installs and links `~/.local/bin/claude` to it;
+no Homebrew cask and no remote shell installer. Other Linux architectures/libcs are not
+covered. A different `~/.local/bin/claude` (a native-installer link into
+`~/.local/share/claude/versions`, the former archive install's link into
+`~/.local/share/claude-code/<version>`, an earlier plain binary) moves to the run's backup.
+A Homebrew `claude-code` cask, the native installer's versions and a former
+`~/.local/share/claude-code` are never removed (remove them yourself, for example with
+`brew uninstall --cask claude-code`, if unwanted). The configuration-only sync installs
+nothing; `check_claude_runtime.py` runs only on a claude that reports the pin.
 Claude Code's own doctor reports the bootstrap link as a custom launcher, which
 upstream keeps in place through updates.
 
@@ -41,8 +41,9 @@ documented switch ([setup: disable auto-updates](https://code.claude.com/docs/en
 binary ignores it for native installs that set `autoUpdatesProtectedForNative`; that
 is why a Linux machine whose Claude settings lacked `DISABLE_AUTOUPDATER` updated
 itself from 2.1.329 to 2.1.332. An explicit `claude update` still works; moving
-the pin is a repository change (URLs, SHA-256 and `pinned_version`), followed by a
-bootstrap on every machine. A new CLI/model may require revalidating this baseline.
+the pin is a repository change (the version in `installer/mise.toml`, then `mise lock`
+with the oldest mise in use, [mise rules](bootstrap.md#mise-rules)), followed by an
+explicit install on every machine. A new CLI/model may require revalidating this baseline.
 
 ### Subscription login: user-owned
 

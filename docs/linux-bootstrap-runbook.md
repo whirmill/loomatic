@@ -9,11 +9,13 @@ change made there.
 ## What the script does
 
 1. Installs the dependency set through apt, dnf, pacman or yay, then probes every
-   version again: the minimal defaults (`git`, `zsh`, `herdr` and the pinned `rex`
-   server binary, [Rex server](#rex-server-linux-only)) and what the harnesses bring (the
-   `agent-search`, `agent-shell` and `agent-checks` tools). The opt-in `nvim` component adds Neovim
-   `0.12+`, tree-sitter CLI `0.26.1+`, a C compiler, `make`, archive tools, language servers, `stylua`,
-   `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
+   version again: the minimal defaults (`git`, `zsh`) and what the harnesses bring (the
+   `agent-search`, `agent-shell` and `agent-checks` tools). The Herdr TUI and the pinned `rex` server binary
+   ([Rex server](#rex-server-linux-only)) are no dependencies: an explicit install puts them in from
+   `installer/mise.toml` with the default `herdr` and `rex` components. The opt-in `nvim` component adds, from the package
+   lists (an explicit install checks the distro packages and names any missing one with its `sudo pacman -S`),
+   Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), a C compiler (`base-devel`), `make`, archive
+   tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
    package lists) and `full` (every former default) are opt-in too.
 2. Installs `antigen` to `~/.antigen/antigen.zsh` and `nvm` to `~/.nvm` with the
    official pinned `install.sh` and `PROFILE=/dev/null`, so repo-managed shell
@@ -32,9 +34,11 @@ change made there.
 
 Fallbacks when packages are missing or too old:
 
-- Neovim older than `0.12`: the immutable official `v0.12.6` archive for x86_64 or
-  arm64, SHA-256 verified, linked from `~/.local/bin/nvim`. The distro package is
-  kept; an existing conflicting `~/.local/bin/nvim` must be moved manually.
+- Neovim and the tree-sitter CLI have no fallback any more (F9): they are the distro packages `neovim` and
+  `tree-sitter-cli`; where a distribution lacks them or ships them too old, [apt and dnf
+  hosts](bootstrap.md#apt-and-dnf-hosts) names their mise equivalents. A `~/.local/bin/nvim` or
+  `~/.local/bin/tree-sitter` an earlier install linked from `~/.local/share/neovim` or `~/.local/share/tree-sitter`
+  still shadows the distro package: remove the link and that directory by hand.
 - herdr, Claude Code (glibc), Codex (musl `codex-package`), agy and Worktrunk are
   not fallbacks: they always come from their pinned official x86_64/ARM64
   artifacts, and Pi from its pinned npm package under `~/.local`, as on macOS
@@ -60,17 +64,18 @@ Fallbacks when packages are missing or too old:
 
 ## Pinned harnesses
 
-The AI harnesses, herdr and Worktrunk are exact pins from their official x86_64/ARM64 artifacts
+The AI harnesses and Worktrunk are exact pins from their official x86_64/ARM64 artifacts
 (Pi: its npm package), the same as on macOS; distro or AUR packages stay installed and shadowed. Versions, the managed paths
 and the self-updater settings: [pinned harnesses](bootstrap.md#pinned-harnesses).
 
 ## Rex server (Linux only)
 
 Linux pins `rex` 1.0.1, the same version as the macOS Rex.app pin, so the machine can be a
-Rex host for lanes (`lane start --machine HOST`, [mux](mux.md)): the official
-glibc tarball of that release, addressed by its commit (`release_commit`), SHA-256
-verified, unpacked under `~/.local/share/rex/1.0.1` and linked from
-`~/.local/bin/rex`. macOS has no installer for it: there `~/.local/bin/rex` is the
+Rex host for lanes (`lane start --machine HOST`, [mux](mux.md)): the `rex` component's
+`http:rex` key of `installer/mise.toml` (Linux only), the official glibc tarball of that
+release, addressed by its commit, with its url and SHA-256 per platform there and in
+`mise.lock`; an explicit install runs `mise install --locked` and links it from
+`~/.local/bin/rex` (the configuration-only sync installs nothing). macOS has no installer for it: there `~/.local/bin/rex` is the
 `rex` component's shim (a darwin-only sync root), so the two never write the same
 path. The `rex` component is a Linux default too: it syncs no file there, and
 after the binary is installed runs `rex skill setup` for Claude Code, Codex and
@@ -80,9 +85,9 @@ server once from the machine that runs Rex.app with `rex server install --label 
 `ExecStart` is `~/.local/bin/rex`, and turns lingering on). The copy it installs
 in `~/.local/bin` is replaced by the pinned link (and kept in the backup). A
 running server keeps its version until it restarts; `systemctl --user restart
-rex.service` ends its sessions, so it stays the user's call;
-`bootstrap.py pins` reads Rex's release index. Moving the pin: the version, the
-release commit and both SHA-256 from `https://blob.superlogical.com/api/releases/rex/stable`.
+rex.service` ends its sessions, so it stays the user's call. Moving the pin: the version, the
+release commit's two URLs and both SHA-256 from `https://blob.superlogical.com/api/releases/rex/stable` in
+`installer/mise.toml`, then `mise lock` for `http:rex` ([mise rules](bootstrap.md#mise-rules)).
 
 ## sshd ClientAlive on a Linux machine
 
@@ -147,8 +152,8 @@ SKIP_PACKAGE_INSTALL=1 python3 installer/sync.py install --yes
 
 An unattended sync (the post-merge one `forge-task finish` runs over SSH, or one
 in a `mux-job`) cannot type the sudo password: unless sudo is passwordless (or it
-runs as root), it skips the apt, dnf, pacman and yay installs, except that neovim and
-gh get their verified user-local fallback in `~/.local`, syncs everything else and
+runs as root), it skips the apt, dnf, pacman and yay installs, except that
+gh gets its verified user-local fallback in `~/.local`, syncs everything else and
 exits 75 with a `PENDING` line naming the packages; run `python3 installer/sync.py install --yes` in a terminal on this
 machine to install them ([Install behavior](bootstrap.md#install-behavior)).
 
@@ -169,9 +174,8 @@ See [Lanes on other machines](orchestration.md#lanes-on-other-machines).
 ## Neovim only
 
 ```sh
-python3 installer/sync.py deps install --dependencies nvim --yes
 python3 installer/sync.py install --yes --components nvim --dependencies none
-python3 installer/sync.py doctor --components nvim --dependencies nvim
+python3 installer/sync.py doctor --components nvim
 python3 installer/lib/loomatic_installer/setup_nvim.py
 ```
 

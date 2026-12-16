@@ -41,45 +41,53 @@ DEFAULT_COMPONENTS_FALLBACK = [
     "engram-memory", "worktrunk", "herdr", "orchestration", "git",
 ]
 
-DEFAULT_DEPENDENCIES_DARWIN = ["git", "zsh", "herdr"]
-DEFAULT_DEPENDENCIES_LINUX = ["git", "zsh", "herdr", "rex"]
-DEFAULT_DEPENDENCIES_FALLBACK = ["git", "zsh", "herdr"]
+# The Herdr TUI and the Rex Linux server are the default herdr and rex components' package-list entries (#171).
+DEFAULT_DEPENDENCIES_DARWIN = ["git", "zsh"]
+DEFAULT_DEPENDENCIES_LINUX = ["git", "zsh"]
+DEFAULT_DEPENDENCIES_FALLBACK = ["git", "zsh"]
+DEFAULT_PACKAGE_ENTRIES = {"darwin": ["github:herdrdev/herdr"], "linux": ["github:herdrdev/herdr", "http:rex"]}
 
 AGENT_SEARCH = ["ripgrep", "fd", "jq", "fzf", "gh"]
 AGENT_SHELL = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
 AGENT_CHECKS = ["timeout", "yamllint"]
-HARNESS_CLIS = {
-    "claude": "claude-code",
-    "codex": "codex-cli",
-    "pi": "pi-coding-agent",
-    "antigravity": "antigravity-cli",
+# Each harness brings its CLI: Pi's as a manifest dependency, the others' from installer/mise.toml (#171, 8a).
+HARNESS_CLIS = {"pi": "pi-coding-agent"}
+HARNESS_CLI_PACKAGES = {
+    "claude": "aqua:anthropics/claude-code",
+    "codex": "aqua:openai/codex",
+    "antigravity": "http:antigravity-cli",
 }
 
-# The language servers and StyLua are nvim's package-list entries (test_package_lists.py); nvm is the Node they run on.
-NVIM_DEPENDENCIES = [
-    "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "curl", "ripgrep", "fd",
-    "ruff", "nvm",
-]
+# The editor toolchain, ruff, the language servers and StyLua are nvim's package-list entries (test_package_lists.py);
+# nvm is the Node the npm servers run on, uv runs uv-tools.toml.
+NVIM_DEPENDENCIES = ["ripgrep", "fd", "uv", "nvm"]
 # A few of nvim's package-list entries: an install that does not select nvim names none of them.
-NVIM_PACKAGE_ENTRIES = ("npm:basedpyright", "github:JohnnyMorganz/StyLua", "marksman", "lua-language-server")
-# nvim's package lists (#171, 8a): lazygit, the default language servers and StyLua.
+NVIM_PACKAGE_ENTRIES = ("npm:basedpyright", "github:JohnnyMorganz/StyLua", "marksman", "lua-language-server",
+                        "tree-sitter-cli", "base-devel")
+# nvim's package lists (#171, 8a): the editor toolchain, lazygit, the default language servers, StyLua and ruff.
 NVIM_PACKAGES = {
-    "brew": ["lazygit", "lua-language-server", "marksman", "mise"],
-    "distro": ["lazygit", "lua-language-server", "marksman", "mise"],
+    "brew": ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server",
+             "marksman", "mise"],
+    "distro": ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit",
+               "lua-language-server", "marksman", "mise"],
     "mise": ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server",
              "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs",
              "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo",
              "github:JohnnyMorganz/StyLua"],
+    "uv": ["ruff"],
 }
 # The former toolkit alias's tools: the toolkit component carries them now, and each former name selects it.
 TOOLKIT_FORMER = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
+# The editor toolchain and ruff left full for the nvim component, herdr for the herdr component
+# ([retired.dependencies]).
 FULL_DEPENDENCIES = [
-    "git", "zsh", "curl", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar",
-    "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "herdr",
+    "git", "zsh", "curl",
+    "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh",
     "yamllint", "playwright-cli",
-    "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "ruff", "glab",
+    "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab",
 ]
-FRESH_HOME_EXCLUDED_DEPENDENCIES = {"ruff"}
+# Former dependency names that select the nvim component now (and base and full, which also select the toolkit).
+EDITOR_FORMER = ["nvim", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ruff"]
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -264,15 +272,18 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             home = Path(raw).resolve()
             app = BootstrapApp(repo_root=REPO, home=home, manifest=data, dry_run=True)
             self.assertExactListMembers(app.resolve_dependencies("agent-checks"), AGENT_CHECKS, "resolve agent-checks")
-            for harness, cli in HARNESS_CLIS.items():
+            for harness in [*HARNESS_CLIS, *HARNESS_CLI_PACKAGES]:
                 deps = app.component_dependencies([harness])
                 self.assertExactListMembers(
                     deps,
-                    [cli, "worktrunk", *expected_toolbelt],
+                    [*([HARNESS_CLIS[harness]] if harness in HARNESS_CLIS else []), "worktrunk", *expected_toolbelt],
                     f"component_dependencies([{harness}])",
                 )
+                if harness in HARNESS_CLI_PACKAGES:
+                    self.assertEqual(app.package_selection([harness])["mise"], [HARNESS_CLI_PACKAGES[harness]], harness)
                 installed: list[str] = []
                 with patch.object(app, "install_dependency", side_effect=installed.append), \
+                        patch.object(app, "install_package_lists"), \
                         patch.object(app, "sync_component"), \
                         patch.object(app, "install_pi_extensions"), \
                         patch.object(app, "doctor", return_value={"issues": []}), \
@@ -391,9 +402,14 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         self.assertEqual(toolkit.get("adopts_dependencies"), TOOLKIT_FORMER)
         for platform, defaults in data["defaults"]["components"].items():
             self.assertNotIn("toolkit", defaults, f"toolkit is a default component on {platform}")
-        for name in ("toolkit", "base", "full", *TOOLKIT_FORMER):
+        for name in ("toolkit", *TOOLKIT_FORMER):
             self.assertNotIn(name, data["dependencies"])
             self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), ["toolkit"], name)
+        for name in ("base", "full"):
+            self.assertNotIn(name, data["dependencies"])
+            # base and full also named herdr, now the herdr component's, and the editor toolchain, now nvim's.
+            self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), ["herdr", "nvim", "toolkit"],
+                             name)
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=REPO, home=Path(raw).resolve(), manifest=data, dry_run=True)
             errors = io.StringIO()
@@ -402,6 +418,25 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             self.assertEqual(app.retired_dependency_components, ["toolkit"])
             self.assertIn("--dependencies: 'toolkit' is no longer a dependency: the package lists install it with the "
                           "component toolkit", errors.getvalue())
+
+    def test_the_former_editor_names_select_the_nvim_component(self) -> None:
+        # The editor toolchain and ruff moved to nvim's package lists (#171, 8a): the former nvim alias and each former
+        # dependency name select the nvim component, with one deprecation line each; none is a dependency any more.
+        data = manifest()
+        self.assertNotIn("nvim", data["aliases"]["dependencies"])
+        for name in EDITOR_FORMER:
+            self.assertNotIn(name, data["dependencies"])
+            self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), ["nvim"], name)
+        with tempfile.TemporaryDirectory() as raw:
+            app = BootstrapApp(repo_root=REPO, home=Path(raw).resolve(), manifest=data, dry_run=True)
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                self.assertEqual(app.resolve_dependencies(",".join(EDITOR_FORMER)), [])
+            self.assertEqual(app.retired_dependency_components, ["nvim"])
+            notices = errors.getvalue().splitlines()
+            self.assertEqual([line.split("'")[1] for line in notices], EDITOR_FORMER, notices)
+            self.assertIn("--dependencies: 'neovim' is no longer a dependency: the package lists install it with the "
+                          "component nvim", errors.getvalue())
 
     # Criterion 7
     def test_full_alias_keeps_pre_phase_b_contents_as_defaults_shrink(self) -> None:
@@ -418,8 +453,9 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         self.assertExactListMembers(darwin_defaults, DEFAULT_DEPENDENCIES_DARWIN, "defaults.dependencies.darwin")
         full_set = set(aliases["full"])
         self.assertLess(set(darwin_defaults), full_set)
-        # The toolkit's tools left full for the toolkit component, which full now also selects.
-        self.assertEqual(data.get("retired", {}).get("dependencies", {}).get("full"), ["toolkit"])
+        # The toolkit's tools left full for the toolkit component, herdr for the herdr component and the editor
+        # toolchain and ruff for the nvim component; full now also selects all three.
+        self.assertEqual(data.get("retired", {}).get("dependencies", {}).get("full"), ["herdr", "nvim", "toolkit"])
         self.assertTrue(set(aliases.get("agent-checks", [])) <= full_set and bool(aliases.get("agent-checks")))
         nvim_deps = data["components"]["nvim"].get("dependencies", [])
         self.assertTrue(set(nvim_deps) <= full_set and bool(nvim_deps))
@@ -515,11 +551,15 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                 self.assertExactListMembers(synced, DEFAULT_COMPONENTS_WITH_REX, f"fresh home components on {key}")
 
                 dep_set = set(deps)
-                forbidden = FRESH_HOME_EXCLUDED_DEPENDENCIES | {"neovim"}
+                forbidden = set(NVIM_DEPENDENCIES) - set(AGENT_SEARCH) - set(AGENT_SHELL)  # nvm
                 self.assertFalse(
                     forbidden & dep_set,
                     f"fresh home on {key} selected excluded dependencies: {sorted(forbidden & dep_set)}",
                 )
+                # The default herdr (and, on Linux, rex) components' package step: the Herdr TUI and the Rex server.
+                defaults_line = next((line for line in output.splitlines() if "mise install --locked" in line), "")
+                self.assertEqual([entry for entry in ("github:herdrdev/herdr", "http:rex") if entry in defaults_line],
+                                 DEFAULT_PACKAGE_ENTRIES[key], f"fresh home package entries on {key}: {defaults_line}")
                 lsp_selected = [entry for entry in NVIM_PACKAGE_ENTRIES if entry in output]
                 self.assertEqual(lsp_selected, [], f"fresh home on {key} selected language servers: {lsp_selected}")
 
@@ -535,6 +575,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                     set(HARNESS_CLIS.values()) <= dep_set,
                     f"fresh home on {key} missed harness CLIs: {set(HARNESS_CLIS.values()) - dep_set}",
                 )
+                missed = [entry for entry in HARNESS_CLI_PACKAGES.values() if entry not in output]
+                self.assertEqual(missed, [], f"fresh home on {key} missed the harness CLIs' package-list entries")
 
     # Criterion 10 (overlay with nvim, ssh, toolkit)
     def test_overlay_selection_installs_nvim_ssh_and_the_former_toolkit_alias(self) -> None:
@@ -553,8 +595,10 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                 plan = load_overlay(overlay, dry_home, env={}, catalog=SelectionCatalog.of(data))
             except BootstrapError as error:
                 self.fail(f"overlay [selection] naming nvim, ssh and toolkit was rejected: {error}")
-            # The former alias selects the toolkit component, which carries its tools now.
-            self.assertEqual(plan.selection.components, ("nvim", "ssh", "toolkit"))
+            # The former alias selects the toolkit component, which carries its tools now (kept apart from the
+            # components the overlay lists: a command-line list leaves it out).
+            self.assertEqual((plan.selection.components, plan.selection.retired_components),
+                             (("nvim", "ssh"), ("toolkit",)))
             self.assertEqual(plan.selection.dependencies, ())
             self.assertEqual(len(plan.selection.deprecations), 1, plan.selection.deprecations)
 
@@ -595,8 +639,9 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             home = root / "home"
             home.mkdir()
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(data))
-            # full keeps its members and also selects the toolkit component, its former tools' carrier.
-            self.assertEqual(plan.selection.components, ("nvim", "ssh", "toolkit"))
+            # full keeps its members and also selects the herdr and toolkit components, its former tools' carriers.
+            self.assertEqual((plan.selection.components, plan.selection.retired_components),
+                             (("nvim", "ssh"), ("herdr", "nvim", "toolkit")))
             self.assertExactListMembers(list(plan.selection.dependencies), FULL_DEPENDENCIES, "overlay full")
 
             # Confirm the overlay actually adds nvim, ssh, and the non-default full tools over minimal defaults.
@@ -618,7 +663,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             self.assertIn("toolkit", added_components)
             newly_added_deps = set(added_dependencies) - set(base_dependencies)
             self.assertTrue(
-                {"neovim", "ruff", "playwright-cli"}
+                {"curl", "nvm", "playwright-cli"}
                 <= newly_added_deps,
                 f"full alias did not add expected non-default tools: {sorted(newly_added_deps)}",
             )

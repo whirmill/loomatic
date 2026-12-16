@@ -1,7 +1,6 @@
 """Dependency installers and their checks."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -9,16 +8,12 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 import bootstrap_downloads  # called through the module: one patch point for tests
 from runner import BootstrapError, RunResult, shlex_quote
 from bootstrap_sync import atomic_write_bytes
 
 from .core import parse_version, version_at_least
-
-# os.uname().machine -> the architecture in herdr-core's release targets (linux-x86_64, linux-aarch64).
-HERDR_CORE_ARCHES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
 
 # An install that left package-manager steps for an interactive run (they need sudo, which an unattended run cannot
 # use) ends with this status once everything else is synced: EX_TEMPFAIL, which forge-task finish reports as a
@@ -132,58 +127,6 @@ class DependenciesMixin:
             # One rename over the old copy: gh is never a truncated executable.
             atomic_write_bytes(install_dir / "gh", gh_binary.read_bytes(), mode=0o755)
 
-    def install_herdr_core(self, installer_config: dict[str, Any]) -> None:
-        """herdr-core on Linux as releases.herdr.dev/core/install.sh installs it, done the repository's way: the
-        release manifest names the build and its SHA-256, the tarball is verified against it before anything is
-        written, ~/.local/bin/herdr-core is replaced in one rename, and hc is linked beside it only when no hc
-        exists (on PATH or there). Run only while herdr-core is missing: updates are hc update's, never ours, and
-        no core server is started."""
-        manifest_url = str(installer_config["manifest_url"])
-        machine = os.uname().machine.lower()
-        arch = HERDR_CORE_ARCHES.get(machine)
-        if self.platform.key != "linux" or arch is None:
-            raise BootstrapError(f"The bootstrap installs herdr-core on Linux x86_64/aarch64 only, not "
-                                 f"{self.platform.key} {machine} (on macOS the Herdr app installs it)")
-        selector = f"linux-{arch}"
-        bin_dir = self.home / ".local/bin"
-        target, hc = bin_dir / "herdr-core", bin_dir / "hc"
-        if self.runner.dry_run:
-            self.runner.log(f"Would install herdr-core ({selector}) from the build {manifest_url} names, SHA-256 "
-                            f"verified, into {target}, and link {hc} only when no hc exists")
-            return
-        try:
-            release = json.loads(bootstrap_downloads.fetch_metadata(manifest_url))
-            entry = release["targets"][selector]
-            url, digest, version = str(entry["url"]), str(entry["sha256"]).lower(), str(release.get("version", "?"))
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            raise BootstrapError(f"{manifest_url} names no usable herdr-core build for {selector}: {error}") from error
-        if not re.fullmatch(r"[0-9a-f]{64}", digest):
-            raise BootstrapError(f"{manifest_url} gives no SHA-256 for the {selector} build; nothing was installed")
-        origin = urlsplit(manifest_url).netloc
-        if urlsplit(url).scheme != "https" or urlsplit(url).netloc != origin:
-            raise BootstrapError(f"Refusing the herdr-core build at {url}: only https on {origin}, where its "
-                                 "release manifest is, is accepted; nothing was installed")
-        with tempfile.TemporaryDirectory(prefix="bootstrap-herdr-core-") as tempdir_str:
-            tempdir = Path(tempdir_str)
-            try:
-                bootstrap_downloads.extract_archive(bootstrap_downloads.fetch(url, sha256=digest), tempdir, suffix=url)
-            except (OSError, ValueError) as error:
-                raise BootstrapError(f"herdr-core {version}: {error}; nothing was installed") from error
-            binary = tempdir / "herdr-core"
-            if binary.is_symlink() or not binary.is_file():
-                raise BootstrapError(f"The herdr-core {version} archive has no herdr-core binary at its top level")
-            self.ensure_directory(bin_dir)
-            if target.exists() or target.is_symlink():
-                # Reached only when that copy fails its probe (a working herdr-core is never replaced).
-                self.backup_path(target)
-            atomic_write_bytes(target, binary.read_bytes(), mode=0o755)
-        self.runner.log(f"herdr-core {version} installed into {target}; it updates itself (hc update)")
-        if shutil.which("hc") is None and not os.path.lexists(hc):
-            hc.symlink_to("herdr-core")
-            self.runner.log(f"Linked {hc} -> herdr-core")
-        elif not (hc.is_symlink() and os.readlink(hc) == "herdr-core"):
-            self.runner.log(f"Leaving the existing hc ({shutil.which('hc') or hc}) alone; run herdr-core directly")
-
     def dependency_command_check_passes(self, config: dict[str, Any]) -> bool:
         version_command = config.get("version_command")
         verify_command = version_command or config.get("verify_command")
@@ -270,9 +213,6 @@ class DependenciesMixin:
             # --adopt: an app already in /Applications (installed by hand) is taken over, not refused or reinstalled.
             adopt = ["--adopt"] if installer_config.get("adopt") else []
             self.runner.run(["brew", "install", "--cask", *adopt, installer_config["package"]])
-            return
-        if method == "herdr-core-release":
-            self.install_herdr_core(installer_config)
             return
         if method == "nvm-install-script":
             self.install_nvm(
@@ -426,7 +366,7 @@ class DependenciesMixin:
         if (fallback and packages is not None and package_list(fallback[1]) is None
                 and self.sudo_blocks(installer_name, packages)):
             # The package step needs sudo this unattended run cannot use, and the dependency has a verified user-local
-            # fallback that needs none (neovim's upstream archive, gh's release): install that instead of leaving it.
+            # fallback that needs none (gh's release): install that instead of leaving it.
             self.runner.log(f"Not using {installer_name} for {name}: it needs sudo, which this unattended run cannot "
                             f"use; installing its verified user-local fallback {fallback[0]} instead")
         else:
@@ -470,9 +410,6 @@ class DependenciesMixin:
             if method == "brew-cask":
                 adopt = "--adopt " if installer_config.get("adopt") else ""
                 return f"brew install --cask {adopt}{installer_config['package']}"
-            if method == "herdr-core-release":
-                return (f"herdr-core from the build {installer_config['manifest_url']} names (SHA-256 verified) "
-                        "into ~/.local/bin, hc linked only when no hc exists")
             if method == "nvm-install-script":
                 return f"official nvm install.sh {installer_config['version']} with PROFILE=/dev/null"
             if method == "gh-release":
