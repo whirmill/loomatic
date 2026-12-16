@@ -269,8 +269,7 @@ class RetiredPackageNoticeTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 app.write_install_record(components=["zsh"], dependencies=["git"])
             ensure(notices(["brew"]) == [], "the notice repeats after the record dropped chafa and yaml-tools")
-        ensure(subprocess.run(["git", "grep", "-l", "-E", r"^[[:space:]]*(import yaml|from yaml import)", "--", "*.py",
-                               ":!scripts/test_*"], cwd=REPO,
+        ensure(subprocess.run(["git", "grep", "-l", "-E", r"^[[:space:]]*(import yaml|from yaml import)", "--", "*.py"], cwd=REPO,
                               capture_output=True, text=True).stdout == "", "a script imports PyYAML, which no default installs")
 
     def test_the_former_nvm_and_npm_copies_get_a_once_only_notice(self) -> None:
