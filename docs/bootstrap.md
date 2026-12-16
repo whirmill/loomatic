@@ -18,8 +18,7 @@ records its own interpreter (below); on an older Python `sync.py` stops with one
 
 `installer/sync.py` is the entry point (#174, stage 7e): standard library only, it puts its own
 `installer/lib/loomatic_installer` (the engine) on `sys.path`, so it needs no uv and no virtual environment. The
-manifest is `installer/manifest.toml`; `installer/legacy/` holds the retirement lists (`retired-paths.json` and each
-harness's `retired-settings.toml`) until stage 8c; `installer/checks/` holds the runtime probes. `sync.py verify` is
+manifest is `installer/manifest.toml`; `installer/checks/` holds the runtime probes. `sync.py verify` is
 reserved for stage 7f. The one-release forwarding stubs `scripts/bootstrap.py` and `scripts/render_contracts.py`
 retired in stage 8a: run `installer/sync.py` (and `installer/sync.py render-contracts`).
 
@@ -32,17 +31,36 @@ of the dependencies kind too, which keep their skills although their dependencie
 overlay with its selection, as a full sync of their files with backups of what it replaces. It runs no package
 effect: no dependency install, no pinned CPython (a verified one already in `~/.local/share/loomatic/python` is
 used, else the `~/.local/lib/loomatic/python3` link keeps its target while it runs Python 3.11+, else the
-installer's own interpreter; never `uv python install`), no antigen download, no `npm ci` of the local Pi packages.
+installer's own interpreter; never `uv python install`), no `npm ci` of the local Pi packages.
 Each skipped effect is one `Configuration only:` line naming the explicit command (run from the checkout) that runs
-it: `installer/sync.py install --yes`, `installer/sync.py deps install --yes --dependencies antigen`,
-`installer/sync.py install --yes --components pi`. A dependencies-kind component the home does not have yet is
+it: `installer/sync.py install --yes`, `installer/sync.py install --yes --components pi`. Antigen is a manual
+prerequisite on every run, explicit or not ([antigen](#antigen)): one `Manual step:` line names its command when
+`~/.antigen/antigen.zsh` is missing or is not antigen itself. A dependencies-kind component the home does not have yet is
 neither marked, recorded nor enabled by it.
 
 The install record (`~/.local/state/loomatic/installed.json`) is the machine's selection record: its installed
-components and opt-ins, dependencies, pinned selection and remembered overlay. A record an earlier Loomatic wrote is
+components and opt-ins, dependencies, pinned selection, remembered overlay and [profile](#profiles). A record an earlier Loomatic wrote is
 migrated in place by the first run: those fields are read as before and the commit it held is dropped. Every install
 syncs its whole selection: the partial sync of `--changed-since` and its commit retired in stage 8b (#171), so the
 flag is no longer accepted. Package updates (a new pin, a new dependency) need an explicit install.
+
+### Profiles
+
+An install runs under a profile, `installer/profiles/<name>.toml` (stage 8f, #171), which the install record keeps:
+later installs without `--profile`, the configuration-only sync among them, reapply it, and `--profile NAME` changes it.
+
+- `full` (the default): every component; without `--components` the platform defaults below, with the pinned
+  selection, the installed opt-ins and an overlay's selection; an explicit install runs the package steps.
+- `access-only`: a home-only host reached over SSH, without root ([access-only](#access-only-a-no-root-linux-host)).
+  `install --yes --profile access-only` syncs the `zsh` component and `bash-login` (a `~/.bash_profile` that reads
+  `~/.profile`, then starts zsh, `~/.local/bin/zsh` first, for interactive login shells; a zsh that fails to start
+  leaves bash) and nothing else: no package step, dependency install, fetch or `sudo`, no harness, lane, mux tool or
+  service, no write outside the home. `--components` may name only those two; `--dependencies`, `--deps-only`,
+  `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are refused before anything is written, and
+  so is `deps install` on such a home. Each missing manual step (zsh, antigen, the Herdr TUI, the Rex Linux server) is
+  one `Manual step:` line naming its documented step. `forge-task finish` skips a machine whose install record names
+  `access-only`, with that reason (`.agents/forge.toml` `[post_merge.skip]`): no fast-forward, post-merge sync or
+  package command reaches it; update it by hand (`git pull`, then the same install).
 
 Select components and dependencies explicitly with `--packages`/`--components`
 and `--dependencies` (comma or space separated, `none` to skip), or with the
@@ -212,9 +230,10 @@ only that header as the bootstrap's own.
 The project was called dotfiles before it became Loomatic. Its earlier syncs moved
 the state, receipts, stamps, headers, hook groups, Herdr plugin ids and lane
 variables to their Loomatic names; the bootstrap no longer reads the former ones
-(see Legacy cleanup for what may be left in a home). It still drops the managed hook
-groups an earlier sync wrote under their former forms, so an upgrade never leaves a
-second group, and it removes the former interpreter link (below).
+([cleanup.md](cleanup.md) lists what may be left in a home). It still drops the managed hook
+groups an earlier sync wrote under their former forms on the current interpreter link, so an upgrade never leaves a
+second group; since stage 8c (#171) it no longer removes what the rename or a retired component left (the former
+interpreter link, hook groups on it, retired files and settings): [cleanup.md](cleanup.md).
 
 The bootstrap needs Python 3.11+ (`tomllib`; on an older one it stops with one line
 naming the fix: macOS's `/usr/bin/python3` is 3.9, use Homebrew's). The hooks and
@@ -258,12 +277,8 @@ while it is still empty (never recursively, so other programs' files under
 `~/.local/share` stay), or only the entries it added to one that was there; a newer
 patch release comes only with a new pin or once the directory is removed. Moving the pin is a repository change: `.python-version` (CI
 follows it) and a new install on each machine.
-The link earlier syncs kept at the former path `~/.local/lib/dotfiles/python3` is
-removed then (and `~/.local/lib/dotfiles` once empty) when it points at the same
-interpreter as `~/.local/lib/loomatic/python3` did or does; anything else there is only
-named in the log, never deleted. A failed install restores both as they were. Nothing
-reads the former link any more, and the hook groups an earlier sync wrote on it are
-replaced, never doubled.
+Nothing reads the link earlier syncs kept at the former path `~/.local/lib/dotfiles/python3` any more; no install
+removes it (since stage 8c, #171) or the hook groups an earlier sync wrote on it: [cleanup.md](cleanup.md).
 Every managed hook (Engram, the root notifier, the lane session hook) and the Pi extensions run on it, never
 on the `python3` first on `PATH`, and fail closed with one line naming the fix when it
 is missing or not an executable file (Antigravity's Engram hook answers with that line
@@ -276,9 +291,8 @@ has `#!/usr/bin/env python3`, which keeps running from the checkout; a home whos
 path cannot be a `#!` line (whitespace or a control character, over 127 bytes) keeps the
 env line, and `--home` is made absolute first, so no launcher gets a relative `#!` line. Shell
 wrappers (`agent-memory`, `pi-memory`, the `rex` shim) are copied as they are and name
-the link themselves. The comparisons with the repository (a repeat install's backup
-decision, retired fingerprints) read an installed launcher
-with that first line as its source form. A launcher (or a Herdr plugin) started on a
+the link themselves. The comparison with the repository (a repeat install's backup
+decision) reads an installed launcher with that first line as its source form. A launcher (or a Herdr plugin) started on a
 Python older than 3.11 anyway runs again on the link once, or stops with one line.
 
 None of them writes bytecode: the hook commands and the launchers set `sys.dont_write_bytecode` before importing
@@ -301,51 +315,19 @@ once to trust its hooks again.
 
 ### Legacy cleanup
 
-Nothing below is removed by the bootstrap; remove each by hand once it no longer
-serves a checkout:
-
-- `~/.local/state/dotfiles/` (what an earlier sync's move left: its `install.lock`,
-  files the bootstrap does not know, and any entry the new directory already had).
-- `~/.config/dotfiles/profile.toml` and `~/.config/dotfiles/` with its unused
-  `egress/` (the profile is `~/.config/loomatic/profile.toml`).
-- `~/.cache/dotfiles/` (the former `ff-default` stamps).
-- `~/.local/lib/dotfiles/python3` when it is not a link to the hooks' interpreter
-  (the install removes it only when it is, and names it otherwise).
-- A `.dotfiles-managed.json` receipt or `.dotfiles-lock-sha256` stamp an interrupted
-  earlier sync left beside its `.loomatic-*` successor.
-- Harness trust entries for checkouts still named `.../dotfiles` (Claude Code
-  projects, Codex `[projects]`), `~/.codex/dotfiles-import.conf` and
-  `~/.local/share/pi-engram-pilot/`.
-- `~/.tmux/` (TPM and its plugins, never managed), and an edited `~/.tmux.conf` or
-  Ghostty config the retirement below kept.
-- The removed YOLO mode's leftovers (sync drops only Antigravity's former
-  `dotfiles-yolo` hook group): a YOLO hook group in `~/.claude/settings.json` or
-  `~/.codex/hooks.json` (it names `~/.local/lib/herdr/unattended.py`), that file,
-  `~/.claude/skills/yolo`, Pi's `unattended.ts` and `~/.local/state/unattended/`.
-- The Pi packages' former directories (under `~/.pi/agent/packages/`, or `$PI_CODING_AGENT_DIR/packages/`):
-  `loomatic-core`, `engram-memory`, `pi-colab`, `pi-vast`, `pi-azure` and `pi-gpu-common`. Since the packages moved
-  to `pi-packages/` (#174) they install as `pi-loomatic-core`, `pi-engram-memory` and `pi-gpu` (one package for the
-  three GPU kits); the first sync after it migrated their exact `settings.json` entries (`installer/legacy/pi/retired-settings.toml`;
-  a kit that was active stays active, alone, in `pi-gpu`'s `extensions` filter), and Pi loads only listed packages, so
-  the old directories are inert unless a registration you wrote yourself still names one (e.g. `{"source":
-  "./packages/pi-colab", "extensions": ["+index.ts"]}`, which the sync keeps as yours): remove or update such an entry
-  before removing its directory, or the kit loads twice once its new filter is active.
+What an earlier sync or a retired component may have left in a home, and what the retirement code before stage 8c
+(#171) would have removed, is in [cleanup.md](cleanup.md), each item with its removal command.
 
 ### Retired: Ghostty and the tmux profile
 
 The `ghostty` and `tmux` components (and the Linux `ghostty-font` dependency) are gone;
-Rex and Herdr are the terminals. A removed component never syncs again, so the default `zsh`
-component retires their files (`installer/legacy/retired-paths.json`): an exact copy of the last
-managed `~/.tmux.conf`, `~/Library/Application Support/com.mitchellh.ghostty/config`,
-`~/.config/ghostty/config` or `ghostty.installed` marker (under
-`~/.local/state/loomatic/`, or `~/.local/state/dotfiles/` where an earlier sync left
-it) moves into this
-run's backup directory; an edited one stays and the run logs it ("Preserving modified
-retired path ..."). Ghostty.app, an installed CaskaydiaCove font and the `tmux`
+Rex and Herdr are the terminals. A removed component never syncs again, and since stage 8c (#171) no install removes
+what it left: the last managed `~/.tmux.conf`, Ghostty config and `ghostty.installed` marker are removed by hand
+([cleanup.md](cleanup.md)). Ghostty.app, an installed CaskaydiaCove font and the `tmux`
 binary are never uninstalled. `tmux` is no longer a dependency at all: the GPU kits
 (`colab-llm`, `vast-llm`, `azure-llm`), its last users, run their Pi jobs with `mux-job`
 ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)), and their former shared runner
-`~/.pi/agent/packages/pi-gpu-common/tmux-job.ts` is retired by fingerprint like the files above. A tmux
+`~/.pi/agent/packages/pi-gpu-common/tmux-job.ts` is removed by hand like the files above. A tmux
 installed earlier (Homebrew, distribution package) stays: remove it yourself if nothing else needs it.
 Each install writes the
 install record without the component and dependency names the manifest no longer
@@ -354,33 +336,25 @@ has.
 ### Retired: delta, glow, Elixir, gh-dash, lnav and jless
 
 The opt-in `delta` component (git-delta as the git and lazygit pager) is gone; git
-falls back to its standard pager and lazygit to its own diff. As with Ghostty, the
-default `git` component retires what delta installed (`installer/legacy/retired-paths.json`):
-an exact copy of the last managed `~/.config/delta/gitconfig` and
-`~/.config/delta/lazygit.yml`, the `delta.installed` marker (under
-`~/.local/state/loomatic/` or `~/.local/state/dotfiles/`), and the pinned release
-directory `~/.local/share/delta/0.23.0` when it is exactly the release archive's,
-together with the `~/.local/bin/delta` link into it. A shell that inherits the
-overlay's `LG_CONFIG_FILE` from a process started before the sync drops it. A
-Homebrew `git-delta` or a distro
-`delta` is never uninstalled, and an edited file stays and is logged ("Preserving
-modified retired path ...").
+falls back to its standard pager and lazygit to its own diff. As with Ghostty, what delta installed is removed by
+hand ([cleanup.md](cleanup.md)): `~/.config/delta/gitconfig` and `~/.config/delta/lazygit.yml`, the
+`delta.installed` marker and the pinned release directory `~/.local/share/delta/0.23.0` with its `~/.local/bin/delta`
+link. A shell that inherits the overlay's `LG_CONFIG_FILE` from a process started before the sync drops it. A
+Homebrew `git-delta` or a distro `delta` is never uninstalled.
 
 The opt-in `glow` component (Markdown viewer) is gone too: read lane briefs, result
 files and runbooks in Neovim (`nvim -R FILE`; `mux-layout review` opens it) or
-`less`. The default `zsh` component retires the last managed `glow.yml` (at
-`~/Library/Preferences/glow/` on macOS, `~/.config/glow/` on Linux), the
-`glow.installed` marker and the pinned `~/.local/share/glow/3.1.0` with its
-`~/.local/bin/glow` link, each only when exact. A Homebrew or distro `glow` stays,
+`less`. Its last managed `glow.yml` (at `~/Library/Preferences/glow/` on macOS, `~/.config/glow/` on Linux), the
+`glow.installed` marker and the pinned `~/.local/share/glow/3.1.0` with its `~/.local/bin/glow` link are removed by
+hand ([cleanup.md](cleanup.md)). A Homebrew or distro `glow` stays,
 and so do glow's own log directory (`~/Library/Caches/glow`, `~/.cache/glow`) and
 an empty `~/.local/share/glow`: remove them by hand if you like.
 
 Elixir is no longer a default dependency on any platform (`elixir` and
 `lsp-elixir` are gone), and Neovim has no ElixirLS server, Elixir parser or
-Elixir indent any more. The `nvim` component retires the ElixirLS release
-Loomatic unpacked itself (`~/.local/share/elixir-ls/v0.31.1`, exact, with its
-`~/.local/bin/elixir-ls` link; installed where no Homebrew or `yay` copy was
-available). A package manager's Elixir, Erlang or ElixirLS, and an ElixirLS that
+Elixir indent any more. The ElixirLS release Loomatic unpacked itself (`~/.local/share/elixir-ls/v0.31.1`, with its
+`~/.local/bin/elixir-ls` link; installed where no Homebrew or `yay` copy was available) is removed by hand
+([cleanup.md](cleanup.md)). A package manager's Elixir, Erlang or ElixirLS, and an ElixirLS that
 Mason installed, are never uninstalled: the first install after this change
 prints the removal command for each copy it finds, for example on macOS
 
@@ -397,17 +371,15 @@ the installed Elixir tree-sitter parser are not Loomatic's either: remove them b
 hand (`:TSUninstall elixir` in Neovim).
 
 The opt-in `gh-dash` component (GitHub dashboard) is gone; use `gh pr list`,
-`gh pr status` and `gh issue list`. The default `git` component retires an exact
-copy of its last managed `~/.config/gh-dash/config.yml`, the former
-`~/.local/bin/gh-dash-diff-pager`, the `gh-dash.installed` marker and the pinned
-`~/.local/share/gh-dash/4.27.0` with its `~/.local/bin/gh-dash` link. gh-dash's
+`gh pr status` and `gh issue list`. Its last managed `~/.config/gh-dash/config.yml`, the former
+`~/.local/bin/gh-dash-diff-pager`, the `gh-dash.installed` marker and the pinned `~/.local/share/gh-dash/4.27.0` with
+its `~/.local/bin/gh-dash` link are removed by hand ([cleanup.md](cleanup.md)). gh-dash's
 own state and cache, and a Homebrew `gh-dash` or `gh` extension, stay.
 
 The opt-in `lnav-jless` component (lnav and jless) is gone: `mux-layout ops`
 follows the mux-job logs with `tail -F`, and `jq` (in the harnesses' toolbelt, the `agent-shell` component) reads
-JSON. The default `mux` component retires the `lnav-jless.installed` marker and
-the pinned `~/.local/share/lnav/0.14.1` and `~/.local/share/jless/0.9.0` with
-their `~/.local/bin/lnav` and `~/.local/bin/jless` links, each only when exact.
+JSON. The `lnav-jless.installed` marker and the pinned `~/.local/share/lnav/0.14.1` and `~/.local/share/jless/0.9.0`
+with their `~/.local/bin/lnav` and `~/.local/bin/jless` links are removed by hand ([cleanup.md](cleanup.md)).
 lnav's own configuration and state (`~/.config/lnav`, `~/.lnav`) and a Homebrew
 or distro lnav or jless stay.
 
@@ -429,40 +401,33 @@ sudo apt-get remove chafa yamllint python3-yaml                    # Linux (dnf,
 
 ### Retired: yazi
 
-The opt-in `yazi` component and its pinned `yazi` dependency (file manager) are gone. The `nvim`
-component retires what it installed (`installer/legacy/retired-paths.json`), each only when exact: the last managed
-`~/.config/yazi/yazi.toml`, the `yazi.installed` marker (under `~/.local/state/loomatic/` or
-`~/.local/state/dotfiles/`) and the pinned release directory `~/.local/share/yazi/26.9.1` when it is exactly the
-release archive's, together with the `~/.local/bin/yazi` link into it. An edited config, a changed release
-directory (with its link) and anything that is not Loomatic's stay and are logged ("Preserving modified retired
-path ..."); a Homebrew or distribution `yazi`, yazi's own state and cache, and an empty `~/.config/yazi` or
+The opt-in `yazi` component and its pinned `yazi` dependency (file manager) are gone. What it installed is removed by
+hand ([cleanup.md](cleanup.md)): the last managed `~/.config/yazi/yazi.toml`, the `yazi.installed` marker and the
+pinned release directory `~/.local/share/yazi/26.9.1` with its `~/.local/bin/yazi` link; a Homebrew or distribution
+`yazi`, yazi's own state and cache, and an empty `~/.config/yazi` or
 `~/.local/share/yazi`, stay too: remove them by hand if you like. Each install writes the
 install record without the `yazi` names. An overlay `[selection]` (or `--components`/`--dependencies`) still
 naming `yazi` stops the install before anything is written, saying it was removed: drop it from the selection.
 
 ### Retired: lane ownership, `mux handoff` and the foreground advice
 
-Lane ownership enforcement, `mux handoff` and the warn-only foreground advice are gone (#159). The `mux` component
-retires what they installed (`installer/legacy/retired-paths.json`), each only when exact: `~/.local/lib/mux/mux_lane/ownership.py`,
-`~/.local/lib/mux/mux_dispatch/handoff.py` and `~/.local/lib/mux/foreground_advice.py`; the `pi` component retires
-`~/.pi/agent/packages/loomatic-core/foreground-advice.ts`. An edited copy stays and is logged ("Preserving modified
-retired path ..."). The Claude Code and Codex syncs remove the foreground advice's hook group from
-`~/.claude/settings.json` and `~/.codex/hooks.json` (`harness_config.drop_hook_matching`); a form you edited stays
-and is reported.
+Lane ownership enforcement, `mux handoff` and the warn-only foreground advice are gone (#159). What they installed
+(`~/.local/lib/mux/mux_lane/ownership.py`, `~/.local/lib/mux/mux_dispatch/handoff.py`,
+`~/.local/lib/mux/foreground_advice.py`, `~/.pi/agent/packages/loomatic-core/foreground-advice.ts`) and the foreground
+advice's hook group in `~/.claude/settings.json` and `~/.codex/hooks.json` are removed by hand since stage 8c (#171):
+[cleanup.md](cleanup.md).
 
 ### Retired: the lane authority guard
 
 The lane authority guard is gone (owner decision D1, #167): its text guard, exec-time shims, pre-push hook, hook
 groups, Pi bridge and lane capabilities (`lane start --allow`, `lane allow`), and the bytecode compile of the
-installed trees that served its hooks. The `mux` component retires its package `~/.local/lib/mux/lane_auth/` file by
-file (`installer/legacy/retired-paths.json`, each only when exact; an edited file stays and is logged, and a leftover
-`lane_auth/__pycache__` can be removed by hand), and the `mux_lane` sync drops the lane shims. For one release
+installed trees that served its hooks. Its package `~/.local/lib/mux/lane_auth/` is removed by hand
+([cleanup.md](cleanup.md)), and the `mux_lane` sync drops the lane shims. For one release
 `~/.local/lib/mux/lane_authority.py` stays as an always-allow stub: harness sessions and lanes started before the
 sync still run the guard's hook (a framed hook refuses an answer without the guard's token) or its pre-push hook.
-The Claude Code and Codex syncs remove the guard's hook group in every form a sync wrote
-(`harness_config.drop_hook_matching`; a form you edited stays and is reported), the Antigravity sync its
-`loomatic-lane-authority` group, and the `pi` component retires `~/.pi/agent/packages/loomatic-core/lane-authority.ts`
-by fingerprint.
+The guard's hook groups (Claude Code, Codex, Antigravity's `loomatic-lane-authority`) and
+`~/.pi/agent/packages/loomatic-core/lane-authority.ts` are removed by hand since stage 8c (#171):
+[cleanup.md](cleanup.md).
 
 ### Overlay: your machine-local files from a repository of your own
 
@@ -602,7 +567,7 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 
 | Component | Source | Installs to |
 |---|---|---|
-| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh`; zsh itself from the package lists ([Package sources](#package-sources)) |
+| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh`; zsh itself from the package lists ([Package sources](#package-sources)); antigen is a manual step ([antigen](#antigen)) |
 | `rex` | `dotfiles/rex/`, `tools/helpers/bin/{rex,rex-app-settings}` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
 | `git` | `dotfiles/git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default`; git itself from the package lists |
 | `codex` | `dotfiles/codex/.codex/` | managed files in `~/.codex` |
@@ -628,6 +593,7 @@ overlay's `[selection]` or `--components`.
 Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
 ([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits' Pi
 packages run each launcher job with `mux-job`, from the default `mux` component: [GPU kit jobs](pi-harness.md#gpu-kit-jobs)),
+`bash-login` (`dotfiles/bash/.bash_profile` to `~/.bash_profile`, the [access-only profile](#profiles)'s login wiring),
 `kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS; herdr-core on Linux is a manual step](herdr.md#herdr-app-and-herdr-core)),
 `discord` ([Discord bot CLI](discord.md)),
 `browser-debug` ([Playwright CLI](browser-tools-and-process-lifecycle.md)), `semgrep` (Semgrep with local rules),
@@ -1031,9 +997,9 @@ retired the installer code no dependency used any more: the `download-binary`, `
 and the pins report's PyPI lookup and cutoff column, then, when the last four rows moved (git and zsh, rows 20 and 21,
 with the git and zsh components; the rex-app cask, row 41, with `rex`; Worktrunk, row 64, from mise's
 `aqua:max-sixty/worktrunk` with the `worktrunk` component and every harness), the package-manager and `sudo` steps,
-the `brew-cask` and `archive-release` methods, the version and pin probes and the `pins` report. The manifest's one
-remaining dependency, antigen (row 38), keeps its verified `download-file` until it becomes the manual step F5 names
-(stage 8f). This section
+the `brew-cask` and `archive-release` methods, the version and pin probes and the `pins` report. Antigen (row 38), the
+manifest's last dependency, became the manual step F5 names in stage 8f, and the `download-file` method left with it:
+no dependency has an installer any more, and the manifest refuses one. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
@@ -1342,7 +1308,10 @@ The 8f profile: home-only, no `sudo`, no mise, no writes outside `$HOME`.
    ```
 
 4. antigen (F5): see [antigen](#antigen).
-5. `python3 installer/sync.py install --profile access-only` (8f): it syncs only the zsh configuration.
+5. `python3 installer/sync.py install --yes --profile access-only` from the host's checkout ([Profiles](#profiles)):
+   it syncs the zsh configuration and `~/.bash_profile` (the previous one goes to the run's backup; keep machine-local
+   login lines in `~/.profile`), records the profile, and names each manual step above still missing. Rerun it after
+   a `git pull`; it is idempotent. `ssh -t HOST bash --noprofile` reaches a plain bash if zsh misbehaves.
 
 #### antigen
 
@@ -1354,7 +1323,9 @@ mkdir -p ~/.antigen && curl -fsSL -o ~/.antigen/antigen.zsh.new https://raw.gith
 ```
 
 The repository's top-level `antigen.zsh` at that commit is only a loader for `bin/antigen.zsh` beside it, so it does
-not work alone.
+not work alone. The installer never fetches antigen: every install, explicit or configuration-only, checks that
+`~/.antigen/antigen.zsh` defines the `antigen` function (the 84-byte loader an earlier installer pinned does not) and
+otherwise prints this command, with `sha256sum -c -` on Linux. The access-only profile names it the same way.
 
 #### az-log-analytics
 
@@ -1424,7 +1395,7 @@ starts, the hermetic environment (`loomatic_testkit.environment.hermetic_env`)
 and a temporary `HOME`: no bytecode written, no global Git config, no Rex agent
 setup or terminal notice, no lane markers, no XDG base directories,
 `LANE_HEAVY_DIR_REQUIRED=1`. The kit also ships, as top-level modules,
-`gate_python`, `lane_markers`, `history_fixtures` and `bytecode_snapshot` (their
+`gate_python`, `lane_markers` and `bytecode_snapshot` (their
 users import them by name), and `loomatic_testkit/check_gate_python.py`.
 `tools/mux/tests/conftest.py` keeps what only the mux suites need: one
 `FAKE_REX_RUN` id per run and, when the session ends,
@@ -1458,8 +1429,7 @@ so the tree a job tested is the head SHA its run reports) and nightly:
 - `pr-gate.yml` (`ubuntu-latest`, always; the check the main ruleset and
   `.agents/forge.toml`'s `required_checks` require): ruff, `uv lock --check`,
   `npm ci --dry-run`, `pytest tests/repo tests/testkit tests/pi-testkit` and
-  `node --test` on `tests/pi-testkit`, with the whole history (`fetch-depth: 0`)
-  for the history-backed cases.
+  `node --test` on `tests/pi-testkit`, on a shallow checkout (no test reads Git history since stage 8c).
 - `unit-<name>.yml` (`ubuntu-latest`), one per unit: the mux shards
   (`tools/mux/tests/lane`, `tools/mux/tests/tools`), engram, forge, gpu, discord,
   helpers, installer, dotfiles (`tests/dotfiles`) through `_python-unit.yml`,
@@ -1480,8 +1450,7 @@ so the tree a job tested is the head SHA its run reports) and nightly:
   `develop` and run no CI; each plan stage reaches `main` with one
   `develop -> main` promotion pull request
   ([the develop flow](orchestration.md#gating-pull-requests-the-develop-flow)).
-  Units with history-backed cases (mux, installer) check out the whole history
-  until stage 8c; elsewhere they skip, and `-ra` lists each skip.
+  Every unit checks out a shallow tree: the history-backed cases retired in stage 8c (#171).
 - `nightly.yml` (`macos-latest` and `ubuntu-latest`, nightly and on
   `workflow_dispatch`): every unit and the repository suites through the same
   reusable workflows, ruff, and `installer/sync.py verify` on a fixture home.
@@ -1521,8 +1490,6 @@ home without harnesses. The
 [develop flow](orchestration.md#gating-pull-requests-the-develop-flow) gates a
 promotion pull request with `verify --changed` on the workstation and CI green on
 its head commit, and runs it again on the default branch after each promotion.
-Retirement tests that rebuild formerly installed files from pre-snapshot Git
-history skip in a clone without it, saying so.
 
 ## Shell, editor and terminal notes
 
@@ -1552,7 +1519,7 @@ history skip in a clone without it, saying so.
 - compinit audits its completion directories and asks about any that are
   group- or other-writable. Under a umask of 002 (Debian-style user private
   groups) Antigen creates `~/.antigen` and clones its bundles that way, so the
-  zsh component's sync, after installing Antigen or finding it present, removes
+  zsh component's sync, whether or not Antigen is present, removes
   group and other write from every real directory under `~/.antigen`, under the
   managed fpath entries in the home (`~/.docker/completions`) and from their
   parent (`~/.docker`; compaudit checks it too). It never follows a symlink,

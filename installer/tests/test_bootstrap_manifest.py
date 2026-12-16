@@ -13,22 +13,12 @@ from unittest.mock import patch
 
 from runner import PROBE_TIMED_OUT, PROBE_TIMEOUT_ENV, Runner
 from bootstrap_manifest import validate_manifest
-from bootstrap import BootstrapApp, load_manifest
+from bootstrap import BootstrapApp, BootstrapError, load_manifest
 
 
 def ensure(condition: bool, message: str) -> None:
     if not condition:
         raise AssertionError(message)
-
-
-def installer(method: str, url: str, sha256: object) -> dict[str, object]:
-    return {"method": method, "url": url, "sha256": sha256}
-
-
-# The harness CLIs, Worktrunk and the Herdr TUI are installer/mise.toml pins since #171 (their exact versions and
-# per-platform sha256 or aube sidecars: test_package_lists.py); no manifest dependency is pinned any more.
-REVISION = "0123456789abcdef0123456789abcdef01234567"
-ANTIGEN_URL = f"https://raw.githubusercontent.com/zsh-users/antigen/{REVISION}/antigen.zsh"
 
 
 def fake_command(directory: Path, name: str, body: str) -> Path:
@@ -59,21 +49,12 @@ class BootstrapManifestTests(unittest.TestCase):
         issues = validate_manifest(manifest)
         ensure(not issues, f"repository manifest has supply-chain issues: {issues}")
 
-    def test_antigen_is_pinned_and_checksum_verified(self) -> None:
-        root = Path(__file__).resolve().parents[2]
-        installer_config = load_manifest(root / "installer/manifest.toml")["dependencies"]["antigen"]["installers"]["default"]
-        revision = installer_config["revision"]
-        ensure(installer_config["method"] == "download-file", "Antigen does not use the verified file installer")
-        ensure(len(revision) == 40, "Antigen is not pinned to an immutable commit")
-        ensure(revision in installer_config["url"], "Antigen URL does not use its pinned commit")
-        ensure(len(installer_config["sha256"]) == 64, "Antigen does not have a SHA-256 digest")
-
     def test_no_dependency_installs_into_the_users_python(self) -> None:
         # The npm-global method's exact-pin and --before checks retired with it: Pi and the Playwright CLI moved to
         # installer/mise.toml's npm: keys (#171, 8a), whose pins and minimum_release_age test_package_lists.py checks.
         root = Path(__file__).resolve().parents[2]
         manifest = load_manifest(root / "installer/manifest.toml")
-        dependencies = manifest["dependencies"]
+        dependencies = manifest.get("dependencies", {})
         for name, config in dependencies.items():
             for installer_name, installer in config.get("installers", {}).items():
                 where = f"dependencies.{name}.installers.{installer_name}"
@@ -119,55 +100,18 @@ class BootstrapManifestTests(unittest.TestCase):
         pi = load_manifest(root / "installer/manifest.toml")["components"]["pi"]
         ensure(bool(pi.get("npm_before")), "the pi component lacks the npm_before cutoff its local lockfiles need")
 
-    def test_rejects_missing_or_invalid_digest(self) -> None:
-        # A download-file installer (antigen's), the one method left: the download-binary and archive-release methods
-        # retired with their last callers (#171, 8d).
-        def tool(**options: object) -> dict[str, object]:
-            return {"dependencies": {"tool": {"installers": {"default": {
-                "method": "download-file", "url": ANTIGEN_URL, "revision": REVISION, **options}}}}}
-
-        ensure(not validate_manifest(tool(sha256="a" * 64)), "a complete download-file installer was refused")
-        prefix = "dependencies.tool.installers.default"
-        ensure(f"{prefix}.sha256 missing" in validate_manifest(tool()), "missing digest was accepted")
-        ensure(f"{prefix}.sha256 must be a SHA-256 digest for its single URL" in validate_manifest(
-            tool(sha256="not-a-digest")), "invalid digest was accepted")
-
-    def test_rejects_floating_urls(self) -> None:
-        # The per-platform URL maps (and their digest maps) left with the archive-release method (#171, 8d).
-        floating = {"dependencies": {"tool": {"installers": {"default": {
-            **installer("download-file", f"https://example.test/main/{REVISION}/tool", "a" * 64), "revision": REVISION}}}}}
-        ensure("dependencies.tool.installers.default uses a floating download URL" in validate_manifest(floating),
-               "floating URL was accepted")
-
-    def test_rejects_a_retired_installer_method(self) -> None:
-        # Every former package-manager, cask and archive install comes from a package list now (#171, 8d): the manifest
-        # refuses those methods instead of failing at install time.
-        for method in ("package", "brew-cask", "archive-release", "download-binary"):
+    def test_rejects_every_installer_method(self) -> None:
+        # Every installer method retired (#171): the package-manager, cask and archive ones in 8d, antigen's verified
+        # download-file in 8f (it is a manual step). A tool comes from a package list or is a documented manual step,
+        # so the manifest refuses any installers table instead of failing at install time.
+        issue = ("dependencies.tool.installers is unsupported: a component's packages (the package lists) install it, "
+                 "or docs/bootstrap.md names it as a manual step")
+        for method in ("download-file", "package", "brew-cask", "archive-release", "download-binary"):
             with self.subTest(method):
                 manifest = {"dependencies": {"tool": {"installers": {"default": {"method": method, "package": "tool"}}}}}
-                ensure("dependencies.tool.installers.default.method must be download-file; anything else comes from a "
-                       "package list (a component's packages)" in validate_manifest(manifest),
-                       f"{method} was accepted: {validate_manifest(manifest)}")
-
-    def test_rejects_a_script_download_without_immutable_revision(self) -> None:
-        # A download-file installer (antigen's) names the commit it downloads from; nvm's install script, the other
-        # such installer, retired with nvm (#171, F7).
-        payload = {
-            "dependencies": {
-                "antigen": {
-                    "installers": {
-                        "default": {**installer(
-                            "download-file",
-                            "https://raw.githubusercontent.com/zsh-users/antigen/0123456789abcdef0123456789abcdef01234567/antigen.zsh",
-                            "a" * 64,
-                        ), "target": "~/.antigen/antigen.zsh"}
-                    }
-                }
-            }
-        }
-        ensure(validate_manifest(payload), "a script download without immutable revision was accepted")
-        payload["dependencies"]["antigen"]["installers"]["default"]["revision"] = "0123456789abcdef0123456789abcdef01234567"
-        ensure(not validate_manifest(payload), "a script download with its immutable revision was refused")
+                ensure(issue in validate_manifest(manifest), f"{method} was accepted: {validate_manifest(manifest)}")
+        ensure(not validate_manifest({"dependencies": {"tool": {"detect_commands": ["tool"]}}}),
+               "a detect-only dependency was refused")
 
     def test_selector_aliases_expand_in_order_without_duplicates(self) -> None:
         manifest = {
@@ -237,9 +181,9 @@ class BootstrapManifestTests(unittest.TestCase):
                 "components": {"zsh": {"kind": "sync", "sync_roots": [{"source": "selected"}]}},
                 "dependencies": {"antigen": {}, "unrelated": {}},
             }
-            # An explicit install preflights the zsh component's implicit Antigen and installs it; a configuration-only
-            # one (#171, 8.1) preflights no dependency and only checks Antigen is there, to name it when it is not.
-            for skip, expected in ((False, ["antigen", "antigen"]), (True, ["antigen"])):
+            # Antigen is a manual prerequisite (F5, #171): the zsh component selects no dependency, so neither an
+            # explicit nor a configuration-only install preflights or installs one (check_antigen names it instead).
+            for skip, expected in ((False, []), (True, [])):
                 zsh_app = BootstrapApp(repo_root=root, home=root / "home", manifest=zsh_manifest, dry_run=True)
                 zsh_probes: list[str] = []
                 zsh_app.is_dependency_present = lambda name, config, probes=zsh_probes: probes.append(name) or True
@@ -250,8 +194,9 @@ class BootstrapManifestTests(unittest.TestCase):
                 zsh_app.apply_install(components=["zsh"], dependencies=[], skip_dependency_install=skip, deps_only=False)
                 ensure(zsh_probes == expected, f"zsh implicit Antigen preflight changed (skip={skip}): {zsh_probes}")
 
-    def test_a_prerequisite_is_installable_in_order(self) -> None:
+    def test_a_missing_prerequisite_is_reported_first(self) -> None:
         # A fixture pair: the manifest's last requires (worktrunk on git) left with both to the package lists (#171).
+        # No dependency has an installer any more: a missing one fails the install, its prerequisite first.
         root = Path(__file__).resolve().parents[2]
         config = {"dependencies": {"wt": {"requires": ["git"]}, "git": {}}}
         with tempfile.TemporaryDirectory() as raw:
@@ -260,12 +205,14 @@ class BootstrapManifestTests(unittest.TestCase):
             item = next(item for item in ui.build_selection_items() if item["name"] == "wt")
             ensure("Depends on: git" in item["meta"], "dependency UI does not display requires")
             app = BootstrapApp(repo_root=root, home=Path(raw), manifest=config, dry_run=True)
-            installed: list[str] = []
-            app.is_dependency_present = lambda name, dep: False
-            app.select_dependency_installer = lambda dep: ("default", {"method": "download-file"})
-            app.run_dependency_installer = lambda name, installer, options: installed.append(name)
-            app.install_dependency("wt")
-            ensure(installed == ["git", "wt"], f"prerequisite installation order wrong: {installed}")
+            probed: list[str] = []
+            app.is_dependency_present = lambda name, dep: probed.append(name) or False
+            with self.assertRaisesRegex(BootstrapError, "No supported installer is available for dependency: git"):
+                app.install_dependency("wt")
+            ensure(probed == ["wt", "git"], f"prerequisite order wrong: {probed}")
+            app.is_dependency_present = lambda name, dep: name == "git"
+            with self.assertRaisesRegex(BootstrapError, "No supported installer is available for dependency: wt"):
+                app.install_dependency("wt")
 
     def test_retired_opencode_and_fff_mcp_surfaces_are_absent(self) -> None:
         root = Path(__file__).resolve().parents[2]
@@ -273,7 +220,7 @@ class BootstrapManifestTests(unittest.TestCase):
         manifest = load_manifest(manifest_path)
         manifest_text = manifest_path.read_text(encoding="utf-8").lower()
         ensure("opencode" not in manifest["components"], "OpenCode remains a bootstrap component")
-        ensure("fff-mcp" not in manifest["dependencies"], "FFF MCP remains a bootstrap dependency")
+        ensure("fff-mcp" not in manifest.get("dependencies", {}), "FFF MCP remains a bootstrap dependency")
         ensure("fff-mcp" not in manifest_text, "FFF MCP remains in the bootstrap manifest")
         ensure(not (root / "opencode").exists(), "retired OpenCode source tree remains")
         ensure(

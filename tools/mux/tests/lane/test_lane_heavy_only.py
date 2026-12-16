@@ -2,8 +2,8 @@
 """Black-box tests for PR 2 of #74: `lane-heavy` is the only heavy-slot limiter name.
 
 Covers:
-- Removal & retirement: `herdr/bin/herdr-heavy` deleted, removed from `installer/manifest.toml`, never installed,
-  fingerprinted in `installer/legacy/retired-paths.json` (exact copy moves to backup; edited copy stays and is reported).
+- Removal: `herdr/bin/herdr-heavy` deleted, removed from `installer/manifest.toml`, never installed (an installed copy
+  is removed by hand: docs/cleanup.md).
 - `lane-heavy` without the `herdr` component: default slot dir `/tmp/lane-heavy-<uid>` (via `status --json`),
   and a command in a slot sees `LANE_HEAVY_SLOT` and NOT `HERDR_HEAVY_SLOT`.
 - Env policy: neutral `LANE_HEAVY_*` take effect and legacy `HERDR_HEAVY_*` alone have no effect (MAX,
@@ -16,7 +16,6 @@ Covers:
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -28,20 +27,15 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-import retired_paths
 from bootstrap import BootstrapApp, load_manifest
 from fake_mux_fixtures import write_fakes
 from gate_python import system_path
-from history_fixtures import former_blob
 
 REPO = Path(__file__).resolve().parents[4]
 LANE = REPO / "tools/mux/bin/lane"
 LANE_HEAVY = REPO / "tools/mux/bin/lane-heavy"
 WT_HYDRATE = REPO / "tools/helpers/bin/wt-hydrate"
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
-# Permanent main commit right before PR 2 removed herdr/bin/herdr-heavy.
-BASE_COMMIT = "17b9a47"
-FORMER_HERDR_HEAVY_DIGEST = "9439c7adba7187711a8af57db154d5d3dd986ca0d629353bcc5493f4aeccd8a4"
 FORBIDDEN_HEAVY_TOKENS = ("herdr-heavy", "HERDR_HEAVY_", "/tmp/herdr-heavy")
 
 
@@ -97,44 +91,6 @@ def test_herdr_heavy_removed_from_repo_manifest_and_install() -> None:
         install_components(home, ("mux", "herdr"))
         assert not (home / ".local/bin/herdr-heavy").exists()
         assert (home / ".local/bin/lane-heavy").is_file()
-
-
-def test_retired_paths_manifest_fingerprints_herdr_heavy() -> None:
-    """`installer/legacy/retired-paths.json` fingerprints `~/.local/bin/herdr-heavy` with its pre-PR-2 SHA-256."""
-    manifest = retired_paths.load(REPO)
-    target = "~/.local/bin/herdr-heavy"
-    entries = [manifest.get(comp, {}).get(target) for comp in ("mux", "herdr") if target in manifest.get(comp, {})]
-    assert entries, f"{target} missing from installer/legacy/retired-paths.json under mux or herdr"
-    assert any(FORMER_HERDR_HEAVY_DIGEST in retired_paths.accepted(entry) for entry in entries), (
-        f"{target} does not match pre-PR-2 SHA-256 {FORMER_HERDR_HEAVY_DIGEST}"
-    )
-
-
-def test_retirement_exact_and_edited_herdr_heavy_copies() -> None:
-    """Exact installed old `~/.local/bin/herdr-heavy` moves to backup; edited copy stays and is reported."""
-    former = former_blob(REPO, BASE_COMMIT, "herdr/bin/herdr-heavy")
-    assert hashlib.sha256(former).hexdigest() == FORMER_HERDR_HEAVY_DIGEST
-    relative = ".local/bin/herdr-heavy"
-
-    with tempfile.TemporaryDirectory() as raw:
-        home = Path(raw).resolve()
-        target = home / relative
-        target.parent.mkdir(parents=True)
-        target.write_bytes(former)
-        app, output = install_components(home, ("mux",))
-        assert not target.exists(), f"{target} was not retired"
-        assert (app.backup_dir / relative).read_bytes() == former
-        assert f"Retiring fingerprint-matched path {target}" in output
-
-    edited = former + b"# local edit\n"
-    with tempfile.TemporaryDirectory() as raw:
-        home = Path(raw).resolve()
-        target = home / relative
-        target.parent.mkdir(parents=True)
-        target.write_bytes(edited)
-        _app, output = install_components(home, ("mux",))
-        assert target.exists() and target.read_bytes() == edited, f"edited {target} was not preserved"
-        assert f"Preserving modified retired path {target}" in output
 
 
 # B. `lane-heavy` without herdr, default slot dir and slot env (PR 2)

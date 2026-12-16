@@ -893,8 +893,8 @@ Tests:
 `tools/mux/tests/lane/test_lane_rex*.py`, `tools/mux/tests/tools/test_mux_notify.py`, `tools/mux/tests/tools/test_mux_herdr_library.py`. The Herdr library the
 lane engine imports (`herdr_shared`, `herdr_events`) is this component's (`tools/mux/lib`, in `~/.local/lib/mux`), so
 `import mux_lane.api` works without the herdr component: a Rex-only machine needs only this component, and
-`lane` runs the engine in-process on Herdr too (the former Herdr-named launcher in `~/.local/bin` is retired by
-fingerprint, `installer/legacy/retired-paths.json`).
+`lane` runs the engine in-process on Herdr too (the former Herdr-named launcher in `~/.local/bin` is removed by
+hand, [cleanup.md](cleanup.md)).
 
 The engine's closed sets of states are enums in `tools/mux/lib/mux_lane/kinds.py`: `Outcome` (the verdict
 `engine.judge` gives one observation of a lane), `Submitted` (what a send's submission showed) and `Delivery`
@@ -910,10 +910,9 @@ still branch with `if` chains on the outcome.
 
 Formerly the engine was a package in the herdr component's `~/.local/lib/herdr/`, beside the guard and the Herdr
 library `~/.local/lib/herdr/herdr_shared.py` and
-`herdr_events.py` (retired by fingerprint by this component, with no fallback import from there). A leftover copy of
-the former package shadows nothing (no code imports it) and can be deleted by hand. The shim that later stood at
-the old guard path is retired by fingerprint (`installer/legacy/retired-paths.json`): sync moves an exact copy into the
-bootstrap backup and reports an edited one, which stays. Remote protocol 6 calls a peer as `lane remote ...`, with
+`herdr_events.py` (no fallback import from there). A leftover copy of the former package, the library or the shim that
+later stood at the old guard path shadows nothing (no code imports it) and is removed by hand
+([cleanup.md](cleanup.md)). Remote protocol 6 calls a peer as `lane remote ...`, with
 the coordinator's `--backend`, and keeps lane state in `~/.local/state/lane/`; a peer speaking another protocol
 refuses every op and names the machine to sync. There is no migration: lanes are closed before the cutover, and
 the old `~/.local/state/` directory of the former engine is moved to `~/.local/state/lane` by hand on each machine

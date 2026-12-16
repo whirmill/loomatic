@@ -102,20 +102,19 @@ MUX = ("tools/mux/bin/lane", "tools/mux/bin/mux", "tools/mux/lib/", "skills/orch
 # probe -> path prefixes that call for it, and the word (or words) whose whole-word mention in a diff of the manifest or
 # installer/mise.toml (the pins moved to the package lists, #171) calls for it too.
 # The installer's engine (ENGINE) and its runtime probes (CHECKS) by repository path (#174); ENGINE's harness_config.py
-# is imported by every harness's installer, so it calls for each of their probes; each harness's retirement list
-# (installer/legacy/<harness>/) calls for its probe, as it did beside the harness's configuration tree.
+# is imported by every harness's installer, so it calls for each of their probes.
 ENGINE = "installer/lib/loomatic_installer/"
 CHECKS = "installer/checks/"
 HARNESS_CONFIG = f"{ENGINE}harness_config.py"
 RUNTIME = {
     "pi": (("dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/bin/", "tools/engram/hooks/",
             "tools/engram/lib/", "tools/mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
-            f"{CHECKS}check_pi_", f"{ENGINE}pi_config.py", f"{ENGINE}skill_selection.py", "installer/legacy/pi/",
+            f"{CHECKS}check_pi_", f"{ENGINE}pi_config.py", f"{ENGINE}skill_selection.py",
             "tests/pi-testkit/pi_sdk.mjs", "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run",
             "tools/forge/lib/", HARNESS_CONFIG),
            "pi-coding-agent"),  # npm:@earendil-works/pi-coding-agent in installer/mise.toml
     "claude": (("dotfiles/claude/", "skills/", "contracts/", f"{ENGINE}claude_config.py", f"{ENGINE}skill_selection.py",
-                "tools/forge/lib/", f"{CHECKS}check_claude_runtime.py", "installer/legacy/claude/", HARNESS_CONFIG),
+                "tools/forge/lib/", f"{CHECKS}check_claude_runtime.py", HARNESS_CONFIG),
                "claude-code"),  # aqua:anthropics/claude-code in installer/mise.toml
     "worktrunk": (("dotfiles/worktrunk/", f"{ENGINE}worktrunk_config.py", f"{CHECKS}check_worktrunk_runtime.py",
                    "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate", HARNESS_CONFIG), "worktrunk"),
@@ -127,7 +126,7 @@ RUNTIME = {
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
     "antigravity": (("dotfiles/antigravity/", "skills/",
                      f"{ENGINE}antigravity_config.py", f"{ENGINE}skill_selection.py", "tools/forge/lib/",
-                     f"{CHECKS}check_antigravity_runtime.py", "installer/legacy/antigravity/", HARNESS_CONFIG),
+                     f"{CHECKS}check_antigravity_runtime.py", HARNESS_CONFIG),
                     ("antigravity", "antigravity-cli")),  # http:antigravity-cli in installer/mise.toml
     "rex": (("dotfiles/rex/", *MUX, "tools/helpers/bin/rex", f"{ENGINE}rex_", f"{CHECKS}check_rex_runtime.py",
             HARNESS_CONFIG),

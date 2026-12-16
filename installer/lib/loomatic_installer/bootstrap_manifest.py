@@ -7,19 +7,8 @@ from typing import Any
 
 from loomatic_paths import STATE
 
-# The one installer method a dependency may still use (antigen's); every other source is a package list (#171).
-NON_PACKAGE = {"download-file"}
-FLOATING_URL_MARKERS = ("/latest/", "/main/", "/master/", "/HEAD/")
 # The package lists a component's `packages` names entries of (package_lists.SOURCES).
 PACKAGE_SOURCES = ("brew", "distro", "mise", "uv")
-
-
-def _is_digest(value: object) -> bool:
-    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value.lower())
-
-
-def _is_commit(value: object) -> bool:
-    return isinstance(value, str) and len(value) == 40 and all(char in "0123456789abcdef" for char in value.lower())
 
 
 def installed_marker(name: str) -> str:
@@ -125,27 +114,11 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
         for requirement in requirements:
             if requirement not in dependencies:
                 issues.append(f"dependencies.{name}.requires references unknown dependency {requirement}")
-        for installer_name, installer in config.get("installers", {}).items():
-            prefix = f"dependencies.{name}.installers.{installer_name}"
-            if installer.get("method") not in NON_PACKAGE:
-                # The package-manager, cask and archive methods retired (#171, 8d): their items are package lists'.
-                issues.append(f"{prefix}.method must be {', '.join(sorted(NON_PACKAGE))}; anything else comes from a "
-                              "package list (a component's packages)")
-                continue
-            # One file from one immutable URL (the per-platform url maps left with the archive installs, #171, 8d).
-            url = installer.get("url")
-            if not isinstance(url, str) or not url:
-                issues.append(f"{prefix}.url missing")
-                continue
-            if any(marker in url for marker in FLOATING_URL_MARKERS):
-                issues.append(f"{prefix} uses a floating download URL")
-            if not _is_commit(installer.get("revision")):
-                issues.append(f"{prefix}.revision must be an immutable commit SHA")
-            digest = installer.get("sha256")
-            if digest is None:
-                issues.append(f"{prefix}.sha256 missing")
-            elif not _is_digest(digest):
-                issues.append(f"{prefix}.sha256 must be a SHA-256 digest for its single URL")
+        if config.get("installers"):
+            # Every installer method retired (#171): the package-manager, cask and archive ones in 8d, antigen's
+            # download-file in 8f. A tool comes from a package list (a component's packages) or is a manual step.
+            issues.append(f"dependencies.{name}.installers is unsupported: a component's packages (the package lists) "
+                          "install it, or docs/bootstrap.md names it as a manual step")
     default_lists = manifest.get("defaults", {}).get("components", {}).values()
     defaults = {item for names in default_lists for item in names}
     for name, component in manifest.get("components", {}).items():

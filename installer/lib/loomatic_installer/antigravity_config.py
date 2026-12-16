@@ -4,15 +4,13 @@
 The root contract goes to ~/.gemini/GEMINI.md and the shared skills to
 ~/.gemini/config/skills, both as real files (orchestration comes from ~/.agents/skills,
 which agy also reads). settings.json gets only the
-baseline's top-level leaves and loses the keys installer/legacy/antigravity/retired-settings.toml
-lists, while they hold a formerly managed value; hooks.json gets four named groups this component
+baseline's top-level leaves; hooks.json gets four named groups this component
 owns, named loomatic-* (Engram recall at SessionStart, a PreToolUse hook denying native
 subagents, the root notifier as a PreToolUse hook on ask_question, which forwards a root
 session's question to ntfy when `mux notify on` and answers the neutral `ask`,
 and the lane session hook at PreInvocation, which inside a lane records the lane's
-own conversation, for `lane start --resume` by hand, and answers `{}`)
-and loses the groups of the removed YOLO mode and of the retired lane authority guard (#167), and the same
-groups under their former dotfiles-* names (RETIRED_GROUPS), so a renamed group never runs twice. Rex's `rex` skill stub (which
+own conversation, for `lane start --resume` by hand, and answers `{}`). A key or group the baseline no longer
+manages stays until you remove it (docs/cleanup.md). Rex's `rex` skill stub (which
 `rex skill setup` writes for the other harnesses; Rex does not support
 Antigravity) is copied into the skills, with no hook, only while Rex has set
 itself up in this home (rex_agents.py).
@@ -31,30 +29,23 @@ from engram_config import SKILL_SOURCE, hook_command
 import rex_agents
 from render_contracts import installed_contract
 import skill_selection
-from harness_config import RetiredKeys, Write, drop_retired_keys, json_write, lane_session_command, load_retired, \
-    notify_command, pending, read_json, safe_target
+from harness_config import Write, json_write, lane_session_command, notify_command, pending, read_json, safe_target
 
 CONTRACT = ("dotfiles/antigravity/.gemini/GEMINI.md", ".gemini/GEMINI.md")
 SKILLS_TARGET = ".gemini/config/skills"
 # Skills whose canonical source lives with their own component. Not orchestration: agy reads ~/.agents/skills natively
 # (1.5.28), where the orchestration component installs it, so a copy here was a second skill of the same name
-# (system review carbon-a #3; the former copy is retired by fingerprint, installer/legacy/retired-paths.json).
+# (system review carbon-a #3; a former copy is left for manual removal, docs/cleanup.md).
 EXTRA_SKILLS = (
     (SKILL_SOURCE, "engram-memory"),
 )
 SETTINGS_SOURCE = "dotfiles/antigravity/.gemini/antigravity-cli/settings.json"
 SETTINGS = ".gemini/antigravity-cli/settings.json"
-RETIRED_SETTINGS = "installer/legacy/antigravity/retired-settings.toml"
 HOOKS = ".gemini/config/hooks.json"
 ENGRAM_GROUP = "loomatic-engram"
 ROOT_ONLY_GROUP = "loomatic-root-only"
 NOTIFY_GROUP = "loomatic-root-notify"
 SESSION_GROUP = "loomatic-lane-session"
-# Groups this component formerly owned, removed on sync: YOLO mode (since removed), the lane authority guard's
-# (retired, #167), and the groups above and the guard's under their names before the rename (dotfiles-*), which the
-# loomatic-* ones replace, so no hook runs twice.
-RETIRED_GROUPS = ("dotfiles-yolo", "dotfiles-engram", "dotfiles-root-only", "dotfiles-lane-authority",
-                  "dotfiles-root-notify", "dotfiles-lane-session", "loomatic-lane-authority")
 QUESTION_TOOLS = "ask_question"
 # Native subagents, the native swarm and native workflows, by tool name as agy 1.5.28 names them (read from its
 # bundled binary: the agent tools invoke_subagent, define_subagent, manage_subagents and send_message, of its
@@ -87,22 +78,15 @@ def paths(repo: Path, home: Path) -> list[Path]:
                                                                   home / SETTINGS, home / HOOKS]
 
 
-def retired_settings(path: Path) -> RetiredKeys:
-    """The keys of installer/legacy/antigravity/retired-settings.toml, each with every value the baseline once gave it."""
-    return load_retired(path, ("keys",), (), label="Antigravity")["keys"]
-
-
-def merge_settings(current: dict[str, Any], baseline: dict[str, Any], retired: RetiredKeys = (),
+def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
                    billing: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Own the baseline's top-level leaves only and drop retired keys at a formerly managed value; everything
-    else stays as the user left it. The machine's billing override (billing_config: its [antigravity] leaves,
+    """Own the baseline's top-level leaves only; everything else stays as the user left it. The machine's billing override (billing_config: its [antigravity] leaves,
     checked) wins over the baseline."""
     if any(isinstance(value, (dict, list)) for value in baseline.values()):
         raise ValueError("Antigravity settings baseline must hold top-level leaves only")
     result = {**copy.deepcopy(current), **baseline}
     if billing:
         billing_config.apply_antigravity(result, billing)
-    drop_retired_keys(result, baseline, retired, label="Antigravity")
     return result
 
 
@@ -127,7 +111,7 @@ def managed_hooks(home: Path) -> dict[str, dict[str, Any]]:
 
 
 def merge_hooks(current: dict[str, Any], home: Path) -> dict[str, Any]:
-    result = {name: copy.deepcopy(group) for name, group in current.items() if name not in RETIRED_GROUPS}
+    result = copy.deepcopy(current)
     result.update(copy.deepcopy(managed_hooks(home)))
     return result
 
@@ -141,8 +125,7 @@ def plan(repo: Path, home: Path, *, preflight: bool = False, optional: Iterable[
         safe_target(target, home, label="Antigravity")
     current_settings = read_json(settings, "Antigravity settings.json")
     merged_settings = merge_settings(current_settings, read_json(repo / SETTINGS_SOURCE, "Antigravity settings baseline"),
-                                     retired_settings(repo / RETIRED_SETTINGS),
-                                     billing_config.load_overrides(home).get("antigravity"))
+                                     billing=billing_config.load_overrides(home).get("antigravity"))
     current_hooks = read_json(hooks, "Antigravity hooks.json")
     merged_hooks = merge_hooks(current_hooks, home)
     if preflight:

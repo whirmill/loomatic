@@ -79,7 +79,6 @@ class PinSelectionTests(unittest.TestCase):
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
-        self.write_repo("installer/legacy/retired-paths.json", "{}\n")
         self.write_repo("installer/manifest.toml", (REPO / "installer/manifest.toml").read_text(encoding="utf-8"))
         self.write_repo("skills/selection.toml", (REPO / "skills/selection.toml").read_text(encoding="utf-8"))
         # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
@@ -151,7 +150,7 @@ class PinSelectionTests(unittest.TestCase):
             mock.patch.object(BootstrapApp, "install_package_lists", return_value=None),
             mock.patch.object(BootstrapApp, "install_pi_extensions", return_value=None),
             mock.patch.object(BootstrapApp, "report_skipped_local_pi_dependencies", return_value=None),
-            mock.patch.object(BootstrapApp, "install_antigen", return_value=None),
+            mock.patch.object(BootstrapApp, "check_antigen", return_value=None),
             mock.patch.object(BootstrapApp, "clear_zsh_runtime_artifacts", return_value=None),
             mock.patch.object(BootstrapApp, "ensure_local_templates", return_value=None),
             mock.patch.object(BootstrapApp, "print_next_steps", return_value=None),

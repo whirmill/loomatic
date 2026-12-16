@@ -133,11 +133,3 @@ class ProbesMixin:
                 seen.add(real_directory)
                 copies.append(str(candidate))
         return copies
-
-    def select_dependency_installer(self, config: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
-        installers = config.get("installers", {})
-        for key in (self.platform.key, "default"):
-            installer_config = installers.get(key)
-            if installer_config:
-                return key, dict(installer_config)
-        return None

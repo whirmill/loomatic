@@ -15,14 +15,14 @@ from types import FrameType
 from typing import Any
 
 from bootstrap_backups import KEEP_RUNS, prune_backups
-from harness_config import (HOOK_PYTHON, bootstrap_python, former_hook_python_plan, record_hook_python,
-                            retire_former_hook_python)
+from harness_config import HOOK_PYTHON, bootstrap_python, record_hook_python
 from render_codex_config import render_codex_config
 from runner import BootstrapError
 import colab_llm
 import loomatic_paths
 
 from .core import CONFIGURATION_ONLY, CUSTOM_KINDS, EXPLICIT_INSTALL, dedupe, sync_order
+from .profiles import missing_manual_steps
 from .npm import RETIRED_NODE_COMMANDS, RETIRED_NODE_PATHS
 from .overlay import MUX_BACKEND_LINUX, MUX_BACKEND_MEANING, configured_mux_backend
 
@@ -34,8 +34,8 @@ LOCK_TIMEOUT_ENV = loomatic_paths.knob_name(LOCK_TIMEOUT_KNOB)
 DEFAULT_LOCK_TIMEOUT = 300.0
 TERMINATING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # Elixir left the defaults (docs/bootstrap.md, "Retired: delta, glow, Elixir, gh-dash, lnav and jless"). The
-# ElixirLS release Loomatic unpacked itself is retired by fingerprint (installer/legacy/retired-paths.json); a package
-# manager's or Mason's copy is never uninstalled: the first install after the change (its record still names these
+# ElixirLS release Loomatic unpacked itself is removed by hand (docs/cleanup.md); a package manager's or Mason's copy is
+# never uninstalled: the first install after the change (its record still names these
 # dependencies) prints how to.
 RETIRED_ELIXIR = ("elixir", "lsp-elixir")
 PACKAGE_REMOVAL = {"apt-get": "sudo apt-get remove {}", "dnf": "sudo dnf remove {}", "yay": "yay -Rs {}",
@@ -303,6 +303,14 @@ class InstallMixin:
             )
         return items
 
+    def report_manual_steps(self) -> None:
+        """One line per manual prerequisite of the profile this home lacks (profiles.missing_manual_steps)."""
+        if self.profile is None:
+            return
+        for step in missing_manual_steps(self.profile, self.home):
+            self.runner.log(f"Manual step: {step.name} is not installed ({', '.join(step.commands)} in ~/.local/bin "
+                            f"or on PATH); see {step.step}")
+
     def print_next_steps(self, selected_components: set[str]) -> None:
         steps: list[str] = []
         if "zsh" in selected_components:
@@ -322,7 +330,9 @@ class InstallMixin:
             steps.append(f"Choose {MUX_BACKEND_MEANING}: mux backend set rex|herdr (or install --mux-backend; "
                          f"{MUX_BACKEND_LINUX}). There is no built-in one: until then, outside a session, lane start, "
                          "mux-job run, mux-service start and mux-layout stop with this hint")
-        if "zsh" in selected_components:
+        if "bash-login" in selected_components:
+            steps.append("Log in again: ~/.bash_profile starts zsh for interactive login shells")
+        elif "zsh" in selected_components:
             steps.append('If your login shell is not zsh yet, run: chsh -s "$(command -v zsh)"')
             steps.append("Open a new zsh session or run: exec zsh")
 
@@ -336,24 +346,14 @@ class InstallMixin:
     def record_hook_python(self) -> None:
         """Point ~/HOOK_PYTHON at the interpreter this run chose (hooks_python_target: the pinned
         CPython, else the link's working target or the interpreter running this install, the default when no run
-        chose one): every managed hook and launcher runs on it, never on the python3 first on PATH (3.9 on macOS). Then the link an earlier sync kept at its former path
-        (~/FORMER_HOOK_PYTHON) goes when it pointed at the same interpreter (retire_former_hook_python; anything
-        else there is only named). The doctor preflight (hook_python_problem) refused a conflict before anything
-        was written."""
+        chose one): every managed hook and launcher runs on it, never on the python3 first on PATH (3.9 on macOS). The
+        doctor preflight (hook_python_problem) refused a conflict before anything was written."""
         target = getattr(self, "_hooks_python", None) or bootstrap_python()
-        link = self.home / HOOK_PYTHON
-        targets = {target, *([os.readlink(link)] if link.is_symlink() else [])}
         if self.runner.dry_run:
             self.runner.log(f"[dry-run] Would record the hooks' Python: ~/{HOOK_PYTHON} -> {target}")
-            remove, note = former_hook_python_plan(self.home, targets)
-            if note:
-                self.runner.log(f"[dry-run] Would remove {note}" if remove else f"WARNING: {note}")
             return
         if record_hook_python(self.home, target):
             self.runner.log(f"Recorded the hooks' Python: ~/{HOOK_PYTHON} -> {target}")
-        note = retire_former_hook_python(self.home, targets)
-        if note:
-            self.runner.log(note if note.startswith("Removed ") else f"WARNING: {note}")
 
     def apply_install(
         self,
@@ -437,6 +437,7 @@ class InstallMixin:
         # Only a successful run prunes: a failed one keeps every backup it may need.
         prune_backups(self.home, keep=KEEP_RUNS, current=self.backup_dir, dry_run=self.runner.dry_run,
                       log=self.runner.log)
+        self.report_manual_steps()
         self.report_pending_packages()  # last, so it is the line a summary shows
 
     def _apply_install(
@@ -458,8 +459,6 @@ class InstallMixin:
             required = self.component_dependencies(selected_components)
             dependencies = dedupe([*dependencies, *required])
             selected_dependencies.update(required)
-        if "zsh" in selected_components and not skip_dependency_install:
-            selected_dependencies.add("antigen")
         # A selected dependency may install its prerequisites even when they
         # were not explicitly selected. Preflight only that reachable set.
         pending = list(selected_dependencies)
@@ -496,6 +495,9 @@ class InstallMixin:
             # The package lists after the manifest's dependencies (uv among them), before any configuration is written.
             self.install_package_lists(selected_components)
             self._run_components -= set(self.withheld_components)  # it brings none of its optional skills yet
+        elif not deps_only and self.profile is not None and not self.profile.package_steps:
+            self.runner.log(f"Profile {self.profile.name}: no package step runs (no dependency install, package list, "
+                            "fetch or root command); a missing manual prerequisite is named with its step")
         elif not deps_only:
             self.runner.log(f"{CONFIGURATION_ONLY} dependency installation skipped; an explicit install runs it: "
                             f"{EXPLICIT_INSTALL}")
@@ -529,8 +531,8 @@ class InstallMixin:
             self.report_skipped_local_pi_dependencies()
 
         if "zsh" in selected_components:
-            # Antigen is an external installer effect (a configuration-only run only reports it).
-            self.install_antigen()
+            # Antigen is a manual prerequisite: every run checks it and names its command when it is missing.
+            self.check_antigen()
             self.clear_zsh_runtime_artifacts()
         self.ensure_local_templates(selected_components)
         self.print_next_steps(selected_components)

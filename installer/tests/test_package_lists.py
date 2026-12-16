@@ -60,6 +60,9 @@ TOOLBELT_MISE = ["aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-
 # Worktrunk (row 64): mise's aqua backend named explicitly (the registry's first backend is packslip:), with the worktrunk
 # component and every harness.
 WORKTRUNK = "aqua:max-sixty/worktrunk"
+# No manifest dependency is left (#171: the last four rows moved in 8a/8d, antigen became a manual step in 8f): the
+# alias and retired-name cases that need a current one add this detect-only fixture (~/.tool present).
+FIXTURE_DEPENDENCY = {"description": "A fixture dependency.", "detect_paths": ["~/.tool"]}
 PACKAGES = {
     "posting": {"uv": ["posting"], **UV_ENTRY},  # row 6
     "lazydocker": {"mise": ["aqua:jesseduffield/lazydocker"], **MISE_ENTRY},  # row 7
@@ -346,6 +349,8 @@ RETIRED = {
     # Node: nvm retired for mise's node (F7), which the pi component brings; Pi and the Playwright CLI moved to mise.
     "nvm": ["pi"], "pi-coding-agent": ["pi"], "playwright-cli": ["browser-debug"],
     **{name: [name] for name in ("herdr", "rex", "herdr-app")}, "herdr-core": [],
+    # Antigen: a manual prerequisite with a sha256 check (F5, stage 8f), no longer fetched by the installer.
+    "antigen": [],
     **{name: [name] for name in ("dive", "tfswitch", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash",
                                  "1password-cli")},
     "argocd": ["kubernetes-azure"], "az-log-analytics": [], "azure-cli": ["kubernetes-azure"], "helm": ["kubernetes-azure"],
@@ -615,12 +620,17 @@ class PackageListTableTests(unittest.TestCase):
         self.assertIn("dependencies", manifest.get("retired", {}), "installer/manifest.toml has no [retired.dependencies]")
         def alias(broken: dict[str, Any]) -> None:
             # A current alias (none is left in the manifest: base and full retired whole) under a retired name.
-            broken["aliases"]["dependencies"]["base"] = ["antigen"]
+            broken["dependencies"]["tool"] = dict(FIXTURE_DEPENDENCY)
+            broken["aliases"]["dependencies"]["base"] = ["tool"]
             broken["retired"]["dependencies"]["base"] = []
 
+        def current(broken: dict[str, Any]) -> None:
+            # A current dependency (none is left in the manifest, #171: a detect-only fixture) under a retired name.
+            broken["dependencies"]["tool"] = dict(FIXTURE_DEPENDENCY)
+            broken["retired"]["dependencies"]["tool"] = []
+
         for mutate, expected in (
-                (lambda broken: broken["retired"]["dependencies"].__setitem__("antigen", []),
-                 "retired.dependencies.antigen is still"),
+                (current, "retired.dependencies.tool is still"),
                 (alias, "retired.dependencies.base is still"),
                 (lambda broken: broken["retired"]["dependencies"].__setitem__("kubectl", ["kubectl"]),
                  "retired.dependencies.kubectl must list the component names"),
@@ -1511,6 +1521,7 @@ class PackageStepTests(unittest.TestCase):
 
         def with_alias(path: Path) -> dict[str, Any]:
             manifest = load(path)
+            manifest["dependencies"]["tool"] = dict(FIXTURE_DEPENDENCY)
             manifest["aliases"]["dependencies"]["base"] = list(members)
             return manifest
         return mock.patch("bootstrap.load_manifest", side_effect=with_alias)
@@ -1518,7 +1529,8 @@ class PackageStepTests(unittest.TestCase):
     def test_a_kept_alias_on_the_command_line_keeps_its_members_and_says_so(self) -> None:
         carriers = "agent-shell, git, herdr, nvim, toolkit, zsh"
         errors = io.StringIO()
-        with contextlib.redirect_stderr(errors), self.kept_alias(["antigen"]):
+        (self.home / ".tool").write_text("")  # the fixture dependency, present: none has an installer (#171)
+        with contextlib.redirect_stderr(errors), self.kept_alias(["tool"]):
             code, output = self.main(self.linux(), ["install", "--yes", "--dry-run", "--home", str(self.home),
                                                     "--components", "git", "--dependencies", "base"])
         self.assertEqual(code, 0, output[-3000:])
@@ -1528,7 +1540,7 @@ class PackageStepTests(unittest.TestCase):
             "(docs/bootstrap.md, \"Package sources\"), selected alongside the alias's remaining members; name "
             f"{carriers} in --components too and keep 'base' for its remaining members"])
         self.assertIn("Retired dependency names: also installing agent-shell, herdr, nvim, toolkit, zsh", output)
-        self.assertIn("antigen.zsh", output)  # the alias's remaining member, installed (dry run: logged)
+        self.assertIn("tool already present", output)  # the alias's remaining member, checked
 
     def test_a_former_alias_on_the_command_line_selects_its_carriers_and_says_to_drop_it(self) -> None:
         # base and full named only git and zsh at the end; both moved (rows 20 and 21), so neither is an alias any more.
@@ -1959,13 +1971,14 @@ class RetiredDependencyNameTests(unittest.TestCase):
                 self.assertEqual(app.installed_opt_in_components(), expected)
 
     def test_the_manifest_refuses_an_inconsistent_retired_entry(self) -> None:
-        for entries, problem in (({"antigen": ["toolkit"]}, "retired.dependencies.antigen"),  # still a dependency
+        for entries, problem in (({"tool": ["toolkit"]}, "retired.dependencies.tool"),  # still a dependency
                                  ({"base": []}, "retired.dependencies.base"),  # an alias needs its carriers
                                  ({"gone": ["no-such-component"]}, "retired.dependencies.gone")):
             with self.subTest(entries):
                 manifest = load_manifest(INSTALLER / "manifest.toml")
-                # base, an alias again (none is left in the manifest since git and zsh moved, #171).
-                manifest["aliases"]["dependencies"]["base"] = ["antigen"]
+                # base, an alias again of a dependency again (none of either is left in the manifest, #171).
+                manifest["dependencies"]["tool"] = dict(FIXTURE_DEPENDENCY)
+                manifest["aliases"]["dependencies"]["base"] = ["tool"]
                 manifest.setdefault("retired", {}).setdefault("dependencies", {}).update(entries)
                 self.assertTrue(any(issue.startswith(problem) for issue in validate_manifest(manifest)),
                                 validate_manifest(manifest))

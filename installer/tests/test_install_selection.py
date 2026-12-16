@@ -65,15 +65,17 @@ class InstallRecordTests(unittest.TestCase):
         self.assertNotIn("git", json.loads(self.record.read_text())["components"])
 
     def test_the_record_drops_names_the_manifest_no_longer_has(self) -> None:
+        # No manifest dependency is left (#171): a detect-only fixture one, tool, stands for a still-known dependency.
+        manifest = {**MANIFEST, "dependencies": {"tool": {"detect_paths": ["~/.tool"]}}}
         self.write_record({"format": 1, "components": ["ghostty", "tmux", "vast-llm", "zsh"],
-                           "dependencies": ["antigen", "ghostty-font", "tmux", "worktrunk"]})
+                           "dependencies": ["antigen", "ghostty-font", "tmux", "tool", "worktrunk"]})
         with contextlib.redirect_stdout(io.StringIO()):
-            self.app().write_install_record(components=["herdr"], dependencies=[])
+            self.app(manifest=manifest).write_install_record(components=["herdr"], dependencies=[])
         written = json.loads(self.record.read_text())
-        # A partial install keeps every still-known opt-in (vast-llm) and dependency (antigen); tmux is gone too, and
-        # so is worktrunk, a package-list key since #171.
+        # A partial install keeps every still-known opt-in (vast-llm) and dependency (tool); tmux is gone too, and so
+        # are worktrunk, a package-list key since #171, and antigen, a manual step since 8f.
         self.assertEqual((written["components"], written["dependencies"]),
-                         (["herdr", "vast-llm", "zsh"], ["antigen"]))
+                         (["herdr", "vast-llm", "zsh"], ["tool"]))
 
     def test_a_component_adopted_from_retired_dependencies_stays_recorded(self) -> None:
         # dive and the toolkit's tools were dependencies (#171, 8a): a record listing them shows their components

@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import bootstrap_app.pi as bootstrap_pi
 import engram_config
 import pi_config
 import skill_selection
@@ -121,6 +120,18 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertIn(entry, load_settings(settings)["packages"])
             self.install(self.app(home))
             self.assertIn(entry, load_settings(settings)["packages"])
+
+    def test_a_pi_gpu_entry_keeps_its_place_options_and_filter(self) -> None:
+        # Moved from test_pi_packages_migration.py (stage 8c, #171) without its former-entry migration: the GPU kits'
+        # entry stays where and as the kits' components and the user left it.
+        gpu = "./packages/pi-gpu"
+        mine = {"source": gpu, "extensions": ["azure/index.ts"], "skills": []}
+        result = merge_settings({"packages": ["npm:mine@1", mine]}, BASELINE)
+        self.assertEqual(result["packages"][:2], ["npm:mine@1", mine])
+        self.assertEqual(merge_settings(result, BASELINE), result)
+        # A pi-gpu entry without a filter loads every kit already; it stays as it is.
+        result = merge_settings({"packages": [gpu]}, BASELINE)
+        self.assertEqual([item for item in result["packages"] if pi_config.source_of(item) == gpu], [gpu])
 
     def test_pi_sync_keeps_vast_package_enabled(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -432,54 +443,6 @@ class PiBootstrapTests(unittest.TestCase):
             with self.assertRaisesRegex(BootstrapError, "npm_before"):
                 run(missing)
 
-    def test_retired_npm_copy_is_removed_only_when_exact_and_unreferenced(self) -> None:
-        def run(settings: dict[str, Any], version: str | None, removes: bool = True) -> tuple[list[list[str]], list[str], Path]:
-            raw = tempfile.mkdtemp()
-            self.addCleanup(shutil.rmtree, raw, True)
-            home = Path(raw) / "home"
-            agent = home / ".pi/agent"
-            agent.mkdir(parents=True)
-            (agent / "settings.json").write_text(json.dumps(settings))
-            copy = agent / "npm/node_modules/old-pkg"
-            if version:
-                copy.mkdir(parents=True)
-                (copy / "package.json").write_text(json.dumps({"name": "old-pkg", "version": version}))
-            app = self.app(home)
-            self.pi_on_mise_node(app)
-            calls: list[list[str]] = []
-            logs: list[str] = []
-
-            def fake(command: list[str], **kwargs: Any) -> RunResult:
-                calls.append(command)
-                if removes and "remove" in command:
-                    shutil.rmtree(copy)
-                # pi remove exits 1 once settings no longer list the package, after uninstalling it.
-                return RunResult(command, 1 if "remove" in command else 0)
-            app.runner.run = fake
-            app.runner.log = logs.append
-            with patch.object(bootstrap_pi, "retired_settings", return_value=retired):
-                app.install_pi_extensions()
-            return [call for call in calls if "remove" in call], logs, copy
-
-        retired = pi_config.RetiredSettings(packages=("npm:old-pkg@1.0.0",))
-        removed, logs, copy = run({"packages": ["./packages/pi-render"]}, "1.0.0")
-        self.assertEqual(len(removed), 1)
-        self.assertEqual(removed[0][3:], [str(copy.parents[4] / ".local/bin/pi"), "remove", "npm:old-pkg@1.0.0"])
-        self.assertTrue(removed[0][1].startswith("PATH=") and removed[0][2].startswith("PI_CODING_AGENT_DIR="))
-        self.assertFalse(copy.exists())
-        self.assertFalse([line for line in logs if line.startswith("Warning")])
-        # A copy pi remove leaves behind is reported, never an error.
-        removed, logs, copy = run({"packages": []}, "1.0.0", removes=False)
-        self.assertTrue(copy.exists())
-        self.assertTrue(any("stays inert" in line for line in logs), logs)
-        # A kept settings entry (the user's options), another version or no copy: nothing runs.
-        for settings, version in (({"packages": [{"source": "npm:old-pkg@1.0.0", "themes": []}]}, "1.0.0"),
-                                  ({"packages": ["npm:old-pkg"]}, "1.0.0"),
-                                  ({"packages": []}, "0.9.0"), ({"packages": []}, None)):
-            removed, logs, copy = run(settings, version)
-            self.assertEqual(removed, [], (settings, version))
-            self.assertEqual(copy.exists(), bool(version))
-
     def test_skipped_dependencies_sync_local_package_files_and_report_the_npm_step(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
@@ -498,112 +461,26 @@ class PiBootstrapTests(unittest.TestCase):
                               "src/chrome.ts", "src/diff.ts", "src/highlight.ts", "src/renderers.ts", "src/view.ts"})
             self.assertFalse((target / "node_modules").exists())
 
-    def test_models_that_left_the_plan_are_removed_on_sync(self) -> None:
-        retired = ("openai/gpt-6.1-sol", "openai/gpt-6-astra", "openai/gpt-6-luna", "zai/glm-5.3", "zai/glm-5.3-flash",
-                   "zai/glm-5.3-highspeed")
-        current = {"enabledModels": [*retired, "local/model"],
-                   "modelThinkingLevels": {**{model: "high" for model in retired}, "local/model": "low"}}
-        result = merge_settings(current, BASELINE)
-        for model in retired:
-            self.assertNotIn(model, result["enabledModels"])
-            self.assertNotIn(model, result["modelThinkingLevels"])
-        self.assertIn("local/model", result["enabledModels"])
-        self.assertIn("openai-codex/gpt-6-luna", result["enabledModels"])
-
     def test_curated_picker_drops_old_entries_and_adds_openrouter_ones(self) -> None:
-        # The dropped entries leave on sync (at any level), the OpenRouter additions arrive at high.
+        # The dropped entries left the baseline (an installed one stays until removed by hand, docs/cleanup.md); the
+        # OpenRouter additions arrive at high, and a local model keeps its entry and level.
         dropped = ("openai/gpt-5.6-terra", "anthropic/claude-opus-5", "anthropic/claude-sonnet-5",
                    "anthropic/claude-fable-5", "openrouter/xiaomi/mimo-v2.6-flash", "openrouter/qwen/qwen3-coder-next")
         added = ("openrouter/openai/gpt-6.2-sol", "openrouter/anthropic/claude-opus-5.5",
                  "openrouter/anthropic/claude-haiku-5.5", "openrouter/google/gemini-4-neon",
                  "openrouter/google/gemini-3.8-flash")
-        self.assertTrue(set(dropped) <= set(pi_config.retired_settings().models))
-        current = {"enabledModels": [*dropped, "local/model"],
-                   "modelThinkingLevels": {**dict.fromkeys(dropped, "high"), "openrouter/qwen/qwen3-coder-next": "off",
-                                           "local/model": "low"}}
+        current = {"enabledModels": ["local/model"], "modelThinkingLevels": {"local/model": "low"}}
         result = merge_settings(current, BASELINE)
         for model in dropped:
             self.assertNotIn(model, BASELINE["enabledModels"])
             self.assertNotIn(model, result["enabledModels"])
-            self.assertNotIn(model, result["modelThinkingLevels"])
+        self.assertIn("local/model", result["enabledModels"])
+        self.assertIn("openai-codex/gpt-6-luna", result["enabledModels"])
         for model in added:
             self.assertIn(model, result["enabledModels"])
             self.assertEqual(result["modelThinkingLevels"][model], "high")
         self.assertEqual(result["modelThinkingLevels"]["local/model"], "low")
         self.assertEqual(merge_settings(result, BASELINE), result)
-
-    def test_retired_settings_drop_only_formerly_managed_entries(self) -> None:
-        declared = pi_config.retired_settings()
-        # The former RETIRED_MODELS live in installer/legacy/pi/retired-settings.toml, and the declared list never clashes.
-        self.assertTrue({"openai/gpt-6.1-sol", "openai/gpt-6-astra"} <= set(declared.models))
-        merge_settings({}, BASELINE, declared)
-        web = load_settings(REPO / "dotfiles/pi/.pi/agent/web-search.json")
-        pi_config.merge_web_access({}, web, declared)
-        retired = pi_config.RetiredSettings(
-            keys=((("oldKey",), ("former",)), (("changedKey",), ("former",))), models=("old/model",),
-            skills=("-~/old/skills",), packages=("npm:old-pkg@1.0.0", {"source": "./packages/old", "extensions": []},
-                                                 {"source": "./packages/old2", "extensions": []}),
-            web_search_keys=((("oldSearch",), ("x",)), (("keptSearch",), ("x",))))
-        current = {"oldKey": "former", "changedKey": "mine", "enabledModels": ["old/model", "local/model"],
-                   "modelThinkingLevels": {"old/model": "low", "local/model": "low"},
-                   "skills": ["-~/old/skills", "~/local/skills"],
-                   "packages": ["npm:old-pkg@1.0.0", {"source": "./packages/old", "extensions": []},
-                                {"source": "./packages/old2", "extensions": ["mine"]}, "npm:user@2"]}
-        result = merge_settings(current, BASELINE, retired)
-        self.assertNotIn("oldKey", result)
-        self.assertEqual(result["changedKey"], "mine")
-        self.assertNotIn("old/model", result["enabledModels"])
-        self.assertNotIn("old/model", result["modelThinkingLevels"])
-        self.assertEqual(result["modelThinkingLevels"]["local/model"], "low")
-        self.assertEqual(result["skills"], ["~/local/skills", *BASELINE["skills"]])
-        sources = [item if isinstance(item, str) else item["source"] for item in result["packages"]]
-        self.assertNotIn("npm:old-pkg@1.0.0", sources)
-        self.assertNotIn("./packages/old", sources)
-        # A changed entry (other options) and a user's own package stay.
-        self.assertIn({"source": "./packages/old2", "extensions": ["mine"]}, result["packages"])
-        self.assertIn("npm:user@2", sources)
-        self.assertEqual(merge_settings(result, BASELINE, retired), result)
-        searched = pi_config.merge_web_access({"oldSearch": "x", "keptSearch": "mine"}, web, retired)
-        self.assertNotIn("oldSearch", searched)
-        self.assertEqual(searched["keptSearch"], "mine")
-        # Nothing may be both managed and retired.
-        for clash in (pi_config.RetiredSettings(keys=((("defaultModel",), (BASELINE["defaultModel"],)),)),
-                      pi_config.RetiredSettings(models=(BASELINE["enabledModels"][0],)),
-                      pi_config.RetiredSettings(skills=(BASELINE["skills"][0],)),
-                      pi_config.RetiredSettings(packages=("npm:pi-web-access@0.47.0",))):
-            with self.assertRaisesRegex(ValueError, "both managed and retired"):
-                merge_settings(current, BASELINE, clash)
-        with self.assertRaisesRegex(ValueError, "both managed and retired"):
-            pi_config.merge_web_access({}, web, pi_config.RetiredSettings(web_search_keys=((("provider",), ("x",)),)))
-        with tempfile.TemporaryDirectory() as raw:
-            data = Path(raw) / "retired.toml"
-            lists = 'keys = []\nskills = []\nweb_search_keys = []\n'
-            for bad in ('keys = []\nmodels = []\nskills = []\npackages = []\nweb_search_keys = []\n',
-                        lists + 'models = [1]\npackages = []\nmodels_json = []\n',
-                        lists + 'models = []\npackages = [{extensions = []}]\nmodels_json = []\n',
-                        lists + 'models = []\npackages = []\nmodels_json = [{provider = "p", id = "m"}]\n',
-                        lists + 'models = []\npackages = []\nmodels_json = [{provider = "p", id = "m", values = []}]\n',
-                        lists + 'models = []\npackages = []\n'
-                        'models_json = [{provider = "p", id = "m", values = [{id = "other"}]}]\n'):
-                data.write_text(bad)
-                with self.assertRaises(ValueError):
-                    pi_config.retired_settings(data)
-            # Through a real sync (the bootstrap calls merge_settings(current, baseline)): the default list is read.
-            home = Path(raw) / "home"
-            root = home / ".pi/agent"; root.mkdir(parents=True)
-            (root / "settings.json").write_text(json.dumps({"oldKey": "former", "changedKey": "mine",
-                                                            "packages": ["npm:old-pkg@1.0.0", "npm:user@2"]}))
-            with patch.object(pi_config, "retired_settings", return_value=retired):
-                self.install(self.app(home))
-            installed = load_settings(root / "settings.json")
-            self.assertNotIn("oldKey", installed)
-            self.assertEqual(installed["changedKey"], "mine")
-            self.assertIn("npm:user@2", installed["packages"])
-            self.assertNotIn("npm:old-pkg@1.0.0", installed["packages"])
-            data.write_text(lists + 'models = []\npackages = []\n'
-                            'models_json = [{provider = "p", id = "m", values = [{id = "m", name = "M"}]}]\n')
-            self.assertEqual(pi_config.retired_settings(data).models_json,
-                             ({"provider": "p", "id": "m", "values": [{"id": "m", "name": "M"}]},))
 
     def test_a_local_provider_the_baseline_does_not_ship_survives_sync_with_its_own_key(self) -> None:
         # A machine-local provider (here a second OpenRouter key, as the baseline once shipped it) is the user's:
@@ -611,9 +488,6 @@ class PiBootstrapTests(unittest.TestCase):
         # never syncs its key; the entry's own apiKey reference loads it, only where that variable is set.
         for name in ("settings.json", "models.json"):
             self.assertNotIn("openrouter-alt", (REPO / "dotfiles/pi/.pi/agent" / name).read_text())
-        retired = pi_config.retired_settings()
-        self.assertFalse([model for model in retired.models if model.startswith("openrouter-alt/")])
-        self.assertFalse([entry for entry in retired.models_json if entry["provider"] == "openrouter-alt"])
         local_provider = {"name": "OpenRouter (local key)", "api": "openai-completions",
                           "baseUrl": "https://openrouter.ai/api/v1", "apiKey": "$OPENROUTER_ALT_API_KEY",
                           "models": [{"id": "google/gemini-4-neon", "name": "Gemini 4 Neon", "reasoning": True,
@@ -639,58 +513,6 @@ class PiBootstrapTests(unittest.TestCase):
                 self.assertIn(ref, settings["enabledModels"])
                 self.assertEqual(settings["modelThinkingLevels"][ref], "medium")
                 self.assertEqual(load_settings(agent / "auth.json")["openrouter-alt"], credential)
-
-    def test_retired_models_json_models_drop_only_while_unchanged(self) -> None:
-        baseline = load_settings(REPO / "dotfiles/pi/.pi/agent/models.json")
-        declared = pi_config.retired_settings()
-        pi_config.merge_models({}, baseline, declared)  # the declared list never clashes
-        former = {"id": "old/model", "name": "Old", "contextWindow": 1000, "cost": {"input": 0.1}}
-        older = {**former, "name": "Old (v1)"}
-        retired = pi_config.RetiredSettings(models_json=(
-            {"provider": "openrouter", "id": "old/model", "values": [former, older]},
-            {"provider": "openrouter", "id": "changed/model", "values": [{"id": "changed/model", "name": "C"}]},
-            {"provider": "openrouter", "id": "extended/model", "values": [{"id": "extended/model", "name": "E"}]},
-            {"provider": "gone", "id": "gone/model", "values": [{"id": "gone/model", "name": "G"}]},
-            {"provider": "absent", "id": "absent/model", "values": [{"id": "absent/model"}]}))
-        current = {"providers": {
-            "openrouter": {"apiKey": "opaque-local-credential", "models": [
-                former, {"id": "changed/model", "name": "Mine"}, {"id": "extended/model", "name": "E", "headers": {}},
-                {"id": "local/model"}]},
-            # A provider the baseline dropped: its retired model goes, the provider and its keys stay.
-            "gone": {"baseUrl": "https://example.invalid", "models": [{"id": "gone/model", "name": "G"}]}}}
-        result = pi_config.merge_models(current, baseline, retired)
-        ids = [model["id"] for model in result["providers"]["openrouter"]["models"]]
-        self.assertNotIn("old/model", ids)
-        # A locally changed or extended model and a user's own model stay.
-        self.assertIn({"id": "changed/model", "name": "Mine"}, result["providers"]["openrouter"]["models"])
-        self.assertIn({"id": "extended/model", "name": "E", "headers": {}}, result["providers"]["openrouter"]["models"])
-        self.assertIn("local/model", ids)
-        self.assertEqual(result["providers"]["openrouter"]["apiKey"], "opaque-local-credential")
-        self.assertEqual(result["providers"]["gone"], {"baseUrl": "https://example.invalid", "models": []})
-        self.assertNotIn("absent", result["providers"])
-        # Any formerly managed table matches; a number of another JSON type does not.
-        for installed, dropped in ((older, True), ({**former, "contextWindow": 1000.0}, False)):
-            got = pi_config.merge_models({"providers": {"openrouter": {"models": [installed]}}}, baseline, retired)
-            self.assertEqual(installed in got["providers"]["openrouter"]["models"], not dropped, installed)
-        self.assertEqual(pi_config.merge_models(result, baseline, retired), result)
-        # A model the baseline still manages cannot be retired.
-        managed = baseline["providers"]["openrouter"]["models"][0]
-        clash = pi_config.RetiredSettings(models_json=({"provider": "openrouter", "id": managed["id"],
-                                                        "values": [managed]},))
-        with self.assertRaisesRegex(ValueError, "both managed and retired"):
-            pi_config.merge_models({}, baseline, clash)
-        # Through a real sync (the bootstrap calls merge_models(current, baseline)): the default list is read.
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw) / "home"
-            root = home / ".pi/agent"; root.mkdir(parents=True)
-            (root / "models.json").write_text(json.dumps(current))
-            with patch.object(pi_config, "retired_settings", return_value=retired):
-                self.install(self.app(home))
-            installed = load_settings(root / "models.json")
-            ids = [model["id"] for model in installed["providers"]["openrouter"]["models"]]
-            self.assertNotIn("old/model", ids)
-            self.assertIn("changed/model", ids)
-            self.assertEqual(installed["providers"]["gone"]["models"], [])
 
     def test_all_provider_choices_survive_sync_with_native_defaults_first(self) -> None:
         current = {"enabledModels": ["anthropic/*", "anthropic/claude-sonnet-5-5", "openrouter/x-ai/grok-4.7", "local/model"], "modelThinkingLevels": {"anthropic/claude-sonnet-5-5": "high", "openrouter/x-ai/grok-4.7": "high", "local/model": "low"}}
@@ -933,34 +755,6 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertTrue(cli.is_symlink())
             self.assertEqual(outside.read_text(), "private local source")
             self.assertFalse((home / ".pi/agent/settings.json").exists())
-
-    def test_retirement_fingerprint_preservation(self) -> None:
-        for modified in (False, True):
-            with self.subTest(modified=modified), tempfile.TemporaryDirectory() as raw:
-                repo, home = Path(raw) / "repo", Path(raw) / "home"
-                shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
-                shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
-                shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
-                shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
-                shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
-                shutil.copytree(REPO / "skills", repo / "skills")
-                shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
-                old = home / ".pi/agent/packages/former-package"
-                old.mkdir(parents=True); (old / "index.ts").write_bytes(b"owned fixture")
-                manifest = {"pi": {"~/.pi/agent/packages/former-package": {"index.ts": hashlib.sha256(b"owned fixture").hexdigest()}}}
-                (repo / "installer/legacy").mkdir(parents=True)
-                (repo / "installer/legacy/retired-paths.json").write_text(json.dumps(manifest))
-                if modified:
-                    (old / "custom").write_text("unknown local work")
-                app = self.app(home, repo=repo)
-                self.install(app)
-                self.assertEqual(old.exists(), modified)
-                if modified:
-                    self.assertEqual((old / "custom").read_text(), "unknown local work")
-                else:
-                    backups = list(app.backup_dir.glob(".pi/agent/packages/former-package*"))
-                    self.assertEqual(len(backups), 1)
-                    self.assertEqual((backups[0] / "index.ts").read_bytes(), b"owned fixture")
 
     def test_pi_sources_are_independent_of_codex(self) -> None:
         forbidden = ("codex/.codex", "~/.codex", "$HOME/.codex", "CODEX_HOME", "references/shared", "shared_references")

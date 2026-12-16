@@ -3,7 +3,7 @@
 
 Every managed hook command and extension runs on the interpreter the bootstrap records
 (~/.local/lib/loomatic/python3, harness_config.HOOK_PYTHON; never the link earlier syncs kept at the former path,
-harness_config.FORMER_HOOK_PYTHON, which a sync removes) and fails closed with one line naming the fix when it is
+FORMER_HOOK_PYTHON) and fails closed with one line naming the fix when it is
 unusable; a Python launcher started on an interpreter older than 3.11 (a fake python3 reporting
 3.9 first on PATH stands for macOS's /usr/bin/python3) runs again on the recorded one, or stops with one
 line. Hermetic: temporary homes only. The launchers run here are fixture launchers (fixture_launchers: the
@@ -30,9 +30,12 @@ import engram_config  # noqa: E402
 import pi_config  # noqa: E402
 import skill_selection  # noqa: E402
 from harness_config import (  # noqa: E402
-    FORMER_HOOK_PYTHON, HOOK_PYTHON, hook_python_missing, hook_python_problem,
-    record_hook_python, retire_former_hook_python,
+    HOOK_PYTHON, hook_python_missing, hook_python_problem, record_hook_python,
 )
+
+# The link's path before the project was renamed from dotfiles, frozen: never edit. No reader and no install uses it
+# (since stage 8c, #171, no install removes it either: docs/cleanup.md).
+FORMER_HOOK_PYTHON = ".local/lib/dotfiles/python3"
 
 # A python3 that runs the script it is given as Python 3.9 would see itself (version_info and version), on the
 # real interpreter: a launcher's version check takes it for macOS's /usr/bin/python3.
@@ -415,40 +418,6 @@ class RecordTests(Base):
         self.assertEqual(os.readlink(former), str(self.base / "an-older-python"), "the former link is not written")
         self.assertFalse(record_hook_python(self.home, sys.executable), "an unchanged link is not rewritten")
 
-    def test_the_former_link_goes_only_when_it_named_the_same_interpreter(self) -> None:
-        """retire_former_hook_python removes ~/.local/lib/dotfiles/python3 (then the directory, once empty) only
-        when it is a link to one of the interpreters given (what HOOK_PYTHON named before and after this run);
-        anything else there is kept and named. Mutations caught: removing a link elsewhere, a file or a directory,
-        or a directory holding anything else."""
-        former = self.home / FORMER_HOOK_PYTHON
-        self.assertIsNone(retire_former_hook_python(self.home, {sys.executable}), "nothing there: nothing to say")
-        former.parent.mkdir(parents=True)
-        former.symlink_to(sys.executable)
-        self.assertIn("Removed", retire_former_hook_python(self.home, {"/an/older/python3", sys.executable}) or "")
-        self.assertFalse(os.path.lexists(former.parent), "its directory goes once empty")
-        for kind in ("elsewhere", "file", "directory", "beside another file"):
-            with self.subTest(kind=kind):
-                former.parent.mkdir(parents=True, exist_ok=True)
-                if kind == "file":
-                    former.write_text("#!/bin/sh\n")
-                elif kind == "directory":
-                    former.mkdir()
-                else:
-                    former.symlink_to("/an/older/python3" if kind == "elsewhere" else sys.executable)
-                if kind == "beside another file":
-                    (former.parent / "notes").write_text("mine")
-                    self.assertIn("Removed", retire_former_hook_python(self.home, {sys.executable}) or "")
-                    self.assertFalse(os.path.lexists(former))
-                    self.assertTrue((former.parent / "notes").is_file(), "the directory keeps what is not ours")
-                    continue
-                note = retire_former_hook_python(self.home, {sys.executable}) or ""
-                self.assertIn("is kept", note)
-                self.assertTrue(os.path.lexists(former), kind)
-                if former.is_dir() and not former.is_symlink():
-                    former.rmdir()
-                else:
-                    former.unlink()
-
     def test_a_conflict_at_the_former_link_no_longer_stops_the_install(self) -> None:
         former = self.home / FORMER_HOOK_PYTHON
         former.mkdir(parents=True)
@@ -546,28 +515,6 @@ class RecordTests(Base):
                 app.apply_install(components=["git"], dependencies=[], skip_dependency_install=True, deps_only=False)
         self.assertEqual(seen, [("git", True)])
 
-        # A home an earlier sync left with the former link to the same interpreter: the install removes it (and
-        # its directory) before the components run.
-        from harness_config import bootstrap_python
-        home = self.base / "former-home"
-        (home / FORMER_HOOK_PYTHON).parent.mkdir(parents=True)
-        (home / FORMER_HOOK_PYTHON).symlink_to(bootstrap_python())
-        app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
-        former: list[bool] = []
-
-        def failing_after_retiring(component: str) -> None:
-            seen.append((component, (home / HOOK_PYTHON).is_symlink()))
-            former.append(os.path.lexists((home / FORMER_HOOK_PYTHON).parent))
-            raise OSError("injected failure")
-
-        app.sync_component = failing_after_retiring  # type: ignore[method-assign]
-        seen.clear()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(OSError):
-                app.apply_install(components=["git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-        self.assertEqual(seen, [("git", True)], "the link was recorded before the component")
-        self.assertEqual(former, [False], "the former link and its directory went first")
-
     def test_an_install_records_it_and_a_dry_run_does_not(self) -> None:
         env = clean_env(HOME=str(self.home), LOOMATIC_REX_AGENT_SETUP="0")
         base = [sys.executable, str(ROOT / "installer/sync.py"), "install", "--yes", "--packages", "git",
@@ -624,13 +571,8 @@ class GateTests(Base):
 
 # Hook commands exactly as a sync before the hooks' interpreter moved (commit 2a169b9) wrote them, frozen here as
 # literals for a home at /HOME (@MISSING@: its missing-interpreter line; @HARNESS@: claude or codex), never derived
-# from the production helpers or hook_fixtures, so a drift in hook_fixtures.legacy_hook_command cannot follow them
-# unseen.
-PRE_MOVE_MISSING = (
-    "dotfiles: no Python 3.11+ recorded at /HOME/.local/lib/dotfiles/python3 (the interpreter of the managed "
-    "hooks): rerun python3 scripts/bootstrap.py install --yes --skip-dependency-install from the dotfiles checkout "
-    "with Python 3.11+ to record it, or restore the link alone: mkdir -p /HOME/.local/lib/dotfiles && ln -sfn "
-    "<absolute path of a Python 3.11+> /HOME/.local/lib/dotfiles/python3")
+# from the production helpers or hook_fixtures: the templates of the pre-rename forms below (pre_rename). Their
+# own form, on the former link, left the managed entries rule in stage 8c (#171).
 PRE_MOVE_GUARD = (
     "[ -f '/HOME/.local/lib/mux/lane_authority.py' ] || exit 0; p=$(cat); "
     'case "${DOTFILES_LANE:+L}:$p" in '
@@ -643,20 +585,10 @@ PRE_MOVE_GUARD = (
     """{ [ -n "${DOTFILES_LANE:-}" ] || exit 0; printf '%s\\n' '@MISSING@' >&2; exit 2; }; """
     """printf '%s' "$p" | '/HOME/.local/lib/dotfiles/python3' '/HOME/.local/lib/mux/lane_authority.py' @HARNESS@;; """
     "esac")
-PRE_MOVE_ENGRAM = (
-    "[ -f '/HOME/.local/lib/dotfiles/python3' ] && [ -x '/HOME/.local/lib/dotfiles/python3' ] || "
-    "{ printf '%s\\n' '@MISSING@' >&2; exit 2; }; "
-    "'/HOME/.local/lib/dotfiles/python3' '/HOME/.local/share/agent-memory/agent-memory-hook' @HARNESS@")
 PRE_MOVE_SESSION = (
     """[ -n "${DOTFILES_LANE:-}" ] && [ -f '/HOME/.local/lib/mux/lane_session.py' ] && """
     "[ -f '/HOME/.local/lib/dotfiles/python3' ] && [ -x '/HOME/.local/lib/dotfiles/python3' ] || exit 0; "
     "'/HOME/.local/lib/dotfiles/python3' '/HOME/.local/lib/mux/lane_session.py' codex >/dev/null 2>&1; exit 0")
-
-
-def pre_move(template: str, home: Path, harness: str = "") -> str:
-    """A PRE_MOVE_* command for `home` (and `harness`)."""
-    return (template.replace("@MISSING@", PRE_MOVE_MISSING).replace("@HARNESS@", harness)
-            .replace("/HOME", str(home)))
 
 
 # The commands a sync after the interpreter moved but before the lane's rename (main before PR #160) wrote: the
@@ -690,23 +622,6 @@ def pre_fail_closed(template: str, home: Path, harness: str = "") -> str:
             .replace('p=$(cat); case "${DOTFILES_LANE:+L}:$p" in',
                      'p=$(cat); lane=${LOOMATIC_LANE:-${DOTFILES_LANE:-}}; case "${lane:+L}:$p" in')
             .replace('"${DOTFILES_LANE:-}"', '"${LOOMATIC_LANE:-${DOTFILES_LANE:-}}"'))
-
-
-def pre_move_groups(home: Path) -> dict[str, dict]:
-    """The managed matcher groups of a pre-move sync, literal in shape too, by name (claude_* in
-    ~/.claude/settings.json, codex_* in ~/.codex/hooks.json; the event is in the name's comment)."""
-    def group(command: str, timeout: int, matcher: str | None = None, **extra: str) -> dict:
-        hooks = [{"type": "command", "command": command, "timeout": timeout, **extra}]
-        return {"matcher": matcher, "hooks": hooks} if matcher else {"hooks": hooks}
-    return {
-        "claude_guard": group(pre_move(PRE_MOVE_GUARD, home, "claude"), 15, "^Bash$"),  # PreToolUse
-        "claude_engram_start": group(pre_move(PRE_MOVE_ENGRAM, home, "claude"), 30,  # SessionStart
-                                     "^(startup|resume|clear|compact)$"),
-        "claude_engram_compact": group(pre_move(PRE_MOVE_ENGRAM, home, "claude"), 30),  # PostCompact
-        "codex_guard": group(pre_move(PRE_MOVE_GUARD, home, "codex"), 15, "^Bash$", onFailure="block"),  # PreToolUse
-        "codex_engram": group(pre_move(PRE_MOVE_ENGRAM, home, "codex"), 30),  # SessionStart
-        "codex_session": group(pre_move(PRE_MOVE_SESSION, home), 10),  # SessionStart
-    }
 
 
 def dropped(home: Path, group: dict, script: str) -> bool:
@@ -745,98 +660,12 @@ class UpgradeTests(Base):
                          [engram_config.hook_command(self.home, "codex")])
         self.assertEqual(engram_config.plan(ROOT, self.home), [], "a second sync changes nothing")
 
-    def test_a_home_synced_before_the_link_moved_ends_with_one_managed_group_per_event(self) -> None:
-        # ~/.claude/settings.json and ~/.codex/hooks.json as a sync before the move left them (every managed
-        # command on the former link, with the former missing-interpreter line), beside local groups.
-        import contextlib
-        import io
-        import tomllib
-        from bootstrap import BootstrapApp
-        from harness_config import LANE_SESSION, lane_session_hooks, notify_hooks
-        from hook_fixtures import LANE_GUARD
-        home = self.home
-        old = pre_move_groups(home)
-        # Exactly what the pre-move sync wrote is a managed invocation sync drops (the managed entries rule).
-        for name, script in (("claude_guard", LANE_GUARD), ("codex_guard", LANE_GUARD), ("codex_session", LANE_SESSION),
-                             ("claude_engram_start", engram_config.HOOK_TARGET),
-                             ("claude_engram_compact", engram_config.HOOK_TARGET),
-                             ("codex_engram", engram_config.HOOK_TARGET)):
-            self.assertTrue(dropped(home, old[name], script), name)
-        local = {"hooks": [{"type": "command", "command": "local-hook"}]}
-        settings = home / ".claude/settings.json"
-        settings.parent.mkdir(parents=True)
-        settings.write_text(json.dumps({"hooks": {
-            "PreToolUse": [{"matcher": "^Bash$", **local}, old["claude_guard"]],
-            "SessionStart": [old["claude_engram_start"], local], "PostCompact": [old["claude_engram_compact"]]}}))
-        codex = home / ".codex/hooks.json"
-        codex.parent.mkdir(parents=True)
-        codex.write_text(json.dumps({"hooks": {
-            "PreToolUse": [old["codex_guard"], local],
-            "SessionStart": [old["codex_session"], old["codex_engram"]]}}))
-        self.assertIn(str(home / FORMER_HOOK_PYTHON), settings.read_text())
-        self.assertIn(str(home / FORMER_HOOK_PYTHON), codex.read_text())
-
-        manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
-        app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
-        for _ in range(2):  # the second sync changes nothing
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                app.apply_install(components=["claude", "orchestration", "engram-memory"], dependencies=[],
-                                  skip_dependency_install=True, deps_only=False)
-        self.assertTrue((home / HOOK_PYTHON).is_symlink())
-        self.assertFalse(os.path.lexists(home / FORMER_HOOK_PYTHON))
-
-        def commands(path: Path) -> dict[str, list[str]]:
-            hooks = json.loads(path.read_text())["hooks"]
-            return {event: [hook["command"] for group in groups for hook in group["hooks"]]
-                    for event, groups in hooks.items()}
-        engram = engram_config.hook_command(home, "claude")
-        # The guard's group is retired (#167): every form of it goes.
-        self.assertEqual(commands(settings), {
-            "PreToolUse": ["local-hook", notify_hooks(home)["PreToolUse"]["hooks"][0]["command"]],
-            "Notification": [notify_hooks(home)["Notification"]["hooks"][0]["command"]],
-            "SessionStart": ["local-hook", engram], "PostCompact": [engram]})
-        self.assertEqual(commands(codex), {
-            "PreToolUse": ["local-hook"],
-            "SessionStart": [lane_session_hooks(home)["SessionStart"]["hooks"][0]["command"],
-                             engram_config.hook_command(home, "codex")]})
-        for path in (settings, codex):
-            self.assertNotIn(str(home / FORMER_HOOK_PYTHON), path.read_text(), path)
-            self.assertIn(str(home / HOOK_PYTHON), path.read_text(), path)
-
-    def test_sync_drops_a_leftover_former_group_and_keeps_a_hand_mixed_one(self) -> None:
-        # Sync drops a group running the former command alone, here beside the current group; from a group mixing it
-        # with a local hook it drops only that hook (drop_hook_matching), keeping the local one, the matcher and the
-        # group's place.
-        from unittest import mock
-        import claude_config
-        from harness_config import notify_hooks
-        home = self.home
-        current = notify_hooks(home)["PreToolUse"]
-        legacy = pre_move_groups(home)["claude_guard"]  # the retired guard's group (#167), as a pre-move sync wrote it
-        mixed = {"matcher": "^Bash$", "hooks": [*legacy["hooks"], {"type": "command", "command": "local-hook"}]}
-        settings = home / ".claude/settings.json"
-        settings.parent.mkdir(parents=True)
-
-        def synced(groups: list[dict]) -> list[dict]:
-            """The PreToolUse groups sync would write for PreToolUse `groups`."""
-            settings.write_text(json.dumps({"hooks": {"PreToolUse": groups}}))
-            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}):
-                [write] = [write for write in claude_config.plan(ROOT, home) if write.path == settings]
-            return json.loads(write.content)["hooks"]["PreToolUse"]
-
-        kept = synced([current, legacy])
-        self.assertNotIn(legacy, kept, "sync drops it")
-        self.assertEqual(kept[0], current)
-        kept = synced([current, mixed])
-        self.assertEqual(kept[:2], [current, {"matcher": "^Bash$", "hooks": [{"type": "command", "command": "local-hook"}]}],
-                         "sync drops only the former hook from the mixed group")
-
-
     def test_a_home_synced_before_the_lane_rename_ends_with_one_managed_group_per_event(self) -> None:
-        """Review of PR #160 (codex 2, gemini S2; PR-A2 folded in): the guard, lane session and root notifier groups
-        a sync before the rename wrote (lane marker DOTFILES_LANE alone, PRE_RENAME_*) are replaced by the current
-        ones, never doubled, beside local groups; Engram's are untouched; a second sync changes
-        nothing. Mutations caught: claude_config not dropping the notify groups."""
+        """Review of PR #160 (codex 2, gemini S2; PR-A2 folded in): the lane session and root notifier groups a sync
+        before the rename wrote (lane marker DOTFILES_LANE alone, PRE_RENAME_*) are replaced by the current ones,
+        never doubled, beside local groups; Engram's are untouched; a second sync changes nothing. The guard's
+        (retired, #167) is still a managed invocation under the rule, though no sync drops it any more (stage 8c).
+        Mutations caught: claude_config not dropping the notify groups."""
         import contextlib
         import io
         import tomllib
@@ -864,11 +693,11 @@ class UpgradeTests(Base):
         settings = home / ".claude/settings.json"
         settings.parent.mkdir(parents=True)
         settings.write_text(json.dumps({"hooks": {
-            "PreToolUse": [{"matcher": "^Bash$", **local}, old["claude_guard"], old["claude_ask"]],
+            "PreToolUse": [{"matcher": "^Bash$", **local}, old["claude_ask"]],
             "Notification": [old["claude_permission"]], "SessionStart": [engram_group, local]}}))
         codex = home / ".codex/hooks.json"
         codex.parent.mkdir(parents=True)
-        codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local],
+        codex.write_text(json.dumps({"hooks": {"PreToolUse": [local],
                                                "SessionStart": [old["codex_session"]]}}))
         manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
@@ -895,9 +724,10 @@ class UpgradeTests(Base):
             self.assertNotIn("${DOTFILES_LANE:+L}", path.read_text(), path)
 
     def test_a_home_synced_before_the_guard_failed_closed_ends_with_one_managed_group_per_event(self) -> None:
-        """The guard and notifier groups a sync before the lane guard failed closed wrote (a missing guard exits 0,
-        the notifier on a bare python3: pre_fail_closed) are the newest earlier form, replaced by sync, never
-        doubled, beside local groups; a second sync changes nothing."""
+        """The notifier groups a sync before the lane guard failed closed wrote (the notifier on a bare python3:
+        pre_fail_closed) are the newest earlier form, replaced by sync, never doubled, beside local groups; a second
+        sync changes nothing. The guard's form of that sync (a missing guard exits 0) is still a managed invocation
+        under the rule, though no sync drops the retired guard's group any more (stage 8c)."""
         import contextlib
         import io
         import tomllib
@@ -921,11 +751,11 @@ class UpgradeTests(Base):
         settings = home / ".claude/settings.json"
         settings.parent.mkdir(parents=True)
         settings.write_text(json.dumps({"hooks": {
-            "PreToolUse": [{"matcher": "^Bash$", **local}, old["claude_guard"], old["claude_ask"]],
+            "PreToolUse": [{"matcher": "^Bash$", **local}, old["claude_ask"]],
             "Notification": [old["claude_permission"]]}}))
         codex = home / ".codex/hooks.json"
         codex.parent.mkdir(parents=True)
-        codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local]}}))
+        codex.write_text(json.dumps({"hooks": {"PreToolUse": [local]}}))
         manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
         for _ in range(2):  # the second sync changes nothing
@@ -958,10 +788,10 @@ class UpgradeTests(Base):
     }
 
     def test_a_home_synced_during_the_lane_rename_ends_with_one_managed_group_per_event(self) -> None:
-        """The guard, lane session and root notifier groups a sync during the rename wrote (either lane name: the
-        form every machine has before this change) are the newest earlier form, replaced by the current ones
+        """The lane session and root notifier groups a sync during the rename wrote (either lane name: the form
+        every machine has before this change) are the newest earlier form, replaced by the current ones
         (LOOMATIC_LANE alone), never doubled, beside local groups; a second sync changes nothing. The dual form is
-        pinned byte for byte to what that sync wrote."""
+        pinned byte for byte to what that sync wrote (the retired guard's too, a fixture of the rule's tests)."""
         import contextlib
         import hashlib
         import io
@@ -988,11 +818,11 @@ class UpgradeTests(Base):
         settings = home / ".claude/settings.json"
         settings.parent.mkdir(parents=True)
         settings.write_text(json.dumps({"hooks": {
-            "PreToolUse": [{"matcher": "^Bash$", **local}, old["claude_guard"], old["claude_PreToolUse"]],
+            "PreToolUse": [{"matcher": "^Bash$", **local}, old["claude_PreToolUse"]],
             "Notification": [old["claude_Notification"]]}}))
         codex = home / ".codex/hooks.json"
         codex.parent.mkdir(parents=True)
-        codex.write_text(json.dumps({"hooks": {"PreToolUse": [old["codex_guard"], local],
+        codex.write_text(json.dumps({"hooks": {"PreToolUse": [local],
                                                "SessionStart": [old["codex_session"]]}}))
         manifest = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
         app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)

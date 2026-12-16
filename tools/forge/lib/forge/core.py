@@ -39,6 +39,15 @@ class PackageNotice:
     command: str             # the explicit install command to run in each synced machine's checkout
 
 
+@dataclass(frozen=True)
+class MachineSkip:
+    """[post_merge.skip]: the post-merge loop skips a machine whose file (a JSON object under its home) has key set to
+    one of values, with that reason (Loomatic: an install record naming the access-only profile)."""
+    file: str                  # ~/-relative path on the machine
+    key: str                   # the JSON object's key
+    values: tuple[str, ...]    # the values that skip the machine
+
+
 @dataclass
 class Repo:
     slug: str
@@ -57,6 +66,7 @@ class Repo:
     develop: str | None = None    # the long-lived branch feature PRs target (opt-in); main gets it by promotion
     expected_jobs: list[ExpectedJobs] = field(default_factory=list)  # opt-in: path-filtered jobs finish verifies
     packages: PackageNotice | None = None  # opt-in: the package-command notice after the post-merge loop
+    machine_skip: MachineSkip | None = None  # opt-in: machines the post-merge loop skips by their own record
 
 
 def strip_gh_hint(text: str) -> str:

@@ -109,9 +109,9 @@ credential moves between machines.
 | Target | Contents |
 |---|---|
 | `~/.gemini/GEMINI.md` | root contract rendered from `contracts/antigravity.md` (global rule, always on) |
-| `~/.gemini/config/skills/` | the shared method skills of `skills/selection.toml` (same set as Claude Code) and `engram-memory`; Rex's `rex` stub when Rex has set itself up in this home ([Rex](rex.md#agent-skill-and-hooks)). `orchestration` comes from `~/.agents/skills` (orchestration component), which agy reads natively; an exact copy an earlier sync wrote here is retired by fingerprint (`installer/legacy/retired-paths.json`), an edited one stays and is reported |
-| `~/.gemini/antigravity-cli/settings.json` | only the baseline's top-level leaves: `model`, `useG1Credits: false`, `showTips: false`, `showFeedbackSurvey: false`, `queuedMessages: "send-immediately"` ([steering](#steering-and-background-jobs)), `altScreenMode: "always"` (agy opens full screen instead of its adaptive default, which often renders inline at partial height; `"never"` forces inline); every other key stays. A key removed from the baseline goes in `installer/legacy/antigravity/retired-settings.toml` with every value it had there; sync removes it only while it still holds one of them (the former `enableTelemetry: false` goes this way: agy 1.5.28 has no settings.json key for telemetry and rejects it as `unknown setting "enableTelemetry"`; telemetry is an account setting kept on Google's server, `Enable Telemetry` in `/config`, which stays the user's choice) |
-| `~/.gemini/config/hooks.json` | the named groups `loomatic-engram`, `loomatic-root-only`, `loomatic-root-notify` ([root notifier](notify.md)) and `loomatic-lane-session` (PreInvocation: inside a lane, the lane session hook `tools/mux/lib/lane_session.py` writes the lane's own conversation, `conversationId`, to `<state dir>/<lane>.session` (0600), and answers `{}`; outside a lane it does nothing); the removed YOLO mode's `dotfiles-yolo` group and the five groups' former `dotfiles-*` names (a sync before the rename) are dropped, so no hook runs twice; Herdr's `herdr` group and any other group stay |
+| `~/.gemini/config/skills/` | the shared method skills of `skills/selection.toml` (same set as Claude Code) and `engram-memory`; Rex's `rex` stub when Rex has set itself up in this home ([Rex](rex.md#agent-skill-and-hooks)). `orchestration` comes from `~/.agents/skills` (orchestration component), which agy reads natively; a copy an earlier sync wrote here is removed by hand ([cleanup.md](cleanup.md)) |
+| `~/.gemini/antigravity-cli/settings.json` | only the baseline's top-level leaves: `model`, `useG1Credits: false`, `showTips: false`, `showFeedbackSurvey: false`, `queuedMessages: "send-immediately"` ([steering](#steering-and-background-jobs)), `altScreenMode: "always"` (agy opens full screen instead of its adaptive default, which often renders inline at partial height; `"never"` forces inline); every other key stays. A key removed from the baseline stays in installed homes until removed by hand ([cleanup.md](cleanup.md); the former `enableTelemetry: false` is one: agy 1.5.28 has no settings.json key for telemetry and rejects it as `unknown setting "enableTelemetry"`; telemetry is an account setting kept on Google's server, `Enable Telemetry` in `/config`, which stays the user's choice) |
+| `~/.gemini/config/hooks.json` | the named groups `loomatic-engram`, `loomatic-root-only`, `loomatic-root-notify` ([root notifier](notify.md)) and `loomatic-lane-session` (PreInvocation: inside a lane, the lane session hook `tools/mux/lib/lane_session.py` writes the lane's own conversation, `conversationId`, to `<state dir>/<lane>.session` (0600), and answers `{}`; outside a lane it does nothing); the removed YOLO mode's `dotfiles-yolo` group and the groups' former `dotfiles-*` names (a sync before the rename) are removed by hand ([cleanup.md](cleanup.md)); Herdr's `herdr` group and any other group stay |
 
 Project rules come natively from each repository's `AGENTS.md` (and
 `.agents/rules/`, `.agents/skills/`). agy 1.5.28 also loads every skill in the
@@ -142,9 +142,9 @@ stay excluded by the contract too.
 
 ### Lane authority
 
-The lane authority guard is retired (#167): sync drops its `loomatic-lane-authority` group (and the former
-`dotfiles-lane-authority`) from `hooks.json`
-([lane authority](orchestration.md#lane-authority)).
+The lane authority guard is retired (#167): its `loomatic-lane-authority` group (and the former
+`dotfiles-lane-authority`) is removed from `hooks.json` by hand ([cleanup.md](cleanup.md);
+[lane authority](orchestration.md#lane-authority)).
 
 Every managed agy hook exits 0 with an explicit `decision`. agy 1.5.18 denied
 an answer without one (`{}` failed with `tool call denied by pre-tool hook: `,
@@ -297,8 +297,9 @@ python3 installer/sync.py render-contracts
 `installer/lib/loomatic_installer/skill_selection.py` and itself (or a manifest diff naming antigravity). It is offline and read-only: no
 model call, login or write. It fails unless `agy` on `PATH` is the managed copy
 reporting the pin, `~/.gemini/config/hooks.json` holds the five managed groups as
-rendered for this `$HOME` with no retired group (their order has no runtime effect
-and is only noted), and every
+rendered for this `$HOME` (their order has no runtime effect and is only noted;
+a group of another name, a retired one included, is only reported:
+[cleanup.md](cleanup.md) removes the retired ones), and every
 selected skill file is installed unchanged; other hook groups and unmanaged skills
 are only reported. Drift means the sync is pending: run the configuration-only
 install above. Without `agy` the gate reports it skipped. agy documents no

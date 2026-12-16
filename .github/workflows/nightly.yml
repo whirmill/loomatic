@@ -29,7 +29,6 @@ jobs:
     with:
       pytest-paths: "tools/mux/tests/lane"
       os: ${{ matrix.os }}
-      fetch-depth: 0
       zsh: true
 
   mux-tools:
@@ -42,7 +41,6 @@ jobs:
     with:
       pytest-paths: "tools/mux/tests/tools"
       os: ${{ matrix.os }}
-      fetch-depth: 0
       zsh: true
       basedpyright: true
 
@@ -113,7 +111,6 @@ jobs:
     with:
       pytest-paths: "installer"
       os: ${{ matrix.os }}
-      fetch-depth: 0
       zsh: true
 
   dotfiles:
@@ -138,7 +135,6 @@ jobs:
     with:
       pytest-paths: "tests/repo tests/testkit tests/pi-testkit"
       os: ${{ matrix.os }}
-      fetch-depth: 0
 
   pi-engram-memory:
     name: pi-engram-memory (${{ matrix.os }})

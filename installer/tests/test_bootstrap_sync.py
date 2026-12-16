@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,76 +17,8 @@ from unittest.mock import patch
 import bootstrap_sync
 import codex_source_inventory
 import bootstrap
-import retired_paths
 import unittest
 from bootstrap import BootstrapApp, BootstrapError
-
-
-# The delta component's last managed files (repository history was squashed, so frozen here): the git sync
-# retires an exact copy (installer/legacy/retired-paths.json).
-DELTA_GITCONFIG = (
-    b'# Managed by the opt-in delta component (docs/delta.md); ~/.gitconfig includes it\n'
-    b'# before ~/.gitconfig.local, so a local core.pager or interactive.diffFilter wins.\n'
-    b'# Each command checks for delta on every run: without it git runs what it would\n'
-    b'# without this file. The pager is PAGER (else less), handed to /bin/sh -c as git\n'
-    b'# does (assignments, lists and compound commands work), and none when PAGER is\n'
-    b'# empty or cat.\n'
-    b'\n'
-    b'[core]\n'
-    b'  pager = "if command -v delta >/dev/null 2>&1; then exec delta --navigate; fi; p=${PAGER-less}; case $p in \'\'|cat) exec cat;; esac; exec /bin/sh -c -- \\"$p\\""\n'
-    b'\n'
-    b'[interactive]\n'
-    b'  diffFilter = "if command -v delta >/dev/null 2>&1; then exec delta --color-only; fi; exec cat"\n'
-    b'\n'
-    b'[delta]\n'
-    b'  # Dracula, like Herdr and Rex (dark terminals). On a\n'
-    b'  # light terminal, set features = theme-light here in ~/.gitconfig.local; a\n'
-    b'  # syntax-theme there wins over both. lazygit picks the feature matching the\n'
-    b'  # terminal itself.\n'
-    b'  features = theme-dark\n'
-    b'  line-numbers = true\n'
-    b'\n'
-    b'[delta "theme-dark"]\n'
-    b'  syntax-theme = Dracula\n'
-    b'\n'
-    b'[delta "theme-light"]\n'
-    b'  syntax-theme = GitHub\n'
-)
-DELTA_LAZYGIT = (
-    b'# Managed by the opt-in delta component (docs/delta.md); bootstrap replaces this\n'
-    b'# file on every sync. lazygit reads it after your own config.yml: the managed\n'
-    b'# zsh env sets LG_CONFIG_FILE to "<lazygit\'s config.yml>,<this file>", and later\n'
-    b'# files win key by key (a list such as diffRenderers is replaced whole). Your\n'
-    b'# config.yml is never read or written by bootstrap. Needs lazygit 0.66 or newer\n'
-    b'# (git.diffRenderers).\n'
-    b'git:\n'
-    b'  diffRenderers:\n'
-    b"    # delta when it is on PATH (git config's [delta] section, with the theme\n"
-    b"    # feature matching the terminal); without it, git's own coloured diff\n"
-    b'    # passes through unchanged.\n'
-    b'    - name: delta\n'
-    b"      command: 'if command -v delta >/dev/null 2>&1; then exec delta --{{colorScheme}} --features=theme-{{colorScheme}} --paging=never; fi; exec cat'\n"
-    b"    # Press | to cycle to git's raw diff.\n"
-    b'    - type: rawGit\n'
-    b'      name: git\n'
-)
-
-# The glow component's last managed config, frozen likewise: the zsh sync retires an exact copy.
-GLOW_CONFIG = (
-    b'# Managed by loomatic bootstrap (glow component, docs/glow.md): edit the repository copy.\n'
-    b'# Dracula, as in Herdr and Rex; glow -s auto picks dark or light instead.\n'
-    b'style: "dracula"\n'
-    b'# Word-wrap width: 0 fits the terminal, at most 120 columns.\n'
-    b'width: 0\n'
-    b'# TUI file browser: hidden and git-ignored files stay out of the list (glow -a shows them).\n'
-    b'all: false\n'
-    b"# Open files in glow's own pager or TUI, not $PAGER (glow -p uses $PAGER).\n"
-    b'pager: false\n'
-    b'# Mouse capture stays off so the terminal keeps text selection.\n'
-    b'mouse: false\n'
-    b"# Never fetch http(s) images: that would send this machine's IP address to the image host.\n"
-    b'loadRemoteImages: false\n'
-)
 
 
 def argparse_accepts_separator_before_subcommand() -> bool:
@@ -194,7 +126,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 "PATH": str(protected / "bin"),
                 "PI_CODING_AGENT_DIR": str(outside), "CLAUDE_CONFIG_DIR": str(outside),
                 "OPENROUTER_API_KEY": private, "VAST_API_KEY": private,
-                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure,antigen",
+                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure",
             }
 
             def run_preview(*args: str, home_in_env: bool = False) -> subprocess.CompletedProcess[str]:
@@ -250,8 +182,9 @@ exec(code, {'__name__': '__main__', '__file__': script})
                    "preview did not filter sync roots for the platform")
             ensure(components["nvim"]["destinations"][0]["delete"], "preview omitted the declared deletion policy")
             dependencies = report["dependencies"]
-            # antigen, the manifest's one dependency left (#171); prerequisites: test_preview_lists_prerequisites_apart.
-            ensure(dependencies["antigen"]["selected"], "preview did not select the named dependency")
+            # No manifest dependency is left (#171: antigen, the last, became a manual step in 8f); a selected one and
+            # its prerequisites: test_preview_lists_prerequisites_apart, on a fixture.
+            ensure(dependencies == {}, f"preview listed dependencies the manifest no longer has: {dependencies}")
             # Claude Code's and Pi's CLIs and Worktrunk come from the package lists (#171): the preview names their
             # mise.toml keys (Pi's with the node it runs on).
             ensure(components["claude"]["packages"].get("mise") == ["aqua:anthropics/claude-code",
@@ -393,6 +326,25 @@ exec(code, {'__name__': '__main__', '__file__': script})
             )
             ensure((target / "managed").read_text(encoding="utf-8") == "new", "managed file was not updated")
             ensure((target / "local").read_text(encoding="utf-8") == "keep", "excluded local file was removed")
+
+    def test_atomic_write_leaves_no_partial_file_and_sets_the_mode(self) -> None:
+        # Moved from test_bootstrap_download_safety.py's downloaded-file case when the download-file method retired
+        # (#171, 8f): the component and Codex writes still go through atomic_write_bytes.
+        with tempfile.TemporaryDirectory() as raw:
+            target = Path(raw) / "data/file.txt"
+            with patch("bootstrap_sync.os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    bootstrap_sync.atomic_write_bytes(target, b"data", mode=0o644)
+            ensure(list(target.parent.iterdir()) == [], "a failed write left a partial file")
+            target.write_bytes(b"old")
+            with patch("bootstrap_sync.os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    bootstrap_sync.atomic_write_bytes(target, b"new", mode=0o644)
+            ensure(target.read_bytes() == b"old" and list(target.parent.iterdir()) == [target],
+                   "a failed write changed the old file or left a temporary one")
+            bootstrap_sync.atomic_write_bytes(target, b"data", mode=0o644)
+            ensure(target.read_bytes() == b"data" and stat.S_IMODE(target.stat().st_mode) == 0o644,
+                   "the file was not written with mode 0644")
 
     def test_directory_plan_ignores_and_removes_python_cache(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -563,270 +515,13 @@ exec(code, {'__name__': '__main__', '__file__': script})
             # One read of the shared skills/ tree, memoized.
             ensure(calls == [root / "skills"], f"the skills/ tree was collected {len(calls)} times instead of once")
 
-    def test_fingerprint_retirement_moves_only_exact_copies(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            repo, home = root / "repo", root / "home"
-            old, edited = b"former managed\n", b"former managed\n# local edit\n"
-            digest = hashlib.sha256(old).hexdigest()
-            (repo / "installer/legacy").mkdir(parents=True)
-            (repo / retired_paths.MANIFEST).write_text(json.dumps({"pi": {
-                "~/.pi/agent/prompts/old.md": [hashlib.sha256(b"older\n").hexdigest(), digest],
-                "~/.pi/agent/skills/old": {"SKILL.md": digest},
-                "~/.pi/agent/skills/revised": {"SKILL.md": [hashlib.sha256(b"older\n").hexdigest(), digest]},
-                "~/.pi/agent/skills/extra": {"SKILL.md": digest},
-                "~/.pi/agent/prompts/edited.md": digest,
-                "~/.pi/agent/prompts/link.md": digest,
-                "~/.pi/agent/linked/file.md": digest,
-                "~/.local/bin/absent": digest,
-            }}), encoding="utf-8")
-            agent = home / ".pi/agent"
-            for relative in ("prompts/old.md", "skills/old/SKILL.md", "skills/revised/SKILL.md", "skills/extra/SKILL.md"):
-                (agent / relative).parent.mkdir(parents=True, exist_ok=True)
-                (agent / relative).write_bytes(old)
-            (agent / "skills/extra/local.md").write_text("local addition", encoding="utf-8")
-            (agent / "prompts/edited.md").write_bytes(edited)
-            (agent / "prompts/link.md").symlink_to(agent / "skills/extra/SKILL.md")
-            outside = root / "outside"
-            outside.mkdir()
-            (outside / "file.md").write_bytes(old)
-            (agent / "linked").symlink_to(outside, target_is_directory=True)
-
-            journalled = retired_paths.paths(repo, home, "pi")
-            ensure(agent / "linked/file.md" not in journalled, "path behind a symlinked ancestor was journalled")
-            ensure(home / ".local/bin/absent" in journalled and len(journalled) == 7, "retired targets escaped rollback")
-            ensure(retired_paths.split(repo, home, "claude") == ([], []), "retirement leaked across components")
-            exact = [agent / "prompts/old.md", agent / "skills/old", agent / "skills/revised"]
-            for dry_run in (True, False):
-                app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=dry_run)
-                app.retire_fingerprinted_paths("pi")
-                ensure(all(path.exists() for path in exact) == dry_run, f"dry_run={dry_run} retirement mismatch")
-            ensure((app.backup_dir / ".pi/agent/prompts/old.md").read_bytes() == old, "exact file was not backed up")
-            ensure((app.backup_dir / ".pi/agent/skills/old/SKILL.md").read_bytes() == old, "exact tree was not backed up")
-            ensure((app.backup_dir / ".pi/agent/skills/revised/SKILL.md").read_bytes() == old,
-                   "a tree matching one of its listed revisions was not backed up")
-            ensure((agent / "prompts/edited.md").read_bytes() == edited, "modified copy was retired")
-            ensure((agent / "skills/extra/local.md").is_file(), "tree with a local addition was retired")
-            ensure((agent / "prompts/link.md").is_symlink(), "symlinked target was retired")
-            ensure((outside / "file.md").read_bytes() == old, "retirement followed a symlinked ancestor")
-
-    def test_retired_ghostty_and_tmux_files_leave_with_the_zsh_sync(self) -> None:
-        # The removed tmux and ghostty components cannot retire their own files (a removed name is never synced):
-        # the default zsh component does, from the real manifest, for the last managed revision of each file.
-        repo = Path(__file__).resolve().parents[2]
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw) / "home"
-            # The marker text changed with the rename: either text is a bootstrap-written marker.
-            marker, renamed = b"ghostty installed by dotfiles bootstrap\n", b"ghostty installed by loomatic bootstrap\n"
-            ghostty = (b"theme = Dracula\nfont-family = CaskaydiaCove Nerd Font Mono\nfont-size = 15\n"
-                       b"adjust-font-baseline = 1\nkeybind = shift+enter=text:\\x0a\n")
-            # The managed ~/.tmux.conf is checked by digest only (too long to inline); an edit keeps it.
-            exact = {
-                "Library/Application Support/com.mitchellh.ghostty/config": ghostty,
-                ".config/ghostty/config": ghostty,
-                ".local/state/dotfiles/ghostty.installed": marker,
-                ".local/state/loomatic/ghostty.installed": renamed,
-            }
-            for relative, content in exact.items():
-                (home / relative).parent.mkdir(parents=True, exist_ok=True)
-                (home / relative).write_bytes(content)
-            ensure(hashlib.sha256(ghostty).hexdigest()
-                   == "5fdb620a46dd11d7af8379b40bbfcfc3b80ae36c90c0c61d1633484725e48933",
-                   "the fixture is not the last managed Ghostty config")
-            edited = b"set -g mouse on\n"
-            (home / ".tmux.conf").write_bytes(edited)
-            listed = {path.relative_to(home).as_posix() for path in retired_paths.paths(repo, home, "zsh")}
-            glow = {"Library/Preferences/glow/glow.yml", ".config/glow/glow.yml", ".local/share/glow/3.1.0",
-                    ".local/state/dotfiles/glow.installed", ".local/state/loomatic/glow.installed"}
-            ensure(listed == {*exact, ".tmux.conf", *glow}, f"zsh retires {sorted(listed)}")
-            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                app.retire_fingerprinted_paths("zsh")
-            for relative, content in exact.items():
-                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
-                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
-            ensure((home / ".tmux.conf").read_bytes() == edited, "an edited ~/.tmux.conf was retired")
-            ensure(f"Preserving modified retired path {home / '.tmux.conf'}" in output.getvalue(),
-                   "the kept ~/.tmux.conf was not reported")
-
-    def test_retired_codex_profile_and_mcp_census_leave_with_the_codex_sync(self) -> None:
-        # The inactive experimental profile and the MCP census are no longer installed: the codex component
-        # retires an exact copy of their last managed revision and keeps (and reports) an edited one.
-        repo = Path(__file__).resolve().parents[2]
-        ensure(not (repo / "dotfiles/codex/.codex/experimental.config.toml").exists()
-               and not (repo / "dotfiles/codex/.codex/mcp-selection.toml").exists(), "a retired Codex source is still shipped")
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw) / "home"
-            codex = home / ".codex"
-            codex.mkdir(parents=True)
-            profile = (b"# Inactive historical depth-2 compatibility profile. It inherits native\n"
-                       b"# multi_agent=false/multi_agent_v2=false; this metadata does not enable delegation.\n"
-                       b"# All useful delegation uses root sessions through Herdr.\n\n[agents]\nmax_depth = 2\n")
-            ensure(hashlib.sha256(profile).hexdigest()
-                   == "b2dad9c526321fea6e7c1976bc92e02cf59dfd3b0e29e998a16f2c49738e925f",
-                   "the fixture is not the last managed experimental profile")
-            (codex / "experimental.config.toml").write_bytes(profile)
-            edited = b"# Codex MCP Census\n\nmy notes\n"
-            (codex / "mcp-census.md").write_bytes(edited)
-            listed = {path.relative_to(home).as_posix() for path in retired_paths.paths(repo, home, "codex")}
-            ensure(listed == {".codex/experimental.config.toml", ".codex/mcp-census.json", ".codex/mcp-census.md"},
-                   f"codex retires {sorted(listed)}")
-            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                app.retire_fingerprinted_paths("codex")
-            ensure(not (codex / "experimental.config.toml").exists(), "the exact profile was not retired")
-            ensure((app.backup_dir / ".codex/experimental.config.toml").read_bytes() == profile,
-                   "the retired profile was not backed up")
-            ensure((codex / "mcp-census.md").read_bytes() == edited, "an edited census was retired")
-            ensure(f"Preserving modified retired path {codex / 'mcp-census.md'}" in output.getvalue(),
-                   "the kept census was not reported")
-
-    def test_retired_glow_files_leave_with_the_zsh_sync(self) -> None:
-        # The removed glow component's config (one source, synced to glow's native path per platform), markers and
-        # pinned release directory per platform archive (with its ~/.local/bin/glow link) leave with the zsh sync.
-        repo = Path(__file__).resolve().parents[2]
-        ensure(not (repo / "glow").exists(), "the glow sources are still shipped")
-        entries = retired_paths.load(repo)["zsh"]
-        ensure({next(iter(tree)).split("/")[0] for tree in entries["~/.local/share/glow/3.1.0"]} == {
-            f"glow_3.1.0_{asset}" for asset in ("Darwin_arm64", "Darwin_x86_64", "Linux_x86_64", "Linux_arm64")},
-            "glow release trees")
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve() / "home"
-            exact = {
-                "Library/Preferences/glow/glow.yml": GLOW_CONFIG,
-                ".local/state/dotfiles/glow.installed": b"glow installed by dotfiles bootstrap\n",
-                ".local/state/loomatic/glow.installed": b"glow installed by loomatic bootstrap\n",
-            }
-            edited = GLOW_CONFIG.replace(b'style: "dracula"', b'style: "light"')
-            for relative, content in {**exact, ".config/glow/glow.yml": edited}.items():
-                (home / relative).parent.mkdir(parents=True, exist_ok=True)
-                (home / relative).write_bytes(content)
-            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                app.retire_fingerprinted_paths("zsh")
-            for relative, content in exact.items():
-                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
-                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
-            ensure((home / ".config/glow/glow.yml").read_bytes() == edited, "an edited glow.yml was retired")
-            ensure(f"Preserving modified retired path {home / '.config/glow/glow.yml'}" in output.getvalue(),
-                   "the kept glow.yml was not reported")
-
-    def test_retired_gh_dash_files_leave_with_the_git_sync(self) -> None:
-        # The removed gh-dash component: the git sync retires its exact files, marker and raw-binary release
-        # directory (one per platform, the binary's SHA-256 being the download's); its config is checked by
-        # digest only (too long to inline), an edited one stays.
-        repo = Path(__file__).resolve().parents[2]
-        ensure(not (repo / "gh-dash").exists(), "the gh-dash sources are still shipped")
-        entries = retired_paths.load(repo)["git"]
-        ensure([set(tree) for tree in entries["~/.local/share/gh-dash/4.27.0"]] == [{"gh-dash"}, {"gh-dash"}],
-               "gh-dash release trees")
-        pager = b"#!/bin/sh\n\nif command -v delta >/dev/null 2>&1; then\n\texec delta --paging always\nfi\n\nexec less\n"
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve() / "home"
-            exact = {
-                ".local/bin/gh-dash-diff-pager": pager,
-                ".local/state/dotfiles/gh-dash.installed": b"gh-dash installed by dotfiles bootstrap\n",
-                ".local/state/loomatic/gh-dash.installed": b"gh-dash installed by loomatic bootstrap\n",
-            }
-            edited = b"prSections: []\n"
-            for relative, content in {**exact, ".config/gh-dash/config.yml": edited}.items():
-                (home / relative).parent.mkdir(parents=True, exist_ok=True)
-                (home / relative).write_bytes(content)
-            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                app.retire_fingerprinted_paths("git")
-            for relative, content in exact.items():
-                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
-                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
-            ensure((home / ".config/gh-dash/config.yml").read_bytes() == edited, "an edited gh-dash config was retired")
-            ensure(f"Preserving modified retired path {home / '.config/gh-dash/config.yml'}" in output.getvalue(),
-                   "the kept gh-dash config was not reported")
-
-    def test_retired_yazi_files_leave_with_the_nvim_sync(self) -> None:
-        # The removed yazi component (its config was nvim's opener): the nvim sync retires its exact config, markers
-        # and pinned release directory (one tree per platform archive, with its ~/.local/bin/yazi link); an edited
-        # config or release directory stays, with its link, and is reported.
-        repo = Path(__file__).resolve().parents[2]
-        ensure(not (repo / "yazi").exists(), "the yazi sources are still shipped")
-        entries = retired_paths.load(repo)["nvim"]
-        trees = entries["~/.local/share/yazi/26.9.1"]
-        ensure({next(iter(tree)).split("/")[0] for tree in trees} == {
-            f"yazi-{triple}" for triple in ("aarch64-apple-darwin", "x86_64-apple-darwin",
-                                            "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")},
-            "yazi release trees")
-        ensure(all(f"{next(iter(tree)).split('/')[0]}/yazi" in tree for tree in trees), "a tree lacks its yazi binary")
-        config = (b"# Yazi's built-in open rules use this opener for text files and code.\n[opener]\n"
-                  b"edit = [{ run = 'nvim \"$@\"', desc = \"nvim\", block = true }]\n")
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve() / "home"
-            exact = {
-                ".config/yazi/yazi.toml": config,
-                ".local/state/dotfiles/yazi.installed": b"yazi installed by dotfiles bootstrap\n",
-                ".local/state/loomatic/yazi.installed": b"yazi installed by loomatic bootstrap\n",
-            }
-            binary = home / ".local/share/yazi/26.9.1/yazi-aarch64-apple-darwin/yazi"
-            for relative, content in exact.items():
-                (home / relative).parent.mkdir(parents=True, exist_ok=True)
-                (home / relative).write_bytes(content)
-            binary.parent.mkdir(parents=True)
-            binary.write_bytes(b"not the release binary\n")
-            link = home / ".local/bin/yazi"
-            link.parent.mkdir(parents=True)
-            link.symlink_to(binary)
-            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                app.retire_fingerprinted_paths("nvim")
-            for relative, content in exact.items():
-                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
-                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
-            ensure(binary.read_bytes() == b"not the release binary\n" and link.is_symlink(),
-                   "a yazi release directory that is not the release archive's left, or lost its link")
-            ensure(f"Preserving modified retired path {home / '.local/share/yazi/26.9.1'}" in output.getvalue(),
-                   "the kept yazi directory was not reported")
-            # An edited config stays.
-            edited = config + b"[mgr]\nshow_hidden = true\n"
-            (home / ".config/yazi/yazi.toml").write_bytes(edited)
-            with contextlib.redirect_stdout(io.StringIO()):
-                app.retire_fingerprinted_paths("nvim")
-            ensure((home / ".config/yazi/yazi.toml").read_bytes() == edited, "an edited yazi.toml was retired")
-
-    def test_retired_lnav_and_jless_leave_with_the_mux_sync(self) -> None:
-        # The removed lnav-jless component synced no files: the mux sync retires its marker and the two pinned
-        # release directories (one tree per platform archive, each with its ~/.local/bin link, as above).
-        repo = Path(__file__).resolve().parents[2]
-        entries = retired_paths.load(repo)["mux"]
-        ensure([set(tree) for tree in entries["~/.local/share/lnav/0.14.1"]]
-               == [{"lnav-0.14.1/lnav", "lnav-0.14.1/lnav.1", "lnav-0.14.1/NEWS.md", "lnav-0.14.1/README"}] * 2,
-               "lnav release trees")
-        ensure([set(tree) for tree in entries["~/.local/share/jless/0.9.0"]] == [{"jless"}] * 2, "jless release trees")
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve() / "home"
-            exact = {f".local/state/{state}/lnav-jless.installed": f"lnav-jless installed by {who} bootstrap\n".encode()
-                     for state, who in (("dotfiles", "dotfiles"), ("loomatic", "loomatic"))}
-            for relative, content in exact.items():
-                (home / relative).parent.mkdir(parents=True, exist_ok=True)
-                (home / relative).write_bytes(content)
-            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
-            with contextlib.redirect_stdout(io.StringIO()):
-                app.retire_fingerprinted_paths("mux")
-            for relative, content in exact.items():
-                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
-                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
-
     def test_retired_elixir_prints_its_manual_removal_once(self) -> None:
-        # Elixir is no longer a dependency: Loomatic's own ElixirLS release leaves with the nvim sync, a package
-        # manager's or Mason's copy stays, and the first install after the change (the record still names it)
-        # prints the command that removes it, running nothing.
+        # Elixir is no longer a dependency: a package manager's or Mason's copy stays, and the first install after
+        # the change (the record still names it) prints the command that removes it, running nothing (Loomatic's
+        # own ElixirLS release is removed by hand: docs/cleanup.md).
         repo = Path(__file__).resolve().parents[2]
         manifest = bootstrap.load_manifest(repo / "installer/manifest.toml")
         ensure(not {"elixir", "lsp-elixir"} & set(manifest["dependencies"]), "Elixir is still a dependency")
-        trees = retired_paths.load(repo)["nvim"]["~/.local/share/elixir-ls/v0.31.1"]
-        ensure("language_server.sh" in trees and len(trees) == 17, "the ElixirLS release tree is not the archive's")
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
             home, prefix = root / "home", root / "homebrew"
@@ -856,7 +551,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure(notices(["brew"]) == ["brew uninstall elixir-ls elixir",
                                          "brew uninstall erlang (Homebrew refuses while another formula needs it)",
                                          mason], f"macOS: {notices(['brew'])}")
-            # Linux: the system elixir; Loomatic's own ~/.local/bin/elixir-ls link is no package (it is retired).
+            # Linux: the system elixir; Loomatic's own ~/.local/bin/elixir-ls link is no package.
             ensure(notices(["apt-get"]) == ["sudo apt-get remove elixir", mason], f"apt: {notices(['apt-get'])}")
             located["elixir-ls"] = "/usr/bin/elixir-ls"
             ensure(notices(["yay", "pacman"]) == ["yay -Rs elixir-ls elixir", mason], f"yay: {notices(['yay'])}")
@@ -865,100 +560,6 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 app.write_install_record(components=["nvim"], dependencies=["git"])
             ensure("elixir" not in record.read_text(), "the install record kept Elixir")
             ensure(notices(["brew"]) == [], "the notice repeats after the record dropped Elixir")
-
-    def test_a_retired_release_directory_takes_its_bin_links(self) -> None:
-        # A pinned archive install leaves ~/.local/share/<tool>/<version> and a ~/.local/bin link into it: an exact
-        # directory moves into the backup with every link into it; an edited one keeps its link, and links into
-        # anything else (another version, an absolute or relative target elsewhere) stay.
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw).resolve()
-            repo, home = root / "repo", root / "home"
-            binary = b"#!/bin/sh\necho tool 1.0.0\n"
-            tree = {"tool-1.0.0/tool": hashlib.sha256(binary).hexdigest()}
-            (repo / "installer/legacy").mkdir(parents=True)
-            (repo / retired_paths.MANIFEST).write_text(json.dumps({"git": {
-                "~/.local/share/tool/1.0.0": [{"other/tool": "0" * 64}, tree],
-                "~/.local/share/edited/1.0.0": tree,
-            }}), encoding="utf-8")
-            share, bin_dir = home / ".local/share", home / ".local/bin"
-            for name in ("tool", "edited"):
-                (share / name / "1.0.0/tool-1.0.0").mkdir(parents=True)
-                (share / name / "1.0.0/tool-1.0.0/tool").write_bytes(binary)
-            (share / "edited/1.0.0/tool-1.0.0/notes").write_text("mine\n")
-            (share / "tool/2.0.0").mkdir(parents=True)
-            bin_dir.mkdir(parents=True)
-            (bin_dir / "tool").symlink_to(share / "tool/1.0.0/tool-1.0.0/tool")
-            (bin_dir / "tool-relative").symlink_to("../share/tool/1.0.0/tool-1.0.0/tool")
-            # The home as the install named it, unresolved (macOS temp directories sit behind /var -> /private/var).
-            (bin_dir / "tool-spelled").symlink_to(Path(raw) / "home/.local/share/tool/1.0.0/tool-1.0.0/tool")
-            (bin_dir / "edited").symlink_to(share / "edited/1.0.0/tool-1.0.0/tool")
-            (bin_dir / "newer").symlink_to(share / "tool/2.0.0")
-            (bin_dir / "sibling").symlink_to(share / "tool/1.0.0-other")
-            (bin_dir / "plain").write_text("#!/bin/sh\n")
-            gone = [share / "tool/1.0.0", bin_dir / "tool", bin_dir / "tool-relative", bin_dir / "tool-spelled"]
-            journalled = retired_paths.paths(repo, home, "git")
-            ensure(set(gone) | {share / "edited/1.0.0", bin_dir / "edited"} == set(journalled),
-                   f"journal: {journalled}")
-            for dry_run in (True, False):
-                app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=dry_run)
-                output = io.StringIO()
-                with contextlib.redirect_stdout(output):
-                    app.retire_fingerprinted_paths("git")
-                ensure(all(os.path.lexists(path) for path in gone) == dry_run,
-                       f"dry_run={dry_run}: {output.getvalue()}")
-            ensure((app.backup_dir / ".local/share/tool/1.0.0/tool-1.0.0/tool").read_bytes() == binary,
-                   "the exact release directory was not backed up")
-            ensure((app.backup_dir / ".local/bin/tool").is_symlink(), "the link was not backed up as a link")
-            ensure((bin_dir / "edited").is_symlink() and (share / "edited/1.0.0/tool-1.0.0/notes").is_file(),
-                   "an edited release directory or its link was retired")
-            ensure(f"Preserving modified retired path {share / 'edited/1.0.0'}" in output.getvalue(),
-                   "the kept release directory was not reported")
-            for name in ("newer", "sibling", "plain"):
-                ensure(os.path.lexists(bin_dir / name), f"{name} was retired")
-            # A ~/.local/bin that is itself a link (to anywhere) is never searched.
-            bin_dir.rename(root / "bin")
-            bin_dir.symlink_to(root / "bin", target_is_directory=True)
-            ensure(retired_paths.bin_links(home, share / "edited/1.0.0") == [], "a linked ~/.local/bin was searched")
-
-    def test_retired_delta_files_leave_with_the_git_sync(self) -> None:
-        # The removed delta component cannot retire its files: the default git component does, from the real
-        # manifest (its pinned release directory per platform, with the ~/.local/bin/delta link, as above).
-        repo = Path(__file__).resolve().parents[2]
-        ensure(not (repo / "delta").exists(), "the delta sources are still shipped")
-        gitconfig = (repo / "dotfiles/git/.gitconfig").read_text()
-        ensure("delta" not in gitconfig, "the managed git config still includes delta's")
-        entries = retired_paths.load(repo)["git"]
-        releases = entries["~/.local/share/delta/0.23.0"]
-        ensure({next(iter(tree)).split("/")[0] for tree in releases} == {
-            "delta-0.23.0-aarch64-apple-darwin", "delta-0.23.0-x86_64-unknown-linux-gnu",
-            "delta-0.23.0-aarch64-unknown-linux-gnu"}, f"delta release trees: {releases}")
-        ensure(all({name.split("/", 1)[1] for name in tree} == {"delta", "LICENSE", "README.md"} for tree in releases),
-               "a delta release tree is not the archive's")
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve() / "home"
-            exact = {
-                ".local/state/dotfiles/delta.installed": b"delta installed by dotfiles bootstrap\n",
-                ".local/state/loomatic/delta.installed": b"delta installed by loomatic bootstrap\n",
-                ".config/delta/lazygit.yml": DELTA_LAZYGIT,
-            }
-            ensure(hashlib.sha256(DELTA_GITCONFIG).hexdigest() == entries["~/.config/delta/gitconfig"]
-                   and hashlib.sha256(DELTA_LAZYGIT).hexdigest() == entries["~/.config/delta/lazygit.yml"],
-                   "the fixtures are not the last managed delta files")
-            for relative, content in exact.items():
-                (home / relative).parent.mkdir(parents=True, exist_ok=True)
-                (home / relative).write_bytes(content)
-            edited = DELTA_GITCONFIG + b"  features = mine\n"
-            (home / ".config/delta/gitconfig").write_bytes(edited)
-            app = BootstrapApp(repo_root=repo, home=home, manifest={}, dry_run=False)
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                app.retire_fingerprinted_paths("git")
-            for relative, content in exact.items():
-                ensure(not (home / relative).exists(), f"exact copy {relative} was not retired")
-                ensure((app.backup_dir / relative).read_bytes() == content, f"{relative} was not backed up")
-            ensure((home / ".config/delta/gitconfig").read_bytes() == edited, "an edited delta gitconfig was retired")
-            ensure(f"Preserving modified retired path {home / '.config/delta/gitconfig'}" in output.getvalue(),
-                   "the kept delta gitconfig was not reported")
 
 
 if __name__ == "__main__":

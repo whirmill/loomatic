@@ -643,7 +643,8 @@ class OverlayTests(unittest.TestCase):
     # The command line, with the real manifest
 
     def real_selection(self) -> None:
-        # antigen: the manifest's one dependency left since Worktrunk, git and zsh moved to the package lists (#171).
+        # antigen: the manifest's last dependency until it became a manual step (#171, 8f), a retired name now: no
+        # dependency is left, so the overlay's dependencies add none (the fixture cases above cover a current one).
         self.manifest('[selection]\ncomponents = ["posting"]\ndependencies = ["antigen"]\n'
                       '[machines.box2.selection]\ncomponents = ["lazydocker"]\n')
 
@@ -653,7 +654,8 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(planned.returncode, 0, planned.stderr + planned.stdout[-2000:])
         self.assertIn("Overlay selection [selection] and [machines.box2.selection]: components posting, lazydocker "
                       "added to the defaults", planned.stdout)
-        self.assertIn("dependencies antigen added to the defaults", planned.stdout)
+        self.assertNotIn("dependencies antigen added", planned.stdout)
+        self.assertIn("'antigen' is no longer a dependency: it is a documented manual step now", planned.stderr)
         self.assertIn(f"{self.home}/.config/posting/config.yaml", planned.stdout)  # its sync is planned
         self.assertIn("lazydocker syncs no files", planned.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
@@ -662,7 +664,11 @@ class OverlayTests(unittest.TestCase):
                                       "--overlay", str(self.overlay), "--overlay-machine", "box2")
         self.assertEqual(explicit.returncode, 0, explicit.stderr)
         self.assertIn("components not added, --components", explicit.stdout)
-        self.assertIn("dependencies not added, --dependencies", explicit.stdout)
+        # The overlay's dependencies are only a retired name, which selects nothing: no dependency is left out.
+        self.assertNotIn("dependencies not added", explicit.stdout)
+        for where in ("--dependencies", "overlay: [selection] dependencies"):
+            self.assertIn(f"Deprecated: {where}: 'antigen' is no longer a dependency: it is a documented manual step "
+                          "now", explicit.stderr)
         self.assertNotIn(".config/posting", explicit.stdout)
         self.assertNotIn("lazydocker", explicit.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
@@ -770,7 +776,8 @@ class OverlayTests(unittest.TestCase):
                 self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])
                 self.assertNotIn("Overlay selection not installed yet", synced.stdout)
                 self.assertIn("components lazydocker added to the defaults", synced.stdout)
-                self.assertIn("dependencies antigen added to the defaults", synced.stdout)
+                self.assertNotIn("dependencies antigen added", synced.stdout)
+                self.assertIn("'antigen' is no longer a dependency: it is a documented manual step now", synced.stderr)
                 self.assertIn("Installed opt-in components: also syncing posting", synced.stdout)
                 self.assertIn("lazydocker syncs no files; its dependencies are skipped", synced.stdout)
                 self.assertNotIn("Would install", synced.stdout)
