@@ -590,10 +590,10 @@ backup_targets = ["~/.gemini/GEMINI.md", "~/.gemini/config/skills", "~/.gemini/a
 managed_sections = ["instructions", "settings", "hooks", "skills"]
 
 [components.colab-llm]
-kind = "sync_colab_llm"
+kind = "sync_gpu_kit"
 installed_marker = "~/.local/state/loomatic/colab-llm.installed"
 # Named colab-qwen until 2026-12: an install record or marker under that name is this component; its sync first
-# moves ~/.local/{state,share}/colab-qwen and ~/.config/colab-qwen to the colab-llm names (tools/gpu/install/colab_llm.py).
+# moves ~/.local/{state,share}/colab-qwen and ~/.config/colab-qwen to the colab-llm names (tools/gpu/install/kits.toml).
 renamed_from = ["colab-qwen"]
 # Its Pi extension (pi-gpu) runs each launcher job with mux-job (pi-gpu/gpu-job.ts; the default mux component).
 group = "ai"
@@ -604,7 +604,7 @@ backup_targets = []
 managed_sections = ["code", "extension", "colab_provider"]
 
 [components.vast-llm]
-kind = "sync_vast_llm"
+kind = "sync_gpu_kit"
 installed_marker = "~/.local/state/loomatic/vast-llm.installed"
 # Its Pi extension (pi-gpu) runs each launcher job with mux-job (pi-gpu/gpu-job.ts; the default mux component).
 group = "ai"
@@ -615,7 +615,7 @@ backup_targets = []
 managed_sections = ["code", "package", "vast_provider"]
 
 [components.azure-llm]
-kind = "sync_azure_llm"
+kind = "sync_gpu_kit"
 installed_marker = "~/.local/state/loomatic/azure-llm.installed"
 # Its Pi extension (pi-gpu) runs each launcher job with mux-job (pi-gpu/gpu-job.ts; the default mux component).
 group = "ai"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Quota markers' correctness (issue #221): each harness's detector on its sample, a Claude lane's prose and tool
 output setting none (and the known residual), the reset parsing, the hold per class, `lane quota`'s flags and
-listing, a declared fallback skipped on its own marker, and a FAILED lane's wait and close on Herdr and Rex. Fakes only (the Herdr and Rex fakes of the other lane tests); no live
+listing, a chain's fallback entry skipped on its own marker, and a FAILED lane's wait and close on Herdr and Rex. Fakes only (the Herdr and Rex fakes of the other lane tests); no live
 multiplexer, harness, provider or user state is touched.
 """
 from __future__ import annotations
@@ -170,7 +170,7 @@ class QuotaDetectorTests(unittest.TestCase):
         text, fields = q.on_failure("rev-o", OPENROUTER, "wait")
         self.assertIn("QUOTA: pi/openrouter/google/gemini-4-neon reports out of credits (402); marker set until "
                       "cleared (no reset time given: credit, held until cleared, from its structured error)", text)
-        self.assertIn("takes its declared fallback until it is cleared", text)
+        self.assertIn("skips that route in its role's chain until it is cleared", text)
         self.assertIsNone(fields["quota"]["until"])
         later = time.time() + 400 * 86_400
         marker = q.active("pi", "openrouter/google/gemini-4-neon", now=later)
@@ -213,9 +213,9 @@ class QuotaDetectorTests(unittest.TestCase):
 
     def test_known_residual_a_claude_tool_results_first_line_after_its_glyph_sets_a_marker(self) -> None:
         # The known residual (docs/principles.md §7, quota.py): Claude Code shows a tool result's first line after
-        # the same ⎿ as its banner, so a tool whose first output line is exactly the banner text, on the last lines
+        # the same ⎿ as its banner, so a tool whose first output line starts with the banner text, on the last lines
         # of a settled screen, sets a marker. Accepted by the owner: the lane is FAILED by ERROR_LINE anyway, and a
-        # marker only moves the next --role start to its declared fallback, which says so; `lane quota clear`
+        # marker only moves the next --role start along its declared chain, which says so; `lane quota clear`
         # lifts it. A change that closes it updates this test, the principle and the comment together.
         text, fields = self.screen_failure("lane-tool", ["● Bash(cat notes.txt)", "  ⎿  You've hit your usage limit",
                                                          "● Done.", "────────", "> ", "────────"])
@@ -233,7 +233,7 @@ class QuotaDetectorTests(unittest.TestCase):
 
 
 class QuotaCommandTests(LifecycleTestCase):
-    """`lane quota mark --hours|--until|--until-cleared`, and the fallback skipped on its own marker."""
+    """`lane quota mark --hours|--until|--until-cleared`, and a fallback entry skipped on its own marker."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -285,36 +285,36 @@ class QuotaCommandTests(LifecycleTestCase):
                 self.assertEqual(marked.returncode, 0, marked.stderr)
                 [row] = json.loads(self.quota("list", "--json").stdout)
                 self.assertAlmostEqual(row["until"], time.time() + at, delta=5)
-        self.assertIn("marked out of quota until cleared: lane start --role on that route takes its declared "
-                      "fallback until it is cleared (lane quota clear codex)",
+        self.assertIn("marked out of quota until cleared: lane start --role skips that route in its role's chain "
+                      "until it is cleared (lane quota clear codex)",
                       self.quota("mark", "codex", "--until-cleared").stdout)
 
-    def test_a_declared_fallback_with_its_own_marker_is_skipped_too(self) -> None:
+    def test_a_fallback_entry_with_its_own_marker_is_skipped_too(self) -> None:
         self.assertEqual(self.quota("mark", "review", "--hours", "1").returncode, 0)
         self.assertEqual(self.quota("mark", "agy/gemini-4-neon-high", "--hours", "2").returncode, 0)
         start = ("start", "rev-q", "--role", "review", "--cwd", str(self.cwd))
         refused = self.run_tool(*start, **self.table)
         self.assertEqual(refused.returncode, 1, refused.stdout)
-        self.assertIn("role review: the primary pi / google-ai-ultra/gemini-4-neon / high was skipped (quota marker "
-                      "pi/google-ai-ultra/gemini-4-neon until", refused.stderr)
-        self.assertRegex(refused.stderr, r"and the fallback agy / gemini-4-neon-high is skipped too: quota marker "
-                         r"agy/gemini-4-neon-high until \S+ \S+ \(in [12]h \d+m\) \(lane quota clear "
-                         r"agy/gemini-4-neon-high lifts it\); nothing was started")
+        self.assertIn("role review: every route of its chain is skipped: pi / google-ai-ultra/gemini-4-neon / high "
+                      "(quota marker pi/google-ai-ultra/gemini-4-neon until", refused.stderr)
+        self.assertRegex(refused.stderr, r"; agy / gemini-4-neon-high \(quota marker agy/gemini-4-neon-high until "
+                         r"\S+ \S+ \(in [12]h \d+m\) \(lane quota clear agy/gemini-4-neon-high lifts it\)\); nothing "
+                         r"was started")
         self.assertNotIn("FALLBACK", refused.stdout)
         self.assertNotIn("agy models", self.calls.read_text() if self.calls.exists() else "")
         self.assertEqual(self.calls_of("tab create"), [])
         self.assertFalse((self.base / "xdg/lane/rev-q.lane").exists())
-        # --fallback forces it anyway, and says so.
-        forced = self.run_tool(*start, "--fallback", **self.table)
+        # --route 2 starts it anyway, and says so.
+        forced = self.run_tool(*start, "--route", "2", **self.table)
         self.assertEqual(forced.returncode, 0, forced.stderr)
         self.assertIn("warning: quota marker agy/gemini-4-neon-high until ", forced.stdout)
-        self.assertIn("names the fallback; starting it anyway (--fallback)", forced.stdout)
-        # Cleared: the marked primary's fallback again.
+        self.assertIn("names this route; starting it anyway (--route 2)", forced.stdout)
+        # Cleared: the marked primary's next entry again.
         self.assertEqual(self.quota("clear", "agy/gemini-4-neon-high").returncode, 0)
         again = self.run_tool("start", "rev-r", "--role", "review", "--cwd", str(self.cwd), **self.table)
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertIn("FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> agy / gemini-4-neon-high: "
-                      "quota marker", again.stdout)
+        self.assertIn("FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 2/2 agy / "
+                      "gemini-4-neon-high: skipped pi / google-ai-ultra/gemini-4-neon / high (quota marker", again.stdout)
 
 
 class FailedCloseHerdrTests(LifecycleTestCase):

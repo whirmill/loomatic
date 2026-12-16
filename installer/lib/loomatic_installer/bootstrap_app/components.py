@@ -214,11 +214,11 @@ class ComponentsMixin:
             self.write_installed_marker(name, config)
             return
         if config["kind"] in CUSTOM_KINDS:
-            self.sync_custom_component(CUSTOM_KINDS[config["kind"]])
+            self.sync_custom_component(CUSTOM_KINDS[config["kind"]], name)
             return
         raise BootstrapError(f"Unsupported component kind for {name}: {config['kind']}")
 
-    def sync_custom_component(self, custom: CustomKind) -> None:
+    def sync_custom_component(self, custom: CustomKind, name: str = "") -> None:
         if custom.style == "codex":
             self.sync_codex_component()
         elif custom.style == "pi":
@@ -237,13 +237,13 @@ class ComponentsMixin:
                     self.runner.log(note)
         else:
             kit = custom.module
-            writes = kit.plan(self.repo_root, self.home)
+            writes = kit.plan(self.repo_root, self.home, name)
             for item in writes:
-                self.runner.log(f"{'Syncing' if item.content is not None else 'Removing'} {custom.label} file {item.path}")
+                self.runner.log(f"{'Syncing' if item.content is not None else 'Removing'} {kit.label(name)} file {item.path}")
             if not self.runner.dry_run:
-                kit.apply(writes)
+                kit.apply(writes, name)
 
-    def custom_component_problems(self, custom: CustomKind) -> list[str]:
+    def custom_component_problems(self, custom: CustomKind, name: str = "") -> list[str]:
         """What doctor reports for a custom component: missing sources or the error its plan raises."""
         if custom.style == "codex":
             required = [
@@ -271,7 +271,9 @@ class ComponentsMixin:
                 # The profile its root contract is rendered with: a preflight plan does not render it, and nothing
                 # rolls back what the install wrote before a bad profile stops it.
                 self.check_contract_profile()
-            if custom.preflight:
+            if custom.style == "kit":
+                custom.module.plan(self.repo_root, self.home, name)
+            elif custom.preflight:
                 custom.module.plan(self.repo_root, self.home, preflight=True, **options)
             else:
                 custom.module.plan(self.repo_root, self.home, **options)

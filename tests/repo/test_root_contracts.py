@@ -23,7 +23,7 @@ INVARIANTS = (
     # orchestration and questions (principle 5)
     "`REX_BLOCK`", "`HERDR_ENV=1`", "load the orchestration skill", "No native subagents", "custom schedulers",
     "nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1)", "never broadens authority", "falls back or adds a paid run automatically",
-    "except `lane start --role` to a subscription fallback", "always reported",
+    "except `lane start --role` to a fallback route the user declared, metered only when listed", "always reported",
     "Questions go back to the coordinator", "Declined or deferred is not approval", "`RESULT: BLOCKED <reason>`",
     # tested changes and cross-vendor review (principle 13)
     "Execute coherent work directly.", "a test that fails without them, named in the PR",
@@ -50,7 +50,8 @@ HARNESS = {
                "automatic model/provider fallback", "Do not change your own permission mode.", "run_in_background"),
     "codex": ("multi_agent and multi_agent_v2 are off", "API-billing fallback", "xhigh/max",
               "agent-memory checkpoint", "codex queue", "`mux-job wait --foreground`"),
-    "pi": ("No subagent packages", "ask_user_question", "automatic model/provider fallback", "job_wait", "lane_wait"),
+    "pi": ("No subagent packages", "ask_user_question", "automatic model/provider fallback",
+           "OpenRouter only explicitly or as a listed route", "job_wait", "lane_wait"),
     "antigravity": ("Google Cloud project, Pay As You Go, AI credits", "xhigh/max",
                     "automatic model/provider fallback", "invoke_subagent", "ask_question",
                     "Do not change your own permission mode.", "agent-memory checkpoint", "`--foreground`"),

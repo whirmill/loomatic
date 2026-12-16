@@ -3,25 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "license": "UNLICENSED",
-  "description": "Local Pi GPU kits: /colab (Colab), /vast (vast.ai) and /azure (Azure GPU VMs), each enabled alone through the package entry's extensions filter, and their shared mux-job runner",
+  "description": "Local Pi GPU kits: one /gpu <provider> command (Colab, vast.ai, Azure GPU VMs) over the installed kits, on the Python provider interface, and its mux-job runner",
   "keywords": [
     "pi-package"
   ],
   "files": [
     "gpu-job.ts",
-    "colab/index.ts",
-    "colab/README.md",
-    "vast/index.ts",
-    "vast/README.md",
-    "azure/index.ts",
-    "azure/README.md",
+    "index.ts",
     "README.md"
   ],
   "pi": {
     "extensions": [
-      "./colab/index.ts",
-      "./vast/index.ts",
-      "./azure/index.ts"
+      "./index.ts"
     ]
   },
   "loomatic": {

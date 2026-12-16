@@ -81,13 +81,16 @@ def build_parser() -> argparse.ArgumentParser:
                        help="take --kind, --model and --effort from this role's route in the routing table "
                             "(${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml); explicit --model/--effort win and "
                             "pin it, an explicit --kind must be the role's (coordinator without a route: explicit "
-                            "--kind, --model and --effort, all three); its declared fallback only on a failed "
-                            "login check or a quota marker, always printed (FALLBACK:)")
+                            "--kind, --model and --effort, all three); it walks the role's route chain, skipping an "
+                            "entry on a failed login check or a quota marker, always printed (FALLBACK:)")
     switch = begin.add_mutually_exclusive_group()
-    switch.add_argument("--fallback", action="store_true",
-                        help="with --role: start on the role's declared fallback route")
+    switch.add_argument("--route", type=int, metavar="N",
+                        help="with --role: start entry N of the role's route chain as it is (no walk)")
     switch.add_argument("--no-fallback", action="store_true",
-                        help="with --role: never switch to the declared fallback (a failed primary stops the start)")
+                        help="with --role: start entry 1 only, never walk the chain (a failed entry 1 stops the "
+                             "start)")
+    # Retired (#221): refused naming --route (routing.plan).
+    switch.add_argument("--fallback", action="store_true", help=argparse.SUPPRESS)
     begin.add_argument("--cwd", required=True, help="the lane's worktree")
     begin.add_argument("--model", help="model to pass to the CLI (Pi: also needed for the login check)")
     begin.add_argument("--effort", help="reasoning effort (Codex model_reasoning_effort, Claude and agy --effort, Pi --thinking)")
@@ -191,7 +194,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"keep a directory with a file newer than N days (default {PRUNE_DAYS:g})")
     pruner.add_argument("--dry-run", action="store_true", help="only list what it would remove and why")
     pruner.add_argument("--json", action="store_true", help="print the rows as JSON")
-    quotas = commands.add_parser("quota", help="list the quota markers that move start --role to a fallback; "
+    routes = commands.add_parser("route", help="show each role's route chain: billing, quota markers, eligibility "
+                                               "and the entry a start would take now (read-only)")
+    routes.add_argument("role", nargs="?", choices=ROLES, help="one role (default: every role in the table)")
+    routes.add_argument("--json", action="store_true", help="print the chains as JSON")
+    quotas = commands.add_parser("quota", help="list the quota markers that make start --role skip a route; "
                                                "mark or clear one")
     quotas.add_argument("action", nargs="?", choices=("list", "mark", "clear"), help="default: list (read-only)")
     quotas.add_argument("target", nargs="?", metavar="ROLE|KEY",
@@ -295,7 +302,7 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
                 parser.error("the name must match [a-z][a-z0-9_-]{0,31}")
             if args.kind is None and args.role is None:
                 parser.error("--kind or --role is required")
-            # Before anything is checked or created; start takes its route (the primary or the fallback) and
+            # Before anything is checked or created; start takes its route (an entry of the role's chain) and
             # prints it once.
             args.route_plan = None if forwarded() is not None else route_plan(args)
             if args.resume is not None and not valid_session(args.resume):
@@ -325,6 +332,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command == "quota":
             from .quota import quota_main
             return quota_main(args)
+        if args.command == "route":
+            from .routing import route_main
+            return route_main(args)
         if args.command == "read":
             if args.lines is not None and args.lines <= 0:
                 parser.error("--lines must be positive")
@@ -372,7 +382,7 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
     except LaneError as error:
         print(f"{ctx.TOOL} {args.command}: {error}", file=sys.stderr)
         if ctx.FORWARD_RESULT is not None and isinstance(error, LoginFailed):
-            ctx.FORWARD_RESULT["login_failed"] = True  # the coordinator may take the role's fallback
+            ctx.FORWARD_RESULT["login_failed"] = True  # the coordinator may walk on to the chain's next entry
         return error.code
     return None
 

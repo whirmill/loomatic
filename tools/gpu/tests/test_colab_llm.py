@@ -21,7 +21,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True  # importing the source modules below must not dirty the checkout
 
 from bootstrap import BootstrapApp, BootstrapError
-import colab_llm
+import gpu_install
 from colab_profiles import configuration_lock, load_profiles, merge_models, provider
 from harness_config import HOOK_PYTHON, bootstrap_python
 import bytecode_snapshot
@@ -208,20 +208,20 @@ class ColabTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), {})
 
     def test_changed_plan_and_competing_writer_are_preserved(self) -> None:
-        writes = colab_llm.plan(REPO, self.home)
+        writes = gpu_install.plan(REPO, self.home, "colab-llm")
         self.seed("models.json", b'{"providers":{"personal":{"models":[{"id":"fixture"}]}}}')
         before = self.snapshot()
         with self.assertRaisesRegex(ValueError, "changed since planning"):
-            colab_llm.apply(writes)
+            gpu_install.apply(writes, "colab-llm")
         self.assertEqual(self.snapshot(), before)
         (self.agent / "models.json").unlink()
-        writes = colab_llm.plan(REPO, self.home)
+        writes = gpu_install.plan(REPO, self.home, "colab-llm")
         prompt = self.home / ".config/colab-llm/system-append.md"
         prompt.parent.mkdir(parents=True)
         prompt.write_text("concurrent personal prompt")
         before = self.snapshot()
         with self.assertRaisesRegex(ValueError, "changed since planning"):
-            colab_llm.apply(writes)
+            gpu_install.apply(writes, "colab-llm")
         self.assertEqual(self.snapshot(), before)
         with configuration_lock([self.agent]):
             with self.assertRaisesRegex(BootstrapError, "writer is active"):
@@ -281,6 +281,7 @@ class ColabTests(unittest.TestCase):
         repo = self.root / "updated-repo"
         shutil.copytree(REPO / "tools/gpu/providers/colab", repo / "tools/gpu/providers/colab")
         shutil.copytree(REPO / "tools/gpu/catalog", repo / "tools/gpu/catalog")
+        shutil.copytree(REPO / "tools/gpu/lib", repo / "tools/gpu/lib")  # the generic layer every kit installs
         shutil.copytree(REPO / "pi-packages/pi-gpu", repo / "pi-packages/pi-gpu")  # the kits' Pi package (#174)
         launcher = repo / "tools/gpu/providers/colab/colab-llm"
         launcher.write_text(launcher.read_text() + "\n# new managed revision\n")
@@ -483,7 +484,7 @@ class ColabTests(unittest.TestCase):
         self.install()
         settings = json.loads((self.agent / "settings.json").read_text())
         self.assertEqual(settings["enabledModels"], ["zai/glm-5.3-flash", "colab/x", "colab/*"])
-        self.assertEqual(colab_llm.plan(REPO, self.home), [])  # added once, then stable
+        self.assertEqual(gpu_install.plan(REPO, self.home, "colab-llm"), [])  # added once, then stable
 
     def test_existing_colab_glob_is_kept_and_no_scope_is_not_created(self) -> None:
         self.seed("settings.json", b'{"enabledModels":["colab/*","zai/glm-5.3-flash"]}')

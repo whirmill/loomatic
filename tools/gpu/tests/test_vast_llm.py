@@ -26,11 +26,12 @@ FP8 = "qwen4-heretic-fp8-1m-1xpro6000"  # the profile with orchestrator and lane
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 sys.dont_write_bytecode = True  # importing source modules below must not dirty either checkout lib
 import vast_profiles  # noqa: E402
-import vast_llm  # noqa: E402
+import gpu_install  # noqa: E402
 from bootstrap import BootstrapApp  # noqa: E402
 import bytecode_snapshot  # noqa: E402
 
-LIBS = (REPO / "tools/gpu/providers/colab/lib", KIT / "lib")
+REMOTE = REPO / "tools/gpu/remote"  # the shared instance scripts
+LIBS = (REPO / "tools/gpu/lib", REPO / "tools/gpu/providers/colab/lib", KIT / "lib")
 
 FAKE_VASTAI = r"""#!/usr/bin/env bash
 # Logs every call; answers from $FAKE/responses/<subcommand>.json.
@@ -980,7 +981,7 @@ class ServeScriptTests(KitTestCase):
         for sub in ("logs", "model", "vllm/bin", "runtime/build/bin", "bin"):
             (work / sub).mkdir(parents=True, exist_ok=True)
         for name in ("serve.sh", "sv.sh"):
-            (work / name).write_bytes((KIT / "remote" / name).read_bytes())
+            (work / name).write_bytes((REMOTE / name).read_bytes())
         pushed = (self.fake / "pushed/serve.env").read_text().splitlines(keepends=True)
         (work / "serve.env").write_text("".join(line for line in pushed if line.split("=", 1)[0] not in drop))
         (work / "logs/build.done").write_text("x")
@@ -1014,7 +1015,7 @@ class ServeScriptTests(KitTestCase):
         work = self.root / "setup work"
         (work / "venv/bin").mkdir(parents=True)
         (work / "bin").mkdir()
-        (work / "setup.sh").write_bytes((KIT / "remote/setup.sh").read_bytes())
+        (work / "setup.sh").write_bytes((REMOTE / "setup.sh").read_bytes())
         (work / "setup.env").write_text("RUNTIME_KIND=llamacpp\nRUNTIME_URL=https://example.invalid/llama.cpp\n"
                                         "RUNTIME_COMMIT=abc\nCUDA_ARCH=120\nVLLM_VERSION=\nUV_VERSION=\n")
         (work / "manifest.json").write_text(json.dumps({"repository": "org/model", "revision": "r1"}))
@@ -1042,7 +1043,7 @@ class ServeScriptTests(KitTestCase):
         work = self.root / "setup work"
         (work / "venv/bin").mkdir(parents=True)
         (work / "bin").mkdir()
-        (work / "setup.sh").write_bytes((KIT / "remote/setup.sh").read_bytes())
+        (work / "setup.sh").write_bytes((REMOTE / "setup.sh").read_bytes())
         (work / "setup.env").write_text("RUNTIME_KIND=llamacpp\nRUNTIME_URL=https://example.invalid/llama.cpp\n"
                                         "RUNTIME_COMMIT=abc\nCUDA_ARCH=120\nVLLM_VERSION=\nUV_VERSION=\n")
         (work / "manifest.json").write_text(json.dumps({"repository": "org/model", "revision": "r1"}))
@@ -1099,7 +1100,7 @@ class ServeScriptTests(KitTestCase):
                 work = self.root / f"setup vllm {label.replace(' ', '_')}"
                 (work / "uv-env/bin").mkdir(parents=True)
                 (work / "logs").mkdir(parents=True)
-                (work / "setup.sh").write_bytes((KIT / "remote/setup.sh").read_bytes())
+                (work / "setup.sh").write_bytes((REMOTE / "setup.sh").read_bytes())
                 (work / "setup.env").write_text(
                     "RUNTIME_KIND=vllm\nRUNTIME_URL=\nRUNTIME_COMMIT=\nCUDA_ARCH=\nUV_VERSION=0.13.0\n" + extra_env
                 )
@@ -1128,7 +1129,7 @@ class ServeScriptTests(KitTestCase):
             work = self.root / "setup_vllm_repin"
             (work / "uv-env/bin").mkdir(parents=True)
             (work / "logs").mkdir(parents=True)
-            (work / "setup.sh").write_bytes((KIT / "remote/setup.sh").read_bytes())
+            (work / "setup.sh").write_bytes((REMOTE / "setup.sh").read_bytes())
             (work / "setup.env").write_text(
                 "RUNTIME_KIND=vllm\nRUNTIME_URL=\nRUNTIME_COMMIT=\nCUDA_ARCH=\nUV_VERSION=0.13.0\n"
                 f"VLLM_VERSION=0.35.0rc1.dev305+g68a112a42\nVLLM_WHEELS={commit}\nVLLM_WHEEL_SHA256={sha}\n"
@@ -1161,7 +1162,7 @@ class ServeScriptTests(KitTestCase):
             work = self.root / "setup_vllm_missing_sha"
             (work / "uv-env/bin").mkdir(parents=True)
             (work / "logs").mkdir(parents=True)
-            (work / "setup.sh").write_bytes((KIT / "remote/setup.sh").read_bytes())
+            (work / "setup.sh").write_bytes((REMOTE / "setup.sh").read_bytes())
             (work / "setup.env").write_text(
                 "RUNTIME_KIND=vllm\nRUNTIME_URL=\nRUNTIME_COMMIT=\nCUDA_ARCH=\nUV_VERSION=0.13.0\n"
                 f"VLLM_VERSION=0.35.0rc1.dev305+g68a112a42\nVLLM_WHEELS={commit}\n"
@@ -1577,7 +1578,7 @@ class ComponentTests(unittest.TestCase):
 
     def test_opt_in_and_declared(self) -> None:
         component = MANIFEST["components"]["vast-llm"]
-        self.assertEqual(component["kind"], "sync_vast_llm")
+        self.assertEqual(component["kind"], "sync_gpu_kit")
         for platform in ("darwin", "linux", "default"):
             self.assertNotIn("vast-llm", MANIFEST["defaults"]["components"][platform])
         baseline = json.loads((REPO / "dotfiles/pi/.pi/agent/settings.json").read_text())
@@ -1589,23 +1590,25 @@ class ComponentTests(unittest.TestCase):
         (agent / "models.json").write_text(json.dumps({"providers": {"zai": {"apiKey": "keep-me"}}}))
         self.install()
         code = self.home / ".local/share/vast-llm"
-        for name in vast_llm.SOURCES:
-            self.assertEqual((code / name).read_bytes(), vast_llm.source(REPO, name).read_bytes(), name)
-            self.assertEqual(bool((code / name).stat().st_mode & 0o111), name in vast_llm.EXECUTABLE, name)
-        self.assertTrue((code / "lib/colab_profiles.py").is_file())
-        for name in vast_llm.PACKAGE:
+        for name, (source, executable) in gpu_install.files("vast-llm").items():
+            self.assertEqual((code / name).read_bytes(), (REPO / source).read_bytes(), name)
+            self.assertEqual(bool((code / name).stat().st_mode & 0o111), executable, name)
+        # The generic layer's helpers, never another provider's files (no cross-provider reach-over).
+        self.assertTrue((code / "lib/gpu_common.py").is_file())
+        self.assertFalse((code / "lib/colab_profiles.py").exists())
+        for name in gpu_install.PACKAGE:
             self.assertEqual((agent / "packages/pi-gpu" / name).read_bytes(),
                              (REPO / "pi-packages/pi-gpu" / name).read_bytes())
         # The shared runner its index.ts imports comes with the kit (pi-packages/pi-gpu/test/test_one_kit_home.py loads it).
         self.assertEqual((agent / "packages/pi-gpu/gpu-job.ts").read_bytes(),
                          (REPO / "pi-packages/pi-gpu/gpu-job.ts").read_bytes())
-        self.assertIn({"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]},
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": ["index.ts"]},
                       json.loads((agent / "settings.json").read_text())["packages"])
         models = json.loads((agent / "models.json").read_text())["providers"]
         self.assertEqual(models["zai"], {"apiKey": "keep-me"})
         self.assertEqual(models["vast"]["baseUrl"], "http://127.0.0.1:18081/v1")
         self.assertFalse((self.home / ".local/state/vast-llm").exists())
-        self.assertEqual(vast_llm.plan(REPO, self.home), [])
+        self.assertEqual(gpu_install.plan(REPO, self.home, "vast-llm"), [])
         # The installed launcher works without the checkout (its own copy of the shared helper).
         result = subprocess.run([str(self.home / ".local/bin/vast-llm"), "profiles"], env={**os.environ, "PATH": os.environ["PATH"]},
                                 capture_output=True, text=True, timeout=60)
@@ -1613,18 +1616,17 @@ class ComponentTests(unittest.TestCase):
         self.assertIn("glm-abl-4xrtx6000d", result.stdout)
 
     def test_vast_models_join_an_existing_model_scope(self) -> None:
-        from colab_profiles import allow_models
+        from gpu_common import allow_models
         agent = self.home / ".pi/agent"
         agent.mkdir(parents=True)
         (agent / "settings.json").write_text(json.dumps({"enabledModels": ["zai/glm-5.3-flash", "colab/x"]}))
         self.install()
         self.assertEqual(json.loads((agent / "settings.json").read_text())["enabledModels"],
                          ["zai/glm-5.3-flash", "colab/x", "vast/*"])
-        self.assertEqual(vast_llm.plan(REPO, self.home), [])  # added once, then stable
+        self.assertEqual(gpu_install.plan(REPO, self.home, "vast-llm"), [])  # added once, then stable
         self.assertNotIn("enabledModels", allow_models({"theme": "x"}, "vast/*"))  # no scope: Pi offers every model
 
     def test_both_kits_installed_together_are_idempotent(self) -> None:
-        import colab_llm
         from pi_config import enable_gpu_kit
         agent = self.home / ".pi/agent"
         agent.mkdir(parents=True)
@@ -1637,15 +1639,18 @@ class ComponentTests(unittest.TestCase):
             for _ in range(2):
                 app.apply_install(components=["colab-llm", "vast-llm"], dependencies=[], skip_dependency_install=True, deps_only=False)
         settings = json.loads((agent / "settings.json").read_text())
-        self.assertEqual(settings["packages"], ["npm:first@1", {"source": "./packages/pi-gpu", "extensions": ["colab/index.ts", "vast/index.ts"]},
+        self.assertEqual(settings["packages"], ["npm:first@1", {"source": "./packages/pi-gpu", "extensions": ["index.ts"]},
                                                 "npm:last@1"])
         self.assertEqual(settings["theme"], "keep")
-        self.assertEqual(colab_llm.plan(REPO, self.home), [])
-        self.assertEqual(vast_llm.plan(REPO, self.home), [])
-        # The helper: in place, deduplicated, appended only when absent (loading that kit alone).
+        self.assertEqual(gpu_install.plan(REPO, self.home, "colab-llm"), [])
+        self.assertEqual(gpu_install.plan(REPO, self.home, "vast-llm"), [])
+        # The helper: in place, deduplicated, appended only when absent (loading the one extension), and a former
+        # per-kit extension (#227) dropped from the filter.
         self.assertEqual(enable_gpu_kit({"packages": ["a", {"source": "./packages/pi-gpu", "extensions": []}, {"source": "./packages/pi-gpu"}]}, "vast")["packages"],
-                         ["a", {"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]}])
-        self.assertEqual(enable_gpu_kit({}, "vast")["packages"], [{"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]}])
+                         ["a", {"source": "./packages/pi-gpu", "extensions": ["index.ts"]}])
+        self.assertEqual(enable_gpu_kit({}, "vast")["packages"], [{"source": "./packages/pi-gpu", "extensions": ["index.ts"]}])
+        self.assertEqual(enable_gpu_kit({"packages": [{"source": "./packages/pi-gpu", "extensions": ["colab/index.ts", "x.ts"]}]},
+                                        "vast")["packages"], [{"source": "./packages/pi-gpu", "extensions": ["x.ts", "index.ts"]}])
 
     def install_into(self, home: Path, components: tuple[str, ...]) -> None:
         app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False)
@@ -1656,7 +1661,6 @@ class ComponentTests(unittest.TestCase):
                 app.apply_install(components=[component], dependencies=[], skip_dependency_install=True, deps_only=False)
 
     def test_colab_and_vast_scopes_join_in_either_order(self) -> None:
-        import colab_llm
         scoped = ["zai/glm-5.3-flash", "colab/x"]
         for order, expected in (
             (("colab-llm", "vast-llm"), ["zai/glm-5.3-flash", "colab/x", "colab/*", "vast/*"]),
@@ -1670,8 +1674,8 @@ class ComponentTests(unittest.TestCase):
                 for _ in range(2):  # the second pass must change nothing
                     self.install_into(home, order)
                 self.assertEqual(json.loads((agent / "settings.json").read_text())["enabledModels"], expected)
-                self.assertEqual(colab_llm.plan(REPO, home), [])
-                self.assertEqual(vast_llm.plan(REPO, home), [])
+                self.assertEqual(gpu_install.plan(REPO, home, "colab-llm"), [])
+                self.assertEqual(gpu_install.plan(REPO, home, "vast-llm"), [])
 
     def assert_key(self, path: Path, expected: str) -> None:
         """Compare a key file without ever printing its content (a failure must not leak a real key)."""
@@ -1699,9 +1703,9 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(key.stat().st_mode & 0o777, 0o600)
         self.assertNotIn("fixture-vast-key", output)
         self.assertNotIn("fixture-vast-key", (self.home / ".local/share/vast-llm/.loomatic-managed.json").read_text())
-        self.assertEqual(vast_llm.plan(REPO, self.home), [])
+        self.assertEqual(gpu_install.plan(REPO, self.home, "vast-llm"), [])
         key.chmod(0o644)
-        self.assertEqual([w.path for w in vast_llm.plan(REPO, self.home)], [key])  # permissions are restored too
+        self.assertEqual([w.path for w in gpu_install.plan(REPO, self.home, "vast-llm")], [key])  # permissions are restored too
 
     def test_vast_api_key_from_environment_and_left_alone_without_one(self) -> None:
         key = self.home / ".config/vastai/vast_api_key"
@@ -1724,14 +1728,14 @@ class ComponentTests(unittest.TestCase):
         launcher = self.home / ".local/share/vast-llm/vast-llm"
         launcher.write_text("local edit")
         with self.assertRaises(ValueError):
-            vast_llm.plan(REPO, self.home)
+            gpu_install.plan(REPO, self.home, "vast-llm")
         self.assertEqual(launcher.read_text(), "local edit")
 
     def test_honors_pi_coding_agent_dir(self) -> None:
         custom = self.home / "custom agent"
         os.environ["PI_CODING_AGENT_DIR"] = str(custom)
         self.install()
-        self.assertTrue((custom / "packages/pi-gpu/vast/index.ts").is_file())
+        self.assertTrue((custom / "packages/pi-gpu/index.ts").is_file())
         self.assertTrue((custom / "packages/pi-gpu/gpu-job.ts").is_file())
         self.assertIn("vast", json.loads((custom / "models.json").read_text())["providers"])
         self.assertFalse((self.home / ".pi/agent/packages").exists())
@@ -1744,6 +1748,11 @@ class GuardTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="vast-guard-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        # On the instance, the shared watch.py is pushed next to guard.py.
+        self.remote = self.root / "remote"
+        self.remote.mkdir()
+        shutil.copy(KIT / "remote/guard.py", self.remote)
+        shutil.copy(REMOTE / "watch.py", self.remote)
         self.calls: list[tuple[str, str, str, bytes]] = []
         self.delete_status = 200
         self.metrics: str | None = None
@@ -1804,7 +1813,7 @@ class GuardTests(unittest.TestCase):
                     "VAST_LLM_GUARD_POLL": "0.05"}
 
     def guard(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, "-I", str(KIT / "remote/guard.py"), "77", *args], env=self.env,
+        return subprocess.run([sys.executable, "-I", str(self.remote / "guard.py"), "77", *args], env=self.env,
                               text=True, capture_output=True, timeout=60)
 
     def test_destroys_exact_instance_at_deadline_without_printing_key(self) -> None:
@@ -1860,13 +1869,13 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn("secret-token", result.stdout + result.stderr)
 
     def test_status_fails_for_another_instance(self) -> None:
-        result = subprocess.run([sys.executable, "-I", str(KIT / "remote/guard.py"), "78", "--status"], env=self.env,
+        result = subprocess.run([sys.executable, "-I", str(self.remote / "guard.py"), "78", "--status"], env=self.env,
                                 text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 1)
         self.assertIn('"reads_this_instance": false', result.stdout)
 
 
-PI_VAST_INDEX = REPO / "pi-packages/pi-gpu/vast/index.ts"
+PI_GPU_INDEX = REPO / "pi-packages/pi-gpu/index.ts"
 # mux backend --json answers rex; mux-job's `run` runs the job in the foreground (as the real one, from its own
 # environment: the job sees only what the runner's allowlist passes), `status` answers from the recorded state.
 FAKE_MUX = r"""#!/usr/bin/env bash
@@ -1912,7 +1921,7 @@ const ctx = {
 };
 (await import(pathToFileURL(index).href)).default(pi);
 if (mode === "reattach") await handlers.get("session_start")({}, ctx);
-else await commands.get("vast").handler(command, ctx);
+else await commands.get("gpu").handler(`vast ${command}`, ctx);
 const deadline = Date.now() + 20000;
 while (notices.length === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
 await new Promise(resolve => setTimeout(resolve, 300)); // a model switch follows its notice in the same tick
@@ -1924,7 +1933,7 @@ process.exit(0);
 
 @unittest.skipUnless(shutil.which("node"), "node runs the Pi extension offline")
 class VastPiExtensionTests(unittest.TestCase):
-    """The /vast Pi package with offline fakes: a reattached job reports without changing the model;
+    """/gpu vast with offline fakes: a reattached job reports without changing the model;
     only an explicit successful `up` switches to the instance it started."""
 
     def setUp(self) -> None:
@@ -1942,6 +1951,11 @@ class VastPiExtensionTests(unittest.TestCase):
             path.chmod(0o755)
         self.profiles = self.root / "profiles.json"
         self.profiles.write_text(json.dumps({"profiles": {"p1": {"model": "m1", "served": "vast-p1"}}}))
+        # The installed kit /gpu finds: its Python member (the provider interface) next to its receipt.
+        code = self.home / ".local/share/vast-llm"
+        (code / "lib").mkdir(parents=True)
+        shutil.copy(REPO / "tools/gpu/lib/gpu.py", code / "lib/gpu.py")
+        (code / ".loomatic-managed.json").write_text("{}")
         self.driver = self.root / "drive-vast.mjs"
         self.driver.write_text(PI_VAST_DRIVER)
 
@@ -1956,7 +1970,7 @@ class VastPiExtensionTests(unittest.TestCase):
         env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.fakes}:{os.environ['PATH']}",
                "VAST_LLM_PROFILES": str(self.profiles), "VAST_LLM_FAKE_RC": rc,
                "FAKE_MUX_DIR": str(self.root / "mux")}
-        result = subprocess.run(["node", str(self.driver), str(PI_VAST_INDEX), mode, command], env=env,
+        result = subprocess.run(["node", str(self.driver), str(PI_GPU_INDEX), mode, command], env=env,
                                 text=True, capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         return json.loads(result.stdout)

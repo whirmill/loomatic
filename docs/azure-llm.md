@@ -3,11 +3,13 @@
 `azure-llm` creates an Azure GPU VM (spot by default) in the development subscription pinned in the config,
 installs the runtime and model from a validated `vast-llm` profile, serves it with `llama-server` or
 `vllm serve`, and brings it to the local computer through an SSH tunnel, where Pi sees it as the `azure`
-provider. The kit is in [`tools/gpu/providers/azure/`](../tools/gpu/providers/azure/) and **reuses** the Vast kit:
-the model catalog ([`tools/gpu/catalog`](../tools/gpu/catalog/catalog.json)), profiles and validation
-(`tools/gpu/providers/vast/profiles.json`, `vast_profiles.py`), instance scripts (`tools/gpu/providers/vast/remote/`:
-setup, verified download, serve, probe, guard), shared Bash flow (`tools/gpu/lib/flow.sh`), benchmark
-(`vast_bench.py`), and eval (`tools/gpu/eval`).
+provider. The kit is in [`tools/gpu/providers/azure/`](../tools/gpu/providers/azure/), a thin provider on the GPU
+kits' generic layer, which it shares with Vast and Colab and never reaches past (#227): the model catalog
+([`tools/gpu/catalog`](../tools/gpu/catalog/catalog.json)), the serving profiles' validation (`tools/gpu/lib/serving.py`;
+the profiles themselves are vast-llm's `tools/gpu/providers/vast/profiles.json`, which an Azure profile names), the
+instance scripts (`tools/gpu/remote/`: setup, verified download, serve, probe, the deadline and idle watch), the shared
+Bash flow and its billing guards (`tools/gpu/lib/flow.sh`), the provider interface Pi's `/gpu` calls
+(`tools/gpu/lib/gpu.py`), the benchmark (`tools/gpu/lib/bench.py`) and eval (`tools/gpu/eval`).
 
 ```text
 pi → http://127.0.0.1:18082/v1 ──ssh -L──▶ Azure VM: llama-server / vLLM on 127.0.0.1:18081
@@ -25,7 +27,7 @@ others create nothing.
 
 - macOS or Linux with `python3` (3.11+), `ssh`, `scp`, `ssh-keygen`, `curl`, and the Azure CLI `az`
   (install it yourself: the component does not install it).
-- For the `/azure` jobs in Pi, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
+- For the `/gpu azure` jobs in Pi, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
   ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
   used: a tmux installed earlier stays, remove it yourself if nothing else needs it.
 - Access to a **development** Azure subscription. You run `az login`; the kit does not
@@ -49,10 +51,11 @@ azure-llm init-key      # dedicated SSH key in ~/.local/state/azure-llm/ssh, no 
 azure-llm profiles
 ```
 
-The component copies the launcher, profiles, instance scripts, and shared parts of vast-llm to
-`~/.local/share/azure-llm` (it also works without the `vast-llm` component), puts `azure-llm` in
-`~/.local/bin`, enables pi-gpu's `/azure` extension alone (`azure/index.ts` in the `./packages/pi-gpu` entry's `extensions` filter; the package comes with `gpu-job.ts`, the mux-job runner
-shared with `/vast` and `/colab`), adds the `azure` provider to `models.json` without
+The component (its entry of the one install spec, `tools/gpu/install/kits.toml`) copies the launcher, profiles, the
+serving profiles and the generic layer's files to `~/.local/share/azure-llm` (it works without the `vast-llm`
+component), puts `azure-llm` in `~/.local/bin`, enables pi-gpu's one extension (`index.ts` in the `./packages/pi-gpu`
+entry's `extensions` filter: `/gpu`, which offers the providers whose kits are installed; the package comes with
+`gpu-job.ts`, its mux-job runner), adds the `azure` provider to `models.json` without
 touching the others, and creates the `~/.config/azure-llm/config.toml` configuration template **only if
 it is missing** (permissions 600, empty values). From the checkout, `tools/gpu/providers/azure/azure-llm` also works (same
 commands, `pi-sync` for the provider). Manually modified installed files are not overwritten.
@@ -172,38 +175,38 @@ Microsoft.Compute/virtualMachines`), waits for Azure to confirm it no longer exi
 entire subscription (never a default group) for resources left from the group or carrying its tag (disks,
 NICs, public IPs, or others): it deletes local state only if none remain; otherwise, it lists them. If az
 cannot list them, it reports that too. In either case, the state remains so you can retry. Azure takes
-minutes to delete a group (`down` waits up to 15 minutes), so in Pi `/azure down` runs as a job, like `up`.
+minutes to delete a group (`down` waits up to 15 minutes), so in Pi `/gpu azure down` runs as a job, like `up`.
 
-### From Pi: `/azure`
+### From Pi: `/gpu azure`
 
 The `pi-azure` package (inactive until the component is installed) drives the same launcher; no Azure call
-or rental happens at Pi's start. Bare `/azure` is `/azure status`.
+or rental happens at Pi's start. Bare `/gpu azure` is `/gpu azure status`.
 
 | Command | Effect |
 |---|---|
-| `/azure status` | the session's state |
-| `/azure profiles`, `/azure offers [profile]`, `/azure quota [profile]` | read-only: profiles, list prices, the subscription's quota |
-| `/azure up <profile> <hours> [--on-demand] [--size <size>]` | **paid**: asks for confirmation, runs as a job, selects the model when it is ready |
-| `/azure extend <hours>` | **paid**: asks for confirmation, moves the deadline |
-| `/azure idle <minutes>` | the idle-delete timeout (`0` = never); lowers spending only, no confirmation |
-| `/azure down` | asks for confirmation, stops a running job and deletes the resource group as a job |
-| `/azure bench [file...]` | the benchmark, read-only on the instance, as a job |
-| `/azure log`, `/azure server` | the local job's last lines, the server's log |
-| `/azure prepare`, `/azure tunnel`, `/azure allow-ip` | as the launcher's commands of the same name |
+| `/gpu azure status` | the session's state |
+| `/gpu azure profiles`, `/gpu azure offers [profile]`, `/gpu azure quota [profile]` | read-only: profiles, list prices, the subscription's quota |
+| `/gpu azure up <profile> <hours> [--on-demand] [--size <size>]` | **paid**: asks for confirmation, runs as a job, selects the model when it is ready |
+| `/gpu azure extend <hours>` | **paid**: asks for confirmation, moves the deadline |
+| `/gpu azure idle <minutes>` | the idle-delete timeout (`0` = never); lowers spending only, no confirmation |
+| `/gpu azure down` | asks for confirmation, stops a running job and deletes the resource group as a job |
+| `/gpu azure bench [file...]` | the benchmark, read-only on the instance, as a job |
+| `/gpu azure log`, `/gpu azure server` | the local job's last lines, the server's log |
+| `/gpu azure prepare`, `/gpu azure tunnel`, `/gpu azure allow-ip` | as the launcher's commands of the same name |
 
 Jobs run as the mux-job `azure-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)): with no mux backend chosen,
-`/azure up`, `prepare`, `bench` and `down` refuse and name `mux backend set rex|herdr` (from a terminal,
+`/gpu azure up`, `prepare`, `bench` and `down` refuse and name `mux backend set rex|herdr` (from a terminal,
 `azure-llm down` needs no backend). A job's environment is an allowlist of Pi's: `PATH`, `HOME`, the locale and
 XDG directories, `PI_CODING_AGENT_DIR`, `AZURE_LLM_*` and `AZURE_CONFIG_DIR` (where `az` keeps your login);
 no token or other exported variable is passed. The job window shows the launcher's output live. Inspect a job
-with `mux-job status azure-llm`, `mux-job log azure-llm` or `/azure log`.
+with `mux-job status azure-llm`, `mux-job log azure-llm` or `/gpu azure log`.
 
 ## 4. The guard: expiry even when your computer is off, with no secrets on the VM
 
 The deadline (`--hours`, at most 23 h; `extend` stays within 23 h from now) is enforced at two levels:
 
 1. **VM guard** (`tools/gpu/providers/azure/remote/azure_guard.py`, managed by the kit's supervisord): it uses the expiry
-   and inactivity logic from `tools/gpu/providers/vast/remote/guard.py` and, at the right time, deletes the **entire resource
+   and inactivity watch shared with the Vast guard (`tools/gpu/remote/watch.py`) and, at the right time, deletes the **entire resource
    group** with an ARM call. It authenticates with the VM's **system-assigned managed identity**: a
    short-lived token is obtained for each call from the local metadata service (IMDS) and is never written
    or logged. The VM has no long-lived secret, and the identity has Contributor access **only** on the
@@ -277,13 +280,14 @@ The kit has not yet been run live end to end on Azure; this is the first-run che
 120, 40), `AZURE_LLM_LOST_MIN` (3), `AZURE_LLM_STALL_MIN` / `AZURE_LLM_STALL_MB` (10, 3000),
 `AZURE_LLM_WARMUP` (1). For tests: `AZURE_LLM_AZ`, `AZURE_LLM_SSH`, `AZURE_LLM_SCP`,
 `AZURE_LLM_PRICES_URL`, `AZURE_LLM_DELETE_POLLS`. Shared with the other kits: `LLM_CATALOG` (another model
-catalog), `VAST_LLM_BENCH_TIMEOUT` (the benchmark), and for Pi's `/azure`, `AZURE_LLM_VAST_PROFILES` (the
-vast-llm profiles it reads).
+catalog), `VAST_LLM_BENCH_TIMEOUT` (the benchmark, every kit's), and for Pi's `/gpu azure`, `AZURE_LLM_VAST_PROFILES`
+(the serving profiles it reads).
 
 ## 9. Tests
 
 ```bash
 uv run pytest tools/gpu/tests/test_azure_llm.py  # fake az, ssh, and scp, local fake Retail API, IMDS, and ARM; temporary HOME
-uv run pytest tools/gpu/tests/test_vast_llm.py   # the shared kit
+uv run pytest tools/gpu/tests/test_gpu_interface.py tools/gpu/tests/test_provider_contract.py  # the generic layer and its billing guards, the provider contract
 uv run pytest pi-packages/pi-gpu/test            # the Pi job runner and a one-kit home
+node installer/checks/check_gpu_kits.mjs         # /gpu with Pi's loader in one-kit homes; needs the pinned Pi SDK installed
 ```

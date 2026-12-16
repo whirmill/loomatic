@@ -28,8 +28,8 @@ A principle marked as a goal there is not fully true in the code yet: do not des
   where available, the owner's approval elsewhere): never loosen a refusal (routing, overlay, profile, hook Python)
   to make something pass.
 - No paid usage, `xhigh`/`max` effort or automatic model/provider fallback without the user's decision; the
-  one exception is a subscription fallback the user declared for `lane start --role`, always reported, never
-  moving a running lane.
+  one exception is a fallback route the user declared for `lane start --role` (an entry of the role's route
+  chain, metered only when listed in `[billing]`), always reported, never moving a running lane.
 - Rex and Herdr are peers (goal, #141; no built-in default backend): core orchestration
   changes land on both; a native extra goes in `docs/mux.md`'s capability table, and a command needing it on
   the other backend exits 69 naming the gap (in code for `mux-service closed`; the capability flags are in

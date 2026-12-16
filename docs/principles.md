@@ -282,7 +282,7 @@ their sentences in `tests/repo/test_root_contracts.py` (`INVARIANTS`, principle 
 on API billing, extra usage, fast mode, Pay As You Go, AI credits or the most expensive effort levels (`xhigh`,
 `max`) without an explicit decision by you. When a model, provider or quota fails, nothing switches to another
 model, provider, harness or effort on its own: a lane reports `RESULT: BLOCKED` and the coordinator asks you.
-The one exception is a fallback you declared yourself (below).
+The one exception is a fallback route you declared yourself (below).
 Claude Code, Codex and Antigravity run on the subscription you signed in to in that vendor's CLI. Pi uses only
 the subscription sign-ins Pi itself offers (today Google AI Ultra and ChatGPT's Codex service, see
 [Pi](pi-harness.md)) and otherwise pay-per-use providers you configure. A sign-in is never copied from one
@@ -291,15 +291,18 @@ harness into another: your Claude subscription stays in Claude Code, and Pi's si
 **Why.** Your accounts and money are yours. A silent fallback would also change the quality of the work
 without anyone noticing: a review done by a weaker model is not the review you asked for.
 
-**The one exception: a declared fallback.** A role in your machine-local routing table
-(`~/.config/mux/routing.toml`) may declare one fallback route, and your table entry is the decision that lets
-`lane start --role` take it for a *new* lane
-([declared fallback](orchestration-routing.md#declared-fallback-and-quota-markers)).
-A Pi fallback must name a subscription provider (`google-ai-ultra` or `openai-codex`); any other Pi provider is
-pay-per-use and refused. `start` takes the fallback only when the primary's login check gives a positive
-"not logged in" answer (never a missing CLI, a timeout, a crash or a network error), when an unexpired quota
-marker names the primary, or when you pass `--fallback`; a fallback with its own unexpired marker is skipped
-too, and the start stops. Quota markers come only from the very error that failed a lane, matched against that
+**The one exception: a declared route chain.** A role in your machine-local routing table
+(`~/.config/mux/routing.toml`) may declare an ordered route chain, `[[roles.<role>.routes]]` (entry 1 its primary,
+the others its fallbacks, at most 6), and your table entry is the decision that lets `lane start --role` walk it
+for a *new* lane ([route chain](orchestration-routing.md#route-chain-and-quota-markers)). A fallback entry on a
+pay-per-use (metered) route is allowed only when you listed it for that role in `[[billing.listed]]`: the listing is
+your consent to that route being taken by itself, an unlisted one refuses the whole table when it loads, and
+`metered = "deny"` still stops a start that reaches it. `start` walks the chain from entry 1 and skips an entry
+only when an unexpired quota marker names it or its login check gives a positive "not logged in" answer; anything
+else (a billing refusal, a missing CLI, a timeout, a crash or a network error) stops the start, and so does every
+entry skipped. `--route N` starts entry N as it is; `--no-fallback`, explicit `--model`/`--effort` and `--resume`
+pin entry 1. (Until issue #221 a role had one fallback, on a subscription provider only; you decided to allow an
+ordered chain with listed metered entries, so routine quota walls need no table edit.) Quota markers come only from the very error that failed a lane, matched against that
 harness's own quota texts: Pi's structured error, which Rex receives as the program status, or the harness's error
 line at the bottom of its screen (`config.ERROR_LINE`), which must start with the harness's glyph (agy's `⚠`,
 Codex's `■`, Claude's `⎿`), so never the lane's prose or the indented lines of its tools' output; or from
@@ -308,20 +311,24 @@ OpenRouter's 402 and Pi's Google AI Ultra allowance on a captured live sample, P
 source, Codex's and Claude's only from the strings in their installed binaries (no live screen of theirs was
 captured, so the glyph before them is the one `ERROR_LINE` already anchors their errors to). One known residual,
 which you accepted: Claude Code shows a tool result's first line after the same `⎿` as its banner, so a tool whose
-first output line is exactly Claude's usage-limit text, on the last lines of a settled screen, sets a marker. Its
+first output line starts with Claude's usage-limit text, on the last lines of a settled screen, sets a marker. Its
 bound: that screen already makes the lane FAILED without any marker, and the marker only moves the next
-`lane start --role` on that route to the fallback you declared, with a `FALLBACK:` line naming it; the remedy is
+`lane start --role` past that route to the next one you declared, with a `FALLBACK:` line naming it; the remedy is
 `lane quota clear claude`. A test names it as the known residual, so a change to it is a deliberate one. A marker holds
 until the reset time the message gives (at most 35 days), else for its class: a usage window 5 h, a monthly
 allowance 24 h, a pay-per-use key out of credits until `lane quota clear`; a per-minute throttle sets none.
 `lane quota` shows each marker's source and the exact line. (Until issue #221 markers never came from the screen;
 you decided to allow its error line, since a false marker only moves a start to a route you declared, and says
-so.) Every switch prints a `FALLBACK:` line and is recorded with its reason. A running lane is never moved: a lane
-that hit its quota stops, it closes without `--force` (a FAILED lane is settled), and restarting it on the
-fallback is the coordinator's step.
+so.) A start on any entry but 1 prints one `FALLBACK:` line naming every skip and the route taken, then the
+`billing:` line of a metered route, and is recorded (`route`: the entry and every skip with its reason). A running
+lane is never moved: a lane that hit its quota stops, it closes without `--force` (a FAILED lane is settled), and
+restarting it along the chain is the coordinator's step. `lane route` shows each chain read-only: every entry's
+billing verdict, marker and eligibility, and the entry a start would take now.
 
-**Rejected.** A list of alternative routes per role, a fallback of a fallback, a fallback on a pay-per-use Pi
-provider, and any automatic switch of a running lane. Enabling paid usage to get past a quota wall.
+**Rejected.** A fallback on a pay-per-use route you did not list for that role, a chain without an order or a
+limit, skipping an entry for any failure but a marker or a logged-out answer, a command that writes another
+machine's routing table (the table travels with your overlay), and any automatic switch of a running lane.
+Enabling paid usage to get past a quota wall.
 
 **Not "never paid".** Pi can run on pay-per-use API providers, and the optional `vast-llm` and `azure-llm` kits
 rent GPUs. They are not default components and spend money only when you start them.
@@ -329,8 +336,9 @@ rent GPUs. They are not default components and spend money only when you start t
 **Enforced.**
 - The harness templates `contracts/claude.md`, `contracts/codex.md`, `contracts/pi.md` and
   `contracts/antigravity.md` (first paragraph of each), and `contracts/common/orchestration.md` ("falls back
-  or adds a paid run automatically", with the one exception "except `lane start --role` to a subscription
-  fallback the user declared, always reported", the routing table being where it is declared); their key
+  or adds a paid run automatically", with the one exception "except `lane start --role` to a fallback route
+  the user declared, metered only when listed, always reported", the routing table being where it is declared);
+  `contracts/pi.md` (OpenRouter "only explicitly or as a listed route"); their key
   phrases are invariants in `tests/repo/test_root_contracts.py`, except Pi's "xhigh/max", which is contract text
   only.
 - Claude Code: `dotfiles/claude/.claude/settings.json` sets `fastMode: false`, `forceLoginMethod: "claudeai"`,
@@ -342,9 +350,13 @@ rent GPUs. They are not default components and spend money only when you start t
 - Codex: `dotfiles/codex/.codex/config.toml` sets `forced_login_method = "chatgpt"`, so Codex accepts a ChatGPT-account
   login and refuses an API key unless a machine opts in through its `config.local.toml`; checked in
   `installer/tests/test_codex_config_render.py`.
-- `tools/mux/lib/mux_lane/routing.py`: a role has one route and at most one fallback, never a fallback of a fallback
-  or the primary itself; a Pi fallback names a provider in `PI_SUBSCRIPTIONS`; an effort above `max_effort` in
-  the table is refused; `tools/mux/tests/lane/test_lane_start.py` (`test_role_refusals_create_nothing`).
+- `tools/mux/lib/mux_lane/routing.py`: a role's chain has 1 to `MAX_CHAIN` routes, never two identical, never mixed
+  with the single-route shape (the former single fallback read for one release as entry 2, with a warning); a
+  fallback entry on a metered route must be in `[[billing.listed]]` for its role (`checked_fallbacks`, at load); an
+  effort above `max_effort` in the table is refused; `tools/mux/tests/lane/test_lane_start.py`
+  (`test_role_refusals_create_nothing`), `tools/mux/tests/lane/test_lane_billing.py`
+  (`test_an_unlisted_metered_fallback_entry_refuses_the_table_in_every_mode`,
+  `test_no_marker_state_reaches_an_unlisted_metered_route`).
 - Billing settings ([billing settings](orchestration-routing.md#billing-settings)): the routing table's
   `[billing]` (`metered` default `deny`, `max_effort` default `high`, `[[billing.listed]]` routes) and
   `routing.check_billing`, the one validator every attempted route of `lane start` passes before its login
@@ -354,15 +366,16 @@ rent GPUs. They are not default components and spend money only when you start t
   reported, root-only values reapplied last and any non-billing key refused
   (`installer/lib/loomatic_installer/billing_config.py`; `installer/tests/test_billing_overrides.py`).
 - `tools/mux/lib/mux_lane/starting.py`: `logged_out()` decides the positive "not logged in" answer, `routed_check()`
-  takes the fallback and prints `FALLBACK:` (and skips a marked fallback); `tools/mux/lib/mux_lane/quota.py` writes
+  walks the chain (skipping a marked or logged-out entry, stopping on anything else) and prints `FALLBACK:`;
+  `tools/mux/lib/mux_lane/quota.py` writes
   markers only from `lane wait` and `lane watch`, on a quota error of the failed lane's own harness
   (`quota.DETECTORS`: Pi's structured error on Rex, the screen error line that failed the lane).
-  `tools/mux/tests/lane/test_lane_fallback.py` covers the table's refusals, the logged-out answers, the markers
-  and that `--resume` never switches; `tools/mux/tests/lane/test_lane_quota.py` each detector on its sample, a
+  `tools/mux/tests/lane/test_lane_fallback.py` covers the chain's refusals, the walk, `--route N`, `lane route`,
+  the logged-out answers, the markers and that `--resume` never switches; `tools/mux/tests/lane/test_lane_quota.py` each detector on its sample, a
   Claude lane's prose and tool output setting none (and the known residual), the holds per class,
-  `lane quota mark`'s flags, the skipped fallback and a FAILED lane's wait and close on Herdr and Rex.
+  `lane quota mark`'s flags, a marked fallback entry skipped and a FAILED lane's wait and close on Herdr and Rex.
 - [Routing](orchestration-routing.md#provider-or-model-failure-stop-and-ask): the stop-and-ask procedure for
-  every failure the declared fallback does not cover.
+  every failure the declared route chain does not cover.
 - The bootstrap and the test gate never log in, buy usage or run paid prompts or model inference
   ([bootstrap](bootstrap.md)); this is a property of the code, not a separate check.
 

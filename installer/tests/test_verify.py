@@ -89,7 +89,7 @@ def test_a_moved_engram_source_calls_for_the_runtime_checks_that_cover_it() -> N
 
 def test_a_moved_pi_package_calls_for_the_pi_runtime_checks() -> None:
     # The Pi packages left pi/.pi/agent/packages for pi-packages/ (#174): a change to one still calls for the Pi checks.
-    for path in ("pi-packages/pi-render/index.ts", "pi-packages/pi-gpu/gpu-job.ts", "pi-packages/pi-gpu/vast/index.ts",
+    for path in ("pi-packages/pi-render/index.ts", "pi-packages/pi-gpu/gpu-job.ts", "pi-packages/pi-gpu/index.ts",
                  "pi-packages/pi-loomatic-core/rex-status.ts", "pi-packages/pi-engram-memory/extensions/engram.ts"):
         assert verify.selected({path}, "") == ["pi"], path
 

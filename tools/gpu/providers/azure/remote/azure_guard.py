@@ -5,7 +5,7 @@ usage: python3 -I azure_guard.py RESOURCE_GROUP_ID VM_NAME            watch, the
        python3 -I azure_guard.py RESOURCE_GROUP_ID VM_NAME --status   check the VM's identity can read its group
 No secret lives on the VM: its system-assigned managed identity holds Contributor on the session's resource group
 only, and every call takes a fresh, short-lived token from the instance metadata service (IMDS), never printed or
-logged. Deadline and idleness follow vast-llm's guard.py (watch(): the same deadline and idle files, re-read on
+logged. Deadline and idleness are the shared watch's (watch.py: the same deadline and idle files, re-read on
 every poll); eviction: the IMDS Scheduled Events announce a Preempt about 30 s before Azure deletes a spot VM.
 """
 import json
@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I leaves the script's directory out
-import guard  # noqa: E402  (vast-llm/remote/guard.py, pushed next to this file)
+import watch as guard  # noqa: E402  (the shared watch, tools/gpu/remote/watch.py, pushed next to this file)
 
 # Overrides exist for the hermetic test (local fakes); on the VM the defaults apply.
 IMDS = os.environ.get("AZURE_LLM_GUARD_IMDS", "http://169.254.169.254")

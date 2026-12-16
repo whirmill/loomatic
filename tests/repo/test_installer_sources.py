@@ -198,7 +198,8 @@ class SyncEntrySourcesTests(unittest.TestCase):
         # The Node probes left scripts/ for installer/checks (#174): each relative import (the Pi test kit's
         # pi_sdk.mjs and lane_markers.mjs) still names a file, and each repository root they derive is the checkout.
         probes = sorted((REPO / "installer/checks").glob("check_*.mjs"))
-        self.assertGreaterEqual(len(probes), 7, probes)
+        # Seven when they moved (#174); check_vast_llm.mjs and check_colab_llm.mjs are one probe since #227.
+        self.assertGreaterEqual(len(probes), 6, probes)
         for probe in probes:
             with self.subTest(probe=probe.name):
                 text = probe.read_text()

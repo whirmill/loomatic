@@ -1,6 +1,8 @@
 # shellcheck shell=bash
-# Sourced by the GPU kit launchers (vast-llm, azure-llm): logging and state helpers, then the steps after a machine
-# answers over SSH (push the instance scripts, wait for build + download, start and wait for the server, tunnel).
+# The GPU kits' shared flow (the generic layer, tools/gpu/lib), sourced by every launcher: logging and formatting
+# (colab-llm uses those), state, the billing guards (confirmation, deadline), then for the kits that rent a machine
+# (vast-llm, azure-llm) the steps after it answers over SSH (push the instance scripts, wait for build + download,
+# start and wait for the server, tunnel).
 # The launcher defines first: KIT (its name, also the SSH host alias), KIT_ENV (its environment prefix, e.g.
 # VAST_LLM), STATE, SSHCFG, W, POLL, PORT, RETRY_HINT, REMOTE_FILES (the instance scripts to push), and the functions
 # ssh_, scp_, kit_manifest (the download manifest on stdout), runtime_label and lost_check PROBE (stop when
@@ -23,6 +25,9 @@ confirm() {  # confirm PROMPT EXPECTED: the user types EXPECTED; never a default
   printf '%s ' "$1"; IFS= read -r answer
   [ "$answer" = "$2" ] || die 'not confirmed: nothing was changed'
 }
+
+# The deadline guard: a plain positive number of hours, at most MAX (the provider's cap: Vast 72, Azure 23).
+hours_ok() { [[ "${1:-}" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v h="$1" -v m="$2" 'BEGIN { exit !(h > 0 && h <= m) }'; }
 
 idle_label() { local m; m=$(state_get idle); if [ "${m:-0}" = 0 ]; then echo ' or never when idle'; else echo " or after $m min idle"; fi; }
 remaining() { local d; d=$(state_get deadline); echo $(( ${d:-0} - $(date +%s) )); }
