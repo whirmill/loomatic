@@ -1633,6 +1633,35 @@ class PackageStepTests(unittest.TestCase):
                 self.assertEqual(code, 0, output[-3000:])
                 self.assertNotIn("no longer uses nvm", output)
 
+    def test_one_command_on_the_former_copies_gets_a_singular_verb(self) -> None:
+        # #200 re-review: only ~/.local/bin/pi runs on nvm's Node (no playwright-cli): "pi still runs on", not "run".
+        self.upgraded_node_home()
+        (self.home / ".local/bin/playwright-cli").unlink()
+        code, output = self.install(self.linux(), "pi", extra=("--skip-dependency-install",))
+        self.assertEqual(code, 0, output[-3000:])
+        found = [line for line in output.splitlines() if "no longer uses nvm" in line]
+        self.assertEqual(len(found), 1, output[-3000:])
+        self.assertIn(", but ~/.local/bin/pi still runs on ~/.nvm, ", found[0])
+        self.assertIn("keep them until an explicit install moves it onto mise's Node (installer/sync.py install --yes "
+                      "--components pi); that install names how to remove them",
+                      found[0])
+
+    def test_a_shim_naming_the_former_copies_by_their_resolved_path_still_runs_on_them(self) -> None:
+        # #200 re-review: the home is reached through a link (a linked home directory, macOS's /var -> /private/var)
+        # and the earlier pi shim names nvm's node by its resolved path, which the linked spelling does not contain:
+        # it still runs on the former copies, so the notice names the install that moves it and no removal.
+        self.upgraded_node_home()
+        (self.home / ".local/bin/playwright-cli").unlink()
+        linked = self.root / "linked-home"
+        linked.symlink_to(self.home)
+        self.assertIn(f"exec {self.home}/.nvm/", (self.home / ".local/bin/pi").read_text())
+        code, output = self.install(self.linux(), "pi", home_arg=linked, extra=("--skip-dependency-install",))
+        self.assertEqual(code, 0, output[-3000:])
+        found = [line for line in output.splitlines() if "no longer uses nvm" in line]
+        self.assertEqual(len(found), 1, output[-3000:])
+        self.assertIn(", but ~/.local/bin/pi still run", found[0])
+        self.assertNotIn("rm -rf", output)
+
     def test_a_configuration_only_sync_names_the_install_before_the_removal(self) -> None:
         # #171 review: no command of ours runs on ~/.nvm here, but a configuration-only sync installs no mise Node: the
         # notice names the explicit install first and the removal only after it.

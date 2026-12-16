@@ -85,12 +85,12 @@ from the Rex app or CLI. The write is backed up like an overlay
 file; `--deps-only` and an overlay that installs the same file refuse it.
 
 `pins [--dependencies <names>] [--json]` is a maintenance report, outside the
-gate: each `pinned_version` against the latest upstream release (GitHub
-releases, npm dist-tags, PyPI or the Azure CLI extension index, one
-unauthenticated request per source, `unknown` on any error or when no index
-exists). It shows the uv `--exclude-newer` and npm `--before` cutoffs as they
-are, exits 0 even when pins are behind, and never edits the manifest or
-installs: moving a pin stays a manifest change (version, URLs, SHA-256, cutoff).
+gate: each `pinned_version` of the manifest's dependencies (Worktrunk's) against
+the latest GitHub release (one unauthenticated request per source, `unknown` on
+any error or when no index exists). It exits 0 even when pins are behind and
+never edits the manifest or installs: moving a pin stays a manifest change
+(version, URLs, SHA-256). The package lists' pins are `mise outdated`'s and uv's
+to report.
 
 ```sh
 LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes   # headless host
@@ -248,13 +248,15 @@ The bootstrap needs Python 3.11+ (`tomllib`; on an older one it stops with one l
 naming the fix: macOS's `/usr/bin/python3` is 3.9, use Homebrew's). The hooks and
 launchers run on one known CPython instead: the minor version pinned in
 `.python-version` at the repository root (one `3.<minor>` line), the one CI's
-`uv python install` reads too. Every real install makes sure it is in
-`~/.local/share/loomatic/python`: an interpreter of the pinned minor already there is
-used as it is (no reinstall, no network), otherwise
+`uv python install` reads too. Every explicit install makes sure it is in
+`~/.local/share/loomatic/python` (the configuration-only sync installs nothing: it uses
+a verified one already there, [above](#configuration-only-sync)): an interpreter of the
+pinned minor already there is used as it is (no reinstall, no network), otherwise
 `uv python install <pin> --install-dir ~/.local/share/loomatic/python --no-bin --no-config --no-cache`
 installs it there, never in uv's own directory, `~/.local/bin` or the user's default
-Python. That uv is the bootstrap-managed `~/.local/bin/uv` (a link into its pinned
-release under `~/.local/share/uv`), else the first `uv` in an absolute `PATH` entry, and
+Python, after the package lists' steps (which bring uv). That uv is the package lists'
+`~/.local/bin/uv` (a link into mise's installs, where the agent-shell component puts it
+on Linux), else the first `uv` in an absolute `PATH` entry (Homebrew's on macOS), and
 it runs without any inherited `UV_*` variable (`UV_CONFIG_FILE` or
 `UV_PYTHON_DOWNLOADS_JSON_URL` would replace uv's bundled download checksums even with
 `--no-config`). Nothing there is run or installed into while a path segment from the
@@ -1050,7 +1052,12 @@ with nvm, its last other reason), and the agent toolbelt, rows 29, 30, 32-34, 39
 harness implies), with row 83 (semgrep). Until each other 8a pull request moves its group,
 `installer/manifest.toml` installs the rest as the sections above describe. The harness CLIs, rows 1, 4 and 5
 (codex-cli, claude-code, antigravity-cli), moved too, and so did Node with its consumers, rows 18, 19 and 37 (Pi with the
-`pi` component, playwright-cli with `browser-debug`, both on mise's `node`, which replaced nvm, F7). This section
+`pi` component, playwright-cli with `browser-debug`, both on mise's `node`, which replaced nvm, F7). Stage 8d (D7)
+retired the installer code no dependency used any more: the `download-binary`, `package-list` and `npm-global` methods
+and the pins report's PyPI lookup and cutoff column. The manifest's five remaining dependencies keep theirs until their
+rows move: git and zsh (rows 20 and 21) the package-manager steps (with `sudo` on Linux, deferred as pending in an
+unattended run), antigen (row 38) the verified `download-file`, rex-app (row 41) the `brew-cask` step and Worktrunk
+(row 64) the verified `archive-release` and the pins report. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's

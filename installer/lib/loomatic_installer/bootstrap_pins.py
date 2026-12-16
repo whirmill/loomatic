@@ -1,10 +1,11 @@
 """Pin freshness: each pinned_version in the manifest against the latest upstream release.
 
 A maintenance report, never part of the gate: it reads the manifest, makes at most one
-unauthenticated request per upstream source (GitHub releases, PyPI), and changes nothing.
-Moving a pin stays a repository change, together with its URLs, digests and resolution
-cutoff (uv --exclude-newer), which the report shows as they are. The package lists' pins
-(installer/mise.toml, its npm: keys included, #171) are `mise outdated`'s to report.
+unauthenticated request per upstream source (GitHub releases), and changes nothing.
+Moving a pin stays a repository change, together with its URLs and digests. The package
+lists' pins (installer/mise.toml, its npm: keys included, #171) are `mise outdated`'s to
+report, installer/uv-tools.toml's are uv's; the uv-tool method and its PyPI lookup and
+--exclude-newer cutoff left the manifest with them (#171, 8d).
 """
 from __future__ import annotations
 
@@ -20,9 +21,6 @@ from typing import Any
 TIMEOUT = 15
 USER_AGENT = "loomatic-pin-freshness"
 GITHUB_RELEASE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/releases/download/")
-# Pins whose upstream the default installer does not name (vendor download hosts). The harness CLIs left with their move
-# to installer/mise.toml (#171), as did rex: `mise outdated` reports those.
-UPSTREAM_OVERRIDES: dict[str, tuple[str, str]] = {}
 VERSION = re.compile(r"([0-9]+(?:\.[0-9]+)*)(?:[-.]?(a|alpha|b|beta|rc)\.?([0-9]+))?$")
 PRE_ORDER = {"a": 0, "alpha": 0, "b": 1, "beta": 1, "rc": 2}
 
@@ -31,7 +29,7 @@ Opener = Callable[[str], bytes]
 
 @dataclass(frozen=True)
 class Source:
-    kind: str  # github, pypi or none
+    kind: str  # github or none
     ident: str
     url: str | None
 
@@ -43,7 +41,6 @@ class PinReport:
     latest: str | None
     status: str  # current, behind, ahead, differs or unknown
     source: Source
-    cutoff: dict[str, str] | None
     error: str | None
 
 
@@ -59,31 +56,13 @@ def default_installer(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def upstream_source(name: str, config: dict[str, Any]) -> Source:
-    kind, ident = UPSTREAM_OVERRIDES.get(name, ("", ""))
-    if not kind:
-        installer = default_installer(config)
-        method = installer.get("method")
-        urls = [installer.get("url"), *installer.get("urls", {}).values()]
-        github = next((match.group(1) for url in urls if isinstance(url, str)
-                       for match in [GITHUB_RELEASE.match(url)] if match), None)
-        if method == "uv-tool":
-            kind, ident = "pypi", re.split(r"[=<>!~\[ ]", str(installer["package"]), maxsplit=1)[0]
-        elif github:
-            kind, ident = "github", github
-        else:
-            kind, ident = "none", "no upstream release source known for this installer"
-    url = {
-        "github": f"https://api.github.com/repos/{ident}/releases/latest",
-        "pypi": f"https://pypi.org/pypi/{ident}/json",
-    }.get(kind)
-    return Source(kind=kind, ident=ident, url=url)
-
-
-def resolution_cutoff(config: dict[str, Any]) -> dict[str, str] | None:
     installer = default_installer(config)
-    if installer.get("exclude_newer"):
-        return {"flag": "uv --exclude-newer", "value": str(installer["exclude_newer"])}
-    return None
+    urls = [installer.get("url"), *installer.get("urls", {}).values()]
+    github = next((match.group(1) for url in urls if isinstance(url, str)
+                   for match in [GITHUB_RELEASE.match(url)] if match), None)
+    if github:
+        return Source(kind="github", ident=github, url=f"https://api.github.com/repos/{github}/releases/latest")
+    return Source(kind="none", ident="no upstream release source known for this installer", url=None)
 
 
 def version_key(value: str) -> tuple[tuple[int, ...], tuple[int, int]] | None:
@@ -106,8 +85,6 @@ def normalize_tag(tag: str) -> str:
 def latest_version(source: Source, payload: Any) -> str:
     if source.kind == "github":
         return normalize_tag(str(payload["tag_name"]))
-    if source.kind == "pypi":
-        return str(payload["info"]["version"])
     raise ValueError(f"no upstream lookup for source kind {source.kind}")
 
 
@@ -174,7 +151,7 @@ def build_report(manifest: dict[str, Any], *, names: list[str] | None = None,
             except Exception as lookup_error:  # noqa: BLE001
                 error = describe_error(lookup_error)
         reports.append(PinReport(name=name, pinned=pinned, latest=latest, status=compare(pinned, latest),
-                                 source=source, cutoff=resolution_cutoff(config), error=error))
+                                 source=source, error=error))
     return reports
 
 
@@ -183,12 +160,11 @@ def render_json(reports: list[PinReport]) -> str:
 
 
 def render_text(reports: list[PinReport]) -> str:
-    header = ("dependency", "pinned", "latest", "status", "source", "cutoff")
+    header = ("dependency", "pinned", "latest", "status", "source")
     rows = [header]
     for report in reports:
         source = f"{report.source.kind}:{report.source.ident}" if report.source.url else "none"
-        cutoff = f"{report.cutoff['flag']} {report.cutoff['value']}" if report.cutoff else "-"
-        rows.append((report.name, report.pinned, report.latest or "unknown", report.status, source, cutoff))
+        rows.append((report.name, report.pinned, report.latest or "unknown", report.status, source))
     widths = [max(len(row[column]) for row in rows) for column in range(len(header) - 1)]
     lines = ["  ".join([*(cell.ljust(width) for cell, width in zip(row[:-1], widths)), row[-1]]).rstrip()
              for row in rows]
@@ -198,5 +174,5 @@ def render_text(reports: list[PinReport]) -> str:
     behind = [report.name for report in reports if report.status == "behind"]
     lines += ["", f"{len(behind)} of {len(reports)} pins behind upstream"
               + (f": {', '.join(behind)}" if behind else "")
-              + ". Read-only report: moving a pin is a manifest change (version, URLs, SHA-256, cutoff)."]
+              + ". Read-only report: moving a pin is a manifest change (version, URLs, SHA-256)."]
     return "\n".join(lines)

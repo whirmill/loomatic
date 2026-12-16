@@ -156,8 +156,8 @@ class DependenciesMixin:
         installer_config: dict[str, Any],
     ) -> None:
         method = installer_config.get("method")
-        if method in ("package", "package-list"):
-            packages = [installer_config["package"]] if method == "package" else list(installer_config["packages"])
+        if method == "package":
+            packages = [installer_config["package"]]
             if self.defer_sudo_packages(name, installer_name, packages):
                 return
             self.platform.prepare_installer(installer_name, self.runner.run, self.runner.dry_run)
@@ -169,12 +169,6 @@ class DependenciesMixin:
             # --adopt: an app already in /Applications (installed by hand) is taken over, not refused or reinstalled.
             adopt = ["--adopt"] if installer_config.get("adopt") else []
             self.runner.run(["brew", "install", "--cask", *adopt, installer_config["package"]])
-            return
-        if method == "download-binary":
-            self.install_downloaded_binary(
-                url=self.download_url_for_host(installer_config),
-                binary=installer_config["binary"],
-            )
             return
         if method == "download-file":
             self.install_downloaded_file(
@@ -255,13 +249,9 @@ class DependenciesMixin:
             method = installer_config.get("method")
             if method == "package":
                 return f"{installer_name} install {installer_config['package']}"
-            if method == "package-list":
-                return f"{installer_name} install " + " ".join(installer_config["packages"])
             if method == "brew-cask":
                 adopt = "--adopt " if installer_config.get("adopt") else ""
                 return f"brew install --cask {adopt}{installer_config['package']}"
-            if method == "download-binary":
-                return f"download {installer_config['binary']} from {self.download_url_for_host(installer_config)} into ~/.local/bin"
             if method == "archive-release":
                 return (
                     f"download {installer_config['name']} {installer_config['version']} "

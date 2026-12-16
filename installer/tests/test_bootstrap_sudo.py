@@ -46,7 +46,7 @@ done
 
 def dependency(command: str, installer: str, *, requires: list[str] | None = None) -> dict[str, Any]:
     config: dict[str, Any] = {"detect_commands": [command],
-                              "installers": {installer: {"method": "package-list", "packages": [command]}}}
+                              "installers": {installer: {"method": "package", "package": command}}}
     if requires:
         config["requires"] = requires
     return config
@@ -216,7 +216,7 @@ class UnattendedSudoTests(unittest.TestCase):
             "plat.key, plat.installer_priority = 'linux', ('apt-get', 'dnf', 'yay', 'pacman', 'brew')\n"
             "manifest = {'components': {}, 'dependencies': {'fake-aptpkg': {\n"
             "    'detect_commands': ['fake-aptpkg'],\n"
-            "    'installers': {'apt-get': {'method': 'package-list', 'packages': ['fake-aptpkg']}},\n"
+            "    'installers': {'apt-get': {'method': 'package', 'package': 'fake-aptpkg'}},\n"
             "}}}\n"
             "with mock.patch.object(bootstrap, 'load_manifest', return_value=manifest), \\\n"
             "     mock.patch('bootstrap_app.selection.detect_platform', return_value=plat), \\\n"
