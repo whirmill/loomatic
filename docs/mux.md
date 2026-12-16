@@ -73,12 +73,12 @@ provider; the lane engine calls `mux_provider.LaneProvider`, the `Provider` prim
 `submit`, `wait_state`, `open_lane`, `start_agent`, `close_lane`, ...): its backends are the providers themselves
 (`mux_lane/backend_rex.py`'s `RexBackend` is a `RexProvider`, `backend_herdr.py`'s `HerdrBackend` a `HerdrProvider`, on
 the lane's route), and the event streams (`RexStream`, `HerdrStream`) are the providers' (`Provider.events`; a stream's
-failure carries the code `events_unavailable`). `mux-service` and `mux-layout` follow in the later phases of
+failure carries the code `events_unavailable`, readable by `mux_provider.code_of` whatever the tool's error factory). `mux-service` and `mux-layout` follow in the later phases of
 [#211](https://github.com/whirmill/loomatic/issues/211). A capability can change what the generic logic does, never
 how: a job's end notifies with `--notify` where the provider shows a program's status by itself (`program-status`,
 Rex), and always where it does not (Herdr). Tests: the provider contract suite
 (`tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and per capability over the Rex and
-Herdr subprocess fakes, the cases every provider keeps alike over the in-memory fake too), the generic suites in process against the in-memory fake provider
+Herdr subprocess fakes, the cases every provider keeps alike over the in-memory fake too, and the lane provider's cases over the lane backends and the fake), the generic suites in process against the in-memory fake provider
 (`tools/mux/tests/fakes/fake_provider.py`: `test_mux_job_generic.py`, `test_mux_provider_tools.py`, and the lane engine's
 `tools/mux/tests/lane/test_lane_generic.py`: start, send, wait, watch, read, result, status and close with the fake
 standing in for each backend), and one live smoke
