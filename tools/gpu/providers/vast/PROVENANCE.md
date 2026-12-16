@@ -37,7 +37,7 @@ The original package's `SHA256SUMS` was verified again before the import.
   from a file (for `vast-llm extend`), key never printed.
 - `connect-pi.sh` → `vast-llm tunnel` and `vast-llm pi-sync`: a loopback `-L` tunnel, and the Pi
   provider added without touching the others (merge shared with colab-llm).
-- `/vast` in Pi (`pi-packages/pi-gpu/vast`) and the opt-in `vast-llm` bootstrap component follow
+- `/gpu vast` in Pi (`pi-packages/pi-gpu`, formerly `/vast` in its own extension) and the opt-in `vast-llm` bootstrap component follow
   the colab-llm pattern; they did not exist in the trial.
 - Renting, manual from the console in the trial, is automated with the official CLI
   `vastai==1.8.3` (isolated with `uvx`), always with an explicit offer ID, deadline and confirmation.

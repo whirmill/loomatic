@@ -221,7 +221,10 @@ jqi 'if (.packages | type) == "array" then
 The baseline lists `./packages/pi-loomatic-core` and `./packages/pi-engram-memory` in their place, and the next sync
 adds them. A GPU kit that was active (its plain `./packages/pi-<kit>` entry) loads now through the one `pi-gpu`
 package: install its component again (`installer/sync.py install --yes --components colab-llm`, `vast-llm` or
-`azure-llm`), which adds `<kit>/index.ts` to the `./packages/pi-gpu` entry's `extensions` filter.
+`azure-llm`), which adds the package's one extension, `index.ts` (`/gpu <provider>`, #227), to the
+`./packages/pi-gpu` entry's `extensions` filter; the same sync drops the per-kit `colab/index.ts`, `vast/index.ts` and
+`azure/index.ts` of before #227 from that filter and removes their unmodified installed files, so nothing is left to
+clean by hand.
 
 The models the curated picker dropped: their `enabledModels` entry and their `modelThinkingLevels` entry, at any level:
 
