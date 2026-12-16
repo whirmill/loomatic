@@ -493,8 +493,8 @@ class RexProvider:
         except Exception as error:
             text = str(error).lower()
             if getattr(error, "status", None) == client.NOT_FOUND and "session" in text and "not found" in text:
-                gone = self._raise(str(error), client.NOT_FOUND)
-                gone.code = WORKSPACE_GONE  # type: ignore[attr-defined]  # the documented code, whatever the factory
+                gone = coded_error(self.error, str(error), WORKSPACE_GONE)  # the documented code, whatever the factory
+                gone.status = client.NOT_FOUND  # type: ignore[attr-defined]
                 raise gone from None
             raise
         block = str((created.get("block_ids") or [""])[0])
