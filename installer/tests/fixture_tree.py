@@ -105,10 +105,14 @@ def copy_fixture_repo(destination: Path) -> Path:
 
 def fixture_repo() -> Path:
     """The shared fixture repository of this test process, built once: never write into it. The checkout itself
-    when TREES is "checkout"."""
+    when TREES is "checkout"; any other value of it is refused (fails closed: a typo never runs the fixture in place
+    of the real trees)."""
     global _shared
-    if os.environ.get(TREES) == "checkout":
+    trees = os.environ.get(TREES, "")
+    if trees == "checkout":
         return CHECKOUT
+    if trees:
+        raise ValueError(f"{TREES}={trees!r}: unset it (the fixture repository) or set it to 'checkout'")
     if _shared is None:
         holder = Path(tempfile.mkdtemp(prefix="installer-fixture-repo-")).resolve()
         atexit.register(shutil.rmtree, holder, True)
