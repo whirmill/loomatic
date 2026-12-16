@@ -151,7 +151,7 @@ class PinSelectionTests(unittest.TestCase):
             mock.patch.object(BootstrapApp, "install_package_lists", return_value=None),
             mock.patch.object(BootstrapApp, "install_pi_extensions", return_value=None),
             mock.patch.object(BootstrapApp, "report_skipped_local_pi_dependencies", return_value=None),
-            mock.patch.object(BootstrapApp, "install_antigen", return_value=None),
+            mock.patch.object(BootstrapApp, "check_antigen", return_value=None),
             mock.patch.object(BootstrapApp, "clear_zsh_runtime_artifacts", return_value=None),
             mock.patch.object(BootstrapApp, "ensure_local_templates", return_value=None),
             mock.patch.object(BootstrapApp, "print_next_steps", return_value=None),

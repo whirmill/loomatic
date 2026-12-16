@@ -323,6 +323,8 @@ RETIRED = {
     # Node: nvm retired for mise's node (F7), which the pi component brings; Pi and the Playwright CLI moved to mise.
     "nvm": ["pi"], "pi-coding-agent": ["pi"], "playwright-cli": ["browser-debug"],
     **{name: [name] for name in ("herdr", "rex", "herdr-app")}, "herdr-core": [],
+    # Antigen: a manual prerequisite with a sha256 check (F5, stage 8f), no longer fetched by the installer.
+    "antigen": [],
     **{name: [name] for name in ("dive", "tfswitch", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash",
                                  "1password-cli")},
     "argocd": ["kubernetes-azure"], "az-log-analytics": [], "azure-cli": ["kubernetes-azure"], "helm": ["kubernetes-azure"],

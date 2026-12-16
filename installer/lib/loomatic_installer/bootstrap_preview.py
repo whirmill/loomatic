@@ -92,7 +92,7 @@ def build_preview(
             "Target paths and symlinks were not inspected. This is not a diff, a preflight or a safety check.",
             "Destinations are not exhaustive: custom merges, retirements, backups and other install effects "
             "are not projected. Runtime path overrides are not evaluated.",
-            "Dependency availability, installer choice and conditional actions (such as zsh's Antigen install) "
+            "Dependency availability, installer choice and conditional actions (such as zsh's Antigen check) "
             "are not evaluated. These are candidates, not predictions of what will be installed.",
         ],
     }

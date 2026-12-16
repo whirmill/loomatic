@@ -116,20 +116,6 @@ class BootstrapDownloadSafetyTests(unittest.TestCase):
             else:
                 raise AssertionError("digest mismatch was accepted")
 
-    def test_antigen_uses_verified_manifest_download(self) -> None:
-        root = Path(__file__).resolve().parents[2]
-        from bootstrap import load_manifest
-
-        manifest = load_manifest(root / "installer/manifest.toml")
-        installer = manifest["dependencies"]["antigen"]["installers"]["default"]
-        with tempfile.TemporaryDirectory() as raw_home:
-            app = BootstrapApp(repo_root=root, home=Path(raw_home), manifest=manifest, dry_run=False)
-            with patch("bootstrap_downloads.fetch", return_value=b"antigen") as verified_fetch:
-                app.install_antigen()
-            verified_fetch.assert_called_once_with(installer["url"], sha256=installer["sha256"])
-            target = Path(raw_home) / ".antigen/antigen.zsh"
-            ensure(target.read_bytes() == b"antigen", "Antigen was not written from the verified download")
-
     def test_archive_release_is_staged_and_renamed_into_place(self) -> None:
         install = dict(url="https://example.invalid/tool.tar.gz", name="tool", version="1.0.0",
                        binary_path="pkg/tool", command="tool", ignore_detected_command=True)

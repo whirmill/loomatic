@@ -61,15 +61,6 @@ class BootstrapManifestTests(unittest.TestCase):
         issues = validate_manifest(manifest)
         ensure(not issues, f"repository manifest has supply-chain issues: {issues}")
 
-    def test_antigen_is_pinned_and_checksum_verified(self) -> None:
-        root = Path(__file__).resolve().parents[2]
-        installer_config = load_manifest(root / "installer/manifest.toml")["dependencies"]["antigen"]["installers"]["default"]
-        revision = installer_config["revision"]
-        ensure(installer_config["method"] == "download-file", "Antigen does not use the verified file installer")
-        ensure(len(revision) == 40, "Antigen is not pinned to an immutable commit")
-        ensure(revision in installer_config["url"], "Antigen URL does not use its pinned commit")
-        ensure(len(installer_config["sha256"]) == 64, "Antigen does not have a SHA-256 digest")
-
     def test_harness_pins_are_exact_and_validated(self) -> None:
         from copy import deepcopy
         root = Path(__file__).resolve().parents[2]
@@ -271,9 +262,9 @@ class BootstrapManifestTests(unittest.TestCase):
                 "components": {"zsh": {"kind": "sync", "sync_roots": [{"source": "selected"}]}},
                 "dependencies": {"antigen": {}, "unrelated": {}},
             }
-            # An explicit install preflights the zsh component's implicit Antigen and installs it; a configuration-only
-            # one (#171, 8.1) preflights no dependency and only checks Antigen is there, to name it when it is not.
-            for skip, expected in ((False, ["antigen", "antigen"]), (True, ["antigen"])):
+            # Antigen is a manual prerequisite (F5, #171): the zsh component selects no dependency, so neither an
+            # explicit nor a configuration-only install preflights or installs one (check_antigen names it instead).
+            for skip, expected in ((False, []), (True, [])):
                 zsh_app = BootstrapApp(repo_root=root, home=root / "home", manifest=zsh_manifest, dry_run=True)
                 zsh_probes: list[str] = []
                 zsh_app.is_dependency_present = lambda name, config, probes=zsh_probes: probes.append(name) or True

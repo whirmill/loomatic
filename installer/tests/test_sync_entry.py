@@ -37,7 +37,7 @@ for arg in "$@"; do
 done
 exec '{real}' "$@"
 """
-# Any download through Python's urllib (antigen's, a release archive's) fails fast instead of reaching the network.
+# Any download through Python's urllib (a release archive's) fails fast instead of reaching the network.
 NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
                                                       "all_proxy", "ALL_PROXY")}
 # A python3 that runs the script it is given as Python 3.9 would see itself, on the real interpreter: macOS's
@@ -182,6 +182,14 @@ class SyncEntryTests(unittest.TestCase):
     def sync(self, *args: str) -> subprocess.CompletedProcess[str]:
         # -I -S: no site-packages (the workspace's editable loomatic-installer), no PYTHONPATH, no script directory.
         return run([sys.executable, "-I", "-S", str(SYNC), *args], self.home, self.path)
+
+    def assert_antigen_manual_step(self, stdout: str) -> None:
+        """One line names antigen as a manual step with the documented command: bin/antigen.zsh at the pinned commit,
+        checked against its sha256 (docs/bootstrap.md, antigen)."""
+        named = [line for line in stdout.splitlines() if line.startswith("[bootstrap] Manual step: antigen ")]
+        self.assertEqual(len(named), 1, stdout[-4000:])
+        self.assertIn("/235311dbd282bd18dce1e965b3e9ffb13af04da2/bin/antigen.zsh", named[0])
+        self.assertIn("0f4e32690e75ec2839dacfc2f63447a2a1fe80767f24a1210fa318ff2ae5035e", named[0])
 
     def test_sync_installs_on_the_standard_library_alone_without_uv(self) -> None:
         result = self.sync("install", "--yes", "--skip-dependency-install", "--components", "git",
@@ -359,11 +367,13 @@ class SyncEntryTests(unittest.TestCase):
                 # One line per skipped effect, naming the explicit command; the package lists' steps (brew bundle,
                 # the distro-package check, mise install, uv tool install) are one effect.
                 skipped = [line for line in done.stdout.splitlines() if line.startswith("[bootstrap] Configuration only: ")]
-                for effect in ("dependency installation", f"CPython {pin}", "antigen", "npm ci", "package lists"):
+                for effect in ("dependency installation", f"CPython {pin}", "npm ci", "package lists"):
                     named = [line for line in skipped if effect in line]
                     self.assertEqual(len(named), 1, f"{effect}: {skipped}")
                     self.assertIn("installer/sync.py ", named[0])
-                self.assertEqual(len(skipped), 5, skipped)
+                self.assertEqual(len(skipped), 4, skipped)
+                # Antigen is a manual prerequisite (F5), named on every run with its documented command.
+                self.assert_antigen_manual_step(done.stdout)
                 # The language servers' package-list entries are among the skipped ones.
                 lists = next(line for line in skipped if "package lists" in line)
                 for entry in ("npm:basedpyright", "github:tamasfe/taplo", "go:golang.org/x/tools/gopls", "marksman",
@@ -398,7 +408,7 @@ class SyncEntryTests(unittest.TestCase):
                 (home / RECORDED).symlink_to(sys.executable)
         # An explicit install on the same home still runs the package effects: the dependencies' first (Worktrunk's
         # verified archive, which every harness selects, refused here: no network), and (its dependencies present) the
-        # pinned CPython through uv and antigen's download.
+        # pinned CPython through uv; antigen stays a manual step.
         calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace(" --skip-dependency-install", "")], home, path,
                        extra=NO_NETWORK)
@@ -413,8 +423,10 @@ class SyncEntryTests(unittest.TestCase):
         output = (explicit.stdout + explicit.stderr)[-4000:]
         self.assertIn(f"uv python install {pin} --install-dir {home / PINNED_PYTHON_DIR}",
                       calls.read_text() if calls.exists() else "", output)
-        self.assertIn("Downloading verified file from https://raw.githubusercontent.com/zsh-users/antigen/",
-                      explicit.stdout, output)
+        # Antigen is a manual prerequisite (F5): an explicit install names its documented command and fetches nothing.
+        self.assert_antigen_manual_step(explicit.stdout)
+        self.assertNotIn("zsh-users/antigen", calls.read_text() if calls.exists() else "", output)
+        self.assertFalse((home / ".antigen/antigen.zsh").exists())
         # And the package lists' steps for a component that names their entries (mise install --locked here).
         calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace("--skip-dependency-install",

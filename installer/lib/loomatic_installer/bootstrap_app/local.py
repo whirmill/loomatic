@@ -8,7 +8,6 @@ import shutil
 import stat
 from pathlib import Path
 
-from .core import CONFIGURATION_ONLY
 
 # The zsh completion directories under the home that compinit audits: antigen's tree (its bundles go on fpath)
 # and the fpath entries the managed zsh files add there (dotfiles/zsh/.config/zsh/env.zsh: prepend_fpath).
@@ -18,6 +17,15 @@ ANTIGEN_CACHE = (".antigen/init.zsh", ".antigen/init.zsh.zwc")
 # The oh-my-zsh repository Antigen's `use oh-my-zsh` and bare `bundle NAME` resolve to, under either name.
 _OMZ_REPOS = {"robbyrussell/oh-my-zsh", "ohmyzsh/ohmyzsh"}
 _DIRECTIVE = re.compile(r"^\s*antigen\s+(use|bundle|theme)\s+([^\s#]+)")
+# Antigen is a manual prerequisite (F5, #171; docs/bootstrap.md, antigen): its self-contained bin/antigen.zsh at the
+# v2.3.0 commit, checked against its sha256. The repository root's antigen.zsh is an 84-byte loader that sources
+# bin/antigen.zsh beside it, so alone it defines nothing: the real file defines the antigen function.
+ANTIGEN = ".antigen/antigen.zsh"
+ANTIGEN_URL = ("https://raw.githubusercontent.com/zsh-users/antigen/235311dbd282bd18dce1e965b3e9ffb13af04da2/"
+               "bin/antigen.zsh")
+ANTIGEN_SHA256 = "0f4e32690e75ec2839dacfc2f63447a2a1fe80767f24a1210fa318ff2ae5035e"
+ANTIGEN_MAX_BYTES = 1 << 20
+_ANTIGEN_FUNCTION = re.compile(rb"^antigen \(\) \{", re.MULTILINE)
 _RECORD = re.compile(r"^\s*typeset -gaU _ANTIGEN_BUNDLE_RECORD; _ANTIGEN_BUNDLE_RECORD=\((.*)\)\s*$", re.MULTILINE)
 
 
@@ -64,6 +72,26 @@ def cached_antigen_bundles(cache: str) -> set[tuple[str, str]] | None:
     return bundles
 
 
+def antigen_command(platform_key: str) -> str:
+    """The documented command that installs antigen into ~/.antigen (docs/bootstrap.md, antigen), for this platform's
+    sha256 tool."""
+    check = "shasum -a 256 -c -" if platform_key == "darwin" else "sha256sum -c -"
+    return (f"mkdir -p ~/.antigen && curl -fsSL -o ~/.antigen/antigen.zsh.new {ANTIGEN_URL} && echo "
+            f"\"{ANTIGEN_SHA256}  $HOME/.antigen/antigen.zsh.new\" | {check} && "
+            "mv ~/.antigen/antigen.zsh.new ~/.antigen/antigen.zsh")
+
+
+def is_real_antigen(path: Path) -> bool:
+    """Whether path is antigen itself (a regular file of at most ANTIGEN_MAX_BYTES defining the antigen function), not
+    the root loader, an empty placeholder or anything else."""
+    try:
+        if not path.is_file() or path.stat().st_size > ANTIGEN_MAX_BYTES:
+            return False
+        return _ANTIGEN_FUNCTION.search(path.read_bytes()) is not None
+    except OSError:
+        return False
+
+
 class LocalMixin:
     def seed_gitconfig_local_from_existing(self) -> None:
         gitconfig = self.home / ".gitconfig"
@@ -75,15 +103,14 @@ class LocalMixin:
             self.ensure_directory(gitconfig_local.parent)
             shutil.copy2(gitconfig, gitconfig_local)
 
-    def install_antigen(self) -> None:
-        """Antigen for the managed zsh files, then the completion directories hardened. A configuration-only run
-        (skip_dependency_install) downloads nothing: a missing antigen is named with the command that installs it."""
-        if not getattr(self, "skip_dependency_install", False):
-            self.install_dependency("antigen")
-        elif not self.is_dependency_present("antigen", self.dependencies["antigen"]):
-            self.runner.log(f"{CONFIGURATION_ONLY} antigen is not installed (~/.antigen/antigen.zsh), so the managed "
-                            "zsh loads no plugins; install it with: installer/sync.py deps install --yes "
-                            "--dependencies antigen")
+    def check_antigen(self) -> None:
+        """Antigen for the managed zsh files, then the completion directories hardened. Antigen is a manual
+        prerequisite: every install (explicit or configuration-only) checks ~/.antigen/antigen.zsh is the real antigen
+        and otherwise names the documented command; it never fetches antigen itself."""
+        if not is_real_antigen(self.home / ANTIGEN):
+            found = "is only a loader or not antigen" if (self.home / ANTIGEN).exists() else "is missing"
+            self.runner.log(f"Manual step: antigen (~/{ANTIGEN}) {found}, so the managed zsh loads no plugins; install "
+                            f"it (docs/bootstrap.md, antigen): {antigen_command(self.platform.key)}")
         self.harden_zsh_completion_directories()
 
     def zsh_audited_directories(self) -> list[Path]:

@@ -32,6 +32,7 @@ actionlint = ["agent-shell"]
 agent-checks = ["agent-shell"]
 agent-search = ["agent-shell"]
 agent-shell = ["agent-shell"]
+antigen = []
 antigravity-cli = ["antigravity"]
 argocd = ["kubernetes-azure"]
 ast-grep = ["agent-shell"]
@@ -116,7 +117,7 @@ yq = ["agent-shell"]
 kind = "sync"
 group = "shell"
 description = "Shell profile, environment wiring, prompt config, and shared interactive defaults."
-consequences = ["Backs up conflicting shell dotfiles before replacing them; ~/.config/zsh/secrets.zsh stays machine-local (only example/template files are seeded).", "Installs Antigen if it is missing so the managed profile can resolve its plugin stack (an explicit install; the configuration-only sync, --skip-dependency-install, names the command instead).", "Clears stale zsh caches after sync so the new config starts from a clean runtime state.", "Moves the Antigen bundle cache (~/.antigen/init.zsh and .zwc) into the run's backup when ~/.zshrc changes or the cache records other bundles than the managed .zshrc, so Antigen rebuilds it at the next shell.", "Removes group and other write from the real directories under ~/.antigen and the managed zsh fpath directories under the home (~/.docker/completions and its parent), so compinit never reports them as insecure under a umask of 002; symlinks are not followed and nothing outside the home is touched."]
+consequences = ["Backs up conflicting shell dotfiles before replacing them; ~/.config/zsh/secrets.zsh stays machine-local (only example/template files are seeded).", "Antigen is a manual prerequisite (docs/bootstrap.md, antigen: its pinned bin/antigen.zsh checked against its sha256): every install, explicit or configuration-only, checks that ~/.antigen/antigen.zsh is the real antigen (it defines the antigen function, which the 84-byte loader of the repository root does not) and otherwise names that command; it never fetches antigen itself.", "Clears stale zsh caches after sync so the new config starts from a clean runtime state.", "Moves the Antigen bundle cache (~/.antigen/init.zsh and .zwc) into the run's backup when ~/.zshrc changes or the cache records other bundles than the managed .zshrc, so Antigen rebuilds it at the next shell.", "Removes group and other write from the real directories under ~/.antigen and the managed zsh fpath directories under the home (~/.docker/completions and its parent), so compinit never reports them as insecure under a umask of 002; symlinks are not followed and nothing outside the home is touched."]
 targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh"]
 backup_targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh/env.zsh", "~/.config/zsh/secrets.zsh.example", "~/.zshrc.local.example"]
 
@@ -159,6 +160,24 @@ backup = true
 [[components.zsh.sync_roots]]
 source = "dotfiles/zsh/.zshrc.local.example"
 target = "~/.zshrc.local.example"
+type = "file"
+backup = true
+
+# The access-only profile's login wiring (installer/profiles/access-only.toml, #171): a host without root cannot make
+# zsh its login shell with chsh, so a login bash starts it.
+[components.bash-login]
+kind = "sync"
+group = "shell"
+label = "zsh from bash's login"
+description = "A ~/.bash_profile that reads ~/.profile, then starts zsh (~/.local/bin/zsh, else zsh on PATH) for interactive login shells, for a host whose login shell stays bash (the access-only profile)."
+consequences = ["Backs up and replaces ~/.bash_profile: a login bash reads it instead of ~/.profile, so it reads ~/.profile first; machine-local login lines belong in ~/.profile.", "An interactive login bash becomes zsh (exec zsh -l, SHELL set) when ~/.local/bin/zsh or a zsh on PATH starts; a zsh that fails to start leaves bash as it was. Non-interactive logins (ssh HOST COMMAND, a Rex or Herdr server started over SSH) stay bash. `ssh -t HOST bash --noprofile` skips it."]
+installed_marker = "~/.local/state/loomatic/bash-login.installed"
+targets = ["~/.bash_profile", "~/.local/state/loomatic/bash-login.installed"]
+backup_targets = ["~/.bash_profile"]
+
+[[components.bash-login.sync_roots]]
+source = "dotfiles/bash/.bash_profile"
+target = "~/.bash_profile"
 type = "file"
 backup = true
 
@@ -978,20 +997,6 @@ package = "zsh"
 [dependencies.zsh.installers.pacman]
 method = "package"
 package = "zsh"
-
-[dependencies.antigen]
-group = "shell"
-description = "Antigen plugin manager for the managed zsh configuration."
-detect_paths = ["~/.antigen/antigen.zsh"]
-consequences = ["Downloads the official antigen.zsh from the immutable v2.3.0 source commit into ~/.antigen.", "Verifies the downloaded script against the recorded SHA-256 before writing it."]
-
-[dependencies.antigen.installers.default]
-method = "download-file"
-version = "v2.3.0"
-revision = "235311dbd282bd18dce1e965b3e9ffb13af04da2"
-url = "https://raw.githubusercontent.com/zsh-users/antigen/235311dbd282bd18dce1e965b3e9ffb13af04da2/antigen.zsh"
-target = "~/.antigen/antigen.zsh"
-sha256 = "2c0b2e0f045cd2019c945714267959289ee0200ffad0f3324b0bf5c0c1c156f6"
 
 [dependencies.rex-app]
 group = "terminal"
