@@ -109,7 +109,9 @@ def status(args: argparse.Namespace) -> int:
             situation = lane_situation(name, pane, agent_state, agent_error, bool(result_file), fresh and result,
                                        marker, note,
                                        listing=listing)
-        armed = running_wait(state_path(name, ".pid"), name) or running_wait(state_path(name, ".watch"), name)
+        # A wait here, or one another machine forwarded here (held there: its `.remote-pid`, forwarded.py).
+        armed = (running_wait(state_path(name, ".pid"), name) or running_wait(state_path(name, ".watch"), name)
+                 or running_wait(state_path(name, ".remote-pid"), name))
         job = situation.job if situation else None
         told_result, owed = delivery(marker, fresh, result_file, situation)
         marks = []

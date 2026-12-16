@@ -546,6 +546,32 @@ class ForwardedWaitTests(ForwardTestCase):
         self.assertEqual(list((self.peer / ".forwarded").iterdir()), [])
 
 
+    def test_a_held_wait_there_counts_as_armed_in_status_there_and_here(self) -> None:
+        self.start()
+        wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "fix-x", "--foreground", "--timeout-min", "1",
+                                 "--until-file", str(self.base / "never.md")],
+                                env={**self.env, "FAKE_STATE": "working"}, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(hygiene.end_group, wait)
+        marker = self.peer / "fix-x.remote-pid"
+        deadline = time.monotonic() + 15
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(marker.is_file(), "no .remote-pid there names the held wait")
+        # On box2 itself (its own status: no pane variable, its state) and here (the fan-out to box2).
+        there = self.run_tool("status", "--json", "--all", XDG_STATE_HOME=str(self.peer.parent), FAKE_ON_PEER="1",
+                              FAKE_STATE="working", HERDR_PANE_ID="")
+        here = self.run_tool("status", "--json", FAKE_STATE="working")
+        for label, out in (("there", there), ("here", here)):
+            self.assertEqual(out.returncode, 0, (label, out.stdout + out.stderr))
+            row = {row["lane"]: row for row in json.loads(out.stdout)}["fix-x"]
+            self.assertTrue(row["wait_armed"], (label, row))
+            self.assertNotIn("NO WAIT ARMED", row["marks"], (label, row))
+            self.assertFalse(any("no wait is armed" in warning for warning in row["warnings"]), (label, row))
+        os.killpg(wait.pid, signal.SIGTERM)
+        wait.wait(timeout=20)
+
+
 class ForwardedRouteTests(ForwardTestCase):
     """Role resolution here; billing, login and trust there, under the rules the plan names."""
 
