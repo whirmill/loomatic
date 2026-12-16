@@ -23,6 +23,7 @@ import base64
 import contextlib
 import json
 import os
+import secrets
 import shlex
 import shutil
 import socket
@@ -309,8 +310,8 @@ def caller() -> dict:
     return data
 
 
-def envelope(command: Command, target: Target) -> dict:
-    return {"interface": FORWARD_INTERFACE, "argv": command.argv, "backend": target.backend,
+def envelope(command: Command, target: Target, nonce: str) -> dict:
+    return {"interface": FORWARD_INTERFACE, "nonce": nonce, "argv": command.argv, "backend": target.backend,
             "caller": {**caller(), "target": target.label, **command.caller},
             "files": command.files, "cursors": command.cursors, "expect": command.expect, "start": command.start,
             "held": command.held}
@@ -352,7 +353,8 @@ def call(target: Target, command: Command, *, timeout: float, relay: bool,
     target never ran it: unreachable, no zsh, no lane there, a lane that predates forwarding, another interface."""
     for lane in command.lanes:
         command.cursors.setdefault(lane, cursor(lane))
-    line = json.dumps(envelope(command, target), ensure_ascii=False) + "\n"
+    nonce = secrets.token_hex(16)  # the trailer that echoes it is the target's own (forwarded.trailer)
+    line = json.dumps(envelope(command, target, nonce), ensure_ascii=False) + "\n"
     argv = forward_argv(target)
     out: list[str] = []
     err: list[str] = []
@@ -363,7 +365,10 @@ def call(target: Target, command: Command, *, timeout: float, relay: bool,
             if raw.startswith(TRAILER):
                 with contextlib.suppress(ValueError):
                     data = json.loads(raw[len(TRAILER):])
-                    if isinstance(data, dict):
+                    # This call's nonce; or none on a refusal sent before the envelope was read (another interface,
+                    # an unreadable envelope), which applies nothing here.
+                    if isinstance(data, dict) and (data.get("nonce") == nonce or (
+                            "nonce" not in data and data.get("error") in ("interface", "envelope"))):
                         trailer.append(data)
                 continue
             out.append(raw)

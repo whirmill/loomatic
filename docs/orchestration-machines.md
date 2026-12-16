@@ -53,7 +53,8 @@ checkout under test) and writes one JSON line on its stdin, the envelope: the co
 words never cross a shell), the launcher's backend, the caller (its machine label, its pane, its lane for a coordinator
 lane, the target label), the local files the command reads (`--task`, `--file`, put's source) inline, the caller's
 cursors (below) and, for `start`, the route resolved here. The command runs there as a local one and prints its output;
-its last stdout line, the trailer, carries its exit code and what changed in the caller's records.
+its last stdout line, the trailer, carries its exit code and what changed in the caller's records, and echoes the
+envelope's per-call nonce: the caller takes no other trailer-like line (one the command printed from a pane or a file).
 
 - `lane start <name> --machine <label> --kind … --cwd <path there>`: the role is resolved on the coordinator (its
   route, the quota markers and the declared fallback, never re-resolved there) and the resolved tuple and role label

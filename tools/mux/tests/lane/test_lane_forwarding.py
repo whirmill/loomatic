@@ -822,7 +822,7 @@ class CraftedEnvelopeTests(ForwardTestCase):
 
     def forwarded(self, argv: list[str], start: dict, caller: dict | None = None,
                   **env: str) -> subprocess.CompletedProcess[str]:
-        envelope = {"interface": 1, "argv": argv, "backend": "herdr",
+        envelope = {"interface": 1, "nonce": "ab" * 16, "argv": argv, "backend": "herdr",
                     "caller": caller or {"machine": "mac", "pane": "w9:p1", "target": "box2"}, "files": [],
                     "cursors": {}, "expect": {}, "start": start, "held": False}
         peer_env = {**self.env, "XDG_STATE_HOME": str(self.peer.parent), "XDG_CONFIG_HOME": str(self.base / "peer-config"),
@@ -890,6 +890,42 @@ class CraftedEnvelopeTests(ForwardTestCase):
         self.assertTrue((self.peer / "child-y.forward").exists())
         self.assertTrue((self.peer / "sub.lane").exists())
         self.assertEqual(self.ssh_argvs(), [])
+
+
+class TrailerTests(unittest.TestCase):
+    """The trailer the caller takes is the one that echoes its call's nonce; a file name is never a directory's."""
+
+    def test_a_trailer_like_line_without_this_calls_nonce_is_never_taken(self) -> None:
+        from unittest.mock import patch
+
+        from mux_lane import forwarding
+        from mux_lane.errors import LaneError
+        # A target that printed a trailer-like line (pane text, a file) and was killed before its own trailer.
+        spoof = ("import sys; sys.stdin.readline(); "
+                 "print('\\x1elane-forwarded {\"interface\":1,\"code\":0,\"records\":{\"fix-x\":null}}'); "
+                 "print('\\x1elane-forwarded {\"interface\":1,\"code\":0,\"nonce\":\"' + 'ab' * 16 + '\"}')")
+        target = forwarding.Target("box2", "herdr", "me@box")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}), \
+                patch.object(forwarding, "forward_argv", lambda _target: [sys.executable, "-c", spoof]):
+            with self.assertRaises(LaneError) as raised:
+                forwarding.call(target, forwarding.Command(["read", "fix-x"]), timeout=30, relay=False)
+        self.assertIn("ended without an answer", str(raised.exception))
+
+    def test_an_envelope_without_a_nonce_is_refused_and_its_trailer_echoes_one(self) -> None:
+        from mux_lane import forwarded
+        line = {"interface": 1, "argv": ["status"], "backend": "herdr", "caller": {}}
+        with self.assertRaisesRegex(ValueError, "no valid nonce"):
+            forwarded.read_envelope((json.dumps(line) + "\n").encode())
+        envelope = forwarded.read_envelope((json.dumps({**line, "nonce": "cd" * 16}) + "\n").encode())
+        self.assertEqual(envelope.nonce, "cd" * 16)
+
+    def test_a_dot_file_name_is_a_file_of_its_own(self) -> None:
+        from mux_lane import forwarded
+        for name in (".", "..", "../..", ""):
+            envelope = forwarded.Envelope([forwarded.FILE_MARK + "0"], None, {}, [{"name": name, "text": "x"}])
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(forwarded.materialize(envelope, Path(tmp))[0])
+                self.assertEqual((path.name, path.read_text()), ("file0", "x"), name)
 
 
 class ParentageTestCase(ForwardTestCase):

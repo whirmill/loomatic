@@ -221,7 +221,8 @@ def test_forwarded_wire_runs_lane_forwarded_with_its_interface_and_backend(backe
 
 def run_forwarded(env: dict[str, str], envelope: dict) -> tuple[subprocess.CompletedProcess[str], dict]:
     """`lane forwarded --interface 1` with this envelope on stdin: (the run, its trailer)."""
-    proc = subprocess.run([str(LANE), "forwarded", "--interface", "1"], input=json.dumps(envelope) + "\n",
+    proc = subprocess.run([str(LANE), "forwarded", "--interface", "1"],
+                          input=json.dumps({"nonce": "0" * 32, **envelope}) + "\n",
                           env=env, capture_output=True, text=True, timeout=30)
     last = proc.stdout.rstrip("\n").split("\n")[-1]  # str.splitlines would also split at the trailer's \x1e
     assert last.startswith("\x1elane-forwarded "), f"no trailer: {proc.stdout!r} {proc.stderr!r}"
