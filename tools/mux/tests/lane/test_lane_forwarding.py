@@ -62,10 +62,11 @@ echo "usage: lane [-h] <command> ..." >&2
 echo "lane: error: argument <command>: invalid choice: 'forwarded' (choose from 'start', 'close', 'remote')" >&2
 exit 2
 '''
-# A Pi that logs each call (with where it ran) and is logged in.
+# A Pi that logs each call (with where it ran) and is logged in, except on box2 with FAKE_PEER_PI_LOGGED_OUT.
 FAKE_PI = '''#!/bin/sh
 if [ -n "$FAKE_ON_PEER" ]; then where=box2; else where=local; fi
 echo "$where: pi $*" >> "$FAKE_DIR/pi.log"
+if [ -n "$FAKE_ON_PEER" ] && [ -n "$FAKE_PEER_PI_LOGGED_OUT" ]; then echo '{"status": "not_ready"}'; exit 1; fi
 echo '{"status": "ready"}'
 '''
 # claude: logged in, except on box2 with FAKE_PEER_LOGGED_OUT.
@@ -735,6 +736,26 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertIn("left unanswered: no checkout with origin github.com/example-user/example-repo is trusted in "
                       "the coordinator's Claude config (on mac)", refused.stderr)
         self.assertFalse((self.base / "trusted").exists())
+
+
+    def test_a_fallback_from_pi_to_claude_forwards_the_coordinators_trust(self) -> None:
+        # The primary (Pi: no trust dialog) is refused there for its login; the Claude fallback still gets the
+        # coordinator's trust decision, never the Pi attempt's empty one.
+        self.claude_trusts(self.base / "home", self.origin_repo)
+        self.claude_trusts(self.peer_home, None)
+        self.tables('[roles.review]\nkind = "pi"\nmodel = "openai-codex/gpt-x"\n\n[roles.review.fallback]\n'
+                    'kind = "claude"\nmodel = "claude-a"\n', PEER_ROUTES)
+        lane_cwd = self.base / "lane-checkout"
+        shutil.copytree(self.origin_repo, lane_cwd)
+        started = self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(lane_cwd), "--machine", "box2",
+                                FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_PEER_PI_LOGGED_OUT="1",
+                                FAKE_TRUST="1")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn("FALLBACK: role review: pi / openai-codex/gpt-x -> claude / claude-a", started.stdout)
+        self.assertIn(f"workspace trust accepted: the coordinator's Claude (on mac) trusts {self.origin_repo}",
+                      started.stdout)
+        self.assertTrue((self.base / "trusted").exists())
+        self.assertEqual(self.peer_record()["kind"], "claude")
 
 
 class ForwardedParentageTests(ForwardTestCase):

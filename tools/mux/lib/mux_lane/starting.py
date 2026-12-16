@@ -633,13 +633,17 @@ def forward_start(args: argparse.Namespace) -> int:
             own = own_pane()
             session = current().workspace_label(own.get("workspace_id"))
     plan = getattr(args, "route_plan", None)
-    trust: dict[str, str] | None = None
+    origins: dict[str, str] | None = None  # the coordinator's trust decision, read once for a kind with a dialog
     started: dict = {}
 
     def attempt(_args: argparse.Namespace) -> dict:
-        nonlocal trust
-        if trust is None:
-            trust = trusted_origins() if args.kind in ("claude", "agy", "codex") else {}
+        nonlocal origins
+        # Per attempt: a fallback (Pi -> Claude) gets the trust decision its own kind needs, never the primary's.
+        trust: dict[str, str] = {}
+        if args.kind in ("claude", "agy", "codex"):
+            if origins is None:
+                origins = trusted_origins()
+            trust = origins
         argv = ["start", args.name, "--kind", args.kind, "--cwd", args.cwd]
         for flag, value in (("--model", args.model), ("--effort", args.effort), ("--workspace", args.workspace),
                             ("--wt-branch", args.wt_branch), ("--base", args.base), ("--resume", args.resume)):
