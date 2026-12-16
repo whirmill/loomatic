@@ -1580,7 +1580,10 @@ history skip in a clone without it, saying so.
   (`~/.config/mise`, a project's `mise.toml`, `.tool-versions` or `.nvmrc` as mise reads them) come first and follow
   `cd` and each prompt. Without mise (an `access-only` home) it does nothing; `LOOMATIC_MISE_ACTIVATE=0` turns it
   off. Rex's CLI (`$REX_BIN_DIR`) stays first. The bootstrap's own tools (mise's Node among them) are links and shims
-  in `~/.local/bin` and need no activation. In this repository's `installer/` directory mise warns that
+  in `~/.local/bin` and need no activation. It exports `MISE_ACTIVATE_SHIMS=false` unless you exported a value: mise
+  2026.11's activation otherwise puts its shims directory first, whose shims of the installer's tools shadow the
+  managed `~/.local/bin` copies the runtime checks require and fail outright in a directory whose `mise.toml` is not
+  trusted. In this repository's `installer/` directory mise warns that
   `installer/mise.toml` is not trusted: it is the installer's list, not a project configuration; `mise trust
   --ignore installer/mise.toml` silences it.
 - Fresh default branch, in interactive TTY shells: starting in, or `cd`-ing

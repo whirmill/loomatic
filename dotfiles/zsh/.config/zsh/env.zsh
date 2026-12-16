@@ -57,10 +57,15 @@ find_up_file() {
 # shims in ~/.local/bin and need none of it. A no-op without mise on PATH (an
 # access-only home) and with LOOMATIC_MISE_ACTIVATE=0. Interactive TTY shells
 # run it from .zshrc, after the plugins; the others from the end of this file.
-# Rex's CLI ($REX_BIN_DIR) stays in front of what mise adds.
+# Rex's CLI ($REX_BIN_DIR) stays in front of what mise adds. Without mise's
+# shims directory (MISE_ACTIVATE_SHIMS=false unless you exported a value; its
+# prompt hook reads it too): it holds shims of the installer's tools, which
+# would shadow the managed ~/.local/bin copies and fail in a directory whose
+# mise.toml is not trusted.
 zsh_mise_activate() {
   emulate -L zsh
   (( ${+commands[mise]} )) && [[ "${LOOMATIC_MISE_ACTIVATE:-1}" != 0 ]] || return 0
+  export MISE_ACTIVATE_SHIMS="${MISE_ACTIVATE_SHIMS-false}"
   eval "$(command mise activate zsh)"
   typeset -ga precmd_functions chpwd_functions
   (( ${precmd_functions[(Ie)zsh_rex_bin_first]} )) || precmd_functions+=(zsh_rex_bin_first)

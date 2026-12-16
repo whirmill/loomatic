@@ -16,7 +16,7 @@ from test_zsh_startup import fixture, run_zsh
 
 
 FAKE_MISE = r"""#!/bin/sh
-printf '%s\n' "$*" >> "$MISE_TEST_LOG"
+printf '%s shims=%s\n' "$*" "${MISE_ACTIVATE_SHIMS-unset}" >> "$MISE_TEST_LOG"
 if [ "$1" = activate ] && [ "$2" = zsh ]; then
   cat <<'EOS'
 export FAKE_MISE_ACTIVE=1
@@ -86,7 +86,10 @@ def rows(output: str) -> list[list[str]]:
 class ZshMiseActivationTests(unittest.TestCase):
     def test_every_shell_kind_activates_mise_once(self) -> None:
         """A lane's `zsh -lc`, an interactive `zsh -ic` and a TTY shell each run `mise activate zsh` once: the tools
-        of the user's mise configuration come first on PATH, ahead of ~/.local/bin."""
+        of the user's mise configuration come first on PATH, ahead of ~/.local/bin. Without mise's shims directory
+        (MISE_ACTIVATE_SHIMS=false, exported, so mise's prompt hook sees it too): its shims of the installer's tools
+        would shadow the managed ~/.local/bin copies, and fail in a directory whose mise.toml is untrusted. A value
+        the user exported is kept."""
         with tempfile.TemporaryDirectory(prefix="zsh-mise-") as raw:
             home = Path(raw).resolve()
             env = mise_fixture(home)
@@ -96,11 +99,15 @@ class ZshMiseActivationTests(unittest.TestCase):
                 result = run([mode, PROBE], env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(rows(result.stdout), [["1", f"{tools}/node", tools]], (mode, result.stdout))
-                self.assertEqual(mise_calls(home), ["activate zsh"], mode)
+                self.assertEqual(mise_calls(home), ["activate zsh shims=false"], mode)
             (home / "mise-calls.log").unlink(missing_ok=True)
             output = run_zsh(["-lic", PROBE], env, tty=True, cwd=home)
             self.assertEqual(rows(output), [["1", f"{tools}/node", tools]], output)
-            self.assertEqual(mise_calls(home), ["activate zsh"], output)
+            self.assertEqual(mise_calls(home), ["activate zsh shims=false"], output)
+            (home / "mise-calls.log").unlink(missing_ok=True)
+            result = run(["-lc", PROBE], {**env, "MISE_ACTIVATE_SHIMS": "true"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(mise_calls(home), ["activate zsh shims=true"], result.stdout)
 
     def test_without_mise_or_opted_out_nothing_changes(self) -> None:
         """An access-only home (no mise on PATH) starts without an error and without activation; so does a shell with
