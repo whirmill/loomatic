@@ -542,6 +542,31 @@ def test_a_moved_pane_is_followed_recorded_and_stopped_where_it_is(made, home, c
     assert svc.stop(["web"]) == 0 and moved not in fake.panes
 
 
+def test_a_pane_without_a_recorded_runner_moved_during_the_stop_is_waited_on_and_closed_where_it_is(made, home,
+                                                                                                  capsys) -> None:
+    """A pane whose runner never recorded itself (an older Herdr pane) that herdr-layout moves while the stop waits
+    after Ctrl-C: the wait asks whether the pane is busy at its new ID, and the stop closes it there."""
+    svc, fake = service(made, begin=False)
+    pane = fake.add_pane("svc-web", busy=True)
+    svc.store.write_record("web", {"token": "tok1", "pane_id": pane, "workspace_id": "ws1", "cwd": "/srv",
+                                   "command": ["serve"], "health": "up"})
+    keys, moved = fake.send_keys, []
+
+    def ctrl_c(pane: str, *sent: str) -> None:  # the pane moves; its command ends a moment later
+        keys(pane, *sent)
+        moved.append(fake.move(pane))
+        threading.Timer(0.3, lambda: setattr(fake.panes[moved[0]], "busy", False)).start()
+
+    fake.send_keys = ctrl_c
+    capsys.readouterr()
+    assert svc.stop(["web"]) == 0, capsys.readouterr().out
+    [now] = moved
+    assert capsys.readouterr().out == f"web: stopped, pane {now} closed\n"
+    assert ("pane_busy", now) in fake.calls and ("pane_busy", pane) not in fake.calls[fake.calls.index(
+        ("send_keys", pane, "ctrl+c")):]
+    assert ("close_pane", now) in fake.calls and now not in fake.panes
+    assert svc.store.read_record("web")["stopped_at"]
+
 def test_a_stop_that_fails_clears_only_its_own_mark_and_keeps_a_newer_record(made, home, capsys) -> None:
     svc, fake = service(made)
     assert start(svc, home, "web") == 0

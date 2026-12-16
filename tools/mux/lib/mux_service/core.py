@@ -959,8 +959,9 @@ class ServiceCore:
 
     def wait_until_idle(self, name: str, pane: str, token: object = None) -> bool:
         """True once the runner ended (record first: `stopped_at`/`gone_at`/`shell_pid` or a dead recorded
-        `runner_pid`, no provider call; a 1 s provider probe only when no `runner_pid` was ever recorded) within
-        MUX_SERVICE_STOP_S. The provider's error once the record is no longer this run's."""
+        `runner_pid`, no provider call; a 1 s provider probe only when no `runner_pid` was ever recorded, of the pane
+        where it is now: herdr-layout may move it meanwhile) within MUX_SERVICE_STOP_S. The provider's error once the
+        record is no longer this run's."""
         deadline = time.monotonic() + self.knob("STOP_S")
         next_probe = 0.0
         while True:
@@ -972,7 +973,8 @@ class ServiceCore:
                     return True
                 now = time.monotonic()
                 if now >= next_probe:
-                    if not self.where_now(name, data) or not self.provider.pane_busy(pane):
+                    found = self.where_now(name, data)
+                    if not found or not self.provider.pane_busy(str(found[self.pane_key])):
                         return True
                     next_probe = now + 1.0
             left = deadline - time.monotonic()
@@ -1023,6 +1025,9 @@ class ServiceCore:
                         self.set_stopping(name, False, data.get("token"))
                         print(f"{name}: still running in {pane} after Ctrl-C; inspect it ({self.read_command(data)})")
                         return 1
+                    # Where the wait found it last (where_now records a move): closed there, not at an older ID.
+                    pane = str(self.require_own(name, data.get("token")).get(self.pane_key) or pane)
+                    closed = f", {noun} {pane} closed"
                 self.require_own(name, data.get("token"))
                 with contextlib.suppress(ServiceError):
                     self.provider.close_pane(pane)
