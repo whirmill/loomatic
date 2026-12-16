@@ -22,7 +22,9 @@ test_lane_sub_coordinator_tree. No live multiplexer or network is touched.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -100,6 +102,8 @@ role = "review"
 provider = "openrouter"
 model = "vendor/model-a"
 '''
+FALLBACK_ROUTES = ('[roles.review]\nkind = "claude"\nmodel = "claude-a"\n\n[roles.review.fallback]\nkind = "pi"\n'
+                   'model = "openai-codex/gpt-x"\n')
 DENIED = '''
 [billing]
 metered = "listed"
@@ -544,6 +548,265 @@ class RemotePauseTests(ForwardTestCase):
                 sys.path.remove(str(LIB))
         self.assertTrue(marker.exists())
         self.refused_start()
+
+    # Markers that are there but no marker `pause` writes: (name, how it is made, the problem the refusal names).
+    def broken_markers(self) -> list[tuple[str, object, str]]:
+        folder = self.lanes / ".remote-pause"
+        marker = folder / "pause.json"
+
+        def unsearchable() -> None:
+            folder.mkdir(parents=True)
+            marker.write_text('{"time": "now", "reason": "hidden"}')
+            folder.chmod(0o000)
+
+        def a_file() -> None:
+            self.lanes.mkdir(parents=True, exist_ok=True)
+            folder.write_text("not a directory")
+
+        def a_loop() -> None:
+            folder.mkdir(parents=True)
+            marker.symlink_to(marker)
+
+        def dangling() -> None:
+            folder.mkdir(parents=True)
+            marker.symlink_to(folder / "gone.json")
+
+        def a_directory() -> None:
+            (marker / "inside").mkdir(parents=True)
+
+        def text(body: str):
+            def make() -> None:
+                folder.mkdir(parents=True)
+                marker.write_text(body)
+            return make
+
+        return [("unsearchable directory", unsearchable, "Permission denied"),
+                ("directory is a file", a_file, "Not a directory"),
+                ("link loop", a_loop, "Too many levels of symbolic links"),
+                ("dangling link", dangling, "a dangling link"),
+                ("marker is a directory", a_directory, "Is a directory"),
+                ("empty", text(""), "empty"), ("not json", text("{not json"), "not JSON"),
+                ("empty object", text("{}"), "not a pause marker: no time"),
+                ("a list", text("[]"), "not a pause marker: no time")]
+
+    def clear_marker(self) -> None:
+        folder = self.lanes / ".remote-pause"
+        if folder.is_symlink() or folder.is_file():
+            folder.unlink()
+        elif folder.exists():
+            folder.chmod(0o755)
+            shutil.rmtree(folder)
+
+    @contextlib.contextmanager
+    def marker_made(self, make):
+        """The marker `make` leaves, removed after the block whatever it asserted."""
+        make()
+        try:
+            yield
+        finally:
+            self.clear_marker()
+
+    def test_a_marker_there_that_cannot_be_read_is_a_pause_naming_the_problem(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root reads an unsearchable directory")
+        self.addCleanup(self.clear_marker)
+        path = self.lanes / ".remote-pause/pause.json"
+        for name, make, problem in self.broken_markers():
+            with self.subTest(name), self.marker_made(make):
+                refused = self.refused_start()
+                self.assertIn(f"an unreadable pause marker {path} ({problem})", refused.stderr)
+                self.assertIn("make it readable, or remove it with `lane remote resume`", refused.stderr)
+                self.assertEqual(self.ssh_argvs(), [])
+                shown = self.run_tool("remote", "status")
+                self.assertEqual(shown.returncode, 0, shown.stderr)
+                self.assertIn(f"remote starts paused by an unknown caller: an unreadable pause marker {path} "
+                              f"({problem})", shown.stdout)
+                listed = json.loads(self.run_tool("remote", "status", "--json").stdout)
+                self.assertEqual(listed["unreadable"], problem)
+                status = self.run_tool("status")
+                self.assertIn("note: remote starts paused by an unknown caller: an unreadable pause marker",
+                              status.stdout)
+        # Only a missing marker is no pause: no directory, or the directory without the marker.
+        for make in (lambda: None, lambda: (self.lanes / ".remote-pause").mkdir(parents=True)):
+            make()
+            self.assertIsNone(json.loads(self.run_tool("remote", "status", "--json").stdout))
+        self.start()
+
+    def test_resume_lifts_a_marker_it_can_remove_and_names_one_it_cannot(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root removes from a read-only directory")
+        self.addCleanup(self.clear_marker)
+        path = self.lanes / ".remote-pause/pause.json"
+        cases = {name: (make, problem) for name, make, problem in self.broken_markers()}
+        for name in ("empty object", "not json", "link loop", "dangling link"):
+            with self.subTest(name), self.marker_made(cases[name][0]):
+                resumed = self.run_tool("remote", "resume")
+                self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+                self.assertIn(f"resumed: remote starts paused by an unknown caller: an unreadable pause marker {path} "
+                              f"({cases[name][1]})", resumed.stdout)
+                self.assertFalse(os.path.lexists(path))
+        for name, problem in (("directory is a file", "Not a directory"), ("marker is a directory", "Is a directory")):
+            with self.subTest(name), self.marker_made(cases[name][0]):
+                failed = self.run_tool("remote", "resume")
+                self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+                self.assertNotIn("Traceback", failed.stderr)
+                self.assertIn(f"cannot remove the pause marker {path}: [Errno", failed.stderr)
+                self.assertIn(f"{problem}", failed.stderr)
+                self.assertIn("remove it by hand", failed.stderr)
+                self.refused_start()  # still paused
+        # A read-only marker directory: resume cannot remove the marker, says so, and the pause holds.
+        self.pause("read-only")
+        (self.lanes / ".remote-pause").chmod(0o555)
+        failed = self.run_tool("remote", "resume")
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertNotIn("Traceback", failed.stderr)
+        self.assertIn(f"cannot remove the pause marker {path}: [Errno 13] Permission denied", failed.stderr)
+        self.assertIn("by pane w9:p1 on mac: read-only", self.refused_start().stderr)
+
+    def pausing(self):
+        """pausing.py in this process, on this test's state (its environment while the test runs)."""
+        patched = unittest.mock.patch.dict(os.environ, self.env, clear=True)
+        patched.start()
+        self.addCleanup(patched.stop)
+        if str(LIB) not in sys.path:
+            sys.path.insert(0, str(LIB))
+            self.addCleanup(sys.path.remove, str(LIB))
+        from mux_lane import api, pausing
+        role = unittest.mock.patch.object(api, "start_role", return_value=None)  # a root
+        role.start()
+        self.addCleanup(role.stop)
+        return pausing
+
+    def racing(self, pausing, op: str, *words: str) -> tuple[subprocess.Popen[str], str]:
+        """Run `op` here (remote_main) while `lane remote <words>` starts in another process right after `op` read
+        the marker, and is given 2 s to finish before `op` goes on: what `op` prints, and the other process."""
+        real, other = pausing.paused, []
+
+        def paused_then_the_other() -> dict | None:
+            found = real()
+            if not other:
+                other.append(subprocess.Popen([sys.executable, str(TOOL), "remote", *words], env=self.env, text=True,
+                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+                try:
+                    other[0].wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass  # held off by op's lock
+            return found
+
+        shown = io.StringIO()
+        with unittest.mock.patch.object(pausing, "paused", paused_then_the_other), contextlib.redirect_stdout(shown):
+            self.assertEqual(pausing.remote_main([op]), 0)
+        self.assertEqual(len(other), 1)
+        self.addCleanup(lambda: other[0].poll() is None and other[0].kill())
+        return other[0], shown.getvalue()
+
+    def test_a_resume_never_removes_a_pause_made_while_it_runs(self) -> None:
+        self.pause("older")
+        other, resumed = self.racing(self.pausing(), "resume", "pause", "newer")
+        out, err = other.communicate(timeout=30)
+        self.assertEqual(other.returncode, 0, out + err)
+        self.assertIn("by pane w9:p1 on mac: older (lifted)", resumed)
+        # The pause that ran during the resume holds: it was made after the resume read, so it was never removed.
+        self.assertIn("paused: ", out)
+        marker = self.lanes / ".remote-pause/pause.json"
+        self.assertTrue(marker.is_file(), f"the pause that said {out!r} was removed by the resume")
+        self.assertEqual(json.loads(marker.read_text())["reason"], "newer")
+        self.assertIn("on mac: newer", self.refused_start().stderr)
+
+    def test_a_resume_during_a_pause_waits_for_it_and_lifts_the_pause_it_made(self) -> None:
+        self.pause("older")
+        other, paused = self.racing(self.pausing(), "pause", "resume")
+        out, err = other.communicate(timeout=30)
+        self.assertEqual(other.returncode, 0, out + err)
+        self.assertIn("replaced: ", paused)
+        # The resume ran once the pause was written: it lifted the pause it reports, and none holds.
+        self.assertIn("resumed: remote starts paused since", out)
+        self.assertIn("by pane w9:p1 on mac: no reason given (lifted)", out)
+        self.assertFalse((self.lanes / ".remote-pause/pause.json").exists())
+        self.start()
+
+    def test_a_marker_removed_or_written_while_it_is_read_is_never_an_unreadable_one(self) -> None:
+        pausing = self.pausing()
+        self.pause("short")
+        marker = self.lanes / ".remote-pause/pause.json"
+        real_bytes, real_text = Path.read_bytes, Path.read_text
+
+        def removed_first(read):
+            def reading(path: Path, *args, **kwargs):
+                if path == marker:
+                    marker.unlink(missing_ok=True)  # a resume between the check and the read
+                return read(path, *args, **kwargs)
+            return reading
+
+        with unittest.mock.patch.object(Path, "read_bytes", removed_first(real_bytes)), \
+                unittest.mock.patch.object(Path, "read_text", removed_first(real_text)):
+            self.assertIsNone(pausing.paused())
+        written = {"reason": "just now", "time": "2026-12-16T21:00:00+01:00"}
+
+        def written_after(read):
+            def reading(path: Path, *args, **kwargs):
+                if path == marker and not marker.exists():
+                    marker.write_text(json.dumps(written))  # a pause right after a read found nothing
+                    raise FileNotFoundError(2, "No such file or directory", str(path))
+                return read(path, *args, **kwargs)
+            return reading
+
+        with unittest.mock.patch.object(Path, "read_bytes", written_after(real_bytes)), \
+                unittest.mock.patch.object(Path, "read_text", written_after(real_text)):
+            self.assertEqual(pausing.paused(), written)
+
+    def role_table(self, here: str) -> None:
+        for root, text in ((self.base / "config", here), (self.base / "peer-config", PEER_ROUTES)):
+            (root / "mux").mkdir(parents=True, exist_ok=True)
+            (root / "mux/routing.toml").write_text(text)
+
+    def role_start(self, **env: str) -> subprocess.CompletedProcess[str]:
+        return self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.worktree), "--machine", "box2",
+                             FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_PEER_LOGGED_OUT="1", **env)
+
+    def test_a_role_start_refused_by_a_pause_never_takes_its_fallback(self) -> None:
+        self.role_table(FALLBACK_ROUTES)
+        for peer, ssh in ((False, 0), (True, 1)):
+            with self.subTest(target_paused=peer):
+                self.pause("cutover", peer=peer)
+                refused = self.role_start()
+                self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+                self.assertIn("this machine has remote starts paused" if peer else "remote starts paused since",
+                              refused.stderr)
+                self.assertNotIn("FALLBACK", refused.stdout + refused.stderr)
+                self.assertEqual(len(self.ssh_argvs()), ssh)  # the primary's one call there at most, never another
+                self.assertFalse((self.base / "pi.log").exists())  # the fallback (pi) is never checked
+                self.assertFalse((self.lanes / "fix-x.forward").exists())
+                self.assertFalse((self.peer / "fix-x.lane").exists())
+                resumed = self.run_tool("remote", "resume", **({"XDG_STATE_HOME": str(self.peer.parent)} if peer
+                                                                 else {}))
+                self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        # Resumed on both, the same start takes its fallback after the login refused there.
+        started = self.role_start()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn("FALLBACK: role review", started.stdout)
+
+    def test_a_pause_here_since_the_primarys_attempt_stops_the_fallback_before_ssh(self) -> None:
+        self.role_table(FALLBACK_ROUTES)
+        # box2's claude reports no login and, as it does, this machine is paused (a pause during the start).
+        marker = self.lanes / ".remote-pause/pause.json"
+        (self.bin / "claude").write_text(f"""#!/bin/sh
+if [ -n "$FAKE_ON_PEER" ]; then
+  mkdir -p '{marker.parent}'
+  printf '%s' '{{"reason": "mid-start", "machine": "mac", "time": "2026-12-16T21:00:00+01:00"}}' > '{marker}'
+  echo '{{"loggedIn": false}}'; exit 1
+fi
+echo '{{"loggedIn": true}}'
+""")
+        refused = self.role_start()
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("login check failed", refused.stderr)
+        self.assertIn("on mac: mid-start", refused.stderr)
+        self.assertIn("The fallback route was not forwarded", refused.stderr)
+        self.assertEqual(len(self.ssh_argvs()), 1)  # the primary's attempt only
+        self.assertFalse((self.base / "pi.log").exists())
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.peer / "fix-x.lane").exists())
 
 
 class ForwardedPointerTests(ForwardTestCase):
@@ -1272,6 +1535,36 @@ class ForwardedParentageTests(ParentageTestCase):
         self.assertIn("child-x: pane w1:p2 closed and released", closed.stdout, closed.stderr)
         self.assertFalse((self.peer / "child-x.lane").exists())
         self.assertFalse((self.lanes / "child-x.forward").exists())
+
+
+class RemotePauseParentageTests(ParentageTestCase):
+    """A coordinator lane's child start to another machine is refused by either machine's pause, as a root's is."""
+
+    def test_a_coordinator_lanes_remote_child_is_refused_by_a_pause_here_or_there(self) -> None:
+        paused = self.run_tool("remote", "pause", "cutover", **self.sub_env)
+        self.assertEqual(paused.returncode, 0, paused.stdout + paused.stderr)
+        self.assertEqual(json.loads((self.lanes / ".remote-pause/pause.json").read_text())["lane"], "sub")
+        refused = self.child()
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("by lane sub on mac: cutover", refused.stderr)
+        self.assertEqual(self.ssh_argvs(), [])
+        self.assertEqual(self.run_tool("remote", "resume", **self.sub_env).returncode, 0)
+        there = self.run_tool("remote", "pause", "syncing box2", XDG_STATE_HOME=str(self.peer.parent),
+                              LANE_MACHINE_LABEL="box2")
+        self.assertEqual(there.returncode, 0, there.stdout + there.stderr)
+        refused = self.child()
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("this machine has remote starts paused", refused.stderr)
+        self.assertIn("a start forwarded from mac is refused before anything is made", refused.stderr)
+        self.assertEqual(len(self.ssh_argvs()), 1)
+        self.assertEqual(self.peer_calls(), [])
+        self.assertFalse((self.peer / "child-x.lane").exists())
+        self.assertFalse((self.lanes / "child-x.forward").exists())
+        resumed = self.run_tool("remote", "resume", XDG_STATE_HOME=str(self.peer.parent))
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        started = self.child()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertEqual(self.peer_record("child-x")["parent"], "sub")
 
 
 class ForwardedStatusScopeTests(ParentageTestCase):

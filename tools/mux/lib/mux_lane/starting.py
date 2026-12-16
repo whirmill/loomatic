@@ -654,6 +654,12 @@ def forward_start(args: argparse.Namespace) -> int:
 
     def attempt(_args: argparse.Namespace) -> dict:
         nonlocal origins
+        if getattr(args, "fallback_from", None) is not None:
+            # A fallback attempt: this machine's remote pause asked again (cli asked it before the primary's), so a
+            # pause made since never sends the fallback over SSH.
+            from .pausing import start_refusal
+            if reason := start_refusal(None, fallback=True):
+                raise LaneError(reason)
         # Per attempt: a fallback (Pi -> Claude) gets the trust decision its own kind needs, never the primary's.
         trust: dict[str, str] = {}
         if args.kind in ("claude", "agy", "codex"):

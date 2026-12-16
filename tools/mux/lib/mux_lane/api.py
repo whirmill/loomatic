@@ -216,10 +216,11 @@ def coordinator_lane(lane: str) -> tuple[Sub | None, str]:
     return Sub(lane, pane, remote, workspace if isinstance(workspace, str) and workspace else None, depth), ""
 
 
-def start_role(here: LocalPanes | None = None) -> Sub | None:
+def start_role(here: LocalPanes | None = None, *, action: str = "starts lanes") -> Sub | None:
     """Only the root and coordinator lanes start lanes: None for a root (no lane), the caller's coordinator lane
     (also as ctx.SUB) for one whose record says so (coordinator_lane); any other lane is refused before anything is
-    created. Every other lane command works from any lane. `here`: the caller's panes (caller_lane)."""
+    created. Every other lane command works from any lane. `here`: the caller's panes (caller_lane); `action`: what
+    the refusal says only they do (`lane remote pause` and `resume` are theirs too)."""
     lane = caller_lane(here)
     if not lane:
         return None
@@ -228,7 +229,7 @@ def start_role(here: LocalPanes | None = None) -> Sub | None:
         ctx.SUB = sub
         return sub
     raise LaneError(f"refused inside lane {lane} ({why}): only a root coordinator, or a coordinator lane a root "
-                    f"started ({ctx.TOOL} start --role coordinator), starts lanes; ask a root for it. Put what you "
+                    f"started ({ctx.TOOL} start --role coordinator), {action}; ask a root for it. Put what you "
                     f"need in your result file (RESULT: BLOCKED <question>) or record it with {ctx.TOOL} checkpoint.")
 
 
