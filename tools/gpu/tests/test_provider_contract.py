@@ -20,6 +20,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 import gpu  # noqa: E402
@@ -129,8 +130,9 @@ class ColabContract(unittest.TestCase):
         self.home = self.root / "home with spaces"
         self.home.mkdir()
         self.calls = self.root / "calls"
-        os.environ["PI_CODING_AGENT_DIR"] = str(self.home / ".pi/agent")
-        self.addCleanup(os.environ.pop, "PI_CODING_AGENT_DIR", None)
+        environment = patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(self.home / ".pi/agent")})
+        environment.start()
+        self.addCleanup(environment.stop)
         gpu_install.apply(gpu_install.plan(REPO, self.home, "colab-llm"), "colab-llm")
         for name, body in (("colab", f'printf "%s\\n" "$*" >> {str(self.calls)!r}; exit 0'),
                            ("ssh", f'printf "ssh %s\\n" "$*" >> {str(self.calls)!r}; exit 7'),
@@ -171,6 +173,18 @@ class ColabContract(unittest.TestCase):
             self.assertIn("uses compute units", action["confirm"]["body"])
         action = plan("colab", "stop")
         self.assertEqual((action["action"], action["args"], action["confirm"]), ("run", ["stop"], None))
+
+
+class ContractHygiene(unittest.TestCase):
+    """The contract suites leave the environment as they found it."""
+
+    def test_colab_contract_restores_a_previous_pi_agent_dir(self) -> None:
+        with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": "/before/the/contract"}):
+            case = ColabContract("test_release_stops_the_vm_and_clears_the_record")
+            case.setUp()
+            self.assertEqual(os.environ.get("PI_CODING_AGENT_DIR"), str(case.home / ".pi/agent"))
+            case.doCleanups()
+            self.assertEqual(os.environ.get("PI_CODING_AGENT_DIR"), "/before/the/contract")
 
 
 if __name__ == "__main__":
