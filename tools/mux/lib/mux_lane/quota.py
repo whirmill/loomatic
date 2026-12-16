@@ -265,13 +265,13 @@ def until_text(until: float | None, now: float | None = None) -> str:
     return f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(until))} (in {left // 60}h {left % 60:02d}m)"
 
 
-def chain_length(role: str) -> int | None:
-    """How many routes the role's chain in the routing table holds (0: no [roles.<role>]); None when it cannot be
-    read here."""
+def chain_length(role: str) -> int | str:
+    """How many routes the role's chain in the routing table holds (0: no [roles.<role>]); why not, when the table
+    cannot be read here (missing, or refused by routing.read_table)."""
     try:
         chain = load_table(table_path()).get(role)
-    except LaneError:
-        return None
+    except LaneError as error:
+        return str(error)
     return len(chain or ())
 
 
@@ -291,8 +291,10 @@ def unrouted(role: str) -> bool:
 
 def recovery(lane: str, record: dict) -> str:
     """The exact steps that restart a failed lane on its role's chain, whose walk now skips the marked route;
-    nothing runs them automatically. When the lane ran on its chain's last entry (no further route), its role
-    declares one route only or has no route at all (a coordinator started on explicit flags), it says so instead."""
+    nothing runs them automatically. When the lane ran on its chain's last entry (no further route; the record
+    tells it when the table cannot be read here), its role declares one route only, has no route at all (a
+    coordinator started on explicit flags) or lost its [roles.<role>] since the start, it says so instead; an
+    unreadable table is named, with its error, before the steps."""
     from .results import route_of
     tool = ctx.TOOL
     role = record.get("role")
@@ -306,11 +308,22 @@ def recovery(lane: str, record: dict) -> str:
     length = chain_length(str(role))
     taken = route_of(record)
     index = taken["index"] if taken is not None and type(taken.get("index")) is int else 1
+    if length == 0:  # [roles.<role>] removed since the lane started: a restart by --role would be refused
+        return (f" Role {role} has no route ([roles.{role}]) in {table_path()} any more, so no chain can restart "
+                f"{lane}: close it and start the work again on explicit --kind, --model and --effort, or once "
+                f"[[roles.{role}.routes]] is back in the table; or wait for the reset. Never restarted automatically.")
     if length == 1:
         return (f" Role {role} declares one route in {table_path()} (no fallback in [[roles.{role}.routes]]). "
                 f"{manual}")
-    if length is not None and index >= length:
-        return f" {lane} ran on route {index}/{length}, the last of role {role}'s chain: there is no further one. {manual}"
+    # Unreadable here: the record still tells whether the lane ran on its chain's last entry when it started.
+    of = length if isinstance(length, int) else taken.get("of") if taken is not None else None
+    if type(of) is int and index >= of:
+        when = "" if isinstance(length, int) else " when it started (the routing table cannot be read here)"
+        return (f" {lane} ran on route {index}/{of}, the last of role {role}'s chain{when}: there is no further "
+                f"one. {manual}")
+    unreadable = ("" if isinstance(length, int) else
+                  f" The routing table cannot be read here, so a restart by --role would be refused until it is "
+                  f"fixed ({length}); {ctx.TOOL} route {role} checks it.")
     start = [tool, "start", lane, "--role", str(role), "--cwd", str(record.get("cwd") or "<cwd>")]
     if record.get("branch"):  # the same branch's worktree, and the branch kept in the new record
         start += ["--wt-branch", str(record["branch"])]
@@ -321,8 +334,8 @@ def recovery(lane: str, record: dict) -> str:
                 + " (its existing brief, resent as is)")
     else:
         send = f"{tool} send {lane} <its prompt again> (it had no brief from {tool} brief)"
-    return (f" Recovery, never automatic: 1. {tool} close {lane}; 2. {shlex.join(start)} (its walk skips the marked "
-            f"route); 3. {send}.")
+    return (f"{unreadable} Recovery, never automatic: 1. {tool} close {lane}; 2. {shlex.join(start)} (its walk "
+            f"skips the marked route); 3. {send}.")
 
 
 def on_failure(lane: str, detail: object, via: str) -> tuple[str, dict]:

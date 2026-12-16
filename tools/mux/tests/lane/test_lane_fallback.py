@@ -469,6 +469,27 @@ class QuotaRulesTests(unittest.TestCase):
         text, _ = quota.on_failure("rev-n", ALLOWANCE, "wait")
         self.assertIn("Role review declares one route in", text)
         self.assertNotIn("lane start rev-n", text)
+        # [roles.review] removed since the lane started: never "route 1/0", never a restart --role would refuse.
+        self.routing_table('[roles.writer]\nkind = "codex"\n')
+        text, _ = quota.on_failure("rev-n", ALLOWANCE, "wait")
+        self.assertNotIn("1/0", text)
+        self.assertIn("Role review has no route ([roles.review]) in", text)
+        self.assertIn("explicit --kind, --model and --effort", text)
+        self.assertNotIn("lane start rev-n", text)
+        # The table unreadable here: a lane on its chain's last entry, as its record says, still gets no restart...
+        self.routing_table("[roles.review\n")
+        for lane in ("rev-f", "rev-l"):
+            with self.subTest(lane=lane, table="unreadable"):
+                text, _ = quota.on_failure(lane, CHATGPT, "wait")
+                self.assertIn(f"{lane} ran on route 2/2, the last of role review's chain when it started (the routing "
+                              "table cannot be read here): there is no further one.", text)
+                self.assertNotIn(f"lane start {lane}", text)
+        # ...and one on entry 1 gets the restart only behind fixing the table, named with its error.
+        text, _ = quota.on_failure("rev-n", ALLOWANCE, "wait")
+        self.assertIn("The routing table cannot be read here, so a restart by --role would be refused until it is "
+                      "fixed (", text)
+        self.assertIn("unreadable routing table", text)
+        self.assertIn("lane route review checks it. Recovery, never automatic: 1. lane close rev-n;", text)
 
     def test_recovery_does_not_suggest_fallback_for_coordinator_without_route(self) -> None:
         """Issue #130 AC5: quota.recovery() never suggests a restart for a lane whose role has no route

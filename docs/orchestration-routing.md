@@ -305,4 +305,7 @@ effort = "high"
   walk skips the marked route), then `lane send <name> --until-file <its result file> '<its kickoff prompt>'`,
   which resends the brief it already has. Later starts of that role skip the marked route by themselves while the
   marker holds. A lane that ran on its chain's last entry, or whose role declares one route, gets no such steps:
-  there is no further declared route, so the outcome says so and the next route is the coordinator's choice.
+  there is no further declared route, so the outcome says so and the next route is the coordinator's choice
+  (with the table unreadable here, the start record's `route` tells the last entry). A role removed from the
+  table since the start gets no restart either (`--role` would refuse it), only explicit flags or the reset; an
+  unreadable table puts its error and `lane route <role>` before the steps, which work once it is fixed.
