@@ -33,8 +33,10 @@ on_error() { local rc=$?; say "failed: line $1 (exit $rc); an instance may still
 trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
-# The shared flow: installed next to this file by the bootstrap, else read from the checkout (tools/gpu/lib).
-if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib; else FLOW=$(cd "$DIR/../../lib" && pwd); fi
+# The generic layer (the shared flow, bench and instance scripts): installed next to this file by the bootstrap, else
+# read from the checkout (tools/gpu/lib, tools/gpu/remote).
+if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib REMOTE=$DIR/remote; else
+  FLOW=$(cd "$DIR/../../lib" && pwd) REMOTE=$(cd "$DIR/../../remote" && pwd); fi
 KIT=vast-llm KIT_ENV=VAST_LLM RETRY_HINT="rent another offer"
 # shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
 . "$FLOW/flow.sh"
@@ -61,7 +63,9 @@ vastai() {
 }
 ssh_() { ${VAST_LLM_SSH:-ssh} -F "$SSHCFG" vast-llm "$@"; }
 kit_manifest() { python3 -I "$DIR/lib/vast_profiles.py" manifest "$PROFILE"; }
-REMOTE_FILES=("$DIR"/remote/*.sh "$DIR"/remote/*.py)
+# The shared instance scripts, then Vast's own guard (installed, both in the kit's remote/).
+REMOTE_FILES=("$REMOTE"/*.sh "$REMOTE"/*.py)
+[ "$REMOTE" = "$DIR/remote" ] || REMOTE_FILES+=("$DIR"/remote/*.sh "$DIR"/remote/*.py)
 scp_() { ${VAST_LLM_SCP:-scp} -q -F "$SSHCFG" "$@"; }
 profile_env() { local assignments; assignments=$(python3 -I "$DIR/lib/vast_profiles.py" env "$@") || return; eval "$assignments"; }
 runtime_label() {
@@ -271,9 +275,7 @@ case "$cmd" in
     done
     [[ "$offer" =~ ^[0-9]+$ ]] || die 'OFFER_ID must be the numeric ID from vast-llm offers'
     [[ "$idle" =~ ^[0-9]+$ ]] || die '--idle takes whole minutes (0 = off)'
-    if ! [[ "$hours" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v h="$hours" 'BEGIN { exit !(h > 0 && h <= 72) }'; then
-      die '--hours is required: a deadline between 0 and 72 hours'
-    fi
+    hours_ok "$hours" 72 || die '--hours is required: a deadline between 0 and 72 hours'
     [ -z "$(state_get id)" ] || die "instance $(state_get id) is already recorded: vast-llm status | vast-llm down"
     [ -f "$KEY" ] || die 'missing kit SSH key: vast-llm init-key'
     profile_env "$profile"
@@ -365,7 +367,7 @@ case "$cmd" in
     elif ! (trap - ERR; ssh_ "$SNAPSHOT_CMD" >"$snap" 2>/dev/null); then note='the instance did not answer over the kit SSH'
     fi
     rc=0
-    python3 -I "$DIR/lib/vast_bench.py" --url "http://127.0.0.1:$PORT/v1" --model "$SERVED" --profile "$PROFILE" \
+    python3 -I "$FLOW/bench.py" --kit vast-llm --url "http://127.0.0.1:$PORT/v1" --model "$SERVED" --profile "$PROFILE" \
       --runtime "$RUNTIME" --runtime-kind "$RUNTIME_KIND" --instance "$ID" --dph "$(state_get dph)" \
       --out "$STATE_DIR/bench" --snapshot "$snap" --snapshot-note "$note" "$@" || rc=$?
     rm -f "$snap"

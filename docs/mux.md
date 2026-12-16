@@ -122,6 +122,10 @@ Not gaps; listed so nobody "fixes" them:
   labels lane windows.
 - **Layout pickers:** Herdr prefix keys and popups; Rex's command palette action (`init.lua`).
 - **`mux-job run --notify`:** a no-op on Herdr, where jobs always notify.
+- **A quota error at `lane start`:** Rex reads the harness's `error` report during the readiness wait (no
+  readiness) and its error line on the screen it called ready; Herdr reads the first screen once after `herdr agent
+  start`. On both, a quota or credit error of the harness rolls the start back and an auto walk goes on to the
+  role's next route ([orchestration-routing.md](orchestration-routing.md#route-chain-and-quota-markers)).
 - **Session ids for `lane start --resume`:** Herdr records `agent_session` for all four harnesses; on Rex, Claude and
   Pi report a resume record and Codex and agy are captured by `lane_session.py` hooks.
 - **App install:** both apps come from their vendors' Homebrew casks with `--adopt` (an app installed by hand

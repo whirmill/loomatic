@@ -103,8 +103,15 @@ role = "review"
 provider = "openrouter"
 model = "vendor/model-a"
 '''
-FALLBACK_ROUTES = ('[roles.review]\nkind = "claude"\nmodel = "claude-a"\n\n[roles.review.fallback]\nkind = "pi"\n'
-                   'model = "openai-codex/gpt-x"\n')
+
+
+def chain(*routes: str) -> str:
+    """The review role's route chain, one "<kind> <model>" per entry, in order."""
+    return "".join(f'[[roles.review.routes]]\nkind = "{kind}"\nmodel = "{model}"\n\n'
+                   for kind, _, model in (route.partition(" ") for route in routes))
+
+
+FALLBACK_ROUTES = chain("claude claude-a", "pi openai-codex/gpt-x")
 DENIED = '''
 [billing]
 metered = "listed"
@@ -1235,39 +1242,176 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
         self.assertFalse((self.lanes / "fix-x.forward").exists())
 
-    def test_a_login_refused_there_moves_the_role_to_its_fallback_here(self) -> None:
-        fallback = ('[roles.review]\nkind = "claude"\nmodel = "claude-a"\n\n[roles.review.fallback]\nkind = "pi"\n'
-                    'model = "openai-codex/gpt-x"\n')
-        self.tables(fallback, PEER_ROUTES)
+    def test_a_login_refused_there_moves_the_role_to_its_next_entry_here(self) -> None:
+        self.tables(FALLBACK_ROUTES, PEER_ROUTES)
         started = self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.worktree), "--machine",
                                 "box2", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_PEER_LOGGED_OUT="1")
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        self.assertIn("FALLBACK: role review: claude / claude-a -> pi / openai-codex/gpt-x: login check failed: "
-                      "box2: claude is not logged in", started.stdout)
+        self.assertIn("FALLBACK: role review: claude / claude-a -> route 2/2 pi / openai-codex/gpt-x: skipped claude / "
+                      "claude-a (login check failed: box2: claude is not logged in", started.stdout)
         record = self.peer_record()
-        self.assertEqual((record["kind"], record["fallback"]["primary"]), ("pi", {"kind": "claude",
-                                                                               "model": "claude-a"}))
+        self.assertEqual((record["kind"], record["route"]["index"], record["route"]["skipped"][0]["route"]),
+                         ("pi", 2, {"kind": "claude", "model": "claude-a"}))
         self.assertEqual(self.pointer()["kind"], "pi")
 
-    def test_a_quota_marker_here_moves_a_start_there_to_the_fallback_never_checking_the_primary(self) -> None:
+    def test_a_quota_marker_here_moves_a_start_there_to_the_next_entry_never_checking_the_primary(self) -> None:
         # The markers live on the coordinator's machine (role resolution is here): box2 starts the resolved route.
-        marked_table = ('[roles.review]\nkind = "pi"\nmodel = "openai-codex/gpt-x"\n\n[roles.review.fallback]\n'
-                        'kind = "claude"\nmodel = "claude-a"\n')
-        self.tables(marked_table, PEER_ROUTES)
+        self.tables(chain("pi openai-codex/gpt-x", "claude claude-a"), PEER_ROUTES)
         marked = self.run_tool("quota", "mark", "review", "--hours", "1")
         self.assertEqual(marked.returncode, 0, marked.stderr)
         started = self.role_start()
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        self.assertIn("-> claude / claude-a: quota marker pi/openai-codex/gpt-x until", started.stdout)
+        self.assertIn("-> route 2/2 claude / claude-a: skipped pi / openai-codex/gpt-x (quota marker pi/openai-codex/gpt-x "
+                      "until", started.stdout)
         self.assertFalse((self.base / "pi.log").exists())  # the marked primary is never checked there
         record = self.peer_record()
-        self.assertEqual((record["kind"], record["model"], record["fallback"]["primary"]["kind"]),
+        self.assertEqual((record["kind"], record["model"], record["route"]["skipped"][0]["route"]["kind"]),
                          ("claude", "claude-a", "pi"))
 
-    def test_a_missing_cwd_there_never_switches_to_the_fallback(self) -> None:
-        fallback = ('[roles.review]\nkind = "claude"\nmodel = "claude-a"\n\n[roles.review.fallback]\nkind = "pi"\n'
-                    'model = "openai-codex/gpt-x"\n')
-        self.tables(fallback, PEER_ROUTES)
+    def markers_here(self) -> list[dict]:
+        return [json.loads(path.read_text()) for path in sorted((self.lanes / ".quota").glob("*.json"))]
+
+    def test_a_quota_banner_at_startup_there_rolls_back_there_marks_here_and_walks_on(self) -> None:
+        # #221 PR3: box2's claude comes up on its usage limit before any prompt: box2 rolls the start back and sets
+        # the marker in its scratch directory, which comes back here (the coordinator's); the walk goes on here.
+        self.tables(FALLBACK_ROUTES, PEER_ROUTES)
+        started = self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.worktree), "--machine",
+                                "box2", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1",
+                                FAKE_BANNER="⎿ You've hit your limit. Resets in 3h 10m", FAKE_BANNER_KIND="claude")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn("FALLBACK: role review: claude / claude-a -> route 2/2 pi / openai-codex/gpt-x: skipped claude / "
+                      "claude-a (startup quota error: claude/claude-a reports Claude usage limit (⎿ You've hit your "
+                      "limit. Resets in 3h 10m)", started.stdout)
+        self.assertIn("came up on a quota or credit error before any prompt: rolled back (no pane, no record)",
+                      started.stdout + started.stderr)
+        record = self.peer_record()
+        self.assertEqual((record["kind"], record["route"]["index"]), ("pi", 2))
+        self.assertTrue(record["route"]["skipped"][0]["reason"].startswith("startup quota error: claude/claude-a"))
+        self.assertEqual(self.pointer()["kind"], "pi")
+        [marker] = self.markers_here()
+        self.assertEqual((marker["key"], marker["source"], marker["origin"], marker["lane"]),
+                         ("claude/claude-a", "start", "screen", "fix-x"))
+        self.assertAlmostEqual(marker["until"], time.time() + 3 * 3600 + 10 * 60, delta=120)
+        self.assertFalse((self.peer / ".quota").exists())  # box2's own markers: untouched
+
+    def test_a_pinned_start_there_on_a_startup_quota_banner_stops_with_the_marker_here(self) -> None:
+        self.tables(FALLBACK_ROUTES, PEER_ROUTES)
+        refused = self.run_tool("start", "fix-y", "--role", "review", "--route", "1", "--cwd", str(self.worktree),
+                                "--machine", "box2", FAKE_PEER_CONFIG=str(self.base / "peer-config"),
+                                FAKE_BANNER="⎿ Usage limit reached", FAKE_BANNER_KIND="claude")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("came up on a quota or credit error before any prompt: rolled back (no pane, no record)",
+                      refused.stderr)
+        self.assertFalse((self.lanes / "fix-y.forward").exists())
+        self.assertFalse((self.peer / "fix-y.lane").exists())
+        self.assertFalse(any("--kind pi" in line for line in self.peer_calls() if "agent start" in line))
+        self.assertEqual([marker["key"] for marker in self.markers_here()], ["claude/claude-a"])
+
+    def test_reroute_of_a_lane_there_restarts_it_there_on_the_next_route_with_its_brief(self) -> None:
+        self.tables(FALLBACK_ROUTES, PEER_ROUTES)
+        started = self.role_start()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        task = self.base / "task.md"
+        task.write_text("# Objective\nDo it.\n\n# Acceptance\nDone.\n")
+        briefed = self.run_tool("brief", "fix-x", "--task", str(task), "--writes", "src", "--branch", "feat/x")
+        self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
+        there = self.peer_record()
+        self.assertEqual((self.pointer().get("brief"), self.pointer().get("brief_writer")), (there["brief"], True))
+        # The failed outcome a forwarded wait brings back here (forwarding.apply): its event, with the quota it set.
+        events = self.lanes / "fix-x.events"
+        seq = max(json.loads(line)["seq"] for line in events.read_text().splitlines())
+        with events.open("a") as handle:
+            handle.write(json.dumps({"seq": seq + 1, "t": time.time(), "ev": "failed", "line": "⎿ Usage limit reached",
+                                     "quota": {"key": "claude/claude-a", "class": "window"}}) + "\n")
+        done = self.run_tool("reroute", "fix-x", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("FALLBACK: role review: claude / claude-a -> route 2/2 pi / openai-codex/gpt-x: skipped claude / "
+                      "claude-a (lane reroute: fix-x failed on route 1: claude/claude-a: ⎿ Usage limit reached)",
+                      done.stdout)
+        self.assertTrue(any("herdr pane close" in line for line in self.peer_calls()), self.peer_calls())
+        record = self.peer_record()
+        self.assertEqual((record["kind"], record["route"]["index"], record["cwd"]), ("pi", 2, str(self.worktree)))
+        pointer = self.pointer()
+        self.assertEqual((pointer["kind"], pointer["brief"], pointer["brief_result"]),
+                         ("pi", there["brief"], there["brief_result"]))
+        prompts = [line for line in self.peer_calls() if "agent prompt fix-x" in line]
+        self.assertTrue(prompts, self.peer_calls())
+        self.assertIn(f"Read and follow {there['brief']}.", prompts[-1])
+        self.assertIn("The previous lane fix-x stopped on its route's quota or credit limit", prompts[-1])
+        self.assertIn("run `git status` first", prompts[-1])
+
+    def test_a_rerouted_lane_there_keeps_its_brief_there_for_send_brief_and_a_second_reroute(self) -> None:
+        # #221 review: the restart's record there carries the brief (the start envelope), not only the pointer here.
+        self.tables(chain("claude claude-a", "pi openai-codex/gpt-x", "pi openai-codex/gpt-y"), PEER_ROUTES)
+        started = self.role_start()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        task = self.base / "task.md"
+        task.write_text("# Objective\nDo it.\n\n# Acceptance\nDone.\n")
+        briefed = self.run_tool("brief", "fix-x", "--task", str(task), "--writes", "src", "--branch", "feat/x")
+        self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
+        there = self.peer_record()
+
+        def fail(key: str, line: str) -> None:  # the failed outcome a forwarded wait brings back here
+            events = self.lanes / "fix-x.events"
+            seq = max(json.loads(row)["seq"] for row in events.read_text().splitlines())
+            with events.open("a") as handle:
+                handle.write(json.dumps({"seq": seq + 1, "t": time.time(), "ev": "failed", "line": line,
+                                         "quota": {"key": key, "class": "window"}}) + "\n")
+
+        fail("claude/claude-a", "⎿ Usage limit reached")
+        done = self.run_tool("reroute", "fix-x", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        record = self.peer_record()
+        self.assertEqual((record["kind"], record["model"], record["route"]["index"]), ("pi", "openai-codex/gpt-x", 2))
+        self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
+                         (there["brief"], there["brief_result"], True))
+        # `send --brief` runs there, on that record.
+        resent = self.run_tool("send", "fix-x", "--brief", "--no-wait")
+        self.assertEqual(resent.returncode, 0, resent.stdout + resent.stderr)
+        prompts = [line for line in self.peer_calls() if "agent prompt fix-x" in line]
+        self.assertIn(f"Read and follow {there['brief']}.", prompts[-1])
+        # A second reroute walks on to route 3, each earlier entry skipped for its own reason, and keeps the brief.
+        fail("pi/openai-codex/gpt-x", "credits exhausted")
+        again = self.run_tool("reroute", "fix-x", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1")
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        [line] = [line for line in again.stdout.splitlines() if line.startswith("FALLBACK")]
+        self.assertIn("-> route 3/3 pi / openai-codex/gpt-y: skipped claude / claude-a (lane reroute: fix-x failed on "
+                      "route 1: claude/claude-a: ⎿ Usage limit reached); pi / openai-codex/gpt-x (lane reroute: fix-x "
+                      "failed on route 2: pi/openai-codex/gpt-x: credits exhausted)", line)
+        record = self.peer_record()
+        self.assertEqual((record["model"], record["route"]["index"]), ("openai-codex/gpt-y", 3))
+        self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
+                         (there["brief"], there["brief_result"], True))
+
+    def test_a_listed_metered_entry_reached_over_machine_is_billed_there(self) -> None:
+        # #221 with stage 12: the walk runs here, the entry it reaches is forwarded as a tuple and box2's billing
+        # validates it. Not listed there: refused there, the start stops (fail closed), nothing made.
+        here = LISTED + "\n" + chain("claude claude-a", "pi openrouter/vendor/model-a")
+        self.tables(here, PEER_ROUTES + DENIED)
+        refused = self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.worktree), "--machine",
+                                "box2", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_PEER_LOGGED_OUT="1")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("role review: skipped claude / claude-a (login check failed: box2: claude is not logged in",
+                      refused.stderr)
+        self.assertIn("metered route pi openrouter/vendor/model-a", refused.stderr)
+        self.assertIn(str(self.base / "peer-config/mux/routing.toml"), refused.stderr)
+        self.assertNotIn("FALLBACK", refused.stdout)
+        self.assertFalse((self.base / "pi.log").exists())  # never reached a login there
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        # Listed there too: started there on entry 2, reported with its billing line.
+        self.tables(here, PEER_ROUTES + LISTED)
+        started = self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.worktree), "--machine",
+                                "box2", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_PEER_LOGGED_OUT="1")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn("FALLBACK: role review: claude / claude-a -> route 2/2 pi / openrouter/vendor/model-a: skipped",
+                      started.stdout)
+        self.assertIn('billing: metered route pi openrouter/vendor/model-a', started.stdout)
+        record = self.peer_record()
+        self.assertEqual((record["kind"], record["model"], record["route"]["index"]),
+                         ("pi", "openrouter/vendor/model-a", 2))
+
+    def test_a_missing_cwd_there_never_walks_to_the_next_entry(self) -> None:
+        self.tables(FALLBACK_ROUTES, PEER_ROUTES)
         refused = self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.base / "nowhere"),
                                 "--machine", "box2", FAKE_PEER_CONFIG=str(self.base / "peer-config"),
                                 FAKE_PEER_LOGGED_OUT="1")
@@ -1313,15 +1457,14 @@ class ForwardedRouteTests(ForwardTestCase):
         # coordinator's trust decision, never the Pi attempt's empty one.
         self.claude_trusts(self.base / "home", self.origin_repo)
         self.claude_trusts(self.peer_home, None)
-        self.tables('[roles.review]\nkind = "pi"\nmodel = "openai-codex/gpt-x"\n\n[roles.review.fallback]\n'
-                    'kind = "claude"\nmodel = "claude-a"\n', PEER_ROUTES)
+        self.tables(chain("pi openai-codex/gpt-x", "claude claude-a"), PEER_ROUTES)
         lane_cwd = self.base / "lane-checkout"
         shutil.copytree(self.origin_repo, lane_cwd)
         started = self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(lane_cwd), "--machine", "box2",
                                 FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_PEER_PI_LOGGED_OUT="1",
                                 FAKE_TRUST="1")
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        self.assertIn("FALLBACK: role review: pi / openai-codex/gpt-x -> claude / claude-a", started.stdout)
+        self.assertIn("FALLBACK: role review: pi / openai-codex/gpt-x -> route 2/2 claude / claude-a", started.stdout)
         self.assertIn(f"workspace trust accepted: the coordinator's Claude (on mac) trusts {self.origin_repo}",
                       started.stdout)
         self.assertTrue((self.base / "trusted").exists())

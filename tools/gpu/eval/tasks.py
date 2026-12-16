@@ -1,4 +1,4 @@
-"""Deterministic agentic evaluation task set for vast-llm.
+"""Deterministic agentic evaluation task set for the GPU kits' models (any Pi provider).
 
 Each task provides:
 - a seeded, offline fixture generator writing files into a fresh scratch directory;

@@ -13,8 +13,9 @@ from pathlib import Path
 
 from bootstrap import BootstrapApp
 from bootstrap_app.codex import managed_receipt_names
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 
 

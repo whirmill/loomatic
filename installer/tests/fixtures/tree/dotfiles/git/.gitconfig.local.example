@@ -1,0 +1,26 @@
+[user]
+  name = Your Name
+  email = you@example.com
+  # Your own signing key: a private key file (~/.ssh/id_ed25519), or the SSH
+  # public key your agent (or 1Password) holds. Harness keys never go here.
+  signingkey = ssh-ed25519 AAAAreplace-me
+
+[commit]
+  gpgsign = true
+
+[gpg]
+  format = ssh
+
+[gpg "ssh"]
+  # Codex, Claude Code, Pi and Antigravity sign as you with their own unattended
+  # key, ~/.ssh/id_ed25519_<codex|claude|pi|antigravity>_github; your shells sign
+  # with plain ssh-keygen unless [agent-aware-ssh-sign] below names another signer.
+  program = ~/.local/bin/agent-aware-ssh-sign
+  # One line per key: "you@example.com ssh-ed25519 AAAA...". Lets
+  # `git log --show-signature` verify locally and show which key signed.
+  allowedSignersFile = ~/.config/git/allowed_signers
+
+# Optional: sign your own commits through 1Password's op-ssh-sign (or set a
+# program path). Read only from your global config, never from a repository.
+# [agent-aware-ssh-sign]
+#   userProgram = 1password

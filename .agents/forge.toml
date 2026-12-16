@@ -46,6 +46,7 @@ paths = [
     "pyproject.toml",
     "tests/dotfiles/**",
     "tests/testkit/**",
+    "tools/gpu/**",
     "tools/mux/**",
     "uv.lock",
 ]
@@ -63,6 +64,8 @@ paths = [
     "skills/engram-memory/**",
     "tests/testkit/**",
     "tools/engram/**",
+    "tools/gpu/**",
+    "tools/mux/**",
     "uv.lock",
 ]
 
@@ -111,6 +114,7 @@ paths = [
     "installer/**",
     "pyproject.toml",
     "tests/testkit/**",
+    "tools/gpu/**",
     "tools/helpers/**",
     "tools/mux/**",
     "uv.lock",
@@ -120,17 +124,14 @@ paths = [
 workflow = ".github/workflows/unit-installer.yml"
 jobs = ["installer / pytest"]
 paths = [
-    ".agents/forge.toml",
-    ".github/workflows/**",
+    ".github/workflows/_python-unit.yml",
+    ".github/workflows/unit-installer.yml",
     ".python-version",
-    "contracts/**",
-    "dotfiles/**",
     "installer/**",
-    "pi-packages/**",
     "pyproject.toml",
-    "skills/**",
     "tests/testkit/**",
-    "tools/**",
+    "tools/gpu/**",
+    "tools/mux/**",
     "uv.lock",
 ]
 
@@ -150,6 +151,7 @@ paths = [
     "pyproject.toml",
     "skills/orchestration/**",
     "tests/testkit/**",
+    "tools/gpu/**",
     "tools/helpers/**",
     "tools/mux/**",
     "uv.lock",

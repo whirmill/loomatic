@@ -1,0 +1,124 @@
+# The GPU kits' one install spec (stage 14, #227): what each opt-in kit component (colab-llm, vast-llm, azure-llm)
+# installs, read by the one planner beside it (gpu_install.py), which the installer runs for the manifest's
+# sync_gpu_kit components (installer/manifest.toml). Data only: adding a file, a seed or a retired path is an edit here.
+#
+# Every kit installs into ~/.local/share/<kit>/ (its code directory, with an ownership receipt), links
+# ~/.local/bin/<kit> to its launcher, installs the whole pi-gpu Pi package and enables its one extension (index.ts:
+# `/gpu <provider>`, which offers the providers whose kits are installed), lets Pi's scoped model picker find
+# <provider>/* and additively merges the <provider> provider into Pi's models.json. Files: installed path (in the code
+# directory) = repository source. No kit installs another provider's files: what they share comes from the generic
+# layer (tools/gpu/lib, tools/gpu/remote, tools/gpu/catalog) through the groups below.
+
+# The generic layer every kit installs: the shared flow, the Python helpers, the provider interface Pi calls, the catalog.
+[groups.common]
+executable = ["lib/gpu.py"]
+
+[groups.common.files]
+"lib/flow.sh" = "tools/gpu/lib/flow.sh"
+"lib/gpu_common.py" = "tools/gpu/lib/gpu_common.py"
+"lib/gpu.py" = "tools/gpu/lib/gpu.py"
+"catalog.json" = "tools/gpu/catalog/catalog.json"
+
+# The kits that rent a GPU machine and serve a serving profile on it with the shared instance scripts.
+[groups.instance]
+executable = ["lib/bench.py", "remote/setup.sh", "remote/serve.sh", "remote/probe.sh"]
+
+[groups.instance.files]
+"lib/serving.py" = "tools/gpu/lib/serving.py"
+"lib/bench.py" = "tools/gpu/lib/bench.py"
+"remote/setup.sh" = "tools/gpu/remote/setup.sh"
+"remote/fetch.py" = "tools/gpu/remote/fetch.py"
+"remote/serve.sh" = "tools/gpu/remote/serve.sh"
+"remote/sv.sh" = "tools/gpu/remote/sv.sh"
+"remote/probe.sh" = "tools/gpu/remote/probe.sh"
+"remote/watch.py" = "tools/gpu/remote/watch.py"
+
+[kits.colab-llm]
+provider = "colab"
+label = "Colab"
+groups = ["common"]
+# The Python module (in the provider's lib/) whose pi_models(repo, home, port) renders the Pi provider.
+models = "colab_profiles"
+port = ["COLAB_LLM_PORT", "18000"]
+executable = ["colab-llm", "lib/proxy.sh"]
+# Installed files a former version wrote and this one does not: removed while unmodified (per the receipt).
+retired = []
+
+[kits.colab-llm.files]
+"colab-llm" = "tools/gpu/providers/colab/colab-llm"
+"ssh_config" = "tools/gpu/providers/colab/ssh_config"
+"lib/colab_profiles.py" = "tools/gpu/providers/colab/lib/colab_profiles.py"
+"lib/hfsize.py" = "tools/gpu/providers/colab/lib/hfsize.py"
+"lib/proxy.sh" = "tools/gpu/providers/colab/lib/proxy.sh"
+"remote/setup.sh" = "tools/gpu/providers/colab/remote/setup.sh"
+"remote/serve.sh" = "tools/gpu/providers/colab/remote/serve.sh"
+"remote/probe.sh" = "tools/gpu/providers/colab/remote/probe.sh"
+"remote/cache.sh" = "tools/gpu/providers/colab/remote/cache.sh"
+"profiles.example.json" = "tools/gpu/providers/colab/profiles.json"
+"system-append.example.md" = "tools/gpu/providers/colab/system-append.md"
+
+# Seeded once when absent (never tracked or overwritten), relative to the home; `unless`: another path whose
+# presence also skips it (the prompt switched off with /candor off).
+[[kits.colab-llm.seeds]]
+target = ".config/colab-llm/profiles.json"
+source = "tools/gpu/providers/colab/profiles.json"
+
+[[kits.colab-llm.seeds]]
+target = ".config/colab-llm/system-append.md"
+source = "tools/gpu/providers/colab/system-append.md"
+unless = ".config/colab-llm/system-append.md.off"
+
+# Named colab-qwen until 2026-12: its directories move once to the colab-llm names before the kit syncs.
+[kits.colab-llm.renamed]
+from = "colab-qwen"
+stop = "/gpu colab stop or colab-llm stop"
+
+[kits.vast-llm]
+provider = "vast"
+label = "vast-llm"
+groups = ["common", "instance"]
+models = "vast_profiles"
+port = ["VAST_LLM_PORT", "18081"]
+executable = ["vast-llm", "lib/vast_profiles.py", "remote/arm-guard.sh"]
+retired = ["lib/colab_profiles.py", "lib/vast_bench.py"]
+
+[kits.vast-llm.files]
+"vast-llm" = "tools/gpu/providers/vast/vast-llm"
+"lib/vast_profiles.py" = "tools/gpu/providers/vast/lib/vast_profiles.py"
+"profiles.json" = "tools/gpu/providers/vast/profiles.json"
+"remote/guard.py" = "tools/gpu/providers/vast/remote/guard.py"
+"remote/arm-guard.sh" = "tools/gpu/providers/vast/remote/arm-guard.sh"
+
+# A credential copied from the environment or ~/.config/zsh/secrets.zsh when one exists (mode 600), never into the
+# receipt or a log line; without one the target is left alone.
+[kits.vast-llm.secret]
+name = "VAST_API_KEY"
+label = "the Vast API key"
+target = ".config/vastai/vast_api_key"
+
+[kits.azure-llm]
+provider = "azure"
+label = "azure-llm"
+groups = ["common", "instance"]
+models = "azure_profiles"
+port = ["AZURE_LLM_PORT", "18082"]
+executable = ["azure-llm", "lib/azure_profiles.py", "remote/arm-guard-azure.sh"]
+retired = ["lib/colab_profiles.py", "lib/vast_profiles.py", "lib/vast_bench.py", "remote/guard.py"]
+
+[kits.azure-llm.files]
+"azure-llm" = "tools/gpu/providers/azure/azure-llm"
+"profiles.json" = "tools/gpu/providers/azure/profiles.json"
+"lib/azure_profiles.py" = "tools/gpu/providers/azure/lib/azure_profiles.py"
+"remote/azure_guard.py" = "tools/gpu/providers/azure/remote/azure_guard.py"
+"remote/arm-guard-azure.sh" = "tools/gpu/providers/azure/remote/arm-guard-azure.sh"
+# The serving profiles an Azure profile names (`vast_profile`): data, written in the serving format by vast-llm.
+"vast-profiles.json" = "tools/gpu/providers/vast/profiles.json"
+
+# The one subscription the kit may use, pinned by the user: seeded empty, never overwritten or tracked.
+[[kits.azure-llm.seeds]]
+target = ".config/azure-llm/config.toml"
+source = "tools/gpu/providers/azure/config.example.toml"
+
+# Every kit: the pi-gpu package's files a former version installed (the three per-kit extensions, #174).
+[package]
+retired = ["colab/index.ts", "colab/README.md", "vast/index.ts", "vast/README.md", "azure/index.ts", "azure/README.md"]

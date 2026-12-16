@@ -18,7 +18,7 @@ from bootstrap_backups import KEEP_RUNS, prune_backups
 from harness_config import HOOK_PYTHON, bootstrap_python, record_hook_python
 from render_codex_config import render_codex_config
 from runner import BootstrapError
-import colab_llm
+import gpu_install
 import loomatic_paths
 
 from .core import CONFIGURATION_ONLY, CUSTOM_KINDS, EXPLICIT_INSTALL, dedupe, sync_order
@@ -419,7 +419,7 @@ class InstallMixin:
         # Every kit takes the lock colab-llm pi-sync takes: Pi's agent directory may be shared beyond this home.
         locking = bool(self.kit_components(components)) and not deps_only and not self.runner.dry_run
         try:
-            lock = colab_llm.configuration_lock([self.home, colab_llm.agent_dir(self.home)]) if locking else contextlib.nullcontext()
+            lock = gpu_install.configuration_lock([self.home, gpu_install.agent_dir(self.home)]) if locking else contextlib.nullcontext()
             with lock:
                 installed = self._apply_install(components=components, dependencies=dependencies,
                                                 skip_dependency_install=skip_dependency_install, deps_only=deps_only)
@@ -474,12 +474,12 @@ class InstallMixin:
                 if requirement not in selected_dependencies:
                     selected_dependencies.add(requirement)
                     pending.append(requirement)
-        # A renamed kit moves its former directories first (colab_llm.migrate), so that the preflight and the sync
-        # see them under the new names; a refusal stops the run before anything is installed or written.
+        # A renamed kit moves its former directories first (gpu_install.migrate, kits.toml `renamed`), so that the
+        # preflight and the sync see them under the new names; a refusal stops the run before anything is installed or
+        # written.
         for name in self.kit_components(selected_components):
-            migrate = getattr(CUSTOM_KINDS[self.components[name]["kind"]].module, "migrate", None)
-            if migrate is not None:
-                migrate(self.home, dry_run=self.runner.dry_run, log=self.runner.log)
+            CUSTOM_KINDS[self.components[name]["kind"]].module.migrate(self.home, name, dry_run=self.runner.dry_run,
+                                                                       log=self.runner.log)
         report = self.doctor(
             components=selected_components,
             dependencies=selected_dependencies,

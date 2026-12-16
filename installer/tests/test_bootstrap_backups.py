@@ -17,8 +17,9 @@ from typing import Any
 from unittest.mock import patch
 
 from bootstrap import BACKUP_ROOT, KEEP_RUNS, BootstrapApp, BootstrapError, prune_backups, run_backup_dir
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 
 

@@ -1,0 +1,1 @@
+NAME = "discord-bot"

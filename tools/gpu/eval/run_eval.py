@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the vast-llm agentic quality eval against a Pi model ID.
+"""Run the GPU kits' agentic quality eval against a Pi model ID (any provider: colab/, vast/, azure/ or another).
 
 Invokes `pi -p --no-session --mode json` in a fresh temporary directory per
 (task, repeat), parses Pi's JSONL event stream, scores each run automatically,
@@ -38,7 +38,7 @@ DEFAULT_REPEATS = 3
 DEFAULT_TIMEOUT_S = 300.0
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 AGENTIC_TOOLS = "read,bash,edit,write"
-_RUN_MARKER_ENV = "VAST_EVAL_RUN"
+_RUN_MARKER_ENV = "GPU_EVAL_RUN"
 
 
 @dataclass
@@ -733,7 +733,7 @@ def format_summary_table(report: dict[str, Any], out_path: Path) -> str:
 def default_report_path(model: str) -> Path:
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", model).strip("-") or "model"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return Path(tempfile.gettempdir()) / f"vast-eval-{slug}-{stamp}.json"
+    return Path(tempfile.gettempdir()) / f"gpu-eval-{slug}-{stamp}.json"
 
 
 def run_eval(
@@ -757,12 +757,12 @@ def run_eval(
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     runs: list[dict[str, Any]] = []
 
-    with tempfile.TemporaryDirectory(prefix="vast-eval-work-") as raw_root:
+    with tempfile.TemporaryDirectory(prefix="gpu-eval-work-") as raw_root:
         scratch_root = Path(raw_root)
         for task in selected:
             for repeat in range(1, repeats + 1):
                 if not quiet:
-                    print(f"[vast-eval] {task.id} (run {repeat}/{repeats})...", file=sys.stderr, flush=True)
+                    print(f"[gpu-eval] {task.id} (run {repeat}/{repeats})...", file=sys.stderr, flush=True)
                 record = run_single(
                     task,
                     repeat,
@@ -776,7 +776,7 @@ def run_eval(
                 if not quiet:
                     status = "PASS" if record["pass"] else "FAIL"
                     print(
-                        f"[vast-eval] {task.id} #{repeat}: {status} ({record['wall_s']:.1f}s, "
+                        f"[gpu-eval] {task.id} #{repeat}: {status} ({record['wall_s']:.1f}s, "
                         f"tools={record['tool_call_count']}): {record['reason']}",
                         file=sys.stderr,
                         flush=True,
@@ -824,9 +824,9 @@ def parse_positive_float(value: str) -> float:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run the vast-llm agentic quality eval against a Pi model ID.",
+        description="Run the GPU kits' agentic quality eval against a Pi model ID (any provider).",
     )
-    parser.add_argument("--model", help="Pi model ID (e.g. vast/qwen4-35b-a3b-heretic-q8)")
+    parser.add_argument("--model", help="Pi model ID (e.g. vast/qwen4-35b-a3b-heretic-q8, azure/..., colab/...)")
     parser.add_argument(
         "--thinking",
         default=DEFAULT_THINKING,
@@ -893,7 +893,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
 
     if shutil.which(args.pi_bin) is None and not (os.path.sep in args.pi_bin and Path(args.pi_bin).is_file()):
-        print(f"[vast-eval] error: Pi executable {args.pi_bin!r} not found on PATH", file=sys.stderr)
+        print(f"[gpu-eval] error: Pi executable {args.pi_bin!r} not found on PATH", file=sys.stderr)
         return 2
 
     report, out_path = run_eval(

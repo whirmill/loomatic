@@ -52,11 +52,30 @@ def result_step(lane: str, line: str, close_on_done: bool = False) -> str:
     return f"{read}{close} Open lanes: {ctx.TOOL} status."
 
 
-def fallback_text(role: object, fallback: dict) -> str:
-    """A start record's or start event's `fallback` (starting.routed_check), as status, history and result say it."""
-    primary = fallback.get("primary") if isinstance(fallback.get("primary"), dict) else {}
-    shown = " / ".join(str(value) for value in primary.values() if value) or "?"
-    return f"FALLBACK of role {role or '?'} (primary {shown} skipped: {fallback.get('reason') or '?'})"
+def route_of(record: dict) -> dict | None:
+    """A start record's or start event's `route` (starting.taken_record): the chain entry taken when not entry 1;
+    a record from before the route chains (#221) keeps a `fallback` (the primary skipped and why), read as entry
+    2 of 2. None for entry 1."""
+    route = record.get("route")
+    if isinstance(route, dict):
+        return route
+    legacy = record.get("fallback")
+    if not isinstance(legacy, dict):
+        return None
+    primary = legacy.get("primary") if isinstance(legacy.get("primary"), dict) else {}
+    reason = str(legacy.get("reason") or "?")
+    if reason == "--fallback":
+        return {"index": 2, "of": 2, "skipped": [], "by": reason}
+    return {"index": 2, "of": 2, "skipped": [{"route": primary, "reason": reason}]}
+
+
+def route_text(role: object, route: dict) -> str:
+    """A record's route (route_of), as status, history and result say it."""
+    skipped = [item for item in route.get("skipped") or [] if isinstance(item, dict)]
+    how = ("skipped " + "; ".join(
+        f"{' / '.join(str(value) for value in (item.get('route') or {}).values() if value) or '?'} "
+        f"({item.get('reason') or '?'})" for item in skipped)) if skipped else str(route.get("by") or "?")
+    return f"FALLBACK of role {role or '?'}: route {route.get('index', '?')}/{route.get('of', '?')}, {how}"
 
 
 def show_result(lane: str, path: Path | None, lines: int) -> int:
@@ -80,8 +99,8 @@ def show_result(lane: str, path: Path | None, lines: int) -> int:
     else:
         header = "in progress: no final RESULT: line yet"
     print(f"{path}{where}: {header}")
-    if isinstance(record.get("fallback"), dict):  # the lane runs on its role's declared fallback route
-        print(f"route: {fallback_text(record.get('role'), record['fallback'])}")
+    if (route := route_of(record)) is not None:  # the lane runs on a later entry of its role's chain
+        print(f"route: {route_text(record.get('role'), route)}")
     rows = (seen.get("text") or "").splitlines()
     if len(rows) > lines:
         print(f"[... {len(rows) - lines} earlier lines; --lines N shows more]")

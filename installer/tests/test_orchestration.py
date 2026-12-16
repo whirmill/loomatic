@@ -13,8 +13,9 @@ from pathlib import Path
 from bootstrap import BootstrapApp
 from harness_config import lane_session_command
 from render_codex_config import MANAGED_MARKER, render_codex_config
+from fixture_tree import fixture_repo
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
 SKILL = ROOT / "skills/orchestration/SKILL.md"
 TARGETS = (".agents/skills/orchestration/SKILL.md", ".claude/skills/orchestration/SKILL.md")
@@ -74,17 +75,6 @@ class RootOrchestrationTests(unittest.TestCase):
             app = BootstrapApp(repo_root=ROOT, home=home, manifest=MANIFEST, dry_run=True)
             self.install(app, ["orchestration"])
             self.assertFalse(home.exists())
-
-    def test_scope_questions_results_and_cleanup_are_explicit(self) -> None:
-        text = " ".join(SKILL.read_text().split())
-        # CLI/token anchors only (size budget lives in test_skill_sizes.py; procedures live in lane).
-        for marker in ("HERDR_ENV", "REX_BLOCK", "`lane start", "`lane brief", "`lane send",
-                       "`lane wait`", "`lane close", "`RESULT: done` or `RESULT: BLOCKED <reason>`"):
-            self.assertIn(marker, text)
-        # Stated once, in the root contract (test_root_contracts.py checks it there): English with lanes,
-        # the profile's language with the user, declined is not approval.
-        for contract_rule in ("is in English", "Answer the user in", "Declined or deferred"):
-            self.assertNotIn(contract_rule, text)
 
     def test_codex_gets_the_lane_session_hook_once_beside_other_session_start_hooks(self) -> None:
         """SessionStart gains the lane session group (tools/mux/lib/lane_session.py) once; Herdr's and Engram's stay."""

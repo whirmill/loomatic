@@ -57,13 +57,13 @@ its last stdout line, the trailer, carries its exit code and what changed in the
 envelope's per-call nonce: the caller takes no other trailer-like line (one the command printed from a pane or a file).
 
 - `lane start <name> --machine <label> --kind … --cwd <path there>`: the role is resolved on the coordinator (its
-  route, the quota markers and the declared fallback, never re-resolved there) and the resolved tuple and role label
+  route chain and the quota markers, never re-resolved there) and the resolved tuple and role label
   travel in the envelope. There `lane` checks the billing settings of that machine's routing table, the harness login,
   the cwd, the load admission (that machine's lanes and coordinators, and its lane-heavy budget) and the same-origin
   trust (answered with the coordinator's decision, sent in the envelope), then opens the lane without focus in the
   workspace (Herdr) or session (Rex) there labeled like the coordinator's own (created when missing). A login refused
-  there moves the role to its declared subscription fallback here, which is forwarded in turn (reported as
-  `FALLBACK:`). Its record there names the coordinator's pane and machine (`coordinator`, `coordinator_machine`) and the
+  there moves the role to the next entry of its route chain here, which is forwarded in turn (reported as
+  `FALLBACK:`; a metered entry is billed there, under that machine's `[billing]`). Its record there names the coordinator's pane and machine (`coordinator`, `coordinator_machine`) and the
   label the coordinator gave the machine (`machine_label`); the coordinator keeps a pointer, `<lane>.forward` (the
   machine, the SSH target, the lane's pane and generation there), and the event log.
 - Every later command on that name (`brief`, `send`, `wait`, `watch`, `read`, `result`, `put`, `close`) is forwarded

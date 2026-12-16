@@ -1143,6 +1143,8 @@ class InstalledLayoutTests(unittest.TestCase):
             shutil.copytree(ROOT / "tools/discord/lib/discord_cli", package, ignore=shutil.ignore_patterns("__pycache__"))
             found = run()
             self.assertEqual(found.returncode, 0, found.stderr)
+            # The installed command names itself discord-bot (installer/tests/test_discord_bot_command.py until #228).
+            self.assertTrue(found.stdout.startswith("discord-bot "), found.stdout)
             self.assertFalse((package / "__pycache__").exists())
 
 

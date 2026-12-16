@@ -9,13 +9,11 @@ from types import ModuleType
 from typing import Any
 
 import antigravity_config
-import azure_llm
 import claude_config
-import colab_llm
 import engram_config
+import gpu_install
 import loomatic_paths
 import orchestration_config
-import vast_llm
 import worktrunk_config
 
 
@@ -51,7 +49,9 @@ class CustomKind:
     renders it, and how sync and doctor handle it."""
 
     installer: str  # module that renders its files (an installer/lib/loomatic_installer name, or a repository path outside it)
-    style: str  # codex, pi: BootstrapApp methods; managed: module.plan writes with backups; kit: module.plan + apply
+    # codex, pi: BootstrapApp methods; managed: module.plan writes with backups; kit: module.plan(repo, home, component)
+    # + module.apply(writes, component), the component's entry of its install spec (tools/gpu/install/kits.toml)
+    style: str
     module: ModuleType | None = None
     label: str = ""
     preflight: bool = False  # doctor calls module.plan(..., preflight=True)
@@ -68,9 +68,8 @@ CUSTOM_KINDS: dict[str, CustomKind] = {
     "sync_worktrunk": CustomKind("worktrunk_config.py", "managed", worktrunk_config, "Worktrunk", preflight=True),
     "sync_orchestration": CustomKind("orchestration_config.py", "managed", orchestration_config, "Orchestration",
                                      preflight=True),
-    "sync_colab_llm": CustomKind("tools/gpu/install/colab_llm.py", "kit", colab_llm, "Colab"),
-    "sync_vast_llm": CustomKind("tools/gpu/install/vast_llm.py", "kit", vast_llm, "vast-llm"),
-    "sync_azure_llm": CustomKind("tools/gpu/install/azure_llm.py", "kit", azure_llm, "azure-llm"),
+    # The GPU kits (colab-llm, vast-llm, azure-llm): one planner over one install spec, tools/gpu/install/kits.toml.
+    "sync_gpu_kit": CustomKind("tools/gpu/install/gpu_install.py", "kit", gpu_install, "GPU kit"),
 }
 
 def split_selector(raw: str) -> list[str]:

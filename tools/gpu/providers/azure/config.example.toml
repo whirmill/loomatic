@@ -1,0 +1,7 @@
+# azure-llm machine-local settings: never committed (docs/azure-llm.md).
+# subscription: the ID of the ONE subscription azure-llm may create resources in (az account list -o table).
+# subscription_name: its exact name; azure-llm checks both against `az account show` before creating anything,
+# and refuses any subscription whose name contains "production".
+subscription = ""
+subscription_name = ""
+# region = "northeurope"   # optional: overrides the profiles' region

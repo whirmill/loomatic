@@ -19,6 +19,8 @@ on:
       - "skills/engram-memory/**"
       - "tests/testkit/**"
       - "tools/engram/**"
+      - "tools/gpu/**"
+      - "tools/mux/**"
       - "uv.lock"
 
 permissions:

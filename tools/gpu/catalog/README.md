@@ -6,7 +6,7 @@ Face repo, pinned revision, files with size and SHA-256, the entry file and the 
 `providers/colab/profiles.json` and `providers/vast/profiles.json` (in `tools/gpu`) reference a model by its key (`"model": "<key>"`);
 the kit adds what is specific to it (GPU, runtime, server flags, Pi name or suffix).
 
-Each opt-in bootstrap component installs a copy next to the shared loader (`tools/gpu/providers/colab/lib/colab_profiles.py`):
+Each opt-in bootstrap component installs a copy next to the shared loader (`tools/gpu/lib/gpu_common.py`, the generic layer):
 `~/.local/share/colab-llm/catalog.json`, `~/.local/share/vast-llm/catalog.json` and
 `~/.local/share/azure-llm/catalog.json`. `LLM_CATALOG` points every kit at another file. Colab profiles written with `repo` and `pi` in full keep working.
 

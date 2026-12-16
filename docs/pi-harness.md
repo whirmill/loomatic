@@ -153,15 +153,18 @@ clipboard as before.
   `id=lane-job-<name>`, `title`) that stay visible across turns, and clears them when the wait
   ends, on a new session and on shutdown. Zero model tools, commands or prompt context
   (`pi-packages/pi-loomatic-core/test/test_pi_rex_status.mjs`).
-- Local GPU kits in one package, `pi-gpu`: `/colab` (and `/candor`), `/vast` and `/azure`, with their shared
-  job runner `gpu-job.ts` ([GPU kit jobs](#gpu-kit-jobs)): listed in `settings.json` but inactive
-  (`"extensions": []`) until a kit's opt-in component is installed, which adds that kit's extension alone
-  (`colab/index.ts`, `vast/index.ts`, `azure/index.ts`) to the entry's filter; a Pi sync keeps the filter
+- Local GPU kits in one package, `pi-gpu`: one command, `/gpu <provider>` (`/gpu colab` and Colab's `/candor`,
+  `/gpu vast`, `/gpu azure`), with its job runner `gpu-job.ts` ([GPU kit jobs](#gpu-kit-jobs)): listed in
+  `settings.json` but inactive (`"extensions": []`) until a kit's opt-in component is installed, which adds the one
+  extension (`index.ts`) to the entry's filter (dropping the per-kit `colab/index.ts`, `vast/index.ts` and
+  `azure/index.ts` of before #227); a Pi sync keeps the filter. `/gpu` offers only the providers whose kits are
+  installed (a one-kit home offers exactly its own), and holds no provider logic: it runs what the kits' Python
+  provider interface (`tools/gpu/lib/gpu.py`, installed in each kit) plans, its billing guards included
   ([Colab](colab-llm.md), [Vast](vast-llm.md), [Azure](azure-llm.md)).
 
 ### GPU kit jobs
 
-`/colab`, `/vast` and `/azure` run their long launcher commands (a VM start, a model load, a bench, Azure's
+`/gpu colab`, `/gpu vast` and `/gpu azure` run their long launcher commands (a VM start, a model load, a bench, Azure's
 `down`) through pi-gpu's `gpu-job.ts` as a [`mux-job`](mux.md#mux-job) (Rex window or Herdr tab
 `job-<name>`), so a job survives closing Pi and the terminal:
 
@@ -181,7 +184,7 @@ clipboard as before.
 - **Following:** Pi's widget shows the kit log; a job ends at its exit marker, or when `mux-job status` (read
   every 5 s) reports it done, failed, stopped or gone (window closed by hand). A reopened Pi follows the recorded
   job but never switches the model on its own. Inspect from a terminal with `mux-job status <name>`,
-  `mux-job log <name>` and the kit log; `/vast down`, `/azure down` and `/colab stop` (or `colab-llm stop`) run
+  `mux-job log <name>` and the kit log; `/gpu vast down`, `/gpu azure down` and `/gpu colab stop` (or `colab-llm stop`) run
   `mux-job stop <name>`, which ends the job's process group and closes its window.
 - **Environment:** the job starts from `env -i` and sources an allowlisted snapshot of Pi's environment, so it
   never sees a stale terminal environment nor an unrelated exported secret. Pi writes the snapshot 0600 into

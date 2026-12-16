@@ -1,0 +1,73 @@
+# Copy only the snippets you need into ~/.codex/config.local.toml. Keep portable
+# policy in the repo baseline; this overlay is only for machine-specific trust,
+# desktop/app integration, notifications, non-baseline plugins, and intentionally
+# global MCPs.
+# Do not duplicate model, reasoning, approval, sandbox, feature-routing, agent
+# budget, warning, or migration settings here: those belong to config.toml.
+
+#[projects."/absolute/path/to/workspace"]
+#trust_level = "trusted"
+
+# Never trust a shared world-writable root such as /tmp or /private/tmp. Trust
+# the concrete workspace directory instead.
+
+# The portable baseline intentionally defines no global MCP servers. MCPs are
+# attached to specialist agent profiles and wrapper skills instead.
+#
+# Keep local global MCP overrides rare. Do not copy app-generated MCP transports
+# here: bootstrap removes these snapshots and preserves current app-owned bridges
+# from config.toml. Plugin manifests own their transports (including cua_repl,
+# codex_app and code-review); use the plugin UI or namespaced plugin policy for
+# intentional enablement/tool restrictions, never a root mcp_servers duplicate.
+# The OpenAI docs MCP may stay global as the openai-docs fallback.
+# Operational MCPs such as Railway remain agent/skill-scoped.
+
+# If this machine already deliberately uses the Railway CLI MCP proxy globally,
+# forward the token variable by name. The parent Codex process must inherit it;
+# never put its value in this file. A successful `railway whoami` in a shell does
+# not prove that the MCP subprocess receives the same environment.
+#
+#[mcp_servers.railway]
+#command = "railway"
+#args = ["mcp"]
+#env_vars = ["RAILWAY_API_TOKEN"]
+
+# Plugins, apps (connectors) and the bundled .system skills are off in the portable
+# baseline to keep the developer prompt lean. Turn back on only what this machine
+# uses (e.g. Codex Desktop documents, browser or computer use):
+#
+#[features]
+#plugins = true
+#apps = true
+#
+#[[skills.config]]
+#name = "imagegen"
+#enabled = true
+
+# The desktop app owns openai-bundled and openai-primary-runtime marketplace
+# locations in config.toml. Do not snapshot them here: bootstrap preserves the
+# current locations (or their removal) and removes old overlay copies. Install
+# app plugins through the app so it can register their current local catalogs.
+
+# The portable baseline keeps native multi-agent off (multi_agent and
+# multi_agent_v2 = false, agents.max_depth = 1): delegation runs through root
+# sessions in Rex or Herdr.
+#
+# shell_environment_policy hardening is also intentionally absent from the
+# portable baseline for now. The bootstrap/runtime path depends on inherited
+# PATH, shell startup, auth, package-manager, and MCP subprocess environment, so
+# any narrowing should be tested locally first with `codex -c` or this local
+# override file before becoming a repo default.
+
+# Optional local opt-out only for V2 troubleshooting on this workstation.
+# Keep it temporary.
+#
+#[features]
+#multi_agent_v2 = false
+
+# Optional startup-light snippet. Keep this commented unless you deliberately
+# want to disable shell snapshots on this machine; copying the example file as-is
+# must not change global startup behavior.
+#
+#[features]
+#shell_snapshot = false

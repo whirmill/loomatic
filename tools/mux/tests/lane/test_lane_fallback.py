@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""`lane start --role` with a declared fallback route, and quota markers (issue #139).
+"""`lane start --role` along a role's route chain, and quota markers (issues #139, #221).
 
-The routing table's [roles.<role>.fallback] rules, the route plan and its flags, the switch on a failed
-login check (here and on --machine) or an unexpired quota marker, its visibility (FALLBACK:, the start record,
-history, status, result), the quota markers a wait or watch sets from Pi's structured error on Rex, and
-`lane quota`. Fakes only: the Herdr and Rex fakes of the other lane tests, fake harness CLIs; no live
-multiplexer, harness, provider or user state is touched.
+The routing table's chain, [[roles.<role>.routes]] (and the deprecated [roles.<role>.fallback], read as a chain of
+two), its refusals, the route plan and its flags (--route N, --no-fallback, the retired --fallback), the walk that
+skips an entry on a failed login check (here and on --machine) or an unexpired quota marker and stops on anything
+else, its visibility (one FALLBACK: line, the start record's `route`, history, status, result), `lane route`, the
+quota markers a wait or watch sets from Pi's structured error on Rex, the recovery they name, and `lane quota`.
+Fakes only: the Herdr and Rex fakes of the other lane tests, fake harness CLIs; no live multiplexer, harness,
+provider or user state is touched.
 """
 from __future__ import annotations
 
@@ -27,7 +29,18 @@ import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_core import LifecycleTestCase, ROOT, lane_module, no_auto_prune  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
-REVIEW = """[roles.review]
+# The review chain: a Pi subscription route first, Antigravity on its own subscription second.
+REVIEW = """[[roles.review.routes]]
+kind = "pi"
+model = "google-ai-ultra/gemini-4-neon"
+effort = "high"
+
+[[roles.review.routes]]
+kind = "agy"
+model = "gemini-4-neon-high"
+"""
+# The same two routes in the deprecated shape (read for one release as a chain of two, with a warning).
+LEGACY = """[roles.review]
 kind = "pi"
 model = "google-ai-ultra/gemini-4-neon"
 effort = "high"
@@ -35,6 +48,12 @@ effort = "high"
 [roles.review.fallback]
 kind = "agy"
 model = "gemini-4-neon-high"
+"""
+# A third entry: Codex on its subscription.
+CODEX = """
+[[roles.review.routes]]
+kind = "codex"
+model = "gpt-6.1-sol"
 """
 # Pi 1.9.1's messages (pi-ai api/google-interactions-errors.ts): the allowance with Google's own text and a
 # Retry-After past 5 min, the same without Google's text, and a per-minute 429 Pi retries itself.
@@ -59,8 +78,9 @@ esac
 
 
 class RoutingTableTests(unittest.TestCase):
-    """[roles.<role>.fallback]: one level, a route like the primary, never the primary; a Pi one only on a
-    subscription provider."""
+    """[[roles.<role>.routes]]: an ordered chain of 1..MAX_CHAIN routes, never two identical; [roles.<role>] its
+    one-route sugar; the deprecated [roles.<role>.fallback] read as entry 2; a metered fallback entry only when
+    listed."""
 
     def setUp(self) -> None:
         self.routing = lane_module("routing")
@@ -75,75 +95,130 @@ class RoutingTableTests(unittest.TestCase):
         path.write_text(text)
         return path
 
-    def test_a_declared_fallback_is_read_as_the_roles_second_route(self) -> None:
-        route = self.routing.load_table(self.table(REVIEW))["review"]
-        self.assertEqual((route.kind, route.model, route.effort), ("pi", "google-ai-ultra/gemini-4-neon", "high"))
-        self.assertIsNotNone(route.fallback)
-        self.assertEqual((route.fallback.kind, route.fallback.model, route.fallback.effort),
-                         ("agy", "gemini-4-neon-high", None))
-        self.assertIsNone(route.fallback.fallback)
+    def fields(self, chain) -> list[tuple]:
+        return [(route.kind, route.model, route.effort) for route in chain]
 
-    def test_fallback_refusals(self) -> None:
+    def test_a_chain_is_read_in_order_and_one_route_is_its_sugar(self) -> None:
+        chain = self.routing.load_table(self.table(REVIEW + CODEX))["review"]
+        self.assertEqual(self.fields(chain), [("pi", "google-ai-ultra/gemini-4-neon", "high"),
+                                              ("agy", "gemini-4-neon-high", None), ("codex", "gpt-6.1-sol", None)])
+        self.assertEqual(self.fields(self.routing.load_table(self.table('[roles.review]\nkind = "agy"\n'))["review"]),
+                         [("agy", None, None)])
+        inline = self.routing.load_table(self.table('[roles.review]\nroutes = [{kind = "agy"}, {kind = "codex"}]\n'))
+        self.assertEqual(self.fields(inline["review"]), [("agy", None, None), ("codex", None, None)])
+
+    def test_a_legacy_fallback_is_read_as_a_chain_of_two_with_a_deprecation_warning(self) -> None:
+        stderr = __import__("io").StringIO()
+        path = self.table(LEGACY)
+        with __import__("contextlib").redirect_stderr(stderr):
+            chain = self.routing.load_table(path)["review"]
+            self.routing.load_table(path)  # warned once per process
+        self.assertEqual(self.fields(chain), self.fields(self.routing.load_table(self.table(REVIEW))["review"]))
+        self.assertEqual(stderr.getvalue().count("deprecated"), 1, stderr.getvalue())
+        self.assertIn(f"warning: {path}: [roles.review]: [roles.review.fallback] is deprecated and read as a chain of "
+                      "two routes for this release only: move both routes to [[roles.review.routes]]", stderr.getvalue())
+
+    def test_a_refused_legacy_fallback_is_named_as_written_and_not_warned_about(self) -> None:
+        # The deprecated shape's fallback refusals name [roles.<role>.fallback], the section the user wrote, never
+        # a [[roles.<role>.routes]] entry; and a table refused for it prints no deprecation warning first.
+        primary = '[roles.review]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n\n[roles.review.fallback]\nkind = "pi"\n'
+        for model, words in (("openrouter/vendor/model-b", "[roles.review.fallback]: metered route pi openrouter/"),
+                             ("gemini-4-neon", "[roles.review.fallback]: a pi fallback is <provider>/<model>")):
+            with self.subTest(model=model):
+                stderr = __import__("io").StringIO()
+                with __import__("contextlib").redirect_stderr(stderr), self.assertRaises(
+                        self.errors.LaneError) as caught:
+                    self.routing.load_table(self.table(primary + f'model = "{model}"\n'))
+                self.assertIn(words, str(caught.exception))
+                self.assertNotIn("routes]", str(caught.exception))
+                self.assertEqual(stderr.getvalue(), "")
+
+    def test_chain_refusals(self) -> None:
         primary = '[roles.review]\nkind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon"\neffort = "high"\n'
+        entry = '[[roles.review.routes]]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n'
         cases = [
-            ('[roles.review.fallback]\nkind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon"\neffort = "high"\n',
-             "identical to the role's own route"),
-            ('[roles.review.fallback]\nkind = "agy"\nmodel = "gemini-4-neon-high"\nfallback = "codex"\n',
+            # The deprecated shape keeps its own refusals.
+            (primary + '[roles.review.fallback]\nkind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon"\n'
+                       'effort = "high"\n', "identical to the role's own route"),
+            (primary + '[roles.review.fallback]\nkind = "agy"\nmodel = "gemini-4-neon-high"\nfallback = "codex"\n',
              "unknown key(s) fallback"),
-            ('[roles.review.fallback]\nkind = "agy"\n[roles.review.fallback.fallback]\nkind = "codex"\n',
+            (primary + '[roles.review.fallback]\nkind = "agy"\n[roles.review.fallback.fallback]\nkind = "codex"\n',
              "unknown key(s) fallback"),
-            ('[roles.review.fallback]\nkind = "agy"\nalternative = "codex"\n', "unknown key(s) alternative"),
-            ('fallback = "agy"\n', "[roles.review.fallback] must be a table"),
-            ('fallback = [{kind = "agy"}]\n', "[roles.review.fallback] must be a table"),
-            ('[roles.review.fallback]\nmodel = "x"\n', "kind is required"),
-            ('[roles.review.fallback]\nkind = "gemini"\n', "unknown kind gemini"),
-            ('[roles.review.fallback]\nkind = "agy"\neffort = "max"\n', "effort max is refused"),
-            ('[roles.review.fallback]\nkind = "agy"\nmodel = ["a", "b"]\n', "model must be a non-empty string"),
-            ('[roles.review.fallback]\nkind = "pi"\n', "a pi route needs a model"),
+            (primary + 'fallback = "agy"\n', "[roles.review.fallback] must be a table"),
+            (primary + 'fallback = [{kind = "agy"}]\n', "[roles.review.fallback] must be a table"),
+            # Both shapes in one role.
+            (primary + entry, "mixes [[roles.review.routes]] with effort, kind, model"),
+            ('[roles.review]\nkind = "agy"\nroutes = [{kind = "codex"}]\n', "mixes [[roles.review.routes]] with kind"),
+            ('[roles.review.fallback]\nkind = "agy"\n\n' + entry, "mixes [[roles.review.routes]] with fallback"),
+            # The chain's own.
+            ('[roles.review]\nroutes = []\n', "routes must be a non-empty array of route tables"),
+            ('[roles.review]\nroutes = "agy"\n', "routes must be a non-empty array of route tables"),
+            ('[roles.review]\nroutes = [["agy"]]\n', "routes must be a non-empty array of route tables"),
+            ("".join(f'[[roles.review.routes]]\nkind = "agy"\nmodel = "m{n}"\n' for n in range(7)),
+             "7 routes: a chain has at most 6"),
+            (entry + '[[roles.review.routes]]\nkind = "codex"\n' + entry,
+             "[roles.review.routes] entry 3 is identical to entry 1"),
+            (entry + '[[roles.review.routes]]\nkind = "agy"\nmodel = "gemini-4-neon-high"\nfallback = "codex"\n',
+             "entry 2: unknown key(s) fallback"),
+            (entry + '[[roles.review.routes]]\nkind = "agy"\n[roles.review.routes.fallback]\nkind = "codex"\n',
+             "entry 2: unknown key(s) fallback"),
+            (entry + '[[roles.review.routes]]\nkind = "agy"\nalternative = "codex"\n', "unknown key(s) alternative"),
+            (entry + '[[roles.review.routes]]\nmodel = "x"\n', "kind is required"),
+            (entry + '[[roles.review.routes]]\nkind = "gemini"\n', "unknown kind gemini"),
+            (entry + '[[roles.review.routes]]\nkind = "agy"\neffort = "max"\n', "effort max is refused"),
+            (entry + '[[roles.review.routes]]\nkind = "agy"\nmodel = ["a", "b"]\n', "model must be a non-empty string"),
+            (entry + '[[roles.review.routes]]\nkind = "pi"\n', "a pi route needs a model"),
         ]
-        # A Pi fallback is strictly <provider>/<model>, so its provider can be checked.
-        cases += [(f'[roles.review.fallback]\nkind = "pi"\nmodel = "{model}"\n', "a pi fallback is <provider>/<model>")
+        # A Pi fallback entry is strictly <provider>/<model>, so its billing can be checked.
+        cases += [(entry + f'[[roles.review.routes]]\nkind = "pi"\nmodel = "{model}"\n',
+                   "entry 2: a pi fallback is <provider>/<model>")
                   for model in ("gemini-4-neon", "/gemini-4-neon", "google-ai-ultra/", " google-ai-ultra/gemini-4-neon",
                                 "google-ai-ultra/gemini 4", "google-ai-ultra /gemini-4-neon")]
-        # Only a subscription provider: every other one (pay-per-use, Google's Gemini API, models.json) is refused.
-        cases += [(f'[roles.review.fallback]\nkind = "pi"\nmodel = "{provider}/some-model"\n',
-                   f"pi provider {provider} is no subscription")
+        # A metered provider (pay-per-use, Google's Gemini API, models.json) only when listed for the role.
+        cases += [(entry + f'[[roles.review.routes]]\nkind = "pi"\nmodel = "{provider}/some-model"\n',
+                   f"entry 2: metered route pi {provider}/some-model (provider {provider} is no subscription")
                   for provider in ("openrouter", "anthropic", "openai", "zai", "google",
                                    "google-vertex", "amazon-bedrock", "xai", "my-proxy", "OpenRouter")]
         for text, words in cases:
             with self.subTest(words=words, text=text):
                 with self.assertRaises(self.errors.LaneError) as caught:
-                    self.routing.load_table(self.table(primary + text))
+                    self.routing.load_table(self.table(text))
                 self.assertIn(words, str(caught.exception))
-        # A subscription Pi provider is a valid fallback (its case aside); a pay-per-use primary stays allowed.
-        for model in ("openai-codex/gpt-6.1-sol", "google-ai-ultra/gemini-4-carbon", "OpenAI-Codex/gpt-6.1-sol"):
+        # A subscription Pi provider is a valid fallback entry (its case aside), so is a listed metered one; a
+        # pay-per-use entry 1 stays allowed here (billing checks it when a start reaches it).
+        listed = '[billing]\nmetered = "listed"\n[[billing.listed]]\nrole = "review"\nprovider = "zai"\nmodel = "m"\n'
+        for model, extra in (("openai-codex/gpt-6.1-sol", ""), ("google-ai-ultra/gemini-4-carbon", ""),
+                             ("OpenAI-Codex/gpt-6.1-sol", ""), ("zai/m", listed), ("zai/m:high", listed)):
             with self.subTest(model=model):
                 allowed = self.routing.load_table(self.table(
-                    '[roles.review]\nkind = "pi"\nmodel = "openrouter/some-model"\n'
-                    f'[roles.review.fallback]\nkind = "pi"\nmodel = "{model}"\n'))
-                self.assertEqual(allowed["review"].fallback.model, model)
+                    extra + '[[roles.review.routes]]\nkind = "pi"\nmodel = "openrouter/some-model"\n'
+                    f'[[roles.review.routes]]\nkind = "pi"\nmodel = "{model}"\n'))
+                self.assertEqual(allowed["review"][1].model, model)
 
     def plan(self, path: Path, **flags: object):
-        args = {"role": "review", "kind": None, "model": None, "effort": None, "fallback": False,
+        args = {"role": "review", "kind": None, "model": None, "effort": None, "route": None, "fallback": False,
                 "no_fallback": False, "resume": None, **flags}
         return self.routing.plan(unittest.mock.Mock(**args), path)
 
-    def test_the_plan_never_changes_args_and_says_what_may_switch(self) -> None:
+    def test_the_plan_never_changes_args_and_says_how_it_walks(self) -> None:
         path = self.table(REVIEW)
-        args = unittest.mock.Mock(role="review", kind=None, model=None, effort=None, fallback=False,
+        args = unittest.mock.Mock(role="review", kind=None, model=None, effort=None, route=None, fallback=False,
                                   no_fallback=False, resume=None)
         found = self.routing.plan(args, path)
         self.assertIsNone(args.kind)  # nothing taken yet: start takes the route it decides on
-        self.assertEqual((found.mode, found.off_reason), ("auto", None))
-        self.assertEqual(found.line(found.primary), f"role review: pi / google-ai-ultra/gemini-4-neon / high (from {path})")
-        self.assertEqual(found.line(found.fallback), f"role review fallback: agy / gemini-4-neon-high (from {path})")
-        self.assertEqual(self.plan(path, fallback=True).mode, "forced")
+        self.assertEqual((found.mode, found.off_reason, found.pinned), ("auto", None, 0))
+        self.assertEqual(found.line(0), f"role review: pi / google-ai-ultra/gemini-4-neon / high (from {path})")
+        self.assertEqual(found.line(1), f"role review route 2/2: agy / gemini-4-neon-high (from {path})")
+        pinned = self.plan(path, route=2)
+        self.assertEqual((pinned.mode, pinned.off_reason, pinned.pinned), ("pinned", "--route 2", 1))
+        self.assertEqual((self.plan(path, route=1).mode, self.plan(path, route=1).pinned), ("pinned", 0))
         self.assertEqual((self.plan(path, no_fallback=True).mode, self.plan(path, no_fallback=True).off_reason),
                          ("off", "--no-fallback"))
-        # Explicit --model or --effort pin the primary: no automatic switch away from an explicit choice.
-        pinned = self.plan(path, effort="medium")
-        self.assertEqual((pinned.mode, pinned.primary.effort), ("off", "medium"))
-        self.assertIn("explicit --effort pin the primary", pinned.off_reason)
+        # Explicit --model or --effort pin entry 1: no walk away from an explicit choice.
+        explicit = self.plan(path, effort="medium")
+        self.assertEqual((explicit.mode, explicit.primary.effort, explicit.routes[1].model),
+                         ("off", "medium", "gemini-4-neon-high"))
+        self.assertIn("explicit --effort pin route 1", explicit.off_reason)
         self.assertEqual(self.plan(path, resume="sess-1").mode, "off")  # a resume keeps its harness
         bare = self.table('[roles.review]\nkind = "agy"\n')
         self.assertEqual((self.plan(bare).mode, self.plan(bare).off_reason), ("off", "none declared"))
@@ -151,14 +226,19 @@ class RoutingTableTests(unittest.TestCase):
     def test_flag_refusals(self) -> None:
         path, bare = self.table(REVIEW), self.table('[roles.review]\nkind = "agy"\n')
         cases = (
-            (path, {"fallback": True, "no_fallback": True}, "exclude each other"),
-            (path, {"role": None, "fallback": True}, "need --role"),
+            (path, {"route": 2, "no_fallback": True}, "exclude each other"),
+            (path, {"role": None, "route": 2}, "need --role"),
             (path, {"role": None, "no_fallback": True}, "need --role"),
-            (path, {"fallback": True, "resume": "sess-1"}, "refused with --resume"),
+            (path, {"route": 2, "resume": "sess-1"}, "refused with --resume"),
             (path, {"no_fallback": True, "resume": "sess-1"}, "refused with --resume"),
-            (bare, {"fallback": True}, "declares no [roles.review.fallback]"),
-            (path, {"fallback": True, "model": "x"}, "drop --kind, --model and --effort"),
-            (path, {"fallback": True, "kind": "pi"}, "drop --kind, --model and --effort"),
+            (path, {"route": 3}, "--route 3: role review's chain in"),
+            (path, {"route": 0}, "has 2 route(s) (1..2)"),
+            (bare, {"route": 2}, "has 1 route(s)"),
+            (path, {"route": 2, "model": "x"}, "drop --kind, --model and --effort"),
+            (path, {"route": 2, "kind": "pi"}, "drop --kind, --model and --effort"),
+            # Retired: named, with what replaces it, with or without --role.
+            (path, {"fallback": True}, "--fallback is retired (#221)"),
+            (path, {"role": None, "fallback": True}, "--route N starts its entry N as it is"),
         )
         for path_, flags, words in cases:
             with self.subTest(flags=flags):
@@ -349,12 +429,11 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertAlmostEqual(marker["until"], time.time() + 5 * 3600 + 18 * 60, delta=60)
         self.assertEqual(fields["quota"]["key"], key)
         self.assertIn(f"QUOTA: {key} reports Google AI Ultra allowance; marker set until", text)
-        self.assertIn("1. lane close rev-a; 2. lane start rev-a --role review --fallback --cwd /w/tree "
-                      "--machine box2; 3. lane send rev-a --until-file /s/rev-a/result-1.md "
-                      "'You are a delegated root for coordinator pane block:00. Read and follow /s/rev-a/brief-1.md.",
-                      text)
+        self.assertIn("Recovery, never automatic: lane reroute rev-a (it closes rev-a, runs lane start rev-a --role "
+                      "review --cwd /w/tree --machine box2 walking the chain from route 2 on, and resends its existing "
+                      "brief (/s/rev-a/brief-1.md, result /s/rev-a/result-1.md)).", text)
         self.assertNotIn("--wt-branch", text)
-        self.assertTrue(text.endswith("(its existing brief, resent as is)."), text)
+        self.assertTrue(text.endswith("result /s/rev-a/result-1.md))."), text)
         # The marker directory is private and a dot directory (never a lane directory), even one made looser.
         directory = Path(self.tmp.name) / "lane/.quota"
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
@@ -375,28 +454,60 @@ class QuotaRulesTests(unittest.TestCase):
         # Without a brief: one instruction to resend its prompt, never "its existing brief" beside it.
         self.record("rev-n", role="review", cwd="/w/tree")
         text, _ = quota.on_failure("rev-n", ALLOWANCE, "wait")
-        self.assertIn("2. lane start rev-n --role review --fallback --cwd /w/tree; 3. lane send rev-n "
-                      "<its prompt again> (it had no brief from lane brief).", text)
+        self.assertIn("lane reroute rev-n (it closes rev-n, runs lane start rev-n --role review --cwd /w/tree walking "
+                      "the chain from route 2 on, and has no brief to resend (none from lane brief): send its prompt "
+                      "again yourself).", text)
         self.assertNotIn("existing brief", text)
         # A lane started on --wt-branch: the restart keeps its branch (moved from test_lane_test_author.py, #155).
         self.record("rev-b", role="review", cwd="/w/wt-feat-x", branch="feat/x")
         text, _ = quota.on_failure("rev-b", ALLOWANCE, "wait")
-        self.assertIn("2. lane start rev-b --role review --fallback --cwd /w/wt-feat-x --wt-branch feat/x;", text)
-        # Already on its role's fallback: no second one, so no --fallback restart.
-        self.record("rev-f", role="review", cwd="/w/tree", model="openai-codex/gpt-6.1-sol",
-                    fallback={"primary": {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon"}, "reason": "x"})
-        text, fields = quota.on_failure("rev-f", CHATGPT, "wait")
-        self.assertEqual(fields["quota"]["key"], "pi/openai-codex/gpt-6.1-sol")
-        self.assertIn("rev-f already ran on role review's declared fallback: there is no second one.", text)
-        self.assertNotIn("--fallback", text)
-        # A role that declares no fallback: none to restart on.
+        self.assertIn("runs lane start rev-b --role review --cwd /w/wt-feat-x --wt-branch feat/x walking", text)
+        # On its chain's last entry, as this release records it or as a record from before the chains: no
+        # further route, so no restart.
+        for lane, fields in (("rev-f", {"route": {"index": 2, "of": 2, "skipped": []}}),
+                             ("rev-l", {"fallback": {"primary": {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon"},
+                                                     "reason": "x"}})):
+            with self.subTest(lane=lane):
+                self.record(lane, role="review", cwd="/w/tree", model="openai-codex/gpt-6.1-sol", **fields)
+                text, fields_ = quota.on_failure(lane, CHATGPT, "wait")
+                self.assertEqual(fields_["quota"]["key"], "pi/openai-codex/gpt-6.1-sol")
+                self.assertIn(f"{lane} ran on route 2/2, the last of role review's chain: there is no further one.",
+                              text)
+                self.assertNotIn(f"lane start {lane}", text)
+        # On entry 2 of three: entry 3 is still ahead, so the restart is named.
+        self.routing_table(REVIEW + CODEX)
+        text, _ = quota.on_failure("rev-f", CHATGPT, "wait")
+        self.assertIn("lane reroute rev-f (it closes rev-f, runs lane start rev-f --role review --cwd /w/tree walking "
+                      "the chain from route 3 on", text)
+        # A role that declares one route: none to restart on.
         self.routing_table('[roles.review]\nkind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon"\n')
         text, _ = quota.on_failure("rev-n", ALLOWANCE, "wait")
-        self.assertIn("Role review declares no [roles.review.fallback] in", text)
-        self.assertNotIn("--fallback", text)
+        self.assertIn("Role review declares one route in", text)
+        self.assertNotIn("lane start rev-n", text)
+        # [roles.review] removed since the lane started: never "route 1/0", never a restart --role would refuse.
+        self.routing_table('[roles.writer]\nkind = "codex"\n')
+        text, _ = quota.on_failure("rev-n", ALLOWANCE, "wait")
+        self.assertNotIn("1/0", text)
+        self.assertIn("Role review has no route ([roles.review]) in", text)
+        self.assertIn("explicit --kind, --model and --effort", text)
+        self.assertNotIn("lane start rev-n", text)
+        # The table unreadable here: a lane on its chain's last entry, as its record says, still gets no restart...
+        self.routing_table("[roles.review\n")
+        for lane in ("rev-f", "rev-l"):
+            with self.subTest(lane=lane, table="unreadable"):
+                text, _ = quota.on_failure(lane, CHATGPT, "wait")
+                self.assertIn(f"{lane} ran on route 2/2, the last of role review's chain when it started (the routing "
+                              "table cannot be read here): there is no further one.", text)
+                self.assertNotIn(f"lane start {lane}", text)
+        # ...and one on entry 1 gets the restart only behind fixing the table, named with its error.
+        text, _ = quota.on_failure("rev-n", ALLOWANCE, "wait")
+        self.assertIn("The routing table cannot be read here, so a restart by --role would be refused until it is "
+                      "fixed (", text)
+        self.assertIn("unreadable routing table", text)
+        self.assertIn("lane route review checks it. Recovery, never automatic: lane reroute rev-n (", text)
 
     def test_recovery_does_not_suggest_fallback_for_coordinator_without_route(self) -> None:
-        """Issue #130 AC5: quota.recovery() never suggests --fallback for a lane whose role has no route
+        """Issue #130 AC5: quota.recovery() never suggests a restart for a lane whose role has no route
         (coordinator started on explicit flags, with or without routing.toml), and names what to do instead."""
         quota = self.quota
         self.record("sub-exp", role="coordinator", orchestrate=True, depth=1, effort="high", cwd="/w/tree")
@@ -408,7 +519,7 @@ class QuotaRulesTests(unittest.TestCase):
             ("on_failure-missing-table", quota.on_failure("sub-exp", ALLOWANCE, "wait")[0]),
         ):
             with self.subTest(case=label):
-                self.assertNotIn("--fallback", out, f"{label}: suggested --fallback without a route:\n{out}")
+                self.assertNotIn("lane start sub-exp", out, f"{label}: suggested a restart without a route:\n{out}")
                 self.assertRegex(out, r"(?i)\bclose\b", f"{label}: must say what to do instead:\n{out}")
                 self.assertRegex(out, r"(?i)(another route|--kind|explicit|reset)",
                                  f"{label}: must name an alternative route or waiting for reset:\n{out}")
@@ -421,17 +532,16 @@ class QuotaRulesTests(unittest.TestCase):
             ("on_failure-no-entry", quota.on_failure("sub-exp", ALLOWANCE, "wait")[0]),
         ):
             with self.subTest(case=label):
-                self.assertNotIn("--fallback", out, f"{label}: suggested --fallback without [roles.coordinator]:\n{out}")
+                self.assertNotIn("lane start sub-exp", out,
+                                 f"{label}: suggested a restart without [roles.coordinator]:\n{out}")
                 self.assertRegex(out, r"(?i)\bclose\b", out)
                 self.assertRegex(out, r"(?i)(another route|--kind|explicit|reset)", out)
 
-        # 3. Positive control: when [roles.coordinator.fallback] IS declared, recovery still suggests --fallback.
-        self.routing_table(
-            '[roles.coordinator]\nkind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon"\neffort = "high"\n'
-            '[roles.coordinator.fallback]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n'
-        )
+        # 3. Positive control: when [[roles.coordinator.routes]] declares a chain, recovery names the restart.
+        self.routing_table(REVIEW.replace("roles.review", "roles.coordinator"))
         routed_out = quota.recovery("sub-exp", rec)
-        self.assertIn("2. lane start sub-exp --role coordinator --fallback --cwd /w/tree", routed_out)
+        self.assertIn("lane reroute sub-exp (it closes sub-exp, runs lane start sub-exp --role coordinator --cwd "
+                      "/w/tree", routed_out)
 
     def test_a_pi_lane_without_a_model_sets_no_dead_marker(self) -> None:
         quota = self.quota
@@ -453,7 +563,7 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertFalse((Path(self.tmp.name) / "lane/.quota").exists())
         self.record("rev-k", role=None)
         text, _ = quota.on_failure("rev-k", ALLOWANCE, "wait")
-        self.assertIn("was started without --role: no declared fallback applies", text)
+        self.assertIn("was started without --role: no route chain applies", text)
 
     def test_only_wait_and_watch_set_markers(self) -> None:
         """status stays read-only: only waiting.py and watching.py name quota.on_failure or write_marker, as an
@@ -470,8 +580,8 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertEqual(callers, {"waiting.py", "watching.py"})
 
 
-class FallbackStartTests(LifecycleTestCase):
-    """The switch at start, on Herdr's fake: its triggers, its refusals and where it shows."""
+class ChainStartTests(LifecycleTestCase):
+    """The walk at start, on Herdr's fake: what it skips, what stops it, its flags and where it shows."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -479,7 +589,7 @@ class FallbackStartTests(LifecycleTestCase):
         self.table = self.routing(REVIEW)
 
     def start(self, name: str, *flags: str, **env: str) -> subprocess.CompletedProcess[str]:
-        return self.run_tool("start", name, "--role", "review", "--cwd", str(self.cwd), *flags, **self.table, **env)
+        return self.run_tool("start", name, "--role", "review", "--cwd", str(self.cwd), *flags, **{**self.table, **env})
 
     def lane_record(self, name: str) -> dict:
         return json.loads((self.base / f"xdg/lane/{name}.lane").read_text())
@@ -488,7 +598,7 @@ class FallbackStartTests(LifecycleTestCase):
         return [json.loads(line) for line in (self.base / f"xdg/lane/{name}.events").read_text().splitlines()]
 
     def mark(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        return self.run_tool("quota", *args, **self.table, **env)
+        return self.run_tool("quota", *args, **{**self.table, **env})
 
     def test_a_usable_primary_starts_with_one_route_line_and_no_fallback(self) -> None:
         result = self.start("rev-a")
@@ -497,14 +607,17 @@ class FallbackStartTests(LifecycleTestCase):
         self.assertIn("role review: pi / google-ai-ultra/gemini-4-neon / high", result.stdout)
         self.assertNotIn("FALLBACK", result.stdout)
         self.assertIn("--kind pi", self.calls_of("agent start")[-1])
-        self.assertNotIn("fallback", self.lane_record("rev-a"))
+        self.assertNotIn("route", self.lane_record("rev-a"))
+        self.assertNotIn("deprecated", result.stderr)
 
-    def test_a_failed_primary_login_switches_says_so_and_records_it_everywhere(self) -> None:
+    def test_a_failed_primary_login_walks_on_says_so_and_records_it_everywhere(self) -> None:
         result = self.start("rev-a", FAKE_PI_LOGIN="not_ready")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> agy / gemini-4-neon-high: "
-                      'login check failed: pi is not logged in: {"status": "not_ready"}', result.stdout)
-        self.assertEqual(result.stdout.count("role review fallback: agy / gemini-4-neon-high"), 1)
+        self.assertIn("FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 2/2 agy / "
+                      'gemini-4-neon-high: skipped pi / google-ai-ultra/gemini-4-neon / high (login check failed: pi '
+                      'is not logged in: {"status": "not_ready"}', result.stdout)
+        self.assertEqual(result.stdout.count("FALLBACK"), 1)
+        self.assertEqual(result.stdout.count("role review route 2/2: agy / gemini-4-neon-high"), 1)
         self.assertFalse(any(line.startswith("role review: pi") for line in result.stdout.splitlines()))  # once
         self.assertIn("login ok (agy)", result.stdout)
         start = self.calls_of("agent start")[-1]
@@ -513,24 +626,47 @@ class FallbackStartTests(LifecycleTestCase):
         record = self.lane_record("rev-a")
         self.assertEqual((record["kind"], record["model"], record["role"]), ("agy", "gemini-4-neon-high", "review"))
         self.assertNotIn("effort", record)
-        self.assertEqual(record["fallback"]["primary"],
-                         {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon", "effort": "high"})
-        self.assertIn("login check failed", record["fallback"]["reason"])
+        self.assertNotIn("fallback", record)
+        self.assertEqual((record["route"]["index"], record["route"]["of"]), (2, 2))
+        [skip] = record["route"]["skipped"]
+        self.assertEqual(skip["route"], {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon", "effort": "high"})
+        self.assertIn("login check failed", skip["reason"])
         [started] = [row for row in self.events("rev-a") if row["ev"] == "start"]
-        self.assertEqual((started["role"], started["fallback"]["primary"]["kind"]), ("review", "pi"))
-        shown = "FALLBACK of role review (primary pi / google-ai-ultra/gemini-4-neon / high skipped: login check failed"
+        self.assertEqual((started["role"], started["route"]["skipped"][0]["route"]["kind"]), ("review", "pi"))
+        shown = ("FALLBACK of role review: route 2/2, skipped pi / google-ai-ultra/gemini-4-neon / high (login check "
+                 "failed")
         self.assertIn(shown, self.run_tool("history", "rev-a").stdout)
         status = self.run_tool("status", "--all")
         self.assertIn(f"  route: {shown}", status.stdout, status.stderr)
         rows = json.loads(self.run_tool("status", "--all", "--json").stdout)
-        self.assertEqual(rows[0]["fallback"]["primary"]["kind"], "pi")
+        self.assertEqual(rows[0]["route"]["index"], 2)
         result_file = self.result_file("RESULT: done\n")
         shown_result = self.run_tool("result", "rev-a", "--file", str(result_file))
         self.assertIn(f"route: {shown}", shown_result.stdout, shown_result.stderr)
-        self.assertIn("fallback from pi/google-ai-ultra/gemini-4-neon/high",
+        self.assertIn("on route 2/2 of role review, skipped pi/google-ai-ultra/gemini-4-neon/high",
                       (self.base / "xdg/lane/rev-a.log").read_text())
 
-    def test_no_switch_for_a_bad_model_a_missing_cli_or_without_permission(self) -> None:
+    def test_a_record_from_before_the_chains_still_shows_its_fallback(self) -> None:
+        # A lane started by the former single fallback keeps `fallback` in its record: status reads it as entry 2.
+        self.assertEqual(self.start("rev-o", FAKE_PI_LOGIN="not_ready").returncode, 0)
+        path = self.base / "xdg/lane/rev-o.lane"
+        record = json.loads(path.read_text())
+        del record["route"]
+        record["fallback"] = {"primary": {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon"}, "reason": "old"}
+        path.write_text(json.dumps(record))
+        status = self.run_tool("status", "--all")
+        self.assertIn("  route: FALLBACK of role review: route 2/2, skipped pi / google-ai-ultra/gemini-4-neon (old)",
+                      status.stdout, status.stderr)
+
+    def test_the_legacy_shape_walks_as_a_chain_of_two_with_a_warning(self) -> None:
+        result = self.start("rev-l", FAKE_PI_LOGIN="not_ready", **self.routing(LEGACY))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 2/2 agy / "
+                      "gemini-4-neon-high: skipped", result.stdout)
+        self.assertIn("[roles.review.fallback] is deprecated", result.stderr)
+        self.assertEqual(self.lane_record("rev-l")["route"]["index"], 2)
+
+    def test_no_walk_for_a_bad_model_a_missing_cli_or_without_permission(self) -> None:
         for flags, env, words in (
                 ((), {"FAKE_PI_LOGIN": "invalid"}, "pi: login check failed (exit 2, no logged-out answer)"),
                 ((), {"FAKE_PI_LOGIN": "gone"}, "node: not found"),
@@ -547,47 +683,106 @@ class FallbackStartTests(LifecycleTestCase):
                 self.assertEqual(self.calls_of("tab create"), [])
                 self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
 
-    def test_a_failed_fallback_stops_with_both_reasons(self) -> None:
-        result = self.start("rev-z", FAKE_PI_LOGIN="not_ready", FAKE_LOGIN="false")
+    def test_an_error_after_a_skip_stops_the_walk_naming_both(self) -> None:
+        # Entry 1 (agy) is logged out: skipped; entry 2 (pi) fails its check for another reason: the start stops
+        # there, naming the skip and the failure, and never reaches entry 3.
+        table = self.routing('[[roles.review.routes]]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n\n'
+                             '[[roles.review.routes]]\nkind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon"\n' + CODEX)
+        result = self.start("rev-z", FAKE_LOGIN="false", FAKE_PI_LOGIN="invalid", **table)
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("role review: the primary pi / google-ai-ultra/gemini-4-neon / high was skipped (login check "
-                      "failed: pi is not logged in", result.stderr)
-        self.assertIn("and the fallback agy / gemini-4-neon-high fails too: agy is not logged in", result.stderr)
-        # Never announced: FALLBACK: and its route line come only once the fallback's login check passed.
+        self.assertIn("role review: skipped agy / gemini-4-neon-high (login check failed: agy is not logged in",
+                      result.stderr)
+        self.assertIn("and route 2/3 pi / google-ai-ultra/gemini-4-neon fails: pi: login check failed (exit 2, no "
+                      "logged-out answer)", result.stderr)
         self.assertNotIn("FALLBACK", result.stdout)
         self.assertNotIn("role review", result.stdout)
         self.assertEqual(self.calls_of("tab create"), [])
         self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
 
-    def test_fallback_forces_the_declared_route_without_checking_the_primary(self) -> None:
-        result = self.start("rev-f", "--fallback")
+    def test_every_entry_skipped_stops_naming_each_reason(self) -> None:
+        result = self.start("rev-z", FAKE_PI_LOGIN="not_ready", FAKE_LOGIN="false")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("role review: every route of its chain is skipped: pi / google-ai-ultra/gemini-4-neon / high "
+                      "(login check failed: pi is not logged in", result.stderr)
+        self.assertIn("; agy / gemini-4-neon-high (login check failed: agy is not logged in", result.stderr)
+        self.assertIn("nothing was started", result.stderr)
+        # Never announced: FALLBACK: and its route line come only once an entry's own check passed.
+        self.assertNotIn("FALLBACK", result.stdout)
+        self.assertNotIn("role review", result.stdout)
+        self.assertEqual(self.calls_of("tab create"), [])
+        self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+
+    def test_a_three_route_chain_skips_every_marked_entry_on_one_fallback_line(self) -> None:
+        table = self.routing(REVIEW + CODEX)
+        self.assertEqual(self.mark("mark", "review", "--hours", "1", **table).returncode, 0)
+        self.assertEqual(self.mark("mark", "agy/gemini-4-neon-high", "--hours", "2", **table).returncode, 0)
+        result = self.start("rev-c", **table)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> agy / gemini-4-neon-high: "
-                      "--fallback", result.stdout)
+        [line] = [line for line in result.stdout.splitlines() if "FALLBACK" in line]
+        self.assertRegex(line, r"^FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 3/3 codex "
+                               r"/ gpt-6\.1-sol: skipped pi / google-ai-ultra/gemini-4-neon / high \(quota marker "
+                               r"pi/google-ai-ultra/gemini-4-neon until .*\); agy / gemini-4-neon-high \(quota marker "
+                               r"agy/gemini-4-neon-high until .*\)$")
+        self.assertNotIn("pi auth check", self.calls.read_text())  # marked entries are not even checked
+        self.assertNotIn("agy models", self.calls.read_text())
+        self.assertEqual([item["route"]["kind"] for item in self.lane_record("rev-c")["route"]["skipped"]],
+                         ["pi", "agy"])
+        # Every entry marked: the start stops, naming each, and creates nothing.
+        self.assertEqual(self.mark("mark", "codex/gpt-6.1-sol", "--hours", "1", **table).returncode, 0)
+        refused = self.start("rev-d", **table)
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn("every route of its chain is skipped", refused.stderr)
+        self.assertEqual(refused.stderr.count("quota marker"), 3, refused.stderr)
+        self.assertFalse((self.base / "xdg/lane/rev-d.lane").exists())
+
+    def test_route_n_takes_that_entry_as_it_is_without_checking_the_others(self) -> None:
+        result = self.start("rev-f", "--route", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 2/2 agy / "
+                      "gemini-4-neon-high: --route 2", result.stdout)
         self.assertNotIn("pi auth check", self.calls.read_text())
-        self.assertEqual(self.lane_record("rev-f")["fallback"]["reason"], "--fallback")
+        self.assertEqual(self.lane_record("rev-f")["route"], {"index": 2, "of": 2, "skipped": [], "by": "--route 2"})
+        # A marker on the pinned entry is only warned about; --route 1 is entry 1, reported as no fallback.
+        self.assertEqual(self.mark("mark", "agy/gemini-4-neon-high", "--hours", "1").returncode, 0)
+        marked = self.start("rev-g", "--route", "2")
+        self.assertEqual(marked.returncode, 0, marked.stderr)
+        self.assertIn("warning: quota marker agy/gemini-4-neon-high until ", marked.stdout)
+        self.assertIn("names this route; starting it anyway (--route 2)", marked.stdout)
+        first = self.start("rev-h", "--route", "1")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertNotIn("FALLBACK", first.stdout)
+        self.assertNotIn("route", self.lane_record("rev-h"))
 
     def test_flag_refusals_create_nothing(self) -> None:
-        for flags in (("--fallback", "--no-fallback"), ("--fallback", "--resume", "sess-1"),
-                      ("--no-fallback", "--resume", "sess-1"), ("--fallback", "--model", "x")):
+        for flags, words in ((("--route", "2", "--no-fallback"), "not allowed with argument"),
+                             (("--route", "2", "--resume", "sess-1"), "refused with --resume"),
+                             (("--no-fallback", "--resume", "sess-1"), "refused with --resume"),
+                             (("--route", "2", "--model", "x"), "drop --kind, --model and --effort"),
+                             (("--route", "3",), "has 2 route(s)"),
+                             (("--route", "two"), "invalid int value"),
+                             (("--fallback",), "--fallback is retired (#221)")):
             with self.subTest(flags=flags):
                 result = self.start("rev-z", *flags)
                 self.assertNotEqual(result.returncode, 0)
+                self.assertIn(words, result.stderr)
                 self.assertEqual(self.calls_of("tab create"), [])
                 self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
-        alone = self.run_tool("start", "rev-z", "--kind", "pi", "--model", "a/b", "--fallback", "--cwd", str(self.cwd))
+        alone = self.run_tool("start", "rev-z", "--kind", "pi", "--model", "a/b", "--route", "2", "--cwd",
+                              str(self.cwd))
         self.assertIn("need --role", alone.stderr)
 
-    def test_a_quota_marker_switches_until_it_expires_or_is_cleared(self) -> None:
+    def test_a_quota_marker_skips_until_it_expires_or_is_cleared(self) -> None:
         marked = self.mark("mark", "review", "--hours", "1")
         self.assertEqual(marked.returncode, 0, marked.stderr)
         self.assertIn("pi/google-ai-ultra/gemini-4-neon: marked out of quota until", marked.stdout)
+        self.assertIn("lane start --role skips that route in its role's chain until then", marked.stdout)
         listed = self.mark()
         self.assertIn("pi/google-ai-ultra/gemini-4-neon  until", listed.stdout)
         self.assertIn("set by mark", listed.stdout)
         result = self.start("rev-q")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("-> agy / gemini-4-neon-high: quota marker pi/google-ai-ultra/gemini-4-neon until", result.stdout)
+        self.assertIn("-> route 2/2 agy / gemini-4-neon-high: skipped pi / google-ai-ultra/gemini-4-neon / high (quota "
+                      "marker pi/google-ai-ultra/gemini-4-neon until", result.stdout)
         self.assertNotIn("pi auth check", self.calls.read_text())  # the marked primary is not even checked
         # --no-fallback starts the marked primary anyway, and says so.
         forced = self.start("rev-n", "--no-fallback")
@@ -604,12 +799,53 @@ class FallbackStartTests(LifecycleTestCase):
         cleared = self.mark("clear", "pi/google-ai-ultra/gemini-4-neon")
         self.assertEqual(cleared.returncode, 0, cleared.stderr)
         self.assertEqual(self.mark().stdout.strip().split(" (")[0], "no quota markers")
-        # A role names its primary route's marker.
+        # A role names its primary route's marker (entry 1 of its chain).
         self.assertEqual(self.mark("mark", "review", "--hours", "1").returncode, 0)
         by_role = self.mark("clear", "review")
         self.assertEqual(by_role.returncode, 0, by_role.stderr)
         self.assertIn("pi/google-ai-ultra/gemini-4-neon: quota marker cleared", by_role.stdout)
         self.assertEqual(json.loads(self.mark("list", "--json").stdout), [])
+
+    def test_route_shows_each_chain_and_the_entry_a_start_takes_now_read_only(self) -> None:
+        listed = ('[billing]\nmetered = "listed"\n[[billing.listed]]\nrole = "review"\nprovider = "openrouter-alt"\n'
+                  'model = "vendor/model-a"\n\n')
+        table = self.routing(listed + REVIEW + '\n[[roles.review.routes]]\nkind = "pi"\n'
+                             'model = "openrouter-alt/vendor/model-a"\n\n[roles.writer]\nkind = "claude"\n'
+                             '\n[roles.ops]\nkind = "pi"\nmodel = "zai/glm-5"\n')
+        before = sorted(str(path) for path in self.base.rglob("*"))
+        shown = self.run_tool("route", **table)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn("role review (", shown.stdout)
+        self.assertIn("  1. pi / google-ai-ultra/gemini-4-neon / high  [subscription]  eligible <- next", shown.stdout)
+        self.assertIn("  3. pi / openrouter-alt/vendor/model-a  [metered, allowed]  eligible", shown.stdout)
+        self.assertIn("a start --role review now takes entry 1", shown.stdout)
+        self.assertIn("role writer (", shown.stdout)
+        # ops' only route is metered and unlisted: a start stops on billing, which route names.
+        self.assertIn("  1. pi / zai/glm-5  [metered, refused: metered route pi zai/glm-5", shown.stdout)
+        self.assertIn("a start --role ops now stops: entry 1 is refused by billing", shown.stdout)
+        self.assertEqual(sorted(str(path) for path in self.base.rglob("*")), before)  # nothing written
+        # Entries 1 and 2 marked: entry 3, the listed metered one, is the next.
+        self.assertEqual(self.mark("mark", "review", "--hours", "1", **table).returncode, 0)
+        self.assertEqual(self.mark("mark", "agy/gemini-4-neon-high", "--until-cleared", **table).returncode, 0)
+        [view] = json.loads(self.run_tool("route", "review", "--json", **table).stdout)
+        self.assertEqual((view["role"], view["next"], view["stops"]), ("review", 3, None))
+        self.assertEqual([row["eligible"] for row in view["routes"]], [False, False, True])
+        self.assertEqual(view["routes"][1]["marker"]["key"], "agy/gemini-4-neon-high")
+        self.assertIsNone(view["routes"][1]["marker"]["until"])
+        self.assertTrue(view["routes"][1]["why"].startswith("skipped: quota marker until cleared"))
+        self.assertEqual(view["routes"][2]["billing"]["verdict"], "allowed")
+        self.assertTrue(view["routes"][2]["billing"]["metered"])
+        missing = self.run_tool("route", "coordinator", **table)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("starts on explicit --kind, --model and --effort, with no chain", missing.stderr)
+        # No table at all: the error is lane route's own, never start's "--role needs a routing table".
+        for role in ((), ("review",)):
+            with self.subTest(role=role):
+                none = self.run_tool("route", *role, **self.routing(None))
+                self.assertEqual(none.returncode, 1, none.stdout)
+                self.assertIn("lane route: no routing table on this machine to show: ", none.stderr)
+                self.assertIn("does not exist: copy tools/mux/routing.example.toml", none.stderr)
+                self.assertNotIn("--role needs", none.stderr)
 
     def test_a_resume_with_role_never_switches_under_a_marker_or_a_failed_login(self) -> None:
         self.assertEqual(self.mark("mark", "review", "--hours", "1").returncode, 0)
@@ -681,9 +917,9 @@ class QuotaWaitRexTests(LaneRexTestCase):
     def markers(self) -> list[dict]:
         return [json.loads(path.read_text()) for path in sorted((self.lanes / ".quota").glob("*.json"))]
 
-    def test_a_wait_on_a_quota_error_sets_the_marker_and_the_next_role_start_takes_the_fallback(self) -> None:
-        """The whole chain: wait -> marker -> the next `start --role review` takes the declared fallback ->
-        `quota clear` with the printed key lifts it."""
+    def test_a_wait_on_a_quota_error_sets_the_marker_and_the_next_role_start_skips_it(self) -> None:
+        """The whole loop: wait -> marker -> the next `start --role review` skips the marked entry 1 for entry 2
+        -> `quota clear` with the printed key lifts it."""
         record = self.quota_lane("rev-p")
         self.assertEqual((record["backend"], record["model"]), ("rex", "google-ai-ultra/gemini-4-neon"))
         done = self.lane("send", "rev-p", f"error:{ALLOWANCE}", "--until-file", str(self.tmp / "result.md"),
@@ -691,9 +927,9 @@ class QuotaWaitRexTests(LaneRexTestCase):
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn(f"QUOTA: {self.KEY} reports Google AI Ultra allowance; marker set until", done.stdout)
         self.assertIn(f"(lane quota clear {self.KEY} lifts it)", done.stdout)
-        self.assertIn(f"1. lane close rev-p; 2. lane start rev-p --role review --fallback --cwd {shlex.quote(record['cwd'])}"
-                      f"; 3. lane send rev-p --until-file {shlex.quote(str(self.tmp / 'result.md'))} "
-                      f"'You are a delegated root", done.stdout)
+        self.assertIn(f"Recovery, never automatic: lane reroute rev-p (it closes rev-p, runs lane start rev-p --role "
+                      f"review --cwd {shlex.quote(record['cwd'])} walking the chain from route 2 on, and resends its "
+                      f"existing brief ({self.tmp / 'brief.md'}, result {self.tmp / 'result.md'})).", done.stdout)
         [marker] = self.markers()
         self.assertEqual((marker["key"], marker["source"], marker["lane"]), (self.KEY, "wait", "rev-p"))
         self.assertAlmostEqual(marker["until"], time.time() + 5 * 3600 + 18 * 60, delta=120)
@@ -701,14 +937,15 @@ class QuotaWaitRexTests(LaneRexTestCase):
         [failed] = [row for row in events if row["ev"] == "failed"]
         self.assertEqual(failed["quota"]["key"], self.KEY)
         self.assertIn(f"QUOTA marker {self.KEY}", self.lane("history", "rev-p").stdout)
-        # The next start of the role takes its fallback, without checking the marked primary.
+        # The next start of the role skips to entry 2, without checking the marked primary.
         nxt = self.lane("start", "rev-q", "--role", "review", "--cwd", str(self.cwd), "--share-cwd",
                         FAKE_AGENT_MODE="idle")
         self.assertEqual(nxt.returncode, 0, nxt.stdout + nxt.stderr + self.start_evidence("rev-q"))
-        self.assertIn(f"FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> agy / gemini-4-neon-high: "
-                      f"quota marker {self.KEY} until", nxt.stdout)
+        self.assertIn(f"FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 2/2 agy / "
+                      f"gemini-4-neon-high: skipped pi / google-ai-ultra/gemini-4-neon / high (quota marker {self.KEY} "
+                      "until", nxt.stdout)
         started = self.record("rev-q")
-        self.assertEqual((started["kind"], started["model"], started["fallback"]["primary"]["kind"]),
+        self.assertEqual((started["kind"], started["model"], started["route"]["skipped"][0]["route"]["kind"]),
                          ("agy", "gemini-4-neon-high", "pi"))
         # The printed clear command works.
         cleared = self.lane("quota", "clear", self.KEY)
@@ -773,7 +1010,7 @@ class QuotaWaitRexTests(LaneRexTestCase):
 
     def test_explicit_flag_coordinator_quota_failure_recovery_omits_fallback(self) -> None:
         """Issue #130 AC5 (end-to-end Rex): a coordinator started on explicit flags without routing.toml gets a
-        quota marker on failure, and wait's recovery omits --fallback and names what to do instead."""
+        quota marker on failure, and wait's recovery names no restart and says what to do instead."""
         empty_cfg = self.tmp / "empty-config"
         empty_cfg.mkdir()
         started = self.lane(
@@ -788,7 +1025,8 @@ class QuotaWaitRexTests(LaneRexTestCase):
         )
         self.assertIn(f"QUOTA: {self.KEY} reports Google AI Ultra allowance; marker set until",
                       done.stdout, done.stderr)
-        self.assertNotIn("--fallback", done.stdout, f"wait suggested --fallback for unrouted coordinator:\n{done.stdout}")
+        self.assertNotIn("lane start sub-exp", done.stdout,
+                         f"wait suggested a restart for an unrouted coordinator:\n{done.stdout}")
         self.assertRegex(done.stdout, r"(?i)\bclose\b")
         self.assertRegex(done.stdout, r"(?i)(another route|--kind|explicit|reset)")
         self.assertRegex(done.stdout, r"(?i)never.*automatic")

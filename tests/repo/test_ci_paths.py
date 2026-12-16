@@ -416,15 +416,19 @@ def test_the_doc_read_finder_sees_the_mux_suites_reads() -> None:
 
 
 def test_the_closures_follow_the_declarations() -> None:
-    # A shared kit or the engine reaches every unit that imports it; a used CLI the units that run it; the installer
-    # its declared in-place reads.
+    # A shared kit or the engine reaches every unit that imports it; a used member the units that run it. The installer
+    # reads no tree in place (its suites install from a fixture repository, #228): its closure has the members its
+    # engine loads (the GPU kits' planner and install spec, mux), and the trees it installs from are pr-gate's (tests/repo).
     for name, unit in UNITS.items():
         if unit.kind == "python" or has_python_tests(unit):
             assert "tests/testkit/**" in closure(unit), name
     assert "tests/testkit/**" in closure(UNITS["pi-gpu"])
     assert "tools/mux/**" in closure(UNITS["forge"]) and "tools/mux/**" in closure(UNITS["pi-gpu"])
     assert "installer/**" in closure(UNITS["mux"]) and "installer/**" not in closure(UNITS["discord"])
-    assert {"skills/**", "dotfiles/**", "contracts/**", "tools/**", "pi-packages/**"} <= set(closure(UNITS["installer"]))
+    assert UNITS["installer"].reads == []
+    assert {"tools/gpu/**", "tools/mux/**"} <= set(closure(UNITS["installer"]))
+    assert not {"skills/**", "dotfiles/**", "contracts/**", "tools/**", "pi-packages/**", ".agents/forge.toml",
+                ".github/workflows/**"} & set(closure(UNITS["installer"]))
     assert "tools/mux/**" not in closure(UNITS["pi-render"])
 
 

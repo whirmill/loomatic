@@ -2,10 +2,11 @@
 """Tests for pinning the Loomatic hooks' and launchers' CPython with uv (issue #96).
 
 Contract pinned here (hermetic: temporary homes, fake `uv` on PATH, no network; the bootstrap installs from a
-fixture repository of each test's own, build_fixture_repo, apart from the one check of the checkout's manifest):
+fixture repository of each test's own, build_fixture_repo; the checks of the checkout's workflows and manifest
+launchers moved to tests/repo/test_installer_sources.py, #228):
 - `.python-version` at the repository root holds one `3.<minor>` pin satisfying `pyproject.toml`
   `requires-python` and `harness_config.MIN_PYTHON`, and every workflow in `.github/workflows` reads that pin
-  instead of hardcoding a Python version in `uv python install` or `uv sync`.
+  instead of hardcoding a Python version in `uv python install` or `uv sync` (tests/repo).
 - `installer/sync.py install` installs the pin with `uv` into `~/.local/share/loomatic/python` (`--no-bin`,
   never `--default`, never touching uv's global dir or `~/.local/bin`), verifies the interpreter (runs,
   `sys.version_info[:2]` equals the pin and `>= MIN_PYTHON`), and points `~/.local/lib/loomatic/python3`
@@ -18,7 +19,8 @@ fixture repository of each test's own, build_fixture_repo, apart from the one ch
   its target), while repository copies keep `#!/usr/bin/env python3` and still run from the checkout, shell
   launchers keep their own `#!` line, and an installed launcher's `--help` runs directly via its shebang on the
   pinned Python without consulting `python3` on PATH. Every launcher the checkout's manifest installs into
-  `~/.local/bin` (enumerated from the manifest) does so, and its shell launchers that run Python name the link.
+  `~/.local/bin` (enumerated from the manifest) does so, and its shell launchers that run Python name the link
+  (tests/repo).
 - `--dry-run` changes nothing in a fresh or seeded home.
 - Hardening (PR #102 review findings): `uv` runs with `UV_*` stripped while keeping `--no-config`,
   `--install-dir`, `--no-bin` (and `UV_PYTHON_DOWNLOADS=never` still skips `uv`); fallback verifies an existing
@@ -53,11 +55,10 @@ REPO = Path(__file__).resolve().parents[2]
 import bootstrap  # noqa: E402
 import gate_python  # noqa: E402
 import skill_selection  # noqa: E402
-from bootstrap import CUSTOM_KINDS, BootstrapApp, load_manifest  # noqa: E402
+from bootstrap import BootstrapApp  # noqa: E402
 from harness_config import HOOK_PYTHON, MIN_PYTHON  # noqa: E402
 
 PIN_FILE = REPO / ".python-version"
-WORKFLOWS = REPO / ".github/workflows"
 PYPROJECT = REPO / "pyproject.toml"
 LOOMATIC_PYTHON_DIR = ".local/share/loomatic/python"
 # Fallback only while `.python-version` does not exist yet on the pre-implementation base.
@@ -781,34 +782,6 @@ class PinContractTests(unittest.TestCase):
             f".python-version {pin[0]}.{pin[1]} does not satisfy pyproject.toml requires-python={requires!r}",
         )
 
-    def test_ci_workflows_read_python_version_pin_instead_of_hardcoding(self) -> None:
-        # Whichever workflows exist: each `uv python install` and `uv sync` step reads the pin.
-        workflows = sorted(path for pattern in ("*.yml", "*.yaml") for path in WORKFLOWS.glob(pattern))
-        self.assertTrue(workflows, f"Expected at least one workflow in {WORKFLOWS}")
-        install_lines: list[tuple[str, int, str]] = []
-        sync_lines: list[tuple[str, int, str]] = []
-        for workflow in workflows:
-            for lineno, raw in enumerate(workflow.read_text(encoding="utf-8").splitlines(), start=1):
-                stripped = raw.strip()
-                if stripped.startswith("#"):
-                    continue
-                code = stripped.split("#", 1)[0]
-                if re.search(r"\buv\s+python\s+install\b", code):
-                    install_lines.append((workflow.name, lineno, code))
-                if re.search(r"\buv\s+sync\b", code):
-                    sync_lines.append((workflow.name, lineno, code))
-        self.assertTrue(install_lines, f"Expected at least one `uv python install` step in {WORKFLOWS}")
-        for name, lineno, code in install_lines:
-            self.assertIsNone(
-                re.search(r"\b3\.\d+(?:\.\d+)?\b", code),
-                f"{name}:{lineno} still hardcodes a Python version in `uv python install`: {code!r}",
-            )
-        for name, lineno, code in sync_lines:
-            self.assertIsNone(
-                re.search(r"(?:--python|-p)(?:=|\s+)3\.\d+(?:\.\d+)?\b", code),
-                f"{name}:{lineno} still hardcodes a Python version in `uv sync`: {code!r}",
-            )
-
 
 class BootstrapPinBase(unittest.TestCase):
     """Hermetic temporary-home harness with a controllable fake `uv`."""
@@ -1247,100 +1220,6 @@ class LauncherShebangTests(BootstrapPinBase):
         self.assertIn(f"usage: {FIXTURE_PYTHON_LAUNCHER}", launcher_run.stdout)
         self.assertIn(f"python {self.pin}", launcher_run.stdout)
         self.assertEqual(launcher_run.stderr, "")
-
-
-class ManifestLauncherTests(BootstrapPinBase):
-    """The checkout's own tree, read from its manifest: every launcher it installs into ~/.local/bin runs on the
-    hooks' Python."""
-
-    def manifest_launchers(self) -> tuple[list[str], dict[str, Path | None]]:
-        """The components installing a launcher into ~/.local/bin on this platform, and each launcher's name with
-        its repository source (None for a custom kind's, whose source the manifest does not name)."""
-        manifest = load_manifest(REPO / skill_selection.MANIFEST)
-        app = BootstrapApp(repo_root=REPO, home=self.home, manifest=manifest, dry_run=True)
-        components: list[str] = []
-        launchers: dict[str, Path | None] = {}
-        for name, config in manifest["components"].items():
-            if config.get("kind") == "sync":
-                roots = [root for root in app.sync_roots_for_platform(config)
-                         if root["target"].startswith(LOCAL_BIN)]
-                for root in roots:
-                    self.assertEqual(root.get("type"), "file", f"{name}: a launcher root that is no file: {root}")
-                    launchers[root["target"][len(LOCAL_BIN):]] = REPO / root["source"]
-            elif config.get("kind") in CUSTOM_KINDS:
-                roots = [target for target in config.get("targets", []) if target.startswith(LOCAL_BIN)]
-                launchers.update((target[len(LOCAL_BIN):], None) for target in roots)
-            else:
-                continue  # dependencies: downloaded releases, not repository launchers
-            if roots:
-                components.append(name)
-        return components, launchers
-
-    def test_every_launcher_the_manifest_installs_into_local_bin_runs_on_hook_python(self) -> None:
-        components, launchers = self.manifest_launchers()
-        result = self.run_bootstrap_install(checkout=True, components=",".join(components))
-        self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
-
-        link = self.assert_hook_python_not_dangling()
-        expected_shebang = f"#!{link}"
-        link_target_shebang = f"#!{os.readlink(link)}"
-        # With a real binary of the pin behind the link, each installed Python launcher is also run directly, with a
-        # failing decoy `python3` first on PATH (as LauncherShebangTests does for the fixture's).
-        decoy_env: dict[str, str] | None = None
-        if find_real_python_binary(self.pin) is not None:
-            decoy_bin = self.base / "decoy-bin"
-            decoy_bin.mkdir()
-            (decoy_bin / "python3").write_text("#!/bin/sh\necho 'decoy python3 must not run' >&2\nexit 99\n",
-                                               encoding="utf-8")
-            (decoy_bin / "python3").chmod(0o755)
-            decoy_env = {**self.install_env(with_uv=False), "PATH": gate_python.system_path(decoy_bin)}
-        python_launchers: list[str] = []
-        for bin_name, source in sorted(launchers.items()):
-            with self.subTest(launcher=bin_name):
-                installed = self.home / ".local/bin" / bin_name
-                self.assertTrue(installed.is_file() and not installed.is_symlink(),
-                                f"Expected installed regular file at {installed}")
-                self.assertTrue(os.access(installed, os.X_OK), f"Installed launcher {installed} is not executable")
-                installed_lines = installed.read_text(encoding="utf-8").splitlines()
-                if "python" not in installed_lines[0]:
-                    # A shell launcher keeps its shebang and every other byte of its repository copy, and when it
-                    # runs Python, it names the hooks' Python (never bare `python3` alone).
-                    if source is not None:
-                        self.assertEqual(installed.read_bytes(), source.read_bytes(),
-                                         f"Installed shell launcher {bin_name} differs from {source}")
-                    code = "\n".join(line for line in installed_lines[1:] if not line.lstrip().startswith("#"))
-                    if "python" in code:
-                        self.assertIn(HOOK_PYTHON, code, f"Installed {bin_name} must run on HOOK_PYTHON")
-                    continue
-                python_launchers.append(bin_name)
-                self.assertEqual(
-                    installed_lines[0],
-                    expected_shebang,
-                    f"Installed {bin_name} shebang must be the HOOK_PYTHON link {expected_shebang!r}, "
-                    f"got {installed_lines[0]!r}",
-                )
-                self.assertNotEqual(installed_lines[0], link_target_shebang,
-                                    f"Installed {bin_name} must point at HOOK_PYTHON link, not its resolved target")
-                repo_path = source or repository_launcher(bin_name, installed_lines[1:])
-                self.assertIsNotNone(repo_path, f"No repository copy of installed {bin_name} with the same body")
-                assert repo_path is not None
-                repo_lines = repo_path.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(repo_lines[0], "#!/usr/bin/env python3",
-                                 f"Repository copy {repo_path} must keep `#!/usr/bin/env python3`")
-                self.assertEqual(installed_lines[1:], repo_lines[1:],
-                                 f"Installed {bin_name} body differs from repository copy {repo_path}")
-                # The repository copy still runs directly from the checkout.
-                repo_run = subprocess.run([str(repo_path), "--help"], capture_output=True, text=True, timeout=30,
-                                          env=self.install_env(with_uv=False), cwd=self.base)
-                self.assertEqual(repo_run.returncode, 0, repo_run.stderr)
-                if decoy_env is not None:
-                    # The installed copy runs directly on the pinned Python, never on PATH's `python3`.
-                    installed_run = subprocess.run([str(installed), "--help"], capture_output=True, text=True,
-                                                   timeout=30, env=decoy_env, cwd=self.base)
-                    self.assertEqual(installed_run.returncode, 0,
-                                     f"installed {bin_name} --help failed: {installed_run.stderr}")
-                    self.assertNotIn("decoy python3 must not run", installed_run.stderr)
-        self.assertTrue(python_launchers, f"No Python launcher among {sorted(launchers)}")
 
 
 class DryRunTests(BootstrapPinBase):

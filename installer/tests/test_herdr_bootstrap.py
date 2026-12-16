@@ -16,8 +16,9 @@ from unittest.mock import patch
 
 import bytecode_snapshot
 from bootstrap import BootstrapApp, load_manifest
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 SOURCE = REPO / "dotfiles/herdr/.config/herdr/config.toml"
 

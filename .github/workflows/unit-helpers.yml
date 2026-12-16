@@ -17,6 +17,7 @@ on:
       - "installer/**"
       - "pyproject.toml"
       - "tests/testkit/**"
+      - "tools/gpu/**"
       - "tools/helpers/**"
       - "tools/mux/**"
       - "uv.lock"

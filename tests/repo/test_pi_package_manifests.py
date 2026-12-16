@@ -107,9 +107,9 @@ class PackageManifestTests(unittest.TestCase):
 
     def test_gpu_kits_share_one_unpackaged_dependency_free_runner(self):
         common = PACKAGES / "pi-gpu"
-        # One package: the three kits' extensions and the runner, which is not an extension; every file is installed.
+        # One package: the one /gpu extension and the runner, which is not an extension; every file is installed.
         info = json.loads((common / "package.json").read_text())
-        self.assertEqual(info["pi"], {"extensions": ["./colab/index.ts", "./vast/index.ts", "./azure/index.ts"]})
+        self.assertEqual(info["pi"], {"extensions": ["./index.ts"]})
         self.assertEqual({path.relative_to(common).as_posix() for path in common.rglob("*")
                           if path.is_file() and path.relative_to(common).parts[0] != "test"},
                          set(PACKAGE_FILES["pi-gpu"]))
@@ -120,11 +120,16 @@ class PackageManifestTests(unittest.TestCase):
         self.assertEqual({name for kind, name in imports if kind}, {"@earendil-works/pi-coding-agent"})
         baseline = json.loads((ROOT / "dotfiles/pi/.pi/agent/settings.json").read_text())
         self.assertIn({"source": "./packages/pi-gpu", "extensions": []}, baseline["packages"])
-        for kit in ("azure", "vast", "colab"):
-            index = (common / kit / "index.ts").read_text()
-            self.assertIn('from "../gpu-job.ts";', index, kit)
-            for moved in ("setInterval", '"mux-job"', "env -i", "MUX_BACKEND", "function active(", "tmux"):
-                self.assertNotIn(moved, index, f"{kit} duplicates the shared runner's {moved}")
+        index = (common / "index.ts").read_text()
+        self.assertIn('from "./gpu-job.ts";', index)
+        for moved in ("setInterval", '"mux-job"', "env -i", "MUX_BACKEND", "function active(", "tmux"):
+            self.assertNotIn(moved, index, f"the extension duplicates the runner's {moved}")
+        # No TypeScript port of the provider logic (D20, #227): the providers, their commands, arguments, guards and
+        # launchers are the Python provider interface's (tools/gpu/lib/gpu.py), which the extension only asks.
+        for provider_logic in ("colab", "vast", "azure", "--hours", "--yes", "offers", "profiles.json", "T4"):
+            self.assertFalse(provider_logic in index.split("*/", 1)[1], f"index.ts holds provider logic: {provider_logic}")
+        self.assertIn('"describe"', index)
+        self.assertIn('"plan"', index)
         # The Pi baseline syncs the runner with the kits it serves.
         with tempfile.TemporaryDirectory() as home:
             targets = {target for _, target, _ in source_roots(ROOT, Path(home), optional=())}

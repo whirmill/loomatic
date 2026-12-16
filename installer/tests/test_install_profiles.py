@@ -20,8 +20,9 @@ from unittest import mock
 
 from bootstrap_app.core import load_manifest
 from gate_python import system_path
+from fixture_tree import fixture_repo
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = fixture_repo()  # never the checkout's trees (#228)
 SYNC = ROOT / "installer/sync.py"
 
 MANIFEST = load_manifest(ROOT / "installer/manifest.toml")

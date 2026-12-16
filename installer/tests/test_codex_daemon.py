@@ -18,8 +18,9 @@ from unittest.mock import patch
 
 from bootstrap import BootstrapApp, BootstrapError
 from gate_python import system_path
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 # Where an explicit install puts the pinned codex-package (mise's install of aqua:openai/codex), linked from
 # ~/.local/bin/codex.

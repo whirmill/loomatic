@@ -69,7 +69,7 @@ from .config import (
     SUBMIT_MS, TRUST_READY_MS,
 )
 from .ctx import CURRENT, stopped_with
-from .errors import LaneError
+from .errors import LaneError, StartupError
 from .events import EventsUnavailable, provider_error
 from .kinds import Submitted
 from .state import lane_record, lane_records
@@ -668,7 +668,8 @@ class RexBackend(RexProvider):
         """The runner starts the harness once the record is there: wait until it reports (or, reporting
         nothing at startup, its screen is still), LaneError "agent_not_ready" on a startup dialog, "login_required"
         when agy stays signed out. agy's report that it is signing in (sign_in_record) is no dialog while its
-        screen shows the sign-in (signing_in): the round waits for its next report.
+        screen shows the sign-in (signing_in): the round waits for its next report. A report of `error`, or a screen
+        it calls ready that ends on its harness's error line, is StartupError (the start judges it, #221).
 
         Each round asks program_status, and while nothing reports one `process` and one `capture`:
         the processes tell running, exited and the runner up, the one screen the runner's exit line, a startup
@@ -707,7 +708,10 @@ class RexBackend(RexProvider):
                         state, note = mapped(found)
                         if state == "blocked":
                             raise LaneError(f"{name} stopped on a dialog ({note or 'blocked'}) (agent_not_ready)")
+                        if found.get("state") == "error":  # no readiness: its error, for the start to judge (#221)
+                            raise StartupError(name, note or "error")
                         if state:
+                            self.startup_error(name, self.capture_lines(pane) or [])
                             return
                     process = self.process(pane)
                     screen = self.capture_lines(pane) or []
@@ -730,6 +734,7 @@ class RexBackend(RexProvider):
                         if not screen or still is None or still[0] != digest:
                             still = (digest, now)
                         elif now - still[1] >= QUIET_READY_S:
+                            self.startup_error(name, screen)
                             return  # a harness that reports nothing until its first turn
                 except RexError as error:
                     if error.status == NOT_FOUND:
@@ -755,6 +760,14 @@ class RexBackend(RexProvider):
         finally:
             if stream is not None:
                 stream.close()
+
+    @staticmethod
+    def startup_error(name: str, screen: list[str]) -> None:
+        """StartupError when the screen a start called ready ends on its harness's error line (engine.harness_error),
+        such as a quota banner drawn before any prompt (#221)."""
+        from .engine import harness_error  # the engine imports the backends' api
+        if failure := harness_error(screen):
+            raise StartupError(name, failure)
 
     def close_lane(self, pane: str) -> None:
         """Close the lane's block, verified gone; "(pane_not_found)" for one already gone."""

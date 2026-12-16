@@ -16,13 +16,13 @@ from pathlib import Path
 
 from . import ctx
 from .config import ACCESS, ROLES, CHECKPOINT_KINDS, CLOSE_WAIT_MIN, PRUNE_DAYS, RESULT_LINES
-from .errors import LaneError, LoginFailed
+from .errors import LaneError, LoginFailed, StartupQuota
 from .texts import COMMAND_HELP, TOPICS, USAGE, tool_words
 
 # The commands that act for the caller rather than on one lane's record (a new lane, the caller's own pane, every
 # lane and coordinator at once): with no backend chosen (ctx.LAUNCHER_BACKEND None) they exit 2 before doing
 # anything. Every other command works from its lane's record, and stops the same way where it needs more.
-NEEDS_LAUNCHER_BACKEND = ("start", "whoami")
+NEEDS_LAUNCHER_BACKEND = ("start", "reroute", "whoami")
 # The remote protocol number a retired `lane remote` answers with: above the last one (6), so a coordinator that still
 # speaks it names its own machine as the one to sync.
 RETIRED_PROTOCOL = 7
@@ -81,13 +81,16 @@ def build_parser() -> argparse.ArgumentParser:
                        help="take --kind, --model and --effort from this role's route in the routing table "
                             "(${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml); explicit --model/--effort win and "
                             "pin it, an explicit --kind must be the role's (coordinator without a route: explicit "
-                            "--kind, --model and --effort, all three); its declared fallback only on a failed "
-                            "login check or a quota marker, always printed (FALLBACK:)")
+                            "--kind, --model and --effort, all three); it walks the role's route chain, skipping an "
+                            "entry on a failed login check or a quota marker, always printed (FALLBACK:)")
     switch = begin.add_mutually_exclusive_group()
-    switch.add_argument("--fallback", action="store_true",
-                        help="with --role: start on the role's declared fallback route")
+    switch.add_argument("--route", type=int, metavar="N",
+                        help="with --role: start entry N of the role's route chain as it is (no walk)")
     switch.add_argument("--no-fallback", action="store_true",
-                        help="with --role: never switch to the declared fallback (a failed primary stops the start)")
+                        help="with --role: start entry 1 only, never walk the chain (a failed entry 1 stops the "
+                             "start)")
+    # Retired (#221): refused naming --route (routing.plan).
+    switch.add_argument("--fallback", action="store_true", help=argparse.SUPPRESS)
     begin.add_argument("--cwd", required=True, help="the lane's worktree")
     begin.add_argument("--model", help="model to pass to the CLI (Pi: also needed for the login check)")
     begin.add_argument("--effort", help="reasoning effort (Codex model_reasoning_effort, Claude and agy --effort, Pi --thinking)")
@@ -128,6 +131,14 @@ def build_parser() -> argparse.ArgumentParser:
     end.add_argument("--cascade", action="store_true",
                      help="a coordinator lane: close its own lanes first (else refused while it has any), then it; "
                           "one that does not close leaves it open")
+    again = commands.add_parser("reroute", help="restart a lane that failed on its quota on its role's next route, "
+                                                "keeping its worktree, and resend its brief")
+    again.add_argument("lane")
+    again.add_argument("--route", type=int, metavar="N",
+                       help="start entry N of its role's chain as it is (default: walk on from the entry after the "
+                            "failed one)")
+    again.add_argument("--reason", metavar="TEXT",
+                       help="why, when its last outcome is no recorded quota or credit failure (else refused)")
     listing = commands.add_parser("status", help="list your lanes and what needs you")
     listing.add_argument("--all", action="store_true",
                          help="every recorded lane, not only yours (and your workspace's orphans)")
@@ -191,7 +202,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"keep a directory with a file newer than N days (default {PRUNE_DAYS:g})")
     pruner.add_argument("--dry-run", action="store_true", help="only list what it would remove and why")
     pruner.add_argument("--json", action="store_true", help="print the rows as JSON")
-    quotas = commands.add_parser("quota", help="list the quota markers that move start --role to a fallback; "
+    routes = commands.add_parser("route", help="show each role's route chain: billing, quota markers, eligibility "
+                                               "and the entry a start would take now (read-only)")
+    routes.add_argument("role", nargs="?", choices=ROLES, help="one role (default: every role in the table)")
+    routes.add_argument("--json", action="store_true", help="print the chains as JSON")
+    quotas = commands.add_parser("quota", help="list the quota markers that make start --role skip a route; "
                                                "mark or clear one")
     quotas.add_argument("action", nargs="?", choices=("list", "mark", "clear"), help="default: list (read-only)")
     quotas.add_argument("target", nargs="?", metavar="ROLE|KEY",
@@ -249,28 +264,10 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             from .backend import no_choice
             raise LaneError(no_choice(), 2)
         if args.command == "start":
-            from .forwarded import forwarded, forwarded_route
-            if args.machine or forwarded() is not None:
-                # A remote start while this machine's remote pause holds (pausing.py): refused here, before any SSH
-                # (start --machine), or there, before any login, worktree or pane (a start forwarded here).
-                from .pausing import start_refusal
-                envelope = forwarded()
-                if reason := start_refusal(envelope.machine if envelope is not None else None):
-                    raise LaneError(reason)
-            from .api import start_role
-            # Only the root and coordinator lanes start lanes (their record's role), then the one depth check
-            # (LANE_MAX_DEPTH), before anything is created. Every other command works from any lane.
-            start_role()
-            if (envelope := forwarded()) is not None:
-                if args.machine:  # one hop: a start forwarded here runs here, never forwarded on
-                    raise LaneError(f"a start forwarded from {envelope.machine} runs on this machine: --machine "
-                                    f"{args.machine} is refused here; nothing was started")
-                # A start forwarded here: the route and role label the coordinator resolved (never resolved here)
-                # and the parent lane it runs for (ctx.SUB), before the depth check, which applies here too.
-                forwarded_route(args, envelope)
-            from .starting import depth_refusal
-            if reason := depth_refusal(args.name, getattr(args, "role", None)):
-                raise LaneError(reason)
+            return start_main(args, parser)
+        if args.command == "reroute":
+            from .rerouting import reroute
+            return reroute(args, parser)
         if args.command == "forwarded":
             from .forwarded import forwarded_main
             return forwarded_main(args.interface, run_argv)
@@ -281,30 +278,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             # A mirrored lane's coordinator (protocol 6): its next protocol is forwarding, which it does not speak.
             print(json.dumps({"error": "protocol", "protocol": RETIRED_PROTOCOL}), flush=True)
             return 0
-        if args.command == "start":
-            from .processes import async_list
-            from .routing import plan as route_plan
-            from .sessions import valid_session
-            from .starting import start
-            if async_list():
-                print(f"{ctx.TOOL} start: warning: this runs as `... &` inside a compound shell command. start "
-                      f"arms no wait: once {args.name} is up, send its prompt with {ctx.TOOL} send as its own "
-                      "command (Claude Code: one run_in_background command per lane), never `... &`.",
-                      file=sys.stderr, flush=True)
-            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", args.name):
-                parser.error("the name must match [a-z][a-z0-9_-]{0,31}")
-            if args.kind is None and args.role is None:
-                parser.error("--kind or --role is required")
-            # Before anything is checked or created; start takes its route (the primary or the fallback) and
-            # prints it once.
-            args.route_plan = None if forwarded() is not None else route_plan(args)
-            if args.resume is not None and not valid_session(args.resume):
-                parser.error("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, "
-                             "not starting with -")
-            if args.machine:  # forwarded at entry: the lane runs there (forwarding.py)
-                from .starting import forward_start
-                return forward_start(args)
-            return start(args)
         if args.command in ("read", "result", "put", "brief") and ctx.FORWARDED is None:
             from .forwarding import checked_lane
             if (record := checked_lane(args.lane)) is not None:  # a lane on another machine: forwarded at entry
@@ -325,6 +298,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command == "quota":
             from .quota import quota_main
             return quota_main(args)
+        if args.command == "route":
+            from .routing import route_main
+            return route_main(args)
         if args.command == "read":
             if args.lines is not None and args.lines <= 0:
                 parser.error("--lines must be positive")
@@ -372,9 +348,61 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
     except LaneError as error:
         print(f"{ctx.TOOL} {args.command}: {error}", file=sys.stderr)
         if ctx.FORWARD_RESULT is not None and isinstance(error, LoginFailed):
-            ctx.FORWARD_RESULT["login_failed"] = True  # the coordinator may take the role's fallback
+            ctx.FORWARD_RESULT["login_failed"] = True  # the coordinator may walk on to the chain's next entry
+        if ctx.FORWARD_RESULT is not None and isinstance(error, StartupQuota):
+            ctx.FORWARD_RESULT["startup_quota"] = error.reason  # rolled back here: the walk may go on there
         return error.code
     return None
+
+
+def start_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """`start` (and the start `reroute` runs, rerouting.py): the remote pause, who may start lanes and how deep, the
+    name and flags, the route plan, then the start here or forwarded to --machine."""
+    from .forwarded import forwarded, forwarded_route
+    if args.machine or forwarded() is not None:
+        # A remote start while this machine's remote pause holds (pausing.py): refused here, before any SSH
+        # (start --machine), or there, before any login, worktree or pane (a start forwarded here).
+        from .pausing import start_refusal
+        envelope = forwarded()
+        if reason := start_refusal(envelope.machine if envelope is not None else None):
+            raise LaneError(reason)
+    from .api import start_role
+    # Only the root and coordinator lanes start lanes (their record's role), then the one depth check
+    # (LANE_MAX_DEPTH), before anything is created. Every other command works from any lane.
+    start_role()
+    if (envelope := forwarded()) is not None:
+        if args.machine:  # one hop: a start forwarded here runs here, never forwarded on
+            raise LaneError(f"a start forwarded from {envelope.machine} runs on this machine: --machine "
+                            f"{args.machine} is refused here; nothing was started")
+        # A start forwarded here: the route and role label the coordinator resolved (never resolved here)
+        # and the parent lane it runs for (ctx.SUB), before the depth check, which applies here too.
+        forwarded_route(args, envelope)
+    from .starting import depth_refusal
+    if reason := depth_refusal(args.name, getattr(args, "role", None)):
+        raise LaneError(reason)
+    from .processes import async_list
+    from .routing import plan as route_plan
+    from .sessions import valid_session
+    from .starting import start
+    if async_list():
+        print(f"{ctx.TOOL} start: warning: this runs as `... &` inside a compound shell command. start "
+              f"arms no wait: once {args.name} is up, send its prompt with {ctx.TOOL} send as its own "
+              "command (Claude Code: one run_in_background command per lane), never `... &`.",
+              file=sys.stderr, flush=True)
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", args.name):
+        parser.error("the name must match [a-z][a-z0-9_-]{0,31}")
+    if args.kind is None and args.role is None:
+        parser.error("--kind or --role is required")
+    # Before anything is checked or created; start takes its route (an entry of the role's chain) and
+    # prints it once.
+    args.route_plan = None if forwarded() is not None else route_plan(args)
+    if args.resume is not None and not valid_session(args.resume):
+        parser.error("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, "
+                     "not starting with -")
+    if args.machine:  # forwarded at entry: the lane runs there (forwarding.py)
+        from .starting import forward_start
+        return forward_start(args)
+    return start(args)
 
 
 def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:

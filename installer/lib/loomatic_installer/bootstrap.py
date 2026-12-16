@@ -11,7 +11,7 @@ def _is_preview(argv: list[str]) -> bool:
 
 # Set this before any file-backed import (including __future__) so no command writes import caches into the
 # checkout: a standalone preview, and every install, whose imports reach installer/lib and the kits' libraries
-# (tools/gpu/providers/{colab,vast,azure}/lib), where the bytecode guards of their tests would find them.
+# (tools/gpu/lib, tools/gpu/providers/{colab,vast,azure}/lib), where the bytecode guards of their tests would find them.
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
@@ -46,6 +46,10 @@ from bootstrap_backups import BACKUP_ROOT, KEEP_RUNS, prune_backups, run_backup_
 from runner import BootstrapError, Runner, RunResult, shlex_quote  # re-exported
 from bootstrap_tui import BootstrapTUI, SelectionAborted, should_launch_tui  # re-exported
 from loomatic_paths import knob_value
+
+# The checkout main() installs from: this engine's own (installer/lib/loomatic_installer -> the repository root). The
+# installer's suites point it at a fixture repository (installer/tests/fixture_tree.py).
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -308,7 +312,7 @@ def restricted_install(app: BootstrapApp, args: argparse.Namespace, profile: Pro
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
-    repo_root = Path(__file__).resolve().parents[3]
+    repo_root = REPO_ROOT
     manifest = load_manifest(repo_root / "installer/manifest.toml")
 
     if args.command == "preview":
