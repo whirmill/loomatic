@@ -203,7 +203,9 @@ unavailable model, or quota banner):
 1. **Never fall back automatically:** not to another provider for the same model, not to another harness, not
    to another model of the same vendor, not to another effort, and not to another role's route. The one
    exception is a new `lane start --role` walking the role's
-   [declared route chain](#route-chain-and-quota-markers); a running lane is never moved.
+   [declared route chain](#route-chain-and-quota-markers) (a start whose harness comes up on its quota error
+   before any prompt included); a running lane is never moved. A lane that failed on its quota after its first
+   prompt is restarted only by the coordinator's `lane reroute <name>`.
 2. **Inside a lane:** record the exact error and progress in the result file and end with
    `RESULT: BLOCKED <reason>`.
 3. **In the coordinator:** ask the user with the harness's question tool (retry after cooldown, approve an
@@ -252,18 +254,30 @@ effort = "high"
 - **Transition:** the former single fallback, `[roles.<role>]` with one `[roles.<role>.fallback]`, is read for this
   release as a chain of two, with a deprecation warning on every command that reads the table; the next stage
   removes it. Move both routes to `[[roles.<role>.routes]]`, the primary first.
-- **The walk:** `start` takes entry 1 unless an unexpired quota marker names it or its login check answers that it
+- **The walk:** `start` takes entry 1 unless an unexpired quota marker names it, its login check answers that it
   is not logged in (Pi's `pi auth check` exit 1 with JSON status `not_ready`, Claude's `loggedIn: false` or
   `Not logged in`, Codex's `Not logged in`, agy's `You are not logged into Antigravity` or no model, each with exit
-  0 or 1); then entry 2, and so on. Anything else stops the start: a billing refusal (an entry is never skipped
+  0 or 1), or its harness comes up on its own quota or credit error before any prompt (below); then entry 2, and
+  so on. Anything else stops the start: a billing refusal (an entry is never skipped
   for its billing), a missing CLI, a timeout, a signal, a usage error, a crash, a network error, Pi's invalid model
   or a missing cwd; so does every entry skipped, naming each reason. On `--machine` the walk runs here and each
   entry it reaches gets its own billing and login check there. A start on any entry but 1 prints one
   `FALLBACK: role <role>: <entry 1> -> route <k>/<n> <route>: skipped <route> (<reason>); ...` line once that
-  entry's check passed, then the `billing:` line of a metered entry and the route line (on `--machine` the target's
-  `billing:` line is relayed as it prints it, so it comes before the other two), and records `route`
+  entry's lane runs (an entry rolled back on its startup quota error prints none of these lines), then the
+  `billing:` line of a metered entry and the route line (on `--machine` the target's `billing:` line is relayed
+  as it prints it, so it comes before the other two), and records `route`
   (`index`, `of`, every skip with its reason) in the start record, the start event (`lane history`),
   `lane status` and `lane result`.
+- **A quota error at startup:** a harness that shows its quota or credit error before any prompt is sent (Rex: its
+  program status `error` during `start`'s readiness wait, or its error line on the screen `start` called ready;
+  Herdr: its first screen, read once after `herdr agent start`), matched as a marker is (`quota.DETECTORS`), rolls
+  the start back: its pane is closed, its start record and reservation removed, a `--wt-branch` worktree kept. The
+  route's marker is set (source `start`). In an auto walk the start goes on to the next entry inside the same
+  `lane start` (the skip reads `startup quota error: ...`; the worktree is reused); a pinned start (`--route N`,
+  `--no-fallback`, explicit flags), a start without `--role` or one with no entry left stops, with the marker set.
+  On `--machine` the target rolls back and its marker comes back to the coordinator's machine in the trailer,
+  where the walk goes on. Any other error on that first screen leaves the lane running, as before. No prompt was
+  sent, so no running lane is moved.
 - **Flags:** `--route N` starts entry N as it is (no `--kind`, `--model` or `--effort`; a marker on it is only
   warned about); `--no-fallback`, explicit `--model`/`--effort` and `--resume` pin entry 1. `--route` and
   `--no-fallback` need `--role`, exclude each other and are refused with `--resume`, which never switches harness.
@@ -274,7 +288,7 @@ effort = "high"
 - **Quota markers:** `<state dir>/.quota/` on the coordinator's machine (`lane quota` lists them), keyed by
   kind and model (`pi/<provider>/<model>`) and valid for every machine started from that
   coordinator. Only `lane wait` and `lane watch` write one, when a lane fails and the very error that failed
-  it is a quota error of its own harness (`quota.DETECTORS`, issue #221; how each text was verified is written
+  it is a quota error of its own harness (and `lane start`, on such an error before any prompt: above) (`quota.DETECTORS`, issue #221; how each text was verified is written
   beside it: agy's banner, OpenRouter's 402 and the Google AI Ultra allowance on a captured live sample, Pi's other
   texts from its installed source, Codex's and Claude's only from the strings in their installed binaries, never a
   captured live screen):
@@ -301,12 +315,21 @@ effort = "high"
   skipped on its own unexpired marker (`--route N` starts a marked entry anyway, with a warning). Herdr's Pi reports no structured error: there, and for any other case,
   `lane quota mark <role|key> [--hours N | --until <ISO time> | --until-cleared]` sets one by hand (`--hours` up
   to 840, 35 days) and `lane quota clear [<role|key>]` lifts it.
-- **Recovery, never automatic:** the failed wait or watch prints it: `lane close <name>` (a FAILED lane is
-  settled: no `--force`), then `lane start <name> --role <role> --cwd <its worktree>` with its `--machine` (its
-  walk skips the marked route), then `lane send <name> --until-file <its result file> '<its kickoff prompt>'`,
-  which resends the brief it already has. Later starts of that role skip the marked route by themselves while the
-  marker holds. A lane that ran on its chain's last entry, or whose role declares one route, gets no such steps:
-  there is no further declared route, so the outcome says so and the next route is the coordinator's choice
-  (with the table unreadable here, the start record's `route` tells the last entry). A role removed from the
-  table since the start gets no restart either (`--role` would refuse it), only explicit flags or the reset; an
-  unreadable table puts its error and `lane route <role>` before the steps, which work once it is fixed.
+- **Recovery, never automatic:** the failed wait or watch names one command, `lane reroute <name>`, which the
+  coordinator runs. It needs the lane's last outcome since its start to be a recorded quota or credit failure
+  (the `failed` event with its `quota`; `lane history` shows QUOTA), else `--reason TEXT`, and a lane started with
+  `--role`; it is refused before anything is closed when its role's chain has no entry after the failed one or
+  every entry after it has an unexpired quota marker, and it never moves a running lane (a working one is refused, as is one `lane close` refuses). It closes the lane (a
+  FAILED lane is settled: no `--force`), starts the same name with the same `--role`, `--cwd`, `--wt-branch` and
+  `--machine`, walking the chain from the entry after the failed one (`FALLBACK:` names the skips; `--route N`
+  takes entry N as it is), and resends its existing brief's kickoff with a note that the previous lane stopped on
+  its quota; a writer (its brief's `--writes`) is told its worktree and branch are kept as they were and to run
+  `git status` first. The new start record keeps the brief (on `--machine` the target's record too), so `lane
+  send <name> --brief` and a later `lane reroute` find it. The send arms no wait: arm the `lane wait` it prints.
+  A restart that stops on a startup dialog or sign-in (exit 3) runs on the new route: handle that, then send the
+  kickoff the error names. A lane without a brief is restarted only (send its prompt yourself). Later starts of that role skip the marked route by themselves while the
+  marker holds. A lane that ran on its chain's last entry, or whose role declares one route, gets no such
+  command: there is no further declared route, so the outcome says so and the next route is the coordinator's
+  choice (with the table unreadable here, the start record's `route` tells the last entry). A role removed from
+  the table since the start gets no restart either (`--role` would refuse it), only explicit flags or the reset; an
+  unreadable table puts its error and `lane route <role>` before the command, which works once it is fixed.

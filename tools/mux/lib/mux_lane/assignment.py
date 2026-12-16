@@ -89,7 +89,8 @@ def brief(args: argparse.Namespace) -> int:
             + (tool_words(COORDINATOR_RULE) + "\n" if record.get("orchestrate") is True else ""))
     path, _ = put_data(args.lane, f"brief-{time.strftime('%Y%m%d-%H%M%S')}.md", text.encode())
     # One locked read-modify-write: a concurrent record change since the record was read above is kept.
-    record = update_record(state_path(args.lane, ".lane"), lambda data: data.update(brief=path, brief_result=str(result)))
+    record = update_record(state_path(args.lane, ".lane"), lambda data: data.update(
+        brief=path, brief_result=str(result), brief_writer=bool(args.writes)))  # brief_writer: `lane reroute`'s note
     if record is None:
         raise LaneError(f"{args.lane}: its start record is gone (closed meanwhile?); the brief stays at {path}")
     where = f" on {record['machine_label']}" if remote and record.get("machine_label") else ""

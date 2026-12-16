@@ -247,6 +247,11 @@ def apply(answer: Answer, shipped: dict[str, dict], *, skip_events: tuple[str, .
                 path.unlink(missing_ok=True)
             elif after != now:
                 mux_shared.write_json(path, after)
+    apply_quota(trailer)
+
+
+def apply_quota(trailer: dict) -> None:
+    """The quota markers a forwarded command set there (its trailer), kept here: they are this coordinator's."""
     for marker in trailer.get("quota") or []:
         if isinstance(marker, dict) and isinstance(marker.get("key"), str):
             with contextlib.suppress(OSError):
@@ -468,7 +473,33 @@ def lane_command(lane: str, record: dict, argv: list[str], *, files: list[dict] 
         return 1 if answer.refused == "stale" else answer.code or 1
     if answer.code == 0 or answer.trailer:
         apply(answer, command.cursors)
+    if answer.code == 0 and argv[:1] == ["brief"]:  # the pointer keeps the brief there (`lane reroute` resends it)
+        there = ((answer.trailer or {}).get("records") or {}).get(lane)
+        if isinstance(there, dict) and there.get("pane_id") == record.get("pane_id"):
+            keep_brief(lane, {key: there[key] for key in BRIEF_KEYS if key in there})
     return answer.code
+
+
+BRIEF_KEYS = ("brief", "brief_result", "brief_writer")
+
+
+def brief_fields(value: object) -> dict:
+    """The brief fields (BRIEF_KEYS) a restart carries on (`lane reroute`), well formed: the brief and its result
+    file (non-empty strings) and whether it writes (a bool, optional); {} for anything else."""
+    if not isinstance(value, dict):
+        return {}
+    brief, result, writes = value.get("brief"), value.get("brief_result"), value.get("brief_writer")
+    if not (isinstance(brief, str) and brief and isinstance(result, str) and result):
+        return {}
+    return {"brief": brief, "brief_result": result, **({"brief_writer": writes} if isinstance(writes, bool) else {})}
+
+
+def keep_brief(lane: str, fields: dict) -> None:
+    """Keep a forwarded lane's brief fields (BRIEF_KEYS) in its pointer here."""
+    current = pointer(lane)
+    if current is not None and fields:
+        with contextlib.suppress(OSError):
+            mux_shared.write_json(pointer_path(lane), {**current, **fields})
 
 
 def brief(args: argparse.Namespace, record: dict) -> int:

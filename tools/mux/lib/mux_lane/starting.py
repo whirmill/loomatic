@@ -10,6 +10,7 @@ import secrets
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from .backend import current, record_backend, using
 from .checkouts import cwd_taken, lane_fresh_main, make_worktree
 from .config import ACCESS, LANE_ARGS, LANE_ENV, max_depth
 from . import forwarding
-from .errors import LaneError, LoginFailed
+from .errors import LaneError, LoginFailed, StartupError, StartupQuota
 from .forwarded import forwarded, parent_fields
 from .ledger import coordinator_pane
 from .guards import guard_mode
@@ -143,8 +144,8 @@ def login_check(args: argparse.Namespace) -> dict:
     """The login check of the start's route, here where the lane runs: {"login", "cwd", "billing"}. LoginFailed
     only for a login answer. First the route's billing (routing.check_billing), once per attempted route: a refused
     one never reaches a login, and nothing is created; "billing" is the line an allowed metered route prints
-    (routed_check prints it, after its FALLBACK: line). A start forwarded here runs both here, under this machine's
-    settings."""
+    (routed_check's announce prints it once the lane runs, after its FALLBACK: line). A start forwarded here runs
+    both here, under this machine's settings."""
     line = check_billing(args)
     cwd = Path(args.cwd).expanduser()
     if not cwd.is_dir():  # before anything is checked or created, on Herdr as the Rex runner checks it
@@ -174,8 +175,8 @@ def taken_record(plan, index: int, skipped: list[tuple[Route, str]]) -> dict | N
 
 
 def announce(plan, index: int, skipped: list[tuple[Route, str]], answer: dict) -> None:
-    """What a start on `index` prints once its check passed: one FALLBACK: line naming every skip and the route
-    taken (any entry but 1), the billing: line of a metered route, then the route line."""
+    """What a start on `index` prints once it runs (routed_check): one FALLBACK: line naming every skip and the
+    route taken (any entry but 1), the billing: line of a metered route, then the route line."""
     if index:
         why = f"skipped {skipped_text(skipped)}" if skipped else str(plan.off_reason)
         print(f"FALLBACK: role {plan.role}: {plan.primary.shown()} -> route {index + 1}/{len(plan.routes)} "
@@ -185,18 +186,33 @@ def announce(plan, index: int, skipped: list[tuple[Route, str]], answer: dict) -
     print(plan.line(index), flush=True)
 
 
-def routed_check(args: argparse.Namespace, check=login_check) -> dict:
-    """With --role (args.route_plan, routing.plan): walk the role's chain (an auto plan) from entry 1, skipping an
-    entry an unexpired quota marker names or whose login check answers "logged out" (LoginFailed); any other error,
-    a billing refusal among them, stops the start (fail closed). A pinned or off plan starts its one entry, a marker
-    only warned about. Print the route taken once (announce), every switch on one FALLBACK: line, and keep it in
-    args.route_taken for the records. `check`: login_check here; a forwarded start's whole attempt on its machine
-    (forward_start)."""
+def routed_check(args: argparse.Namespace, check=login_check,
+                 run: Callable[[dict], None] | None = None) -> dict:
+    """With --role (args.route_plan, routing.plan): walk the role's chain (an auto plan) from entry 1 (from
+    plan.first for `lane reroute`, the entries before it recorded as skipped), skipping an entry an unexpired quota
+    marker names, whose login check answers "logged out" (LoginFailed), or whose harness came up on its quota or
+    credit error before any prompt (StartupQuota: that start rolled back, its marker set); any other error, a billing
+    refusal among them, stops the start (fail closed). A pinned or off plan starts its one entry, a marker only warned
+    about, and a StartupQuota stops it. Print the route taken once it runs (announce: after `check` for a forwarded
+    attempt, which ran it there; from start_reserved once its harness runs for a start here, so a rolled-back entry
+    prints no FALLBACK: or billing: line), every switch on one FALLBACK: line, and keep it in args.route_taken for
+    the records. `check`: login_check here; a forwarded start's whole attempt on its machine (forward_start). `run`:
+    the start itself on the entry whose check passed (start)."""
     plan = getattr(args, "route_plan", None)
+
+    def go(answer: dict, say: Callable[[], None]) -> None:
+        if run is None:  # `check` ran it (a forwarded attempt): it runs there
+            say()
+            return
+        args.announce = say  # start_reserved says it once the harness runs (exit 3 included), never on a rollback
+        try:
+            run(answer)
+        finally:
+            args.announce = None
+
     if plan is None:
         answer = check(args)
-        if answer.get("billing"):
-            print(answer["billing"], flush=True)
+        go(answer, lambda: print(answer["billing"], flush=True) if answer.get("billing") else None)
         return answer
     if plan.mode != "auto":
         index = plan.pinned
@@ -207,10 +223,12 @@ def routed_check(args: argparse.Namespace, check=login_check) -> dict:
         take(args, route)
         args.route_taken = taken_record(plan, index, [])
         answer = check(args)
-        announce(plan, index, [], answer)
+        go(answer, lambda: announce(plan, index, [], answer))  # a StartupQuota stops it: rolled back, no walk
         return answer
-    skipped: list[tuple[Route, str]] = []
+    skipped: list[tuple[Route, str]] = [(plan.routes[index], why) for index, why in enumerate(plan.first_whys)]
     for index, route in enumerate(plan.routes):
+        if index < plan.first:
+            continue
         if marker := quota.active(route.kind, route.model):
             skipped.append((route, marker_text(marker)))
             continue
@@ -218,6 +236,9 @@ def routed_check(args: argparse.Namespace, check=login_check) -> dict:
         args.route_taken = taken_record(plan, index, skipped)
         try:
             answer = check(args)
+        except StartupQuota as error:  # a forwarded attempt rolled back there (its output relayed)
+            skipped.append((route, error.reason))
+            continue
         except LoginFailed as error:
             skipped.append((route, f"login check failed: {' '.join(str(error).split())}"))
             continue
@@ -226,7 +247,12 @@ def routed_check(args: argparse.Namespace, check=login_check) -> dict:
                 raise
             raise LaneError(f"role {plan.role}: skipped {skipped_text(skipped)}, and route {index + 1}/"
                             f"{len(plan.routes)} {route.shown()} fails: {error}", error.code) from None
-        announce(plan, index, skipped, answer)
+        try:
+            go(answer, lambda shown=list(skipped), at=index: announce(plan, at, shown, answer))
+        except StartupQuota as error:  # rolled back before any prompt: never a running lane moved
+            print(f"{error}; the walk goes on", flush=True)
+            skipped.append((route, error.reason))
+            continue
         return answer
     args.route_taken = None
     raise LaneError(f"role {plan.role}: every route of its chain is skipped: {skipped_text(skipped)}; nothing was "
@@ -411,22 +437,27 @@ def start(args: argparse.Namespace) -> int:
             own = own_pane()
     if args.workspace:  # an ID or a label: the record keeps the ID, which every later call needs
         args.workspace = current().resolve_workspace(args.workspace)
-    answer = routed_check(args)
-    login, cwd = answer["login"], answer["cwd"]
-    if envelope is not None:
-        coordinator, coordinator_workspace = envelope.coordinator, None
-    else:
-        if not args.workspace:
-            own = own or own_pane()  # its error explains the recovery (--workspace)
-            args.workspace = own["workspace_id"]
-        coordinator = own["pane_id"] if own else None
-        coordinator_workspace = args.workspace
-    if ctx.SUB is not None:
-        # A coordinator lane's lane: its coordinator is the sub's own pane (its record names it), on
-        # whichever multiplexer the lane runs, never a pane the caller's variables name on the other one.
-        coordinator = ctx.SUB.pane
-        coordinator_workspace = ctx.SUB.workspace or args.workspace
-    return start_on_route(args, record, cwd, login, coordinator, coordinator_workspace)
+
+    def run(answer: dict) -> None:  # on each entry whose check passed, until one starts (routed_check)
+        nonlocal own
+        login, cwd = answer["login"], answer["cwd"]
+        if envelope is not None:
+            coordinator, coordinator_workspace = envelope.coordinator, None
+        else:
+            if not args.workspace:
+                own = own or own_pane()  # its error explains the recovery (--workspace)
+                args.workspace = own["workspace_id"]
+            coordinator = own["pane_id"] if own else None
+            coordinator_workspace = args.workspace
+        if ctx.SUB is not None:
+            # A coordinator lane's lane: its coordinator is the sub's own pane (its record names it), on
+            # whichever multiplexer the lane runs, never a pane the caller's variables name on the other one.
+            coordinator = ctx.SUB.pane
+            coordinator_workspace = ctx.SUB.workspace or args.workspace
+        start_on_route(args, record, cwd, login, coordinator, coordinator_workspace)
+
+    routed_check(args, run=run)
+    return 0
 
 
 def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
@@ -581,6 +612,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # The chain entry it took when not entry 1, with every skip and why (routed_check): shown by
                 # status, history, result.
                 **({"route": taken} if (taken := getattr(args, "route_taken", None)) else {}),
+                # `lane reroute`'s restart (rerouting.py): the brief it carries on, so `send --brief` and a later
+                # reroute find it here, on whichever machine it runs (forwarded: the start envelope's).
+                **forwarding.brief_fields(getattr(args, "keep_brief", None)),
                 **({"resume": resume} if resume else {}),
                 # A start forwarded from another machine: its coordinator pane is on that machine (never judged here),
                 # and so is its parent lane, when a coordinator lane started it (D3).
@@ -615,6 +649,20 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
         try:
             mux.start_agent(args.name, args.kind, pane, env, argv)
             started = True
+        except StartupError as failed:
+            # Its harness came up on an error before any prompt: a quota or credit error of its own rolls this start
+            # back (below: no pane, no record; a worktree stays) with its route's marker set; any other leaves the
+            # lane running, as before (#221).
+            label = envelope.caller.get("target") if envelope is not None else None
+            reason = quota.on_startup(args.name, args.kind, args.model, mux.name if mux.name == "rex" else None,
+                                      failed.detail, machine=label if isinstance(label, str) else None)
+            if reason is None:
+                started = True
+            else:
+                kept = f"; its worktree {cwd} is kept" if args.wt_branch else ""
+                raise StartupQuota(f"{args.name}: {args.kind}{'/' + args.model if args.model else ''} came up on a "
+                                   f"quota or credit error before any prompt: rolled back (no pane, no record{kept}): "
+                                   f"{reason}", reason) from None
         except LaneError as error:
             if "login_required" in str(error):  # agy runs, signed out: the lane stays, signing in is the user's
                 started = True
@@ -642,6 +690,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
         raise
     finally:
         claims.close()
+        if started and (say := getattr(args, "announce", None)) is not None:
+            args.announce = None  # the route it runs on (routed_check), once: never for a start rolled back
+            say()
         if started and data is not None:
             # If startup was interrupted before the root was confirmed, a later close may remove
             # its pane/record but cannot publish positive release evidence for that partial start.
@@ -671,8 +722,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
 def forward_start(args: argparse.Namespace) -> int:
     """`start --machine M`: the role resolved here (routing.plan, the quota markers, the route chain:
     starting.routed_check), each attempted route forwarded with its role label and the coordinator's trust decision;
-    the target checks its billing and login there and refuses before creating anything. A login refusal there moves
-    an auto plan to its next entry, as a local start's. The pointer is written once the lane runs there."""
+    the target checks its billing and login there and refuses before creating anything. A login refusal there, or a
+    start rolled back there on its harness's quota error (its marker kept here), moves an auto plan to its next entry,
+    as a local start's. The pointer is written once the lane runs there."""
     if (reason := existing_lane(args.name)) and (start_record(args.name) is not None or forwarding.pointer(args.name)):
         raise LaneError(reason)
     target = forwarding.resolve(args.machine)
@@ -710,11 +762,19 @@ def forward_start(args: argparse.Namespace) -> int:
         route = {"role": getattr(args, "role", None), "trust": trust, **parent_route(),
                  "taken": getattr(args, "route_taken", None),
                  "routed": bool(plan.routed) if plan is not None else None,
-                 "explicit": list(plan.explicit) if plan is not None else []}
+                 "explicit": list(plan.explicit) if plan is not None else [],
+                 # `lane reroute`'s brief, for the new record there (an older lane there ignores it: the pointer
+                 # keeps it too, rerouting.py)
+                 **({"brief": kept} if (kept := forwarding.brief_fields(getattr(args, "keep_brief", None))) else {})}
         command = forwarding.Command(argv, lanes=[args.name], start=route, caller={"session": session} if session else {})
         answer = forwarding.call(target, command, timeout=forwarding.SHORT_S, relay=True)
         if answer.trailer and answer.trailer.get("login_failed"):
             raise LoginFailed(f"{target.label}: {forwarding.last_error(answer)}")
+        if answer.trailer and isinstance(reason := answer.trailer.get("startup_quota"), str):
+            # Rolled back there on its harness's quota error: the marker it set there is this coordinator's.
+            forwarding.apply_quota(answer.trailer)
+            raise StartupQuota(f"{target.label}: {forwarding.last_error(answer)}", reason,
+                               answer.code if answer.code in (1, 2, 3) else 1)
         if answer.code != 0:
             raise LaneError(f"start on {target.label} failed (exit {answer.code}): {forwarding.last_error(answer)}",
                             answer.code if answer.code in (1, 2, 3) else 1)

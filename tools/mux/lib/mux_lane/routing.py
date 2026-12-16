@@ -6,8 +6,10 @@ entry 1 is its primary, the others the fallbacks the user declared, at most MAX_
 identical, each a route of `kind` and optionally `model` and `effort`. A single [roles.<role>] table with those
 keys is the chain of one route (sugar). The former [roles.<role>] with one [roles.<role>.fallback] is read for one
 release as a chain of two, with a deprecation warning; a table mixing both shapes is refused. `start` walks the
-chain (starting.routed_check): it skips an entry an unexpired quota marker names (quota.py) or whose login check
-answers "logged out", stops on any other error (a billing refusal among them), and always says which it took.
+chain (starting.routed_check): it skips an entry an unexpired quota marker names (quota.py), whose login check
+answers "logged out" or whose harness came up on its quota error before any prompt (that start rolled back), stops
+on any other error (a billing refusal among them), and always says which it took; `lane reroute` walks it from the
+entry after a failed lane's (RoutePlan.first, rerouting.py).
 A fallback entry (2 and later) on a metered route must be in [[billing.listed]] for its role, whatever `metered`
 says: the listing is the user's consent to that route being taken automatically; an unlisted one refuses the table.
 Explicit --model and --effort win over the table and pin entry 1 (no walk); so do --no-fallback and --resume;
@@ -105,6 +107,8 @@ class RoutePlan:
     off_reason: str | None = None  # why it does not walk: --no-fallback, --resume, explicit flags, none declared
     routed: bool = True  # False: no [roles.<role>] in path, the harness is the explicit flags' (EXPLICIT_ROLES)
     pinned: int = 0  # the entry (0-based) --route N or an off plan starts
+    first: int = 0  # the entry (0-based) an auto plan's walk starts from (`lane reroute`: after the failed one)
+    first_whys: tuple[str, ...] = ()  # the skip recorded for each entry before `first`, in order
 
     @property
     def primary(self) -> Route:
@@ -371,6 +375,17 @@ def plan(args: argparse.Namespace, path: Path | None = None) -> RoutePlan | None
     off = ("none declared" if len(chain) == 1 else "--no-fallback" if forbidden
            else "--resume keeps its harness" if resume is not None
            else f"explicit --{', --'.join(explicit)} pin route 1" if explicit else None)
+    walk_from = getattr(args, "walk_from", None)  # `lane reroute` (rerouting.py): the entry after the failed one
+    if isinstance(walk_from, int) and not isinstance(walk_from, bool) and walk_from > 0:
+        if off or walk_from >= len(chain):
+            raise LaneError(f"role {role}'s chain in {path} has no route after route {walk_from}/{len(chain)}: "
+                            "nothing to walk on to (--route N starts a given entry)")
+        # Each entry before it: why the failed start skipped it (walk_earlier), then the failed one (walk_why).
+        earlier = [str(why) for why in getattr(args, "walk_earlier", None) or []][:walk_from - 1]
+        earlier += [f"not taken before route {walk_from}"] * (walk_from - 1 - len(earlier))
+        failed = str(getattr(args, "walk_why", None) or f"lane reroute after route {walk_from}")
+        return RoutePlan(role, (primary, *chain[1:]), explicit, path, "auto", None, first=walk_from,
+                         first_whys=(*earlier, failed))
     return RoutePlan(role, (primary, *chain[1:]), explicit, path, "off" if off else "auto", off)
 
 

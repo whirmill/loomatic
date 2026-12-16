@@ -298,12 +298,14 @@ for a *new* lane ([route chain](orchestration-routing.md#route-chain-and-quota-m
 pay-per-use (metered) route is allowed only when you listed it for that role in `[[billing.listed]]`: the listing is
 your consent to that route being taken by itself, an unlisted one refuses the whole table when it loads, and
 `metered = "deny"` still stops a start that reaches it. `start` walks the chain from entry 1 and skips an entry
-only when an unexpired quota marker names it or its login check gives a positive "not logged in" answer; anything
+only when an unexpired quota marker names it, its login check gives a positive "not logged in" answer, or its
+harness comes up on its own quota or credit error before any prompt is sent (that start rolls back first: no prompt
+was sent, so no running lane moves; owner decision 4 of the stage 11 redesign, issue #221); anything
 else (a billing refusal, a missing CLI, a timeout, a crash or a network error) stops the start, and so does every
 entry skipped. `--route N` starts entry N as it is; `--no-fallback`, explicit `--model`/`--effort` and `--resume`
 pin entry 1. (Until issue #221 a role had one fallback, on a subscription provider only; you decided to allow an
-ordered chain with listed metered entries, so routine quota walls need no table edit.) Quota markers come only from the very error that failed a lane, matched against that
-harness's own quota texts: Pi's structured error, which Rex receives as the program status, or the harness's error
+ordered chain with listed metered entries, so routine quota walls need no table edit.) Quota markers come only from the very error that failed a lane
+(or that a start's harness came up on before any prompt), matched against that harness's own quota texts: Pi's structured error, which Rex receives as the program status, or the harness's error
 line at the bottom of its screen (`config.ERROR_LINE`), which must start with the harness's glyph (agy's `⚠`,
 Codex's `■`, Claude's `⎿`), so never the lane's prose or the indented lines of its tools' output; or from
 `lane quota mark` by hand. How each text was verified is written beside it in `quota.DETECTORS`: agy's banner,
@@ -319,14 +321,18 @@ until the reset time the message gives (at most 35 days), else for its class: a 
 allowance 24 h, a pay-per-use key out of credits until `lane quota clear`; a per-minute throttle sets none.
 `lane quota` shows each marker's source and the exact line. (Until issue #221 markers never came from the screen;
 you decided to allow its error line, since a false marker only moves a start to a route you declared, and says
-so.) A start on any entry but 1 prints one `FALLBACK:` line naming every skip and the route taken, then the
-`billing:` line of a metered route, and is recorded (`route`: the entry and every skip with its reason). A running
-lane is never moved: a lane that hit its quota stops, it closes without `--force` (a FAILED lane is settled), and
-restarting it along the chain is the coordinator's step. `lane route` shows each chain read-only: every entry's
+so.) A start on any entry but 1 prints one `FALLBACK:` line naming every skip and the route taken once it runs
+(none for an entry rolled back on its startup quota error), then the `billing:` line of a metered route, and is
+recorded (`route`: the entry and every skip with its reason). A running
+lane is never moved: a lane that hit its quota after its first prompt stops, it closes without `--force` (a FAILED
+lane is settled), and restarting it along the chain is the coordinator's step, one command it runs: `lane reroute
+<name>` (never run by itself; it needs the recorded quota failure or an explicit `--reason`, refuses a working lane,
+keeps the worktree and resends the brief). `lane route` shows each chain read-only: every entry's
 billing verdict, marker and eligibility, and the entry a start would take now.
 
 **Rejected.** A fallback on a pay-per-use route you did not list for that role, a chain without an order or a
-limit, skipping an entry for any failure but a marker or a logged-out answer, a command that writes another
+limit, skipping an entry for any failure but a marker, a logged-out answer or a quota error before any prompt, a
+command that writes another
 machine's routing table (the table travels with your overlay), and any automatic switch of a running lane.
 Enabling paid usage to get past a quota wall.
 
@@ -369,7 +375,10 @@ rent GPUs. They are not default components and spend money only when you start t
   walks the chain (skipping a marked or logged-out entry, stopping on anything else) and prints `FALLBACK:`;
   `tools/mux/lib/mux_lane/quota.py` writes
   markers only from `lane wait` and `lane watch`, on a quota error of the failed lane's own harness
-  (`quota.DETECTORS`: Pi's structured error on Rex, the screen error line that failed the lane).
+  (`quota.DETECTORS`: Pi's structured error on Rex, the screen error line that failed the lane), and from
+  `lane start` (`on_startup`), on such an error before any prompt; `tools/mux/lib/mux_lane/rerouting.py` is
+  `lane reroute`. `tools/mux/tests/lane/test_lane_reroute.py` and `test_lane_forwarding.py`
+  (`ForwardedRouteTests`) cover the start-time walk and `lane reroute` on Herdr, Rex and a forwarded start.
   `tools/mux/tests/lane/test_lane_fallback.py` covers the chain's refusals, the walk, `--route N`, `lane route`,
   the logged-out answers, the markers and that `--resume` never switches; `tools/mux/tests/lane/test_lane_quota.py` each detector on its sample, a
   Claude lane's prose and tool output setting none (and the known residual), the holds per class,

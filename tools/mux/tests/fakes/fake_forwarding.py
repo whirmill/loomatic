@@ -86,11 +86,17 @@ elif cmd == "agent send-keys":
                                  or os.environ.get("FAKE_TRUST") == "agy"):
             open(os.environ["FAKE_DIR"] + "/trusted", "w").close()
     out({"type": "ok"})
+elif cmd == "agent read" and os.environ.get("FAKE_BANNER") and where != "local" and os.path.exists(
+        session_file("started-" + args[2])) and Path(session_file("started-" + args[2])).read_text() == os.environ.get(
+        "FAKE_BANNER_KIND"):  # box2's agent of that kind came up on FAKE_BANNER, its error line
+    print("Opus 5.5 · Claude Max\n" + os.environ["FAKE_BANNER"])
 elif cmd in ("pane rename", "agent start", "pane close"):
     if cmd == "agent start":
         if os.environ.get("FAKE_START_FAIL"):
             fail("agent_launch_failed")
-        open(session_file("started-" + args[2]), "w").close()
+        Path(session_file("started-" + args[2])).write_text(args[args.index("--kind") + 1])  # the kind it runs
+        if os.environ.get("FAKE_RESTARTS"):  # a start again after a close or a rollback: its new pane is there
+            Path(session_file("gone")).unlink(missing_ok=True)
     if cmd == "pane close":
         open(session_file("gone"), "w").close()
     out({})

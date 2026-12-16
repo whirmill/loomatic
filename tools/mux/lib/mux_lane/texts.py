@@ -31,6 +31,7 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
   lane watch  <lane>... [--timeout-min N] [--foreground | --thread ID]
   lane checkpoint (<text> | --file PATH)     (run by a lane, in its own pane)
   lane close  <name>... [--wait [--timeout-min N]]
+  lane reroute <name> [--route N] [--reason TEXT]
   lane status [--all] [--json]
   lane read   <lane> [--lines N]
   lane result <lane> [--file PATH] [--lines N]
@@ -93,9 +94,14 @@ others its declared fallbacks, in order (at most 6, never two identical; a singl
 release as entry 2, with a deprecation warning; a role mixing both shapes is refused). A
 fallback entry on a metered route must be in [[billing.listed]] for that role, else the
 table is refused. `start --role` walks the chain: it skips an entry an unexpired quota
-marker names (`quota --help`) or whose login check answers that it is not logged in (on
---machine, there), and stops on anything else: a billing refusal, a missing cwd or CLI, a
-timeout, a signal, a crash or a usage error. Once an entry passes, a start on any entry
+marker names (`quota --help`), whose login check answers that it is not logged in (on
+--machine, there) or whose harness comes up on its own quota or credit error before any
+prompt (its readiness wait or first screen: that start rolls back, leaving no pane and no
+record and keeping a --wt-branch worktree, sets the route's marker and records the skip as
+"startup quota error: ..."), and stops on anything else: a billing refusal, a missing cwd
+or CLI, a timeout, a signal, a crash or a usage error; a pinned start (--route N,
+--no-fallback, explicit flags) on such an error stops, rolled back, its marker set. Once an
+entry passes, a start on any entry
 but 1 prints one `FALLBACK: role R: <entry 1> -> route k/N <route>: skipped <route>
 (<reason>); ...` line, then the `billing:` line of a metered route (with --machine, relayed
 from there before it), and records the entry taken and every skip (`route`) in the start
@@ -105,7 +111,8 @@ start, naming each reason. --route N takes entry N as it is (no --kind, --model 
 --resume pin entry 1 (no walk); --route and --no-fallback need --role, exclude each
 other and are refused with --resume, which never switches harness. --fallback is retired:
 use --route N. `route [ROLE]` shows the chain.
-Nothing else is ever substituted, and a running lane is never restarted on another route.
+Nothing else is ever substituted, and a running lane is never restarted on another route:
+after its first prompt, a lane that failed on its quota is restarted only by `reroute`.
 
 Lane names are unique: `start` refuses a name that has a start record here (pick
 another, or release a finished lane with `close` first) or a live agent of that
@@ -308,6 +315,21 @@ A lane's mux-jobs are not closed with it: close lists the running ones this
 lane started (on its machine; from mux-job status), each with its stop command,
 and leaves them running; mux-job keeps their records. A running job whose cwd is
 in a worktree keeps it from another writer.""",
+    "reroute": """`reroute <lane>` restarts a lane that failed on its route's quota or credit limit
+on its role's next route; nothing does it by itself (a failed wait or watch names this
+command). It needs the lane's last outcome since its start to be a recorded quota or
+credit failure (`history` shows it as QUOTA), else --reason TEXT, and a lane started with
+--role; it is refused before anything is closed when every entry after the failed one has
+a quota marker. It never moves a running lane: a working one is refused, and so is one
+`close` refuses. It closes the lane (a FAILED lane is settled: no --force), starts the same name
+with the same --role, --cwd, --wt-branch and --machine, walking the role's chain from the
+entry after the one it failed on (FALLBACK: names the skips; --route N takes entry N as it
+is), then resends its existing brief's kickoff, adding that the previous lane stopped on
+its quota and, for a writer, to run `git status` first: its worktree and branch are kept
+as they were. The new record keeps the brief (`send --brief` and a later reroute find it).
+The send arms no wait: arm the one it prints. A restart stopped on a startup dialog or
+sign-in (exit 3) runs on the new route: handle that, then send the kickoff its error
+names. A lane without a brief is restarted only; send its prompt yourself. Run it on the lane's coordinator machine.""",
     "status": """`status` lists your lanes: those whose coordinator is your pane, plus the
 orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
 every record; inside a lane, that lane only; inside a coordinator lane, it and the lanes
@@ -394,10 +416,11 @@ message gives ("Resets in 34h46m5s", "Try again in ~42 min"), within 5 min..35 d
 for its class: a usage window 5 h (LANE_QUOTA_HOURS), a monthly allowance 24 h, a key out of
 credits (402) until `quota clear`. Every entry of a chain is skipped on its own marker;
 --route N starts a marked entry anyway, with a warning. `quota` lists each marker's source
-(wait or watch, structured or screen) and the exact line. That outcome then names the
-recovery: close the lane, start it again with --role R and the same --cwd, --machine
-(its walk skips the marked route), and resend its existing brief (none when it ran on its
-chain's last entry or its role declares one route); nothing restarts a lane by itself.
+(wait, watch, start or mark; structured or screen) and the exact line. That outcome then names the
+recovery, one command: `reroute <lane>` (`reroute --help`; none when it ran on its chain's
+last entry or its role declares one route); nothing restarts a lane by itself. A start
+whose harness comes up on its quota error before any prompt sets one too (source start)
+and rolls back (`start --help`).
 
 `quota mark <role|key> [--hours N | --until TIME | --until-cleared]` sets one by hand (a
 role: its primary route; for Herdr, whose Pi reports no structured error): --hours up to

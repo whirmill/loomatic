@@ -453,7 +453,9 @@ seen["former_lane_keys"] = sorted(key for key in os.environ if key.startswith("D
 seen["record_before_start"] = (state_dir / f"{lane}.lane").exists()
 seen["argv"] = argv
 (Path(os.environ["FAKE_INPUT"]).with_suffix(".env")).write_text(json.dumps(seen))
-mode = os.environ.get("FAKE_AGENT_MODE", "idle")
+# FAKE_AGENT_MODE_<KIND> (FAKE_AGENT_MODE_PI, ...): that kind's startup, before FAKE_AGENT_MODE (a chain's entries).
+mode = (os.environ.get("FAKE_AGENT_MODE_" + os.path.basename(sys.argv[0]).upper())
+        or os.environ.get("FAKE_AGENT_MODE", "idle"))
 inbox = Path(os.environ["FAKE_INPUT"])
 fixture_guard()  # ends with the suite process, whatever its test left
 with open(inbox.parent / "harness.pids", "a") as pids:  # its own process group: the test's cleanup ends it
@@ -595,6 +597,11 @@ elif mode == "codex-trust":
     while inbox.exists():  # never answered; ends with its test
         time.sleep(0.5)
     sys.exit(0)
+elif mode == "start-error":  # comes up on its provider's error, reported as Rex reports Pi's (FAKE_START_TEXT)
+    say("fake agent ready")
+    report("error", os.environ["FAKE_START_TEXT"])
+elif mode == "start-banner":  # reports nothing, its first screen ending on its error line (FAKE_START_TEXT)
+    say(os.environ["FAKE_START_TEXT"])
 elif mode == "silent":
     say("› Ask Codex to do anything")
 elif mode == "scrolled":
@@ -879,6 +886,7 @@ elif (group, verb) == ("agent", "start"):
         fail("agent_pane_busy")
     pane = next(p for p in state["panes"] if p["pane_id"] == args[args.index("--pane") + 1])
     pane["agent"] = args[2]
+    pane["kind"] = args[args.index("--kind") + 1]  # FAKE_BANNER_KIND: whose screen shows FAKE_BANNER
     pane["status"] = os.environ.get("FAKE_STATUS", "idle")
     out({"agent": {"name": args[2], "pane_id": pane["pane_id"]}})
 elif (group, verb) == ("agent", "get"):
@@ -973,8 +981,11 @@ elif (group, verb) == ("agent", "send-keys"):
     out({"type": "ok"})
 elif (group, verb) == ("agent", "read") and os.environ.get("FAKE_SCREEN") == "error":
     print("● Working on it\\n■ stream error: unexpected status 401 Unauthorized\\n› Ask Codex to do anything")
-elif (group, verb) == ("agent", "read") and os.environ.get("FAKE_SCREEN") == "banner":
-    # FAKE_BANNER: the lines at the bottom of the screen, above the input line.
+elif (group, verb) == ("agent", "read") and os.environ.get("FAKE_SCREEN") == "banner" and (
+        not os.environ.get("FAKE_BANNER_KIND") or os.environ["FAKE_BANNER_KIND"] == next(
+            (p.get("kind") for p in state["panes"] if args[2] in (p.get("agent"), p["pane_id"])), None)):
+    # FAKE_BANNER: the lines at the bottom of the screen, above the input line (with FAKE_BANNER_KIND, only on the
+    # screen of an agent of that kind).
     print("● Working on it\\n" + os.environ["FAKE_BANNER"] + "\\n› Ask Codex to do anything")
 elif (group, verb) == ("agent", "read"):
     print("0.0%/1.0M (auto)" + " " * 200 + "(zai) glm-5.3-flash • high" if os.environ.get("FAKE_SCREEN") == "pi"
