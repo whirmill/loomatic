@@ -320,7 +320,7 @@ class HerdrProvider:
         try:
             info = self.herdr("pane", "process-info", "--pane", pane).get("process_info") or {}
         except Exception as error:
-            if getattr(error, "code", None) == "pane_not_found":
+            if code_of(error) == "pane_not_found":
                 return False
             raise
         shell = info.get("shell_pid")

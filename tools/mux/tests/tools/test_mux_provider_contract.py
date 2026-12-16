@@ -1075,3 +1075,9 @@ def test_list_hosts_lists_the_saved_machines_as_host_records(harness: Harness) -
         assert rows == [("box2", "m1", True, "me@box2.lan", None),
                         ("bad", "m2", False, None, "its SSH target is not usable")]
     assert all(host.backend == harness.name for host in listing.hosts)
+
+
+def test_a_lane_providers_pane_busy_is_false_once_the_pane_is_gone(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Provider.pane_busy's contract ("False once the pane is gone") holds for the lane engine's providers too, whose
+    error factory sets a numeric `code` beside the coded `mux_code`."""
+    assert lane_provider(every, monkeypatch).pane_busy(every.gone) is False

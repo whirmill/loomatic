@@ -3,7 +3,7 @@
 Rex and Herdr are two providers of one interface, Provider (a typed Protocol): RexProvider (mux_rex/provider.py) and
 HerdrProvider (mux_herdr/provider.py) are thin adapters over their CLIs, and the generic logic of mux-job,
 mux-service, lane-heavy's sidebar status, the notifier and the lane guard (mux_lane.guard, the handler of Herdr's
-pane-state hook) calls only these members (mux-layout and the rest of the lane engine follow in later phases of #211).
+pane-state hook) calls only these members; mux-layout through Provider.layout, and the lane engine through LaneProvider (below).
 Its primitives:
 
 - identity: own_ids (this process's terminal, from its environment), own_workspace, resolve_workspace, workspaces
