@@ -3,21 +3,17 @@ darwin = ["zsh", "rex", "mux", "codex", "pi", "claude", "antigravity", "engram-m
 linux = ["zsh", "rex", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git"]
 default = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "herdr", "orchestration", "git"]
 
-# Minimal: the harnesses bring their own CLIs and toolbelt; people tools are opt-in (the toolkit and nvim components,
-# the full alias). The Herdr TUI and the Rex Linux server come from the package lists with the default herdr and rex
-# components (#171).
+# None: every former default dependency comes from the package lists with a default component (#171): git and zsh with
+# the git and zsh components, Worktrunk with the worktrunk component and every harness, the Herdr TUI and Rex (the
+# macOS cask, the Linux server) with the herdr and rex components. Antigen comes with the zsh component.
 [defaults.dependencies]
-darwin = ["git", "zsh"]
-linux = ["git", "zsh"]
-default = ["git", "zsh"]
+darwin = []
+linux = []
+default = []
 
+# None left: base and full named only git and zsh at the end, now the git and zsh components'. The retired names below
+# map both to every component that carries what they named.
 [aliases.dependencies]
-base = ["git", "zsh"]
-# Everything that was a default before the minimal defaults, plus playwright-cli; the toolkit's tools left it for the
-# toolkit component, the editor toolchain, curl and ruff for the nvim component, herdr for the herdr component, the
-# agent toolbelt for the agent-shell component, nvm for mise's node (the pi component's) and playwright-cli for the
-# browser-debug component ([retired.dependencies]).
-full = ["git", "zsh"]
 
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
 # manual step, docs/bootstrap.md "Package sources"). A --dependencies or overlay [selection] dependencies entry naming
@@ -37,7 +33,7 @@ argocd = ["kubernetes-azure"]
 ast-grep = ["agent-shell"]
 az-log-analytics = []
 azure-cli = ["kubernetes-azure"]
-base = ["agent-shell", "herdr", "nvim", "toolkit"]
+base = ["agent-shell", "git", "herdr", "nvim", "toolkit", "zsh"]
 bash = ["bash"]
 bat = ["toolkit"]
 btop = ["toolkit"]
@@ -48,9 +44,10 @@ curl = ["nvim"]
 direnv = ["toolkit"]
 dive = ["dive"]
 fd = ["agent-shell"]
-full = ["agent-shell", "browser-debug", "herdr", "nvim", "toolkit"]
+full = ["agent-shell", "browser-debug", "git", "herdr", "nvim", "toolkit", "zsh"]
 fzf = ["agent-shell"]
 gh = ["agent-shell"]
+git = ["git"]
 gitleaks = ["toolkit"]
 glab = ["agent-shell"]
 hadolint = ["hadolint"]
@@ -92,6 +89,7 @@ psql = ["psql"]
 pv = ["toolkit"]
 redis-cli = ["redis-cli"]
 rex = ["rex"]
+rex-app = ["rex"]
 ripgrep = ["agent-shell"]
 ruff = ["nvim"]
 semgrep = ["semgrep"]
@@ -109,14 +107,18 @@ ty = ["ty"]
 unzip = ["nvim"]
 uv = ["agent-shell"]
 watch = ["toolkit"]
+worktrunk = ["worktrunk"]
 yamllint = ["agent-shell"]
 yq = ["agent-shell"]
+zsh = ["zsh"]
 
 [components.zsh]
 kind = "sync"
 group = "shell"
 description = "Shell profile, environment wiring, prompt config, and shared interactive defaults."
-consequences = ["Backs up conflicting shell dotfiles before replacing them; ~/.config/zsh/secrets.zsh stays machine-local (only example/template files are seeded).", "Installs Antigen if it is missing so the managed profile can resolve its plugin stack (an explicit install; the configuration-only sync, --skip-dependency-install, names the command instead).", "Clears stale zsh caches after sync so the new config starts from a clean runtime state.", "Moves the Antigen bundle cache (~/.antigen/init.zsh and .zwc) into the run's backup when ~/.zshrc changes or the cache records other bundles than the managed .zshrc, so Antigen rebuilds it at the next shell.", "Removes group and other write from the real directories under ~/.antigen and the managed zsh fpath directories under the home (~/.docker/completions and its parent), so compinit never reports them as insecure under a umask of 002; symlinks are not followed and nothing outside the home is touched."]
+# zsh itself from the Brewfile (macOS) or the distro (Linux, checked: a missing one is reported with its sudo command).
+packages = { brew = ["zsh"], distro = ["zsh"] }
+consequences = ["On an explicit install, zsh from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of zsh, a missing one reported with its sudo command (exit 75), never running sudo. The configuration-only sync installs nothing.", "Backs up conflicting shell dotfiles before replacing them; ~/.config/zsh/secrets.zsh stays machine-local (only example/template files are seeded).", "Installs Antigen if it is missing so the managed profile can resolve its plugin stack (an explicit install; the configuration-only sync, --skip-dependency-install, names the command instead).", "Clears stale zsh caches after sync so the new config starts from a clean runtime state.", "Moves the Antigen bundle cache (~/.antigen/init.zsh and .zwc) into the run's backup when ~/.zshrc changes or the cache records other bundles than the managed .zshrc, so Antigen rebuilds it at the next shell.", "Removes group and other write from the real directories under ~/.antigen and the managed zsh fpath directories under the home (~/.docker/completions and its parent), so compinit never reports them as insecure under a umask of 002; symlinks are not followed and nothing outside the home is touched."]
 targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh"]
 backup_targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh/env.zsh", "~/.config/zsh/secrets.zsh.example", "~/.zshrc.local.example"]
 
@@ -167,12 +169,11 @@ kind = "sync"
 group = "terminal"
 label = "Rex"
 description = "Rex (superlogical) terminal and multiplexer: on macOS Rex.app from its Homebrew cask rex-app (an existing app is adopted), managed init.lua key bindings and a rex CLI shim on PATH; on Linux the pinned rex server binary from installer/mise.toml; then on both rex skill setup for Claude Code, Codex and Pi when Rex is installed."
-# Per platform: rex-app (the cask) on macOS; on Linux the rex server binary, the http:rex key of installer/mise.toml
-# (os = ["linux"], locked in mise.lock), with mise from the distro. There the sync roots below install nothing and the
-# component only runs rex skill setup, as on a Mac.
-dependencies = ["rex-app"]
-packages = { mise = ["http:rex"], distro = ["mise"] }
-consequences = ["Backs up and replaces only ~/.config/rex/init.lua (managed real file); sessions, hosts, pairing, Tailscale state and Rex.app settings stay local. Installs the ~/.local/bin/rex shim (the Rex terminal's binary, else Rex.app's server copy or bundled CLI; exit 127 without Rex.app) and ~/.local/bin/rex-app-settings with ~/.config/rex/app-settings.toml, applied only when run by hand.", "After the sync runs rex skill setup --agent claude --agent codex --agent pi --session-naming=false --json --autostart=false against the bootstrap home (--dry-run on a dry run): Rex writes its rex skill stub and a SessionStart hook for Claude Code and Codex, keeping other hooks; these are Rex's own writes, which the install's backups do not hold. A missing CLI or a Rex error is a skip or a warning, never a failed install.", "Installs Rex.app with brew install --cask --adopt rex-app, only while Homebrew has neither rex-app nor rex-app@snapshot (the casks conflict); an existing /Applications/Rex.app is adopted, not reinstalled, and the cask links $HOMEBREW_PREFIX/bin/rex to the app's server binary. No version pin and no upgrade: Rex.app updates itself (Sparkle). Without Homebrew a warning says how to install Rex.app by hand, never a failed install; nothing with --skip-dependency-install.", "On Linux it syncs no file (the files above are macOS only): an explicit install installs rex 1.0.1 (stable build fd6318a2) with mise install --locked, the official tarball checked against the sha256 in installer/mise.toml and mise.lock, linked from ~/.local/bin/rex (a different ~/.local/bin/rex, such as the copy rex server install wrote, moves to the bootstrap backup), then runs the same rex skill setup with that ~/.local/bin/rex. A missing distro mise is reported with its sudo command (exit 75); the configuration-only sync installs nothing.", "Never writes, enables, starts or restarts the systemd units rex server install owns: a running server keeps its version until the user restarts it.", "Never starts, stops or reloads Rex or its server (run rex config check and rex config reload explicitly); Herdr is unchanged."]
+# Per platform: the rex-app cask from installer/Brewfile on macOS; on Linux the rex server binary, the http:rex key of
+# installer/mise.toml (os = ["linux"], locked in mise.lock), with mise from the distro. There the sync roots below
+# install nothing and the component only runs rex skill setup, as on a Mac.
+packages = { brew = ["rex-app"], mise = ["http:rex"], distro = ["mise"] }
+consequences = ["Backs up and replaces only ~/.config/rex/init.lua (managed real file); sessions, hosts, pairing, Tailscale state and Rex.app settings stay local. Installs the ~/.local/bin/rex shim (the Rex terminal's binary, else Rex.app's server copy or bundled CLI; exit 127 without Rex.app) and ~/.local/bin/rex-app-settings with ~/.config/rex/app-settings.toml, applied only when run by hand.", "After the sync runs rex skill setup --agent claude --agent codex --agent pi --session-naming=false --json --autostart=false against the bootstrap home (--dry-run on a dry run): Rex writes its rex skill stub and a SessionStart hook for Claude Code and Codex, keeping other hooks; these are Rex's own writes, which the install's backups do not hold. A missing CLI or a Rex error is a skip or a warning, never a failed install.", "On an explicit install on macOS, Rex.app from the cask rex-app of installer/Brewfile with brew bundle --no-upgrade, which adopts an existing /Applications/Rex.app instead of reinstalling it; the cask links $HOMEBREW_PREFIX/bin/rex to the app's server binary. Skipped while Homebrew has rex-app@snapshot (the casks conflict). No version pin and no upgrade: Rex.app updates itself (Sparkle). Homebrew missing stops the install, naming https://brew.sh; the configuration-only sync installs nothing.", "On Linux it syncs no file (the files above are macOS only): an explicit install installs rex 1.0.1 (stable build fd6318a2) with mise install --locked, the official tarball checked against the sha256 in installer/mise.toml and mise.lock, linked from ~/.local/bin/rex (a different ~/.local/bin/rex, such as the copy rex server install wrote, moves to the bootstrap backup), then runs the same rex skill setup with that ~/.local/bin/rex. A missing distro mise is reported with its sudo command (exit 75); the configuration-only sync installs nothing.", "Never writes, enables, starts or restarts the systemd units rex server install owns: a running server keeps its version until the user restarts it.", "Never starts, stops or reloads Rex or its server (run rex config check and rex config reload explicitly); Herdr is unchanged."]
 targets = ["/Applications/Rex.app", "~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings"]
 backup_targets = ["~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings"]
 
@@ -263,10 +264,10 @@ kind = "sync_codex"
 group = "ai"
 description = "Managed Codex root-only baseline: Rex or Herdr orchestration, native multi-agent flags off, retired native agent catalog and selected skills."
 # Codex CLI comes from installer/mise.toml (locked in mise.lock); mise from the Brewfile on macOS and the distro on Linux.
-packages = { mise = ["aqua:openai/codex"], brew = ["mise"], distro = ["mise"] }
+packages = { mise = ["aqua:openai/codex", "aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mise"] }
 # Selecting it selects the agent toolbelt component too.
 implies = ["agent-shell"]
-consequences = ["On an explicit install, Codex CLI 0.177.1 with mise install --locked (the official codex-package release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), its executables linked from ~/.local/bin (a different ~/.local/bin/codex moves to the run's backup), plus Worktrunk 0.84.0 (only the bootstrap-managed copy counts) and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. Update checks and the app-server daemon's auto-update are off, and an existing daemon on another package is backed up and re-pinned to 0.177.1 (never started).", "Syncs the rendered AGENTS.md (contracts/ with ~/.config/loomatic/profile.toml), selected skills (skills/selection.toml) as real files, and renders ~/.codex/config.toml (notify runs the mux root notifier) keeping an unmanaged local config and workspace trust entries.", "Retires formerly managed files only on an exact fingerprint match (installer/legacy/retired-paths.json) and skill-catalog entries only through their receipt; auth, cache, sessions, approvals, logs and ~/.codex/rules/default.rules (seeded only when missing) stay machine-local."]
+consequences = ["On an explicit install, Codex CLI 0.177.1 with mise install --locked (the official codex-package release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), its executables linked from ~/.local/bin (a different ~/.local/bin/codex moves to the run's backup), plus Worktrunk 0.84.0 (mise install --locked, the worktrunk component's key) and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. Update checks and the app-server daemon's auto-update are off, and an existing daemon on another package is backed up and re-pinned to 0.177.1 (never started).", "Syncs the rendered AGENTS.md (contracts/ with ~/.config/loomatic/profile.toml), selected skills (skills/selection.toml) as real files, and renders ~/.codex/config.toml (notify runs the mux root notifier) keeping an unmanaged local config and workspace trust entries.", "Retires formerly managed files only on an exact fingerprint match (installer/legacy/retired-paths.json) and skill-catalog entries only through their receipt; auth, cache, sessions, approvals, logs and ~/.codex/rules/default.rules (seeded only when missing) stay machine-local."]
 targets = ["~/.codex"]
 backup_targets = ["~/.codex/AGENTS.md", "~/.codex/config.toml", "~/.codex/config.local.example.toml"]
 managed_sections = ["agents_doc", "config", "rules", "skills"]
@@ -275,7 +276,7 @@ managed_sections = ["agents_doc", "config", "rules", "skills"]
 kind = "sync_pi"
 group = "ai"
 description = "Root-only Pi harness: Google AI Ultra Gemini 4 Neon (google-ai-ultra/gemini-4-neon)/high default, method/domain skills, Worktrunk and root-session delegation through Rex or Herdr; no subagent extension."
-consequences = ["On an explicit install, Node 24.24.0 and Pi 1.9.1 with mise install --locked (Node's archive checked against the sha256 in installer/mise.lock, Pi's npm graph against its aube sidecar), run by the managed ~/.local/bin/pi shim on that Node's resolved path with PI_SKIP_VERSION_CHECK=1, never on the PATH's, a project's or nvm's Node (a different ~/.local/bin/pi moves to the run's backup); Worktrunk 0.84.0 (only the bootstrap-managed copy counts), the agent toolbelt (the agent-shell component) and the pinned npm extensions (pi install, with that Node's npm); a local package with a package-lock.json runs npm ci --ignore-scripts on that Node only when the lockfile or the cutoff changed. mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs the Pi whitelist as real files and merges managed defaults (settings, web-search.json, the rpiv-ask-user-question prompt, the claude-dark-teal theme) while preserving auth, sessions, trust, models and unrelated local keys, packages and skills.", "Retires only exact former copies (installer/legacy/retired-paths.json) and the package entries installer/legacy/pi/retired-settings.toml lists; Google AI Ultra Gemini 4 Neon/high is the root default through the user's own sign-in, never a synced key or a fallback route; no native subagent extension."]
+consequences = ["On an explicit install, Node 24.24.0 and Pi 1.9.1 with mise install --locked (Node's archive checked against the sha256 in installer/mise.lock, Pi's npm graph against its aube sidecar), run by the managed ~/.local/bin/pi shim on that Node's resolved path with PI_SKIP_VERSION_CHECK=1, never on the PATH's, a project's or nvm's Node (a different ~/.local/bin/pi moves to the run's backup); Worktrunk 0.84.0 (mise install --locked, the worktrunk component's key), the agent toolbelt (the agent-shell component) and the pinned npm extensions (pi install, with that Node's npm); a local package with a package-lock.json runs npm ci --ignore-scripts on that Node only when the lockfile or the cutoff changed. mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs the Pi whitelist as real files and merges managed defaults (settings, web-search.json, the rpiv-ask-user-question prompt, the claude-dark-teal theme) while preserving auth, sessions, trust, models and unrelated local keys, packages and skills.", "Retires only exact former copies (installer/legacy/retired-paths.json) and the package entries installer/legacy/pi/retired-settings.toml lists; Google AI Ultra Gemini 4 Neon/high is the root default through the user's own sign-in, never a synced key or a fallback route; no native subagent extension."]
 targets = ["~/.pi/agent", "~/.config/rpiv-ask-user-question/config.json", "~/.local/bin/safe-run", "~/.local/bin/pi-memory"]
 backup_targets = ["~/.pi/agent/settings.json", "~/.pi/agent/AGENTS.md", "~/.pi/agent/skills", "~/.config/rpiv-ask-user-question/config.json"]
 managed_sections = ["settings", "instructions", "skills", "shell_utilities"]
@@ -283,7 +284,7 @@ managed_sections = ["settings", "instructions", "skills", "shell_utilities"]
 implies = ["agent-shell"]
 # Pi from installer/mise.toml (npm: through aube, locked) on mise's Node; mise from the Brewfile on macOS and the distro on
 # Linux.
-packages = { brew = ["mise"], distro = ["mise"], mise = ["node", "npm:@earendil-works/pi-coding-agent"] }
+packages = { brew = ["mise"], distro = ["mise"], mise = ["node", "npm:@earendil-works/pi-coding-agent", "aqua:max-sixty/worktrunk"] }
 # npm --before for the lockfiles of local Pi packages (pi-render's Shiki 4.6.0, published 2026-11-02T04:35Z).
 npm_before = "2026-11-03T00:00:00Z"
 
@@ -456,9 +457,12 @@ kind = "sync_worktrunk"
 group = "ai"
 label = "Worktrunk for all harnesses"
 description = "Shared Worktrunk config and hooks so Pi, Claude Code and Codex create, name and track worktrees the same way, and wt-hydrate for explicit worktree dependency hydration."
-consequences = ["Syncs ~/.config/worktrunk/config.toml as a whole file; command approvals stay in approvals.toml.", "Merges Claude Code hooks (native worktrees routed through wt, activity markers, a PermissionRequest approving only same-repository Worktrunk worktrees) and Codex activity-marker hooks, keeping unrelated hooks; installs no marketplace plugin.", "Installs ~/.local/bin/wt-hydrate, run only by hand: it copies .worktreeinclude selections (never secrets or virtual environments) and runs locked-only installs under one heavy slot (lane-heavy); --dry-run only prints the plan."]
+consequences = ["On an explicit install, Worktrunk 0.84.0 with mise install --locked (the official release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/wt; a different ~/.local/bin/wt (the former ~/.local/share/worktrunk/0.84.0 link included) moves to the run's backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Syncs ~/.config/worktrunk/config.toml as a whole file; command approvals stay in approvals.toml.", "Merges Claude Code hooks (native worktrees routed through wt, activity markers, a PermissionRequest approving only same-repository Worktrunk worktrees) and Codex activity-marker hooks, keeping unrelated hooks; installs no marketplace plugin.", "Installs ~/.local/bin/wt-hydrate, run only by hand: it copies .worktreeinclude selections (never secrets or virtual environments) and runs locked-only installs under one heavy slot (lane-heavy); --dry-run only prints the plan."]
 targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", "~/.claude/settings.json", "~/.codex/hooks.json"]
 backup_targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", "~/.claude/settings.json", "~/.codex/hooks.json"]
+# wt itself from installer/mise.toml (aqua:max-sixty/worktrunk, locked in mise.lock), as with every harness component;
+# mise from the Brewfile on macOS and the distro on Linux.
+packages = { mise = ["aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mise"] }
 
 [components.herdr]
 kind = "sync"
@@ -534,10 +538,10 @@ group = "ai"
 label = "Claude Code"
 description = "Native Claude Code subscription baseline: managed settings (shipped with Opus/high), global instructions, selected skills and root-only orchestration (Rex or Herdr); Agent denied."
 # Claude Code comes from installer/mise.toml (locked in mise.lock); mise from the Brewfile on macOS and the distro on Linux.
-packages = { mise = ["aqua:anthropics/claude-code"], brew = ["mise"], distro = ["mise"] }
+packages = { mise = ["aqua:anthropics/claude-code", "aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mise"] }
 # Selecting it selects the agent toolbelt component too.
 implies = ["agent-shell"]
-consequences = ["On an explicit install, Claude Code 2.1.341 with mise install --locked (the official GitHub release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/claude (a different ~/.local/bin/claude moves to the run's backup; other copies stay where they are; DISABLE_AUTOUPDATER=1), plus Worktrunk 0.84.0 and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs whitelisted instruction and skill files as real files and merges owned settings leaves (bypassPermissions default, Agent denied, account login only, auto-memory off) plus the root notifier hooks (the retired lane authority guard's and foreground advice's groups are dropped); conflicts are backed up, installer/legacy/claude/retired-settings.toml keys and rules go only while they hold a formerly managed value, and exact former files go by fingerprint (installer/legacy/retired-paths.json).", "Keeps auth, sessions, trust, native project memory and local permission rules, hooks, plugins and MCPs untouched; refuses symlinked targets and a conflicting apiKeyHelper. Bash(gh pr merge *) is allowed only to avoid the classifier block and grants no merge authority."]
+consequences = ["On an explicit install, Claude Code 2.1.341 with mise install --locked (the official GitHub release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/claude (a different ~/.local/bin/claude moves to the run's backup; other copies stay where they are; DISABLE_AUTOUPDATER=1), plus Worktrunk 0.84.0 (mise install --locked, the worktrunk component's key) and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs whitelisted instruction and skill files as real files and merges owned settings leaves (bypassPermissions default, Agent denied, account login only, auto-memory off) plus the root notifier hooks (the retired lane authority guard's and foreground advice's groups are dropped); conflicts are backed up, installer/legacy/claude/retired-settings.toml keys and rules go only while they hold a formerly managed value, and exact former files go by fingerprint (installer/legacy/retired-paths.json).", "Keeps auth, sessions, trust, native project memory and local permission rules, hooks, plugins and MCPs untouched; refuses symlinked targets and a conflicting apiKeyHelper. Bash(gh pr merge *) is allowed only to avoid the classifier block and grants no merge authority."]
 targets = ["~/.claude"]
 backup_targets = ["~/.claude/CLAUDE.md", "~/.claude/settings.json", "~/.claude/skills"]
 managed_sections = ["instructions", "settings", "skills"]
@@ -549,10 +553,10 @@ label = "Antigravity CLI"
 description = "Antigravity CLI (agy) root harness on the user's Google account, a default harness beside Pi, Claude Code and Codex: Gemini 4 Hydrogen (Medium), root contract, selected skills, Engram recall and root-only orchestration (Rex or Herdr); native subagents denied."
 # agy comes from installer/mise.toml (an http: key, its vendor archive's url and sha256 per platform, F4); mise from the
 # Brewfile on macOS and the distro on Linux.
-packages = { mise = ["http:antigravity-cli"], brew = ["mise"], distro = ["mise"] }
+packages = { mise = ["http:antigravity-cli", "aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mise"] }
 # Selecting it selects the agent toolbelt component too.
 implies = ["agent-shell"]
-consequences = ["On an explicit install, Antigravity CLI 1.5.28 with mise install --locked (the official archive, checked against the sha256 in installer/mise.toml and mise.lock for macOS arm64/x64 and Linux x64/arm64, its antigravity executable renamed agy), linked from ~/.local/bin/agy (a different ~/.local/bin/agy moves to the run's backup), plus Worktrunk 0.84.0 (only the bootstrap-managed copy counts) and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. agy's self-update is off through AGY_CLI_DISABLE_AUTO_UPDATE=true (zsh component).", "Writes ~/.gemini/GEMINI.md (the rendered root contract) and the whitelisted skills (plus Rex's rex stub once Rex set itself up) as real files (orchestration comes from ~/.agents/skills, which agy reads natively; an exact former copy under ~/.gemini/config/skills is retired by fingerprint), merges only its leaves into antigravity-cli/settings.json, and owns five named loomatic-* groups in ~/.gemini/config/hooks.json (Engram recall, root-only, root notify, lane session), removing their former dotfiles-* names, dotfiles-yolo and the retired lane authority group and keeping other groups.", "Never logs in, connects a Google Cloud project, enables paid credits or invokes a model; refuses symlinked targets and invalid JSON before the first write and backs up conflicting files."]
+consequences = ["On an explicit install, Antigravity CLI 1.5.28 with mise install --locked (the official archive, checked against the sha256 in installer/mise.toml and mise.lock for macOS arm64/x64 and Linux x64/arm64, its antigravity executable renamed agy), linked from ~/.local/bin/agy (a different ~/.local/bin/agy moves to the run's backup), plus Worktrunk 0.84.0 (mise install --locked, the worktrunk component's key) and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. agy's self-update is off through AGY_CLI_DISABLE_AUTO_UPDATE=true (zsh component).", "Writes ~/.gemini/GEMINI.md (the rendered root contract) and the whitelisted skills (plus Rex's rex stub once Rex set itself up) as real files (orchestration comes from ~/.agents/skills, which agy reads natively; an exact former copy under ~/.gemini/config/skills is retired by fingerprint), merges only its leaves into antigravity-cli/settings.json, and owns five named loomatic-* groups in ~/.gemini/config/hooks.json (Engram recall, root-only, root notify, lane session), removing their former dotfiles-* names, dotfiles-yolo and the retired lane authority group and keeping other groups.", "Never logs in, connects a Google Cloud project, enables paid credits or invokes a model; refuses symlinked targets and invalid JSON before the first write and backs up conflicting files."]
 targets = ["~/.gemini/GEMINI.md", "~/.gemini/config/skills", "~/.gemini/antigravity-cli/settings.json", "~/.gemini/config/hooks.json"]
 backup_targets = ["~/.gemini/GEMINI.md", "~/.gemini/config/skills", "~/.gemini/antigravity-cli/settings.json", "~/.gemini/config/hooks.json"]
 managed_sections = ["instructions", "settings", "hooks", "skills"]
@@ -886,7 +890,9 @@ backup_targets = []
 kind = "sync"
 group = "core"
 description = "Shared Git base config with a machine-local override layer."
-consequences = ["Seeds ~/.gitconfig.local from an existing unmanaged ~/.gitconfig and backs up a conflicting ~/.gitconfig before applying the managed base; ~/.gitconfig.local keeps identity, signing and machine overrides.", "Installs ~/.local/bin/agent-aware-ssh-sign: Codex, Claude Code, Pi and Antigravity sign with their own ~/.ssh/id_ed25519_<harness>_github key, user shells with plain ssh-keygen unless ~/.gitconfig.local opts into another signer (agent-aware-ssh-sign.userProgram, e.g. 1password); keys and allowed signers stay machine-local.", "Installs ~/.local/bin/git-ff-default, which fast-forwards a primary checkout's default branch only when it is checked out and the fast-forward is clean."]
+# git itself from the Brewfile (macOS) or the distro (Linux, checked: a missing one is reported with its sudo command).
+packages = { brew = ["git"], distro = ["git"] }
+consequences = ["On an explicit install, git from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of git, a missing one reported with its sudo command (exit 75), never running sudo. The configuration-only sync installs nothing.", "Seeds ~/.gitconfig.local from an existing unmanaged ~/.gitconfig and backs up a conflicting ~/.gitconfig before applying the managed base; ~/.gitconfig.local keeps identity, signing and machine overrides.", "Installs ~/.local/bin/agent-aware-ssh-sign: Codex, Claude Code, Pi and Antigravity sign with their own ~/.ssh/id_ed25519_<harness>_github key, user shells with plain ssh-keygen unless ~/.gitconfig.local opts into another signer (agent-aware-ssh-sign.userProgram, e.g. 1password); keys and allowed signers stay machine-local.", "Installs ~/.local/bin/git-ff-default, which fast-forwards a primary checkout's default branch only when it is checked out and the fast-forward is clean."]
 targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/git-ff-default"]
 backup_targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/git-ff-default"]
 
@@ -925,60 +931,6 @@ target = "~/.ssh/config"
 type = "file"
 backup = true
 
-[dependencies.git]
-group = "core"
-description = "Git CLI used by bootstrap itself and by daily repository workflows."
-detect_commands = ["git"]
-skip_with_package_flag = true
-consequences = ["Installs git only when it is missing.", "Uses the native package manager for the current platform."]
-
-[dependencies.git.installers.brew]
-method = "package"
-package = "git"
-
-[dependencies.git.installers.apt-get]
-method = "package"
-package = "git"
-
-[dependencies.git.installers.dnf]
-method = "package"
-package = "git"
-
-[dependencies.git.installers.yay]
-method = "package"
-package = "git"
-
-[dependencies.git.installers.pacman]
-method = "package"
-package = "git"
-
-[dependencies.zsh]
-group = "shell"
-description = "Interactive shell expected by the managed zsh profile."
-detect_commands = ["zsh"]
-skip_with_package_flag = true
-consequences = ["Installs zsh only when it is missing.", "Keeps bootstrap assumptions aligned with the managed shell config."]
-
-[dependencies.zsh.installers.brew]
-method = "package"
-package = "zsh"
-
-[dependencies.zsh.installers.apt-get]
-method = "package"
-package = "zsh"
-
-[dependencies.zsh.installers.dnf]
-method = "package"
-package = "zsh"
-
-[dependencies.zsh.installers.yay]
-method = "package"
-package = "zsh"
-
-[dependencies.zsh.installers.pacman]
-method = "package"
-package = "zsh"
-
 [dependencies.antigen]
 group = "shell"
 description = "Antigen plugin manager for the managed zsh configuration."
@@ -992,57 +944,3 @@ revision = "235311dbd282bd18dce1e965b3e9ffb13af04da2"
 url = "https://raw.githubusercontent.com/zsh-users/antigen/235311dbd282bd18dce1e965b3e9ffb13af04da2/antigen.zsh"
 target = "~/.antigen/antigen.zsh"
 sha256 = "2c0b2e0f045cd2019c945714267959289ee0200ffad0f3324b0bf5c0c1c156f6"
-
-[dependencies.rex-app]
-group = "terminal"
-label = "Rex.app (macOS)"
-description = "Rex's macOS app from its official Homebrew cask (auto_updates: the app updates itself), for the rex component."
-platforms = ["darwin"]
-# Present once Homebrew has either cask (a hand-installed app is not: the install adopts it); never brew is run to
-# probe. rex-app@snapshot counts: it conflicts with rex-app, so installing the stable cask over it would fail.
-detect_paths = ["/opt/homebrew/Caskroom/rex-app", "/usr/local/Caskroom/rex-app", "/opt/homebrew/Caskroom/rex-app@snapshot", "/usr/local/Caskroom/rex-app@snapshot"]
-consequences = ["macOS 15 or later only: brew install --cask --adopt rex-app, which takes over an existing /Applications/Rex.app; nothing when Homebrew already has rex-app or rex-app@snapshot. No version pin and no upgrade: the app updates itself (Sparkle).", "Without Homebrew it warns how to install Rex.app by hand and goes on; the install does not fail."]
-
-[dependencies.rex-app.installers.darwin]
-method = "brew-cask"
-package = "rex-app"
-adopt = true
-# A Mac without Homebrew gets this hint instead of a failed install (Rex is a default component there).
-without_homebrew = "install Rex.app by hand from https://www.superlogical.com/rex/download (it updates itself)"
-
-[dependencies.worktrunk]
-group = "ai"
-description = "Pinned Worktrunk CLI for the worktree lifecycle of Pi, Claude Code and Codex; requires Git 2.43+."
-detect_commands = ["wt"]
-requires = ["git"]
-version_command = ["wt", "--version"]
-version_regex = '^wt v([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-pinned_version = "0.84.0"
-managed_only = true
-consequences = ["Exactly Worktrunk 0.84.0, and only the bootstrap-managed copy: ~/.local/bin/wt must link into ~/.local/share/worktrunk/0.84.0 and report it. Any other wt, even at 0.84.0 (a Homebrew or cargo copy), is reported and replaced, as is an older or newer one.", "Installs verified upstream archives into ~/.local/share/worktrunk; a different ~/.local/bin/wt moves to the bootstrap backup.", "No automatic merge, hook approval or shell configuration."]
-
-[dependencies.worktrunk.installers.default]
-method = "archive-release"
-name = "worktrunk"
-version = "0.84.0"
-command = "wt"
-ignore_detected_command = true
-
-[dependencies.worktrunk.installers.default.binary_paths]
-darwin-arm64 = "worktrunk-aarch64-apple-darwin/wt"
-darwin-x64 = "worktrunk-x86_64-apple-darwin/wt"
-linux-arm64 = "worktrunk-aarch64-unknown-linux-musl/wt"
-linux-x64 = "worktrunk-x86_64-unknown-linux-musl/wt"
-
-[dependencies.worktrunk.installers.default.urls]
-darwin-arm64 = "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-aarch64-apple-darwin.tar.xz"
-darwin-x64 = "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-x86_64-apple-darwin.tar.xz"
-linux-arm64 = "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-aarch64-unknown-linux-musl.tar.xz"
-linux-x64 = "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-x86_64-unknown-linux-musl.tar.xz"
-
-[dependencies.worktrunk.installers.default.sha256]
-"https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-aarch64-apple-darwin.tar.xz" = "ab996216f12c57803a791cdd94b19b46bc3110c9ae09149512be82bac9f8bed6"
-"https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-x86_64-apple-darwin.tar.xz" = "bf025e6f29efed1186825829f78c02fb7745d88dca6368886fb503ded7b9110d"
-"https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-aarch64-unknown-linux-musl.tar.xz" = "a6435cc395fe5ac246dbf99285c7dae954f0c267cb2d8b9b3407ca882388498a"
-"https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-x86_64-unknown-linux-musl.tar.xz" = "6a6b2fe1fc630f94402b931b7120c8feecd6d10761c6f36b3aa913c041c61fd5"
-

@@ -301,9 +301,9 @@ class SyncEntryTests(unittest.TestCase):
                 # pinned harnesses imply it; adopts_dependencies).
                 self.assertEqual(kept["components"], sorted([*record["components"], "agent-shell"]))  # type: ignore[list-item]
                 # but not the AKS toolchain's, the language servers', the editor toolchain's, the harness CLIs', the
-                # agent toolbelt's, semgrep's or herdr's and rex's former dependency names: the manifest no longer has
-                # them.
-                self.assertEqual(kept["dependencies"], ["git", "zsh"])
+                # agent toolbelt's, semgrep's, herdr's and rex's, git's, zsh's or Worktrunk's former dependency names:
+                # the manifest no longer has them.
+                self.assertEqual(kept["dependencies"], [])
                 installed = next(line for line in done.stdout.splitlines() if "Installed opt-in components" in line)
                 self.assertIn(" agent-shell,", installed)
                 self.assertTrue((home / ".config/posting/config.yaml").is_file())
@@ -376,8 +376,11 @@ class SyncEntryTests(unittest.TestCase):
                 # So are the harness CLIs' (rows 1, 4, 5 and 18, Pi with the node it runs on), while their harnesses'
                 # configuration syncs.
                 for entry in ("aqua:anthropics/claude-code", "aqua:openai/codex", "http:antigravity-cli", "node",
-                              "npm:@earendil-works/pi-coding-agent"):
+                              "npm:@earendil-works/pi-coding-agent", "aqua:max-sixty/worktrunk"):
                     self.assertIn(entry, lists)
+                # git and zsh (rows 20 and 21): the git and zsh components' Brewfile or distro entries.
+                for entry in ("git", "zsh"):
+                    self.assertIn(f" {entry},", lists)
                 for relative in (".claude/settings.json", ".codex/config.toml", ".gemini/GEMINI.md"):
                     self.assertTrue((home / relative).is_file(), relative)
                 # The Rex server's entry is Linux's only (macOS has Rex.app).
@@ -396,16 +399,20 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertEqual(len(refused.stderr.splitlines()), 1, refused.stderr)
                 self.assertIn(f"{program}: needs Python 3.11+ (tomllib), not 3.9.6", refused.stderr)
                 (home / RECORDED).symlink_to(sys.executable)
-        # An explicit install on the same home still runs the package effects: the dependencies' first (Worktrunk's
-        # verified archive, which every harness selects, refused here: no network), and (its dependencies present) the
-        # pinned CPython through uv and antigen's download.
+        # An explicit install on the same home still runs the package effects: the package lists' first (mise install
+        # --locked with Worktrunk's key among them, which every harness selects; the fake mise links nothing, which
+        # stops the run there), and (its package step past) the pinned CPython through uv and antigen's download.
         calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace(" --skip-dependency-install", "")], home, path,
                        extra=NO_NETWORK)
         output = explicit.stdout + explicit.stderr
         self.assertNotEqual(explicit.returncode, 0, output[-4000:])
         self.assertNotIn("Configuration only:", explicit.stdout, output[-4000:])
-        self.assertIn("in install_archive_release", explicit.stderr, output[-4000:])
+        mise = [line for line in (calls.read_text() if calls.exists() else "").splitlines()
+                if line.startswith("mise install --locked ")]
+        self.assertEqual(len(mise), 1, output[-4000:])
+        self.assertIn(" aqua:max-sixty/worktrunk", mise[0])
+        self.assertIn("shows no executable to link", explicit.stderr, output[-4000:])
         calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace("--skip-dependency-install",
                                                               "--components zsh,git --dependencies none")],

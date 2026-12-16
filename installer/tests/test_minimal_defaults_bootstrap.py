@@ -2,7 +2,7 @@
 """Hermetic black-box tests for minimal bootstrap defaults (issue #25, phase B).
 
 Covers default components and dependencies, the agent-shell component every harness implies,
-opt-in nvim/ssh markers and dependencies, the full alias and the toolkit component its former
+opt-in nvim/ssh markers and dependencies, the former full alias and the toolkit component its former
 alias and tools select ([retired.dependencies]),
 existing-install preservation (install --yes, configuration only),
 fresh-home dry-run selection, and overlay [selection] installation.
@@ -40,20 +40,25 @@ DEFAULT_COMPONENTS_FALLBACK = [
     "engram-memory", "worktrunk", "herdr", "orchestration", "git",
 ]
 
-# The Herdr TUI and the Rex Linux server are the default herdr and rex components' package-list entries (#171).
-DEFAULT_DEPENDENCIES_DARWIN = ["git", "zsh"]
-DEFAULT_DEPENDENCIES_LINUX = ["git", "zsh"]
-DEFAULT_DEPENDENCIES_FALLBACK = ["git", "zsh"]
+# The Herdr TUI and the Rex Linux server are the default herdr and rex components' package-list entries, git and zsh the
+# git and zsh components', Worktrunk the worktrunk component's and every harness's (#171): no default dependency is left.
+DEFAULT_DEPENDENCIES_DARWIN: list[str] = []
+DEFAULT_DEPENDENCIES_LINUX: list[str] = []
+DEFAULT_DEPENDENCIES_FALLBACK: list[str] = []
+# git and zsh from the Brewfile (macOS) or the distro check (Linux), with the default git and zsh components (#171).
+DEFAULT_SYSTEM_PACKAGES = ["git", "zsh"]
 DEFAULT_PACKAGE_ENTRIES = {"darwin": ["github:herdrdev/herdr"], "linux": ["github:herdrdev/herdr", "http:rex"]}
 
 # The agent toolbelt is the agent-shell component's package lists, implied by every harness (test_package_lists.py).
 TOOLBELT_COMPONENT = "agent-shell"
-# Each harness brings its CLI from installer/mise.toml (#171, 8a): Pi's on mise's node, installed first.
+# Each harness brings its CLI and Worktrunk from installer/mise.toml (#171, 8a and 8d): Pi's on mise's node, installed
+# first.
+WORKTRUNK = "aqua:max-sixty/worktrunk"
 HARNESS_CLI_PACKAGES = {
-    "pi": ["node", "npm:@earendil-works/pi-coding-agent"],
-    "claude": ["aqua:anthropics/claude-code"],
-    "codex": ["aqua:openai/codex"],
-    "antigravity": ["http:antigravity-cli"],
+    "pi": ["node", "npm:@earendil-works/pi-coding-agent", WORKTRUNK],
+    "claude": ["aqua:anthropics/claude-code", WORKTRUNK],
+    "codex": ["aqua:openai/codex", WORKTRUNK],
+    "antigravity": ["http:antigravity-cli", WORKTRUNK],
 }
 
 # The editor toolchain, ruff, the language servers, StyLua, ripgrep, fd, uv and the node the npm servers run on are nvim's
@@ -77,12 +82,12 @@ NVIM_PACKAGES = {
 # The former toolkit alias's tools: the toolkit component carries them now, and each former name selects it.
 TOOLKIT_FORMER = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
 # The editor toolchain, curl and ruff left full for the nvim component, herdr for the herdr component, the agent toolbelt
-# for the agent-shell component, nvm for mise's node and playwright-cli for the browser-debug component
-# ([retired.dependencies]).
-FULL_DEPENDENCIES = ["git", "zsh"]
-# The components full's and base's moved members select ([retired.dependencies]).
-FULL_CARRIERS = ["agent-shell", "browser-debug", "herdr", "nvim", "toolkit"]
-BASE_CARRIERS = ["agent-shell", "herdr", "nvim", "toolkit"]
+# for the agent-shell component, nvm for mise's node, playwright-cli for the browser-debug component and, last, git and
+# zsh for the git and zsh components ([retired.dependencies]): full is no alias any more.
+FULL_DEPENDENCIES: list[str] = []
+# The components full and base select now ([retired.dependencies]).
+FULL_CARRIERS = ["agent-shell", "browser-debug", "git", "herdr", "nvim", "toolkit", "zsh"]
+BASE_CARRIERS = ["agent-shell", "git", "herdr", "nvim", "toolkit", "zsh"]
 # Former dependency names that select the nvim component now (and base and full, which also select the toolkit).
 EDITOR_FORMER = ["nvim", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ruff"]
 
@@ -258,7 +263,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             app = BootstrapApp(repo_root=REPO, home=Path(raw).resolve(), manifest=data, dry_run=True)
             for harness, keys in HARNESS_CLI_PACKAGES.items():
                 self.assertEqual(app.implied_components([harness]), [harness, TOOLBELT_COMPONENT], harness)
-                self.assertExactListMembers(app.component_dependencies([harness]), ["worktrunk"],
+                self.assertExactListMembers(app.component_dependencies([harness]), [],
                                             f"component_dependencies([{harness}])")
                 self.assertEqual(app.package_selection([harness])["mise"], keys, harness)
 
@@ -350,8 +355,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), ["toolkit"], name)
         for name, carriers in (("base", BASE_CARRIERS), ("full", FULL_CARRIERS)):
             self.assertNotIn(name, data["dependencies"])
-            # base and full also named herdr, now the herdr component's, the editor toolchain, now nvim's, and the
-            # agent toolbelt, now agent-shell's; full playwright-cli too, now browser-debug's.
+            # base and full also named herdr, now the herdr component's, the editor toolchain, now nvim's, the
+            # agent toolbelt, now agent-shell's, and git and zsh, now theirs; full playwright-cli too, now browser-debug's.
             self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), carriers, name)
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=REPO, home=Path(raw).resolve(), manifest=data, dry_run=True)
@@ -382,24 +387,21 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                           "component nvim", errors.getvalue())
 
     # Criterion 7
-    def test_full_alias_keeps_pre_phase_b_contents_as_defaults_shrink(self) -> None:
+    def test_full_keeps_selecting_the_pre_phase_b_contents_through_their_components(self) -> None:
         data = manifest()
         aliases = data["aliases"]["dependencies"]
-        self.assertIn("full", aliases, "full alias is missing from [aliases.dependencies]")
-        self.assertExactListMembers(aliases["full"], FULL_DEPENDENCIES, "aliases.dependencies.full")
+        # Its last members, git and zsh, moved to the git and zsh components (#171): full is a retired name now.
+        self.assertNotIn("full", aliases)
         # playwright-cli, full's one addition to the former defaults, is the browser-debug component's now.
         self.assertIn("browser-debug", data["retired"]["dependencies"]["full"])
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=REPO, home=Path(raw).resolve(), manifest=data, dry_run=True)
-            self.assertExactListMembers(app.resolve_dependencies("full"), FULL_DEPENDENCIES, "resolve full")
-        # While defaults shrink and opt-in aliases/components take over, full keeps the whole pre-Phase-B set.
-        darwin_defaults = data["defaults"]["dependencies"]["darwin"]
-        self.assertExactListMembers(darwin_defaults, DEFAULT_DEPENDENCIES_DARWIN, "defaults.dependencies.darwin")
-        full_set = set(aliases["full"])
-        self.assertLessEqual(set(darwin_defaults), full_set)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertExactListMembers(app.resolve_dependencies("full"), FULL_DEPENDENCIES, "resolve full")
+            self.assertEqual(app.retired_dependency_components, FULL_CARRIERS)
         # The toolkit's tools left full for the toolkit component, herdr for the herdr component, the editor toolchain,
         # curl and ruff for the nvim component, the agent toolbelt for the agent-shell component, playwright-cli for
-        # browser-debug; full selects all five, nvim with the node nvm used to bring.
+        # browser-debug, git and zsh for theirs; full selects all seven, nvim with the node nvm used to bring.
         self.assertEqual(data.get("retired", {}).get("dependencies", {}).get("full"), FULL_CARRIERS)
         self.assertIn("node", data["components"]["nvim"]["packages"]["mise"])
 
@@ -514,6 +516,12 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                     set(expected_core_deps) <= dep_set,
                     f"fresh home on {key} missed core deps: {set(expected_core_deps) - dep_set}",
                 )
+                # git and zsh: the distro check on Linux (a dry run names it), the Brewfile's bundle on macOS.
+                if key == "linux":
+                    check = next((line for line in output.splitlines() if "Would check the distro packages" in line), "")
+                    self.assertTrue(set(DEFAULT_SYSTEM_PACKAGES) <= set(check.split()), check)
+                else:
+                    self.assertIn("brew bundle install --no-upgrade", output)
                 self.assertEqual([entry for entry in toolbelt_keys["linux"] if entry in defaults_line], toolbelt_keys[key],
                                  f"fresh home toolbelt entries on {key}: {defaults_line}")
                 missed = [entry for keys in HARNESS_CLI_PACKAGES.values() for entry in keys if entry not in defaults_line]
@@ -580,10 +588,10 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             home = root / "home"
             home.mkdir()
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(data))
-            # full keeps its members and also selects the agent-shell, browser-debug, herdr and toolkit components, its
-            # former tools' carriers (and nvim, already named).
+            # full selects the agent-shell, browser-debug, git, herdr, toolkit and zsh components, its former members'
+            # carriers (and nvim, already named).
             self.assertEqual((plan.selection.components, plan.selection.retired_components),
-                             (("nvim", "ssh"), ("agent-shell", "browser-debug", "herdr", "nvim", "toolkit")))
+                             (("nvim", "ssh"), ("agent-shell", "browser-debug", "git", "herdr", "nvim", "toolkit", "zsh")))
             self.assertExactListMembers(list(plan.selection.dependencies), FULL_DEPENDENCIES, "overlay full")
 
             # Confirm the overlay actually adds nvim, ssh, and the non-default full tools over minimal defaults.

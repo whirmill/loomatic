@@ -73,8 +73,6 @@ def build_preview(
             "description": config.get("description"),
             "selected": name in selected_dependencies,
             "requires": config.get("requires", []),
-            "pinned_version": config.get("pinned_version"),
-            "minimum_version": config.get("minimum_version"),
         }
         for name, config in selection.dependencies.items() if name in candidate_names
     }
@@ -128,12 +126,9 @@ def print_preview(report: dict[str, Any], output_format: str) -> None:
     if not report["dependencies"]:
         print("  (none)")
     for name, config in report["dependencies"].items():
-        version = f" = {config['pinned_version']}" if config["pinned_version"] else (
-            f" >= {config['minimum_version']}" if config["minimum_version"] else ""
-        )
         reason = "selected" if config["selected"] else "component dependency or prerequisite"
         requires = f"; requires {', '.join(config['requires'])}" if config["requires"] else ""
-        print(f"  {name}{version} ({reason}{requires})")
+        print(f"  {name} ({reason}{requires})")
     print("Limits:")
     for limitation in report["limitations"]:
         print(f"  - {limitation}")

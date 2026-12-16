@@ -1,5 +1,5 @@
 # loomatic-installer: Loomatic's installer (stage 7 layout, #174). sync.py is the entry point (install, preview, doctor,
-# list, pins, deps, render-contracts; verify at 7f); lib/loomatic_installer holds the engine, moved whole from scripts/
+# list, deps, render-contracts; verify at 7f); lib/loomatic_installer holds the engine, moved whole from scripts/
 # (no rewrite: stage 8 adapts it); manifest.toml is the manifest (former config/bootstrap.toml, same schema); legacy/
 # holds the retirement lists until stage 8c (retired-paths.json and each harness's retired-settings.toml); checks/
 # holds the runtime probes. sync.py stays standard-library only and finds lib/ from its own path, never through this

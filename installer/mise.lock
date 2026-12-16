@@ -298,6 +298,35 @@ url = "https://dl.k8s.io/v1.37.4/bin/darwin/arm64/kubectl"
 checksum = "sha256:c05ca5243893c412800aae8f5fbec76408775bc4df5bff20c0d174cc8a51f410"
 url = "https://dl.k8s.io/v1.37.4/bin/darwin/amd64/kubectl"
 
+[[tools."aqua:max-sixty/worktrunk"]]
+version = "0.84.0"
+backend = "aqua:max-sixty/worktrunk"
+specifiers = ["0.84.0"]
+
+[tools."aqua:max-sixty/worktrunk"."platforms.linux-arm64"]
+checksum = "sha256:a6435cc395fe5ac246dbf99285c7dae954f0c267cb2d8b9b3407ca882388498a"
+url = "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-aarch64-unknown-linux-musl.tar.xz"
+url_api = "https://api.github.com/repos/max-sixty/worktrunk/releases/assets/848453271"
+provenance = "cosign"
+
+[tools."aqua:max-sixty/worktrunk"."platforms.linux-x64"]
+checksum = "sha256:6a6b2fe1fc630f94402b931b7120c8feecd6d10761c6f36b3aa913c041c61fd5"
+url = "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-x86_64-unknown-linux-musl.tar.xz"
+url_api = "https://api.github.com/repos/max-sixty/worktrunk/releases/assets/848453351"
+provenance = "cosign"
+
+[tools."aqua:max-sixty/worktrunk"."platforms.macos-arm64"]
+checksum = "sha256:ab996216f12c57803a791cdd94b19b46bc3110c9ae09149512be82bac9f8bed6"
+url = "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-aarch64-apple-darwin.tar.xz"
+url_api = "https://api.github.com/repos/max-sixty/worktrunk/releases/assets/848453257"
+provenance = "cosign"
+
+[tools."aqua:max-sixty/worktrunk"."platforms.macos-x64"]
+checksum = "sha256:bf025e6f29efed1186825829f78c02fb7745d88dca6368886fb503ded7b9110d"
+url = "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-x86_64-apple-darwin.tar.xz"
+url_api = "https://api.github.com/repos/max-sixty/worktrunk/releases/assets/848453329"
+provenance = "cosign"
+
 [[tools."aqua:mikefarah/yq"]]
 version = "4.54.3"
 backend = "aqua:mikefarah/yq"

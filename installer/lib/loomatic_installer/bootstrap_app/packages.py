@@ -16,6 +16,12 @@ from runner import BootstrapError, RunResult, shlex_quote
 from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
 from .npm import NODE_SHIMS
 
+# An install that left distro packages for the user (the installer never runs sudo) ends with this status once everything
+# else is synced: EX_TEMPFAIL, which forge-task finish reports as a pending post-merge, a warning, not a failure.
+PENDING_EXIT = 75
+# Brewfile casks that another cask of Homebrew's stands in for: they conflict, so brew bundle would fail installing the
+# listed one over it (Rex.app's snapshot channel).
+CASK_ALTERNATIVES = {"rex-app": ("rex-app@snapshot",)}
 # Distro entries a command satisfies too (local_command): mise may come from its documented installer instead of the
 # distro, into ~/.local/bin.
 SATISFIED_BY_COMMAND = {"mise": "mise"}
@@ -97,15 +103,29 @@ class PackagesMixin:
         """brew bundle --no-upgrade with the selected Brewfile entries (a temporary Brewfile of just those lines)."""
         if not names:
             return
-        if shutil.which("brew") is None and not self.runner.dry_run:
+        brew = shutil.which("brew")
+        if brew is None and not self.runner.dry_run:
             raise BootstrapError(f"Homebrew is missing and the selection needs {', '.join(names)} from the "
                                  "installer's Brewfile: install Homebrew (https://brew.sh, docs/bootstrap.md "
                                  f"\"Bootstrap order\") and rerun {EXPLICIT_INSTALL}")
+        if brew is not None:
+            names = [name for name in names if not self.cask_alternative_installed(name, Path(brew))]
+            if not names:
+                return
         lists = self.package_lists()
         with tempfile.TemporaryDirectory(prefix="bootstrap-brewfile-") as directory:
             brewfile = Path(directory) / "Brewfile"
             brewfile.write_text("".join(f"{lists.brew[name]}\n" for name in names))
             self.runner.run(["brew", "bundle", "install", "--no-upgrade", f"--file={brewfile}"])
+
+    def cask_alternative_installed(self, name: str, brew: Path) -> bool:
+        """Whether Homebrew already has a cask standing in for Brewfile entry name (CASK_ALTERNATIVES), in the Caskroom
+        of brew's prefix (brew is <prefix>/bin/brew); never runs brew to ask."""
+        for alternative in CASK_ALTERNATIVES.get(name, ()):
+            if (brew.parent.parent / "Caskroom" / alternative).is_dir():
+                self.runner.log(f"Not installing the {name} cask: Homebrew has {alternative}, which conflicts with it")
+                return True
+        return False
 
     def check_distro_packages(self, names: list[str]) -> None:
         """Check the selected linux-packages.txt entries with pacman -T; never install them. What is missing goes to

@@ -34,49 +34,6 @@ class NvimBootstrapTests(unittest.TestCase):
         ensure(version_at_least("0.26.8", "0.26.1"), "newer tree-sitter was rejected")
         ensure(not version_at_least("0.11.5", "0.12.0"), "old Neovim was accepted")
 
-    def test_version_probe_accepts_only_sufficient_output(self) -> None:
-        app = BootstrapApp(repo_root=Path("/repo"), home=Path("/home"), manifest={}, dry_run=False)
-        config = {
-            "detect_commands": ["nvim"],
-            "version_command": ["nvim", "--version"],
-            "version_regex": r"NVIM v([0-9]+\.[0-9]+\.[0-9]+)",
-            "minimum_version": "0.12.0",
-            "_resolved_detect_command": "/test/nvim",
-        }
-        with patch.object(
-            app.runner,
-            "run",
-            return_value=subprocess.CompletedProcess(["nvim"], 0, "NVIM v0.11.5\n", ""),
-        ):
-            ensure(not app.dependency_command_check_passes(config), "old Neovim passed the version probe")
-        with patch.object(
-            app.runner,
-            "run",
-            return_value=subprocess.CompletedProcess(["nvim"], 0, "NVIM v0.12.4\n", ""),
-        ):
-            ensure(app.dependency_command_check_passes(config), "supported Neovim failed the version probe")
-
-    def test_version_probe_prefers_user_local_fallback(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw)
-            local_nvim = home / ".local/bin/nvim"
-            local_nvim.parent.mkdir(parents=True)
-            local_nvim.write_text("fallback\n", encoding="utf-8")
-            config = {
-                "detect_commands": ["nvim"],
-                "version_command": ["nvim", "--version"],
-                "version_regex": r"NVIM v([0-9]+\.[0-9]+\.[0-9]+)",
-                "minimum_version": "0.12.0",
-            }
-            app = BootstrapApp(repo_root=Path("/repo"), home=home, manifest={}, dry_run=False)
-
-            def probe(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-                version = "0.12.6" if command[0] == str(local_nvim) else "0.11.5"
-                return subprocess.CompletedProcess(command, 0, f"NVIM v{version}\n", "")
-
-            with patch("shutil.which", return_value="/usr/bin/nvim"), patch.object(app.runner, "run", side_effect=probe):
-                ensure(app.is_dependency_present("neovim", config), "user-local verified fallback lost to old system Neovim")
-
     def test_doctor_filters_components_and_dependencies(self) -> None:
         manifest = {
             "components": {"nvim": {"kind": "sync", "sync_roots": []}, "git": {"kind": "sync", "sync_roots": []}},

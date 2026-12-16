@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Worktrunk component: shared config, idempotent hook merge beside Engram/Herdr, pin."""
+"""Worktrunk component: shared config, idempotent hook merge beside Engram/Herdr, pin (installer/mise.toml)."""
 from __future__ import annotations
 
 import contextlib
@@ -56,11 +56,10 @@ class WorktrunkBootstrapTests(unittest.TestCase):
             # Hooks merge into files the harness components own; sync after them.
             for owner in ("codex", "claude", "engram-memory"):
                 self.assertLess(defaults.index(owner), defaults.index("worktrunk"))
-        installer = MANIFEST["dependencies"]["worktrunk"]["installers"]["default"]
-        # `wt config plugins claude hook` first shipped in 0.81.0.
-        self.assertEqual(installer["version"], "0.84.0")
-        self.assertTrue(all("/v0.84.0/" in url for url in installer["urls"].values()))
-        self.assertEqual(set(installer["sha256"]), set(installer["urls"].values()))
+        # `wt config plugins claude hook` first shipped in 0.81.0. The pin is installer/mise.toml's (#171); its locked
+        # release archives are test_package_lists.py's (MISE_URLS, FORMER_SHA256).
+        tools = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]
+        self.assertEqual(tools.get("aqua:max-sixty/worktrunk"), "0.84.0")
         self.assertTrue((REPO / worktrunk_config.CONFIG_SOURCE).is_file())
 
     def test_shared_config_template(self) -> None:
@@ -136,33 +135,6 @@ class WorktrunkBootstrapTests(unittest.TestCase):
             with self.assertRaises(BootstrapError):
                 self.install(home, ["worktrunk"])
             self.assertEqual(list(outside.iterdir()), [])
-
-    def test_archive_upgrade_relinks_only_the_managed_command(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False)
-            share = home / ".local/share/worktrunk"
-            for version in ("0.80.0", "0.81.0"):
-                binary = share / version / "pkg/wt"
-                binary.parent.mkdir(parents=True)
-                binary.write_text(f"#!/bin/sh\necho {version}\n")
-            link = home / ".local/bin/wt"
-            link.parent.mkdir(parents=True)
-            link.symlink_to(share / "0.80.0/pkg/wt")
-            install = dict(url="https://example.invalid/wt.tar.xz", name="worktrunk", version="0.81.0",
-                           binary_path="pkg/wt", command="wt", ignore_detected_command=True)
-            with contextlib.redirect_stdout(io.StringIO()):
-                app.install_archive_release(**install)
-            self.assertEqual(link.resolve(), (share / "0.81.0/pkg/wt").resolve())
-            # A command the bootstrap does not own is never replaced.
-            link.unlink()
-            foreign = home / "elsewhere/wt"
-            foreign.parent.mkdir()
-            foreign.write_text("#!/bin/sh\n")
-            link.symlink_to(foreign)
-            with contextlib.redirect_stdout(io.StringIO()):
-                app.install_archive_release(**install)
-            self.assertEqual(link.resolve(), foreign.resolve())
 
     def test_claude_async_sync_split_and_upgrade_idempotency(self) -> None:
         self.assertEqual(CLAUDE_ASYNC_EVENTS & CLAUDE_SYNC_EVENTS, set())

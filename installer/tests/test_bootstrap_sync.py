@@ -194,7 +194,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 "PATH": str(protected / "bin"),
                 "PI_CODING_AGENT_DIR": str(outside), "CLAUDE_CONFIG_DIR": str(outside),
                 "OPENROUTER_API_KEY": private, "VAST_API_KEY": private,
-                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure,worktrunk",
+                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure,antigen",
             }
 
             def run_preview(*args: str, home_in_env: bool = False) -> subprocess.CompletedProcess[str]:
@@ -250,16 +250,15 @@ exec(code, {'__name__': '__main__', '__file__': script})
                    "preview did not filter sync roots for the platform")
             ensure(components["nvim"]["destinations"][0]["delete"], "preview omitted the declared deletion policy")
             dependencies = report["dependencies"]
-            ensure(dependencies["worktrunk"]["selected"], "preview did not select the named dependency")
-            ensure(not dependencies["git"]["selected"] and dependencies["worktrunk"]["requires"] == ["git"],
-                   "preview did not distinguish selected dependencies from prerequisites")
-            ensure({"worktrunk", "git"} <= dependencies.keys(),
-                   "preview omitted harness dependencies or their prerequisites")
-            # Claude Code's and Pi's CLIs come from the package lists (#171): the preview names their mise.toml keys
-            # (Pi's with the node it runs on).
-            ensure(components["claude"]["packages"].get("mise") == ["aqua:anthropics/claude-code"],
+            # antigen, the manifest's one dependency left (#171); prerequisites: test_preview_lists_prerequisites_apart.
+            ensure(dependencies["antigen"]["selected"], "preview did not select the named dependency")
+            # Claude Code's and Pi's CLIs and Worktrunk come from the package lists (#171): the preview names their
+            # mise.toml keys (Pi's with the node it runs on).
+            ensure(components["claude"]["packages"].get("mise") == ["aqua:anthropics/claude-code",
+                                                                    "aqua:max-sixty/worktrunk"],
                    f"preview omitted the harness CLI's package-list entry: {components['claude']['packages']}")
-            ensure(components["pi"]["packages"].get("mise") == ["node", "npm:@earendil-works/pi-coding-agent"],
+            ensure(components["pi"]["packages"].get("mise") == ["node", "npm:@earendil-works/pi-coding-agent",
+                                                                "aqua:max-sixty/worktrunk"],
                    f"preview omitted Pi's package-list entries: {components['pi']['packages']}")
             ensure(secrets.read_text() == trap and auth.read_text() == (outside / "settings.json").read_text() == private,
                    "preview modified its private fixtures")
@@ -296,17 +295,31 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure(text.count("(none)") == 2 and "not a diff" in text, "text preview omitted empty selections or caveats")
             ensure(not home.exists(), "preview created a missing HOME")
 
+    def test_preview_lists_prerequisites_apart(self) -> None:
+        # Moved from test_preview_cli_never_consults_the_target_or_executes_install_code onto a fixture when the
+        # manifest's last prerequisite (worktrunk's git) moved to the package lists (#171): a selected dependency and
+        # the prerequisite it requires, which preview lists without selecting it.
+        from bootstrap_preview import build_preview
+
+        manifest = {"components": {}, "dependencies": {"tool": {"requires": ["prerequisite"]}, "prerequisite": {},
+                                                       "unrelated": {}}}
+        with tempfile.TemporaryDirectory() as raw:
+            dependencies = build_preview(manifest, Path(raw) / "home", components_raw="none",
+                                         dependencies_raw="tool")["dependencies"]
+        ensure(dependencies["tool"]["selected"], "preview did not select the named dependency")
+        ensure(not dependencies["prerequisite"]["selected"] and dependencies["tool"]["requires"] == ["prerequisite"],
+               "preview did not distinguish selected dependencies from prerequisites")
+        ensure({"tool", "prerequisite"} == dependencies.keys(), "preview omitted a prerequisite or listed another")
+
     def test_preview_selects_the_components_carrying_retired_dependency_names(self) -> None:
-        # [retired.dependencies]: a former dependency (kubectl) or a kept alias part of which moved (full) selects
-        # the components carrying it, as install does, with one deprecation line on stderr (#171, 8a).
-        manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[3] / "installer/manifest.toml")
-        full = set(manifest["aliases"]["dependencies"]["full"])
+        # [retired.dependencies]: a former dependency (kubectl) or alias (full, whose last members git and zsh moved
+        # too) selects the components carrying it, as install does, with one deprecation line on stderr (#171, 8a).
         # The carriers and their kinds: full also named herdr, now the herdr component's, its editor toolchain and curl
-        # moved to the nvim component, both sync ones, its agent toolbelt to the agent-shell component and
-        # playwright-cli to browser-debug. A former npm CLI (pi-coding-agent) selects its harness component.
+        # moved to the nvim component, git and zsh to theirs, all sync ones, its agent toolbelt to the agent-shell
+        # component and playwright-cli to browser-debug. A former npm CLI (pi-coding-agent) selects its harness component.
         cases = {"kubectl": ({"kubernetes-azure": "dependencies"}, set()),
-                 "full": ({"agent-shell": "dependencies", "browser-debug": "dependencies", "herdr": "sync", "nvim": "sync",
-                           "toolkit": "dependencies"}, full),
+                 "full": ({"agent-shell": "dependencies", "browser-debug": "dependencies", "git": "sync", "herdr": "sync",
+                           "nvim": "sync", "toolkit": "dependencies", "zsh": "sync"}, set()),
                  "playwright-cli": ({"browser-debug": "dependencies"}, set())}
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
@@ -495,14 +508,16 @@ exec(code, {'__name__': '__main__', '__file__': script})
             app = BootstrapApp(repo_root=root / "repo", home=root / "home", manifest={}, dry_run=False)
             checks = 0
 
-            def checked(_config: dict[str, object]) -> bool:
+            # The presence probe resolves the command (the version check it also ran retired with the pinned
+            # dependencies, #171): counted here.
+            def checked(_command: str) -> str:
                 nonlocal checks
                 checks += 1
-                return True
+                return "/test/tool"
 
-            app.dependency_command_check_passes = checked  # type: ignore[method-assign]
+            app.resolved_dependency_command = checked  # type: ignore[method-assign]
             with patch("shutil.which", return_value="/test/tool"):
-                config = {"detect_commands": ["tool"], "verify_command": ["tool", "--version"]}
+                config = {"detect_commands": ["tool"]}
                 ensure(app.is_dependency_present("tool", config), "dependency should be detected")
                 ensure(app.is_dependency_present("tool", config), "cached dependency should remain detected")
                 app.invalidate_dependency_probe("tool")

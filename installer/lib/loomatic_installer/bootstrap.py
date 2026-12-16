@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from bootstrap_app import BootstrapApp
-from bootstrap_app.dependencies import PENDING_EXIT
+from bootstrap_app.packages import PENDING_EXIT
 from bootstrap_app.overlay import MUX_BACKENDS, configured_mux_backend
 from bootstrap_app.core import (  # re-exported: tests and tools import them from bootstrap
     CUSTOM_KINDS,
@@ -109,12 +109,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     list_parser.add_argument("--kind", choices=("components", "dependencies", "all"), default="all")
     list_parser.add_argument("--format", choices=("text", "json"), default="text")
 
-    pins = subparsers.add_parser("pins", help="Report each pinned version against the latest upstream release "
-                                              "(network, read-only; never edits the manifest or installs).")
-    pins.add_argument("--dependencies", help="Space or comma separated pinned dependency names (default: every pin).")
-    pins.add_argument("--format", choices=("text", "json"), default="text")
-    pins.add_argument("--json", dest="format", action="store_const", const="json", help="Same as --format json.")
-
     deps = subparsers.add_parser("deps", help="Dependency helpers.")
     deps_subparsers = deps.add_subparsers(dest="deps_command")
     deps_install = deps_subparsers.add_parser("install", help="Install dependencies only.")
@@ -179,16 +173,6 @@ def print_doctor(report: dict[str, Any], output_format: str) -> None:
     print(f"Platform: {report['platform']}")
     print(f"Python: {report['python']}")
     print("Available installers:", ", ".join(report["available_installers"]) or "(none)")
-    pins = {name: checks["pin"] for name, checks in report.get("dependencies", {}).items() if checks.get("pin")}
-    if pins:
-        print("Pinned versions:")
-        for name, pin in sorted(pins.items()):
-            found = f"{pin['version']} at {pin['command']}" if pin["version"] else pin["command"] or "missing"
-            state = ("ok" if pin["exact"] else "not the managed copy; install adds it" if pin.get("unmanaged")
-                     else "wrong version; install replaces it")
-            print(f"  - {name} {pin['pinned']}: {found} ({state})")
-            for copy in pin["shadowed"]:
-                print(f"      shadowed, not used: {copy}")
     daemon = report.get("components", {}).get("codex", {}).get("daemon")
     if daemon:
         channel = ", latest channel" if daemon["follows_latest"] else ""
@@ -272,18 +256,6 @@ def main(argv: list[str] | None = None) -> int:
         print_preview(report, args.format)
         return 0
 
-    if args.command == "pins":
-        from bootstrap_pins import build_report, render_json, render_text
-
-        names = None if args.dependencies is None else [name for name in args.dependencies.replace(",", " ").split() if name]
-        try:
-            reports = build_report(manifest, names=names)
-        except ValueError as error:
-            raise BootstrapError(str(error)) from error
-        # A report: pins behind upstream or unreachable sources still exit 0.
-        print(render_json(reports) if args.format == "json" else render_text(reports))
-        return 0
-
     if args.command == "list":
         app = BootstrapApp(repo_root=repo_root, home=Path.home(), manifest=manifest, dry_run=False)
         print_list(app, args.kind, args.format)
@@ -328,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
             skip_dependency_install=False,
             deps_only=True,
         )
-        return PENDING_EXIT if app.pending_sudo or app.pending_packages else 0
+        return PENDING_EXIT if app.pending_packages else 0
 
     app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
     select_overlay(app, args)
@@ -408,8 +380,8 @@ def main(argv: list[str] | None = None) -> int:
         skip_dependency_install=args.skip_dependency_install,
         deps_only=args.deps_only,
     )
-    # Package-manager steps left for an interactive run: synced otherwise, but not complete (forge-task: pending).
-    return PENDING_EXIT if app.pending_sudo or app.pending_packages else 0
+    # Distro packages left for the user: synced otherwise, but not complete (forge-task: pending).
+    return PENDING_EXIT if app.pending_packages else 0
 
 
 if __name__ == "__main__":

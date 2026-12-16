@@ -388,12 +388,12 @@ class ClaudeBootstrapTests(unittest.TestCase):
                 with patch.object(app, "install_dependency") as install, \
                         patch.object(app, "install_package_lists") as package_lists:
                     self.install(app, skip=skip)
-                self.assertEqual([call.args[0] for call in install.call_args_list], [] if skip else ["worktrunk"])
-                # The CLI itself and the toolbelt (the agent-shell component it implies) come from the package lists
-                # (installer/mise.toml and the others, #171), on an explicit install only.
+                self.assertEqual([call.args[0] for call in install.call_args_list], [])
+                # The CLI itself, Worktrunk and the toolbelt (the agent-shell component it implies) come from the
+                # package lists (installer/mise.toml and the others, #171), on an explicit install only.
                 self.assertEqual([set(call.args[0]) for call in package_lists.call_args_list],
                                  [] if skip else [{"claude", "agent-shell"}])
-                self.assertEqual(app.package_selection(["claude"])["mise"], ["aqua:anthropics/claude-code"])
+                self.assertEqual(app.package_selection(["claude"])["mise"], ["aqua:anthropics/claude-code", "aqua:max-sixty/worktrunk"])
                 self.assertEqual(app.implied_components(["claude"]), ["claude", "agent-shell"])
 
     def test_runtime_check_runs_only_the_claude_at_the_mise_toml_pin(self) -> None:

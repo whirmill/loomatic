@@ -40,8 +40,6 @@ class SelectionMixin:
         # answer until an installer changes the machine state.  Codex source
         # selection is likewise stable within a bootstrap run.
         self._dependency_probe_cache: dict[str, bool] = {}
-        # Last version each probed executable reported, for pin reports.
-        self._dependency_versions: dict[str, str] = {}
         self._codex_sources = CodexSourceInventory(repo_root)
         # The components this install run selects: an optional shared skill (skills/selection.toml) follows its
         # component when the run selects it, before its installed marker exists.
@@ -54,10 +52,6 @@ class SelectionMixin:
         # The pinned selection the install record holds after this run (--pin-selection, --unpin-selection):
         # unchanged (None), a new list, or forgotten ([]).
         self.pinned_record: list[str] | None = None
-        # Dependencies whose package-manager install was left for an interactive run (it needs sudo, which this
-        # unattended run cannot use): name -> (installer, packages), or ("", the pending requirements it waits on).
-        self.pending_sudo: dict[str, tuple[str, list[str]]] = {}
-        self._sudo_usable: bool | None = None
         # linux-packages.txt entries an explicit install found missing (packages.py): it never installs them; the
         # end of the run names the sudo command and it exits 75 (PENDING_EXIT).
         self.pending_packages: list[str] = []
@@ -262,29 +256,12 @@ class SelectionMixin:
         return selected
 
     def component_dependencies(self, components: Iterable[str], manifest: dict[str, Any] | None = None) -> list[str]:
-        """Dependencies a component selection installs with it (its harness and named dependencies), read from
-        manifest (default: the loaded one). The toolbelt is the agent-shell component's (implied_components)."""
+        """Dependencies a component selection installs with it (the ones each component names), read from manifest
+        (default: the loaded one). Their CLIs, Worktrunk and the toolbelt come from the package lists (packages.py)."""
         manifest = self.manifest if manifest is None else manifest
-        implied = {
-            # Their CLIs come from the package lists (the components' `packages`), not from a dependency.
-            "pi": ["worktrunk"],
-            "worktrunk": ["worktrunk"],
-            "claude": ["worktrunk"],
-            "antigravity": ["worktrunk"],
-            "codex": ["worktrunk"],
-        }
-        selected = set(components)
-        required: list[str] = []
-        for component in ("pi", "worktrunk", "claude", "antigravity", "codex"):
-            if component in selected:
-                required.extend(implied.get(component, []))
-        dependencies = manifest.get("dependencies", {})
-        for component in sorted(selected):
-            # Components such as posting (uv) name the dependencies they install; one limited to some
-            # platforms (`platforms`, rex-app's cask) only there.
-            required.extend(name for name in manifest.get("components", {}).get(component, {}).get("dependencies", [])
-                            if self.platform.key in dependencies.get(name, {}).get("platforms", [self.platform.key]))
-        return dedupe(required)
+        configs = manifest.get("components", {})
+        return dedupe(name for component in sorted(set(components))
+                      for name in configs.get(component, {}).get("dependencies", []))
 
     def dependency_closure(self, names: Iterable[str], manifest: dict[str, Any] | None = None) -> set[str]:
         dependencies = (self.manifest if manifest is None else manifest).get("dependencies", {})

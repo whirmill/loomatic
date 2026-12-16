@@ -428,19 +428,16 @@ class InstallMixin:
         self.report_retired_elixir()
         self.report_retired_packages()
         self.report_retired_node(skip_dependency_install=skip_dependency_install)
-        # A dependency left for an interactive run (pending_sudo) is not recorded as installed, nor is a component
-        # whose package step is pending and that the home did not have (withheld_components). A dependencies-kind
-        # component is nothing but its dependencies: a configuration-only run records only one the home already has
-        # (effective_components).
+        # A component whose package step is pending and that the home did not have (withheld_components) is not
+        # recorded as installed. A dependencies-kind component is nothing but its dependencies: a configuration-only run
+        # records only one the home already has (effective_components).
         recorded = [] if deps_only else [name for name in self.effective_components(components, skip_dependency_install)
                                          if name not in self.withheld_components]
-        self.write_install_record(components=recorded,
-                                  dependencies=[name for name in installed if name not in self.pending_sudo])
+        self.write_install_record(components=recorded, dependencies=installed)
         # Only a successful run prunes: a failed one keeps every backup it may need.
         prune_backups(self.home, keep=KEEP_RUNS, current=self.backup_dir, dry_run=self.runner.dry_run,
                       log=self.runner.log)
-        self.report_pending_sudo()  # last, so it is the line a post-merge summary shows
-        self.report_pending_packages()
+        self.report_pending_packages()  # last, so it is the line a summary shows
 
     def _apply_install(
         self,

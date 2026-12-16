@@ -12,8 +12,3 @@ class MacOSPlatform(BasePlatform):
     @staticmethod
     def matches_host() -> bool:
         return sys.platform == "darwin"
-
-    def install_packages_command(self, installer: str, packages: list[str]) -> list[str]:
-        if installer == "brew":
-            return ["brew", "install", *packages]
-        raise ValueError(f"Unsupported installer for macOS: {installer}")

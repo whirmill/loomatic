@@ -1144,8 +1144,7 @@ class CheckoutBytecodeTests(Base):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target, follow_symlinks=False)
         # As a user runs it: bytecode writes on, unlike the checks' own environment.
-        self.env = {key: value for key, value in clean_env(HOME=str(self.home), LOOMATIC_REX_AGENT_SETUP="0",
-                                                           SKIP_PACKAGE_INSTALL="1").items()
+        self.env = {key: value for key, value in clean_env(HOME=str(self.home), LOOMATIC_REX_AGENT_SETUP="0").items()
                     if key != "PYTHONDONTWRITEBYTECODE"}
 
     def caches(self) -> list[str]:
