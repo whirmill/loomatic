@@ -63,6 +63,8 @@ class SelectionMixin:
         self.pending_packages: list[str] = []
         # mise.toml keys an explicit install skipped because mise itself is pending (packages.py).
         self.deferred_mise_keys: list[str] = []
+        # uv-tools.toml entries an explicit install skipped because uv is missing and mise's uv is deferred with it.
+        self.deferred_uv_tools: list[str] = []
         # Selected components whose package step is pending (deferred_components), and those of them the home does not
         # have yet: neither marked nor recorded as installed by this run.
         self.pending_components: list[str] = []

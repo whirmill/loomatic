@@ -1103,6 +1103,27 @@ class PackageStepTests(unittest.TestCase):
         self.assertIn("lazydocker", self.record()["components"])
         self.assertIn("posting", self.record()["components"])
 
+    def test_a_fresh_linux_home_without_mise_and_uv_is_pending_not_failed(self) -> None:
+        # A fresh Linux host: neither mise nor uv. uv comes from mise there (F12), so the uv tools wait on mise too.
+        (self.bin / "mise").unlink()
+        (self.bin / "uv").unlink()
+        self.missing = "mise"
+        code, output = self.install(self.linux(), "agent-shell,posting")
+        self.assertEqual(code, PENDING_EXIT, output[-3000:])
+        self.assertNotIn("bootstrap error", output)
+        self.assertEqual(self.calls("sudo") + self.calls("uv") + self.calls("mise"), [])
+        self.assertEqual(output.strip().splitlines()[-1],
+                         "[bootstrap] PENDING (distro packages the installer never installs, it runs no sudo): "
+                         "sudo pacman -S --needed mise; everything else is synced. Then rerun: "
+                         f"cd {ROOT} && python3 installer/sync.py install --yes --components agent-shell,posting "
+                         "--dependencies none")
+        self.assertIn("Not installing yamllint, posting now: uv is missing (pending above with mise)", output)
+        # The configuration still synced; neither component is marked nor recorded while its packages are pending.
+        self.assertTrue((self.home / ".config/posting/config.yaml").is_file())
+        for name in ("agent-shell", "posting"):
+            self.assertNotIn(name, self.record()["components"])
+            self.assertFalse((self.home / f".local/state/loomatic/{name}.installed").exists(), name)
+
     def test_a_pending_component_the_home_already_has_stays_marked_and_recorded(self) -> None:
         marker = self.home / ".local/state/loomatic/lazydocker.installed"
         marker.parent.mkdir(parents=True)
