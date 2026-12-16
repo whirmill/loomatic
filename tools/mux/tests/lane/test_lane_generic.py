@@ -51,10 +51,12 @@ class Engine:
             for variable in variables.pane_env:
                 monkeypatch.delenv(variable, raising=False)
         for variable in ("REX_SESSION", "MUX_BACKEND", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",
-                         "ANTIGRAVITY_CONVERSATION_ID", "LANE_SUB", "LOOMATIC_LANE"):
-            monkeypatch.delenv(variable, raising=False)
+                         "ANTIGRAVITY_CONVERSATION_ID", "LANE_SUB", "LOOMATIC_LANE", "MUX_GUARD_LANE_ADMISSION",
+                         "LANE_HEAVY_BIN", "LANE_HEAVY_DIR", "LANE_MAX_DEPTH"):
+            monkeypatch.delenv(variable, raising=False)  # the workstation's lane, guard and heavy settings
         monkeypatch.setenv(PANE_ENV[name], self.fake.own)
         monkeypatch.setenv("XDG_STATE_HOME", str(base / "state"))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(base / "config"))  # never the user's mux/config.toml
         monkeypatch.setenv("HOME", str(base / "home"))
         (base / "home").mkdir()
         # The harness's own CLI, for start's login check (its pane runs nothing: the fake starts no program).
@@ -243,3 +245,18 @@ def test_close_closes_the_lanes_pane_and_its_record(engine: Engine) -> None:
     assert pane not in engine.fake.table
     assert ("close_lane", pane) in engine.fake.calls
     assert engine.state.start_record("lane-a") is None
+
+
+# checkpoint ---------------------------------------------------------------------------------------------------
+
+def test_a_checkpoint_outside_a_known_pane_names_the_providers_pane_variable(
+        engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refusal names the variable the lane's provider reads for the caller's pane (its pane_env), whatever the
+    backend's name."""
+    engine.fake.pane_env = "FAKE_PANE_ID"
+    engine.fake.own = None  # own_pane fails: the caller's pane is none the provider knows
+    monkeypatch.setenv("FAKE_PANE_ID", "p-unknown")
+    code, out, err = engine.run("checkpoint", "progress")
+    label = engine.fake.label
+    assert code == 1 and f"not run from a {label} pane this machine's {label} knows (FAKE_PANE_ID=p-unknown)" in err, (
+        out, err)
