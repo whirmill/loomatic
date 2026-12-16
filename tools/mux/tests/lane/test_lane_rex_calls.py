@@ -64,7 +64,8 @@ class RexCallsTest(unittest.TestCase):
             sys.path.insert(0, LIB)
         from mux_lane import backend_rex, ctx
         from mux_lane.errors import LaneError
-        self.rex, self.ctx, self.LaneError = backend_rex, ctx, LaneError
+        from mux_lane.events import EventsUnavailable
+        self.rex, self.ctx, self.LaneError, self.EventsUnavailable = backend_rex, ctx, LaneError, EventsUnavailable
         self.tmp = Path(tempfile.mkdtemp(prefix="rex-calls-"))
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.tmp)], check=False))
         self.binary = self.tmp / "rex"
@@ -110,10 +111,15 @@ class RexCallsTest(unittest.TestCase):
         self.assertEqual(self.ctx.CURRENT, [])
 
     def test_a_call_about_the_caller_keeps_its_scope(self) -> None:
+        # keep_scope=True keeps the scope even on a call naming its block (own_pane's `block inspect` of itself),
+        # which would otherwise run without it.
+        self.rex.rex_run("block", "inspect", "block:01-caller", "--json", keep_scope=True)
         self.rex.rex_run("whoami", "--json", keep_scope=True)
         self.rex.rex_run("ls", "--json")  # no explicit block: inherited
         self.assertEqual([(call["argv"], call["REX_BLOCK"], call["REX_SESSION"]) for call in self.calls()],
-                         [(["--autostart=false", "whoami", "--json"], "block:01-caller", "session:01"),
+                         [(["--autostart=false", "block", "inspect", "block:01-caller", "--json"], "block:01-caller",
+                           "session:01"),
+                          (["--autostart=false", "whoami", "--json"], "block:01-caller", "session:01"),
                           (["--autostart=false", "ls", "--json"], "block:01-caller", "session:01")])
 
     def test_a_lane_on_a_rex_host_routes_its_calls_there_unless_local(self) -> None:
@@ -233,10 +239,36 @@ class RexCallsTest(unittest.TestCase):
                 self.assertEqual(self.ctx.CURRENT, [])
                 self.assertIsNotNone(proc.poll())
 
+    def test_an_event_stream_that_cannot_start_is_unavailable(self) -> None:
+        def fds() -> set[str]:
+            return set(os.listdir("/dev/fd"))
+        absent = str(self.tmp / "absent")
+        missing = {"PATH": str(self.tmp / "empty"), "HOME": str(self.tmp)}
+        for case, env, drop in (("cannot start", {"LANE_REX": absent}, ()), ("no rex", missing, ("LANE_REX",))):
+            with self.subTest(case=case), mock.patch.dict(os.environ, env):
+                for name in drop:
+                    os.environ.pop(name)
+                before = fds()
+                try:
+                    self.rex.RexStream(["block:02-lane"])
+                except BaseException as error:  # noqa: BLE001 - its type is the assertion
+                    raised: BaseException | None = error
+                else:
+                    raised = None
+                self.assertIsInstance(raised, self.EventsUnavailable)
+                self.assertTrue(str(raised).startswith("rex events: "), str(raised))
+                if case == "cannot start":
+                    self.assertIn(absent, str(raised))
+                else:
+                    self.assertEqual(str(raised), "rex events: rex not found: install Rex, or set LANE_REX to its CLI")
+                self.assertEqual(fds(), before, "the stream's pipe is closed")
+                self.assertEqual(self.ctx.CURRENT, [])
+                self.assertEqual(self.calls(), [])
+
 
 class ClientBoundedCallTest(unittest.TestCase):
     """mux_rex.client.bounded_call without a tracking list: the finished process and both outputs, whatever its
-    exit status; TimeoutExpired past the bound, the process killed."""
+    exit status; TimeoutExpired past the bound, the process killed and reaped."""
 
     def setUp(self) -> None:
         if LIB not in sys.path:
@@ -247,12 +279,18 @@ class ClientBoundedCallTest(unittest.TestCase):
     def test_bounded_call(self) -> None:
         with tempfile.TemporaryDirectory(prefix="rex-client-") as tmp:
             fake = Path(tmp) / "rex"
-            fake.write_text("#!/bin/sh\necho \"$*\"; echo oops >&2; [ \"$2\" = hang ] && exec sleep 30; exit 5\n")
+            fake.write_text("#!/bin/sh\necho \"$*\"; echo oops >&2; echo $$ > \"$0.pid\"\n"
+                            "[ \"$2\" = hang ] && exec sleep 30; exit 5\n")
             fake.chmod(0o755)
             call, out, err = self.client.bounded_call(str(fake), "x", "y", timeout=10, route=["-S", "h"])
             self.assertEqual((call.returncode, out, err), (5, "--autostart=false -S h x y\n", "oops\n"))
+            started = time.monotonic()
             with self.assertRaises(subprocess.TimeoutExpired):
                 self.client.bounded_call(str(fake), "hang", timeout=0.5)
+            self.assertLess(time.monotonic() - started, 10, "killed at its bound, not left to run")
+            pid = int(Path(f"{fake}.pid").read_text())
+            with self.assertRaises(ProcessLookupError):  # killed and reaped: not even a zombie is left
+                os.kill(pid, 0)
 
 
 if __name__ == "__main__":
