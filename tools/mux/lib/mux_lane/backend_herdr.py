@@ -23,7 +23,7 @@ from mux_provider import EVENTS_UNAVAILABLE
 
 from . import ctx
 from .backend import pick_workspace
-from .config import CALL_S, LANE_NAME, START_READY_S, SUBMIT_MS
+from .config import CALL_S, KNOWN_SETTLED, LANE_NAME, START_READY_S, SUBMIT_MS
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
 from .events import EVENTS, EventsUnavailable, provider_error  # noqa: F401 (EventsUnavailable: re-exported)
@@ -289,7 +289,14 @@ class HerdrBackend(herdr_provider.HerdrProvider):
                 agent = herdr_json("agent", "get", lane)["agent"]
             except LaneError:
                 return None, None, code, None
-        return agent.get("pane_id"), agent.get("agent_status"), None, None
+        pane, state = agent.get("pane_id"), agent.get("agent_status")
+        if state == "unknown" and pane:
+            from .engine import harness_error  # the engine imports the backends' api
+            if failure := harness_error(self.screen_lines(pane) or []):
+                # Settled on its harness's error line: idle with that failure, as Rex's look reads one, so a wait
+                # judges it FAILED and a close takes it as settled (#221).
+                return pane, "idle", None, failure
+        return pane, state, None, None
 
     def restore_identity(self, lane: str, record: dict | None = None) -> bool:
         """Give the lane's name back to the agent in its pane: Herdr clears an agent's name when it
@@ -329,14 +336,39 @@ class HerdrBackend(herdr_provider.HerdrProvider):
             return None
         return agent.get("pane_id")
 
+    def failed_unknown(self, target: str) -> str | None:
+        """The harness error line an `unknown` lane settled on, as look reads it (idle with that failure); None for
+        any other lane, or one this look cannot read."""
+        _, state, error, failure = self.look(target, restore=False)
+        return failure if state == "idle" and not error else None
+
     def wait_state(self, target: str, until: tuple[str, ...] | None, timeout_ms: int) -> tuple[str | None, str | None]:
         """`herdr agent wait`: (state, None) once it is one of `until` (None: settled), else (None, error), as
         Rex's wait_state answers: a gone agent is pane_gone, and a settled wait on a harness error on its screen
-        is ("failed", that line), as the engine judges it."""
-        state, error = herdr("agent", "wait", target, *until_args(until), "--timeout", str(timeout_ms))
+        is ("failed", that line), as the engine judges it.
+
+        A lane `unknown` to Herdr (a silent harness) whose screen ends on its harness's error line is idle with
+        that failure, as look reads it on both backends: a settled wait is ("failed", that line) and a wait for
+        idle ends idle. Herdr never ends a wait that does not name `unknown` on such a lane (plain `herdr agent
+        wait` matches idle, done or blocked), so a wait for idle names it too; an `unknown` lane without an error
+        line goes on waiting as asked for what is left (#221)."""
+        settled = until is None
+        asked = until or KNOWN_SETTLED
+        blind = "idle" in asked and "unknown" not in asked
+        deadline = time.monotonic() + timeout_ms / 1000
+        state, error = herdr("agent", "wait", target, *until_args((*asked, "unknown") if blind else until),
+                             "--timeout", str(timeout_ms))
+        if state == "unknown" and "idle" in asked:
+            if failure := self.failed_unknown(target):
+                return ("failed", failure) if settled else ("idle", None)
+            if blind:
+                left = round((deadline - time.monotonic()) * 1000)
+                if left <= 0:
+                    return None, "timeout"
+                state, error = herdr("agent", "wait", target, *until_args(until), "--timeout", str(left))
         if error == "agent_not_found":
             return None, "pane_gone"
-        if until is None and state in ("idle", "done"):
+        if settled and state in ("idle", "done"):
             from .engine import harness_error  # the engine imports the backends' api
             if failure := harness_error(self.screen_lines(target) or []):
                 return "failed", failure

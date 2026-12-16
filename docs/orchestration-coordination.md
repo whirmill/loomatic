@@ -52,7 +52,8 @@ below and prints the model line from its screen. Every root inside Herdr also na
 
 `lane close` closes only panes `start` recorded (`<lane>.lane`), never the tab; it refuses a working lane (`--wait`
 waits up to 10 min for it to stop), one whose state is `unknown` (no report and nothing read off its screen: it may still
-work; `--wait` waits for idle, done or blocked) and a lane that still owns a running `mux-job` (`--stop-jobs`).
+work; `--wait` waits for idle, done or blocked; a harness that reports nothing and whose screen ends on its own error
+line, `config.ERROR_LINE`, is a FAILED lane, read as idle, and closes without `--force`, on Rex and Herdr) and a lane that still owns a running `mux-job` (`--stop-jobs`).
 `--force` closes a working or `unknown` lane too: closing its pane stops its harness, the release is a normal close's,
 its history event says `forced`; with `--cascade` it applies to the lanes closed first, and with `--wait` it closes
 once the wait times out; a remote lane's peer must advertise `close_force` (sync it), else `--force` is refused before

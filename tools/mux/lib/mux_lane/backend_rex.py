@@ -392,10 +392,6 @@ class RexBackend(RexProvider):
     def harness_running(self, block: str) -> bool:
         return running_in(self.process(block))
 
-    def screen_dialog(self, block: str, kind: str | None) -> str | None:
-        """A startup dialog on screen when nothing reports (dialog_in)."""
-        return dialog_in(self.capture_lines(block) or [], kind)
-
     def capture_lines(self, block: str) -> list[str] | None:
         try:
             return collapse(rex_run("capture", "-b", block, "--trim", "--unwrap"))
@@ -420,11 +416,16 @@ class RexBackend(RexProvider):
                     return block, state, None, note
             if self.harness_gone(block):
                 return None, None, "agent_not_found", None
-            dialog = self.screen_dialog(block, record.get("kind"))
+            screen = self.capture_lines(block) or []
         except RexError as error:
             return None, None, error.code, None
-        if dialog:
+        if dialog := dialog_in(screen, record.get("kind")):
             return block, "blocked", None, dialog
+        from .engine import harness_error  # the engine imports the backends' api
+        if failure := harness_error(screen):
+            # A harness that reports nothing, settled on its own error line: idle with that failure, as Rex's error
+            # report reads (mapped), so a wait judges it FAILED and a close takes it as settled (#221).
+            return block, "idle", None, failure
         return block, "unknown", None, None
 
     def restore_identity(self, lane: str, record: dict | None = None) -> bool:

@@ -133,7 +133,7 @@ class LaneTests(unittest.TestCase):
         prompt, resume, wait, screen, queue = self.lines()
         self.assertEqual(prompt, "herdr agent prompt lane-a do it --wait --until working --until blocked --timeout 60000")
         self.assertEqual(resume, "herdr agent wait lane-a --until working --timeout 20000")
-        self.assertEqual(wait, "herdr agent wait lane-a --timeout 120000")
+        self.assertEqual(wait, "herdr agent wait lane-a --until idle --until done --until blocked --until unknown --timeout 120000")
         # Settled: its screen is read for a harness error (Rex's wait_state reports one as "failed").
         self.assertEqual(screen, "herdr agent read lane-a --source recent-unwrapped")
         self.assertTrue(queue.startswith("codex queue --thread thread-1 --message Herdr lane lane-a settled: done."), queue)
@@ -181,7 +181,8 @@ class LaneTests(unittest.TestCase):
         self.calls.unlink()
         self.run_tool("send", "lane-c", "x", "--foreground", "--timeout-min", "1")
         self.assertEqual(self.lines(), ["herdr agent prompt lane-c x --wait --until working --until blocked "
-                                        "--timeout 60000", "herdr agent wait lane-c --timeout 60000",
+                                        "--timeout 60000", "herdr agent wait lane-c --until idle --until done "
+                                        "--until blocked --until unknown --timeout 60000",
                                         "herdr agent read lane-c --source recent-unwrapped"])
 
     def test_an_unconfirmed_legacy_or_dialog_submission_keeps_the_pre_wait(self) -> None:
@@ -267,7 +268,7 @@ class LaneTests(unittest.TestCase):
     def test_a_lane_that_never_resumes_still_gets_the_settled_wait(self) -> None:
         # A stale blocked/idle state, or a lane that settled before the wait.
         self.run_tool("wait", "lane-r", "--thread", "t", "--no-detach", FAKE_RESUME="timeout", FAKE_WAIT="blocked")
-        self.assertEqual(self.lines()[1], "herdr agent wait lane-r --timeout 3600000")
+        self.assertEqual(self.lines()[1], "herdr agent wait lane-r --until idle --until done --until blocked --until unknown --timeout 3600000")
         self.assertIn("settled: blocked", self.lines()[-1])
 
     def test_a_missing_lane_is_reported_without_the_settled_wait(self) -> None:
@@ -300,7 +301,7 @@ class LaneTests(unittest.TestCase):
                                FAKE_RESULT_TEXT="```\nfindings\n**RESULT: done**, see above\n```\n")
         self.assertIn(f"{result_file} ends with '**RESULT: done**, see above'. The lane is done.", result.stdout)
         self.assertEqual(self.lines().count("herdr agent wait lane-u --until blocked --timeout 5000"), 2)
-        self.assertNotIn("herdr agent wait lane-u --timeout 3600000", self.lines())
+        self.assertNotIn("herdr agent wait lane-u --until idle --until done --until blocked --until unknown --timeout 3600000", self.lines())
         # The line alone does not end the wait: the lane gets to finish its turn first.
         self.assertEqual(self.lines()[-1], "herdr agent wait lane-u --until idle --until done --until blocked --until unknown --timeout 300000")
         self.assertIn(f"until_file={result_file}", self.log("lane-u"))
