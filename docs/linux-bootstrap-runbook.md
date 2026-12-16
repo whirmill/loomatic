@@ -8,13 +8,13 @@ change made there.
 
 ## What the script does
 
-1. Installs the dependency set through apt, dnf, pacman or yay, then probes every
-   version again: the minimal defaults (`git`, `zsh`) and what the harnesses bring: the `agent-shell` component's
-   toolbelt from the package lists (the distro packages `shellcheck shfmt actionlint ripgrep fd fzf jq github-cli
-   coreutils`, checked, with their `sudo pacman -S` named when missing; uv, yq, ast-grep and glab from
-   `installer/mise.toml`, the Arch packages lagging their floors; yamllint from `installer/uv-tools.toml`). The Herdr
-   TUI and the pinned `rex` server binary ([Rex server](#rex-server-linux-only)) are no dependencies: an explicit
-   install puts them in from `installer/mise.toml` with the default `herdr` and `rex` components. The opt-in `nvim` component adds, from the package
+1. Runs no package manager and no sudo: it checks the distro packages of the selection, the defaults' `git` and `zsh`
+   (the git and zsh components) and what the harnesses bring: the `agent-shell` component's toolbelt from the package
+   lists (the distro packages `shellcheck shfmt actionlint ripgrep fd fzf jq github-cli coreutils`, checked, with
+   their `sudo pacman -S` named when missing; uv, yq, ast-grep and glab from `installer/mise.toml`, the Arch packages
+   lagging their floors; yamllint from `installer/uv-tools.toml`) and Worktrunk (`wt`, from `installer/mise.toml`).
+   The Herdr TUI and the pinned `rex` server binary ([Rex server](#rex-server-linux-only)) come from
+   `installer/mise.toml` too, with the default `herdr` and `rex` components. The opt-in `nvim` component adds, from the package
    lists (an explicit install checks the distro packages and names any missing one with its `sudo pacman -S`),
    Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), a C compiler (`base-devel`), `make`, archive
    tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
@@ -142,20 +142,17 @@ On a headless host, skip GUI-oriented components:
 LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes
 ```
 
-With the toolchain already installed, skip package-manager steps (including the
-`gh` fallback) with either form:
+With the toolchain already installed, sync the configuration only (no package step):
 
 ```sh
 python3 installer/sync.py install --yes --skip-dependency-install
-SKIP_PACKAGE_INSTALL=1 python3 installer/sync.py install --yes
 ```
 
-An unattended sync (the post-merge one `forge-task finish` runs over SSH, or one
-in a `mux-job`) cannot type the sudo password: unless sudo is passwordless (or it
-runs as root), it skips the apt, dnf, pacman and yay installs, except that
-gh gets its verified user-local fallback in `~/.local`, syncs everything else and
-exits 75 with a `PENDING` line naming the packages; run `python3 installer/sync.py install --yes` in a terminal on this
-machine to install them ([Install behavior](bootstrap.md#install-behavior)).
+The installer never runs sudo or a package manager's install: an explicit install
+checks the selected distro packages (`installer/linux-packages.txt`, git and zsh
+among the defaults), syncs everything else and, when one is missing, exits 75 with
+a `PENDING` line naming the exact `sudo pacman -S --needed ...` and the rerun
+([Install behavior](bootstrap.md#install-behavior)).
 
 ## Running lanes on this machine from another one
 

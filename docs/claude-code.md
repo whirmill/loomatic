@@ -11,7 +11,7 @@ CLI is **2.1.341**; actual model/account availability is verified after user log
 python3 installer/sync.py install --yes --packages claude,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
 python3 installer/sync.py install --yes --packages claude,orchestration --skip-dependency-install
-python3 installer/sync.py doctor --components claude --dependencies worktrunk
+python3 installer/sync.py doctor --components claude
 ```
 
 Use `--dry-run` to preview or `--home <temporary-directory>` to rehearse.

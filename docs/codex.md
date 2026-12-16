@@ -14,7 +14,7 @@ separate runtime checkout).
 python3 installer/sync.py install --yes --packages codex,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
 python3 installer/sync.py install --yes --packages codex,orchestration --skip-dependency-install
-python3 installer/sync.py doctor --components codex --dependencies worktrunk
+python3 installer/sync.py doctor --components codex
 codex login status   # user-owned login; bootstrap never logs in
 ```
 

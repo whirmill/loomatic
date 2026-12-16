@@ -17,7 +17,7 @@ root CLI sessions through [Rex or Herdr orchestration](orchestration.md).
 ## Install, sync and verification
 
 ```sh
-python3 installer/sync.py install --yes --packages pi,agent-shell,mux,herdr,orchestration --dependencies worktrunk
+python3 installer/sync.py install --yes --packages pi,agent-shell,mux,herdr,orchestration   # wt with pi's package lists
 python3 installer/sync.py install --yes --packages pi,orchestration --skip-dependency-install
 uv run pytest installer/tests/test_pi_bootstrap.py tests/repo/test_pi_package_manifests.py installer/tests/test_orchestration.py \
   tools/engram/tests/test_pi_engram_memory.py tests/repo/test_pi_browser_helper.py
