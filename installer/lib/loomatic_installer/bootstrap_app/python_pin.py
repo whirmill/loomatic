@@ -1,18 +1,19 @@
 """The hooks' and launchers' CPython, pinned and installed with uv (issue #96).
 
 The repository's one pin (harness_config.PYTHON_PIN_FILE, `3.<minor>`; CI's `uv python install` reads the same file)
-names the CPython every managed hook, shim and launcher runs on. Every install (never a dry run, which only says what
-it would do) makes sure it is in ~/PINNED_PYTHON_DIR: an interpreter already there is used as it is (no reinstall, no
-network), else `uv python install <pin> --install-dir ~/PINNED_PYTHON_DIR --no-bin --no-config --no-cache` puts it
+names the CPython every managed hook, shim and launcher runs on. Every explicit install (never a dry run, which only says
+what it would do, nor the configuration-only sync, which uses one already there) makes sure it is in
+~/PINNED_PYTHON_DIR: an interpreter already there is used as it is (no reinstall, no network), else
+`uv python install <pin> --install-dir ~/PINNED_PYTHON_DIR --no-bin --no-config --no-cache` puts it
 there, never in uv's own directory, ~/.local/bin or the user's default Python (no --default). uv runs without any
 inherited UV_* variable (UV_CONFIG_FILE and UV_PYTHON_DOWNLOADS_JSON_URL would replace uv's bundled download URLs and
-checksums despite --no-config), and only the bootstrap-managed ~/.local/bin/uv or the first uv on PATH's absolute
+checksums despite --no-config), and only the package lists' ~/.local/bin/uv or the first uv on PATH's absolute
 entries. Nothing in the directory is run or installed into while any path segment from the home down to it is a link
 or not a directory, and a candidate counts only while it resolves inside the directory (uv's own minor->patch link
 does). The interpreter is verified before anything records it: run with -I -B, it prints exactly one expected line
 (a fresh nonce, `cpython`, its version): it is CPython, exactly the pinned minor, at least MIN_PYTHON, and imports the
-standard-library modules the lane authority guard, Engram and the notifier use. Only then does the install point
-~/HOOK_PYTHON at it (install.py), before the bytecode step compiles with it.
+standard-library modules the hooks, Engram and the notifier use. Only then does the install point ~/HOOK_PYTHON at it
+(install.py), before any component writes a hook or launcher that runs on it.
 
 No uv, a failed or timed-out uv, an unreadable or linked directory, or no candidate that passes verification is one
 WARNING, never a failed install: the link keeps its current target while that passes the same verification (any
