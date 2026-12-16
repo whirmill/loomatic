@@ -43,8 +43,10 @@ _shared: Path | None = None
 
 def sources(repo: Path) -> list[tuple[Path, str, bool]]:
     """Every source the installer reads from repo, as (path, "file" or "dir", executable): the manifest's sync roots
-    and the files the engine's own tables name (the Pi whitelist and packages, the memory CLI, the Worktrunk helper)."""
+    and the files the engine's own tables name (the Pi whitelist and packages, the memory CLI and its skill, the
+    Worktrunk helper, the orchestration skill: generated, so the checkout keeps one copy of each skill)."""
     import engram_config
+    import orchestration_config
     import pi_config
     import skill_selection
     import worktrunk_config
@@ -56,7 +58,8 @@ def sources(repo: Path) -> list[tuple[Path, str, bool]]:
     found += [(source, "file", target.parent.name == "bin")
               for source, target, _ in pi_config.source_roots(repo, repo / "home", optional)]
     found += [(repo / source, "file", bool(mode & 0o111)) for source, _, mode in engram_config.FILES]
-    found += [(repo / worktrunk_config.HYDRATE_SOURCE, "file", True)]
+    found += [(repo / worktrunk_config.HYDRATE_SOURCE, "file", True), (repo / orchestration_config.SKILL, "file", False),
+              (repo / engram_config.SKILL_SOURCE, "file", False)]
     return found
 
 
