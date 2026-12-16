@@ -21,6 +21,12 @@ const sdk = await import(pathToFileURL(path.join(sdkPath, 'dist/index.js')));
 const {ReadOnlyAuthStorage} = await import(pathToFileURL(path.join(sdkPath, 'dist/core/auth-storage.js')));
 const saved = Object.fromEntries(['HOME', 'PI_CODING_AGENT_DIR', 'COLAB_BIN', 'COLAB_LLM_SESSION'].map(key => [key, process.env[key]]));
 const previousFetch = globalThis.fetch;
+// The live intervals (a /gpu job's poll is one): every check ends its session, so none outlives the home it watched.
+const {setInterval: realSetInterval, clearInterval: realClearInterval} = globalThis;
+const intervals = new Set();
+globalThis.setInterval = (...args) => { const id = realSetInterval(...args); intervals.add(id); return id; };
+globalThis.clearInterval = id => { intervals.delete(id); return realClearInterval(id); };
+const noPoll = kit => assert.equal(intervals.size, 0, `/gpu ${kit}: a job poll outlived its check and home`);
 const wait = async (condition, label) => {
   for (let i = 0; i < 300 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.ok(condition(), label);
@@ -315,7 +321,7 @@ async function checkAzure() {
     mux: `console.log(JSON.stringify({backend: 'rex'}));\n`,
     'mux-job': muxJobFake(path.join(home, 'fake-mux-job-state')),
   }));
-  const {home, registry, completions, ctx, command, recorded} = kit;
+  const {home, registry, completions, hooks, ctx, command, recorded} = kit;
   try {
     assert.ok(registry.getAll().some(model => model.provider === 'azure' && model.baseUrl === 'http://127.0.0.1:18082/v1'));
     assert.ok(completions('azure q').some(item => item.value === 'azure quota'));
@@ -326,11 +332,12 @@ async function checkAzure() {
     ctx.ui.confirm = async () => true;
     await command('up qwen4-heretic-q8-1m-pro6000 2 --on-demand');
     const run = recorded().find(call => call[1] === 'run');
-    assert.deepEqual(run.slice(-6), [path.join(home, '.local/bin/azure-llm'), 'up', 'qwen4-heretic-q8-1m-pro6000', '--hours', '2', '--on-demand', '--yes'].slice(-6));
+    assert.deepEqual(run.slice(-7), [path.join(home, '.local/bin/azure-llm'), 'up', 'qwen4-heretic-q8-1m-pro6000', '--hours', '2', '--on-demand', '--yes']);
     // down stops the running job, then runs as the job itself (Azure takes minutes to delete the group).
     await command('down');
     assert.ok(recorded().some(call => call.join(' ') === 'mux-job@rex stop azure-llm'));
     assert.deepEqual(recorded().filter(call => call[1] === 'run').at(-1).slice(-2), ['down', '--yes']);
+    await hooks.get('session_shutdown')({}, ctx); // stops the down job's poll before the home goes
   } finally {
     fs.rmSync(home, {recursive: true, force: true});
   }
@@ -339,10 +346,14 @@ async function checkAzure() {
 try {
   globalThis.fetch = () => {throw new Error('Network forbidden in the GPU kits check');};
   await checkVast();
+  noPoll('vast');
   await checkColab();
+  noPoll('colab');
   await checkAzure();
+  noPoll('azure');
   console.log('GPU kits Pi SDK/provider and offline /gpu checks passed (vast, colab, azure; one kit per home)');
 } finally {
   globalThis.fetch = previousFetch;
+  Object.assign(globalThis, {setInterval: realSetInterval, clearInterval: realClearInterval});
   for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
 }
