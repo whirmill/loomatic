@@ -141,6 +141,32 @@ class AccessOnlyProfileTests(InstallerHome):
         self.assertEqual(snapshot(self.home), before)
         self.assertFalse((self.home / ".gitconfig").exists())
 
+    def test_a_pre_existing_bash_profile_is_kept_in_the_run_backup_and_restores_from_it(self) -> None:
+        # The machine's own ~/.bash_profile (its login lines) is never lost: the install replaces it with the managed
+        # one and keeps the original, bytes and mode, in this run's backup, from which copying it back restores it;
+        # a repeat run backs nothing else up and keeps that backup.
+        original = b"# machine-local login lines\nexport LOOMATIC_TEST_LOGIN=1\n"
+        bash_profile = self.home / ".bash_profile"
+        bash_profile.write_bytes(original)
+        bash_profile.chmod(0o640)
+        done = self.install("--yes", "--profile", "access-only")
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
+        self.assertEqual(bash_profile.read_bytes(), (ROOT / "dotfiles/bash/.bash_profile").read_bytes())
+        backups = self.home / ".local/state/loomatic/backups"
+        runs = sorted(backups.iterdir()) if backups.is_dir() else []
+        self.assertEqual(len(runs), 1, runs)
+        kept = runs[0] / ".bash_profile"
+        self.assertTrue(kept.is_file() and not kept.is_symlink(), sorted(str(p) for p in runs[0].rglob("*")))
+        self.assertEqual((kept.read_bytes(), kept.stat().st_mode & 0o777), (original, 0o640))
+        again = self.install("--yes")
+        self.assertEqual(again.returncode, 0, (again.stdout + again.stderr)[-4000:])
+        self.assertEqual(sorted(backups.iterdir()), runs, "a repeat run backs nothing up and keeps the backup")
+        self.assertEqual(kept.read_bytes(), original)
+        # Restoring is copying it back (docs/bootstrap.md, Install behavior: laid out like the home).
+        bash_profile.write_bytes(kept.read_bytes())
+        bash_profile.chmod(kept.stat().st_mode & 0o777)
+        self.assertEqual((bash_profile.read_bytes(), bash_profile.stat().st_mode & 0o777), (original, 0o640))
+
     def test_missing_manual_steps_are_named_with_their_documented_step(self) -> None:
         local_bin = self.home / ".local/bin"
         local_bin.mkdir(parents=True)
