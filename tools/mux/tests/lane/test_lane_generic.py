@@ -68,6 +68,7 @@ class Engine:
         ctx = self.modules["ctx"]
         monkeypatch.setattr(ctx, "LAUNCHER_BACKEND", name)
         monkeypatch.setattr(ctx, "TOOL", "lane")
+        monkeypatch.setattr(ctx, "MACHINE", None)  # never a machine an earlier in-process lane test's record named
         monkeypatch.setitem(self.modules["backend"]._INSTANCES, name, self.fake)
 
     @property
