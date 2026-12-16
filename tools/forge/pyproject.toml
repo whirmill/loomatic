@@ -22,8 +22,8 @@ loomatic-testkit = { workspace = true }
 pythonpath = ["lib"]
 testpaths = ["tests"]
 
-# Runtime CLI couplings to other members: finish fast-forwards the saved machines through git-ff-default (git/bin
-# today, tools/mux once mux moves).
+# Runtime CLI couplings to other members: finish lists the saved machines with `mux hosts --json` (the machine
+# registry) and fast-forwards them through git-ff-default (tools/mux).
 [tool.loomatic]
 uses = ["mux"]
 # reads: the repository trees and files its suites still read in place outside the unit, declared temporary inputs of

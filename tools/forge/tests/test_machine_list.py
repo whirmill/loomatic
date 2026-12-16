@@ -44,6 +44,12 @@ case "$2" in
 esac
 """
 HOME_ENTRY = {"label": "", "endpoint": "unix:///tmp/rex.sock", "this_machine": True}
+EMPTY_REGISTRY = {"schema": 1, "backend": None, "listings": {
+    "rex": {"command": "rex hosts", "status": "listed", "error": None},
+    "herdr": {"command": "herdr machine list", "status": "listed", "error": None}}, "hosts": []}
+# Rex's bundled CLI under HOME (mux_shared.REX_APP_BIN, which mux's rex lookup falls back to).
+REX_APP_BIN = ("Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app"
+               "/Contents/MacOS/rex")
 
 
 class Fakes(unittest.TestCase):
@@ -247,6 +253,58 @@ class MachineListTests(Fakes):
                          "cannot list the saved Herdr machines: herdr machine list timed out after 0.5 s")
         self.assertEqual(listing.machines, [])
 
+    # The differences from forge's own discovery before `mux hosts` (#211), each pinned: kept where the registry's
+    # behavior is the safer one, restored where it was not.
+
+    def test_an_invalid_mux_backend_is_no_choice_even_in_a_pane(self) -> None:
+        # Kept: an invalid MUX_BACKEND is no choice, as `mux backend` reports it, never overridden by the pane.
+        self.herdr([{"id": "m1", "label": "m1", "target": "me@m1"}])
+        with mock.patch.dict(os.environ, {"MUX_BACKEND": "tmux", "REX_BLOCK": "block:1"}):
+            listing = machine_list.saved_machines()
+        self.assertEqual((listing.local, [m.name for m in listing.machines]), (None, ["m1 (Herdr machine)"]))
+
+    def test_the_rex_inside_rex_app_lists_without_rex_on_path(self) -> None:
+        # Kept: rex is looked up as every mux Rex command looks it up (PATH, then Rex.app under HOME), so saved Rex
+        # hosts are not silently missing on a Mac whose PATH lacks the rex shim.
+        app_rex = self.base / "home" / REX_APP_BIN
+        app_rex.parent.mkdir(parents=True)
+        self.rex([{"label": "box3", "endpoints": ["ssh://me@box3"]}])
+        (self.bin / "rex").rename(app_rex)
+        listing = machine_list.saved_machines()
+        self.assertEqual((listing.missing, [(m.label, m.target) for m in listing.machines]),
+                         ({"herdr"}, [("box3", "me@box3")]))
+
+    def test_an_option_like_rex_endpoint_with_a_port_is_skipped(self) -> None:
+        # Kept, stricter: ssh://-o...:PORT was passed on as a target before; no option-like host reaches ssh.
+        self.rex([{"label": "evil", "endpoints": ["ssh://-oProxyCommand=x:2222"]},
+                  {"label": "good", "endpoints": ["ssh://me@good:2222"]}])
+        names = {m.label: m for m in machine_list.saved_machines().machines}
+        self.assertIsNone(names["evil"].target)
+        self.assertIn("ssh://-oProxyCommand=x:2222", names["evil"].skipped)
+        self.assertEqual(names["good"].target, "ssh://me@good:2222")
+
+    def test_a_literal_json_null_listing_is_an_error_and_empty_output_no_machine(self) -> None:
+        # Restored: a JSON null from rex or herdr is unexpected JSON (it listed nothing, silently, under mux hosts).
+        self.write_fake("rex")
+        (self.base / "rex.out").write_text("null")
+        self.herdr(None)
+        listing = machine_list.saved_machines()
+        self.assertEqual((listing.machines, listing.errors), ([], {
+            "rex": "rex hosts failed: unexpected JSON", "herdr": "herdr machine list failed: unexpected JSON"}))
+        (self.base / "rex.out").write_text("")
+        (self.base / "herdr.out").write_text("")
+        listing = machine_list.saved_machines()
+        self.assertEqual((listing.machines, listing.errors, listing.missing), ([], {}, set()))
+
+    def test_the_callers_environment_is_the_whole_lookups(self) -> None:
+        # Kept: saved_machines(env) finds mux, rex and herdr, and picks the backend, from env alone, never mixing in
+        # this process's PATH.
+        self.herdr([{"id": "m1", "label": "m1", "target": "me@m1"}])
+        env = dict(os.environ)
+        with mock.patch.dict(os.environ, {"PATH": system_path()}):
+            listing = machine_list.saved_machines(env)
+        self.assertEqual((listing.errors, [m.name for m in listing.machines]), ({}, ["m1"]))
+
     def test_no_cli_at_all_lists_nothing(self) -> None:
         listing = machine_list.saved_machines()
         self.assertEqual((listing.machines, listing.errors, listing.missing), ([], {}, {"rex", "herdr"}))
@@ -300,6 +358,65 @@ class RegistryTests(Fakes):
         self.assertEqual(machine_list.saved_machines().errors, {"mux": "mux hosts failed: usage: mux backend [--json]"})
         self.registry({"schema": 2, "listings": {}, "hosts": []})
         self.assertEqual(machine_list.saved_machines().errors, {"mux": "mux hosts failed: unexpected JSON"})
+        self.registry("not json", code=0)  # exit 0, garbage
+        self.assertEqual(machine_list.saved_machines().errors, {"mux": "mux hosts failed: its output is not JSON"})
+        self.registry({"schema": 1, "backend": None, "listings": {}, "hosts": []})
+        (self.base / "mux.sleep").write_text("5")  # a hung mux: bounded by forge's own wait
+        with mock.patch.object(machine_list, "LIST_TIMEOUT_S", 0.2), mock.patch.object(machine_list, "MUX_MARGIN_S", 0.2):
+            started = time.monotonic()
+            listing = machine_list.saved_machines()
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual((listing.machines, listing.errors),
+                         ([], {"mux": "cannot list the saved machines: mux hosts timed out after 0.4 s"}))
+
+    def test_an_exit_status_mux_hosts_never_documents_is_no_registry(self) -> None:
+        # 0, 1 and 69 come with its document; any other (a crash, a signal) is a failure, whatever it printed.
+        self.registry(EMPTY_REGISTRY, code=3, err="Traceback: boom\n")
+        self.assertEqual(machine_list.saved_machines().errors, {"mux": "mux hosts failed: Traceback: boom"})
+        for code in (0, 1, 69):
+            self.registry(EMPTY_REGISTRY, code=code)
+            self.assertEqual(machine_list.saved_machines().errors, {}, code)
+
+    def test_unparseable_registry_output_is_one_error_never_a_crash(self) -> None:
+        self.registry("[" * 100_000)  # nested past the JSON parser's depth
+        self.assertEqual(machine_list.saved_machines().errors, {"mux": "mux hosts failed: its output is not JSON"})
+        self.write_fake("mux")
+        (self.base / "mux.out").write_bytes(b"\x80\x81 not utf-8")
+        (self.base / "mux.err").write_bytes(b"warn \xff\n")
+        self.assertEqual(machine_list.saved_machines().errors,
+                         {"mux": "mux hosts failed: its output is not JSON (warn \ufffd)"})
+
+    def test_a_flooding_mux_is_cut_at_the_output_cap(self) -> None:
+        self.write_fake("mux", "#!/bin/sh\nexec yes '{}'\n")
+        with mock.patch.object(machine_list, "LIST_TIMEOUT_S", 10), mock.patch.object(machine_list, "MUX_MARGIN_S", 5):
+            started = time.monotonic()
+            listing = machine_list.saved_machines()
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(listing.errors, {"mux": "mux hosts failed: its output is over 16777216 bytes"})
+
+    def test_a_host_mux_gives_an_unusable_target_or_no_boolean_enabled_is_skipped(self) -> None:
+        # The trust boundary: forge checks each host again, as it passes the target to ssh.
+        def row(name: str, target: object, enabled: object = True) -> dict:
+            return {"backend": "herdr", "name": name, "id": name, "enabled": enabled, "ssh_target": target,
+                    "unusable": None}
+        self.registry({**EMPTY_REGISTRY, "backend": "herdr", "hosts": [
+            row("opt", "-oProxyCommand=x"), row("blank", "   "), row("space", "me@a b"), row("empty", ""),
+            row("number", 42), row("padded", " me@padded "), row("null-on", "me@n", None), row("zero-on", "me@z", 0),
+            row("text-on", "me@t", "yes"), row("off", "me@off", False), row("good", "me@good")]})
+        unusable = "its SSH target from mux hosts is not usable: "
+        self.assertEqual(self.summary(machine_list.saved_machines()), [
+            ("opt", "herdr", None, True, "opt", unusable + '"-oProxyCommand=x"'),
+            ("blank", "herdr", None, True, "blank", unusable + '"   "'),
+            ("space", "herdr", None, True, "space", unusable + '"me@a b"'),
+            ("empty", "herdr", None, True, "empty", unusable + '""'),
+            ("number", "herdr", None, True, "number", unusable + "42"),
+            ("padded", "herdr", "me@padded", True, "padded", None),
+            ("null-on", "herdr", None, True, "null-on", "its `enabled` from mux hosts is not a boolean: null"),
+            ("zero-on", "herdr", None, True, "zero-on", "its `enabled` from mux hosts is not a boolean: 0"),
+            ("text-on", "herdr", None, True, "text-on", 'its `enabled` from mux hosts is not a boolean: "yes"'),
+            ("off", "herdr", "me@off", False, "off", None),
+            ("good", "herdr", "me@good", True, "good", None)])
+        self.assertFalse(any(call.startswith("ssh") for call in self.calls()))  # one source: no ssh -G at all
 
 
 if __name__ == "__main__":
