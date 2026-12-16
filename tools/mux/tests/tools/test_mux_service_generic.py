@@ -949,6 +949,31 @@ def test_the_runner_reads_only_its_own_pane_where_it_is_now(made, home) -> None:
 
 # the runner's identity (moved from test_mux_rex_service's RunnerIdentityTest) ------------------------------------
 
+def test_an_older_panes_shell_that_ended_with_its_pane_is_gone_and_one_unverifiable_in_a_live_pane_is_refused(
+        made, home) -> None:
+    """An older Herdr pane's recorded shell (pane_shell) whose start time cannot be read: its pane closing between the
+    provider's answer and `ps` is a pane that is gone, as herdr-service's shell_identity said; while the pane lives
+    it is still refused, never guessed."""
+    svc, fake = service(made)
+    shell = subprocess.Popen(["true"])
+    shell.wait()  # a PID ps no longer knows
+    pane = fake.add_pane("svc-web")
+    data = {"token": "t1", "pane_id": pane, "workspace_id": "ws1", "pane_shell": [shell.pid, "Sun Jan  1 00:00:00 2023"]}
+    with pytest.raises(core.ServiceError, match=f"cannot verify shell identity for {pane}"):
+        svc.where_now("web", dict(data))
+    locate = fake.locate
+
+    def closing(ids: Mapping[str, Any], label: str) -> Any:
+        found = locate(ids, label)
+        fake.vanish(pane)  # the pane closes right after the provider found it
+        return found
+
+    fake.locate = closing
+    try:
+        assert svc.where_now("web", dict(data)) is None
+    except core.ServiceError as error:
+        pytest.fail(f"a pane that closed is gone, not unverifiable: {error}")
+
 def test_runner_identity_tolerates_clock_drift_and_falls_back_to_the_string(monkeypatch) -> None:
     base = "Mon Dec  7 02:00:10 2026"
     monkeypatch.setattr(mux_shared, "pid_identity", lambda pid: (True, base))

@@ -588,11 +588,11 @@ class ServiceCore:
             data.update(moved)
         return found
 
-    @staticmethod
-    def legacy_shell_holds(data: Record, pane: str) -> bool:
+    def legacy_shell_holds(self, data: Record, pane: str) -> bool:
         """A pane an older herdr-service started is the service's only while its shell is the one recorded, by PID
         and start time (`pane_shell`: a PID the system reused started later); a record without it is the provider's
-        to judge. ServiceError when the start time cannot be read."""
+        to judge. ServiceError when the start time cannot be read while the pane lives (one that closed meanwhile,
+        its shell with it, is not the service's: False, as herdr-service's shell_identity said)."""
         shell = data.get("pane_shell")
         if not (isinstance(shell, list) and len(shell) == 2 and isinstance(shell[0], int)):
             return True
@@ -603,6 +603,8 @@ class ServiceCore:
             raise ServiceError(f"cannot verify shell identity for {pane}: {error}") from None
         started = done.stdout.strip()
         if done.returncode != 0 or mux_shared.parse_lstart(started) is None:
+            if not self.provider.pane_alive(pane):
+                return False
             raise ServiceError(f"cannot verify shell identity for {pane}; inspect it before retrying")
         return started == shell[1]
 
