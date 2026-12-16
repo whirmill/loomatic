@@ -39,7 +39,7 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
   lane brief  <lane> --task FILE (--writes WHAT... | --read-only) [--branch B] [--skill S]... [--check C]...
                     [--service RULE]... [--forge TEXT] [--result PATH]
   lane prune  [--days N] [--dry-run] [--json]
-  lane quota  [list [--json] | mark ROLE|KEY [--hours N] | clear [ROLE|KEY]]
+  lane quota  [list [--json] | mark ROLE|KEY [--hours N|--until TIME|--until-cleared] | clear [ROLE|KEY]]
   lane whoami
   lane help   [<topic>]
 
@@ -89,7 +89,8 @@ identical to the role's route; a pi one is <provider>/<model> on a subscription,
 google-ai-ultra or openai-codex). `start --role` takes it only when the primary's
 login check answers that it is not logged in (on --machine, there; never for a missing
 cwd or CLI, a timeout, a signal, a crash or a usage error) or an unexpired quota marker
-names the primary (`quota --help`), checks the fallback's own login (there too), then
+names the primary (`quota --help`; a fallback with its own marker stops the start
+instead), checks the fallback's own login (there too), then
 prints `FALLBACK: role R: <primary> -> <fallback>: <reason>` and records the switch in the
 start record, its start event (`history`), `status` and `result`. --fallback takes the
 declared fallback as it is (no --kind, --model or --effort), --no-fallback never switches;
@@ -270,7 +271,9 @@ file it names; a `wait` ignores what a closed lane left behind.
 See also: `lane help wakers`, `lane help async`.""",
     "close": """`close` closes only panes that `start` created and recorded, refuses a lane that
 is still working or whose state is unknown (its harness reports none and its
-screen tells nothing: it may still work), and verifies the pane is gone.
+screen tells nothing: it may still work), and verifies the pane is gone. A lane
+whose screen ends on its harness's error line (a FAILED lane) is settled, not
+unknown: it closes without --force.
 --force closes a working or unknown lane too (idle, done and blocked ones close
 without it): closing its pane stops its harness, the release is a normal
 close's and its history records `forced`; with --cascade it applies to the
@@ -374,16 +377,25 @@ provider reported its quota spent, each with its expiry. A marker is keyed by ki
 <state dir>/.quota/ on the coordinator's machine and holds for every machine it starts
 lanes on. While it holds, `start --role` on that route takes the role's declared fallback.
 
-A wait or watch sets one when a lane fails and its harness's structured error is a quota
-error: Pi's own message on Rex (its program status `error`), never the lane's pane text and
-never `status`. It expires at the reset time the message gives, clamped to 5 min..24 h, else
-after LANE_QUOTA_HOURS (default 2, clamped the same way) hours. That outcome then names the
+A wait or watch sets one when a lane fails and the very error that failed it is a quota
+error of its harness: Pi's structured message on Rex (its program status `error`), or the
+harness's error line at the bottom of its screen (agy's "⚠ Individual quota reached",
+Codex's "■ You've hit your usage limit", Claude's "You've hit your limit" / "Usage limit
+reached"); never the lane's own words, never `status`. It holds until the reset time the
+message gives ("Resets in 34h46m5s", "Try again in ~42 min"), within 5 min..35 days, else
+for its class: a usage window 5 h (LANE_QUOTA_HOURS), a monthly allowance 24 h, a key out of
+credits (402) until `quota clear`. A role's declared fallback with its own marker is
+skipped too: the start stops (--fallback starts it anyway, with a warning). `quota` lists
+each marker's source (wait or watch, structured or screen) and the exact line. That outcome
+then names the
 recovery: close the lane, start it again with --role R --fallback and the same --cwd,
 --machine, and resend its existing brief (none when it already ran on that
 fallback or its role declares none); nothing restarts a lane by itself.
 
-`quota mark <role|key> [--hours N]` sets one by hand (a role: its primary route; for Herdr,
-whose Pi reports no structured error), `quota clear [<role|key>]` removes one or all.""",
+`quota mark <role|key> [--hours N | --until TIME | --until-cleared]` sets one by hand (a
+role: its primary route; for Herdr, whose Pi reports no structured error): --hours up to
+840 (35 days; default LANE_QUOTA_HOURS, 5), --until an ISO time, --until-cleared until
+`quota clear [<role|key>]`, which removes one or all.""",
     "prune": """`prune` removes this machine's released lane directories: only with release
 evidence for a lane that ran here (<lane>.released, written when a confirmed,
 generation-stamped lane is released: by `close` for a local lane, by the lane's

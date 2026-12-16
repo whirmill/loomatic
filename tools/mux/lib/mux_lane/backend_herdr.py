@@ -289,7 +289,14 @@ class HerdrBackend(herdr_provider.HerdrProvider):
                 agent = herdr_json("agent", "get", lane)["agent"]
             except LaneError:
                 return None, None, code, None
-        return agent.get("pane_id"), agent.get("agent_status"), None, None
+        pane, state = agent.get("pane_id"), agent.get("agent_status")
+        if state == "unknown" and pane:
+            from .engine import harness_error  # the engine imports the backends' api
+            if failure := harness_error(self.screen_lines(pane) or []):
+                # Settled on its harness's error line: idle with that failure, as Rex's look reads one, so a wait
+                # judges it FAILED and a close takes it as settled (#221).
+                return pane, "idle", None, failure
+        return pane, state, None, None
 
     def restore_identity(self, lane: str, record: dict | None = None) -> bool:
         """Give the lane's name back to the agent in its pane: Herdr clears an agent's name when it

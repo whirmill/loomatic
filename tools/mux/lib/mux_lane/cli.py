@@ -185,7 +185,10 @@ def build_parser() -> argparse.ArgumentParser:
     quotas.add_argument("target", nargs="?", metavar="ROLE|KEY",
                         help="a role (its primary route in the routing table) or a key <kind>[/<model>]; "
                              "clear without one clears every marker")
-    quotas.add_argument("--hours", type=float, metavar="N", help="mark: how long (default LANE_QUOTA_HOURS, 2)")
+    quotas.add_argument("--hours", type=float, metavar="N",
+                        help="mark: how long, up to 840 (35 days; default LANE_QUOTA_HOURS, 5)")
+    quotas.add_argument("--until", metavar="TIME", help="mark: until this ISO time (local without an offset)")
+    quotas.add_argument("--until-cleared", action="store_true", help="mark: until quota clear lifts it")
     quotas.add_argument("--json", action="store_true", help="list: print the markers as JSON")
     topic = commands.add_parser("help", help="what several commands share, by topic")
     topic.add_argument("topic", nargs="?", choices=[*TOPICS, "all"])

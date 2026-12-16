@@ -192,6 +192,13 @@ def routed_check(args: argparse.Namespace) -> dict:
             print(plan.line(primary), flush=True)
             return answer
     assert fallback is not None  # routing.plan: forced or auto only with a declared fallback
+    if held := quota.active(fallback.kind, fallback.model):  # the fallback's own marker (#221): skipped too
+        held_text = (f"quota marker {held['key']} until {quota.until_text(held['until'])} "
+                     f"({ctx.TOOL} quota clear {held['key']} lifts it)")
+        if plan.mode == "auto":
+            raise LaneError(f"role {plan.role}: the primary {primary.shown()} was skipped ({reason}) and the "
+                            f"fallback {fallback.shown()} is skipped too: {held_text}; nothing was started")
+        print(f"warning: {held_text} names the fallback; starting it anyway (--fallback)", flush=True)
     take(args, fallback)
     try:
         answer = login_check(args)

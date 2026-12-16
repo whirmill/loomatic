@@ -623,6 +623,10 @@ while True:
         report("working")
         report("blocked", prompt[6:], "permission")
         continue
+    if prompt.startswith("banner:"):  # a harness that reports nothing: its error line on its screen, no report
+        time.sleep(0.2)
+        say(prompt[7:])
+        continue
     report("working")
     if prompt.startswith(("work:", "at:")):
         how, seconds, path, line = prompt.split(":", 3)

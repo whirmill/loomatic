@@ -13,6 +13,7 @@ to a file the fake agent reads. The fake agent reports like the real harnesses d
                              that finish together: neither settles before both results are written)
     block:TEXT               blocked (kind=permission, the dialog text), until the next prompt
     error:TEXT               working, then error with TEXT (Pi's provider error)
+    banner:TEXT              TEXT on its screen and no report at all (a harness that reports nothing, on its error)
     exit                     the harness exits (the runner clears its status and execs a shell)
     anything else            working, then idle
 
