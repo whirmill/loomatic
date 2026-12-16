@@ -529,6 +529,10 @@ def route_main(args: argparse.Namespace) -> int:
     entry's billing verdict, active quota marker and eligibility, and the entry a start would take now."""
     import json
     path = table_path()
+    if not path.is_file():  # read_table's own error is about --role
+        raise LaneError(f"no routing table on this machine to show: {path} does not exist: copy "
+                        f"{EXAMPLE} from the Loomatic repository there and set your routes (with none, every lane "
+                        "starts on explicit --kind, --model and --effort)")
     chains, billing = read_table(path)
     roles = [args.role] if args.role else [role for role in ROLES if role in chains]
     if args.role and args.role not in chains:

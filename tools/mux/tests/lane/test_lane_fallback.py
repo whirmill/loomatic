@@ -837,6 +837,14 @@ class ChainStartTests(LifecycleTestCase):
         missing = self.run_tool("route", "coordinator", **table)
         self.assertEqual(missing.returncode, 1)
         self.assertIn("starts on explicit --kind, --model and --effort, with no chain", missing.stderr)
+        # No table at all: the error is lane route's own, never start's "--role needs a routing table".
+        for role in ((), ("review",)):
+            with self.subTest(role=role):
+                none = self.run_tool("route", *role, **self.routing(None))
+                self.assertEqual(none.returncode, 1, none.stdout)
+                self.assertIn("lane route: no routing table on this machine to show: ", none.stderr)
+                self.assertIn("does not exist: copy tools/mux/routing.example.toml", none.stderr)
+                self.assertNotIn("--role needs", none.stderr)
 
     def test_a_resume_with_role_never_switches_under_a_marker_or_a_failed_login(self) -> None:
         self.assertEqual(self.mark("mark", "review", "--hours", "1").returncode, 0)
