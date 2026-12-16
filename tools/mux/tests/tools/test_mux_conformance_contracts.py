@@ -23,7 +23,7 @@ import sys
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Generic, Protocol
 
 import pytest
 
@@ -77,12 +77,18 @@ def _load_script_module(name: str, path: Path) -> Any:
 
 
 def _protocol_members(proto: type[Protocol]) -> tuple[set[str], set[str]]:
-    """(attribute names, method names) declared directly on a typing.Protocol."""
-    attrs = set(getattr(proto, "__annotations__", {}).keys())
-    methods = {
-        name for name, value in proto.__dict__.items()
-        if callable(value) and (name in ("__enter__", "__exit__") or not name.startswith("_"))
-    }
+    """(attribute names, method names) a typing.Protocol declares, with those of the Protocols it extends
+    (LaneBackend, mux_provider.LaneProvider, is every mux_provider.Provider member and a lane's agents)."""
+    attrs: set[str] = set()
+    methods: set[str] = set()
+    for klass in proto.__mro__:
+        if klass in (object, Protocol, Generic) or not getattr(klass, "_is_protocol", False):
+            continue
+        attrs |= set(klass.__dict__.get("__annotations__", {}).keys())
+        methods |= {
+            name for name, value in klass.__dict__.items()
+            if callable(value) and (name in ("__enter__", "__exit__") or not name.startswith("_"))
+        }
     return attrs, methods
 
 
@@ -200,11 +206,11 @@ def test_missing_lane_backend_member_is_detected_structurally() -> None:
     present_full = {m for m in required if hasattr(Incomplete, m)}
     assert present_full == required
 
-    # Simulate a backend lacking `close_pane`.
-    attrs_dict = {m: getattr(HerdrBackend, m) for m in required if m != "close_pane"}
+    # Simulate a backend lacking `close_lane`.
+    attrs_dict = {m: getattr(HerdrBackend, m) for m in required if m != "close_lane"}
     stripped = type("StrippedBackend", (), attrs_dict)
     missing = required - {m for m in required if hasattr(stripped, m)}
-    assert missing == {"close_pane"}
+    assert missing == {"close_lane"}
 
 
 def test_basedpyright_enforces_lane_backend_protocol_and_rejects_missing_member() -> None:
@@ -218,7 +224,7 @@ def test_basedpyright_enforces_lane_backend_protocol_and_rejects_missing_member(
     assert check_lane_types.main() == 0
 
     # 2. Both real backends satisfy LaneBackend with zero diagnostics, while a backend missing a single
-    #    Protocol member (`close_pane`) is rejected as a type error.
+    #    Protocol member (`close_lane`) is rejected as a type error.
     probe = """from __future__ import annotations
 from mux_lane.backend import EventStream, LaneBackend
 from mux_lane.backend_herdr import HerdrBackend, HerdrStream
@@ -230,35 +236,16 @@ def real_backends() -> tuple[LaneBackend, LaneBackend]:
 def real_streams(h: HerdrStream, r: RexStream) -> tuple[EventStream, EventStream]:
     return h, r
 
-class MissingClosePane:
-    name: str = "broken"
-    label: str = "Broken"
-    unresponsive: str = "timeout"
-    restores_identity: bool = False
-    capabilities = HerdrBackend.capabilities
-    own_pane = HerdrBackend.own_pane
-    own_pane_env = HerdrBackend.own_pane_env
-    panes = HerdrBackend.panes
-    look = HerdrBackend.look
-    restore_identity = HerdrBackend.restore_identity
-    agent_name = HerdrBackend.agent_name
-    named_agent = HerdrBackend.named_agent
-    wait_state = HerdrBackend.wait_state
-    submit = HerdrBackend.submit
-    screen_lines = HerdrBackend.screen_lines
-    screen_text = HerdrBackend.screen_text
-    send_keys = HerdrBackend.send_keys
-    shell_pid = HerdrBackend.shell_pid
-    open_lane = HerdrBackend.open_lane
-    start_agent = HerdrBackend.start_agent
-    notify = HerdrBackend.notify
-    events_unavailable = HerdrBackend.events_unavailable
-    check_events = HerdrBackend.check_events
-    subscribe = HerdrBackend.subscribe
+class MissingCloseLane:
+@@MEMBERS@@
 
 def broken() -> LaneBackend:
-    return MissingClosePane()  # expect error: missing close_pane
+    return MissingCloseLane()  # expect error: missing close_lane
 """
+    attrs, methods = _protocol_members(LaneBackend)
+    assert "close_lane" in methods
+    members = "\n".join(f"    {name} = HerdrBackend.{name}" for name in sorted((attrs | methods) - {"close_lane"}))
+    probe = probe.replace("@@MEMBERS@@", members)
     with tempfile.TemporaryDirectory(prefix="conformance-types-") as raw:
         probe_dir = Path(raw)
         (probe_dir / check_lane_types.PROBE_NAME).write_text(probe, encoding="utf-8")
@@ -270,7 +257,7 @@ def broken() -> LaneBackend:
     expected_line = next(n for n, line in enumerate(probe.splitlines(), 1) if "# expect error:" in line)
     probe_lines = [d.get("range", {}).get("start", {}).get("line", -1) + 1 for d in probe_diags]
     assert probe_lines == [expected_line], f"expected error only on line {expected_line}, got {probe_diags}"
-    assert "close_pane" in probe_diags[0].get("message", ""), probe_diags[0]
+    assert "close_lane" in probe_diags[0].get("message", ""), probe_diags[0]
 
 
 # ---------------------------------------------------------------------------

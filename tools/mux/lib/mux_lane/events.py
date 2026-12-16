@@ -1,7 +1,9 @@
 """The optional Herdr event bus (herdr_events): EVENTS is None when its module is missing or broken.
 
 EventsUnavailable is what every backend's event stream raises when it cannot be used (Herdr's own
-class when herdr_events loads), so a follower falls back to polling the same way on both backends.
+class when herdr_events loads), so a follower falls back to polling the same way on both backends: a provider's stream
+raises its error factory's exception with code mux_provider.EVENTS_UNAVAILABLE, which provider_error, the lane
+engine's factory, makes an EventsUnavailable.
 Waker is the self-pipe that wakes a follower blocked on a stream that supports it (RexStream.wake_on,
 HerdrStream.wake_on).
 """
@@ -11,6 +13,10 @@ import contextlib
 import os
 import select
 import threading
+
+from mux_provider import EVENTS_UNAVAILABLE, coded
+
+from .errors import LaneError
 
 try:
     import herdr_events as EVENTS
@@ -23,6 +29,13 @@ class _EventsUnavailable(Exception):
 
 
 EventsUnavailable = EVENTS.EventsUnavailable if EVENTS is not None else _EventsUnavailable
+
+
+def provider_error(message: str, code: str | None) -> Exception:
+    """The lane engine's error factory for a provider (mux_provider.ErrorFactory): an event stream's failure
+    (EVENTS_UNAVAILABLE) is EventsUnavailable, every other failure a LaneError (exit 1: a LaneError's `code` is its
+    exit status); either way the multiplexer's code is readable by mux_provider.code_of (its `mux_code`)."""
+    return coded(EventsUnavailable(message) if code == EVENTS_UNAVAILABLE else LaneError(message), code)
 
 
 class Waker:

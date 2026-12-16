@@ -11,7 +11,7 @@ from pathlib import Path
 import mux_shared
 
 from . import ctx
-from .backend import lane_backend, using
+from .backend import current, lane_backend, using
 from .api import agent_name, lane_agent, mux_label, notify_failure, own_pane, own_pane_env, recorded_lane
 from .config import CHECKPOINT_KINDS, CHECKPOINT_PATTERN, LANE_NAME
 from .errors import LaneError
@@ -154,8 +154,7 @@ def record_checkpoint(text: str, kind: str = SUMMARY) -> int:
     try:
         pane = own_pane()["pane_id"]
     except LaneError:
-        variable = "HERDR_PANE_ID" if mux_label() == "Herdr" else "REX_BLOCK"
-        raise LaneError(f"not run from a {mux_label()} pane this machine's {mux_label()} knows ({variable}="
+        raise LaneError(f"not run from a {mux_label()} pane this machine's {mux_label()} knows ({current().pane_env}="
                         f"{own_pane_env() or '(unset)'}): only a lane records checkpoints, "
                         "in its own pane") from None
     name = None

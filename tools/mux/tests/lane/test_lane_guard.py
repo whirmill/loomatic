@@ -49,8 +49,8 @@ class Scene:
         self.sleepers: list[subprocess.Popen[bytes]] = []
 
     def pane(self, pane: str, label: str, agent: str | None = None, name: str | None = None) -> FakePane:
-        self.provider.panes[pane] = FakePane(pane, label, "ws1", agent=agent, agent_name=name)
-        return self.provider.panes[pane]
+        self.provider.table[pane] = FakePane(pane, label, "ws1", agent=agent, agent_name=name)
+        return self.provider.table[pane]
 
     def record(self, name: str, suffix: str = ".lane", **record: object) -> None:
         (self.lanes / f"{name}{suffix}").write_text(json.dumps(record))
@@ -82,8 +82,8 @@ class Scene:
         for lane, record in lanes.items():
             self.record(lane, coordinator="w1:p1", **record)
         for name, state in states.items():
-            if name in self.provider.panes:
-                self.provider.panes[name].agent = state
+            if name in self.provider.table:
+                self.provider.table[name].agent = state
             else:
                 pane = (lanes.get(name) or {}).get("pane_id") or f"w1:x-{name}"
                 self.pane(str(pane), name, state, name)
@@ -219,12 +219,12 @@ def test_a_lane_whose_wait_is_armed_or_that_works_again_during_the_settle_stays_
     assert scene.fire("w1:p4", "blocked") == []
     timer.join()
     (scene.lanes / "fix-auth.pid").unlink()
-    scene.provider.panes["w1:p4"].agent_name = "fix-auth"
-    timer = threading.Timer(0.3, lambda: setattr(scene.provider.panes["w1:p4"], "agent", "working"))
+    scene.provider.table["w1:p4"].agent_name = "fix-auth"
+    timer = threading.Timer(0.3, lambda: setattr(scene.provider.table["w1:p4"], "agent", "working"))
     timer.start()
     assert scene.fire("w1:p4", "blocked") == []
     timer.join()
-    scene.provider.panes["w1:p4"].agent = "blocked"
+    scene.provider.table["w1:p4"].agent = "blocked"
     monkeypatch.setenv("LANE_GUARD_SETTLE_S", "0.2")
     assert len(scene.fire("w1:p4", "blocked")) == 1
 
@@ -308,7 +308,7 @@ def test_armed_lanes_settled_lanes_and_other_panes_stay_silent(scene: Scene) -> 
     assert scene.fire("w1:p1", "idle") == []  # every open lane has a live wait or watch
     assert not list(scene.lanes.glob(".laneguard-idle-*"))
     (scene.lanes / "fix-db.pid").unlink()
-    scene.provider.panes["w1:p5"].agent = "idle"
+    scene.provider.table["w1:p5"].agent = "idle"
     assert scene.fire("w1:p1", "done") == []  # no open lane needs a wait
     assert scene.fire("w1:p3", "idle") == []  # a pane that started no lane
 
@@ -323,11 +323,11 @@ def test_a_wait_armed_or_work_resumed_during_the_settle_stays_silent(
     assert scene.fire("w1:p1", "idle") == []
     timer.join()
     (scene.lanes / "fix-db.pid").unlink()
-    timer = threading.Timer(0.3, lambda: setattr(scene.provider.panes["w1:p1"], "agent", "working"))
+    timer = threading.Timer(0.3, lambda: setattr(scene.provider.table["w1:p1"], "agent", "working"))
     timer.start()
     assert scene.fire("w1:p1", "idle") == []
     timer.join()
-    scene.provider.panes["w1:p1"].agent = "idle"
+    scene.provider.table["w1:p1"].agent = "idle"
     monkeypatch.setenv("LANE_GUARD_SETTLE_S", "0")
     assert len(scene.fire("w1:p1", "idle")) == 1
 
@@ -409,9 +409,9 @@ def test_a_deliberately_stopped_or_gone_service_and_other_panes_are_not_passed_o
         record.write_text(json.dumps({"pane_id": "w1:p6", "token": "generation", **stopped}))
         scene.fire("w1:p6", kind="pane.exited")
         assert scene.services_called() == []
-    scene.fire("w1:p4", kind="pane.closed")  # a lane, not a service
-    assert scene.services_called() == []
     record.write_text(json.dumps({"pane_id": "w1:p6"}))  # a live service again: only its pane's end reaches it
+    scene.fire("w1:p4", kind="pane.closed")  # a lane, not a service, beside a live service record
+    assert scene.services_called() == []
     for status in ("blocked", "idle", "done", "working"):
         scene.fire("w1:p6", status)
     assert scene.services_called() == []

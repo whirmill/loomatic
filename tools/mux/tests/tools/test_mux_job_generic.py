@@ -71,7 +71,7 @@ def test_run_opens_a_labeled_pane_with_only_the_runner_and_records_its_ids(home:
     fake = provider()
     jobs = core.JobCore(fake, "doc\n\nmore", Path("/runner.py"))
     assert run_job(jobs, home, "build", "sh", "-c", "echo secret=hunter2") == 0
-    pane = next(pane for pane in fake.panes.values() if pane.label == "job-build")
+    pane = next(pane for pane in fake.table.values() if pane.label == "job-build")
     token = jobs.store.read_record("build")["token"]
     assert pane.argv[-5:] == ["/runner.py", "runner", "build", "--token", token]  # no `--`, no command
     assert pane.env["FAKE_CLI"] == "/fake/cli" and pane.env["XDG_STATE_HOME"] == str(home / "state")
@@ -129,7 +129,7 @@ def test_a_running_job_is_refused_and_a_finished_one_closes_its_previous_pane(ho
     jobs.store.update("api", jobs.store.read_record("api")["token"], state="done", exit_code=0, runner_pid=None)
     capsys.readouterr()
     run_job(jobs, home, "api", "true")
-    assert first not in fake.panes
+    assert first not in fake.table
     assert ("close_pane", first) in fake.calls
     assert "(closed the pane of its previous run, done)" in capsys.readouterr().out
 
@@ -155,7 +155,7 @@ def test_the_end_notifies_with_notify_or_always_without_program_status(
         assert body.startswith("build: sh finished at")
     else:
         assert fake.notices == []
-    assert pane not in fake.panes  # it closed its own pane
+    assert pane not in fake.table  # it closed its own pane
     assert jobs.store.read_record("build")["state"] == "done"
     assert (home / "state/mux-job/fake/build.result").read_text().endswith("RESULT: done\n")
 
@@ -187,7 +187,7 @@ def test_a_moved_pane_is_followed_recorded_and_closed_where_it_is(home: Path, ca
     assert json.loads(capsys.readouterr().out)["jobs"][0]["window_open"] is True
     assert jobs.store.read_record("roam")["pane_id"] == moved  # recorded where it is now
     assert jobs.clean(["roam"], keep_files=False) == 0
-    assert moved not in fake.panes
+    assert moved not in fake.table
     assert ("close_pane", moved) in fake.calls
 
 
@@ -198,7 +198,7 @@ def test_a_stop_before_the_runner_started_records_it_and_closes_the_pane(home: P
     pane = jobs.store.read_record("early")["pane_id"]
     capsys.readouterr()
     assert jobs.stop(["early"]) == 0
-    assert pane not in fake.panes
+    assert pane not in fake.table
     record = jobs.store.read_record("early")
     assert (record["state"], record["exit_code"]) == ("stopped", 143)
     assert "early: stopped (exit 143); pane closed" in capsys.readouterr().out

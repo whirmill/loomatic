@@ -30,8 +30,9 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
   close, prune, remote machines), `mux-job`, `mux-service`, `mux-layout`, `lane-heavy` and
   notifications behave the same on both backends. A change to one of
   them lands on both in the same change, kept honest by a shared core (`mux_lane`, `mux_job.core`,
-  `mux_service.core`, `mux_layout_plan`), one typed lane backend interface (`mux_lane/backend.py`'s
-  `LaneBackend` Protocol, which both lane backends implement and `tools/mux/tests/check_lane_types.py` enforces) and by
+  `mux_service.core`, `mux_layout_plan`), one typed lane provider interface (`mux_provider.py`'s
+  `LaneProvider` Protocol, `LaneBackend` in `mux_lane/backend.py`, which both lane backends, a `RexProvider` and a
+  `HerdrProvider`, implement and `tools/mux/tests/check_lane_types.py` enforces) and by
   tests that run against both fakes. The seams those tests use to run one scenario on either backend are
   `mux_shared.SEAMS` and `mux_shared.seam_env` (each tool's multiplexer CLI variables, pane variables and record
   directory per backend) and `mux_dispatch.core.TOOLS` (what runs the tool on each).
@@ -70,16 +71,23 @@ Each primitive's contract (arguments, return value, errors, timeouts, a gone pan
 holds them to it. The capability query is `mux_provider.has` (and `require`, the exit-69 refusal) over the table below. The generic
 logic of `mux-job` (`mux_job/core.py`), `lane-heavy`'s queued status, the notifier's terminal names and the lane guard
 (`mux_lane/guard.py`, the handler Herdr's pane-state hook passes its events to: [Lanes nobody waits
-on](orchestration-coordination.md#lanes-nobody-waits-on)) call only the provider; `mux-service`, `mux-layout` and the
-rest of the lane engine follow in the later phases of
+on](orchestration-coordination.md#lanes-nobody-waits-on)) call only the provider; the lane engine calls
+`mux_provider.LaneProvider`, the `Provider` primitives and a lane's agents (`look`, `submit`, `wait_state`, `open_lane`,
+`start_agent`, `close_lane`, ...): its backends are the providers themselves (`mux_lane/backend_rex.py`'s `RexBackend`
+is a `RexProvider`, `backend_herdr.py`'s `HerdrBackend` a `HerdrProvider`, on the lane's route), and the event streams
+(`RexStream`, `HerdrStream`) are the providers' (`Provider.events`; a stream's failure carries the code
+`events_unavailable`, readable by `mux_provider.code_of` whatever the tool's error factory). `mux-service` and
+`mux-layout` follow in the later phases of
 [#211](https://github.com/whirmill/loomatic/issues/211). A capability can change what the generic logic does, never
 how: a job's end notifies with `--notify` where the provider shows a program's status by itself (`program-status`,
 Rex), and always where it does not (Herdr). Tests: the provider contract suite
 (`tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and per capability over the Rex and
-Herdr subprocess fakes, the cases every provider keeps alike over the in-memory fake too), the generic suites in process against the in-memory fake provider
+Herdr subprocess fakes, the cases every provider keeps alike over the in-memory fake too, and the lane provider's cases
+over the lane backends and the fake), the generic suites in process against the in-memory fake provider
 (`tools/mux/tests/fakes/fake_provider.py`: `test_mux_job_generic.py`, `test_mux_provider_tools.py`, the lane guard's
-`tools/mux/tests/lane/test_lane_guard.py`), the Herdr provider's own suite (`test_mux_herdr_provider.py`: its
-pane-state hook plugin end to end), and one live smoke
+`tools/mux/tests/lane/test_lane_guard.py`, and the lane engine's `tools/mux/tests/lane/test_lane_generic.py`: start,
+send, wait, watch, read, result, status and close with the fake standing in for each backend), the Herdr provider's own
+suite (`test_mux_herdr_provider.py`: its pane-state hook plugin end to end), and one live smoke
 per provider, `installer/checks/check_provider_smoke.py --provider rex|herdr [--write]` (read-only without `--write`;
 with it, `mux-job` and `mux-service` from the tree in a scratch state directory; it never starts or stops a server;
 `installer/sync.py verify` runs the Herdr one, which replaced `check_herdr_runtime.py`).
@@ -177,7 +185,7 @@ both backends stay installed. With no choice (outside a session, no `MUX_BACKEND
 
 `mux hosts [--json] [--timeout SECONDS]` lists the saved machines of both backends: the Rex hosts (`rex hosts --json
 --autostart=false --timeout=10s`) and the Herdr machines (`herdr machine list --json`). Each backend has one host
-lister (`mux_rex/hosts.py`, `mux_herdr/hosts.py`: `list_hosts(env, timeout)`); `mux_dispatch/hosts.py` runs both in
+lister, its provider's `list_hosts(timeout, env)` (`mux_rex/provider.py`, `mux_herdr/provider.py`); `mux_dispatch/hosts.py` runs both in
 parallel, each bounded at `--timeout` (default 30 s, at most a day) and at 4 MiB of output. It never connects to a
 machine and never starts a server, and it needs no [backend choice](#backend-choice): with none, `backend` is null and
 both backends are still listed.
@@ -738,7 +746,8 @@ bus on a Unix socket).
 
 `lane` on Rex is the lane engine with Rex as its process backend, as on Herdr: the same commands,
 options, records, briefs, waits, ledger and release (one package, the lane engine `mux_lane`, with a backend
-seam in `mux_lane/backend.py`: the `LaneBackend` Protocol that `backend_herdr.py` and `backend_rex.py` implement). A Rex session is the workspace, a window the tab, a block the pane.
+seam in `mux_lane/backend.py`: `mux_provider.LaneProvider`, which `backend_herdr.py`'s `HerdrBackend`, a Herdr provider, and
+`backend_rex.py`'s `RexBackend`, a Rex provider, implement). A Rex session is the workspace, a window the tab, a block the pane.
 What it prints names itself and its multiplexer: every hint says `lane <command>`, a lane's messages
 begin "Rex lane <lane>" (`mux_label()`, the lane's backend) and a watch's "Rex watch". Help, the
 brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `LANE_<X>` settings
@@ -958,11 +967,11 @@ Tests: `tools/mux/tests/lane/test_lane_start.py` (`--resume`) and `tools/mux/tes
 |---|---|
 | `tools/mux/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux` (one file under six names) | `~/.local/bin/` |
 | `tools/mux/lib/mux_dispatch/` | `~/.local/lib/mux/mux_dispatch/` (the backend choice, and `hosts.py`: `mux hosts`, the [machine registry](#machine-registry)) |
-| `tools/mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends, the lane runner, the Rex host lister `hosts.py`, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, the lane backend's bounded, tracked calls and event stream (`bounded_call`, `spawn`), and the PID identity helpers) |
+| `tools/mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends and provider (with the Rex host lister), the lane runner, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, the lane backend's bounded, tracked calls and event stream (`bounded_call`, `spawn`), and the PID identity helpers) |
 | `tools/mux/lib/mux_job/` | `~/.local/lib/mux/mux_job/` (mux-job's backend-neutral core) |
 | `tools/mux/lib/mux_service/` | `~/.local/lib/mux/mux_service/` (mux-service's backend-neutral core: the lifecycle of start, restart, stop, `--machine` and the hidden hooks, records and locks, knobs, exits and respawn backoff, the CLI parser and `list`; `tools/mux/bin/herdr-service`, herdr component, imports it) |
 | `tools/mux/lib/mux_layout_plan.py` | `~/.local/lib/mux/mux_layout_plan.py` (mux-layout's tree planner and the lifecycle of its commands, apply, offload, collect and gather, for both backends; `tools/mux/bin/herdr-layout`, herdr component, imports it) |
-| `tools/mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend and the Herdr machine lister `hosts.py`; `tools/mux/bin/herdr-job`, herdr component, runs it) |
+| `tools/mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend and the Herdr provider, with the Herdr machine lister; `tools/mux/bin/herdr-job`, herdr component, runs it) |
 | `tools/mux/lib/mux_lane/` | `~/.local/lib/mux/mux_lane/` (the lane engine `lane` runs, with its Herdr and Rex backends) |
 | `tools/mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities, each tool's seams and the machine registry's records) |
 | `tools/mux/lib/lane_authority.py` | `~/.local/lib/mux/lane_authority.py`: the retired lane authority guard's always-allow stub, for one release, for the sessions started before the sync (#167) |

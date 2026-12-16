@@ -1011,7 +1011,7 @@ class Seam:
 
 
 # The `lane` records live in the lane state directory whatever the backend (each start record names its backend),
-# and the lane engine's backends are mux_lane/backend_herdr.py and backend_rex.py (the LaneBackend Protocol).
+# and the lane engine's backends are mux_lane/backend_herdr.py and backend_rex.py (providers: mux_provider.LaneProvider).
 # mux-layout on Herdr talks to Herdr's socket (HERDR_SOCKET_PATH), not to a CLI.
 SEAMS: dict[str, dict[str, Seam]] = {
     "lane": {
@@ -1064,7 +1064,7 @@ def seam_env(tool: str, backend: str, bin_dir: str | os.PathLike[str], env: Mapp
 
 # The machine registry -----------------------------------------------------------------------------------------
 # `mux hosts` (mux_dispatch/hosts.py) lists every backend's saved machines through one lister per backend
-# (mux_rex/hosts.py, mux_herdr/hosts.py: list_hosts(env, timeout) -> HostListing). A lister never connects to a
+# (Provider.list_hosts(timeout, env) -> HostListing: mux_rex/provider.py, mux_herdr/provider.py). A lister never connects to a
 # machine and never starts a server. docs/mux.md, Machine registry, documents the JSON these become.
 
 HOST_KINDS = {"rex": "Rex host", "herdr": "Herdr machine"}  # one saved machine of each backend, in messages
@@ -1154,7 +1154,7 @@ def host_listing_json(argv: list[str], backend: str, command: str, timeout: floa
                                  f"cannot list the saved {kind}s: {command} timed out after {timeout:g} s")
     except OutputTooLarge as error:
         return None, HostListing(backend, command, "failed", f"{command} failed: {error}")
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError) as error:  # ValueError: a NUL in argv or env
         return None, HostListing(backend, command, "failed", f"cannot list the saved {kind}s: {error}")
     if missing_status is not None and returncode == missing_status:
         return None, HostListing(backend, command, "missing", f"{argv[0]} exited {missing_status} (not installed)")

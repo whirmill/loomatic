@@ -19,11 +19,16 @@ import shutil
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Self, cast
 
 import mux_shared
-from mux_provider import (ErrorFactory, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
-                          pick_workspace)
+from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, code_of, coded_error, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
+                          Wakeup, pick_workspace)
+
+try:
+    import herdr_events
+except Exception:  # a broken copy must not break its callers: no event stream (they poll)
+    herdr_events = None  # type: ignore[assignment]
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 NOTIFY_MAX = 400  # characters of a notification's body
@@ -33,20 +38,23 @@ CALL_S = 30.0
 STATUS_S = 5.0  # sidebar_status's bound: display only
 HOSTS_COMMAND = "herdr machine list"
 HOSTS_ARGS = ("machine", "list", "--json")
+UNUSABLE_CHARS = re.compile(r"[\s\x00-\x1f\x7f]")  # in an SSH target: whitespace or a control character
 
 
 def usable_target(target: object) -> str | None:
-    """target when ssh can take it as its destination argument: no option-like or blank value."""
+    """target when ssh can take it as its destination argument: a string, stripped, not blank, not option-like,
+    without whitespace or a control character (a NUL would make subprocess refuse the whole argv); else None."""
     if not isinstance(target, str):
         return None
     target = target.strip()
-    return target if target and not target.startswith("-") and not re.search(r"\s", target) else None
+    return target if target and not target.startswith("-") and not UNUSABLE_CHARS.search(target) else None
 
 
 def herdr_hosts_of(data: Any) -> list[Host] | None:
-    """The saved machines of `herdr machine list --json`'s output; None when it is not that shape."""
-    if data is None:
-        return []
+    """The saved machines of `herdr machine list --json`'s output ([{"id", "label", "target", "enabled", ...}]);
+    None when it is not that shape (a JSON null too). Only the rows with a `target` are machines to drive; a row's
+    name is its label, else its id, else its target; a target ssh cannot take as its destination (usable_target) is
+    listed with `ssh_target` None and the reason in `unusable`."""
     if not isinstance(data, list):
         return None
     hosts = []
@@ -60,36 +68,62 @@ def herdr_hosts_of(data: Any) -> list[Host] | None:
     return hosts
 
 
-class HerdrStreamAdapter:
-    """The lane engine's Herdr event bus stream (mux_lane.backend_herdr.HerdrStream, over the server's socket) as a
-    provider EventStream; the stream's failures are the provider's error."""
+EXITS = ("pane_exited", "pane_closed", "pane_moved")
 
-    def __init__(self, panes: list[str], error: ErrorFactory) -> None:
-        from mux_lane.backend_herdr import HerdrStream
-        from mux_lane.errors import LaneError
-        from mux_lane.events import EventsUnavailable
 
+class HerdrStream:
+    """Herdr's event bus (herdr_events, over the server's socket `socket`) about some panes, as Events; `wake_on` lets
+    a Wakeup end a next() at once. Its failures (no herdr_events module, no socket, a refused or dropped subscription)
+    are `error(message, EVENTS_UNAVAILABLE)`."""
+
+    waker: Wakeup | None = None
+    error: ErrorFactory = ProviderError
+    prefix = "herdr events: "  # what its failures' messages start with (the lane engine's stream says it its own way)
+
+    def __init__(self, panes: list[str], socket: Path | None, error: ErrorFactory = ProviderError) -> None:
         self.error = error
-        self._failures: tuple[type[BaseException], ...] = (EventsUnavailable, LaneError, OSError)
+        if herdr_events is None:
+            raise coded_error(error, f"{self.prefix}herdr_events is not available", EVENTS_UNAVAILABLE)
+        if socket is None:
+            raise coded_error(error, f"{self.prefix}no Herdr socket for this session", EVENTS_UNAVAILABLE)
+        subscriptions = [{"type": "pane.agent_status_changed", "pane_id": pane} for pane in panes]
+        subscriptions += [{"type": "pane.exited"}, {"type": "pane.closed"}, {"type": "pane.moved"}]
         try:
-            self._stream = HerdrStream(panes)
-        except self._failures as failure:
-            raise error(f"herdr events: {failure}", None) from None
+            self._events = herdr_events.Subscription(subscriptions, socket)
+        except (herdr_events.EventsUnavailable, OSError) as failure:
+            raise coded_error(error, f"{self.prefix}{failure}", EVENTS_UNAVAILABLE) from None
 
-    def __enter__(self) -> HerdrStreamAdapter:
+    def __enter__(self) -> Self:
         return self
 
+    def wake_on(self, waker: Wakeup) -> None:
+        """Let `waker` end a next() at once (with no event); not with a herdr_events copy that predates it
+        (the follower then keeps its short tick: following.Held.wakes)."""
+        if hasattr(self._events, "wake_on"):
+            self._events.wake_on(waker)
+            self.waker = waker
+
     def __exit__(self, *_: object) -> None:
-        self._stream.__exit__()
+        self._events.close()
 
     def next(self, timeout: float) -> Event | None:
+        assert herdr_events is not None  # __init__ refused without it
         try:
-            event = self._stream.next(timeout)
-        except self._failures as failure:
-            raise self.error(f"herdr events: {failure}", None) from None
+            event = self._events.next(timeout)
+        except (herdr_events.EventsUnavailable, OSError) as failure:
+            raise coded_error(self.error, f"{self.prefix}{failure}", EVENTS_UNAVAILABLE) from None
         if event is None:
             return None
-        return Event(event.kind, set(event.panes), event.state)
+        name = str(event.get("event")).replace(".", "_")
+        data = event.get("data") or {}
+        pane = herdr_events.pane_of(event)
+        if name in EXITS:
+            # A move's event names the pane by its new ID (data.pane.pane_id) and the old one as
+            # data.previous_pane_id; within a workspace the ID stays, across workspaces it changes
+            # (herdr 0.9.5, live). Re-resolve the panes it names.
+            return Event("changed", cast("set[str]", {pane, data.get("previous_pane_id")} - {None}),
+                         moved=name == "pane_moved")
+        return Event("state", cast("set[str]", {pane} - {None}), state=data.get("agent_status"))
 
 
 class HerdrProvider:
@@ -122,10 +156,14 @@ class HerdrProvider:
         hint = f"set {self.cli_names[0]} to its CLI" if self.cli_names else "put herdr on PATH"
         raise self.error(f"herdr not found: install Herdr, or {hint}", None)
 
+    def argv(self, args: tuple[str, ...] | list[str]) -> list[str]:
+        """The argv of one herdr call: this seam's herdr (the lane engine's provider takes the lane's route)."""
+        return [self.binary(), *args]
+
     def herdr(self, *args: str, timeout: float = CALL_S) -> dict[str, Any]:
         """One herdr call: its `result`, or the tool's error with Herdr's error code as the message's tail."""
         try:
-            done = subprocess.run([self.binary(), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            done = subprocess.run(self.argv(args), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                   timeout=timeout, check=False)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise self.error(f"herdr {' '.join(args[:2])}: {error}", None) from None
@@ -141,20 +179,19 @@ class HerdrProvider:
         found = payload.get("error")
         detail: dict[str, Any] = found if isinstance(found, dict) else {}
         code = detail.get("code") or (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[0]
-        failure = self.error(f"herdr {' '.join(args[:2])} failed ({code})", str(code))
-        failure.code = str(code)  # type: ignore[attr-defined]  # whatever the factory, the code is readable
-        raise failure
+        raise coded_error(self.error, f"herdr {' '.join(args[:2])} failed ({code})", str(code))
 
     def pane_info(self, pane: str) -> dict[str, Any] | None:
         """`herdr pane get`'s pane, or None when there is no such pane."""
         try:
             return self.herdr("pane", "get", pane).get("pane") or {}
         except Exception as error:
-            if getattr(error, "code", None) == "pane_not_found":
+            if code_of(error) == "pane_not_found":
                 return None
             raise
 
-    def shell_pid(self, pane: str) -> int | None:
+    def pane_pid(self, pane: str) -> int | None:
+        """The pane's shell PID (its identity), None when Herdr cannot say."""
         try:
             pid = (self.herdr("pane", "process-info", "--pane", pane).get("process_info") or {}).get("shell_pid")
         except Exception:  # noqa: BLE001 - no PID is no identity
@@ -164,7 +201,7 @@ class HerdrProvider:
     def owned(self, ids: Mapping[str, Any], pane: str, found_label: object, label: str) -> bool:
         """Whether `pane` is the recorded one: labeled `label` and its shell the recorded one (pane_pid)."""
         pid = ids.get("pane_pid")
-        return (isinstance(pid, int) and pid > 0 and found_label == label and self.shell_pid(pane) == pid)
+        return (isinstance(pid, int) and pid > 0 and found_label == label and self.pane_pid(pane) == pid)
 
     # identity and workspaces ------------------------------------------------------------------------------
 
@@ -210,7 +247,7 @@ class HerdrProvider:
             self.herdr("pane", "rename", pane, label)
             # The shell's PID is the pane's identity (pane IDs are reused): no PID, no pane, as nothing could ever
             # prove the tab is this program's to close.
-            pid = self.shell_pid(pane)
+            pid = self.pane_pid(pane)
             if pid is None:
                 raise self.error(f"herdr pane process-info names no shell for {pane}", None)
             self.herdr("pane", "run", pane, line)
@@ -259,7 +296,7 @@ class HerdrProvider:
         try:
             self.herdr("pane", "close", pane)
         except Exception as error:
-            if getattr(error, "code", None) != "pane_not_found":
+            if code_of(error) != "pane_not_found":
                 raise
 
     def describe(self, pane: str) -> tuple[str, str]:
@@ -293,7 +330,7 @@ class HerdrProvider:
         """The pane's recent output (`pane read`, printed as plain text)."""
         args = ["pane", "read", pane, "--source", "recent", *(["--lines", str(lines)] if lines else [])]
         try:
-            done = subprocess.run([self.binary(), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            done = subprocess.run(self.argv(args), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                   timeout=CALL_S, check=False)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise self.error(f"herdr pane read: {error}", None) from None
@@ -303,9 +340,7 @@ class HerdrProvider:
             except (json.JSONDecodeError, AttributeError):
                 code = None
             code = str(code) if code else f"exit {done.returncode}"
-            failure = self.error(f"herdr pane read failed ({code})", code)
-            failure.code = code  # type: ignore[attr-defined]  # whatever the factory, the code is readable (herdr())
-            raise failure
+            raise coded_error(self.error, f"herdr pane read failed ({code})", code)
         return done.stdout.rstrip("\n")
 
     # agents and events ------------------------------------------------------------------------------------
@@ -315,7 +350,7 @@ class HerdrProvider:
         try:
             agent = self.herdr("agent", "get", pane).get("agent") or {}
         except Exception as error:
-            if getattr(error, "code", None) in ("agent_not_found", "pane_not_found"):
+            if code_of(error) in ("agent_not_found", "pane_not_found"):
                 return None
             raise
         state = agent.get("agent_status") if isinstance(agent, dict) else None
@@ -326,7 +361,8 @@ class HerdrProvider:
         return self.agent_state(name)
 
     def events(self, panes: list[str]) -> EventStream:
-        return HerdrStreamAdapter(panes, self.error)
+        """Herdr's event bus on the socket of the session this process runs in (HerdrStream)."""
+        return HerdrStream(panes, herdr_events.socket_path() if herdr_events is not None else None, self.error)
 
     # outputs ----------------------------------------------------------------------------------------------
 
@@ -372,14 +408,17 @@ class HerdrProvider:
 
     # machines ---------------------------------------------------------------------------------------------
 
-    def list_hosts(self, timeout: float = 30.0) -> HostListing:
-        """The saved Herdr machines (`herdr machine list --json`): the rows with a target, named by their label, else
-        id, else target; a target ssh cannot take as its destination is listed with `unusable`."""
-        try:
-            binary = self.binary()
-        except Exception:  # noqa: BLE001 - no herdr: the listing is missing
+    def list_hosts(self, timeout: float = 30.0, env: Mapping[str, str] | None = None) -> HostListing:
+        """The saved Herdr machines (`herdr machine list --json`: herdr_hosts_of reads them): the seam's herdr, else
+        herdr on env's PATH (os.defpath without one, as client.find_rex looks for rex). A tool without a seam (mux
+        hosts) reads no variable, as Rex's listing reads none: never HERDR_BIN_PATH, the pane's own herdr."""
+        source = os.environ if env is None else env
+        names = self.cli_names if self.tool in mux_shared.SEAMS else ()
+        binary = next((source[name] for name in names if source.get(name)), None)
+        binary = binary or shutil.which("herdr", path=source.get("PATH", os.defpath))
+        if binary is None:
             return HostListing("herdr", HOSTS_COMMAND, "missing", "herdr not found on PATH")
-        data, failed = host_listing_json([binary, *HOSTS_ARGS], "herdr", HOSTS_COMMAND, timeout)
+        data, failed = host_listing_json([binary, *HOSTS_ARGS], "herdr", HOSTS_COMMAND, timeout, source, empty=[])
         if failed is not None:
             return failed
         hosts = herdr_hosts_of(data)

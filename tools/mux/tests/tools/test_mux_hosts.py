@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`mux hosts [--json]`, the machine registry (mux_dispatch/hosts.py over mux_rex/hosts.py and mux_herdr/hosts.py):
+"""`mux hosts [--json]`, the machine registry (mux_dispatch/hosts.py over the providers' list_hosts):
 its schema, each backend's lister, a missing or failing CLI, no backend chosen; through the launcher, against fake
 rex and herdr. Its consumer, forge-task finish's machine list, is tested in tools/forge/tests/test_machine_list.py."""
 from __future__ import annotations
@@ -15,7 +15,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import mux_herdr.hosts
+import mux_herdr.provider
+import mux_rex.client
+import mux_rex.provider
 import mux_shared
 from fake_mux_fixtures import mux_launchers
 from gate_python import system_path
@@ -251,8 +253,47 @@ class MuxHostsTest(unittest.TestCase):
         (self.bin / "herdr").write_text('#!/bin/sh\necho \'[{"id": "m1", "target": "me@m1"}]\'\n')
         (self.bin / "herdr").chmod(0o755)
         with mock.patch.object(os, "defpath", str(self.bin)):
-            listing = mux_herdr.hosts.list_hosts({"HOME": str(self.home)}, 10)
+            listing = mux_herdr.provider.HerdrProvider("mux-hosts").list_hosts(10, {"HOME": str(self.home)})
         self.assertEqual((listing.status, [host.ssh_target for host in listing.hosts]), ("listed", ["me@m1"]))
+
+    def test_the_herdr_listing_reads_path_never_herdr_bin_path(self) -> None:
+        # As Rex's listing reads no variable: HERDR_BIN_PATH (a Herdr pane's own herdr) is not the registry's CLI.
+        (self.bin / "herdr").write_text('#!/bin/sh\necho \'[{"id": "m1", "target": "me@m1"}]\'\n')
+        (self.bin / "herdr").chmod(0o755)
+        other = self.base / "pane-herdr"
+        other.write_text('#!/bin/sh\necho \'[{"id": "m2", "target": "me@m2"}]\'\n')
+        other.chmod(0o755)
+        listing = mux_herdr.provider.HerdrProvider("mux-hosts").list_hosts(
+            10, {"PATH": str(self.bin), "HOME": str(self.home), "HERDR_BIN_PATH": str(other)})
+        self.assertEqual((listing.status, [host.ssh_target for host in listing.hosts]), ("listed", ["me@m1"]))
+
+    def test_a_target_with_a_nul_or_a_control_character_is_listed_unusable(self) -> None:
+        # "\u0000" is valid inside a JSON string, and subprocess refuses an argv holding a NUL: never an ssh_target.
+        self.rex([{"label": "nul", "endpoints": ["ssh://me@a\u0000b", "ssh://me@nul2"]},
+                  {"label": "bell", "endpoints": ["ssh://me@a\u0007b"]}])
+        self.herdr([{"id": "m1", "label": "nul", "target": "me@a\u0000b"}, {"id": "m2", "target": "me@a\u001bb"},
+                    {"id": "m3", "target": "me@ok"}])
+        hosts = self.registry()["hosts"]
+        self.assertEqual([(row["backend"], row["name"], row["ssh_target"]) for row in hosts], [
+            ("rex", "nul", "me@nul2"), ("rex", "bell", None), ("herdr", "nul", None), ("herdr", "m2", None),
+            ("herdr", "m3", "me@ok")])
+        self.assertEqual(mux_herdr.provider.usable_target("me@a\x00b"), None)
+        self.assertEqual(mux_rex.client.ssh_target("ssh://me@a\x00b"), None)
+        # urlsplit silently drops a tab, a CR or a LF (and strips C0 characters at the ends): rejected before it.
+        for endpoint in ("ssh://me@a\nb", "ssh://me@a\rb", "ssh://me@a\tb", "ssh://me@ab\n", "ssh://me@a b",
+                         "ssh://me@ab/\x7f"):
+            self.assertEqual(mux_rex.client.ssh_target(endpoint), None, repr(endpoint))
+        for target in ("me@a\nb", "me@a\rb", "me@a\tb", "me@a b"):
+            self.assertEqual(mux_herdr.provider.usable_target(target), None, repr(target))
+        self.assertEqual(mux_rex.client.ssh_target("ssh://me@ab"), "me@ab")
+
+    def test_a_listing_command_subprocess_refuses_is_a_failed_listing(self) -> None:
+        # A NUL in its environment (a direct caller's env, never os.environ): the listing fails, nothing raises.
+        self.write_fake("rex")
+        listing = mux_rex.provider.RexProvider("mux-hosts").list_hosts(
+            10, {"PATH": str(self.bin), "HOME": str(self.home), "BAD": "a\x00b"})
+        self.assertEqual(listing.status, "failed")
+        self.assertIn("cannot list the saved Rex hosts", listing.error or "")
 
     def test_the_plain_listing(self) -> None:
         self.rex([{"label": "box3", "endpoints": ["ssh://me@box3"]},
