@@ -305,47 +305,15 @@ def project_of(cwd: str) -> str:
     return Path(cwd).name
 
 
-def rex_where(block: str) -> tuple[str, str]:
-    """(session label, block label) of a Rex block, ('', '') when Rex cannot say within REX_TIMEOUT_S."""
-    def call(*args: str) -> dict:
-        try:
-            done = subprocess.run(["rex", "--autostart=false", f"--timeout={REX_TIMEOUT_S:g}s", *args],
-                                  capture_output=True, text=True, timeout=REX_TIMEOUT_S + 1, stdin=subprocess.DEVNULL)
-            data = json.loads(done.stdout) if done.returncode == 0 else {}
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return {}
-        return data if isinstance(data, dict) else {}
-    info = call("block", "inspect", block, "--json")
-    label = str((info.get("block") or {}).get("label") or "")
-    session = str(info.get("session_id") or "")
-    name = ""
-    if session:
-        rows = call("ls", "--json").get("sessions") or []
-        name = next((str(row.get("label") or "") for row in rows
-                     if isinstance(row, dict) and row.get("session_id") == session), "")
-    return clean(name, 60), clean(label, 60)
+def where_of(provider: str, handle: str) -> tuple[str, str]:
+    """(session or workspace label, block or pane label) of a terminal, through its provider's describe (('', '')
+    when it cannot say within its bound)."""
+    with contextlib.suppress(Exception):
+        import mux_provider  # beside this file (mux component); only a question that names its terminal needs it
 
-
-def herdr_where(pane: str) -> tuple[str, str]:
-    """(workspace label, pane label) of a Herdr pane, ('', '') when Herdr cannot say within REX_TIMEOUT_S."""
-    def call(*args: str) -> dict:
-        try:
-            done = subprocess.run([os.environ.get("HERDR_BIN_PATH") or "herdr", *args], capture_output=True, text=True,
-                                  timeout=REX_TIMEOUT_S, stdin=subprocess.DEVNULL)
-            data = json.loads(done.stdout) if done.returncode == 0 else {}
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return {}
-        result = data.get("result") if isinstance(data, dict) else None
-        return result if isinstance(result, dict) else {}
-    info = call("pane", "get", pane).get("pane") or {}
-    label = str(info.get("label") or "") if isinstance(info, dict) else ""
-    workspace = str(info.get("workspace_id") or "") if isinstance(info, dict) else ""
-    name = ""
-    if workspace:
-        rows = call("workspace", "list").get("workspaces") or []
-        name = next((str(row.get("label") or "") for row in rows
-                     if isinstance(row, dict) and row.get("workspace_id") == workspace), "")
-    return clean(name, 60), clean(label, 60)
+        session, label = mux_provider.provider(provider, "mux-notify").describe(handle)
+        return clean(session, 60), clean(label, 60)
+    return "", ""
 
 
 @dataclass
@@ -362,8 +330,8 @@ def compose(harness_label: str, project: str, body: str, *, block: str = "", kin
     block label; the host), then the question."""
     host = socket.gethostname().split(".")[0]
     terminal, handle = ("Herdr", herdr_pane) if herdr_pane else ("Rex", block)
-    finder = herdr_where if herdr_pane else rex_where
-    session, label = where if where is not None else (finder(handle) if handle else ("", ""))
+    session, label = where if where is not None else (where_of("herdr" if herdr_pane else "rex", handle) if handle
+                                                      else ("", ""))
     if session or label:
         place = f"{terminal} {' / '.join(part for part in (session, label) if part)} on {host}"
     elif handle:

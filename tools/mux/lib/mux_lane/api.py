@@ -58,8 +58,8 @@ def own_pane() -> dict:
 
 
 def own_pane_env() -> str | None:
-    """The caller's pane ID from its environment (HERDR_PANE_ID, REX_BLOCK on Rex)."""
-    return current().own_pane_env()
+    """The caller's pane ID from its environment (the provider's pane_env: HERDR_PANE_ID, REX_BLOCK on Rex)."""
+    return os.environ.get(current().pane_env) or None
 
 
 def panes(local: bool = False) -> list[dict]:
@@ -114,12 +114,13 @@ def shell_pid(pane: str) -> int:
 
 
 def close_pane_id(pane: str) -> None:
-    current().close_pane(pane)
+    """Close a lane's pane: the error, ending "(pane_not_found)", for one already gone (LaneProvider.close_lane)."""
+    current().close_lane(pane)
 
 
 def notify_failure(title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None:
     """A notification on this machine's multiplexer: None when shown, else why not."""
-    return current().notify(title, body, sound=sound, timeout=timeout)
+    return current().notice(title, body, sound=sound, timeout=timeout)
 
 
 def mux_label() -> str:

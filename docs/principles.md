@@ -381,11 +381,15 @@ is a default dependency).
 - known gaps between the backends are tracked as bugs in issue #141.
 
 **Enforced today.** The shared core above (the service and layout lifecycles included: `mux_service.core`,
-`mux_layout_plan`, with thin backend adapters), the lane backend Protocol (`LaneBackend` in
-`tools/mux/lib/mux_lane/backend.py`, checked by `tools/mux/tests/check_lane_types.py`), and mirrored test suites that drive the
-same commands end to end against a fake Rex and a fake Herdr (for example `tools/mux/tests/tools/test_mux_rex_job.py` and its
-mirror `tools/mux/tests/tools/test_mux_herdr_job.py`). One parameterised conformance suite per tool over both fakes, on the
-seams of `mux_shared.SEAMS`, is issue #1's last step.
+`mux_layout_plan`, with thin backend adapters), the lane provider Protocol (`LaneProvider` in
+`tools/mux/lib/mux_provider.py`, `LaneBackend` in `tools/mux/lib/mux_lane/backend.py`, checked by
+`tools/mux/tests/check_lane_types.py`), the generic suites that run each tool's core once in process against the
+in-memory fake provider (for example `tools/mux/tests/tools/test_mux_job_generic.py`), and one provider contract suite,
+`tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and capability parameterized over the Rex
+and Herdr providers on their fakes (with the layout commands over both adapters, the capability table against
+`docs/mux.md` and the seams of `mux_shared.SEAMS`); each provider's own forms in its suite
+(`test_mux_rex_provider.py`, `test_mux_herdr_provider.py`, `tests/lane/test_lane_rex*.py`). The mirrored suites
+retired in #211.
 
 ## 9. Machine-local and secret data stays on the machine
 

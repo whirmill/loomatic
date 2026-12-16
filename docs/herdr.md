@@ -203,7 +203,9 @@ herdr-service stop web
 
 `start` refuses a name whose pane is still open. With `--ready` it waits for a
 matching output line (60 s by default); if the line never appears, it exits 1
-with the last output and leaves the service up for you to inspect. Without
+with the last output and leaves the service up for you to inspect; until a start
+over a recorded service succeeds, `restart` and `stop` go back to the previous
+spec. Without
 `--ready` it waits up to 30 s for the typed command to begin, as on Rex, and
 exits 1 with the pane's last lines if it does not. `herdr-service --help` (and
 `<action> --help`) names every option. `stop` marks
@@ -212,62 +214,66 @@ in the foreground, then closes the pane and checks it is gone. A service that
 ignores Ctrl-C is reported and left alone. A successful stop keeps the launch
 spec in `~/.local/state/herdr-service/` but no pane binding; repeating stop is
 harmless. Only verified service panes are signalled or closed. `herdr-service`
-never splits panes or kills by name. Its records, knobs, exit bookkeeping, CLI
-parser and `list` are the mux component's service core (`mux_service.core`, in
-`~/.local/lib/mux`), shared with `mux-service` on Rex.
+never splits panes or kills by name. Its whole lifecycle and its runner are the
+mux component's service core (`mux_service.core` and `mux_service.runner`, in
+`~/.local/lib/mux`), the same as `mux-service` on Rex, over the Herdr provider.
 
-A service that exits on its own is reported at once. `start`
-types, in the pane's zsh, `{ herdr-service run <name> --token T -- <command> }
-always { herdr-service exited <name> $? --token T --proto 2 }`: `run` starts the
-command and notes a Ctrl-C, and the `always` block runs the exit hook however
-the command ended. The hook records the exit code and time and shows a Herdr
-notification with the code, the last output line (the last one that is not a
-debug line such as `ssh -v`'s `debug1:`, so the real reason shows) and
-`herdr-service restart <name>`; after a `stop` it stays quiet. A pane that goes
-away without `stop` (closed by hand, its shell ended) is reported by the
-laneguard plugin with the same restart command. The command runs as a program
-under `run` (not a shell function or alias).
+A service that exits on its own is reported at once. `start` opens the tab
+with the Herdr provider, whose shell execs the runner (`herdr-service run
+<name> --token T -- <command>`): its PID is then the pane's shell's, the pane's
+identity. The runner runs the command (as a program, not a shell function or
+alias), records each exit and shows a Herdr notification with the code, the
+last output line (the last one that is not a debug line such as `ssh -v`'s
+`debug1:`, so the real reason shows) and `herdr-service restart <name>`; after
+a `stop` it stays quiet. When the command is over for good the pane's shell is
+your login shell. A pane that goes away without `stop` (closed by hand, its
+shell ended) is recorded by the runner's own SIGHUP, else reported by the
+laneguard plugin, with the same restart command.
+
+A pane started by an older herdr-service runs the line it typed into the
+pane's zsh, `{ herdr-service run <name> --token T -- <command> } always
+{ herdr-service exited <name> $? --token T --proto 2 }` (in a `while` loop with
+`--respawn`): its `run`, `exited` and `shell` calls keep working after the
+upgrade (`mux_service.runner`'s hooks of an older pane, recognised by the shell
+identity its record keeps), and so do `stop`, `list`, `restart` and the
+laneguard hook on it, until it is restarted.
 
 A service started from a delegated lane runs its command with that lane's
 markers: the record keeps the lane (`lane`: its name, or `(unnamed)` for a lane
-whose name is gone) and `run` gives the command `LOOMATIC_LANE` (never empty) and
-`LOOMATIC_LANE_SERVICE`. When the command is over, the pane's shell is the lane's
-too: a login shell with the same markers (a hidden `shell` action the `always`
-block runs), as the Rex runner does. `--machine` (or any abbreviation of it)
+whose name is gone) and the runner gives the command `LOOMATIC_LANE` (never empty)
+and `LOOMATIC_LANE_SERVICE`. When the command is over, the pane's shell is the
+lane's too: a login shell with the same markers, as on Rex. `--machine` (or any abbreviation of it)
 forwards the lane's name to the other machine's `herdr-service`, which does the
 same (an older one, which does not know the forwarded option, refuses the start).
 
 Ctrl-C typed by hand in the pane stops the service for good: the
 runner sees it even when the command catches it and exits otherwise (ssh exits
-255), so the hook records "interrupted by hand", never respawns it, and tells
-once if the service was up. `list` shows `exited (..., interrupted by hand
+255), so it records "interrupted by hand", never respawns it, and tells once if
+the service was up. `list` shows `exited (..., interrupted by hand
 (Ctrl-C))`. Ctrl-C during a respawn delay ends the loop the same way.
 
-`--respawn SECONDS` runs the command in a loop instead (`while :; do { run ... }
-always { exited ... --respawn }; ... || break; done`), and never gives up: after
-a run that lasted `MUX_SERVICE_FAST_S` (60 s) it waits SECONDS, after quicker
-exits the wait doubles from SECONDS up to `MUX_SERVICE_BACKOFF_MAX_S` (300 s);
-the hook itself sleeps it, and `list` shows `down, respawn in N s`. Notifications
-come on transitions only: one when the service goes down (the first exit after
-it was up, or after a run of 60 s or more), one when it is back up (its
-`--ready` line matched on a new run, after the marker line `herdr-service:
-<name> run N (...)` that `run` prints then; without `--ready`, once a run lasted
-60 s). `stop` still ends it: the hook sees the stopping mark and breaks the loop.
+`--respawn SECONDS` runs the command again after each exit, and never gives up:
+after a run that lasted `MUX_SERVICE_FAST_S` (60 s) it waits SECONDS, after
+quicker exits the wait doubles from SECONDS up to `MUX_SERVICE_BACKOFF_MAX_S`
+(300 s), and `list` shows `down, respawn in N s`. Notifications come on
+transitions only: one when the service goes down (the first exit after it was
+up, or after a run of 60 s or more), one when it is back up (its `--ready` line
+matched on a new run, after the run's marker line; without `--ready`, once a run
+lasted 60 s). `stop` still ends it: the runner sees the stopping mark.
 
-Before each run `run` prints a header (start time, run number and cwd, the
-command, the restart policy, the stop command), before the marker line; after
-each exit the hook prints one line: the exit code (the signal's name for
+Before each run the runner prints a header (start time, run number and cwd, the
+command, the restart policy, the stop command), then, with `--ready`, the run's
+marker line; after each exit one line: the exit code (the signal's name for
 128 + N) and whether the command runs again. These lines carry the run's token,
-as Rex's runner prints them. Herdr reports the first `--ready` match only: when
-that match is a line carrying the token (the header), `start` reads the pane
-until a line without it matches, the command ends or the timeout passes.
+as on Rex, and only the service's own lines after the marker count for
+`--ready`, so neither the typed line nor the header can match.
 
-The pane is followed by its `svc-<name>` label and shell identity (PID and
-start time). A herdr-layout move changes the pane ID but not the shell; an
-unrelated pane or a restored shell using the old ID is not the service. The
-readiness watcher follows a verified move even if `list` or the close handler
-already recorded it. If the binding changes during `stop`, it may refuse and
-ask you to list or inspect the pane before retrying. Herdr cannot atomically
+The pane is followed by its `svc-<name>` label and shell PID (the runner's; an
+older pane's record keeps its shell's PID and start time). A herdr-layout move
+changes the pane ID but not the shell; an unrelated pane or a restored shell
+using the old ID is not the service, and a pane Herdr cannot name the shell of
+is never acted on. If the record changes during `stop` (a newer start), it
+refuses and asks you to list before retrying. Herdr cannot atomically
 compare pane identity and send keys or close it; a pane can still change
 between verification and the action.
 `start` refuses while a pane with that label is open, even if it cannot verify
@@ -331,14 +337,18 @@ Hermetic tests: `installer/tests/test_package_lists.py`.
 
 Run them with `uv run --locked pytest <files>`. `installer/tests/test_herdr_bootstrap.py`
 covers preferences, key bindings, backup, dry-run and runtime preservation without
-a live server or sound; `tools/mux/tests/tools/test_herdr_layout.py` checks the templates against
-a fake server that enforces Herdr's move rules; `tools/mux/tests/lane/test_lane_core.py` and
+a live server or sound; `tools/mux/tests/tools/test_mux_herdr_provider.py` checks the templates against
+a fake server that enforces Herdr's move rules (the commands over both providers: the provider contract suite's
+layout cases); `tools/mux/tests/lane/test_lane_core.py` and
 `tools/mux/tests/lane/test_lane_*.py` cover `lane`; `installer/tests/test_orchestration.py`
 the orchestration skill and the Codex lane hooks; `tools/mux/tests/tools/test_herdr_autoname.py`
-and `tools/mux/tests/tools/test_herdr_laneguard.py` the two plugins; `tools/mux/tests/tools/test_herdr_service.py`
-`herdr-service`; `tools/mux/tests/tools/test_mux_herdr_job.py` `herdr-job`; `installer/tests/test_herdr_agent_setup.py` the agent-integration step; and
+and `tools/mux/tests/tools/test_mux_herdr_provider.py` the two plugins (laneguard's hook end to end, its handler in
+`tools/mux/tests/lane/test_lane_guard.py`) and `herdr-service` on the panes an older one started (the generic service
+in `tools/mux/tests/tools/test_mux_service_generic.py`); `tools/mux/tests/tools/test_mux_job_generic.py` `herdr-job`'s
+core and `tools/mux/tests/tools/test_mux_provider_contract.py` the Herdr provider's primitives; `installer/tests/test_herdr_agent_setup.py` the agent-integration step; and
 `tools/mux/tests/lane/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
-check. After a Herdr bump, `python3 installer/checks/check_herdr_runtime.py` checks the
+check. After a Herdr bump, `python3 installer/checks/check_provider_smoke.py --provider herdr` (the Herdr
+provider's live smoke, which replaced `check_herdr_runtime.py`, #211) checks the
 installed CLI still has every command, flag, value and JSON field the helpers use
 (lanes, services, jobs, layouts, the plugins, agy lanes, the machine, status and
 config commands), plus herdr-layout's read-only socket methods, and that
@@ -347,8 +357,9 @@ helper modules match the repository (a drift is a warning); it mutates nothing.
 Inside Herdr it uses its own pane; outside Herdr (a Rex pane) it uses the server
 `herdr status server --json` finds running (its first pane), and with none
 running it checks the CLI help only and says so (the expected state on a
-Rex-only machine; it never starts a server). `python3 installer/tests/test_check_herdr_runtime.py`
-covers the three cases with a fake herdr and socket.
+Rex-only machine; it never starts a server), with the Herdr provider's read-only primitives there.
+`installer/tests/test_check_provider_smoke.py` covers the three cases with a fake herdr and socket; the provider
+contract suite (`tools/mux/tests/tools/test_mux_provider_contract.py`) what each primitive does.
 `herdr config check` checks the installed parser. Real OS notification permission, audibility and a restart/
 restore cycle require human validation; no live restart is part of setup.
 

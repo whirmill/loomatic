@@ -83,7 +83,7 @@ else:
 """
 
 FAKE_SERVICE_HERDR = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -119,7 +119,14 @@ elif args[:2] == ["tab", "create"]:
     state["serial"] = state.get("serial", 0) + 1
     n = state["serial"]
     pid, tid = f"w1:p{n}", f"w1:t{n}"
-    panes[pid] = {"tab_id": tid, "label": None, "busy": False}
+    # The tab's shell: it reads the line `pane run` types and evals it (the runner it execs keeps its PID).
+    fifo = state_path.with_name(f"fifo-{os.getpid()}-{n}")
+    os.mkfifo(fifo)
+    shell = subprocess.Popen(["sh", "-c", 'IFS= read -r line < "$FAKE_FIFO"; eval "$line"'],
+                             env={**os.environ, "HERDR_PANE_ID": pid, "FAKE_FIFO": str(fifo)},
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    panes[pid] = {"tab_id": tid, "label": None, "busy": False, "shell": shell.pid, "fifo": str(fifo)}
     save()
     ok({"tab": {"tab_id": tid}, "root_pane": {"pane_id": pid}})
 elif args[:2] == ["pane", "rename"]:
@@ -129,6 +136,9 @@ elif args[:2] == ["pane", "rename"]:
 elif args[:2] == ["pane", "run"]:
     panes[args[2]]["busy"] = True
     save()
+    if panes[args[2]].get("fifo"):
+        with open(panes[args[2]]["fifo"], "w") as typed:
+            typed.write(args[3] + "\\n")
     ok({})
 elif args[:2] == ["pane", "send-keys"]:
     if os.environ.get("FAKE_HERDR_STUBBORN") != "1":
@@ -136,16 +146,22 @@ elif args[:2] == ["pane", "send-keys"]:
         save()
     ok({})
 elif args[:2] == ["pane", "close"]:
-    panes.pop(args[2], None)
+    closed = panes.pop(args[2], None)
     save()
+    if closed and closed.get("shell"):
+        try:
+            os.killpg(closed["shell"], 9)
+        except (ProcessLookupError, PermissionError):
+            pass
     ok({})
 elif args[:2] == ["pane", "process-info"]:
     pane = args[args.index("--pane") + 1]
     if pane not in panes:
         print(json.dumps({"error": {"code": "pane_not_found"}}))
         sys.exit(1)
-    fg = [{"pid": 1001}, {"pid": 101}] if panes[pane].get("busy") else [{"pid": 1001}]
-    ok({"process_info": {"pane_id": pane, "shell_pid": 1001, "foreground_processes": fg}})
+    shell = panes[pane].get("shell", 1001)
+    fg = [{"pid": shell}, {"pid": 101}] if panes[pane].get("busy") else [{"pid": shell}]
+    ok({"process_info": {"pane_id": pane, "shell_pid": shell, "foreground_processes": fg}})
 elif args[:2] == ["pane", "read"]:
     print("fake output")
 elif args[:2] == ["notification", "show"]:
@@ -805,13 +821,13 @@ def test_job_knobs_run_prune_and_core_neutral_only() -> None:
                 f"{label}: HERDR_JOB_AUTO_PRUNE=0 alone suppressed auto-prune instead of being ignored"
             )
 
-        # 4. Exact knob values in both mux_herdr.job.Herdr() and mux_rex.job.Rex().
+        # 4. Exact knob values in both mux_herdr.job.job_core() and mux_rex.job.job_core().
         probe = (
             f"import json, sys; sys.path.insert(0, {str(MUX_LIB)!r}); "
             "from mux_herdr import job as hj; from mux_rex import job as rj; "
             "ks = ('POLL_S', 'STOP_S', 'LOG_MAX_BYTES', 'CLOSE_DELAY_S', 'PRUNE_DONE_H'); "
-            "print(json.dumps({'herdr': {k: hj.Herdr().knob(k) for k in ks}, "
-            "'rex': {k: rj.Rex().knob(k) for k in ks}}))"
+            "print(json.dumps({'herdr': {k: hj.job_core().knob(k) for k in ks}, "
+            "'rex': {k: rj.job_core().knob(k) for k in ks}}))"
         )
         got_neutral = run_probe(probe, {**base_env, "MUX_JOB_POLL_S": "0.25", "MUX_JOB_STOP_S": "3",
                                         "MUX_JOB_LOG_MAX_BYTES": "8192", "MUX_JOB_CLOSE_DELAY_S": "0.1",

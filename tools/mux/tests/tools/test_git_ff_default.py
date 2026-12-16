@@ -367,7 +367,7 @@ class GitFfDefaultTests(unittest.TestCase):
         finally:
             sys.path.remove(str(ROOT / "tools/mux/lib"))
             sys.dont_write_bytecode = written
-        self.assertEqual("/".join(rex_service.Rex.state_parts), "mux-service/rex")
+        self.assertEqual("/".join(rex_service.ENTRY.state_parts), "mux-service/rex")
         self.assertIn('"mux-service/rex"', TOOL.read_text())
 
     def test_another_pane_in_the_checkout_counts_the_caller_never_does(self) -> None:

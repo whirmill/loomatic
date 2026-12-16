@@ -7,7 +7,8 @@ their process hygiene, on tools/mux/tests/fakes/fake_rex_hygiene.py.
   FAKE_HERDR_JSON: Herdr's pane list, agent get and pane close over a JSON state file (Herdr beside Rex);
   FAKE_HERDR_CLI: the herdr CLI of lane's polling path (FAKE_* variables pick its answers);
   FAKE_HERDR_SERVER: a stateful herdr (panes, tabs, agents in FAKE_STATE) for starts, closes and status;
-  FAKE_HERDR_EVENTS: the herdr CLI beside test_herdr_events.py's fake event server; FAKE_CODEX: a codex CLI.
+  FAKE_HERDR_EVENTS: the herdr CLI beside test_herdr_events.py's fake event server; FAKE_CODEX: a codex CLI;
+  FAKE_HERDR_PANES: a stateful herdr CLI whose tabs really run their typed line (the provider contract suite).
 - The hygiene. Each suite's temporary directory carries the run's prefix (temporary_directory, or
   fake_rex_hygiene.mkdtemp), so every fake started from it carries the prefix on its command line: the suite's
   janitor (fake_rex_hygiene.install in setUpModule) kills them if the suite is SIGKILLed, and
@@ -234,6 +235,10 @@ def run(argv):
         split = argv.index("--")
         options, command = argv[(1 if argv[0] == "new" else 2):split], argv[split + 1:]
         session, cwd, first = option(options, "-s"), option(options, "-c"), option(options, "--window")
+        known = state.get("sessions", [{"session_id": state.get("session")}])  # as `ls` lists them
+        if argv[0] == "window" and session and session not in [row["session_id"] for row in known]:
+            print(f'Error: session target "{session}" not found', file=sys.stderr)
+            return 3
         env = dict(os.environ)
         if HOST != "local":  # a terminal on the host: its own state directory, never the caller's
             env["XDG_STATE_HOME"] = os.environ["FAKE_PEER_XDG"]
@@ -281,8 +286,11 @@ def run(argv):
         if block not in blocks:
             return missing(block)
         row = blocks[block]
+        session = row["session"]
+        if block in state.get("stale_inspect", {}):  # set by a test: once, the session it had before it moved
+            session = locked(lambda state: state["stale_inspect"].pop(block))
         print(json.dumps({"block": {"block_id": block, "window_id": row["window_id"], "label": row.get("label")},
-                          "session_id": row["session"]}))
+                          "session_id": session}))
         return 0
     if argv[:2] == ["ls", "--json"]:
         print(json.dumps({"sessions": state.get("sessions", [{"session_id": state["session"], "label": "test"}])}))
@@ -292,6 +300,11 @@ def run(argv):
             [{"id": "host:1", "label": "box2", "endpoints": ["ssh://me@box2.lan"]}]))
         print(json.dumps({"home": {"label": "", "endpoint": "unix:///x", "this_machine": True},
                           "hosts": [{"host": host, "from": "home", "held": False} for host in hosts]}))
+        return 0
+    if argv[:2] == ["window", "ls"]:  # a session's windows, each with its blocks (the provider's list_panes)
+        session = option(argv, "-s")
+        print(json.dumps({"windows": [{**w, "block_ids": [b for b, r in blocks.items() if r["window_id"] == w["window_id"]]}
+                                      for w in state["windows"] if w["session"] == session]}))
         return 0
     if argv[:2] == ["block", "ls"]:
         session = option(argv, "-s")
@@ -372,6 +385,9 @@ def run(argv):
     return 2
 
 
+if os.environ.get("FAKE_REX_RAW_LOG"):  # every call as given, --autostart=false included
+    with open(os.environ["FAKE_REX_RAW_LOG"], "a") as raw:
+        raw.write(json.dumps(sys.argv[1:]) + "\n")
 argv = [w for w in sys.argv[1:] if w != "--autostart=false"]
 # -S HOST (a Rex host: its own state file; only "box2" exists, and FAKE_REX_HOST_DOWN takes it down) and its
 # --timeout; a rex run on the host itself (FAKE_ON_PEER, through the fake ssh) is that host's local server.
@@ -984,6 +1000,183 @@ elif (group, verb) == ("pane", "process-info") and os.environ.get("FAKE_SHELL_PI
 else:
     fail("unexpected")
 """
+
+
+# A stateful herdr (FAKE_HERDR_STATE: workspaces, panes, machines, notices, metadata) whose `tab create` starts a pane
+# shell that waits for its typed line (`pane run`) and runs it as a shell would (exec keeps the PID); `pane send-text`
+# and `pane send-keys` append to the pane's input file, `pane read` prints its output, `agent get` answers the status
+# a test set on the pane (`agent`), `notification show` and `pane report-metadata` are recorded. In the state a test
+# may set `aliases` (a moved pane's former ID -> its ID now, answered as Herdr 0.9.5 does), `no_pid` (process-info
+# names no shell) and `refuse_run` (`pane run` fails with command_too_long).
+FAKE_HERDR_PANES = r'''#!/usr/bin/env python3
+import fcntl, json, os, signal, subprocess, sys
+from pathlib import Path
+
+STATE = Path(os.environ["FAKE_HERDR_STATE"])
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+SHELL = "IFS= read -r line < \"$FAKE_FIFO\"; rm -f \"$FAKE_FIFO\"; eval \"$line\""
+
+
+def fail(code):
+    print(json.dumps({"error": {"code": code}}), file=sys.stderr)
+    return 1
+
+
+def ok(result):
+    print(json.dumps({"result": result}))
+    return 0
+
+
+def option(argv, flag):
+    return argv[argv.index(flag) + 1] if flag in argv else None
+
+
+def row(pane_id, pane):
+    return {"pane_id": pane_id, "tab_id": pane["tab_id"], "workspace_id": pane["workspace_id"], "label": pane["label"]}
+
+
+def foreground(pid):
+    """The processes of the pane's foreground job: its shell's process group (the shell, or what it exec'd, and
+    the children it started)."""
+    rows = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat="], capture_output=True, text=True).stdout
+    found = []
+    for line in rows.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and int(parts[1]) == pid and not parts[2].startswith("Z"):
+            found.append({"pid": int(parts[0])})
+    return found
+
+
+def shell(state, workspace, tab, cwd):
+    """A new pane's shell: it reads one typed line (pane run) and evals it."""
+    state["serial"] += 1
+    pane = f"{workspace}:p{state['serial'] + 1}"
+    fifo = Path(state["dir"]) / f"fifo-{state['serial']}"
+    os.mkfifo(fifo)
+    out = Path(state["dir"]) / f"{pane.replace(':', '_')}.out"
+    inp = Path(state["dir"]) / f"{pane.replace(':', '_')}.in"
+    inp.touch()
+    env = {**os.environ, "HERDR_PANE_ID": pane, "FAKE_FIFO": str(fifo), "FAKE_INPUT": str(inp)}
+    with open(out, "ab") as handle:
+        child = subprocess.Popen(["sh", "-c", SHELL], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=handle,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
+    state["panes"][pane] = {"tab_id": tab or f"{workspace}:t{state['serial'] + 1}", "workspace_id": workspace,
+                            "label": None, "pid": child.pid, "out": str(out), "in": str(inp), "fifo": str(fifo)}
+    state["pids"].append(child.pid)
+    return pane
+
+
+def run(state, argv):
+    panes = state["panes"]
+    alias = state.get("aliases", {})  # a moved pane's former ID, still answered (Herdr 0.9.5) with the pane as it is now
+    if argv[:2] in (["pane", "get"], ["pane", "close"], ["pane", "rename"], ["pane", "run"],
+                    ["pane", "report-metadata"]) and len(argv) > 2 and argv[2] in alias:
+        argv = [*argv[:2], alias[argv[2]], *argv[3:]]
+    if argv[:2] == ["pane", "process-info"] and option(argv, "--pane") in alias:
+        argv = ["pane", "process-info", "--pane", alias[option(argv, "--pane")]]
+    if argv[:2] == ["machine", "list"]:
+        print(json.dumps(state.get("machines", [])))
+        return 0
+    if argv[:2] == ["workspace", "list"]:
+        return ok({"workspaces": state["workspaces"]})
+    if argv[:2] == ["workspace", "create"]:  # a new workspace, with its first tab's idle shell pane
+        label, cwd = option(argv, "--label"), option(argv, "--cwd")
+        workspace = f"w{len(state['workspaces']) + 1}"
+        while workspace in [item["workspace_id"] for item in state["workspaces"]]:
+            workspace += "x"
+        state["workspaces"].append({"workspace_id": workspace, **({"label": label} if label else {})})
+        idle = shell(state, workspace, None, cwd)
+        return ok({"workspace": {"workspace_id": workspace, "label": label}, "tab": {"tab_id": panes[idle]["tab_id"]},
+                   "root_pane": {"pane_id": idle}})
+    if argv[:2] == ["pane", "list"]:
+        return ok({"panes": [row(key, value) for key, value in panes.items()]})
+    if argv[:2] == ["tab", "create"]:
+        workspace, label, cwd = option(argv, "--workspace"), option(argv, "--label"), option(argv, "--cwd")
+        if workspace not in [item["workspace_id"] for item in state["workspaces"]]:
+            return fail("workspace_not_found")
+        if os.environ.get("FAKE_TAB_CREATE_FAILS"):
+            return fail("injected_failure")
+        pane = shell(state, workspace, None, cwd)
+        tab = panes[pane]["tab_id"]
+        return ok({"tab": {"tab_id": tab, "label": label}, "root_pane": {"pane_id": pane, "tab_id": tab}})
+    pane = option(argv, "--pane") if argv[:2] == ["pane", "process-info"] else (argv[2] if len(argv) > 2 else None)
+    if argv[:2] == ["agent", "get"] and pane not in panes:  # `agent get` takes an agent's name too
+        pane = next((key for key, value in panes.items() if value.get("agent") and value.get("agent_name") == pane), pane)
+    if argv[:2] in (["pane", "get"], ["pane", "rename"], ["pane", "process-info"], ["pane", "run"], ["pane", "close"],
+                    ["pane", "send-text"], ["pane", "send-keys"], ["pane", "read"], ["pane", "report-metadata"],
+                    ["agent", "get"]) and pane not in panes:
+        return fail("agent_not_found" if argv[0] == "agent" else "pane_not_found")
+    if argv[:2] == ["pane", "get"]:
+        return ok({"pane": row(pane, panes[pane])})
+    if argv[:2] == ["pane", "rename"]:
+        panes[pane]["label"] = argv[3]
+        return ok({"type": "ok"})
+    if argv[:2] == ["pane", "process-info"]:
+        if state.get("no_pid"):  # a pane whose shell Herdr cannot name
+            return ok({"process_info": {"pane_id": pane}})
+        return ok({"process_info": {"pane_id": pane, "shell_pid": panes[pane]["pid"],
+                                    "foreground_processes": foreground(panes[pane]["pid"])}})
+    if argv[:2] == ["pane", "run"] and state.get("refuse_run"):
+        return fail("command_too_long")
+    if argv[:2] == ["pane", "run"]:
+        with open(panes[pane]["fifo"], "w") as fifo:
+            fifo.write(argv[3] + "\n")
+        return ok({"type": "ok"})
+    if argv[:2] == ["pane", "close"]:
+        try:
+            os.killpg(panes[pane]["pid"], signal.SIGHUP)
+        except ProcessLookupError:
+            pass
+        del panes[pane]
+        return ok({"type": "ok"})
+    if argv[:2] == ["pane", "send-text"]:
+        with open(panes[pane]["in"], "a") as handle:
+            handle.write(argv[3])
+        return ok({"type": "ok"})
+    if argv[:2] == ["pane", "send-keys"]:
+        with open(panes[pane]["in"], "a") as handle:
+            for key in argv[3:]:
+                handle.write("\n" if key == "enter" else f"KEY:{key}\n")
+        if "ctrl+c" in argv[3:]:  # what the terminal does: SIGINT to its foreground job
+            try:
+                os.killpg(panes[pane]["pid"], signal.SIGINT)
+            except (ProcessLookupError, PermissionError):
+                pass
+        return ok({"type": "ok"})
+    if argv[:2] == ["pane", "read"]:
+        text = Path(panes[pane]["out"]).read_text(errors="replace")
+        lines = int(option(argv, "--lines") or 0)
+        print("\n".join(text.splitlines()[-lines:]) if lines else text, end="")
+        return 0
+    if argv[:2] == ["agent", "get"]:
+        if not panes[pane].get("agent"):
+            return fail("agent_not_found")
+        return ok({"agent": {"pane_id": pane, "agent_status": panes[pane]["agent"]}})
+    if argv[:2] == ["pane", "report-metadata"]:
+        state.setdefault("metadata", []).append(argv[2:])
+        return ok({"type": "ok"})
+    if argv[:2] == ["notification", "show"]:
+        state.setdefault("notices", []).append([argv[2], option(argv, "--body"), option(argv, "--sound")])
+        return ok({"type": "ok"})
+    print(f"fake herdr: unexpected {argv}", file=sys.stderr)
+    return 2
+
+
+def main(argv):
+    with open(STATE.with_suffix(".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(STATE.read_text())
+        with open(state["log"], "a") as log:
+            log.write(json.dumps(argv) + "\n")
+        code = run(state, argv)
+        scratch = STATE.with_name(STATE.name + ".tmp")
+        scratch.write_text(json.dumps(state))
+        os.replace(scratch, STATE)
+    return code
+
+
+sys.exit(main(sys.argv[1:]))
+'''
 
 
 FAKE_CODEX = """#!/bin/sh

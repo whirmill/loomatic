@@ -44,8 +44,8 @@ DEFAULT_BRANCHES = {"main", "master", "trunk", "develop"}
 
 
 def herdr(*args: str) -> dict:
-    """A Herdr call's result; the same as laneguard's herdr() (each plugin is installed on its own, without the
-    Herdr library), kept equal by scripts/test_herdr_laneguard.py."""
+    """A Herdr call's result (the plugin is installed on its own, without the Herdr library; laneguard calls the
+    Herdr provider, mux_herdr.provider, through the lane library)."""
     binary = os.environ.get("HERDR_BIN_PATH") or "herdr"
     result = subprocess.run([binary, *args], capture_output=True, text=True, timeout=10)
     value = json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else {}

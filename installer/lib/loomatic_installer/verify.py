@@ -3,8 +3,9 @@
   sync.py verify [--changed [REF]]
 
 Each probe checks a harness or tool as installed on this machine: the Pi node checks, check_claude_runtime.py (the
-pinned claude only), check_worktrunk_runtime.py, check_antigravity_runtime.py (offline), check_herdr_runtime.py and
-check_rex_runtime.py (offline, never starting a Rex server). Without --changed every probe runs; with --changed [REF]
+pinned claude only), check_worktrunk_runtime.py, check_antigravity_runtime.py (offline), check_provider_smoke.py --provider herdr (the
+Herdr provider's live smoke, read-only: it replaced check_herdr_runtime.py, #211) and check_rex_runtime.py (offline,
+never starting a Rex server). Without --changed every probe runs; with --changed [REF]
 (default origin/main, uncommitted work included; with HEAD at REF, as on main after a merge, since HEAD's first
 parent) only those the paths changed since REF call for (RUNTIME; a change of the manifest or installer/mise.toml counts
 when its diff names the tool as a whole word): a promotion pull request's workstation gate, as `check_all.py --changed --runtime-only` ran them
@@ -121,7 +122,7 @@ RUNTIME = {
     # Both backends' checks cover all of MUX: their own packages, and the shared modules' installed copies; Herdr's
     # also covers its launchers and plugins (herdr/bin and herdr/plugins before #174).
     "herdr": (("dotfiles/herdr/", *MUX, "tools/mux/bin/herdr-", "tools/mux/herdr-plugins/",
-               "tools/helpers/bin/via-mac-egress", f"{CHECKS}check_herdr_runtime.py", HARNESS_CONFIG),
+               "tools/helpers/bin/via-mac-egress", f"{CHECKS}check_provider_smoke.py", HARNESS_CONFIG),
               "herdr"),
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
     "antigravity": (("dotfiles/antigravity/", "skills/",
@@ -136,6 +137,8 @@ RUNTIME = {
 PIN_FILES = ("installer/manifest.toml", "installer/mise.toml")
 # probe -> the command it needs on PATH, when not named after the probe
 COMMANDS = {"worktrunk": "wt", "antigravity": "agy"}
+# probe -> its command line under installer/checks, when not check_<name>_runtime.py
+SCRIPTS = {"herdr": ("check_provider_smoke.py", "--provider", "herdr")}
 PI_CHECKS = ("check_pi_runtime.mjs", "check_pi_packages.mjs", "check_pi_engram_extension.mjs", "check_pi_render.mjs",
              "check_pi_background.mjs")
 
@@ -211,7 +214,8 @@ def runtime_checks(root: Path, ref: str | None, env: dict[str, str],
             skipped.append(name)
             continue
         else:
-            run([sys.executable, str(root / CHECKS / f"check_{name}_runtime.py")], env=env, retries=retries)
+            script, *arguments = SCRIPTS.get(name, (f"check_{name}_runtime.py",))
+            run([sys.executable, str(root / CHECKS / script), *arguments], env=env, retries=retries)
         passed.append(name)
     print(runtime_summary(ref, passed, skipped))
     return passed, skipped

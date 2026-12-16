@@ -13,12 +13,10 @@ start time. Standard library only, plus mux_shared (the bundled CLI's path).
 """
 from __future__ import annotations
 
-import calendar
 import json
 import os
 import shutil
 import subprocess
-import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -31,7 +29,7 @@ UNREACHABLE = 4  # ...for a server it could not reach (a host down, the network 
 NO_AUTOSTART = "--autostart=false"
 SCOPE_ENV = ("REX_BLOCK", "REX_SESSION")
 REX_APP_BIN = mux_shared.REX_APP_BIN  # Rex's bundled CLI on macOS, relative to the home directory
-LSTART_FORMAT = "%a %b %d %H:%M:%S %Y"  # `ps -o lstart=` with LC_ALL=C
+LSTART_FORMAT = mux_shared.LSTART_FORMAT
 DEFAULT_TIMEOUT_S = 30.0
 
 
@@ -77,16 +75,21 @@ def command(binary: str, *args: str, route: Iterable[str] = ()) -> list[str]:
 # Rex hosts ----------------------------------------------------------------------------------
 
 def ssh_target(endpoint: str) -> str | None:
-    """`user@host` for ssh://user@host (the URI itself when it has a port, which ssh accepts); else None."""
+    """`user@host` for ssh://user@host (the URI itself when it has a port, which ssh accepts); else None (no ssh://
+    URI, no host, an option-like one, or whitespace or a control character in it)."""
     if not endpoint.lower().startswith("ssh://"):
+        return None
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in endpoint):
+        # Whitespace or a control character (a NUL would make subprocess refuse the argv); checked before urlsplit,
+        # which silently drops a tab, a CR or a LF anywhere in the URL and strips the C0 characters at its ends.
         return None
     try:
         parts = urlsplit(endpoint)
         port = parts.port
     except ValueError:
         return None
-    if not parts.hostname or parts.netloc.startswith("-") or any(char.isspace() for char in parts.netloc):
-        return None
+    if not parts.hostname or parts.netloc.startswith("-"):
+        return None  # no host, or option-like
     return f"ssh://{parts.netloc}" if port else parts.netloc
 
 
@@ -204,13 +207,18 @@ class Client:
             raise self.error(self.missing, None)
         return found
 
-    def run(self, *args: str, timeout: float = DEFAULT_TIMEOUT_S, keep_scope: bool = False) -> str:
-        """Run a rex command and return its stdout; a failure raises the client's error with rex's status.
+    def run(self, *args: str, timeout: float = DEFAULT_TIMEOUT_S, keep_scope: bool = False,
+            route: Iterable[str] = ()) -> str:
+        """Run a rex command (stdin closed) and return its stdout; a failure raises the client's error with rex's
+        status (None when it did not run or timed out).
 
-        Explicit block-targeted calls strip REX_BLOCK and REX_SESSION; caller-identity calls keep them."""
+        Explicit block-targeted calls strip REX_BLOCK and REX_SESSION; caller-identity calls keep them. `route`
+        (global options such as `--timeout=3s`) goes before the command, so the command is still judged by its
+        own words."""
         try:
-            done = subprocess.run(command(self.binary(), *args), capture_output=True, text=True, timeout=timeout,
-                                  check=False, env=scope_env(args, keep_scope=keep_scope))
+            done = subprocess.run(command(self.binary(), *args, route=route), stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=timeout, check=False,
+                                  env=scope_env(args, keep_scope=keep_scope))
         except (OSError, subprocess.TimeoutExpired) as error:
             raise self.error(f"rex {call_name(args)}: {error}", None) from None
         if done.returncode != 0:
@@ -218,8 +226,9 @@ class Client:
                              done.returncode)
         return done.stdout
 
-    def json(self, *args: str, keep_scope: bool = False) -> dict[str, Any]:
-        text = self.run(*args, keep_scope=keep_scope)
+    def json(self, *args: str, keep_scope: bool = False, timeout: float = DEFAULT_TIMEOUT_S,
+             route: Iterable[str] = ()) -> dict[str, Any]:
+        text = self.run(*args, keep_scope=keep_scope, timeout=timeout, route=route)
         return parse_object(text, lambda: self.error(f"rex {call_name(args)}: output is not JSON", None))
 
     def block_open(self, block: str | None) -> bool:
@@ -258,35 +267,7 @@ def ps_env() -> dict[str, str]:
     return {**os.environ, "LC_ALL": "C", "TZ": "UTC"}
 
 
-def pid_identity(pid: Any) -> tuple[bool, str]:
-    """(alive_not_zombie, lstart) via `ps -o stat=,lstart=` (macOS BSD ps + Linux procps-ng, UTC)."""
-    if not pid_alive(pid):
-        return False, ""
-    try:
-        done = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True, text=True,
-                              timeout=10, check=False, env=ps_env())
-    except (OSError, subprocess.TimeoutExpired):
-        return True, ""
-    line = done.stdout.strip()
-    if done.returncode != 0 or not line:
-        return False, ""
-    parts = line.split(None, 1)
-    if parts[0].startswith("Z"):
-        return False, ""
-    return True, parts[1].strip() if len(parts) == 2 else ""
-
-
-def pid_started(pid: Any) -> str:
-    """Process start timestamp in UTC (`ps -o lstart=`), or "" if gone."""
-    alive, started = pid_identity(pid)
-    return started if alive else ""
-
-
-def parse_lstart(value: Any) -> int | None:
-    """Parse a UTC `ps -o lstart=` timestamp into epoch seconds, or None if unparseable."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        return calendar.timegm(time.strptime(value.strip(), LSTART_FORMAT))
-    except ValueError:
-        return None
+# The runner identity of mux-service (its runner's PID and start time) is mux_shared's, for every provider.
+pid_identity = mux_shared.pid_identity
+pid_started = mux_shared.pid_started
+parse_lstart = mux_shared.parse_lstart

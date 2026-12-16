@@ -10,10 +10,12 @@ chosen, `lane` has none (there is no built-in one): such a call exits 2 with no_
 `ctx.BACKEND` holds the backend of the record the process works on (`state.set_machine` sets it
 with the machine route); None means the launcher's (`ctx.LAUNCHER_BACKEND`).
 
-LaneBackend is the one interface both backends implement (HerdrBackend in backend_herdr.py, RexBackend in
-backend_rex.py), and EventStream the one their `subscribe` returns: named() is typed with it, so
-scripts/check_lane_types.py (basedpyright) fails when either backend drifts from it. A backend's `capabilities`
-are mux_shared.CAPABILITIES[name] (docs/mux.md, Capability differences). Everything the engine asks of a lane's
+The backends are providers (mux_provider.py): HerdrBackend (backend_herdr.py) is a HerdrProvider and RexBackend
+(backend_rex.py) a RexProvider, built for the tool "lane" with its error factory (events.provider_error), on the lane's
+route; both keep mux_provider.LaneProvider (LaneBackend here), the Provider primitives and a lane's agents, and their
+event streams are the providers' (RexStream, HerdrStream: Provider.events). named() is typed with it, so
+scripts/check_lane_types.py (basedpyright) fails when either drifts from it. A backend's `capabilities` are
+mux_shared.CAPABILITIES[name] (docs/mux.md, Capability differences). Everything the engine asks of a lane's
 multiplexer goes through these members; a backend's own extras (Rex's block_of, rex_host, host_session) are
 reached only where the engine has already branched on that backend.
 """
@@ -22,19 +24,13 @@ from __future__ import annotations
 import contextlib
 import os
 from collections.abc import Iterator
-from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Self
 
 import mux_shared
-from mux_shared import Capability
+from mux_provider import Event, EventStream, LaneProvider  # noqa: F401  (the provider interface's, for the engine)
 
 from . import ctx
 from .errors import LaneError
-
-if TYPE_CHECKING:
-    from .events import Waker
 
 NAMES = mux_shared.BACKEND_NAMES
 # Each backend's `label`, readable without importing the backend's module (`lane --help` names it).
@@ -64,101 +60,8 @@ def pick_workspace(rows: list, value: str, key: str, what: str, listing: str) ->
     return matches[0][key]
 
 
-@dataclass
-class Event:
-    """One normalized event about lane panes.
-
-    kind "state": the agent in `panes` reports `state` (`note`: a harness error or dialog text);
-    kind "changed": the panes exited, closed or moved (`moved`: a Herdr pane move; `closed`: a Rex block
-    closed; `destroyed`: the Rex session destroyed, whose blocks may be among `panes` with no `block_closed`
-    of their own), so a follower asks again where and in what state each lane's agent is.
-    `updated_at`: when the harness made the report (Rex's record time, timezone-aware; None on Herdr).
-    """
-    kind: str
-    panes: set[str] = field(default_factory=set)
-    state: str | None = None
-    note: str | None = None
-    moved: bool = False
-    closed: bool = False
-    updated_at: datetime | None = None
-    destroyed: str | None = None
-
-
-class EventStream(Protocol):
-    """A backend's stream of normalized events about lane panes (HerdrStream, RexStream), a context manager.
-
-    next() waits up to `timeout` seconds for one Event (None: none came, or a Waker set by wake_on ended the wait).
-    A stream may also have `follow(panes) -> bool` (Rex: follow other panes on the same stream) and a `waker`
-    attribute once wake_on took effect; the follower (following.Held) reads both with getattr."""
-
-    def __enter__(self) -> Self: ...
-
-    def __exit__(self, *_: object) -> None: ...
-
-    def next(self, timeout: float) -> Event | None: ...
-
-    def wake_on(self, waker: Waker) -> None: ...
-
-
-class LaneBackend(Protocol):
-    """What the lane engine asks of a lane's multiplexer (docs/mux.md, lane on Rex; the Herdr backend is the
-    reference). Pane IDs are Herdr pane IDs or Rex block IDs (`block:<id>`); every LaneError a member raises is
-    the multiplexer's refusal, with its code at the end of the message where it has one."""
-
-    name: str  # "herdr" | "rex": the key of NAMES, LABELS and mux_shared.CAPABILITIES
-    label: str  # "Herdr" | "Rex", in messages
-    unresponsive: str  # the error code of a call the multiplexer did not answer in time
-    restores_identity: bool  # a look gives a restarted harness its lane name back (`send` looks first)
-    capabilities: frozenset[Capability]  # mux_shared.CAPABILITIES[name]
-
-    # identity
-    def own_pane(self) -> dict: ...
-
-    def own_pane_env(self) -> str | None: ...
-
-    def resolve_workspace(self, value: str) -> str: ...
-
-    def panes(self, local: bool = False) -> list[dict]: ...
-
-    # agents
-    def look(self, lane: str, *, restore: bool = True,
-             record: dict | None = None) -> tuple[str | None, str | None, str | None, str | None]: ...
-
-    def restore_identity(self, lane: str, record: dict | None = None) -> bool: ...
-
-    def agent_name(self, pane: str, local: bool = False) -> str | None: ...
-
-    def named_agent(self, name: str) -> str | None: ...
-
-    def wait_state(self, target: str, until: tuple[str, ...] | None,
-                   timeout_ms: int) -> tuple[str | None, str | None]: ...
-
-    def submit(self, lane: str, text: str) -> tuple[str | None, str, str | None]: ...
-
-    def screen_lines(self, name: str) -> list[str] | None: ...
-
-    def screen_text(self, lane: str, lines: int | None) -> tuple[str | None, str | None]: ...
-
-    def send_keys(self, target: str, *keys: str) -> None: ...
-
-    def shell_pid(self, pane: str) -> int: ...
-
-    # lifecycle
-    def open_lane(self, name: str, workspace: str, cwd: str, created: dict | None, *, moved_cwd: bool,
-                  env: dict[str, str], argv: list[str], generation: str) -> dict: ...
-
-    def start_agent(self, name: str, kind: str, pane: str, env: dict[str, str], argv: list[str]) -> None: ...
-
-    def close_pane(self, pane: str) -> None: ...
-
-    def notify(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None: ...
-
-    # events
-    def events_unavailable(self) -> str | None: ...
-
-    def check_events(self) -> None: ...
-
-    def subscribe(self, panes: list[str]) -> EventStream: ...
+# The lane engine's provider interface: mux_provider.LaneProvider (Provider and a lane's agents), its one definition.
+LaneBackend = LaneProvider
 
 
 _INSTANCES: dict[str, LaneBackend] = {}

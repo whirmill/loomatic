@@ -11,10 +11,11 @@ Herdr. Rex and Herdr are peers: inside a session that session decides, outside o
 | `lane` | the lane engine (`mux_lane`) in-process | the lane engine in-process too: [lane on Rex](#lane-on-rex) |
 | `lane-heavy` | `mux_heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `mux_heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots and one first-come, first-served queue for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#heavy-commands-and-machine-load)) |
 | `mux-layout` | `herdr-layout` | `mux_rex.layout`: both thin adapters (`HerdrLayout`, `RexLayout`) over `mux_layout_plan`, the planner and the commands' lifecycle |
-| `mux-service` | `herdr-service` | `mux_rex.service`: both thin adapters over `mux_service.core`, which holds the lifecycle |
+| `mux-service` | `herdr-service` | `mux_rex.service`: both thin entries over `mux_service.core` (the lifecycle) and `mux_service.runner` (the runner), on their provider |
 | `mux-job` | `herdr-job` (`mux_herdr.job`) | `mux_rex.job`: both over `mux_job.core`, [mux-job](#mux-job) |
 | `mux backend [--json]` | which backend, and why (its source) | |
 | `mux backend set rex\|herdr` | this machine's choice, in `~/.config/mux/config.toml` | |
+| `mux hosts [--json]` | the [machine registry](#machine-registry): every backend's saved machines, Rex hosts and Herdr machines | |
 | `mux notify on\|off\|status\|test` | the [root notifier](notify.md): forward a root session's questions to an ntfy server | |
 
 A Rex module that is missing makes its command exit 69 on the Rex backend; all of
@@ -29,8 +30,9 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
   close, prune, remote machines), `mux-job`, `mux-service`, `mux-layout`, `lane-heavy` and
   notifications behave the same on both backends. A change to one of
   them lands on both in the same change, kept honest by a shared core (`mux_lane`, `mux_job.core`,
-  `mux_service.core`, `mux_layout_plan`), one typed lane backend interface (`mux_lane/backend.py`'s
-  `LaneBackend` Protocol, which both lane backends implement and `tools/mux/tests/check_lane_types.py` enforces) and by
+  `mux_service.core`, `mux_layout_plan`), one typed lane provider interface (`mux_provider.py`'s
+  `LaneProvider` Protocol, `LaneBackend` in `mux_lane/backend.py`, which both lane backends, a `RexProvider` and a
+  `HerdrProvider`, implement and `tools/mux/tests/check_lane_types.py` enforces) and by
   tests that run against both fakes. The seams those tests use to run one scenario on either backend are
   `mux_shared.SEAMS` and `mux_shared.seam_env` (each tool's multiplexer CLI variables, pane variables and record
   directory per backend) and `mux_dispatch.core.TOOLS` (what runs the tool on each).
@@ -45,6 +47,56 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
 
 Known gaps against this rule are tracked in [#141](https://github.com/whirmill/loomatic/issues/141); they are bugs
 to fix, not capabilities.
+
+### Providers
+
+Rex and Herdr are two providers of one interface, `mux_provider.Provider` (`tools/mux/lib/mux_provider.py`, a typed
+Protocol that `tools/mux/tests/check_lane_types.py` checks): `mux_rex/provider.py`'s `RexProvider` and
+`mux_herdr/provider.py`'s `HerdrProvider` are thin adapters over the `rex` and `herdr` CLIs. `mux backend set` and
+`MUX_BACKEND` choose the provider (`mux_provider.select`, the [backend choice](#backend-choice)); `mux_provider.provider`
+builds one for a tool's seam. Its primitives:
+
+| Group | Primitives |
+|---|---|
+| identity | `own_ids` (this process's terminal), `own_workspace`, `resolve_workspace` (an ID or a unique label: its ID), `workspaces` (every workspace's ID and label) |
+| panes | `open_pane` (a pane, on Rex a window, labeled, unfocused, running a command; a gone workspace is the `WORKSPACE_GONE` error), `open_workspace` (a new workspace, unfocused, whose one pane runs a command: `rex new`, or Herdr's workspace with its idle shell pane closed), `pane_busy` (a program, not the pane's shell, holds its foreground), `locate` (a recorded pane where it is now, a moved Herdr pane followed by its label and shell PID; none once gone), `pane_alive` (the ID only: never proof the pane is still the program's), `list_panes` (one workspace, or every one), `close_pane`, `describe` (its workspace's and its own label) |
+| input and screen | `send_text`, `send_keys`, `capture` |
+| agents | `agent_state`, `named_agent_state` (the agent called so, wherever its pane moved: Herdr; none on Rex, which names no agents), `events` (the event stream about some panes) |
+| outputs | `notify` (a notification: Herdr's, its body's first and last lines cut at 400 characters unless `whole`, as the lane guard's and mux-service's notices ask; or OSC 9 on Rex), `sidebar_status` (a program's status beside its pane: OSC 7501 on Rex, pane metadata on Herdr) |
+| layout | `layout` (the tab layout around a pane, `mux_layout_plan.LayoutBackend`: Rex's control API, Herdr's server socket), which `mux-layout`'s commands run on |
+| machines | `list_hosts` (the saved machines, as [`mux hosts --json`](#backend-choice)'s host records: `backend`, `name`, `id`, `enabled`, `ssh_target`, `unusable`) |
+| presentation | `where`, `read_hint` (a listed pane and how to read it), `agent_read_hint` (how to read a named agent, for a notice: `herdr [--machine M] agent read`, or `lane read` on Rex), `child_env` |
+
+Each primitive's contract (arguments, return value, errors, timeouts, a gone pane, what "alive" means) is the
+`Provider` docstring in `mux_provider.py`; every provider, the in-memory fake included, keeps it, and the contract suite
+holds them to it. The capability query is `mux_provider.has` (and `require`, the exit-69 refusal) over the table below. The generic
+logic of `mux-job` (`mux_job/core.py`), `mux-service` (`mux_service/core.py`: the lifecycle; `mux_service/runner.py`:
+the runner in the service's pane), `mux-layout` (`mux_layout_plan`'s commands over `Provider.layout`), `lane-heavy`'s
+queued status, the notifier's terminal names and the lane guard (`mux_lane/guard.py`, the handler Herdr's pane-state
+hook passes its events to: [Lanes nobody waits on](orchestration-coordination.md#lanes-nobody-waits-on)) call only the
+provider; the lane engine calls `mux_provider.LaneProvider`, the `Provider` primitives and a lane's agents (`look`,
+`submit`, `wait_state`, `open_lane`, `start_agent`, `close_lane`, ...): its backends are the providers themselves
+(`mux_lane/backend_rex.py`'s `RexBackend` is a `RexProvider`, `backend_herdr.py`'s `HerdrBackend` a `HerdrProvider`, on
+the lane's route), and the event streams (`RexStream`, `HerdrStream`) are the providers' (`Provider.events`; a stream's
+failure carries the code `events_unavailable`, readable by `mux_provider.code_of` whatever the tool's error factory).
+Every tool is on the interface ([#211](https://github.com/whirmill/loomatic/issues/211)). A capability can change what the generic logic does, never
+how: a job's end notifies with `--notify` where the provider shows a program's status by itself (`program-status`,
+Rex), and always where it does not (Herdr); a service's runner reports its state as a program status where the
+provider shows one (an OSC 9 notice beside a failure), and tells each transition as a notification where it does not. Tests: the provider contract suite
+(`tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and per capability over the Rex and
+Herdr subprocess fakes, the cases every provider keeps alike over the in-memory fake too, and the lane provider's cases
+over the lane backends and the fake; the layout commands over both adapters; the capability table and the seams), the
+generic suites in process against the in-memory fake provider (`tools/mux/tests/fakes/fake_provider.py`:
+`test_mux_job_generic.py`, whose end-to-end cases run the runner in panes of `fakes/fake_running_provider.py`,
+`test_mux_service_generic.py`, `test_mux_layout_generic.py`, `test_mux_provider_tools.py`, the lane guard's
+`tools/mux/tests/lane/test_lane_guard.py`, and the lane engine's `tools/mux/tests/lane/test_lane_generic.py`: start,
+send, wait, watch, read, result, status and close with the fake standing in for each backend), each provider's own
+suite (`test_mux_rex_provider.py`: mux-layout on Rex; `test_mux_herdr_provider.py`: its pane-state hook plugin end to
+end, herdr-layout, herdr-service on the panes an older one started; the Rex lane engine's
+`tools/mux/tests/lane/test_lane_rex*.py`), and one live smoke
+per provider, `installer/checks/check_provider_smoke.py --provider rex|herdr [--write]` (read-only without `--write`;
+with it, `mux-job` and `mux-service` from the tree in a scratch state directory; it never starts or stops a server;
+`installer/sync.py verify` runs the Herdr one, which replaced `check_herdr_runtime.py`).
 
 ### Capability differences
 
@@ -135,6 +187,55 @@ both backends stay installed. With no choice (outside a session, no `MUX_BACKEND
   with records under both), the command exits 2 with the fix. A listing with nothing recorded answers empty.
 - `--help` works: `lane --help` is the engine's own help, and the other tools name each backend's.
 
+## Machine registry
+
+`mux hosts [--json] [--timeout SECONDS]` lists the saved machines of both backends: the Rex hosts (`rex hosts --json
+--autostart=false --timeout=10s`) and the Herdr machines (`herdr machine list --json`). Each backend has one host
+lister, its provider's `list_hosts(timeout, env)` (`mux_rex/provider.py`, `mux_herdr/provider.py`); `mux_dispatch/hosts.py` runs both in
+parallel, each bounded at `--timeout` (default 30 s, at most a day) and at 4 MiB of output. It never connects to a
+machine and never starts a server, and it needs no [backend choice](#backend-choice): with none, `backend` is null and
+both backends are still listed.
+`forge-task finish` reads it for its [saved machine list](orchestration.md#the-saved-machine-list-rex-hosts-and-herdr-machines).
+
+`--json` prints one document, schema 1 (a change that removes or retypes a key raises `schema`):
+
+```json
+{
+  "schema": 1,
+  "backend": "rex",
+  "listings": {
+    "rex": {"command": "rex hosts", "status": "listed", "error": null},
+    "herdr": {"command": "herdr machine list", "status": "missing", "error": "herdr not found on PATH"}
+  },
+  "hosts": [
+    {"backend": "rex", "name": "box3", "id": "host:01a2", "enabled": true, "ssh_target": "me@box3", "unusable": null},
+    {"backend": "rex", "name": "tailnet", "id": null, "enabled": true, "ssh_target": null,
+     "unusable": "no ssh:// endpoint to drive it over SSH (endpoints: tailnet.example)"}
+  ]
+}
+```
+
+- `"backend"`: this machine's backend as `mux backend` picks it; null with no choice, or with an invalid one (a
+  `MUX_BACKEND` or `config.toml` value that is no backend: `mux backend` reports it, `mux hosts` warns on stderr).
+- `"listings"`: one entry per backend, always both. `"command"` names the listing; `"status"` is `"listed"`,
+  `"missing"` (its CLI is not installed, or the managed rex shim exits 127 without Rex.app) or `"failed"` (it exited
+  non-zero, timed out, printed more than 4 MiB, no JSON or JSON of another shape, a literal `null` included; an
+  empty output is no hosts); `"error"` says why when not listed.
+- `"hosts"`: Rex hosts, then Herdr machines (a fixed order, not a preference), each backend's in its own order, never
+  merged: a machine both backends saved appears twice. `"name"` is the backend's label (a Herdr row without one: its
+  id, else its target); `"id"` the backend's own key (Rex's host id, the `herdr machine` id) or null; `"enabled"`
+  false for a host disabled there (`enabled: false`, or `disabled: true` on a Rex host); `"ssh_target"` the SSH
+  destination that drives it, or null with the reason in `"unusable"`: a Rex host is driven through its first usable
+  `ssh://` endpoint, a Herdr machine through its target, and an option-like or blank target is never passed to ssh.
+  Rex's `home` entry (the machine the list comes from) and a row marked `this_machine` are not listed. No key reports
+  whether a machine is reachable: neither listing knows without connecting.
+
+Exit status: 0; 1 when a listing failed; 69 when neither CLI is installed, or the chosen backend's is not. Each
+missing or failed listing is one line on stderr, and `--json` prints the document whatever the status. Without
+`--json`, one line per host (backend, name, SSH target or `-`, and why it is disabled or unusable).
+
+Tests: `tools/mux/tests/tools/test_mux_hosts.py`; its consumer, `tools/forge/tests/test_machine_list.py`.
+
 ## Herdr backend
 
 The launcher execs the Herdr tool next to it in `~/.local/bin` (otherwise the one on `PATH`), with
@@ -206,8 +307,9 @@ tab takes focus when Rex moves it, so `collect` and the templates give focus bac
 focused pane; `gather` focuses the destination. A zoomed tab is unzoomed by window, without moving
 focus. Floating layers are left alone. The tab's size comes from a terminal size some app is driving
 (Rex keeps a stale or default size for a tab no app shows); without one, `main-left` and `main-top`
-do not wrap. Tests: `tools/mux/tests/tools/test_mux_rex_layout.py` (a fake
-`rex` that simulates the session).
+do not wrap. Tests: `tools/mux/tests/tools/test_mux_rex_provider.py` (a fake
+`rex` that simulates the session), the layout cases of `tools/mux/tests/tools/test_mux_provider_contract.py` (the
+same commands over the Rex and Herdr adapters) and `tools/mux/tests/tools/test_mux_layout_generic.py` (the planner).
 
 ### Keys and pickers (`init.lua`)
 
@@ -293,8 +395,8 @@ so and changes nothing. Closing the panes or the tab is the user's, as for any p
 On Rex, each preset is one `session.new_window` (`focus: false`). On Herdr, each preset opens a tab
 (`tab.create`, `focus: false`) and splits its pane; `herdr-layout` loads the presets from the mux
 component (`~/.local/lib/mux`), and says to sync it when they are missing. A FILE that does not exist is
-refused before anything opens (exit 1). Tests: `tools/mux/tests/tools/test_mux_rex_layout.py` and
-`tools/mux/tests/tools/test_herdr_layout.py` (each preset's panes, typed lines, no focus, the missing-tool notes, and a
+refused before anything opens (exit 1). Tests: `tools/mux/tests/tools/test_mux_rex_provider.py` and
+`tools/mux/tests/tools/test_mux_herdr_provider.py` (each preset's panes, typed lines, no focus, the missing-tool notes, and a
 preset already open).
 
 ## Rex service
@@ -345,9 +447,10 @@ mux-service stop web
   directory is refused (Rex would silently start in your home directory). With `--ready` it waits for
   the regex on the service's own output (the runner prints a marker before each run and matches only
   what follows it, so there is no typed command line to match by mistake). A service that does not
-  get ready exits 1 with its last output and stays up; one that exits or whose window closes during
-  the wait is reported at once. It refuses a name whose block is open, and a window labeled
-  `svc-<name>` it has no record of.
+  get ready exits 1 with its last output and stays up; until a start over a recorded service
+  succeeds, `restart` and `stop` go back to the spec of the record it replaced (`retry_spec`, as
+  Herdr's did). One that exits or whose window closes during the wait is reported at once. It refuses a name whose block is open, and a window labeled
+  `svc-<name>` it has no record of, in any session.
 - The runner runs the command and, with `--respawn SECONDS`, runs it again after each exit: SECONDS
   after a run that lasted `MUX_SERVICE_FAST_S` (60), else doubling up to `MUX_SERVICE_BACKOFF_MAX_S`
   (300), never giving up. A Ctrl-C typed in the window stops it for good, also during the respawn
@@ -447,13 +550,14 @@ mux-job prune [--dry-run]
 
 - `run <name> [--cwd DIR] [--keep-open] [--notify] [--workspace SESSION] -- <command>...` opens window
   `job-<name>` in your session without taking focus (the session of `$REX_BLOCK`; outside a Rex
-  terminal pass `--workspace`), runs the runner (`mux_rex/job.py runner`) through your interactive
-  login shell and returns at once with the log and result paths. The name is lowercase kebab, at most
+  terminal pass `--workspace`), runs the runner (`mux_rex/job.py runner <name> --token <t>`, which reads the
+  command from the job's record: no arguments in a process listing) through your interactive login shell and
+  returns at once with the log and result paths. The name is lowercase kebab, at most
   28 characters; `--cwd` defaults to the current directory. A name whose job still runs is refused; a
   finished one is replaced (its window, if still open, is closed and its files are overwritten), except
   one owned by another lane that is still open (below): that is the lane's evidence, so `run` refuses,
-  names the lane and suggests a free name (`tests-2`). A window labeled `job-<name>` it has no record of
-  is refused, as `mux-service` does.
+  names the lane and suggests a free name (`tests-2`). A window labeled `job-<name>` it has no record of,
+  in any session or workspace (the records are this machine's), is refused, as `mux-service` does.
 - Each record keeps who started the job, from the environment only: the owner lane (`LOOMATIC_LANE`), its
   generation (`LOOMATIC_LANE_GENERATION`, when set) and the owner pane (`REX_BLOCK`; on Herdr
   `HERDR_PANE_ID`). A lane counts as open while this machine's lane state directory holds its start
@@ -525,9 +629,10 @@ mux-job prune [--dry-run]
   checks the PID only (it spawns no process, so no `ps`): on a reused PID it waits until its timeout.
 - Notices come from Rex: the runner reports with the program status protocol (OSC 7501,
   `app=mux-job`), and Rex's Program Activity shows and notifies them: `working` while it runs, `done`
-  on exit 0, `error` on any other exit, `clear` on `stop`. With `--notify`, finish and failure also
-  emit an OSC 9 terminal notification right beside OSC 7501, so job notices arrive as OSC 9 on their
-  own; a deliberate `stop` stays quiet (`clear` only).
+  on exit 0, `error` on any other exit, `clear` on `stop` (the failure's log hint is in its notification, not its
+  status). With `--notify`, finish and failure also emit an OSC 9 terminal notification right beside OSC 7501, so
+  job notices arrive as OSC 9 on their own; a deliberate `stop` stays quiet (`clear` only). This is the provider's
+  `program-status` capability at work ([Providers](#providers)): without it a job's end always notifies.
   Titles and messages name only the window (`job-<name>`) and the program plus at most one subcommand
   from the allowlist Pi's Herdr activity uses (`activity.ts`; `pnpm test`, `cargo build`; `env`, `lane-heavy`, `nice`,
   `timeout` and similar wrappers are looked through), never other arguments, which may hold secrets.
@@ -600,11 +705,14 @@ Native background features stay for what they are good at: Claude Code's `run_in
 agy's async `run_command` host these waits (and `lane wait --foreground`), and Ctrl+B rescues a
 foreground command that turned out slow. Plan long jobs as `mux-job` from the start.
 
-Tests: `tools/mux/tests/tools/test_mux_rex_job.py` (a fake rex whose windows really run the runner and assert
-`--autostart=false` with 0 `rex events` spawned; tests both kqueue parent-directory watching and stat-poll
-watching (the shared watcher's own cases, a file created, appended to, atomically replaced, in several directories:
-`tools/mux/tests/tools/test_mux_shared_foundations.py`), record-first `stop`, `--notify` OSC 9 + OSC 7501 notices, failed jobs
-closing their window, owners, the lane-scoped `clean`, the overwrite guard and `prune`).
+Tests: `tools/mux/tests/tools/test_mux_job_generic.py`, once for every provider: in process against the in-memory
+fake provider, and end to end over a fake provider whose panes really run the runner
+(`tools/mux/tests/fakes/fake_running_provider.py`): a wait that spawns no process and watches the records (kqueue on
+the parent directory or a stat poll; the shared watcher's own cases, a file created, appended to, atomically replaced,
+in several directories: `tools/mux/tests/tools/test_mux_shared_foundations.py`), record-first `stop`, `--notify` by the
+program-status capability, failed jobs closing their pane, owners, the lane-scoped `clean`, the overwrite guard and
+`prune`. Rex's own forms (`window new`, `--autostart=false` on every call, OSC 7501 and OSC 9) are the provider contract
+suite's (`tools/mux/tests/tools/test_mux_provider_contract.py`).
 
 ### mux-job on Herdr
 
@@ -642,14 +750,16 @@ lane behaviour are the ones above; its messages and result file say `mux-job` to
   so a Herdr lane's jobs record their generation too.
 - No `--machine`: run `mux-job` on that machine, as on Rex.
 
-Tests: `tools/mux/tests/tools/test_mux_herdr_job.py` (a fake herdr whose tabs run a shell that execs the typed line; a fake event
-bus on a Unix socket).
+Tests: `tools/mux/tests/tools/test_mux_job_generic.py` (the generic core, as on Rex); Herdr's own forms (`tab create`, the
+typed `exec env` line, a moved pane found by its label and shell, a reused pane ID never closed) are the provider
+contract suite's (`tools/mux/tests/tools/test_mux_provider_contract.py`).
 
 ## lane on Rex
 
 `lane` on Rex is the lane engine with Rex as its process backend, as on Herdr: the same commands,
 options, records, briefs, waits, ledger and release (one package, the lane engine `mux_lane`, with a backend
-seam in `mux_lane/backend.py`: the `LaneBackend` Protocol that `backend_herdr.py` and `backend_rex.py` implement). A Rex session is the workspace, a window the tab, a block the pane.
+seam in `mux_lane/backend.py`: `mux_provider.LaneProvider`, which `backend_herdr.py`'s `HerdrBackend`, a Herdr provider, and
+`backend_rex.py`'s `RexBackend`, a Rex provider, implement). A Rex session is the workspace, a window the tab, a block the pane.
 What it prints names itself and its multiplexer: every hint says `lane <command>`, a lane's messages
 begin "Rex lane <lane>" (`mux_label()`, the lane's backend) and a watch's "Rex watch". Help, the
 brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `LANE_<X>` settings
@@ -816,8 +926,8 @@ Retired and removed (#141): Rex runs no hook on a block's state change, so the R
 laneguard plugin (`lane guard`, with its `LANE_STALL_S` stall notice, the `notices.jsonl` spool and the root notifier's
 `fallback_s` fallback) is gone. On Rex: armed `lane wait`/`watch` tell a lane's coordinator, `mux-job` and `mux-service`
 runners notify on the caller's terminal (OSC 9), a service window closed by hand is recorded by its own runner and shown
-by `mux-service list`, and the harness hooks notify the user ([notify.md](notify.md)). laneguard keeps its multiplexer
-seam (`MUX`), so a Rex server hook could drive it again (capability table). `lane guard` only says it is retired, names
+by `mux-service list`, and the harness hooks notify the user ([notify.md](notify.md)). The lane guard's handler
+(`mux_lane/guard.py`) calls only the provider interface, so a Rex server hook could pass it events (capability table). `lane guard` only says it is retired, names
 the stop command and exits 2; a `lane-guard` service left running from before is stopped with `mux-service stop
 lane-guard`.
 
@@ -868,14 +978,14 @@ Tests: `tools/mux/tests/lane/test_lane_start.py` (`--resume`) and `tools/mux/tes
 | Source | Target |
 |---|---|
 | `tools/mux/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux` (one file under six names) | `~/.local/bin/` |
-| `tools/mux/lib/mux_dispatch/` | `~/.local/lib/mux/mux_dispatch/` |
-| `tools/mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends, the lane runner, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, the lane backend's bounded, tracked calls and event stream (`bounded_call`, `spawn`), and the PID identity helpers) |
+| `tools/mux/lib/mux_dispatch/` | `~/.local/lib/mux/mux_dispatch/` (the backend choice, and `hosts.py`: `mux hosts`, the [machine registry](#machine-registry)) |
+| `tools/mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends and provider (with the Rex host lister), the lane runner, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, the lane backend's bounded, tracked calls and event stream (`bounded_call`, `spawn`), and the PID identity helpers) |
 | `tools/mux/lib/mux_job/` | `~/.local/lib/mux/mux_job/` (mux-job's backend-neutral core) |
 | `tools/mux/lib/mux_service/` | `~/.local/lib/mux/mux_service/` (mux-service's backend-neutral core: the lifecycle of start, restart, stop, `--machine` and the hidden hooks, records and locks, knobs, exits and respawn backoff, the CLI parser and `list`; `tools/mux/bin/herdr-service`, herdr component, imports it) |
 | `tools/mux/lib/mux_layout_plan.py` | `~/.local/lib/mux/mux_layout_plan.py` (mux-layout's tree planner and the lifecycle of its commands, apply, offload, collect and gather, for both backends; `tools/mux/bin/herdr-layout`, herdr component, imports it) |
-| `tools/mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend; `tools/mux/bin/herdr-job`, herdr component, runs it) |
+| `tools/mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend and the Herdr provider, with the Herdr machine lister; `tools/mux/bin/herdr-job`, herdr component, runs it) |
 | `tools/mux/lib/mux_lane/` | `~/.local/lib/mux/mux_lane/` (the lane engine `lane` runs, with its Herdr and Rex backends) |
-| `tools/mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities and each tool's seams) |
+| `tools/mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities, each tool's seams and the machine registry's records) |
 | `tools/mux/lib/lane_authority.py` | `~/.local/lib/mux/lane_authority.py`: the retired lane authority guard's always-allow stub, for one release, for the sessions started before the sync (#167) |
 | `tools/mux/lib/lane_session.py` | `~/.local/lib/mux/lane_session.py` (the lane session hook: a lane's own Codex or agy session) |
 | `tools/mux/lib/mux_heavy.py` | `~/.local/lib/mux/mux_heavy.py` (the `lane-heavy` slot limiter, shared by both backends) |
@@ -890,8 +1000,8 @@ once: the `LOOMATIC_PYTHON_REEXEC` marker it sets stops an old interpreter there
 included), and a launcher on 3.11+ clears it, so `mux-service` or `mux-layout` on the Herdr backend, which
 exec `herdr-*` (started again on the old `python3` by its `#!` line), runs that one again too.
 Tests:
-`tools/mux/tests/tools/test_mux_launchers.py`, `tools/mux/tests/tools/test_mux_rex_layout.py`, `tools/mux/tests/tools/test_mux_rex_service.py`, `tools/mux/tests/tools/test_mux_rex_job.py`,
-`tools/mux/tests/tools/test_mux_herdr_job.py`,
+`tools/mux/tests/tools/test_mux_launchers.py`, `tools/mux/tests/tools/test_mux_rex_provider.py`, `tools/mux/tests/tools/test_mux_provider_contract.py`,
+`tools/mux/tests/tools/test_mux_job_generic.py`, `tools/mux/tests/tools/test_mux_service_generic.py`,
 `tools/mux/tests/lane/test_lane_rex*.py`, `tools/mux/tests/tools/test_mux_notify.py`, `tools/mux/tests/tools/test_mux_herdr_library.py`. The Herdr library the
 lane engine imports (`herdr_shared`, `herdr_events`) is this component's (`tools/mux/lib`, in `~/.local/lib/mux`), so
 `import mux_lane.api` works without the herdr component: a Rex-only machine needs only this component, and

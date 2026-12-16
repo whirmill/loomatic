@@ -313,8 +313,8 @@ group = "shell"
 label = "Multiplexer-neutral commands"
 description = "lane, lane-heavy, mux-layout, mux-service and mux-job: lane (the lane engine) and lane-heavy run in-process on both backends, and mux-layout, mux-service and mux-job run herdr-layout, herdr-service and herdr-job on the Herdr backend, or their Rex backends; mux-job runs one-shot background jobs on either; mux backend says which."
 consequences = ["Installs lane, lane-heavy, mux-layout, mux-service, mux-job and mux into ~/.local/bin and their modules into ~/.local/lib/mux (lane engine, Rex and Herdr backends, the Herdr library herdr_shared and herdr_events, the shared service core, layout planner and Rex client, mux_heavy slots in /tmp/lane-heavy-<uid>, root notifier, lane session hook); lane and lane-heavy run in-process on both backends (lane state in ~/.local/state/lane), the others exec the herdr-* commands on Herdr and use the rex CLI on Rex. Backend: MUX_BACKEND, else the current Herdr pane or Rex terminal, else this machine's choice in ~/.config/mux/config.toml (`mux backend set rex|herdr`); there is no built-in backend: without a choice, lane start, mux-job run, mux-service start and mux-layout exit 2 with that hint, while commands on existing lanes, jobs and services follow their records' backend. The installed launchers start on the hooks' Python (first line #!<home>/.local/lib/loomatic/python3; the repository copies keep #!/usr/bin/env python3): every install points that link at the CPython pinned in .python-version, installed with uv into ~/.local/share/loomatic/python (never uv's own directory or ~/.local/bin), else keeps its working target or the bootstrap's Python with a warning (docs/bootstrap.md).", "The lane authority guard is retired (#167): ~/.local/lib/mux/lane_authority.py is, for one release, an always-allow stub for the harness sessions and lanes started before the sync, which still run its hook; its lane shims go with the mux_lane sync. Its former package ~/.local/lib/mux/lane_auth and hook groups are removed by hand (docs/cleanup.md).", "Writes no machine-local config unless asked: install --mux-backend rex|herdr (or the selector's m) writes the machine's backend to ~/.config/mux/config.toml (on Linux Herdr is the local terminal UI, Rex a server); the root notifier stays off until `mux notify on`, never forwards a lane's question and never stores the token; lane start --role reads the user's routing.toml, and every lane start its [billing] settings (metered routes denied and effort capped at high by default). `lane guard` now only says it is retired; files the mux sync no longer installs stay until removed by hand (docs/cleanup.md)."]
-targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-layout", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_layout_plan.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/mux_layout_presets.py", "~/.local/lib/mux/lane_session.py"]
-backup_targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-layout", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_layout_plan.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/mux_layout_presets.py", "~/.local/lib/mux/lane_session.py"]
+targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-layout", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/mux_provider.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_layout_plan.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/mux_layout_presets.py", "~/.local/lib/mux/lane_session.py"]
+backup_targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-layout", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/mux_provider.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_layout_plan.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/mux_layout_presets.py", "~/.local/lib/mux/lane_session.py"]
 
 [[components.mux.sync_roots]]
 source = "tools/mux/bin/lane"
@@ -361,6 +361,14 @@ backup = true
 
 # The Herdr backend's library, after mux_shared (herdr_shared re-exports it) and before the Herdr backends that
 # import them (mux_herdr, mux_lane, herdr-service): a lane or service exit during the sync never finds them missing.
+# The provider interface, after mux_shared (it imports it) and before every tool that builds a provider (mux_heavy,
+# mux_notify, mux_job, the Rex and Herdr providers in mux_rex and mux_herdr).
+[[components.mux.sync_roots]]
+source = "tools/mux/lib/mux_provider.py"
+target = "~/.local/lib/mux/mux_provider.py"
+type = "file"
+backup = true
+
 [[components.mux.sync_roots]]
 source = "tools/mux/lib/herdr_shared.py"
 target = "~/.local/lib/mux/herdr_shared.py"
@@ -407,15 +415,16 @@ target = "~/.local/lib/mux/mux_rex"
 type = "dir"
 backup = true
 
+# Before mux_dispatch: `mux hosts` (mux_dispatch/hosts.py) lists through the Herdr provider (mux_herdr.provider).
 [[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_dispatch"
-target = "~/.local/lib/mux/mux_dispatch"
+source = "tools/mux/lib/mux_herdr"
+target = "~/.local/lib/mux/mux_herdr"
 type = "dir"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_herdr"
-target = "~/.local/lib/mux/mux_herdr"
+source = "tools/mux/lib/mux_dispatch"
+target = "~/.local/lib/mux/mux_dispatch"
 type = "dir"
 backup = true
 

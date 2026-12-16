@@ -1,11 +1,10 @@
 """What the Herdr helpers share: saved Herdr machines and a project's workspace on another machine, plus the
 lane tooling's neutral helpers (mux_shared: atomic state files, SSH to a saved machine, a remote's
 `host/owner/repo` key, a service's lane and its exec-time guard), re-exported here so herdr-service keeps
-importing them from herdr_shared (the laneguard plugin and lane-heavy, through mux_heavy, import mux_shared
-directly).
+importing them from herdr_shared (lane-heavy, through mux_heavy, imports mux_shared directly).
 
-Imported by the lane engine (mux_lane: the Herdr backend, remote lanes), herdr-service, the
-laneguard plugin (when the engine is installed); standard library only. Installed
+Imported by the lane engine (mux_lane: the Herdr backend, remote lanes; the laneguard plugin runs its lane guard)
+and herdr-service; standard library only. Installed
 as ~/.local/lib/mux/herdr_shared.py (mux component), beside mux_shared in the mux library (mux/lib in the
 repository), the directory its importer put on sys.path.
 """

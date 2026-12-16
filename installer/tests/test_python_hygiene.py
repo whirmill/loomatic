@@ -956,10 +956,10 @@ class CheckoutBytecodeTests(Base):
     GUARDED = (("tools/gpu/providers/colab/lib", "tools/gpu/tests/test_colab_llm.py", "ColabTests.test_opt_in_only"),
                ("tools/gpu/providers/vast/lib", "tools/gpu/tests/test_vast_llm.py",
                 "VastLlmTests.test_repository_profiles_are_valid_and_consistent"),
-               ("tools/mux/lib/mux_rex", "tools/mux/tests/tools/test_mux_rex_layout.py",
+               ("tools/mux/lib/mux_rex", "tools/mux/tests/tools/test_mux_rex_provider.py",
                 "MuxRexLayoutTest.test_no_bytecode_in_repository"),
-               ("tools/mux/lib", "tools/mux/tests/tools/test_mux_rex_service.py",
-                "RexServiceTest.test_launcher_runs_the_rex_backend"))
+               ("tools/mux/lib", "tools/mux/tests/tools/test_mux_launchers.py",
+                "MuxLaunchersTest.test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode"))
 
     def setUp(self) -> None:
         super().setUp()
