@@ -66,26 +66,40 @@ class InstallRecordTests(unittest.TestCase):
 
     def test_the_record_drops_names_the_manifest_no_longer_has(self) -> None:
         self.write_record({"format": 1, "components": ["ghostty", "tmux", "vast-llm", "zsh"],
-                           "dependencies": ["curl", "ghostty-font", "tmux"]})
+                           "dependencies": ["worktrunk", "ghostty-font", "tmux"]})
         with contextlib.redirect_stdout(io.StringIO()):
             self.app().write_install_record(components=["herdr"], dependencies=["git"])
         written = json.loads(self.record.read_text())
-        # A partial install keeps every still-known opt-in (vast-llm) and dependency (curl); tmux is gone too.
+        # A partial install keeps every still-known opt-in (vast-llm) and dependency (worktrunk); tmux is gone too.
         self.assertEqual((written["components"], written["dependencies"]),
-                         (["herdr", "vast-llm", "zsh"], ["curl", "git"]))
+                         (["herdr", "vast-llm", "zsh"], ["git", "worktrunk"]))
 
     def test_a_component_adopted_from_retired_dependencies_stays_recorded(self) -> None:
         # dive and the toolkit's tools were dependencies (#171, 8a): a record listing them shows their components
         # installed (adopts_dependencies), and a component-scoped write that drops the retired names keeps the
         # components by name, so the next install still has them.
         toolkit = MANIFEST["components"]["toolkit"]["adopts_dependencies"]
-        self.write_record({"format": 1, "components": ["zsh"], "dependencies": ["dive", "curl", *toolkit]})
+        self.write_record({"format": 1, "components": ["zsh"], "dependencies": ["dive", "worktrunk", *toolkit]})
         with contextlib.redirect_stdout(io.StringIO()):
             self.app().write_install_record(components=["git"], dependencies=[])
         written = json.loads(self.record.read_text())
         self.assertEqual((written["components"], written["dependencies"]),
-                         (["dive", "git", "toolkit", "zsh"], ["curl"]))
+                         (["dive", "git", "toolkit", "zsh"], ["worktrunk"]))
         self.assertTrue({"dive", "toolkit"} <= set(self.app().installed_opt_in_components()))
+
+    def test_a_home_that_recorded_nvm_and_the_npm_clis_keeps_browser_debug_and_drops_the_names(self) -> None:
+        # Node moved to mise (#171, 8a): nvm, curl, pi-coding-agent and playwright-cli are no dependency any more. A
+        # record of a former default home lists them: browser-debug (it adopts playwright-cli) stays installed, by name
+        # once written, and the retired names drop from the record.
+        self.write_record({"format": 1, "components": ["pi", "zsh"],
+                           "dependencies": ["git", "zsh", "curl", "nvm", "pi-coding-agent", "playwright-cli"]})
+        self.assertIn("browser-debug", self.app().installed_opt_in_components())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.app().write_install_record(components=["pi"], dependencies=[])
+        written = json.loads(self.record.read_text())
+        self.assertEqual((written["components"], written["dependencies"]),
+                         (["browser-debug", "pi", "zsh"], ["git", "zsh"]))
+        self.assertIn("browser-debug", self.app().installed_opt_in_components())
 
     def test_a_record_an_earlier_loomatic_wrote_is_migrated_in_place(self) -> None:
         # The first configuration-only run on a home an earlier Loomatic installed keeps the machine's selection, read
@@ -255,9 +269,37 @@ class RetiredPackageNoticeTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 app.write_install_record(components=["zsh"], dependencies=["git"])
             ensure(notices(["brew"]) == [], "the notice repeats after the record dropped chafa and yaml-tools")
-        ensure(subprocess.run(["git", "grep", "-l", "-E", r"^[[:space:]]*(import yaml|from yaml import)", "--", "*.py",
-                               ":!scripts/test_*"], cwd=REPO,
+        ensure(subprocess.run(["git", "grep", "-l", "-E", r"^[[:space:]]*(import yaml|from yaml import)", "--", "*.py"], cwd=REPO,
                               capture_output=True, text=True).stdout == "", "a script imports PyYAML, which no default installs")
+
+    def test_the_former_nvm_and_npm_copies_get_a_once_only_notice(self) -> None:
+        # nvm retired for mise's node and Pi and the Playwright CLI left npm's ~/.local prefix (#171, F7): the first
+        # install after the change names the copies under the home nothing uses, never deletes them, then stays quiet.
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve() / "home"
+            for relative in (".nvm/nvm.sh", ".local/lib/node_modules/@earendil-works/pi-coding-agent/package.json"):
+                (home / relative).parent.mkdir(parents=True)
+                (home / relative).write_text("{}\n")
+            app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False)
+            ensure(callable(getattr(app, "report_retired_node", None)), "the install has no notice for nvm's copies")
+            record = app.install_record_path()
+            record.parent.mkdir(parents=True)
+            record.write_text(json.dumps({"format": 1, "components": ["pi"],
+                                          "dependencies": ["git", "nvm", "pi-coding-agent", "playwright-cli"]}))
+
+            def notices() -> list[str]:
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), patch("subprocess.run", side_effect=AssertionError("a process ran")):
+                    app.report_retired_node()
+                return [line for line in output.getvalue().splitlines() if "no longer uses nvm" in line]
+
+            found = notices()
+            ensure(len(found) == 1 and found[0].endswith(
+                "remove them with: rm -rf ~/.nvm ~/.local/lib/node_modules/@earendil-works/pi-coding-agent"), found)
+            ensure((home / ".nvm/nvm.sh").is_file(), "the notice deleted ~/.nvm")
+            with contextlib.redirect_stdout(io.StringIO()):
+                app.write_install_record(components=["pi"], dependencies=["git"])
+            ensure(notices() == [], "the notice repeats after the record dropped nvm and the npm CLIs")
 
 
 class ComponentRegistryTests(unittest.TestCase):

@@ -170,14 +170,6 @@ class DependenciesMixin:
             adopt = ["--adopt"] if installer_config.get("adopt") else []
             self.runner.run(["brew", "install", "--cask", *adopt, installer_config["package"]])
             return
-        if method == "nvm-install-script":
-            self.install_nvm(
-                version=installer_config["version"],
-                revision=installer_config["revision"],
-                url=installer_config["url"],
-                sha256=installer_config["sha256"],
-            )
-            return
         if method == "download-binary":
             self.install_downloaded_binary(
                 url=self.download_url_for_host(installer_config),
@@ -203,12 +195,6 @@ class DependenciesMixin:
                 ignore_detected_command=bool(installer_config.get("ignore_detected_command")),
                 exact=bool(self.dependencies.get(name, {}).get("pinned_version")),
             )
-            return
-        if method == "npm-global":
-            packages = installer_config.get("packages") or [installer_config["package"]]
-            config = self.dependencies.get(name, {})
-            self.install_npm_global(packages, managed=config if config.get("managed_only") else None,
-                                    before=installer_config.get("before"))
             return
         raise BootstrapError(f"Unsupported installer method for {name}: {method}")
 
@@ -274,8 +260,6 @@ class DependenciesMixin:
             if method == "brew-cask":
                 adopt = "--adopt " if installer_config.get("adopt") else ""
                 return f"brew install --cask {adopt}{installer_config['package']}"
-            if method == "nvm-install-script":
-                return f"official nvm install.sh {installer_config['version']} with PROFILE=/dev/null"
             if method == "download-binary":
                 return f"download {installer_config['binary']} from {self.download_url_for_host(installer_config)} into ~/.local/bin"
             if method == "archive-release":
@@ -283,12 +267,5 @@ class DependenciesMixin:
                     f"download {installer_config['name']} {installer_config['version']} "
                     f"from {self.download_url_for_host(installer_config)} into ~/.local/share"
                 )
-            if method == "npm-global":
-                packages = installer_config.get("packages") or [installer_config["package"]]
-                prefix = "--prefix ~/.local " if config.get("managed_only") else ""
-                if installer_config.get("before"):
-                    prefix += f"--before {installer_config['before']} "
-                node = f"nvm Node {config['node_version']}: " if config.get("node_version") else ""
-                return f"{node}npm install -g {prefix}" + " ".join(packages)
             return method or "custom installer"
         return "not supported on this host"

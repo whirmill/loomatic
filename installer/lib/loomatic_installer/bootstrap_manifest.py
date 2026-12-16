@@ -11,10 +11,9 @@ NON_PACKAGE = {
     "archive-release",
     "download-file",
     "download-binary",
-    "nvm-install-script",
 }
 FLOATING_URL_MARKERS = ("/latest/", "/main/", "/master/", "/HEAD/")
-MANAGED_METHODS = {"archive-release", "npm-global"}
+MANAGED_METHODS = {"archive-release"}
 # A dependency limited to some platforms (`platforms`) names these bootstrap platform keys.
 PLATFORMS = {"darwin", "linux"}
 # The package lists a component's `packages` names entries of (package_lists.SOURCES).
@@ -163,13 +162,7 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                 issues.append(f"dependencies.{name}.{bound} must be dotted numeric")
         if config.get("pinned_version"):
             for installer_name, installer in config.get("installers", {}).items():
-                package = str(installer.get("package", ""))
                 versions = [installer["version"]] if "version" in installer else []
-                if installer.get("method") == "npm-global":
-                    versions.append(package.rpartition("@")[2])
-                    # A pin must resolve the same transitive set on every machine (npm --before).
-                    if config.get("managed_only") and not installer.get("before"):
-                        issues.append(f"dependencies.{name}.installers.{installer_name} must set before for a managed npm pin")
                 if installer.get("method") in ("package", "brew-cask") or not versions:
                     issues.append(f"dependencies.{name}.installers.{installer_name} must install the pinned version")
                 for version in versions:
@@ -185,29 +178,14 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             if not config.get("pinned_version"):
                 issues.append(f"dependencies.{name}.managed_only requires pinned_version")
             if set(installers) != {"default"} or installers["default"].get("method") not in MANAGED_METHODS:
-                issues.append(f"dependencies.{name}.managed_only requires one default archive-release or npm-global installer")
-            elif installers["default"].get("method") == "npm-global" and (
-                    "packages" in installers["default"] or not installers["default"].get("package")):
-                # The managed root is ~/.local/lib/node_modules/<package>: exactly one package.
-                issues.append(f"dependencies.{name}.managed_only npm-global installs exactly one package")
+                issues.append(f"dependencies.{name}.managed_only requires one default archive-release installer")
 
         platforms = config.get("platforms")
         if platforms is not None and (not isinstance(platforms, list) or not platforms
                                       or any(item not in PLATFORMS for item in platforms)):
             issues.append(f"dependencies.{name}.platforms must be a non-empty list of {', '.join(sorted(PLATFORMS))}")
 
-        node_version = config.get("node_version")
-        if node_version is not None and (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(node_version))
-                                         or name != "pi-coding-agent"):
-            # The Pi shim runs ~/.nvm/versions/node/v<node_version>/bin/node, the same on every machine.
-            issues.append(f"dependencies.{name}.node_version must be an exact Node version, and only Pi has one")
-
         for installer_name, installer in config.get("installers", {}).items():
-            before = installer.get("before")
-            if before is not None and (installer.get("method") != "npm-global" or not re.fullmatch(
-                    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", str(before))):
-                issues.append(f"dependencies.{name}.installers.{installer_name}.before must be a UTC timestamp like "
-                              "2026-11-21T00:00:00Z on an npm-global installer")
             if installer.get("method") == "brew-cask" and not isinstance(installer.get("adopt", False), bool):
                 issues.append(f"dependencies.{name}.installers.{installer_name}.adopt must be true or false")
             without_homebrew = installer.get("without_homebrew")
@@ -225,7 +203,7 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                 continue
             if any(marker in url for marker in FLOATING_URL_MARKERS for url in urls):
                 issues.append(f"{prefix} uses a floating download URL")
-            if installer.get("method") in {"download-file", "nvm-install-script"} and not _is_commit(installer.get("revision")):
+            if installer.get("method") == "download-file" and not _is_commit(installer.get("revision")):
                 issues.append(f"{prefix}.revision must be an immutable commit SHA")
             digest = installer.get("sha256")
             if isinstance(digest, str):

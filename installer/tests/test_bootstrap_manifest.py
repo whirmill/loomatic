@@ -28,9 +28,9 @@ def installer(method: str, url: str, sha256: object) -> dict[str, object]:
     return {"method": method, "url": url, "sha256": sha256}
 
 
-# The harness CLIs claude-code, codex-cli and antigravity-cli and the Herdr TUI are installer/mise.toml pins since #171
-# (their exact versions and per-platform sha256: test_package_lists.py).
-HARNESS_PINS = {"pi-coding-agent": "1.9.1", "worktrunk": "0.84.0"}
+# The harness CLIs claude-code, codex-cli, antigravity-cli and pi-coding-agent and the Herdr TUI are installer/mise.toml
+# pins since #171 (their exact versions and per-platform sha256 or aube sidecars: test_package_lists.py).
+HARNESS_PINS = {"worktrunk": "0.84.0"}
 
 
 def fake_command(directory: Path, name: str, body: str) -> Path:
@@ -58,7 +58,6 @@ class BootstrapManifestTests(unittest.TestCase):
     def test_repository_manifest_is_supply_chain_ready(self) -> None:
         root = Path(__file__).resolve().parents[2]
         manifest = load_manifest(root / "installer/manifest.toml")
-        ensure(manifest["dependencies"]["playwright-cli"]["requires"] == ["nvm"], "Focused browser bootstrap lacks npm prerequisite")
         issues = validate_manifest(manifest)
         ensure(not issues, f"repository manifest has supply-chain issues: {issues}")
 
@@ -83,9 +82,8 @@ class BootstrapManifestTests(unittest.TestCase):
             installers = config["installers"]
             ensure(set(installers) == {"default"}, f"{name} must use one installer on every platform: {sorted(installers)}")
             urls = installers["default"].get("urls", {})
-            if installers["default"]["method"] != "npm-global":
-                ensure(set(urls) == {"darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"}, f"{name} lacks a platform artifact")
-                ensure(set(installers["default"]["sha256"]) == set(urls.values()), f"{name} digests do not match its URLs")
+            ensure(set(urls) == {"darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"}, f"{name} lacks a platform artifact")
+            ensure(set(installers["default"]["sha256"]) == set(urls.values()), f"{name} digests do not match its URLs")
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=root, home=Path(raw), manifest=manifest, dry_run=False)
             config = manifest["dependencies"]["worktrunk"]
@@ -97,13 +95,10 @@ class BootstrapManifestTests(unittest.TestCase):
         for mutate in (
             lambda deps: deps["worktrunk"].__setitem__("minimum_version", "0.84.0"),
             lambda deps: deps["worktrunk"]["installers"]["default"].__setitem__("version", "0.84.1"),
-            lambda deps: deps["pi-coding-agent"]["installers"]["default"].__setitem__("package", "@earendil-works/pi-coding-agent@1.7.0"),
             lambda deps: deps["worktrunk"]["installers"].__setitem__("darwin", {"method": "brew-cask", "package": "worktrunk"}),
             lambda deps: deps["worktrunk"]["installers"]["default"]["urls"].__setitem__("linux-x64", "https://example.test/latest/wt.tar.xz"),
             lambda deps: deps["worktrunk"].pop("pinned_version"),
             lambda deps: deps["worktrunk"]["installers"].__setitem__("brew", {"method": "package", "package": "worktrunk"}),
-            lambda deps: deps["pi-coding-agent"]["installers"]["default"].__setitem__(
-                "packages", ["@earendil-works/pi-coding-agent@1.9.1", "pi-extra@1.9.1"]),
         ):
             invalid = deepcopy(manifest)
             mutate(invalid["dependencies"])
@@ -188,21 +183,25 @@ class BootstrapManifestTests(unittest.TestCase):
         ensure(validate_manifest(floating), "floating URL was accepted")
         ensure(validate_manifest(mapped), "incomplete digest map was accepted")
 
-    def test_rejects_nvm_without_immutable_revision(self) -> None:
+    def test_rejects_a_script_download_without_immutable_revision(self) -> None:
+        # A download-file installer (antigen's) names the commit it downloads from; nvm's install script, the other
+        # such installer, retired with nvm (#171, F7).
         payload = {
             "dependencies": {
-                "nvm": {
+                "antigen": {
                     "installers": {
-                        "default": installer(
-                            "nvm-install-script",
-                            "https://raw.githubusercontent.com/nvm-sh/nvm/0123456789abcdef0123456789abcdef01234567/install.sh",
+                        "default": {**installer(
+                            "download-file",
+                            "https://raw.githubusercontent.com/zsh-users/antigen/0123456789abcdef0123456789abcdef01234567/antigen.zsh",
                             "a" * 64,
-                        )
+                        ), "target": "~/.antigen/antigen.zsh"}
                     }
                 }
             }
         }
-        ensure(validate_manifest(payload), "nvm installer without immutable revision was accepted")
+        ensure(validate_manifest(payload), "a script download without immutable revision was accepted")
+        payload["dependencies"]["antigen"]["installers"]["default"]["revision"] = "0123456789abcdef0123456789abcdef01234567"
+        ensure(not validate_manifest(payload), "a script download with its immutable revision was refused")
 
     def test_selector_aliases_expand_in_order_without_duplicates(self) -> None:
         manifest = {
@@ -285,22 +284,22 @@ class BootstrapManifestTests(unittest.TestCase):
                 zsh_app.apply_install(components=["zsh"], dependencies=[], skip_dependency_install=skip, deps_only=False)
                 ensure(zsh_probes == expected, f"zsh implicit Antigen preflight changed (skip={skip}): {zsh_probes}")
 
-    def test_nvm_prerequisite_is_installable_in_order(self) -> None:
+    def test_a_prerequisite_is_installable_in_order(self) -> None:
         root = Path(__file__).resolve().parents[2]
         config = load_manifest(root / "installer/manifest.toml")
-        ensure(config["dependencies"]["nvm"]["requires"] == ["curl"], "nvm prerequisite drifted")
+        ensure(config["dependencies"]["worktrunk"]["requires"] == ["git"], "worktrunk prerequisite drifted")
         with tempfile.TemporaryDirectory() as raw:
-            ui = BootstrapApp(repo_root=root, home=Path(raw), manifest={"dependencies": {"nvm": {"requires": ["curl"]}, "curl": {}}}, dry_run=True)
+            ui = BootstrapApp(repo_root=root, home=Path(raw), manifest={"dependencies": {"wt": {"requires": ["git"]}, "git": {}}}, dry_run=True)
             ui.is_dependency_present = lambda name, dep: True
-            nvm_item = next(item for item in ui.build_selection_items() if item["name"] == "nvm")
-            ensure("Depends on: curl" in nvm_item["meta"], "dependency UI does not display requires")
+            item = next(item for item in ui.build_selection_items() if item["name"] == "wt")
+            ensure("Depends on: git" in item["meta"], "dependency UI does not display requires")
             app = BootstrapApp(repo_root=root, home=Path(raw), manifest=config, dry_run=True)
             installed: list[str] = []
             app.is_dependency_present = lambda name, dep: False
             app.select_dependency_installer = lambda dep: ("default", {"method": "package"})
             app.run_dependency_installer = lambda name, installer, options: installed.append(name)
-            app.install_dependency("nvm")
-            ensure(installed == ["curl", "nvm"], f"prerequisite installation order wrong: {installed}")
+            app.install_dependency("worktrunk")
+            ensure(installed == ["git", "worktrunk"], f"prerequisite installation order wrong: {installed}")
 
     def test_retired_opencode_and_fff_mcp_surfaces_are_absent(self) -> None:
         root = Path(__file__).resolve().parents[2]

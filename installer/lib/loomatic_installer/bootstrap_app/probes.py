@@ -2,21 +2,17 @@
 from __future__ import annotations
 
 import os
-import shlex
 import shutil
-import subprocess
 import sys
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from runner import RunResult
 from bootstrap_manifest import validate_manifest
 from harness_config import hook_python_problem
-from loomatic_paths import is_managed_shim
 from render_codex_config import billing_notes as codex_billing_notes
 
-from .core import CUSTOM_KINDS, expand_user_path, version_at_least
+from .core import CUSTOM_KINDS, expand_user_path
 
 
 class ProbesMixin:
@@ -120,42 +116,16 @@ class ProbesMixin:
             resolved = self.resolved_dependency_command(command)
             if not resolved:
                 continue
-            node_ok = True
-            if name == "pi-coding-agent":
-                node = shutil.which("node")
-                # A managed nvm shim may run a newer Node than the shell PATH.
-                try:
-                    prefix = Path(resolved).read_bytes()[:4096].decode("utf8")
-                    if is_managed_shim(prefix, "Pi"):
-                        line = next(line for line in prefix.splitlines() if line.startswith("exec "))
-                        node = shlex.split(line)[1]
-                except (OSError, UnicodeError, StopIteration, ValueError):
-                    pass
-                pinned_node = self.pinned_pi_node(config)
-                probe = self.runner.run([node, "--version"], capture_output=True, check=False, probe=True) if node else None
-                if pinned_node is not None:
-                    # Only the shim onto the pinned nvm Node satisfies the pin; the version is still probed
-                    # below so that doctor reports a right-version, wrong-copy Pi as such.
-                    node_ok = node == str(pinned_node) and bool(probe) and (isinstance(probe, RunResult) or (
-                        probe.returncode == 0 and probe.stdout.strip() == f"v{config['node_version']}"))
-                elif not probe or (not isinstance(probe, RunResult) and (probe.returncode or not version_at_least(probe.stdout.strip().removeprefix("v"), "24.0.0"))):
-                    continue
             probe_config = dict(config)
             probe_config["_resolved_detect_command"] = resolved
             if self.dependency_command_check_passes(probe_config):
                 if config.get("managed_only") and not self.is_managed_command(config, resolved):
                     # Right version, wrong copy (Homebrew, hand-placed): the pin needs ours.
                     continue
-                if name == "pi-coding-agent" and not node_ok:
-                    continue  # the shim runs another Node than the pinned one: install rewrites it
                 present = True
                 break
         if not present:
             present = any(expand_user_path(path_str, self.home).exists() for path_str in config.get("detect_paths", []))
-            if present and any(installer.get("method") == "nvm-install-script"
-                               for installer in config.get("installers", {}).values()):
-                # ~/.nvm/nvm.sh alone is not enough: an older, unreadable or broken nvm gets the pinned installer.
-                present = self.nvm_meets_pin(config)
         self._dependency_probe_cache[name] = present
         return present
 
@@ -173,45 +143,24 @@ class ProbesMixin:
         installer = config.get("installers", {}).get("default", {})
         if installer.get("method") == "archive-release":
             return self.home / ".local/share" / installer["name"] / installer["version"]
-        if installer.get("method") == "npm-global":
-            # npm install -g --prefix ~/.local: the package under its lib, bins in ~/.local/bin.
-            return self.home / ".local/lib/node_modules" / str(installer["package"]).rpartition("@")[0]
         return None
 
-    @staticmethod
-    def managed_shim_target(path: Path) -> Path | None:
-        """The script a managed CLI shim (`exec <node> <cli> "$@"`) runs, or None for anything else."""
-        try:
-            if path.is_symlink() or not path.is_file():
-                return None
-            text = path.read_bytes()[:4096].decode("utf8")
-            if not is_managed_shim(text):
-                return None
-            line = next(line for line in text.splitlines() if line.startswith("exec "))
-            return Path(shlex.split(line)[2])
-        except (OSError, UnicodeError, StopIteration, ValueError, IndexError):
-            return None
-
     def is_managed_path(self, config: dict[str, Any], local: Path) -> bool:
-        """Whether a ~/.local/bin entry links (or, as our shim, execs) into the managed pinned install."""
+        """Whether a ~/.local/bin entry links into the managed pinned install."""
         root = self.managed_command_root(config)
         if root is None or not (local.exists() or local.is_symlink()):
             return False
-        target = self.managed_shim_target(local) or local
-        return Path(os.path.realpath(target)).is_relative_to(os.path.realpath(root))
+        return Path(os.path.realpath(local)).is_relative_to(os.path.realpath(root))
 
     def is_managed_command(self, config: dict[str, Any], resolved: str) -> bool:
         """Whether resolved is ~/.local/bin/<command> pointing into the managed pinned install."""
         local = self.home / ".local/bin" / Path(resolved).name
-        if local.name == "pi" and self.managed_shim_target(local) is None:
-            return False  # npm's bare link runs on the PATH (project) Node; the managed Pi is the Node-pinning shim
         return resolved == str(local) and self.is_managed_path(config, local)
 
     def backup_unmanaged_commands(self, config: dict[str, Any]) -> None:
         """Move a foreign ~/.local/bin/<command> to the backup before an installer would overwrite it.
 
-        A move, not a copy: the installer (npm, uv, a package manager) writes the path itself
-        afterwards, and npm and uv refuse to overwrite an executable they do not own.
+        A move, not a copy: the installer writes the path itself afterwards.
         """
         for command in config.get("detect_commands", []):
             local = self.home / ".local/bin" / command
@@ -243,36 +192,16 @@ class ProbesMixin:
         resolved = self.resolved_dependency_command(command)
         copies = self.command_copies(command)
         version = self._dependency_versions.get(str(resolved)) if resolved else None
-        node = self.pi_shim_node(config) if config.get("node_version") else None
-        # The managed Pi on another Node than its pin is the managed copy; only its shim is rewritten.
-        wrong_node = bool(node and not node["exact"] and resolved and self.is_managed_command(config, resolved))
         return {
             "pinned": str(pinned),
             "command": resolved,
             "version": version,
             "exact": present,
             # managed_only: the pinned version, but not the bootstrap-managed copy.
-            "unmanaged": bool(config.get("managed_only") and not present and version == str(pinned) and not wrong_node),
+            "unmanaged": bool(config.get("managed_only") and not present and version == str(pinned)),
             # Package-manager copies (Homebrew cask/formula) stay installed behind ~/.local/bin.
             "shadowed": [copy for copy in copies if resolved and os.path.realpath(Path(copy).parent) != os.path.realpath(Path(resolved).parent)],
-            **({"node": node} if node else {}),
         }
-
-    def pi_shim_node(self, config: dict[str, Any]) -> dict[str, Any]:
-        """The Node ~/.local/bin/pi runs, against the pinned one."""
-        shim = self.home / ".local/bin/pi"
-        path = version = None
-        try:
-            line = next(line for line in shim.read_text().splitlines() if line.startswith("exec "))
-            path = shlex.split(line)[1]
-            probe = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=30,
-                                   stdin=subprocess.DEVNULL)
-            version = probe.stdout.strip().removeprefix("v") or None if probe.returncode == 0 else None
-        except (OSError, UnicodeError, StopIteration, ValueError, IndexError, subprocess.SubprocessError):
-            pass
-        pinned = str(config["node_version"])
-        expected = str(self.pinned_pi_node(config))
-        return {"pinned": pinned, "path": path, "version": version, "exact": path == expected and version == pinned}
 
     def log_pin_state(self, name: str, *, before: bool) -> None:
         report = self.pin_report(name)

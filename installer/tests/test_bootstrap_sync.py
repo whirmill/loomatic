@@ -194,7 +194,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 "PATH": str(protected / "bin"),
                 "PI_CODING_AGENT_DIR": str(outside), "CLAUDE_CONFIG_DIR": str(outside),
                 "OPENROUTER_API_KEY": private, "VAST_API_KEY": private,
-                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure,playwright-cli",
+                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure,worktrunk",
             }
 
             def run_preview(*args: str, home_in_env: bool = False) -> subprocess.CompletedProcess[str]:
@@ -250,15 +250,17 @@ exec(code, {'__name__': '__main__', '__file__': script})
                    "preview did not filter sync roots for the platform")
             ensure(components["nvim"]["destinations"][0]["delete"], "preview omitted the declared deletion policy")
             dependencies = report["dependencies"]
-            ensure(dependencies["playwright-cli"]["selected"] and dependencies["playwright-cli"]["minimum_version"],
-                   "preview did not select the named dependency")
-            ensure(not dependencies["nvm"]["selected"] and dependencies["playwright-cli"]["requires"] == ["nvm"],
+            ensure(dependencies["worktrunk"]["selected"], "preview did not select the named dependency")
+            ensure(not dependencies["git"]["selected"] and dependencies["worktrunk"]["requires"] == ["git"],
                    "preview did not distinguish selected dependencies from prerequisites")
-            ensure({"pi-coding-agent", "worktrunk", "nvm"} <= dependencies.keys(),
+            ensure({"worktrunk", "git"} <= dependencies.keys(),
                    "preview omitted harness dependencies or their prerequisites")
-            # Claude Code's CLI comes from the package lists (#171): the preview names its mise.toml key.
+            # Claude Code's and Pi's CLIs come from the package lists (#171): the preview names their mise.toml keys
+            # (Pi's with the node it runs on).
             ensure(components["claude"]["packages"].get("mise") == ["aqua:anthropics/claude-code"],
                    f"preview omitted the harness CLI's package-list entry: {components['claude']['packages']}")
+            ensure(components["pi"]["packages"].get("mise") == ["node", "npm:@earendil-works/pi-coding-agent"],
+                   f"preview omitted Pi's package-list entries: {components['pi']['packages']}")
             ensure(secrets.read_text() == trap and auth.read_text() == (outside / "settings.json").read_text() == private,
                    "preview modified its private fixtures")
             ensure(not (home / "preview-was-sourced").exists() and not (root / "cache").exists(),
@@ -299,11 +301,13 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # the components carrying it, as install does, with one deprecation line on stderr (#171, 8a).
         manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[3] / "installer/manifest.toml")
         full = set(manifest["aliases"]["dependencies"]["full"])
-        # The carriers and their kinds: full also named herdr, now the herdr component's, its editor toolchain moved
-        # to the nvim component, both sync ones, and its agent toolbelt to the agent-shell component.
+        # The carriers and their kinds: full also named herdr, now the herdr component's, its editor toolchain and curl
+        # moved to the nvim component, both sync ones, its agent toolbelt to the agent-shell component and
+        # playwright-cli to browser-debug. A former npm CLI (pi-coding-agent) selects its harness component.
         cases = {"kubectl": ({"kubernetes-azure": "dependencies"}, set()),
-                 "full": ({"agent-shell": "dependencies", "herdr": "sync", "nvim": "sync", "toolkit": "dependencies"},
-                          full)}
+                 "full": ({"agent-shell": "dependencies", "browser-debug": "dependencies", "herdr": "sync", "nvim": "sync",
+                           "toolkit": "dependencies"}, full),
+                 "playwright-cli": ({"browser-debug": "dependencies"}, set())}
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
             for name, (carriers, members) in cases.items():

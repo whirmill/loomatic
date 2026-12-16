@@ -44,9 +44,15 @@ def environment(home: Path) -> dict[str, str]:
     return env
 
 
+def entry_point(repo: Path) -> Path:
+    """That checkout's installer entry point: installer/sync.py since #174, scripts/bootstrap.py before (its
+    forwarding stub retired in stage 8a)."""
+    sync = repo / "installer/sync.py"
+    return sync if sync.is_file() else repo / "scripts/bootstrap.py"
+
 def install(repo: Path, home: Path) -> str:
     """Run that checkout's own bootstrap for the pi component into home; return its log."""
-    result = subprocess.run([sys.executable, str(repo / "scripts/bootstrap.py"), "install", "--yes", "--packages", "pi",
+    result = subprocess.run([sys.executable, str(entry_point(repo)), "install", "--yes", "--packages", "pi",
                              "--skip-dependency-install", "--home", str(home)],
                             cwd=repo, capture_output=True, text=True, env=environment(home), timeout=300)
     if result.returncode != 0:

@@ -56,7 +56,9 @@ def install(source: Path, home: Path, components: str | None) -> tuple[int, str]
     """bootstrap.py install of SOURCE into HOME (also its HOME); (exit code, output)."""
     home.mkdir(parents=True)
     env = hermetic_env(source_environment(os.environ)) | {"HOME": str(home)}
-    command = [sys.executable, str(source / "scripts/bootstrap.py"), "install", "--yes", "--skip-dependency-install",
+    # installer/sync.py since #174; scripts/bootstrap.py before (its forwarding stub retired in stage 8a).
+    entry = source / "installer/sync.py" if (source / "installer/sync.py").is_file() else source / "scripts/bootstrap.py"
+    command = [sys.executable, str(entry), "install", "--yes", "--skip-dependency-install",
                "--home", str(home)]
     if components:
         command += ["--components", components]

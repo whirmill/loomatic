@@ -19,7 +19,6 @@ on:
       - "installer/**"
       - "pi-packages/**"
       - "pyproject.toml"
-      - "scripts/**"
       - "skills/**"
       - "tests/testkit/**"
       - "tools/**"

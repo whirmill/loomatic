@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import shutil
 from pathlib import Path
 
 from runner import BootstrapError
@@ -91,19 +89,35 @@ class PiMixin:
                     # One atomic rename; no backup of a secret file.
                     atomic_write_bytes(target, (json.dumps(value, indent=2) + "\n").encode(), mode=0o600)
 
+    def pi_node(self) -> Path:
+        """mise's Node, which runs the managed Pi, its npm (pi install) and the local packages' npm ci, by resolved
+        path; never the node on PATH. A real run stops when it is missing."""
+        node = self.mise_node()
+        if not node.is_file() and not self.runner.dry_run:
+            raise BootstrapError(f"Pi's Node is missing at {node}: {EXPLICIT_INSTALL} --components pi installs it "
+                                 "(mise install --locked)")
+        return node
+
     def install_pi_extensions(self) -> None:
+        if "pi" in self.pending_components:
+            # Pi itself waits on a missing distro package (mise): the rerun that installs it installs these too.
+            self.runner.log("Not installing Pi's extensions or its local packages' dependencies now: Pi waits on the "
+                            "pending packages above")
+            return
         pi = self.home / ".local/bin/pi"
-        command = str(pi) if pi.is_file() else shutil.which("pi")
-        if not command and not self.runner.dry_run:
-            raise BootstrapError("Pi is required to install its pinned extensions")
+        if not pi.is_file() and not self.runner.dry_run:
+            raise BootstrapError("The managed ~/.local/bin/pi is required to install Pi's pinned extensions")
+        node = self.pi_node()
+        # Pi installs an npm: package with the npm on PATH: the one beside its own Node.
+        env = ["env", f"PATH={self.node_path_env(node)}", f"PI_CODING_AGENT_DIR={self.home / '.pi/agent'}"]
         for item in load_pi_settings(self.repo_root / "dotfiles/pi/.pi/agent/settings.json")["packages"]:
             source = item if isinstance(item, str) else item["source"]
             if source.startswith("npm:"):
-                self.runner.run(["env", f"PI_CODING_AGENT_DIR={self.home / '.pi/agent'}", command or "pi", "install", source], cwd=self.home if self.home.exists() else None)
+                self.runner.run([*env, str(pi), "install", source], cwd=self.home if self.home.exists() else None)
         self.install_local_pi_dependencies()
-        self.remove_retired_pi_npm_copies(command or "pi")
+        self.remove_retired_pi_npm_copies(str(pi), node)
 
-    def remove_retired_pi_npm_copies(self, pi: str) -> None:
+    def remove_retired_pi_npm_copies(self, pi: str, node: Path) -> None:
         """Uninstall the npm copy of a retired package (installer/legacy/pi/retired-settings.toml) with `pi remove`.
 
         Pi never removes an npm package that left settings. Only the exact formerly managed version goes,
@@ -134,8 +148,8 @@ class PiMixin:
             if found != version:
                 self.runner.log(f"Keeping {installed}: version {found}, not the retired {version}")
                 continue
-            self.runner.run(["env", f"PI_CODING_AGENT_DIR={agent}", pi, "remove", source], check=False,
-                            cwd=self.home if self.home.exists() else None)
+            self.runner.run(["env", f"PATH={self.node_path_env(node)}", f"PI_CODING_AGENT_DIR={agent}", pi, "remove",
+                             source], check=False, cwd=self.home if self.home.exists() else None)
             if not self.runner.dry_run and installed.exists():
                 self.runner.log(f"Warning: pi remove {source} left {installed}; it stays inert (Pi loads only listed packages)")
 
@@ -153,7 +167,8 @@ class PiMixin:
         return found
 
     def install_local_pi_dependencies(self) -> None:
-        """npm ci each local package's lockfile into its synced copy, with Pi's Node and the npm_before cutoff.
+        """npm ci each local package's lockfile into its synced copy, with Pi's Node (mise's, by resolved path: its own
+        npm, its bin directory first on PATH) and the npm_before cutoff.
 
         Pi installs npm packages, never a local package's dependencies: they are the author's to provide.
         A stamp of the lockfile and cutoff skips the step until either changes.
@@ -164,13 +179,8 @@ class PiMixin:
         cutoff = self.components["pi"].get("npm_before")
         if not cutoff:
             raise BootstrapError("components.pi.npm_before is required for the lockfiles of local Pi packages")
-        node = self.pinned_pi_node()
-        if node is not None and node.is_file():
-            npm, path = str(node.parent / "npm"), f"{node.parent}{os.pathsep}{os.environ.get('PATH', '')}"
-        else:
-            npm, path = shutil.which("npm") or "", os.environ.get("PATH", "")
-        if not npm and not self.runner.dry_run:
-            raise BootstrapError("npm (Pi's pinned Node) is required to install local Pi package dependencies")
+        node = self.pi_node()
+        npm, path = str(node.parent / "npm"), self.node_path_env(node)
         for name, lockfile in packages:
             target = self.home / ".pi/agent/packages" / name
             self.validate_pi_target(target / "node_modules")
@@ -179,7 +189,7 @@ class PiMixin:
             if stamp.is_file() and stamp.read_text().strip() == digest:
                 self.runner.log(f"Pi package {name}: dependencies match its lockfile")
                 continue
-            self.runner.run(["env", f"PATH={path}", npm or "npm", "ci", "--omit=dev", "--omit=peer", "--ignore-scripts",
+            self.runner.run(["env", f"PATH={path}", npm, "ci", "--omit=dev", "--omit=peer", "--ignore-scripts",
                              "--no-audit", "--no-fund", "--before", str(cutoff)],
                             cwd=target if target.is_dir() else None)
             if not self.runner.dry_run:

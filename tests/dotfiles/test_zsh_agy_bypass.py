@@ -90,9 +90,10 @@ def agy_fixture(home: Path) -> tuple[dict[str, str], Path]:
         "ZDOTDIR": str(home),
         "PATH": system_path(fake_bin),
         "FPATH": str(completions),
-        "NVM_DIR": str(home / ".nvm"),
         "TERM": "xterm-256color",
         "LOOMATIC_FF_DEFAULT": "0",
+        # A real mise on the machine stays out of this suite (test_zsh_mise_activation.py covers its activation).
+        "LOOMATIC_MISE_ACTIVATE": "0",
         "FAKE_AGY_LOG": str(log_path),
     })
     return env, log_path

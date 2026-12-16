@@ -1,10 +1,10 @@
 """Pin freshness: each pinned_version in the manifest against the latest upstream release.
 
 A maintenance report, never part of the gate: it reads the manifest, makes at most one
-unauthenticated request per upstream source (GitHub releases, the npm registry, PyPI),
-and changes nothing. Moving a pin stays a repository change,
-together with its URLs, digests and resolution cutoff (uv --exclude-newer, npm --before),
-which the report shows as they are.
+unauthenticated request per upstream source (GitHub releases, PyPI), and changes nothing.
+Moving a pin stays a repository change, together with its URLs, digests and resolution
+cutoff (uv --exclude-newer), which the report shows as they are. The package lists' pins
+(installer/mise.toml, its npm: keys included, #171) are `mise outdated`'s to report.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ Opener = Callable[[str], bytes]
 
 @dataclass(frozen=True)
 class Source:
-    kind: str  # github, npm, pypi or none
+    kind: str  # github, pypi or none
     ident: str
     url: str | None
 
@@ -66,9 +66,7 @@ def upstream_source(name: str, config: dict[str, Any]) -> Source:
         urls = [installer.get("url"), *installer.get("urls", {}).values()]
         github = next((match.group(1) for url in urls if isinstance(url, str)
                        for match in [GITHUB_RELEASE.match(url)] if match), None)
-        if method == "npm-global":
-            kind, ident = "npm", str(installer["package"]).rpartition("@")[0]
-        elif method == "uv-tool":
+        if method == "uv-tool":
             kind, ident = "pypi", re.split(r"[=<>!~\[ ]", str(installer["package"]), maxsplit=1)[0]
         elif github:
             kind, ident = "github", github
@@ -76,7 +74,6 @@ def upstream_source(name: str, config: dict[str, Any]) -> Source:
             kind, ident = "none", "no upstream release source known for this installer"
     url = {
         "github": f"https://api.github.com/repos/{ident}/releases/latest",
-        "npm": f"https://registry.npmjs.org/-/package/{urllib.parse.quote(ident, safe='@')}/dist-tags",
         "pypi": f"https://pypi.org/pypi/{ident}/json",
     }.get(kind)
     return Source(kind=kind, ident=ident, url=url)
@@ -86,8 +83,6 @@ def resolution_cutoff(config: dict[str, Any]) -> dict[str, str] | None:
     installer = default_installer(config)
     if installer.get("exclude_newer"):
         return {"flag": "uv --exclude-newer", "value": str(installer["exclude_newer"])}
-    if installer.get("before"):
-        return {"flag": "npm --before", "value": str(installer["before"])}
     return None
 
 
@@ -111,8 +106,6 @@ def normalize_tag(tag: str) -> str:
 def latest_version(source: Source, payload: Any) -> str:
     if source.kind == "github":
         return normalize_tag(str(payload["tag_name"]))
-    if source.kind == "npm":
-        return str(payload["latest"])
     if source.kind == "pypi":
         return str(payload["info"]["version"])
     raise ValueError(f"no upstream lookup for source kind {source.kind}")

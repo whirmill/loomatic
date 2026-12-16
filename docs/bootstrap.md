@@ -20,9 +20,8 @@ records its own interpreter (below); on an older Python `sync.py` stops with one
 `installer/lib/loomatic_installer` (the engine) on `sys.path`, so it needs no uv and no virtual environment. The
 manifest is `installer/manifest.toml`; `installer/legacy/` holds the retirement lists (`retired-paths.json` and each
 harness's `retired-settings.toml`) until stage 8c; `installer/checks/` holds the runtime probes. `sync.py verify` is
-reserved for stage 7f. For one release `scripts/bootstrap.py` and `scripts/render_contracts.py` forward to
-`sync.py` (and `sync.py render-contracts`) with the same arguments, so a post-merge sync that still runs the former
-command works on the new tree; stage 8a removes them once every machine synced.
+reserved for stage 7f. The one-release forwarding stubs `scripts/bootstrap.py` and `scripts/render_contracts.py`
+retired in stage 8a: run `installer/sync.py` (and `installer/sync.py render-contracts`).
 
 ### Configuration-only sync
 
@@ -154,13 +153,9 @@ Loomatic left is no longer read: restore what you need from it by hand (its
 `index.json` names each path and its copy), then remove it.
 Presence and version probes read `/dev/null` and stop after 60 s
 (`LOOMATIC_PROBE_TIMEOUT`); a probe that times out is logged by command and
-counts as not present. The npm probes (`node --version`, `npm prefix -g`,
-`npm root -g`, `nvm which current`) and `herdr plugin link` are bounded the
-same way: a Node that does not answer leaves Pi to nvm's,
-`npm prefix -g` keeps npm's own prefix, a path probe that times out fails the
-install naming it instead of writing a shim, and the plugin link is logged as
+counts as not present. `herdr plugin link` is bounded the same way and logged as
 "Herdr server not reachable".
-Installers (`npm install`, `nvm install`) are not bounded.
+Installers (`mise install`, `uv tool install`, `npm ci`) are not bounded.
 
 Linux package-manager steps that need sudo (`sudo apt-get|dnf|pacman ...`, and
 `yay`, which calls sudo itself) run in an unattended install (nowhere for sudo to
@@ -306,7 +301,10 @@ python3 installer/sync.py install --yes --skip-dependency-install   # macOS: /op
 
 or, when an install cannot run, the link alone:
 `mkdir -p ~/.local/lib/loomatic && ln -sfn <absolute path of a Python 3.11+> ~/.local/lib/loomatic/python3`.
-Both are in the line the hooks print.
+Both are in the line the hooks print. Since stage 8a (#171) that line names `installer/sync.py` (before it, the
+removed `scripts/bootstrap.py` stub): the first sync after it rewrites every managed hook command that embeds the line
+(the Engram hooks of Claude Code and Codex among them), replacing the earlier form, never doubling it, so Codex may ask
+once to trust its hooks again.
 
 ### Legacy cleanup
 
@@ -502,7 +500,7 @@ format = 1
 
 [selection]                                # every machine: opt-in items to install with the defaults
 components = ["posting", "discord", "kubernetes-azure", "toolkit"]   # toolkit: the people tools
-dependencies = ["curl"]                   # dependency names or aliases
+dependencies = ["full"]                   # dependency names or aliases
 
 [machines.box2.selection]                  # only with --overlay-machine box2; added to [selection]
 components = ["lazydocker", "harlequin"]
@@ -631,7 +629,7 @@ overlay's `[selection]` or `--components`.
 
 | Component | Source | Installs to |
 |---|---|---|
-| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`, and its dependencies `ripgrep fd uv nvm`; from the package lists ([Package sources](#package-sources)), the Neovim toolchain (Neovim, the tree-sitter CLI, the C compiler, `make unzip tar curl`), `lazygit`, the default language servers, StyLua and `ruff` ([Language servers](#language-servers)) |
+| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`; from the package lists ([Package sources](#package-sources)), `ripgrep fd uv`, Node 24.24.0 (its npm language servers run on it), the Neovim toolchain (Neovim, the tree-sitter CLI, the C compiler, `make unzip tar curl`), `lazygit`, the default language servers, StyLua and `ruff` ([Language servers](#language-servers)) |
 | `ssh` | `dotfiles/ssh/` | `~/.ssh/config` |
 
 Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
@@ -686,18 +684,19 @@ alone; everything else is opt-in, through the overlay's
   servers, StyLua and `ruff` ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
 - the `toolkit` component is the people tools (`bat btop watch direnv tree pv lazygit`, and `gitleaks` from mise),
   from the [package lists](#package-sources);
-- the `full` alias is every former default still a dependency (the `base` set `git zsh curl nvm`) plus
-  `playwright-cli`, which otherwise comes with the opt-in `browser-debug` component; naming `full` (or `base`) also
-  selects the `agent-shell`, `herdr`, `nvim` and `toolkit` components, which carry its former agent toolbelt, Herdr
-  TUI, editor toolchain, `ruff` and people tools ([Retired dependency names](#retired-dependency-names));
+- the `full` alias is every former default still a dependency (`git zsh`; the `base` alias the same); naming `full`
+  also selects the `agent-shell`, `browser-debug`, `herdr`, `nvim` and `toolkit` components, which carry its former
+  agent toolbelt, Playwright CLI, Herdr TUI, editor toolchain (`curl` included), `ruff` and people tools, and `base`
+  the same but `browser-debug`; nvm, also in both, retired for mise's Node ([Retired dependency
+  names](#retired-dependency-names));
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
 components and dependencies, so `nvim` and `ssh` stay synced; the recorded dependencies are updated by an explicit
 install that selects them (`deps install --dependencies <names>`); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
 `components = ["nvim", "ssh", "toolkit"]`, `dependencies = ["full"]` restores the former default set).
-Harness components also pull their own CLIs (`pi-coding-agent` and `worktrunk` as dependencies; Claude Code, Codex
-and agy from `installer/mise.toml`, [package sources](#package-sources)) and imply the `agent-shell` component (the
+Harness components also pull their own CLIs (`worktrunk` as a dependency; Claude Code, Codex, agy and Pi, with the Node
+it runs on, from `installer/mise.toml`, [package sources](#package-sources)) and imply the `agent-shell` component (the
 manifest's `implies`: selecting a harness selects it too, and an install says so in one `Implied components` line), the
 agent toolbelt every root contract names: the search tools (`ripgrep fd jq fzf gh`), the shell tools (`uv yq shellcheck
 shfmt actionlint ast-grep glab`) and the implementation skill's focused checks (`timeout yamllint`), from the
@@ -712,12 +711,17 @@ fff (MCP search index) and RTK (output-rewriting hook) were evaluated and not
 adopted. Package-list dependencies install in one transaction per package
 manager. Notable install paths:
 
-- `nvm` uses the official pinned `install.sh` (v0.42.0) with `PROFILE=/dev/null`, so shell
-  startup stays repo-managed. An existing `~/.nvm` counts as present only when its `nvm.sh`
-  reports the pin or newer (a bounded `nvm --version` probe); an older, unreadable or broken
-  one is upgraded in place by the pinned installer, and `--dry-run` installs nothing. nvm 0.42.0
-  refuses a Node download whose checksum it cannot verify, which needs `sha256sum`, `shasum`
-  or `openssl` (macOS and Linux ship one).
+- Node 24.24.0 is `installer/mise.toml`'s `node` key (F7: nvm retired), selected by every component that runs an
+  `npm:` key (`pi`, `nvim`, `lsp-extra`, `browser-debug`), installed before them by `mise install --locked` and linked
+  from `~/.local/bin` with `npm` and `npx`. Its consumers run it by its resolved path (`<mise data>/installs/node/
+  24.24.0/bin/node`), never through shell startup: the managed `~/.local/bin/pi` and `~/.local/bin/playwright-cli`
+  shims, `pi install` of Pi's pinned extensions and the local Pi packages' `npm ci` (that Node's npm, its `bin`
+  first on `PATH`). nvm is no longer installed or used; an existing `~/.nvm`, and the earlier `npm install -g
+  --prefix ~/.local` copies of Pi and the Playwright CLI under `~/.local/lib/node_modules`, stay until you remove
+  them. The install that no longer needs them names the `rm -rf` once: while `~/.local/bin/pi` or `playwright-cli`
+  still run on them (the post-merge configuration-only sync installs no mise package), the notice names the explicit
+  install that moves them (`installer/sync.py install --yes --components pi,browser-debug`) and no removal, and that
+  install, deciding from the shims' former targets and the copies on disk, names it.
 - On macOS `timeout` comes from Homebrew `coreutils`, which links it unprefixed
   and g-prefixes only the tools macOS already has; `gnubin` stays off `PATH`, so
   the BSD tools are not shadowed. Linux already ships it in `coreutils`.
@@ -754,7 +758,7 @@ manager. Notable install paths:
   hosts](#apt-and-dnf-hosts).
 - On Linux, as on macOS, Claude Code, Codex, agy, Worktrunk and `herdr` always
   install their pinned, checksum-verified artifacts under `~/.local` (Pi its
-  pinned npm package).
+  locked npm package, on mise's Node).
 
 ### Language servers
 
@@ -764,7 +768,7 @@ sources](#package-sources), rows 47-61 and 63) on an explicit install only: the 
 stack-specific ones with the opt-in `lsp-extra` component. mise installs its keys with `mise install --locked` and links
 their executables into `~/.local/bin`; each `npm:` key is the exact package locked through aube (its whole dependency
 graph in a sidecar under `installer/.mise/locks`), its `minimum_release_age` the former npm `--before` cutoff, and runs
-on the `node` on `PATH` (nvm's, which `nvim` and `lsp-extra` bring, until Node moves to mise).
+on the `node` on `PATH`: mise's Node 24.24.0, which `nvim` and `lsp-extra` install first and link into `~/.local/bin`.
 
 | Neovim server(s) | Source and pin | Selection |
 |---|---|---|
@@ -803,7 +807,7 @@ now carrying it (`nvim` or `lsp-extra`; `lsp-rust` nothing, it is a manual step)
 name, until you move it under `components` (`[retired.dependencies]` in `installer/manifest.toml`).
 
 `postgres_lsp` is the Postgres language server (PostgreSQL is the database the skills and Harlequin target): `sqlls`
-(`sql-language-server` 1.7.1, its last release) does not install on the Node 24 nvm provides, since its `sqlite3`
+(`sql-language-server` 1.7.1, its last release) does not install on Node 24, since its `sqlite3`
 dependency has no prebuilt binary there and its bundled node-gyp fails to build one.
 
 ### Opt-in tools
@@ -860,12 +864,19 @@ naming the new spelling, for example:
 ```
 
 A name that is still an alias keeps its key only with carriers, and keeps its other members (`full` and `base` select
-their remaining dependencies and the `agent-shell`, `herdr`, `nvim` and `toolkit` components); its line says that part moved and
-to keep the alias:
+their remaining dependencies and the `agent-shell`, `herdr`, `nvim` and `toolkit` components, `full` also
+`browser-debug`); its line says that part moved and to keep the alias:
 
 ```text
-[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the components agent-shell, herdr, nvim, toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name agent-shell, herdr, nvim, toolkit in --components too and keep 'full' for its remaining members
+[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the components agent-shell, browser-debug, herdr, nvim, toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name agent-shell, browser-debug, herdr, nvim, toolkit in --components too and keep 'full' for its remaining members
 ```
+
+Node's former names (#171, F7): `nvm` selects the `pi` component (its Node is mise's `node` now, which `pi`, `nvim`,
+`lsp-extra` and `browser-debug` bring), `pi-coding-agent` the `pi` component, `playwright-cli` the `browser-debug`
+component (which a home that recorded it keeps) and `curl` the `nvim` component. No component is Node alone, so
+`nvm` keeps mapping to `pi`, its main former user: a selection naming `nvm` without `pi` (a pinned machine's
+`--components zsh,git --dependencies nvm`) gets the whole Pi harness, as its deprecation line says; drop `nvm` there,
+or name `nvim`, `lsp-extra` or `browser-debug` for Node without Pi. `full` and `base` bring Node through `nvim`.
 
 Move the names from `dependencies` to `components` in your overlay when convenient; a name that is neither a
 dependency, an alias nor a retired name still fails closed. `preview` shows the components a retired name selects.
@@ -943,8 +954,8 @@ Claude memories are off.
 The harnesses share one set of method skills from `skills/`.
 
 Harness and herdr versions are exact pins, identical on macOS and Linux, always
-from the pinned official artifacts (SHA-256 verified; Pi's npm package under
-`~/.local`) with self-updates off. Only the bootstrap-managed copy satisfies a pin:
+from the pinned official artifacts (SHA-256 verified; Pi's npm package locked through aube in `installer/mise.lock`)
+with self-updates off. Only the bootstrap-managed copy satisfies a pin:
 Homebrew, distro or self-installed copies stay shadowed, even at the same version
 ([pinned harnesses](#pinned-harnesses)).
 
@@ -975,17 +986,14 @@ an explicit install runs `mise install --locked`, each archive checked against `
 sha256, and links their executables from `~/.local/bin` (a different `~/.local/bin/<command>`
 moves to the run's backup); `check_claude_runtime.py` and `check_antigravity_runtime.py` check
 the pinned version (agy's also that `~/.local/bin/agy` links into mise's install). For
-Worktrunk and Pi a pin is met only by the bootstrap-managed copy, `~/.local/bin/<command>` (first on
+Worktrunk a pin is met only by the bootstrap-managed copy, `~/.local/bin/<command>` (first on
 `PATH`) linking into the managed install and reporting the pinned version. Worktrunk's
 artifacts are the official release for that version, SHA-256 verified and
-unpacked under `~/.local/share/<tool>/<version>`. Pi is the pinned npm package,
-`npm install -g --prefix ~/.local --before 2026-12-11T00:00:00Z @earendil-works/pi-coding-agent@1.9.1`
-into `~/.local/lib/node_modules/@earendil-works/pi-coding-agent`, run by the npm of
-Pi's pinned Node (nvm's v24.24.0, installed by `nvm install 24.24.0` when missing), never
-into a Homebrew or nvm prefix. `~/.local/bin/pi` is a managed shim that runs the
-managed package on `~/.nvm/versions/node/v24.24.0/bin/node`, the same on every machine,
-never the `PATH` or a project's Node, with `PI_SKIP_VERSION_CHECK=1`; `bootstrap.py
-doctor` reports the shim's Node, and a shim on another Node is rewritten.
+unpacked under `~/.local/share/<tool>/<version>`. Pi 1.9.1 is `installer/mise.toml`'s
+`npm:@earendil-works/pi-coding-agent` key (its npm graph locked through aube, `minimum_release_age` 2026-12-11), on
+mise's Node 24.24.0: `~/.local/bin/pi` is a managed shim that runs its `cli.js` on that Node's resolved path, the same
+on every machine, never the `PATH`'s, a project's or nvm's Node, with `PI_SKIP_VERSION_CHECK=1`; a former managed shim
+(on nvm's Node) is rewritten in place.
 Any other copy is not trusted, even at the pinned version: an older, newer or
 unmanaged one is reported and replaced, and a different `~/.local/bin/<command>`
 moves into the run's backup directory under
@@ -1017,11 +1025,12 @@ lsp-rust, became a manual step), and the optional toolkit, rows 8, 31, 35, 36, 4
 `toolkit` component and the opt-in tools; lazygit for `nvim` too), the Rex and Herdr binaries, rows 2, 3, 40
 and 42 (the Herdr TUI with the `herdr` component, the Rex Linux server with the `rex` component, the Herdr app cask
 with `herdr-app`; row 3, herdr-core on Linux, became a manual step), and the editor tooling, rows 22-28 and 71 (with
-the `nvim` component; row 25 on macOS, the Xcode Command Line Tools, a manual step; the `curl` dependency stays while
-nvm requires it), and the agent toolbelt, rows 29, 30, 32-34, 39, 65-70, 73 and 74 (the `agent-shell` component every
+the `nvim` component; row 25 on macOS, the Xcode Command Line Tools, a manual step; row 22's `curl` dependency retired
+with nvm, its last other reason), and the agent toolbelt, rows 29, 30, 32-34, 39, 65-70, 73 and 74 (the `agent-shell` component every
 harness implies), with row 83 (semgrep). Until each other 8a pull request moves its group,
 `installer/manifest.toml` installs the rest as the sections above describe. The harness CLIs, rows 1, 4 and 5
-(codex-cli, claude-code, antigravity-cli), moved too; Pi and playwright-cli (rows 18 and 19) move with Node. This section
+(codex-cli, claude-code, antigravity-cli), moved too, and so did Node with its consumers, rows 18, 19 and 37 (Pi with the
+`pi` component, playwright-cli with `browser-debug`, both on mise's `node`, which replaced nvm, F7). This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
@@ -1164,7 +1173,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 34 | timeout | default (agent-shell) | BF `coreutils` | distro `coreutils` | — | |
 | 35 | watch | opt-in (toolkit) | BFO `watch` | distro `procps-ng` | — | |
 | 36 | direnv | opt-in (toolkit) | BFO `direnv` | distro `direnv` | — | |
-| 37 | nvm | default today (Pi's Node) | retires (F7): mise `node` 24.24.0 | same | — | SHASUMS256; consumers run it through `mise exec` |
+| 37 | nvm | default (pi; nvim, lsp-extra, browser-debug) | mise `node` 24.24.0 (F7: nvm retired) | same | — | Lock sha256 (nodejs.org's SHASUMS256); consumers run it by its resolved path |
 | 38 | antigen | default (zsh) | manual (F5) | manual (F5) | manual (F5) | Pinned commit and sha256 |
 | 39 | gh | default (agent-shell) | BF `gh` | distro `github-cli` | — | F9: the `gh-release` fallback retired |
 | 40 | herdr | default | mise `github:herdrdev/herdr` 0.9.5 | same | manual | GitHub attestations at lock |
@@ -1215,8 +1224,8 @@ The default or opt-in column is the full profile's selection; versions are the m
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
 sha256" one it took from mise's versions host; "at lock" names a provenance the lock records. Every download is
 checked against the lock's sha256 at install. "same" repeats the macOS source. The Brewfile also lists `mise` itself,
-which is not a manifest row. `installer/mise.toml` has 39 keys: 34 on every platform, plus five Linux-only keys
-(`os = ["linux"]`: uv, yq, glab, ast-grep and rex).
+which is not a manifest row. `installer/mise.toml` has 38 keys: 33 on every platform (`node`, a mise core tool, the one
+key without a backend prefix), plus five Linux-only keys (`os = ["linux"]`: uv, yq, glab, ast-grep and rex).
 
 Rows by source (counted from the table):
 
@@ -1224,11 +1233,10 @@ Rows by source (counted from the table):
 |---|---|---|---|
 | Brewfile (`BF`) | 16 | — | — |
 | `Brewfile.optional` (`BFO`) | 21 | — | — |
-| mise | 32 | 37 | — |
+| mise | 33 | 38 | — |
 | `uv-tools.toml` | 7 | 7 | — |
 | distro (`linux-packages.txt`) | — | 30 | — |
 | manual | 4 | 5 | 5 |
-| retires (nvm, for mise `node`) | 1 | 1 | — |
 | n/a | 2 | 3 | 3 |
 | outside the profile (`—`) | — | — | 75 |
 | **Total** | **83** | **83** | **83** |
@@ -1571,38 +1579,19 @@ history skip in a clone without it, saying so.
   setup, as Powerlevel10k documents; at each prompt an `.envrc`'s `PATH_add`
   entries go in front of everything for that directory. `env.zsh` keeps an
   inherited `KUBECONFIG` and defaults it to `~/.kube/config` otherwise.
-- Per-project Node, in every zsh but a plain `zsh -c` (which reads only
-  `.zshenv`; `ssh host cmd` is one, so use `ssh host 'zsh -lc …'` or `ssh -t`):
-  the nearest `.nvmrc`, else `package.json` `engines.node` (simple forms such as
-  `24.x` or `^24.1.0`), picks an installed nvm Node on start and on every `cd`;
-  the project's `packageManager` (pnpm or yarn) gets its corepack shim in that
-  Node. System or Homebrew Nodes are never written to. A `.nvmrc` version nvm
-  does not have (neither the zsh resolver nor `nvm version` finds it) is
-  installed with `nvm install` (nvm.sh sourced on demand, its messages shown)
-  and then selected, in the user's interactive TTY shells only: never in
-  non-TTY, agent (`CLAUDECODE`, `CODEX_THREAD_ID`, `ANTIGRAVITY_*`) or lane
-  (`LOOMATIC_LANE`) shells, nor for `engines.node`.
-  `LOOMATIC_NVM_AUTO_INSTALL=0` turns it off. A failed or offline install
-  leaves `PATH` unchanged and is not retried for that spec in that shell (a new
-  shell tries again). Versions and aliases resolve in zsh (`zsh_nvm_resolve_bin`:
-  alias chains such as `default -> lts/* -> lts/krypton`, `lts/-N`,
-  `node`/`stable`, full and partial versions, `.nvmrc` comments), so neither
-  startup nor `cd` runs `nvm use`; a spec it cannot resolve falls back to
-  nvm.sh's `nvm version`. Leaving a project takes its Node off `PATH` unless
-  `nvm use` picked another since: TTY shells go back to nvm's default (read
-  afresh; none when it is `system` or not installed), other shells to no nvm
-  Node, as they started. Rex's CLI stays in front.
-- zsh-nvm (interactive TTY shells) loads with `NVM_NO_USE=true` and
-  `NVM_AUTO_USE=false`, set in `env.zsh` only when unset: its `nvm use default`
-  and `.nvmrc` auto-use cost about 1-2 s per shell. TTY shells put nvm's default
-  Node on `PATH` themselves, unless an nvm Node is already active (inherited
-  from the parent shell or chosen with `nvm use`); `nvm` itself works as before.
-  `NVM_NO_USE=false` or `NVM_AUTO_USE=true`, exported before the shell starts
-  or from `~/.config/zsh/secrets.zsh`, restore zsh-nvm's own behaviour; with
-  `NVM_AUTO_USE=true` zsh-nvm's auto-use handles `.nvmrc` (and its `nvm
-  install`) instead of the zsh path. `NVM_LAZY_LOAD` stays unset: it would hide `node` from `PATH` and
-  silently disable auto-use. Unlike `nvm use`, the zsh path does not change
-  `MANPATH` or `NVM_SYMLINK_CURRENT`'s `current` link.
+- mise activation (#171, F7; it replaced nvm's per-project Node, its `.nvmrc` auto-install and zsh-nvm), in every zsh
+  but a plain `zsh -c` (which reads only `.zshenv`; `ssh host cmd` is one, and so is forge-task's `post_merge` in
+  `zsh -f -c`, which needs none of it): `eval "$(mise activate zsh)"` when `mise` is on `PATH`, after the path
+  priorities (interactive TTY shells after the plugins too), so the tools of your own mise configuration
+  (`~/.config/mise`, a project's `mise.toml`, `.tool-versions` or `.nvmrc` as mise reads them) come first and follow
+  `cd` and each prompt. Without mise (an `access-only` home) it does nothing; `LOOMATIC_MISE_ACTIVATE=0` turns it
+  off. Rex's CLI (`$REX_BIN_DIR`) stays first. The bootstrap's own tools (mise's Node among them) are links and shims
+  in `~/.local/bin` and need no activation. It exports `MISE_ACTIVATE_SHIMS=false` unless you exported a value: mise
+  2026.11's activation otherwise puts its shims directory first, whose shims of the installer's tools shadow the
+  managed `~/.local/bin` copies the runtime checks require and fail outright in a directory whose `mise.toml` is not
+  trusted. In this repository's `installer/` directory mise warns that
+  `installer/mise.toml` is not trusted: it is the installer's list, not a project configuration; `mise trust
+  --ignore installer/mise.toml` silences it.
 - Fresh default branch, in interactive TTY shells: starting in, or `cd`-ing
   into, a repository's primary checkout (not a linked worktree) on its default
   branch runs `git-ff-default` there in the background (fetch, then

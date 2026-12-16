@@ -34,6 +34,11 @@ MAX_LOCKFILE_VERSION = 4
 # every module against the Go checksum database.
 SIDECAR_BACKENDS = ("npm:",)
 SOURCE_BACKENDS = ("go:",)
+# mise core tools (core:<name>, written bare): mise implements them itself, so a bare key is no registry short name. Node
+# runs every npm: key: a component naming one names node too, and mise installs node before them (it refuses an npm:
+# tool whose configured node is not installed yet).
+CORE_TOOLS = ("node",)
+NODE = "node"
 SIDECAR_FILES = ("package.json", "aube-lock.yaml")
 UTC_TIMESTAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 EXACT_PIN = r"[A-Za-z0-9_.-]+==[0-9]+(?:\.[0-9]+)+"
@@ -154,6 +159,9 @@ def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:
                 claimed[source].add(entry)
                 if entry not in lists.names(source):
                     issues.append(f"components.{name}.packages.{source} names {entry}, which its list does not have")
+            if source == "mise" and NODE not in entries and any(entry.startswith(SIDECAR_BACKENDS) for entry in entries):
+                issues.append(f"components.{name}.packages.mise names npm: keys without {NODE}, which runs them and "
+                              "mise installs first")
     for source in ORDER:
         for entry in lists.names(source):
             if entry not in claimed[source]:
@@ -172,7 +180,7 @@ def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:
             if name not in MISE_OS_NAMES:
                 issues.append(f"{MISE_CONFIG}: {key} os names {name}, which mise does not know "
                               f"({', '.join(MISE_OS_NAMES)})")
-        if ":" not in key:
+        if ":" not in key and key not in CORE_TOOLS:
             issues.append(f"{MISE_CONFIG}: {key} must name its backend (aqua:, github:, npm:...), never a registry "
                           "short name")
         if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", pinned):

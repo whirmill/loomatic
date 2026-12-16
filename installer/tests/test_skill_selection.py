@@ -52,11 +52,17 @@ class SkillSelectionTests(unittest.TestCase):
         for name in ("browser-debug", "semgrep"):
             config = MANIFEST["components"][name]
             self.assertEqual(config["kind"], "dependencies")
-            # Its former dependency: browser-debug's still one, semgrep's now its uv-tools.toml entry (#171, 8a).
-            self.assertEqual(config["adopts_dependencies"], config.get("dependencies") or config["packages"]["uv"])
+            # Its former dependency, now a package-list entry (#171, 8a): semgrep's uv-tools.toml entry, browser-debug's
+            # mise.toml npm: key (playwright-cli, which [retired.dependencies] maps to it).
+            self.assertEqual(config["packages"], {"semgrep": {"brew": ["uv"], "distro": ["mise"],
+                                                              "mise": ["aqua:astral-sh/uv"], "uv": ["semgrep"]},
+                                                  "browser-debug": {"brew": ["mise"], "distro": ["mise"],
+                                                                    "mise": ["node", "npm:@playwright/cli"]}}[name])
+            self.assertEqual(config["adopts_dependencies"], [name if name == "semgrep" else "playwright-cli"])
+            self.assertEqual(MANIFEST["retired"]["dependencies"][config["adopts_dependencies"][0]], [name])
         for platform, names in MANIFEST["defaults"]["dependencies"].items():
             self.assertNotIn("playwright-cli", names, platform)
-        self.assertIn("playwright-cli", MANIFEST["aliases"]["dependencies"]["full"])
+        self.assertIn("browser-debug", MANIFEST["retired"]["dependencies"]["full"])
 
     def test_no_shared_text_names_an_optional_tool_conditionally(self) -> None:
         # A machine without the component has no instructions about its tool.

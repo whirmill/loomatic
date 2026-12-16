@@ -14,6 +14,7 @@ import package_lists
 from runner import BootstrapError, RunResult, shlex_quote
 
 from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
+from .npm import NODE_SHIMS
 
 # Distro entries a command satisfies too (local_command): mise may come from its documented installer instead of the
 # distro, into ~/.local/bin.
@@ -150,26 +151,34 @@ class PackagesMixin:
         self.runner.log(f"PENDING (distro packages the installer never installs, it runs no sudo): {command}; "
                         f"everything else is synced. Then rerun: {rerun}")
 
+    def mise_data_env(self) -> dict[str, str]:
+        """This environment without the inherited variables adding mise configuration; for a --home other than this
+        user's, mise's data, cache and state under that home."""
+        env = {name: value for name, value in os.environ.items() if name not in MISE_INHERITED}
+        if not self.is_own_home():
+            env.update(MISE_DATA_DIR=str(self.home / ".local/share/mise"), MISE_CACHE_DIR=str(self.home / ".cache/mise"),
+                       MISE_STATE_DIR=str(self.home / ".local/state/mise"))
+        return env
+
     def mise_environment(self, scratch: Path) -> dict[str, str]:
         """mise reads only installer/mise.toml (as its global config, with mise.lock beside it): its configuration
         directory is an empty one in scratch (no ~/.config/mise/conf.d or settings.toml), the system file a missing
         one, no config search goes above scratch, and inherited variables adding configuration are dropped. For a
-        --home other than this user's, its data, cache and state go under that home."""
+        --home other than this user's, its data, cache and state go under that home (mise_data_env)."""
         config_dir = scratch / "config"
         config_dir.mkdir()
-        env = {name: value for name, value in os.environ.items() if name not in MISE_INHERITED}
+        env = self.mise_data_env()
         env.update(MISE_GLOBAL_CONFIG_FILE=str(self.repo_root / package_lists.MISE_CONFIG), MISE_LOCKED="1",
                    MISE_YES="1", MISE_CONFIG_DIR=str(config_dir), MISE_SYSTEM_CONFIG_FILE=str(config_dir / "system.toml"),
                    MISE_CEILING_PATHS=str(scratch))
-        if not self.is_own_home():
-            env.update(MISE_DATA_DIR=str(self.home / ".local/share/mise"), MISE_CACHE_DIR=str(self.home / ".cache/mise"),
-                       MISE_STATE_DIR=str(self.home / ".local/state/mise"))
         return env
 
     def mise_install(self, keys: list[str]) -> None:
         """mise install --locked with the selected mise.toml keys, then their executables linked into ~/.local/bin."""
         if not keys:
             return
+        # Node first: the npm: keys run on it, and mise refuses one whose configured node is not installed yet.
+        keys = sorted(keys, key=lambda key: key != package_lists.NODE)
         mise = self.local_command("mise")
         if mise is None:
             if self.runner.dry_run:
@@ -212,7 +221,11 @@ class PackagesMixin:
 
     def link_mise_tool(self, mise: str, key: str, env: dict[str, str], cwd: Path) -> None:
         """Link each executable of key's installed version into ~/.local/bin, moving any other file there (a former
-        archive install's link included) into this run's backup."""
+        archive install's link included) into this run's backup. A NODE_SHIMS key gets managed shims onto mise's Node
+        instead (write_node_shims)."""
+        if key in NODE_SHIMS:
+            self.write_node_shims(mise, key, env, cwd)
+            return
         if self.runner.dry_run:
             self.runner.log(f"Would link the executables of {key} into {self.home / '.local/bin'}")
             return

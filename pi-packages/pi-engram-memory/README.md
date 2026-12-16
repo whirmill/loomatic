@@ -9,7 +9,7 @@ evidence remain authoritative; memory is prior context, never authority.
 ## Install
 
 ```sh
-python3 scripts/bootstrap.py install --yes --packages pi   # Loomatic: package + launcher
+python3 installer/sync.py install --yes --components pi   # Loomatic: package + launcher
 pi-memory install          # pinned Engram core, once per machine (only network operation)
 pi-memory status
 ```

@@ -15,7 +15,7 @@ from loomatic_paths import knob, knob_name
 
 
 # Presence and version probes run with this bound (seconds; LOOMATIC_PROBE_TIMEOUT overrides it), so a tool that waits on a terminal, stdin or the network cannot hang
-# a doctor or an install. Installers (package managers, npm, uv, nvm, rustup) are not probes and run unbounded.
+# a doctor or an install. Installers (package managers, mise, npm, uv, rustup) are not probes and run unbounded.
 PROBE_TIMEOUT = 60.0
 PROBE_TIMEOUT_KNOB = "PROBE_TIMEOUT"
 PROBE_TIMEOUT_ENV = knob_name(PROBE_TIMEOUT_KNOB)

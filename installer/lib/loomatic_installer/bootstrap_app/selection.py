@@ -73,6 +73,8 @@ class SelectionMixin:
         self.explicit_dependencies: str | None = None
         # Components carrying the retired dependency names --dependencies gave ([retired.dependencies]).
         self.retired_dependency_components: list[str] = []
+        # The ~/.local/bin commands this run moved off a former nvm or npm --prefix ~/.local copy (npm.py).
+        self.retired_node_moved: list[str] = []
 
     def ensure_directory(self, path: Path) -> None:
         if self.runner.dry_run:
@@ -264,9 +266,9 @@ class SelectionMixin:
         manifest (default: the loaded one). The toolbelt is the agent-shell component's (implied_components)."""
         manifest = self.manifest if manifest is None else manifest
         implied = {
-            "pi": ["pi-coding-agent", "worktrunk"],
-            "worktrunk": ["worktrunk"],
             # Their CLIs come from the package lists (the components' `packages`), not from a dependency.
+            "pi": ["worktrunk"],
+            "worktrunk": ["worktrunk"],
             "claude": ["worktrunk"],
             "antigravity": ["worktrunk"],
             "codex": ["worktrunk"],
