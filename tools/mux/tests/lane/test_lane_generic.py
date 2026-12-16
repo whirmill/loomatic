@@ -127,7 +127,7 @@ def test_start_opens_the_lanes_pane_starts_its_agent_and_records_its_backend(eng
     pane = engine.fake.named_agent("lane-s")
     assert pane is not None and calls == [("resolve_workspace", "work"), ("open_lane", "lane-s", "ws1"),
                                           ("start_agent", "lane-s", "claude", pane)]
-    assert f"started lane-s: tab tab-{pane}, pane {pane}, claude in {work}" in out
+    assert f"started lane-s: tab tab-{pane}, pane {pane}, claude in {work.resolve()}" in out  # resolved, as start prints it (/private/var on macOS)
     record = engine.state.start_record("lane-s")
     assert (record["pane_id"], record["workspace_id"], record.get("backend")) == (
         pane, "ws1", None if engine.name == "herdr" else engine.name)
