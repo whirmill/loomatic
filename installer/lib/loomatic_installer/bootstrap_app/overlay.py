@@ -429,8 +429,10 @@ def load_overlay(root: Path, home: Path, *, machine: str | None = None,
     selection = OverlaySelection(
         components=tuple(dict.fromkeys(name for _, table in applied for name in table["components"])),
         dependencies=tuple(dict.fromkeys(name for _, table in applied for name in table["dependencies"])),
+        # A section of manual-step retired names alone (no carrier) selects nothing: it is no contributor to name.
         sections=tuple(section for section, table in applied
-                       if table["components"] or table["dependencies"] or table["retired"]),
+                       if table["components"] or table["dependencies"]
+                       or any(item.carriers for item in table["retired"])),
         retired=retired_names,
         retired_components=tuple(dict.fromkeys(name for item in retired_names for name in item.carriers)))
     return OverlayPlan(root, machine, tuple(files), selection)
